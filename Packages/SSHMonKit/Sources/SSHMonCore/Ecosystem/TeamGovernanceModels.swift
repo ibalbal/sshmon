@@ -27,7 +27,7 @@ public enum TeamRole: String, Codable, CaseIterable, Comparable, Equatable, Hash
     public var canExportAudit: Bool { self == .owner || self == .admin }
     public var canManageConnectors: Bool { self == .owner || self == .admin }
     public var canOperateSessions: Bool { self >= .operator }
-    public var canApproveGates: Bool { self >= .approver }
+    public var canApproveGates: Bool { self == .owner || self == .admin || self == .approver }
 
     /// Returns whether this actor role may grant `role` when adding a team member.
     public func canGrant(_ role: TeamRole) -> Bool {
@@ -106,10 +106,10 @@ public struct TeamSummary: Identifiable, Codable, Equatable, Hashable, Sendable 
         return bytes.dropFirst().allSatisfy { isLowerAlphaNum($0) || $0 == 0x2D }
     }
 
-    /// Validates display name length (`1...80` trimmed characters, no control scalars).
+    /// Validates display name length (`1...80` trimmed Unicode scalars, matching Go `utf8.RuneCountInString`).
     public static func isValidName(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...80).contains(trimmed.count) else { return false }
+        guard (1...80).contains(trimmed.unicodeScalars.count) else { return false }
         return !StructuredTranscriptSanitizer.containsForbiddenControlScalars(trimmed, allowNewlines: false)
     }
 

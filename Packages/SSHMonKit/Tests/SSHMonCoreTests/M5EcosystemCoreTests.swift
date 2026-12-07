@@ -12,7 +12,8 @@ final class M5EcosystemCoreTests: XCTestCase {
         XCTAssertTrue(TeamRole.owner.canManageMembers && TeamRole.owner.canExportAudit && TeamRole.owner.canManageConnectors)
         XCTAssertTrue(TeamRole.admin.canManageMembers && TeamRole.admin.canExportAudit && TeamRole.admin.canManageConnectors)
         XCTAssertFalse(TeamRole.operator.canManageMembers || TeamRole.operator.canExportAudit || TeamRole.operator.canManageConnectors)
-        XCTAssertTrue(TeamRole.operator.canOperateSessions && TeamRole.operator.canApproveGates)
+        XCTAssertTrue(TeamRole.operator.canOperateSessions)
+        XCTAssertFalse(TeamRole.operator.canApproveGates)
         XCTAssertFalse(TeamRole.approver.canOperateSessions)
         XCTAssertTrue(TeamRole.approver.canApproveGates)
         XCTAssertFalse(TeamRole.viewer.canOperateSessions || TeamRole.viewer.canApproveGates)
@@ -143,10 +144,10 @@ final class M5EcosystemCoreTests: XCTestCase {
         XCTAssertFalse(gapRes.valid)
         XCTAssertEqual(gapRes.firstBrokenSeq, 2)
 
-        // Duplicate sequence fails closed.
+        // Duplicate sequence fails closed (reports min(entry.seq, expectedSeq) matching Go server).
         let dupRes = AuditChainLocalVerifier.verify(teamId: "team-1", entries: [e1, e2, e2])
         XCTAssertFalse(dupRes.valid)
-        XCTAssertEqual(dupRes.firstBrokenSeq, 3)
+        XCTAssertEqual(dupRes.firstBrokenSeq, 2)
 
         // Cross-tenant entry rejected.
         let tenantRes = AuditChainLocalVerifier.verify(teamId: "team-other", entries: [e1])
@@ -275,7 +276,10 @@ final class M5EcosystemCoreTests: XCTestCase {
         XCTAssertThrowsError(try SandboxPlanRequest(workspacePath: loopA.path).validated())
 
         // Image flag-injection, whitespace, control bytes, and invalid refs.
-        for badImage in ["-privileged", "--network=host", "ubuntu 24.04", "ubuntu\n:latest", "org//img", "org/../img", ":tag"] {
+        for badImage in [
+            "-privileged", "--network=host", "ubuntu 24.04", "ubuntu\n:latest",
+            "org//img", "org/../img", ":tag", "@sha256:abc", "img@", ".img", "img.", "img@@sha256:abc",
+        ] {
             XCTAssertThrowsError(
                 try SandboxPlanRequest(workspacePath: "/home/dev/app", image: badImage).validated(resolveSymlinks: false),
                 "Expected invalid image: \(badImage)"

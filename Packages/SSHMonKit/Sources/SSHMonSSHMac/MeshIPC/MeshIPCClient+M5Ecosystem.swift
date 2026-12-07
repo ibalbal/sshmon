@@ -136,9 +136,10 @@ public extension MeshIPCClient {
 
     func planSandbox(
         _ payload: SandboxPlanRequest,
+        resolveSymlinks: Bool = true,
         timeout: TimeInterval = 15
     ) async throws -> SandboxPlanReport {
-        let validated = try payload.validated()
+        let validated = try payload.validated(resolveSymlinks: resolveSymlinks)
         return try await request(
             method: "POST",
             path: EcosystemControlPath.sandboxPlan,

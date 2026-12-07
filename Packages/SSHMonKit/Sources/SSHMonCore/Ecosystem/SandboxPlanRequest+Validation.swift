@@ -1,7 +1,8 @@
+import Darwin
 import Foundation
 
 public extension SandboxPlanRequest {
-    private static let maxSymlinkHops = 16
+    private static let maxSymlinkHops = 32
 
     private static let blockedRootPrefixes: [String] = [
         "/etc",
@@ -27,9 +28,27 @@ public extension SandboxPlanRequest {
         try validated(resolveSymlinks: true)
     }
 
-    /// Validates all invariants; when `resolveSymlinks` is `true`, resolves existing local ancestor
-    /// symlinks (including chained/dangling symlinks) so escapes to blocked roots fail closed.
+    /// Validates all invariants; when `resolveSymlinks` is `true`, resolves existing local symlinks
+    /// component-by-component left-to-right so relative/dangling symlink escapes fail closed.
+    /// Pass `resolveSymlinks: false` when planning a workspace path targeting a remote Linux host.
     func validated(resolveSymlinks: Bool) throws -> SandboxPlanRequest {
+        try validated(
+            resolveSymlinks: resolveSymlinks,
+            probeEntry: Self.posixProbeEntry
+        )
+    }
+
+    internal enum SymlinkProbeOutcome: Equatable {
+        case regular
+        case symlink(target: String)
+        case missing
+        case unreadable
+    }
+
+    internal func validated(
+        resolveSymlinks: Bool,
+        probeEntry: (String) -> SymlinkProbeOutcome
+    ) throws -> SandboxPlanRequest {
         try Self.rejectControlScalars(workspacePath, field: "workspacePath")
         try Self.rejectControlScalars(image, field: "image")
         try Self.rejectControlScalars(networkMode, field: "networkMode")
@@ -49,9 +68,12 @@ public extension SandboxPlanRequest {
         let lexicalNormalized = Self.normalizeLexicalAbsolutePath(workspacePath)
         try Self.rejectDangerousPath(lexicalNormalized, original: workspacePath)
 
-        if resolveSymlinks, let resolved = try Self.resolveExistingPrefixSymlinks(
-            lexicalNormalized, original: workspacePath
-        ) {
+        if resolveSymlinks {
+            let resolved = try Self.resolveSymlinksLeftToRight(
+                lexicalNormalized,
+                original: workspacePath,
+                probeEntry: probeEntry
+            )
             try Self.rejectDangerousPath(resolved, original: workspacePath)
         }
 
@@ -106,55 +128,85 @@ public extension SandboxPlanRequest {
         }
     }
 
-    private static func resolveExistingPrefixSymlinks(
+    /// POSIX-order left-to-right symlink resolver: resolves existing symlink ancestors *before*
+    /// collapsing a subsequent `..`, fails closed on `EACCES`/`EPERM`/`ELOOP`/unreadable symlinks,
+    /// and preserves macOS's SIP-protected synthetic root `/home -> /System/Volumes/Data/home`
+    /// without exempting direct `/System/...` paths or user symlinks pointing there.
+    private static func resolveSymlinksLeftToRight(
         _ normalizedAbsolutePath: String,
-        original: String
-    ) throws -> String? {
-        let fm = FileManager.default
-        var candidate = normalizedAbsolutePath
-        for _ in 0..<maxSymlinkHops {
-            var current = candidate
-            var trailing: [String] = []
-            var hopped = false
-            while current != "/" {
-                let isSymlink = (try? fm.destinationOfSymbolicLink(atPath: current)) != nil
-                if fm.fileExists(atPath: current) || isSymlink {
-                    if let resolvedPtr = realpath(current, nil) {
-                        defer { free(resolvedPtr) }
-                        let base = String(cString: resolvedPtr)
-                        return appendTrailing(trailing, to: base)
-                    }
-                    if let target = try? fm.destinationOfSymbolicLink(atPath: current) {
-                        let expanded: String
-                        if target.hasPrefix("/") {
-                            expanded = target
-                        } else {
-                            let parent = (current as NSString).deletingLastPathComponent
-                            expanded = (parent as NSString).appendingPathComponent(target)
-                        }
-                        let combined = appendTrailing(trailing, to: expanded)
-                        candidate = URL(fileURLWithPath: combined).standardizedFileURL.path
-                        hopped = true
-                        break
-                    }
-                    return nil
+        original: String,
+        probeEntry: (String) -> SymlinkProbeOutcome
+    ) throws -> String {
+        var resolvedParts: [String] = []
+        var pending: [String] = normalizedAbsolutePath
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .reversed()
+            .map(String.init)
+        var hops = 0
+
+        while let part = pending.popLast() {
+            if part.isEmpty || part == "." { continue }
+            if part == ".." {
+                if !resolvedParts.isEmpty {
+                    resolvedParts.removeLast()
                 }
-                trailing.append((current as NSString).lastPathComponent)
-                let parent = (current as NSString).deletingLastPathComponent
-                if parent == current { break }
-                current = parent.isEmpty ? "/" : parent
+                continue
             }
-            if !hopped { return candidate }
+            let candidate = resolvedParts.isEmpty
+                ? "/\(part)"
+                : "/" + resolvedParts.joined(separator: "/") + "/\(part)"
+
+            switch probeEntry(candidate) {
+            case .regular, .missing:
+                resolvedParts.append(part)
+            case .unreadable:
+                throw SandboxValidationError.dangerousWorkspacePath(original)
+            case .symlink(let target):
+                hops += 1
+                guard hops <= maxSymlinkHops else {
+                    throw SandboxValidationError.dangerousWorkspacePath(original)
+                }
+                if isMacOSSyntheticRootHome(candidate: candidate, target: target) {
+                    resolvedParts.append("home")
+                    continue
+                }
+                if target.hasPrefix("/") {
+                    resolvedParts.removeAll(keepingCapacity: true)
+                }
+                let targetParts = target.split(separator: "/", omittingEmptySubsequences: true)
+                for seg in targetParts.reversed() {
+                    if seg != "." {
+                        pending.append(String(seg))
+                    }
+                }
+            }
         }
-        throw SandboxValidationError.dangerousWorkspacePath(original)
+        return resolvedParts.isEmpty ? "/" : "/" + resolvedParts.joined(separator: "/")
     }
 
-    private static func appendTrailing(_ reversedParts: [String], to base: String) -> String {
-        guard !reversedParts.isEmpty else { return normalizeLexicalAbsolutePath(base) }
-        let joined = reversedParts.reversed().reduce(base) { acc, part in
-            acc == "/" ? "/\(part)" : "\(acc)/\(part)"
+    private static func isMacOSSyntheticRootHome(candidate: String, target: String) -> Bool {
+        guard candidate.lowercased() == "/home" else { return false }
+        let trimmedTarget = target.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return trimmedTarget == "System/Volumes/Data/home"
+    }
+
+    private static func posixProbeEntry(_ path: String) -> SymlinkProbeOutcome {
+        var st = Darwin.stat()
+        if Darwin.lstat(path, &st) != 0 {
+            let err = errno
+            if err == ENOENT || err == ENOTDIR {
+                return .missing
+            }
+            return .unreadable
         }
-        return normalizeLexicalAbsolutePath(joined)
+        if (st.st_mode & S_IFMT) == S_IFLNK {
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: path),
+                  !target.isEmpty else {
+                return .unreadable
+            }
+            return .symlink(target: target)
+        }
+        return .regular
     }
 
     private static func validateImage(_ raw: String) throws {
@@ -168,8 +220,11 @@ public extension SandboxPlanRequest {
         guard raw.unicodeScalars.allSatisfy({ imageAllowedScalars.contains($0) }) else {
             throw SandboxValidationError.invalidImage(raw)
         }
-        if raw.hasPrefix("/") || raw.hasSuffix("/") || raw.hasPrefix(":") || raw.hasSuffix(":")
-            || raw.contains("..") || raw.contains("//") {
+        if raw.hasPrefix("/") || raw.hasSuffix("/")
+            || raw.hasPrefix(":") || raw.hasSuffix(":")
+            || raw.hasPrefix("@") || raw.hasSuffix("@")
+            || raw.hasPrefix(".") || raw.hasSuffix(".")
+            || raw.contains("..") || raw.contains("//") || raw.contains("@@") {
             throw SandboxValidationError.invalidImage(raw)
         }
     }

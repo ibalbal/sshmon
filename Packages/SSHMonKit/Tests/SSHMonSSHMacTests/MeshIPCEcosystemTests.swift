@@ -91,17 +91,30 @@ final class MeshIPCEcosystemTests: XCTestCase {
         let backends = try await client.listSandboxBackends(timeout: 2)
         XCTAssertEqual(backends.backends.first?.kind, .docker)
 
-        let plan = try await client.planSandbox(
-            SandboxPlanRequest(backend: .docker, workspacePath: "/home/dev/repo/", image: "alpine:3.20"),
+        let tempSafe = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-ipc-safe-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempSafe, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempSafe) }
+
+        let localPlan = try await client.planSandbox(
+            SandboxPlanRequest(backend: .docker, workspacePath: tempSafe.path + "/", image: "alpine:3.20"),
             timeout: 2
         )
-        XCTAssertTrue(plan.allowed)
-        XCTAssertEqual(plan.hardenedArgs.first, "--cap-drop=ALL")
+        XCTAssertTrue(localPlan.allowed)
+        XCTAssertEqual(localPlan.hardenedArgs.first, "--cap-drop=ALL")
+
+        // Remote Linux path skips local filesystem probing when resolveSymlinks: false.
+        let remotePlan = try await client.planSandbox(
+            SandboxPlanRequest(backend: .docker, workspacePath: "/home/dev/repo/", image: "alpine:3.20"),
+            resolveSymlinks: false,
+            timeout: 2
+        )
+        XCTAssertTrue(remotePlan.allowed)
 
         let instances = try await client.listSandboxInstances(timeout: 2)
         XCTAssertEqual(instances.instances.map(\.id), ["sb-1"])
 
-        XCTAssertEqual(recorded.lines.count, 5)
+        XCTAssertEqual(recorded.lines.count, 6)
     }
 
     private func makeMockClient(

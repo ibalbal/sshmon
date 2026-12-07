@@ -82,7 +82,7 @@ public enum AuditChainLocalVerifier {
                     checkedCount: validCount,
                     headSeq: lastValidSeq,
                     headHash: lastValidHash,
-                    firstBrokenSeq: expectedSeq,
+                    firstBrokenSeq: max(1, min(entry.seq, expectedSeq)),
                     error: "expected seq \(expectedSeq), found \(entry.seq)"
                 )
             }
