@@ -6,6 +6,12 @@ import SSHMonCore
 private enum AppModelWorkbenchStorage {
     static let states = NSMapTable<AppModel, WorkbenchState>.weakToStrongObjects()
 
+    /// Cached once without calling blocking `Host.current()` mDNS resolution on `@MainActor`.
+    static let cachedLocalHostSubtitle: String = {
+        let hostName = ProcessInfo.processInfo.hostName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return hostName.isEmpty ? "localhost" : hostName
+    }()
+
     static func state(for model: AppModel) -> WorkbenchState {
         if let existing = states.object(forKey: model) {
             return existing
@@ -34,6 +40,21 @@ extension AppModel {
         }
         let selected = workbenchState.selectedNodeID
         return states[selected] != nil ? selected : nil
+    }
+
+    /// Resolves the remote root-tab `SSHTerminalSession.id` currently targeted inside `WorkbenchRootView`.
+    var activeWorkbenchRemoteSessionID: UUID? {
+        let wb = workbenchState
+        guard wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID,
+              states[wb.selectedNodeID] != nil else {
+            return nil
+        }
+        if let selected = wb.selectedSessionID,
+           let match = terminalSessions.first(where: { $0.id == selected || $0.splitContainer.contains(selected) }),
+           match.server.id == wb.selectedNodeID || match.splitContainer.allServerIDs.contains(wb.selectedNodeID) {
+            return match.id
+        }
+        return existingTerminalSession(for: wb.selectedNodeID)?.id
     }
 
     /// Unified execution-node tree with **`This Mac`** always pinned first (`.local`),
@@ -68,7 +89,7 @@ extension AppModel {
             id: WorkbenchNodeItem.localMacNodeID,
             serverID: nil,
             name: "This Mac",
-            subtitle: Host.current().localizedName ?? "localhost",
+            subtitle: AppModelWorkbenchStorage.cachedLocalHostSubtitle,
             tier: .local,
             isLocal: true,
             isOnline: true,
@@ -190,156 +211,5 @@ extension AppModel {
         case .unstarted, .idlePrompt:
             return .idle
         }
-    }
-
-    // MARK: - Window & Session Actions
-
-    @discardableResult
-    func openPrimaryWorkbenchWindow(selecting hostID: UUID? = nil, focus: Bool = true) -> WorkbenchWindowController {
-        let wb = workbenchState
-        if let hostID, states[hostID] != nil {
-            wb.selectedNodeID = hostID
-            wb.expandedNodeIDs.insert(hostID)
-            selectedID = hostID
-        } else if hostID == WorkbenchNodeItem.localMacNodeID {
-            wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-            wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
-        }
-        let controller: WorkbenchWindowController
-        if let existing = wb.windowController {
-            controller = existing
-        } else {
-            let created = WorkbenchWindowController(model: self)
-            wb.windowController = created
-            controller = created
-        }
-        controller.present(focus: focus)
-        return controller
-    }
-
-    func selectLocalWorkbenchNode(openWindow: Bool = false) {
-        let wb = workbenchState
-        wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
-        wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
-        wb.selectedSessionID = wb.localSessions.last?.id
-        if openWindow {
-            _ = openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: true)
-        }
-    }
-
-    func selectWorkbenchNode(_ nodeID: UUID) {
-        let wb = workbenchState
-        wb.selectedNodeID = nodeID
-        wb.expandedNodeIDs.insert(nodeID)
-        if nodeID == WorkbenchNodeItem.localMacNodeID {
-            wb.selectedSessionID = wb.localSessions.last?.id
-        } else if states[nodeID] != nil {
-            selectedID = nodeID
-            wb.selectedSessionID = existingTerminalSession(for: nodeID)?.id
-        }
-        refreshDetailVisibility()
-    }
-
-    func selectWorkbenchSession(nodeID: UUID, sessionID: UUID) {
-        let wb = workbenchState
-        wb.selectedNodeID = nodeID
-        wb.selectedSessionID = sessionID
-        wb.expandedNodeIDs.insert(nodeID)
-        if nodeID != WorkbenchNodeItem.localMacNodeID, states[nodeID] != nil {
-            selectedID = nodeID
-            setActiveTerminalTab(sessionID)
-            if let term = session(byTabID: sessionID), let win = wb.windowController?.window {
-                term.isPresented = true
-                term.activate(in: win, focus: true)
-            }
-        }
-        refreshDetailVisibility()
-    }
-
-    func presentWorkbenchQuickLauncher(for nodeID: UUID? = nil) {
-        let wb = workbenchState
-        wb.quickLauncherNodeID = nodeID ?? WorkbenchNodeItem.localMacNodeID
-        wb.quickLauncherPresented = true
-    }
-
-    /// Unified `⌘T` launch entry point for both **`This Mac`** and remote SSH / Mesh nodes.
-    ///
-    /// **M1a Wave 2 plug-in point**: Set `workbenchState.onSpawnLocalPTYSession` to spawn a real
-    /// local PTY managed by `airtty-netd` (`c.sock` Multi-Attach) so `This Mac` sessions survive
-    /// GUI crashes identically to remote `PEER_PTY` sessions.
-    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest) {
-        let wb = workbenchState
-        wb.selectedNodeID = request.nodeID
-        wb.expandedNodeIDs.insert(request.nodeID)
-
-        if request.nodeID == WorkbenchNodeItem.localMacNodeID {
-            if let spawnedID = wb.onSpawnLocalPTYSession?(request) {
-                wb.selectedSessionID = spawnedID
-                wb.lastLaunchNotice = nil
-                return
-            }
-            let dir = request.normalizedDirectory.isEmpty ? "~" : request.normalizedDirectory
-            let cmd = request.resolvedCommand
-            let item = WorkbenchSessionItem(
-                id: UUID(),
-                nodeID: WorkbenchNodeItem.localMacNodeID,
-                title: cmd ?? "zsh",
-                directory: dir,
-                statusText: "已就绪（M1a Wave 2 将通过 airtty-netd c.sock 挂载本地持久化 PTY）",
-                isConnected: false,
-                isDetached: false,
-                hasUnreadOutput: false,
-                isLocalScaffold: true,
-                launchCommand: cmd,
-                agentKind: request.preset.agentKind,
-                turnState: .idle,
-                pendingApproval: nil
-            )
-            wb.localSessions.append(item)
-            wb.selectedSessionID = item.id
-            wb.lastLaunchNotice = "已在 This Mac 创建「\(item.title)」工作区会话（目录：\(dir)）。"
-            return
-        }
-
-        guard states[request.nodeID] != nil,
-              let created = createAdditionalTerminalSession(for: request.nodeID) else {
-            return
-        }
-        let dir = request.normalizedDirectory
-        if !dir.isEmpty && dir != "~" {
-            created.queueInitialDirectory(dir)
-        }
-        wb.selectedSessionID = created.id
-        wb.lastLaunchNotice = nil
-        selectedID = request.nodeID
-        if let cmd = request.resolvedCommand {
-            created.sendShellCommand(cmd, execute: true)
-        }
-        if let win = wb.windowController?.window {
-            created.isPresented = true
-            created.activate(in: win, focus: true)
-        } else {
-            _ = openWorkspaceTerminal(for: request.nodeID, inNewWindow: false)
-        }
-        notifyWorkspaceSessionsChanged()
-    }
-
-    func focusWorkbenchApproval(_ approval: WorkbenchPendingApproval) {
-        selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID)
-        openPrimaryWorkbenchWindow(selecting: approval.nodeID, focus: true)
-    }
-
-    func resolveWorkbenchApproval(_ approval: WorkbenchPendingApproval, decision: WorkbenchApprovalDecision) {
-        let wb = workbenchState
-        // Hard safety invariant (N8): never grant workspace-wide allow for Tier C high-risk actions.
-        let effectiveDecision: WorkbenchApprovalDecision = (decision == .allowWorkspace && !approval.allowsWorkspaceGrant)
-            ? .allowOnce
-            : decision
-        if effectiveDecision == .allowWorkspace {
-            wb.workspaceAllowedRules.insert(approval.workspaceRuleKey)
-            wb.autoApprovedCount += 1
-        }
-        wb.pendingApprovals.removeAll { $0.id == approval.id }
-        wb.onResolveApproval?(approval, effectiveDecision)
     }
 }

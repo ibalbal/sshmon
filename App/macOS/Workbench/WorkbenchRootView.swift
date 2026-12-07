@@ -56,12 +56,29 @@ struct WorkbenchRootView: View {
     }
 
     private var activePendingApproval: WorkbenchPendingApproval? {
-        let approvals = model.allWorkbenchPendingApprovals
-        if let sessionID = activeRemoteTerminal?.id ?? activeLocalSession?.id,
-           let exact = approvals.first(where: { $0.sessionID == sessionID }) {
-            return exact
+        Self.matchingApproval(
+            in: model.allWorkbenchPendingApprovals,
+            remoteTerminal: activeRemoteTerminal,
+            localSession: activeLocalSession
+        )
+    }
+
+    /// Matches strictly against the active terminal pane (or its split panes) so an approval
+    /// from session A on the same node never leaks inside session B's terminal pane.
+    static func matchingApproval(
+        in approvals: [WorkbenchPendingApproval],
+        remoteTerminal: SSHTerminalSession?,
+        localSession: WorkbenchSessionItem?
+    ) -> WorkbenchPendingApproval? {
+        if let remote = remoteTerminal {
+            return approvals.first {
+                $0.sessionID == remote.id || remote.splitContainer.contains($0.sessionID)
+            }
         }
-        return approvals.first(where: { $0.nodeID == activeNode.id })
+        if let local = localSession {
+            return approvals.first { $0.sessionID == local.id }
+        }
+        return nil
     }
 
     var body: some View {
@@ -173,14 +190,10 @@ struct WorkbenchRootView: View {
                         }
                     },
                     selectTab: { tabID in
-                        state.selectedSessionID = tabID
-                        model.setActiveTerminalTab(tabID)
+                        model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: tabID)
                     },
                     closeTab: { tabID in
-                        model.removeIdleDuplicateSessionIfUnused(tabID)
-                        if state.selectedSessionID == tabID {
-                            state.selectedSessionID = model.sessions(for: hostState.server.id).last?.id
-                        }
+                        model.requestCloseWorkbenchRemoteTab(tabID)
                     },
                     addSameServerTab: { model.presentWorkbenchQuickLauncher(for: activeNode.id) },
                     openServerTab: { model.selectWorkbenchNode($0) },

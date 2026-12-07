@@ -68,6 +68,15 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         } else {
             window.orderFront(nil)
         }
+        model.syncWorkbenchPresentedRemoteSession(
+            to: model.activeWorkbenchRemoteSessionID,
+            activateIn: window,
+            focus: focus
+        )
+        let wb = model.workbenchState
+        if wb.companionVisible, wb.companionTab == .files, model.states[wb.selectedNodeID] != nil {
+            model.ensureWorkbenchSFTPSessionPresented(for: wb.selectedNodeID)
+        }
         model.refreshDetailVisibility()
     }
 
@@ -79,11 +88,13 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         window.appearance = appearance.nativeAppearance
     }
 
-    /// Closes the primary window while keeping all live terminal & agent sessions running in background.
+    /// Closes the primary window while keeping all live terminal & agent sessions running in background,
+    /// releasing the `NSHostingController` and `windowController` reference so `AppModel` cannot leak.
     func detachAndClose() {
-        detachPresentedSessions()
         if window.isVisible || window.isMiniaturized {
             window.close()
+        } else {
+            teardownDetachedWindow()
         }
     }
 
@@ -99,17 +110,28 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     private func detachPresentedSessions() {
+        model.syncWorkbenchPresentedRemoteSession(to: nil)
+        model.syncWorkbenchPresentedSFTP(for: nil)
         for session in model.terminalSessions where session.terminal.window === window {
-            session.isPresented = false
-            session.inputFocused = false
-            session.splitContainer.syncInputFocus(windowIsKey: false)
-        }
-        for sftp in model.sftpSessions.values where sftp.isPresented {
-            if !model.workspaceWindows.contains(where: { $0.isOpenInDock && $0.sftpSession === sftp }) {
-                sftp.isPresented = false
+            if !model.isSessionPresentedOutsideWorkbench(session.id) {
+                session.isPresented = false
+                session.inputFocused = false
+                session.splitContainer.syncInputFocus(windowIsKey: false)
             }
         }
         model.notifyWorkspaceSessionsChanged()
+    }
+
+    private func teardownDetachedWindow() {
+        detachPresentedSessions()
+        // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
+        window.contentViewController = nil
+        contentInstalled = false
+        if model.workbenchState.windowController === self {
+            model.workbenchState.windowController = nil
+        }
+        model.refreshDetailVisibility()
+        model.standardWindowsDidChange?(false)
     }
 
     // MARK: - NSWindowDelegate
@@ -121,9 +143,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         persistFrame()
-        detachPresentedSessions()
-        model.refreshDetailVisibility()
-        model.standardWindowsDidChange?(false)
+        teardownDetachedWindow()
     }
 
     func windowDidMove(_ notification: Notification) { persistFrame() }

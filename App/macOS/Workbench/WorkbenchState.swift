@@ -114,6 +114,11 @@ final class WorkbenchState {
     var lastLaunchNotice: String?
 
     @ObservationIgnored var windowController: WorkbenchWindowController?
+    /// Tracks the remote `SSHTerminalSession.id` currently presented inside `WorkbenchWindow`
+    /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
+    @ObservationIgnored var presentedRemoteSessionID: UUID?
+    /// Tracks the server ID whose `SSHSFTPSession` is currently presented inside `CompanionDrawer`.
+    @ObservationIgnored var presentedSFTPHostID: UUID?
     /// M1a Wave 2 plug-in point: spawn a live local `This Mac` PTY (via `airtty-netd` `c.sock`
     /// Multi-Attach / direct `LocalProcessTerminalView`) instead of creating a scaffold entry.
     @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> UUID?)?
