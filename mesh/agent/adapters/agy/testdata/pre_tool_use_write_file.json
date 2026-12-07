@@ -1,0 +1,22 @@
+{
+  "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "workspacePaths": [
+    "/Users/dev/workspace/airtty"
+  ],
+  "transcriptPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9/transcript.jsonl",
+  "artifactDirectoryPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9",
+  "modelName": "auto",
+  "lastUserInput": "Create a helper file",
+  "hookEventName": "PreToolUse",
+  "cwd": "/Users/dev/workspace/airtty",
+  "stepIdx": 22,
+  "toolCall": {
+    "id": "toolu_agy_02",
+    "name": "write_file",
+    "args": {
+      "Path": "/Users/dev/workspace/airtty/mesh/internal/helper.go",
+      "Content": "package internal\n\nconst proprietaryFormula = \"do-not-leak-source-code\"\n",
+      "Overwrite": true
+    }
+  }
+}

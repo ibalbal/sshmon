@@ -1,0 +1,20 @@
+{
+  "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "workspacePaths": [
+    "/Users/dev/workspace/airtty"
+  ],
+  "transcriptPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9/transcript.jsonl",
+  "artifactDirectoryPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9",
+  "modelName": "auto",
+  "lastUserInput": "Run the Go adapter unit tests",
+  "hookEventName": "PostToolUse",
+  "cwd": "/Users/dev/workspace/airtty",
+  "stepIdx": 19,
+  "toolCall": {
+    "id": "toolu_agy_01",
+    "name": "run_command",
+    "args": {
+      "CommandLine": "go test -race ./agent/adapters/agy/..."
+    }
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "airtty-gate": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/airtty-hook-bridge --cli agy --event session.started --endpoint http://127.0.0.1:41900 --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/airtty-hook-bridge --cli agy --event turn.working --endpoint http://127.0.0.1:41900 --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|send_command_input|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch|browser_.*|mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/airtty-hook-bridge --cli agy --event approval.requested --endpoint http://127.0.0.1:41900 --token-env AIRTTY_HOOK_TOKEN --timeout 300s",
+            "timeout": 300
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/airtty-hook-bridge --cli agy --event turn.working --endpoint http://127.0.0.1:41900 --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/airtty-hook-bridge --cli agy --event turn.completed --endpoint http://127.0.0.1:41900 --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+        "timeout": 10
+      }
+    ]
+  }
+}

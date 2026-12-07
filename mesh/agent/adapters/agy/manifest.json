@@ -1,0 +1,65 @@
+{
+  "id": "agy",
+  "agentKind": "agy",
+  "displayName": "Antigravity CLI",
+  "binaryName": "agy",
+  "minVersion": "1.5.0",
+  "probeArgs": ["--version"],
+  "versionRegex": "(?:agy\\s+)?v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
+  "transportMode": "command_shim",
+  "timeoutUnit": "s",
+  "defaultTimeoutSec": 30,
+  "timeoutCeilingSec": 600,
+  "isolationMethod": "project_plugin_git_exclude",
+  "capabilities": {
+    "blockingApproval": true,
+    "readOnlyEvents": true,
+    "supportsWorkspaceScope": true,
+    "supportsSessionResume": false,
+    "failModeOnTimeout": "fail_closed"
+  },
+  "defaultRiskRules": [
+    {
+      "ruleId": "agy.read_files",
+      "toolPattern": "read_file|view_file|view_file_outline|view_code_item|read_resource|list_resources",
+      "actionKind": "read",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "agy.search_files",
+      "toolPattern": "grep_search|find_by_name|list_dir|search_web",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "agy.edit_files",
+      "toolPattern": "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|delete_file|apply_patch",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "agy.run_command",
+      "toolPattern": "run_command|send_command_input",
+      "actionKind": "shell",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "agy.browser",
+      "toolPattern": "browser_.*|read_url_content",
+      "actionKind": "network",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "agy.mcp_tool",
+      "toolPattern": "mcp__.*",
+      "actionKind": "other",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    }
+  ]
+}

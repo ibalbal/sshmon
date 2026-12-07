@@ -1,0 +1,17 @@
+{
+  "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "workspacePaths": [
+    "/Users/dev/workspace/airtty"
+  ],
+  "transcriptPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9/transcript.jsonl",
+  "artifactDirectoryPath": "/Users/dev/.gemini/antigravity-cli/brain/ec33ebf9",
+  "modelName": "auto",
+  "lastUserInput": "Run the Go adapter unit tests",
+  "hookEventName": "Stop",
+  "cwd": "/Users/dev/workspace/airtty",
+  "executionNum": 2,
+  "terminationReason": "ERROR",
+  "error": "upstream stream failed: Authorization: Bearer topsecretjwt1234",
+  "fullyIdle": true,
+  "continuationActive": false
+}
