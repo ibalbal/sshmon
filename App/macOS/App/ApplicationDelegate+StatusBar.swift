@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Observation
 import SSHMonCore
+import SSHMonShared
 
 extension ApplicationDelegate {
     private func statusTr(_ key: String) -> String {
@@ -91,9 +92,10 @@ extension ApplicationDelegate {
         let hasAlert = alertCount > 0
         let symbol = hasAlert ? "exclamationmark.triangle.fill" : "waveform.path.ecg.rectangle"
         if let button = statusItem.button {
+            let brand = BrandConstants.displayName
             let desc = hasAlert
-                ? AppLanguageStore.shared.trFormat("SSH Mon（%lld 台异常）", alertCount)
-                : "SSH Mon"
+                ? "\(brand)（\(alertCount) 台异常）"
+                : brand
             let img = NSImage(
                 systemSymbolName: symbol,
                 accessibilityDescription: desc
@@ -116,11 +118,12 @@ extension ApplicationDelegate {
         menu.removeAllItems()
         guard let model else { return }
         let onlineCount = model.servers.filter { model.states[$0.id]?.isMonitoring == true }.count
+        let brand = BrandConstants.displayName
         let headerText = model.isDemo
-            ? "SSH Mon · DEMO"
+            ? "\(brand) · DEMO"
             : (model.servers.isEmpty
-                ? statusTr("SSH Mon · 尚未添加主机")
-                : AppLanguageStore.shared.trFormat("SSH Mon · %lld/%lld 台在线", onlineCount, model.servers.count))
+                ? "\(brand) · 尚未添加主机"
+                : "\(brand) · \(onlineCount)/\(model.servers.count) 台在线")
         let title = NSMenuItem(title: headerText, action: nil, keyEquivalent: "")
         title.isEnabled = false
         menu.addItem(title)
@@ -244,7 +247,7 @@ extension ApplicationDelegate {
 
     @objc func openHostTerminalInNewWindow(_ sender: NSMenuItem) {
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
-            _ = model?.openWorkspaceTerminal(for: id, inNewWindow: true)
+            _ = model?.workbenchRouter.openTerminal(for: id, inNewWindow: true, focus: true)
         }
     }
 
@@ -285,7 +288,7 @@ extension ApplicationDelegate {
         model?.stopBackgroundDaemonOnNextShutdown = false
         NSApp.terminate(nil)
     }
-    @objc func addServer() { model?.selectServer(nil); openSettings() }
+    @objc func addServer() { model?.requestAddServerSheet(); openSettings() }
 
     @objc func openFleetConsole() {
         guard let model else { return }

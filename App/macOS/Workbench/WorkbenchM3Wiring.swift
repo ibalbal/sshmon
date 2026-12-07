@@ -161,7 +161,7 @@ extension AppModel {
             backend = .demo()
         } else if let ipc = meshController.client as? MeshIPCClient {
             let deviceID = meshController.status.selfNodeId.isEmpty
-                ? (Host.current().localizedName ?? "mac-local")
+                ? AppModelWorkbenchStorage.cachedLocalHostSubtitle
                 : meshController.status.selfNodeId
             backend = .live(client: ipc, fallbackDeviceId: deviceID, stateDirectory: meshController.stateDirectory)
         } else {
@@ -261,17 +261,21 @@ extension AppModel {
         workbenchEcosystemStore.openTeamGovernance(section)
     }
 
-    func openWorkbenchCompanionTab(_ tab: WorkbenchCompanionTab) {
-        workbenchState.companionTab = tab
-        workbenchState.companionVisible = true
+    func openWorkbenchCompanionTab(_ tab: WorkbenchCompanionTab, in controller: WorkbenchWindowController? = nil) {
+        let target = controller ?? workbenchWindowController
+        let state = target?.state ?? workbenchState
+        let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
+        state.companionTab = WorkbenchCompanionTab.normalizedTab(tab, isLocal: isLocal)
+        state.setCompanionVisible(true, windowWidth: target?.window.frame.width)
     }
 
     /// Resolves a local repository path for the active `This Mac` session, or `nil` for remote nodes.
-    func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem) -> String? {
+    func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem, in targetState: WorkbenchState? = nil) -> String? {
         guard node.isLocal else { return nil }
-        let wb = workbenchState
-        let session = wb.selectedSessionID.flatMap { id in wb.localSessions.first(where: { $0.id == id }) }
-            ?? wb.localSessions.first
+        let wb = targetState ?? workbenchState
+        let shared = workbenchState
+        let session = wb.selectedSessionID.flatMap { id in shared.localSessions.first(where: { $0.id == id }) }
+            ?? shared.localSessions.first
         let rawDir = session?.directory ?? FileManager.default.currentDirectoryPath
         let expanded = LocalPTYSession.resolveWorkingDirectory(rawDir)
         var isDir: ObjCBool = false

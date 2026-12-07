@@ -27,7 +27,7 @@ struct TerminalBottomStatusBar: View {
 
             if let muxBadge = session.persistentSessionMode.shortBadge, !session.isPeerDirect {
                 Text(muxBadge)
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(mint)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
@@ -63,7 +63,7 @@ struct TerminalBottomStatusBar: View {
                 if isBroadcastInputEnabled && splitPaneCount > 1 {
                     HStack(spacing: 3) {
                         Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 8.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                         Text("广播输入")
                     }
                     .foregroundStyle(TerminalActivityPalette.broadcastAmber)
@@ -73,7 +73,7 @@ struct TerminalBottomStatusBar: View {
                 if splitPaneCount > 1 {
                     HStack(spacing: 3) {
                         Image(systemName: "rectangle.split.2x1")
-                            .font(.system(size: 8.5, weight: .medium))
+                            .font(.system(size: 10, weight: .medium))
                         Text("\(splitPaneCount) 分屏")
                             .monospacedDigit()
                     }
@@ -127,7 +127,7 @@ private struct TerminalActivityStatusPill: View {
         case .waitingApproval:
             HStack(spacing: 3.5) {
                 Image(systemName: "hand.raised.fill")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(tint)
                 Text("AI 待拍板\(suffix)")
                     .fontWeight(.medium)
@@ -140,7 +140,7 @@ private struct TerminalActivityStatusPill: View {
         case .interactiveIdle:
             HStack(spacing: 3.5) {
                 Text("✦")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(tint)
                 Text("待输入\(suffix)")
                     .foregroundStyle(tint)
@@ -152,7 +152,7 @@ private struct TerminalActivityStatusPill: View {
         case .interactiveTUI:
             HStack(spacing: 4) {
                 Image(systemName: "apple.terminal")
-                    .font(.system(size: 8.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(tint)
                 Text("全屏交互\(suffix)")
                     .foregroundStyle(tint)

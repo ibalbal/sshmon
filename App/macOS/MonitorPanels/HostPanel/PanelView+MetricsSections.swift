@@ -2,6 +2,43 @@ import SwiftUI
 import SSHMonCore
 
 extension PanelView {
+    var embeddedInspectorHeader: some View {
+        HStack(spacing: 6) {
+            PanelHeaderStatusDot(model: model, terminalExpanded: true)
+            Text(hostSummary)
+                .font(.system(size: 10.5))
+                .foregroundStyle(MonitorColor.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(hostSummary)
+            Spacer(minLength: 4)
+            if !demo {
+                Button {
+                    if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
+                } label: {
+                    Image(systemName: model.isMonitoring ? "stop.fill" : "play.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(model.isMonitoring ? MonitorColor.copper : MonitorColor.mint)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true, compact: true))
+                .disabled(model.connecting || model.isManagingCredentials || model.isShuttingDown)
+                .help(model.isMonitoring ? "断开监控连接" : "开始实时监控")
+                .accessibilityLabel(model.isMonitoring ? "断开监控连接" : "开始实时监控")
+            }
+            Button { toggleHistory() } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 10.5, weight: model.historyVisible ? .semibold : .medium))
+                    .foregroundStyle(model.historyVisible ? MonitorColor.mint : MonitorColor.secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true, compact: true))
+            .help(model.historyVisible ? "收起历史曲线" : "查看历史曲线")
+            .accessibilityLabel(model.historyVisible ? "收起历史曲线" : "查看历史曲线")
+        }
+        .padding(.horizontal, horizontalInset)
+        .frame(height: 30)
+        .overlay(alignment: .bottom) { AirTTYPalette.Border.divider.frame(height: 0.75) }
+    }
+
     func resourceOverview(_ modules: [PanelModule]) -> some View {
         module {
             HStack(alignment: .top, spacing: 14 - 4 * terminalCompression) {
@@ -41,7 +78,7 @@ extension PanelView {
                 }
                 Spacer(minLength: 2)
                 temperatureMenu
-            }.font(.system(size: 9)).foregroundStyle(MonitorColor.secondary)
+            }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
         }
     }
 
@@ -50,7 +87,7 @@ extension PanelView {
             if demo { Text("每核读数在获得服务器样本后显示").font(.system(size: 10)).foregroundStyle(MonitorColor.secondary) }
             else if let cpu = model.snapshot?.cpu {
                 Text("1 / 5 / 15 分钟负载：" + cpu.loadAverages.map { String(format: "%.2f", $0) }.joined(separator: " / "))
-                    .font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary)
+                    .font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
                 if let gpu = cpu.gpuPercent {
                     HStack {
                         Text("GPU 核心利用率")
@@ -58,7 +95,7 @@ extension PanelView {
                         Text(MetricFormat.percent(gpu) + (cpu.gpuMemoryBytes.map { " · \(MetricFormat.bytes($0))" } ?? ""))
                             .monospacedDigit()
                     }
-                    .font(.system(size: 9.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(MonitorColor.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
@@ -101,7 +138,7 @@ extension PanelView {
                 Text("内存").font(.system(size: 11, weight: .medium)).foregroundStyle(MonitorColor.secondary)
                 if let level = memory?.pressureLevel, level >= 2 {
                     Text(level >= 4 ? "压力危急" : "压力偏高")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(level >= 4 ? MonitorColor.coral : MonitorColor.copper)
                 }
             }
@@ -115,7 +152,7 @@ extension PanelView {
                 Text(demo ? (model.demoMaximum ? "可用 0 B" : "可用 19.8 GB") : "可用 \(MetricFormat.bytes(memory?.availableBytes))")
                 Spacer(minLength: 1)
                 Text(demo ? "Swap 0 B" : "Swap \(MetricFormat.bytes(memory?.swapUsedBytes))")
-            }.font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary).lineLimit(1).minimumScaleFactor(0.85)
+            }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).lineLimit(1).minimumScaleFactor(0.9)
         }
     }
 
@@ -129,7 +166,7 @@ extension PanelView {
                 } label: { Text(demo ? "eth0" : (model.networkName ?? "接口待检测")).lineLimit(1) }
                     .menuStyle(.borderlessButton).fixedSize().font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
                 Spacer()
-                Text("60 秒").font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary)
+                Text("60 秒").font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
             }
             HStack(spacing: 12) {
                 rateReadout("arrow.up", text: demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond), color: MonitorColor.mint)
@@ -145,7 +182,7 @@ extension PanelView {
                     ForEach(network.addresses, id: \.self) { Text(cleanLabel($0)).textSelection(.enabled) }
                     Text("累计 ↑ \(MetricFormat.bytes(network.transmittedBytes))  ↓ \(MetricFormat.bytes(network.receivedBytes))")
                     Text("错误 ↑ \(network.transmitErrors) / ↓ \(network.receiveErrors) · 丢包 ↑ \(network.transmitDrops) / ↓ \(network.receiveDrops)")
-                }.font(.system(size: 9.5)).foregroundStyle(MonitorColor.secondary)
+                }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
             }
         }
     }
@@ -171,7 +208,7 @@ extension PanelView {
                     ForEach(model.snapshot?.volumes ?? []) { volume in Button(cleanLabel(volume.mountPoint)) { model.volumeID = volume.id } }
                 } label: {
                     Text(demo ? "根目录" : model.selectedVolume.map { $0.mountPoint == "/" ? "根目录" : cleanLabel($0.mountPoint) } ?? "挂载点")
-                        .font(.system(size: 9)).lineLimit(1).truncationMode(.middle)
+                        .font(.system(size: 10)).lineLimit(1).truncationMode(.middle)
                 }.menuStyle(.borderlessButton).frame(maxWidth: 100).foregroundStyle(MonitorColor.secondary)
                     .help(model.selectedVolume.map { cleanLabel($0.mountPoint) } ?? "选择容量挂载点")
             }
@@ -186,7 +223,7 @@ extension PanelView {
             HStack(spacing: 10) {
                 Menu {
                     ForEach(model.snapshot?.disks ?? []) { disk in Button(cleanLabel(disk.name)) { model.selectDisk(disk.id) } }
-                } label: { Text(demo ? "nvme0n1" : (model.selectedDisk?.name ?? (model.snapshot?.modules["disks"]?.availability == .unavailable ? "I/O 不可用" : "设备待检测"))).lineLimit(1).font(.system(size: 9)) }
+                } label: { Text(demo ? "nvme0n1" : (model.selectedDisk?.name ?? (model.snapshot?.modules["disks"]?.availability == .unavailable ? "I/O 不可用" : "设备待检测"))).lineLimit(1).font(.system(size: 10)) }
                     .menuStyle(.borderlessButton).frame(width: 70).foregroundStyle(MonitorColor.secondary).help("选择 IO 块设备")
                 ioReadout("读", text: demo ? "18 MB/s" : MetricFormat.rate(model.selectedDisk?.readBytesPerSecond),
                           points: demo ? demoPoints([1,3,2,4,2,5,3,4]) : model.diskReadHistory, color: MonitorColor.mint)
@@ -199,7 +236,7 @@ extension PanelView {
 
     func ioReadout(_ title: String, text: String, points: [MetricPoint], color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("\(title) \(text)").font(.system(size: 9.5)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
+            Text("\(title) \(text)").font(.system(size: 10)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.9)
             Sparkline(points: points, color: color).frame(height: 14)
         }.frame(maxWidth: .infinity, alignment: .leading).help("\(title) IO · 最近 60 秒")
     }
@@ -216,12 +253,12 @@ extension PanelView {
             }
             HStack(spacing: 12) {
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.up").font(.system(size: 9.5, weight: .semibold))
+                    Image(systemName: "arrow.up").font(.system(size: 10, weight: .semibold))
                     Text(demo ? demoUpload : MetricFormat.rate(model.selectedNetwork?.transmitBytesPerSecond))
                 }.foregroundStyle(MonitorColor.mint)
                 Spacer(minLength: 4)
                 HStack(spacing: 4) {
-                    Image(systemName: "arrow.down").font(.system(size: 9.5, weight: .semibold))
+                    Image(systemName: "arrow.down").font(.system(size: 10, weight: .semibold))
                     Text(demo ? demoDownload : MetricFormat.rate(model.selectedNetwork?.receiveBytesPerSecond))
                 }.foregroundStyle(MonitorColor.blue)
             }
@@ -255,10 +292,10 @@ extension PanelView {
             }.pickerStyle(.segmented).labelsHidden().onChange(of: model.historyPeriod) { _, _ in model.refreshStoredHistory() }
             StoredHistoryChart(points: model.storedHistory, metric: model.historyMetric, period: model.historyPeriod).frame(height: 100)
             HStack { Text(Date().addingTimeInterval(-model.historyPeriod.duration), style: .time); Spacer(); Text("现在") }
-                .font(.system(size: 8.5)).foregroundStyle(MonitorColor.secondary)
+                .font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
             HStack(spacing: 5) {
                 if model.loadingHistory { ProgressView().controlSize(.mini) }
-                Text(model.historyMessage).font(.system(size: 9)).foregroundStyle(MonitorColor.secondary)
+                Text(model.historyMessage).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
             }
         }.padding(.vertical, 12).overlay(alignment: .bottom) { separator }
     }
@@ -273,7 +310,7 @@ extension PanelView {
 
     func compactMetric(_ title: String, value: String, accent: Color = MonitorColor.text) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 9.5, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(MonitorColor.secondary)
             Text(value).font(.system(size: 16.5, weight: .semibold, design: .rounded)).foregroundStyle(accent).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 9).padding(.vertical, 7)

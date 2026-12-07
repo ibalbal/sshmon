@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Unified `⌘T` launcher sheet: choose execution node (defaults to `This Mac`, supports any
-/// remote SSH / SMLD / Mesh host), working directory, and command preset in one single surface.
+/// Unified `⌥⌘T` launcher sheet: choose execution node (defaults to `This Mac`, supports any
+/// remote SSH / LAN / Direct host), working directory, and command preset in one surface.
 /// Zero AI-vs-Terminal mode split.
 struct WorkbenchQuickLauncherSheet: View {
     let nodes: [WorkbenchNodeItem]
@@ -74,7 +74,7 @@ struct WorkbenchQuickLauncherSheet: View {
                     .foregroundStyle(MonitorColor.secondary)
             }
             Spacer()
-            Text("⌘T")
+            Text("⌥⌘T")
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .foregroundStyle(MonitorColor.secondary)
                 .padding(.horizontal, 6)
@@ -96,11 +96,18 @@ struct WorkbenchQuickLauncherSheet: View {
                             selectedNodeID = node.id
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: node.tier.symbolName)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(active ? MonitorColor.mint : MonitorColor.secondary)
+                                PixelSpriteView(
+                                    rawSpriteID: node.spriteID,
+                                    pose: node.aggregatedSpritePose,
+                                    size: 20,
+                                    isLocal: node.isLocal,
+                                    isPeerDirect: node.isPeerDirect,
+                                    isJump: node.isJump,
+                                    nameHint: node.nameHint,
+                                    isDecorative: true
+                                )
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(node.name)
+                                    Text(verbatim: node.name)
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(MonitorColor.text)
                                     Text(node.tier.badgeLabel)

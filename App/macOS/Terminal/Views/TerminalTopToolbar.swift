@@ -182,7 +182,7 @@ struct TerminalTopToolbar: View {
                             Image(systemName: "server.rack")
                                 .font(.system(size: 10, weight: .medium))
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 7, weight: .bold))
+                                .font(.system(size: 10, weight: .semibold))
                         }
                         .foregroundStyle(secondary)
                         .padding(.horizontal, 4)

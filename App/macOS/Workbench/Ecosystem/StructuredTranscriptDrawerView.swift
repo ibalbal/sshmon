@@ -70,7 +70,7 @@ struct StructuredTranscriptDrawerView: View {
                 symbol: "eye",
                 tint: MonitorColor.secondary
             )
-            .help(Text(verbatim: "D4 只读伴生时间线：不替代原生终端输入"))
+            .help(Text(verbatim: "只读伴生时间线：不替代原生终端输入"))
 
             Spacer(minLength: 4)
 

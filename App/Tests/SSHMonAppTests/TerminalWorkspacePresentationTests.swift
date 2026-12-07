@@ -42,23 +42,25 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         dock.session.open(b)
         XCTAssertNil(model.existingTerminalSession(for: b), "Switching monitor preview must not create or authenticate a shell")
 
-        // Opening Terminal dismisses hover preview and opens one shared standard macOS Workspace window (Option A).
+        // Opening Terminal dismisses hover preview and opens one unified WorkbenchWindow.
         dock.openTerminal(for: a)
         XCTAssertFalse(dock.preview.isVisible)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        XCTAssertTrue(model.workspaceWindows.isEmpty)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        defer { workbench.detachAndClose() }
         let first = try XCTUnwrap(model.existingTerminalSession(for: a))
         first.terminal.feed(text: "\r\nretained-session-A\r\n")
-        XCTAssertTrue(workspace.window.canBecomeMain)
-        XCTAssertEqual(workspace.window.level, .normal)
-        XCTAssertTrue(workspace.monitorCollapsed)
-        XCTAssertEqual(workspace.presentation.monitorWidth, 0)
+        XCTAssertTrue(workbench.window.canBecomeMain)
+        XCTAssertEqual(workbench.window.level, .normal)
+        XCTAssertEqual(workbench.state.selectedNodeID, a)
         XCTAssertEqual(model.states[a]?.connectionGeneration, monitorGeneration)
         XCTAssertFalse(model.states[a]?.connecting ?? true)
 
-        // Opening Terminal for Server B merges into the SAME standard Workspace window as a tab.
+        // Opening Terminal for Server B merges into the SAME unified WorkbenchWindow.
         dock.openTerminal(for: b)
-        XCTAssertEqual(model.workspaceWindows.count, 1)
-        XCTAssertEqual(workspace.openTabs.count, 2)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        XCTAssertEqual(model.terminalSessions.count, 2)
+        XCTAssertEqual(workbench.state.selectedNodeID, b)
         XCTAssertTrue(buffer(first.terminal).contains("retained-session-A"))
 
         dock.shutdown()
@@ -137,20 +139,21 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertTrue(dock.panel.isVisible)
 
-        // Opening Terminal opens a real standard NSWindow that stays visible when switching apps.
+        // Opening Terminal opens unified standard WorkbenchWindow that stays visible when switching apps.
         dock.openTerminal(for: id)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
-        let shell = try XCTUnwrap(workspace.terminalSession)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         shell.terminal.feed(text: "retained-after-app-switch")
-        XCTAssertEqual(workspace.window.level, .normal)
-        XCTAssertTrue(workspace.window.canBecomeMain)
+        XCTAssertEqual(workbench.window.level, .normal)
+        XCTAssertTrue(workbench.window.canBecomeMain)
         dock.applicationActivated(processIdentifier: -1)
         dock.closeIfOutside()
-        XCTAssertTrue(workspace.window.isVisible, "Standard Workspace window must stay visible when switching apps")
+        XCTAssertTrue(workbench.window.isVisible, "Workbench window must stay visible when switching apps")
         XCTAssertTrue(buffer(shell.terminal).contains("retained-after-app-switch"))
 
-        // Closing the Workspace window (Option B) disconnects and cleans up its tabs.
-        workspace.forceCloseAndDisconnect()
+        // Closing the active tab removes the session; detaching closes the window.
+        model.closeWorkbenchRemoteTab(shell.id)
+        workbench.detachAndClose()
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
         XCTAssertEqual(model.sessions(for: id).count, 0)
         dock.shutdown(); await model.shutdown()
@@ -167,26 +170,27 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
 
         // Opening terminal on A shows green terminal badge in Monitor Dock via model.workspaceTerminalOpenHostIDs.
         dock.openTerminal(for: a)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
         XCTAssertTrue(model.workspaceTerminalOpenHostIDs.contains(a))
         XCTAssertFalse(dock.preview.isVisible)
 
-        // Hovering/opening B in Monitor Dock stays pure floating monitor preview without touching workspace A.
+        // Hovering/opening B in Monitor Dock stays pure floating monitor preview without touching workbench A.
         dock.session.open(b)
         try await settle(dock.presentation)
         XCTAssertEqual(dock.session.previewID, b)
         XCTAssertTrue(dock.preview.isVisible)
-        XCTAssertTrue(workspace.window.isVisible)
+        XCTAssertTrue(workbench.window.isVisible)
 
         // Clicking terminal for A again dismisses hover preview and brings existing tab A to front without duplicating it.
-        let initialTabID = workspace.terminalSession?.id
+        let initialTabID = try XCTUnwrap(model.existingTerminalSession(for: a)).id
         dock.openTerminal(for: a)
         XCTAssertFalse(dock.preview.isVisible)
-        XCTAssertEqual(workspace.openTabs.count, 1)
-        XCTAssertEqual(workspace.terminalSession?.id, initialTabID)
+        XCTAssertEqual(model.sessions(for: a).count, 1)
+        XCTAssertEqual(workbench.state.selectedSessionID, initialTabID)
 
-        // Explicitly closing the workspace disconnects and clears the badge.
-        workspace.forceCloseAndDisconnect()
+        // Explicitly closing the tab and detaching clears the badge.
+        model.closeWorkbenchRemoteTab(initialTabID)
+        workbench.detachAndClose()
         XCTAssertFalse(model.workspaceTerminalOpenHostIDs.contains(a))
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
 
@@ -311,15 +315,16 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         dock.revealDrawer(focus: false, animated: false)
         let id = model.servers[0].id
         dock.openTerminal(for: id)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
-        let shell = try XCTUnwrap(workspace.terminalSession)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        defer { workbench.detachAndClose() }
+        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         shell.terminal.feed(text: "pinned-session-content")
 
         dock.applicationActivated(processIdentifier: -1)
         dock.closeIfOutside()
-        XCTAssertTrue(workspace.window.isVisible, "Standard Workspace window must stay visible when switching apps")
+        XCTAssertTrue(workbench.window.isVisible, "Workbench window must stay visible when switching apps")
         XCTAssertTrue(shell.isPresented)
-        XCTAssertEqual(shell.terminal.window, workspace.window)
+        XCTAssertEqual(shell.terminal.window, workbench.window)
         XCTAssertTrue(buffer(shell.terminal).contains("pinned-session-content"))
 
         dock.shutdown()
@@ -356,10 +361,11 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let id = model.servers[0].id
         dock.session.open(id)
 
-        // Open terminal in standard Workspace window; columns/rows must already match final geometry BEFORE process start.
+        // Open terminal in unified WorkbenchWindow; columns/rows must already match final geometry BEFORE process start.
         dock.openTerminal(for: id)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
-        let shell = try XCTUnwrap(workspace.terminalSession)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        defer { workbench.detachAndClose() }
+        let shell = try XCTUnwrap(model.existingTerminalSession(for: id))
         let preSettleCols = shell.columns
         let preSettleRows = shell.rows
         XCTAssertGreaterThan(preSettleCols, 60)
@@ -371,7 +377,7 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
             + "\r \r"
         shell.terminal.feed(text: promptSP + "deploy@prod ~/app \u{e0b0} ")
 
-        workspace.window.contentView?.layoutSubtreeIfNeeded()
+        workbench.window.contentView?.layoutSubtreeIfNeeded()
         shell.refreshDimensions()
 
         XCTAssertEqual(shell.columns, preSettleCols, "Columns must not jump after layout settles")

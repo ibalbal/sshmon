@@ -66,6 +66,7 @@ final class AppModel {
     var hasOpenStandardWorkspaceWindows: Bool {
         _ = workspaceRevision
         return workspaceWindows.contains(where: \.isOpenInDock)
+            || workbenchWindows.contains(where: \.isOpenInDock)
     }
     var primaryWorkspaceWindow: WorkspaceWindowController? {
         _ = workspaceRevision
@@ -73,11 +74,26 @@ final class AppModel {
     }
     var workspaceTerminalOpenHostIDs: Set<UUID> {
         _ = workspaceRevision
-        return workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openTerminalHostIDs) }
+        var ids = workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openTerminalHostIDs) }
+        if workbenchWindows.contains(where: \.isOpenInDock) {
+            for session in terminalSessions {
+                ids.insert(session.server.id)
+                for pane in session.splitContainer.panes {
+                    ids.insert(pane.server.id)
+                }
+            }
+        }
+        return ids
     }
     var workspaceSFTPOpenHostIDs: Set<UUID> {
         _ = workspaceRevision
-        return workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openSFTPHostIDs) }
+        var ids = workspaceWindows.reduce(into: Set<UUID>()) { $0.formUnion($1.openSFTPHostIDs) }
+        for controller in workbenchWindows where controller.isOpenInDock {
+            if let hostID = controller.state.presentedSFTPHostID {
+                ids.insert(hostID)
+            }
+        }
+        return ids
     }
 
     init(isDemo: Bool,

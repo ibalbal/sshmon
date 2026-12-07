@@ -21,35 +21,43 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         XCTAssertEqual(monitorOnlyWidth, 320, accuracy: 1)
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
 
-        // 2. Click SFTP on Monitor -> dismisses hover preview & opens standard macOS Workspace window with [Monitor | SFTP]
+        // 2. Click SFTP on Monitor -> dismisses hover preview & opens unified WorkbenchWindow on `文件` inspector tab
         dock.openSFTP(for: hostID)
         XCTAssertFalse(dock.preview.isVisible, "Opening SFTP must dismiss floating hover preview")
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
-        XCTAssertTrue(workspace.window.canBecomeMain)
-        XCTAssertTrue(workspace.window.styleMask.contains(.miniaturizable))
-        XCTAssertEqual(workspace.window.level, .normal)
-        XCTAssertNotNil(workspace.presentation.sftp)
-        XCTAssertNil(workspace.presentation.terminal)
-        XCTAssertTrue(workspace.window.isVisible)
+        XCTAssertTrue(model.workspaceWindows.isEmpty, "Default routing must open WorkbenchWindow, not legacy WorkspaceWindowController")
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        XCTAssertTrue(workbench.window.canBecomeMain)
+        XCTAssertTrue(workbench.window.styleMask.contains(.miniaturizable))
+        XCTAssertEqual(workbench.window.level, .normal)
+        XCTAssertTrue(workbench.state.companionVisible)
+        XCTAssertEqual(workbench.state.companionTab, .files)
+        XCTAssertTrue(model.existingSFTPSession(for: hostID)?.isPresented ?? false)
+        XCTAssertNil(model.existingTerminalSession(for: hostID))
+        XCTAssertTrue(workbench.window.isVisible)
 
-        // 3. Open SSH Terminal -> merges into same standard Workspace window as [Monitor | Terminal | SFTP]
+        // 3. Open SSH Terminal -> merges into same unified WorkbenchWindow with terminal stage + SFTP inspector
         dock.openTerminal(for: hostID)
-        XCTAssertEqual(model.workspaceWindows.count, 1)
-        XCTAssertNotNil(workspace.presentation.terminal)
-        XCTAssertNotNil(workspace.presentation.sftp)
-        XCTAssertGreaterThan(workspace.window.frame.width, 900)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        XCTAssertTrue(model.existingTerminalSession(for: hostID)?.isPresented ?? false)
+        XCTAssertTrue(workbench.state.companionVisible)
+        XCTAssertEqual(workbench.state.companionTab, .files)
+        XCTAssertGreaterThan(workbench.window.frame.width, 900)
 
-        // 4. Collapse Terminal ONLY while SFTP is open -> keeps SFTP open in the Workspace window
-        workspace.collapseTerminal()
-        XCTAssertNil(workspace.presentation.terminal)
-        XCTAssertNotNil(workspace.presentation.sftp)
+        // 4. Close Terminal tab ONLY while SFTP is open -> keeps SFTP inspector open in WorkbenchWindow
+        let openedTerm = try XCTUnwrap(model.existingTerminalSession(for: hostID))
+        model.closeWorkbenchRemoteTab(openedTerm.id)
+        XCTAssertNil(model.existingTerminalSession(for: hostID))
+        XCTAssertTrue(workbench.state.companionVisible)
+        XCTAssertEqual(workbench.state.companionTab, .files)
 
-        // 5. Reopen Terminal, then close SFTP ONLY -> returns to [Monitor | Terminal] without closing Terminal
+        // 5. Reopen Terminal, then close SFTP inspector ONLY -> terminal stays open and visible
         dock.openTerminal(for: hostID)
-        workspace.collapseSFTP()
-        XCTAssertNotNil(workspace.presentation.terminal)
-        XCTAssertNil(workspace.presentation.sftp)
-        XCTAssertTrue(workspace.window.isVisible)
+        model.workbenchRouter.toggleInspectorTab(.files, in: workbench)
+        XCTAssertTrue(model.existingTerminalSession(for: hostID)?.isPresented ?? false)
+        XCTAssertFalse(workbench.state.companionVisible)
+        XCTAssertTrue(workbench.window.isVisible)
+
+        workbench.detachAndClose()
 
         dock.shutdown()
         await model.shutdown()
@@ -193,12 +201,21 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        defer { workbench.detachAndClose() }
 
-        // 1. Interactive divider column width adjustment
-        workspace.presentation.applyInteractiveColumnWidths(monitorWidth: 260, sftpWidth: 380)
-        XCTAssertEqual(workspace.presentation.monitorWidth, 260, accuracy: 0.5)
-        XCTAssertEqual(workspace.presentation.sftpWidth, 380, accuracy: 0.5)
+        // 1. Interactive divider column width adjustment (persisted on WorkbenchState & clamped safely)
+        workbench.state.sidebarWidth = 260
+        workbench.state.setPreferredInspectorWidth(380)
+        let resolved = WorkbenchLayoutMetrics.resolveColumns(
+            windowWidth: 1280,
+            sidebarVisible: true,
+            inspectorVisible: true,
+            preferredSidebar: workbench.state.sidebarWidth,
+            preferredInspector: workbench.state.preferredInspectorWidth
+        )
+        XCTAssertEqual(resolved.sidebarWidth, 260, accuracy: 0.5)
+        XCTAssertEqual(resolved.inspectorWidth, 380, accuracy: 0.5)
 
         let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
         sftp.navigate(to: "/etc/nginx")
@@ -287,7 +304,9 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let hostID = model.servers[0].id
         dock.openTerminal(for: hostID)
         dock.openSFTP(for: hostID)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let workbench = try XCTUnwrap(model.workbenchWindowController)
+        defer { workbench.detachAndClose() }
+        workbench.window.contentView?.layoutSubtreeIfNeeded()
 
         // 1. Shell path escaping for Finder & SFTP drag-into-terminal
         XCTAssertEqual(
@@ -311,21 +330,25 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         XCTAssertFalse(firstTab.terminal.confirmMultilinePasteEnabled)
 
         // 3. iTerm2 terminal tab keyboard shortcuts (Cmd+T, Cmd+Shift+[/], Cmd+1..9, Cmd+W)
+        try await Task.sleep(for: .milliseconds(50))
+        workbench.window.contentView?.layoutSubtreeIfNeeded()
         firstTab.onTabShortcut?(.newSameServerTab)
         let hostTabs = model.sessions(for: hostID)
         XCTAssertEqual(hostTabs.count, 2)
         let secondTab = try XCTUnwrap(hostTabs.last)
-        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
 
+        try await Task.sleep(for: .milliseconds(30))
+        workbench.window.contentView?.layoutSubtreeIfNeeded()
         secondTab.onTabShortcut?(.stepTab(-1))
-        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
 
         firstTab.onTabShortcut?(.selectIndex(9)) // Cmd+9 jumps to last tab
-        XCTAssertEqual(workspace.terminalSession?.id, secondTab.id)
+        XCTAssertEqual(workbench.state.selectedSessionID, secondTab.id)
 
-        secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab from visible tab bar
-        XCTAssertEqual(workspace.openTabs.map(\.id), [firstTab.id])
-        XCTAssertEqual(workspace.terminalSession?.id, firstTab.id)
+        secondTab.onTabShortcut?(.closeCurrentTab) // Cmd+W closes only active tab
+        XCTAssertEqual(model.sessions(for: hostID).map(\.id), [firstTab.id])
+        XCTAssertEqual(workbench.state.selectedSessionID, firstTab.id)
 
         // 4. Monitoring -> Terminal closed-loop command dispatch
         model.runTerminalCommand(for: hostID, command: "docker logs -f --tail 100 'api-server'", execute: true)

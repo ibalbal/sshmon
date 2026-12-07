@@ -75,7 +75,7 @@ struct TerminalStickyCommandBannerSlot: View {
                     .fill(TerminalActivityPalette.coralRed)
                     .frame(width: 6, height: 6)
                 Text("\(exitCode)")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(TerminalActivityPalette.coralRed)
             }
         } else {

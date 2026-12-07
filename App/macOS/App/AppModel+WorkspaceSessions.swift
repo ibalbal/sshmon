@@ -40,10 +40,17 @@ extension AppModel {
             ownerWorkspace.openTabInCurrentDirectory(from: sourceTabID)
             return
         }
+        if let ownerWorkbench = workbenchWindows.first(where: {
+            $0.state.presentedRemoteSessionID == sourceTabID || $0.state.selectedSessionID == sourceTabID
+        }) ?? workbenchWindowController {
+            workbenchRouter.openTabInCurrentDirectory(in: ownerWorkbench, fromSessionID: sourceTabID)
+            return
+        }
         if let strip {
             strip.session.openTabInCurrentDirectory(from: sourceTabID)
             return
         }
+        workbenchRouter.openTabInCurrentDirectory(fromSessionID: sourceTabID)
     }
 
     func notifyWorkspaceSessionsChanged() {
@@ -358,35 +365,37 @@ extension AppModel {
     }
 
     func openSFTP(for id: UUID, toggle: Bool = true) {
-        _ = openWorkspaceSFTP(for: id, inNewWindow: false)
+        _ = workbenchRouter.openSFTP(for: id, toggleIfAlreadyShowing: toggle, focus: true)
     }
 
     func detachWorkspace(for id: UUID, expandTerminal: Bool, expandSFTP: Bool) {
         guard !isUpdatingServers, states[id] != nil else { return }
         strip?.handoffTerminalPreview(for: id)
-        if expandTerminal || expandSFTP {
-            if expandTerminal {
-                _ = openWorkspaceTerminal(for: id, inNewWindow: false)
+        if expandTerminal {
+            let controller = workbenchRouter.openTerminal(for: id, focus: true)
+            if expandSFTP, let controller {
+                _ = workbenchRouter.openSFTP(for: id, in: controller, focus: true)
             }
-            if expandSFTP {
-                _ = openWorkspaceSFTP(for: id, inNewWindow: false)
-            }
+            refreshDetailVisibility()
             return
         }
-        // N3 retirement: per-host independent floating monitor windows are gone; route to primary WorkbenchWindow.
+        if expandSFTP {
+            _ = workbenchRouter.openSFTP(for: id, focus: true)
+            refreshDetailVisibility()
+            return
+        }
         openPrimaryWorkbenchWindow(selecting: id, focus: true)
         refreshDetailVisibility()
     }
 
     func openTerminal(for id: UUID, toggle: Bool = true) {
-        _ = openWorkspaceTerminal(for: id, inNewWindow: false)
+        _ = toggle
+        _ = workbenchRouter.openTerminal(for: id, focus: true)
     }
 
     func runTerminalCommand(for id: UUID, command: String, execute: Bool = true) {
         guard !isUpdatingServers else { return }
-        if let controller = openWorkspaceTerminal(for: id, inNewWindow: false) {
-            controller.terminalSession?.sendShellCommand(command, execute: execute)
-        }
+        workbenchRouter.runTerminalCommand(for: id, command: command, execute: execute)
     }
 
     func discardTerminal(for id: UUID) {
@@ -414,8 +423,7 @@ extension AppModel {
 
     func showTerminalPreview() {
         guard isDemo, let id = selectedID else { return }
-        showStrip()
-        _ = openWorkspaceTerminal(for: id)
+        _ = workbenchRouter.openTerminal(for: id, focus: true)
     }
 
     // MARK: - Mesh Direct Upgrade Coordination

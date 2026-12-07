@@ -2,144 +2,235 @@ import Foundation
 import SwiftUI
 import SSHMonCore
 
-/// Compact single-line companion host telemetry strip embedded at the bottom of MainStage.
-/// Embodies "Monitoring as Companion Highlight": low visual weight, always glanceable.
+/// Single `26pt` read-only bottom status bar shared across both `This Mac` and remote SSH nodes.
+///
+/// Design invariants (`windows.md › Desktop`):
+/// - Latency / RTT and live CPU / RAM / Disk telemetry live strictly here (never in the top bar).
+/// - Local `This Mac` metrics come exclusively from `LocalMacTelemetrySnapshot` (sampled off `@MainActor`
+///   by `LocalMacTelemetrySampler`; zero synchronous `statfs` or `FileManager` I/O inside `body`).
+/// - Hides `GPU —` and `自动批: 0` noise unconditionally.
+/// - Critical blocking actions (approvals, reconnect) stay in floating/top-stage overlays, never here.
 struct WorkbenchTelemetryFooterBar: View {
     let node: WorkbenchNodeItem
     let hostState: HostState?
-    let autoApprovedCount: Int
-    var gpuPercent: Double? = nil
+    let localTelemetry: LocalMacTelemetrySnapshot
+    let sidebarVisible: Bool
+    let activeRemoteTerminal: SSHTerminalSession?
+    let activeLocalPTY: LocalPTYSession?
     var quotaSnapshot: AgentQuotaSnapshot? = nil
-    var onTapAutoApprovalAudit: (() -> Void)? = nil
     var onTapTelemetryDrawer: (() -> Void)? = nil
+
+    private var focusedRemotePane: SSHTerminalSession? {
+        activeRemoteTerminal?.splitContainer.activeSession(fallback: activeRemoteTerminal!)
+    }
+
+    private var splitPaneCount: Int {
+        activeRemoteTerminal?.splitContainer.paneCount ?? 1
+    }
+
+    private var isBroadcastActive: Bool {
+        guard let remote = activeRemoteTerminal else { return false }
+        return remote.splitContainer.hasSplits && remote.splitContainer.isBroadcastInputEnabled
+    }
+
+    private var hasCrossServerSplit: Bool {
+        guard let remote = activeRemoteTerminal else { return false }
+        return remote.splitContainer.allServerIDs.count > 1
+    }
+
+    private var showsNodeName: Bool {
+        !sidebarVisible || hasCrossServerSplit
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            nodeBadge
+            leftLinkSegment
+                .fixedSize(horizontal: true, vertical: false)
 
-            divider
+            Spacer(minLength: 8)
 
-            metricSlot(label: "CPU", value: cpuText, tint: cpuTint)
-            metricSlot(label: "RAM", value: ramText, tint: MonitorColor.blue)
-            metricSlot(label: "GPU", value: gpuText, tint: MonitorColor.secondary)
-            metricSlot(label: "Disk", value: diskText, tint: MonitorColor.secondary)
+            telemetrySegment
 
-            divider
+            Spacer(minLength: 8)
 
-            metricSlot(label: "RTT", value: rttText, tint: rttTint)
-
-            Spacer(minLength: 6)
-
-            if let quotaSnapshot {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    quotaChip(quotaSnapshot, now: context.date)
-                }
-            }
-
-            autoApprovalChip
-
-            if let onTapTelemetryDrawer {
-                Button(action: onTapTelemetryDrawer) {
-                    HStack(spacing: 3) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 10, weight: .medium))
-                        Text(verbatim: "遥测")
-                    }
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(SettingsPalette.subtleFill, in: Capsule())
-                }
-                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 20))
-                .help("展开右侧实时遥测抽屉")
-                .accessibilityLabel("展开实时遥测抽屉")
-            }
+            rightDimensionsSegment
+                .fixedSize(horizontal: true, vertical: false)
         }
         .font(.system(size: 10.5))
         .padding(.horizontal, 12)
-        .frame(height: 28)
-        .background(SettingsPalette.toolbar)
+        .frame(height: WorkbenchLayoutMetrics.footerBarHeight)
+        .background(AirTTYPalette.Surface.toolbar)
         .overlay(alignment: .top) {
-            SettingsPalette.divider.frame(height: 0.75)
+            AirTTYPalette.Border.divider.frame(height: 1)
         }
     }
 
-    private var nodeBadge: some View {
-        HStack(spacing: 5) {
+    // MARK: - Left: Status Dot + Link Type & RTT
+
+    private var leftLinkSegment: some View {
+        HStack(spacing: 6) {
             Circle()
-                .fill(node.isOnline ? MonitorColor.mint : SettingsPalette.tertiaryText)
+                .fill(statusDotTint)
                 .frame(width: 6, height: 6)
-            Text(node.name)
-                .fontWeight(.medium)
-                .foregroundStyle(MonitorColor.text)
-                .lineLimit(1)
-            Text("· \(node.tier.badgeLabel)")
-                .foregroundStyle(MonitorColor.secondary)
-                .lineLimit(1)
-        }
-    }
 
-    private func quotaChip(_ snapshot: AgentQuotaSnapshot, now: Date) -> some View {
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        let countdown = snapshot.formattedResetCountdown(nowUnixMs: nowMs)
-        let label = countdown.map { "\(snapshot.shortBadgeText) · ↻\($0)" } ?? snapshot.shortBadgeText
-        let remaining = snapshot.remainingPercent ?? 100
-        let tint: Color = remaining <= 0 ? MonitorColor.coral : (remaining <= 20 ? MonitorColor.copper : MonitorColor.blue)
-
-        return HStack(spacing: 4) {
-            Image(systemName: "gauge.with.dots.needle.33percent")
-                .font(.system(size: 10, weight: .medium))
-            Text(verbatim: label)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
-        .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(tint)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background(tint.opacity(0.12), in: Capsule())
-        .help(Text(verbatim: Self.quotaTooltip(for: snapshot, countdown: countdown)))
-    }
-
-    private static func quotaTooltip(for snapshot: AgentQuotaSnapshot, countdown: String?) -> String {
-        var parts = [snapshot.modelName.isEmpty ? snapshot.agentKind.rawValue : snapshot.modelName]
-        if let tokens = snapshot.formattedTokenUsage() { parts.append("上下文 \(tokens)") }
-        if let pct = snapshot.remainingPercent { parts.append("剩余 \(pct)%") }
-        if let countdown { parts.append("重置倒计时 \(countdown)") }
-        if !snapshot.sourceLabel.isEmpty { parts.append(snapshot.sourceLabel) }
-        return parts.joined(separator: " · ")
-    }
-
-    private var autoApprovalChip: some View {
-        Button {
-            onTapAutoApprovalAudit?()
-        } label: {
-            HStack(spacing: 3) {
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 10, weight: .medium))
-                Text("自动批: \(autoApprovedCount)")
-                    .monospacedDigit()
+            if showsNodeName {
+                Text(verbatim: activeDisplayNodeName)
+                    .fontWeight(.medium)
+                    .foregroundStyle(MonitorColor.text)
+                    .lineLimit(1)
+                Text(verbatim: "·")
+                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
             }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(autoApprovedCount > 0 ? MonitorColor.mint : MonitorColor.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(SettingsPalette.subtleFill, in: Capsule())
+
+            Text(verbatim: linkAndRTTText)
+                .monospacedDigit()
+                .foregroundStyle(linkTextTint)
+                .lineLimit(1)
         }
-        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 20))
-        .help("已由分级自动审批引擎静默放行的安全操作数")
+        .accessibilityElement(children: .combine)
     }
 
-    private var divider: some View {
-        SettingsPalette.divider.frame(width: 1, height: 11)
+    private var activeDisplayNodeName: String {
+        if let pane = focusedRemotePane {
+            return cleanLabel(pane.server.displayName)
+        }
+        return node.name
     }
 
-    private func metricSlot(label: String, value: String, tint: Color) -> some View {
+    private var statusDotTint: Color {
+        if node.isLocal { return MonitorColor.mint }
+        if let pane = focusedRemotePane {
+            switch pane.tabState.status {
+            case .connected, .preview:
+                return pane.isRelayFallback ? MonitorColor.copper : MonitorColor.mint
+            case .connecting:
+                return MonitorColor.copper
+            case .failed, .ended:
+                return MonitorColor.coral
+            case .idle:
+                return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
+            }
+        }
+        if node.hasAlert { return MonitorColor.copper }
+        return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
+    }
+
+    private var resolvedRTTMillis: Int? {
+        if node.isLocal { return nil }
+        if let paneRTT = focusedRemotePane?.tabState.latencyMilliseconds, paneRTT > 0 {
+            return paneRTT
+        }
+        if let live = hostState?.liveRTTMillis, live > 0 {
+            return live
+        }
+        if let fallback = node.rttMillis, fallback > 0 {
+            return fallback
+        }
+        if hostState?.isDemo == true {
+            return node.isPeerDirect ? 12 : 18
+        }
+        return nil
+    }
+
+    private var linkAndRTTText: String {
+        if node.isLocal { return "本机" }
+        let label: String
+        if let pane = focusedRemotePane {
+            switch pane.tabState.status {
+            case .connecting:
+                return "连接中…"
+            case .failed:
+                return "连接失败"
+            case .ended:
+                return "已断开"
+            case .connected, .preview, .idle:
+                switch pane.linkDisplayKind {
+                case .meshDirect: label = "直连"
+                case .meshRelay: label = "中继"
+                case .jumpSSH: label = "跳板 SSH"
+                case .directSSH: label = "SSH"
+                }
+            }
+        } else if !node.isOnline && hostState?.isDemo != true {
+            return "离线"
+        } else if node.isPeerDirect {
+            label = node.isRelayFallback ? "中继" : "直连"
+        } else if node.isJump {
+            label = "跳板 SSH"
+        } else {
+            label = "SSH"
+        }
+
+        if let ms = resolvedRTTMillis {
+            return "\(label) \(min(ms, 9999))ms"
+        }
+        return label
+    }
+
+    private var linkTextTint: Color {
+        if node.isLocal { return MonitorColor.secondary }
+        if let pane = focusedRemotePane {
+            if pane.tabState.status == .failed || pane.tabState.status == .ended {
+                return MonitorColor.coral
+            }
+            if pane.isRelayFallback || pane.tabState.status == .connecting {
+                return MonitorColor.copper
+            }
+        }
+        if let ms = resolvedRTTMillis, ms >= 150 {
+            return MonitorColor.copper
+        }
+        return MonitorColor.secondary
+    }
+
+    // MARK: - Middle: Concise Telemetry (`CPU · RAM · Disk`)
+
+    @ViewBuilder
+    private var telemetrySegment: some View {
+        let content = ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                metricReadout("CPU", cpuText, tint: cpuTint)
+                dotSeparator
+                metricReadout("RAM", ramText, tint: MonitorColor.secondary)
+                dotSeparator
+                metricReadout("Disk", diskText, tint: MonitorColor.secondary)
+            }
+            HStack(spacing: 6) {
+                metricReadout("CPU", cpuText, tint: cpuTint)
+                dotSeparator
+                metricReadout("RAM", ramText, tint: MonitorColor.secondary)
+            }
+            metricReadout("CPU", cpuText, tint: cpuTint)
+        }
+        .lineLimit(1)
+
+        if !node.isLocal, let onTapTelemetryDrawer {
+            Button(action: onTapTelemetryDrawer) {
+                content
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+            }
+            .buttonStyle(WorkbenchPressableStyle(cornerRadius: 4, minHeight: 20))
+            .help("查看 \(node.name) 实时遥测 (⌃⌘S)")
+            .accessibilityLabel("CPU \(cpuText)，RAM \(ramText)，Disk \(diskText)")
+        } else {
+            content
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("CPU \(cpuText)，RAM \(ramText)，Disk \(diskText)")
+        }
+    }
+
+    private var dotSeparator: some View {
+        Text(verbatim: "·")
+            .foregroundStyle(AirTTYPalette.Ink.tertiary.opacity(0.65))
+            .accessibilityHidden(true)
+    }
+
+    private func metricReadout(_ label: String, _ value: String, tint: Color) -> some View {
         HStack(spacing: 3) {
-            Text(label)
-                .foregroundStyle(MonitorColor.secondary)
-            Text(value)
+            Text(verbatim: label)
+                .foregroundStyle(AirTTYPalette.Ink.tertiary)
+            Text(verbatim: value)
                 .fontWeight(.medium)
                 .monospacedDigit()
                 .foregroundStyle(tint)
@@ -148,60 +239,131 @@ struct WorkbenchTelemetryFooterBar: View {
     }
 
     private var cpuValue: Double? {
-        if node.isLocal { return node.cpuPercent }
-        if hostState?.isDemo == true { return hostState?.demoMaximum == true ? 100.0 : 24.6 }
+        if node.isLocal { return localTelemetry.cpuPercent ?? node.cpuPercent }
+        if hostState?.isDemo == true { return hostState?.demoMaximum == true ? 100.0 : 24.0 }
         return hostState?.snapshot?.cpu?.overallPercent ?? node.cpuPercent
     }
 
     private var cpuText: String {
-        cpuValue.map { MetricFormat.percent($0) } ?? "—"
+        guard let cpuValue else { return "—" }
+        return String(format: "%.0f%%", cpuValue)
     }
 
     private var cpuTint: Color {
         guard let cpuValue else { return MonitorColor.secondary }
-        return cpuValue >= 85 ? MonitorColor.copper : MonitorColor.mint
+        return cpuValue >= 85 ? MonitorColor.copper : MonitorColor.secondary
     }
 
     private var ramText: String {
         if node.isLocal {
-            let total = ProcessInfo.processInfo.physicalMemory
-            return total > 0 ? MetricFormat.bytes(total) : "—"
+            let total = localTelemetry.memoryTotalBytes
+            guard total > 0 else { return "—" }
+            if let used = localTelemetry.memoryUsedBytes {
+                return "\(Self.compactGigabytes(used))/\(Self.compactGigabytes(total))"
+            }
+            return Self.compactGigabytes(total)
         }
         if hostState?.isDemo == true {
-            return hostState?.demoMaximum == true ? "100%" : "38.2%"
+            return hostState?.demoMaximum == true ? "32/32G" : "12.2/32G"
         }
         guard let mem = hostState?.snapshot?.memory, mem.totalBytes > 0 else { return "—" }
-        return "\(MetricFormat.bytes(mem.usedBytes))/\(MetricFormat.bytes(mem.totalBytes))"
-    }
-
-    private var gpuText: String {
-        gpuPercent.map { MetricFormat.percent($0) } ?? "—"
+        return "\(Self.compactGigabytes(mem.usedBytes))/\(Self.compactGigabytes(mem.totalBytes))"
     }
 
     private var diskText: String {
         if node.isLocal {
-            if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: "/"),
-               let free = attrs[.systemFreeSize] as? NSNumber {
-                return "\(MetricFormat.bytes(free.uint64Value)) 可用"
+            if let pct = localTelemetry.diskUsedPercent {
+                return String(format: "%.0f%%", pct)
             }
             return "—"
         }
-        if hostState?.isDemo == true { return "62%" }
-        guard let vol = hostState?.selectedVolume else { return "—" }
-        return MetricFormat.percent(vol.capacityPercent)
-    }
-
-    private var rttText: String {
-        if node.isLocal { return "0ms" }
-        if let ms = hostState?.liveRTTMillis ?? node.rttMillis {
-            return "\(ms)ms"
+        if hostState?.isDemo == true {
+            return hostState?.demoMaximum == true ? "100%" : "62%"
         }
-        return "—"
+        guard let vol = hostState?.selectedVolume else { return "—" }
+        return String(format: "%.0f%%", vol.capacityPercent)
     }
 
-    private var rttTint: Color {
-        if node.isLocal { return MonitorColor.mint }
-        guard let ms = hostState?.liveRTTMillis ?? node.rttMillis else { return MonitorColor.secondary }
-        return ms >= 150 ? MonitorColor.copper : MonitorColor.text
+    private static func compactGigabytes(_ bytes: UInt64) -> String {
+        let gib = Double(bytes) / 1_073_741_824.0
+        if gib >= 100 || abs(gib.rounded() - gib) < 0.05 {
+            return String(format: "%.0fG", gib)
+        }
+        if gib >= 1 {
+            return String(format: "%.1fG", gib)
+        }
+        let mib = Double(bytes) / 1_048_576.0
+        return String(format: "%.0fM", mib)
+    }
+
+    // MARK: - Right: Dimensions, Split/Broadcast, Quota (Zero GPU — / Auto-Approve 0)
+
+    private var rightDimensionsSegment: some View {
+        HStack(spacing: 8) {
+            if isBroadcastActive {
+                HStack(spacing: 3) {
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text("广播")
+                }
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(MonitorColor.copper)
+            }
+
+            if splitPaneCount > 1 {
+                HStack(spacing: 3) {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 10, weight: .medium))
+                    Text("\(splitPaneCount) 分屏")
+                        .monospacedDigit()
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(MonitorColor.secondary)
+            }
+
+            if let quotaSnapshot {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    quotaBadge(quotaSnapshot, now: context.date)
+                }
+            }
+
+            if let pane = focusedRemotePane, pane.canvasState.hasStarted {
+                FooterRemoteDimensionsText(dimensionsState: pane.dimensionsState)
+            } else if let local = activeLocalPTY {
+                Text(verbatim: "\(local.columns)×\(local.rows)")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
+            }
+        }
+    }
+
+    private func quotaBadge(_ snapshot: AgentQuotaSnapshot, now: Date) -> some View {
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        let countdown = snapshot.formattedResetCountdown(nowUnixMs: nowMs)
+        let label = countdown.map { "\(snapshot.shortBadgeText) · \($0)" } ?? snapshot.shortBadgeText
+        let remaining = snapshot.remainingPercent ?? 100
+        let tint: Color = remaining <= 0 ? MonitorColor.coral : (remaining <= 20 ? MonitorColor.copper : MonitorColor.blue)
+
+        return Text(verbatim: label)
+            .font(.system(size: 10, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(tint.opacity(0.12), in: Capsule())
+            .lineLimit(1)
+    }
+}
+
+private struct FooterRemoteDimensionsText: View {
+    let dimensionsState: SSHTerminalSession.ViewportDimensionsState
+
+    var body: some View {
+        Text(verbatim: "\(dimensionsState.columns)×\(dimensionsState.rows)")
+            .font(.system(size: 10.5, design: .monospaced))
+            .monospacedDigit()
+            .foregroundStyle(AirTTYPalette.Ink.tertiary)
+            .fixedSize(horizontal: true, vertical: false)
     }
 }

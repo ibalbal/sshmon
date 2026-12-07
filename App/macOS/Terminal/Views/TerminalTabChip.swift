@@ -140,9 +140,9 @@ struct TerminalTabChip: View {
                 if hovered {
                     Button(action: close) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 7.5, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(closeHovered ? primaryText : secondary.opacity(0.78))
-                            .frame(width: 15, height: 15)
+                            .frame(width: 20, height: 20)
                             .background(
                                 Circle()
                                     .fill(closeHovered ? (isDark ? Color.white.opacity(0.12) : Color.black.opacity(0.09)) : .clear)
@@ -155,14 +155,14 @@ struct TerminalTabChip: View {
                     .accessibilityLabel("关闭并断开 \(tab.tabServerTitle) 标签页")
                 } else if let shortcutLabel {
                     Text(shortcutLabel)
-                        .font(.system(size: 9, weight: .regular, design: .rounded))
+                        .font(.system(size: 10, weight: .regular, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(secondary.opacity(isSelected ? 0.50 : 0.34))
+                        .foregroundStyle(secondary.opacity(isSelected ? 0.55 : 0.40))
                         .lineLimit(1)
                 }
             }
-            .frame(width: 18, height: 18, alignment: .center)
-            .padding(.trailing, 5)
+            .frame(width: 20, height: 20, alignment: .center)
+            .padding(.trailing, 4)
         }
         .frame(width: chipWidth, height: 27)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(surfaceFill))
@@ -222,7 +222,7 @@ struct TerminalTabChip: View {
         let tint = activityState.accentTint(mint: mint)
         if tab.splitContainer.anyBellActive {
             Image(systemName: "bell.fill")
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(TerminalActivityPalette.warmAmber)
         } else {
             switch activityState {
@@ -248,7 +248,7 @@ struct TerminalTabChip: View {
 
             case .interactiveTUI:
                 Image(systemName: "apple.terminal")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(tint)
 
             case .idlePrompt:
@@ -299,13 +299,13 @@ private struct AmberApprovalPulsingDot: View {
     var body: some View {
         if paused {
             Image(systemName: "hand.raised.fill")
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(tint)
         } else {
             TimelineView(.periodic(from: .now, by: 0.7)) { context in
                 let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.7).isMultiple(of: 2)
                 Image(systemName: "hand.raised.fill")
-                    .font(.system(size: 9.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(tint)
                     .opacity(phase ? 1.0 : 0.52)
                     .scaleEffect(phase ? 1.04 : 0.92)

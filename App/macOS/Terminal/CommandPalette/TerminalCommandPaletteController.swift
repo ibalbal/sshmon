@@ -74,12 +74,18 @@ final class TerminalCommandPaletteController {
         activeWorkspace: WorkspaceWindowController? = nil,
         showPanel: Bool = true
     ) {
-        let workspace = activeWorkspace
-            ?? model.workspaceWindow(for: NSApp.keyWindow)
-            ?? model.primaryWorkspaceWindow
+        let keyWin = NSApp.keyWindow
+        let activeWorkbench = model.workbenchWindow(for: keyWin) ?? model.workbenchWindowController
+        let workspace: WorkspaceWindowController? = activeWorkspace
+            ?? (model.workbenchWindow(for: keyWin) == nil ? model.workspaceWindow(for: keyWin) : nil)
+        let wbSession: SSHTerminalSession? = activeWorkbench.flatMap { wb in
+            model.activeWorkbenchRemoteSessionID(in: wb.state).flatMap { model.session(byTabID: $0) }
+        }
         let resolvedSession = preferredSession
             ?? workspace?.terminalSession?.splitContainer.displaySession
             ?? workspace?.terminalSession
+            ?? wbSession?.splitContainer.displaySession
+            ?? wbSession
             ?? model.selectedID.flatMap { model.existingTerminalSession(for: $0) }
         let openTabs = workspace?.openTabs ?? model.terminalSessions
 
@@ -89,25 +95,29 @@ final class TerminalCommandPaletteController {
         ctx.activeSession = resolvedSession
         ctx.tabs = openTabs
         ctx.availableServers = model.orderedDockServers.isEmpty ? model.servers : model.orderedDockServers
-        ctx.selectTab = { [weak workspace, weak model] tabID in
+        ctx.selectTab = { [weak workspace, weak activeWorkbench, weak model] tabID in
             if let workspace, workspace.hasOpenTab(tabID) {
                 workspace.selectTab(tabID)
+            } else if let model,
+                      let local = model.workbenchState.localSessions.first(where: { $0.id == tabID }) {
+                model.selectWorkbenchSession(nodeID: local.nodeID, sessionID: local.id, in: activeWorkbench)
             } else {
                 model?.focusTerminalTarget(hostID: nil, tabID: tabID, paneID: nil)
             }
         }
-        ctx.openServerTab = { [weak workspace, weak model] serverID in
+        ctx.openServerTab = { [weak workspace, weak activeWorkbench, weak model] serverID in
             if let workspace, workspace.isOpenInDock {
                 workspace.openServerTab(serverID)
             } else {
-                _ = model?.openWorkspaceTerminal(for: serverID, inNewWindow: false)
+                _ = model?.workbenchRouter.openTerminal(for: serverID, in: activeWorkbench, focus: true)
             }
         }
-        ctx.toggleSFTP = { [weak workspace, weak model, weak resolvedSession] in
+        ctx.toggleSFTP = { [weak workspace, weak activeWorkbench, weak model, weak resolvedSession] in
             if let workspace {
                 workspace.toggleSFTP()
-            } else if let hostID = resolvedSession?.server.id ?? model?.selectedID {
-                model?.openSFTP(for: hostID, toggle: true)
+            } else if let model, let hostID = resolvedSession?.server.id ?? activeWorkbench?.state.selectedNodeID ?? model.selectedID,
+                      model.states[hostID] != nil {
+                _ = model.workbenchRouter.openSFTP(for: hostID, in: activeWorkbench, toggleIfAlreadyShowing: true, focus: true)
             }
         }
         activateWithContext(ctx, showPanel: showPanel)

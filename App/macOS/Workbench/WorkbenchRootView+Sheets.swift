@@ -1,0 +1,142 @@
+import SwiftUI
+import SSHMonCore
+
+/// Sheet attachments extracted from `WorkbenchRootView` so each view file stays well under 350 lines.
+struct WorkbenchRootSheetsModifier: ViewModifier {
+    var model: AppModel
+    @Bindable var state: WorkbenchState
+    let nodes: [WorkbenchNodeItem]
+    let activeRepoRoot: String
+    let ownerWindow: WorkbenchWindowController?
+
+    private var ecosystemAccountKey: String {
+        let s = model.meshController.status
+        return "\(s.loggedIn ? "1" : "0")|\(s.serverUrl)|\(s.user?.id ?? "")"
+    }
+
+    private var activeMeshShareIDs: [String] {
+        model.meshController.status.myShares.filter { $0.revokedAt == nil }.map(\.id)
+    }
+
+    func body(content: Content) -> some View {
+        let shared = model.workbenchState
+        let orchStore = model.workbenchOrchestrationStore
+        let ecoStore = model.workbenchEcosystemStore
+
+        content
+            .sheet(isPresented: $state.quickLauncherPresented) {
+                WorkbenchQuickLauncherSheet(
+                    nodes: nodes,
+                    initialNodeID: state.quickLauncherNodeID,
+                    onCancel: { state.quickLauncherPresented = false },
+                    onLaunch: { request in
+                        state.quickLauncherPresented = false
+                        model.launchWorkbenchSession(request, in: ownerWindow)
+                    }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: $state.auditSheetPresented) {
+                WorkbenchAuditSheet(
+                    entries: shared.auditEntries,
+                    autoApprovedCount: shared.autoApprovedCount,
+                    isConnected: shared.brokerConnected,
+                    isDemo: model.isDemo,
+                    isLoading: shared.brokerCoordinator?.isLoadingAudit ?? false,
+                    errorMessage: shared.brokerLastError,
+                    onRefresh: {
+                        Task { @MainActor in
+                            await model.workbenchBrokerCoordinator.refreshAudit()
+                        }
+                    },
+                    onClose: { state.auditSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: $state.worktreeSheetPresented) {
+                WorktreeManagerSheet(
+                    store: model.workbenchWorktreeStore,
+                    nodes: nodes,
+                    onCloseSheet: { state.worktreeSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(item: $state.pendingTrustConfigDraft) { draft in
+                WorktreeTrustConfigSheet(
+                    draft: draft,
+                    onTrustAndSave: { accepted in
+                        _ = model.workbenchWorktreeStore.trustAndSave(accepted)
+                        state.pendingTrustConfigDraft = nil
+                    },
+                    onOpenReadOnly: { rejected in
+                        model.workbenchWorktreeStore.openReadOnly(rejected)
+                        state.pendingTrustConfigDraft = nil
+                    }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { orchStore.workspaceSheetPresented },
+                set: { orchStore.workspaceSheetPresented = $0 }
+            )) {
+                OrchestrationWorkspaceSheet(
+                    store: orchStore,
+                    defaultRepoRoot: activeRepoRoot,
+                    onClose: { orchStore.workspaceSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { orchStore.handoffSheetPresented },
+                set: { orchStore.handoffSheetPresented = $0 }
+            )) {
+                HandoffSheetView(
+                    store: orchStore,
+                    defaultRepoRoot: activeRepoRoot,
+                    onClose: { orchStore.handoffSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { ecoStore.sandboxSheetPresented },
+                set: { ecoStore.sandboxSheetPresented = $0 }
+            )) {
+                SandboxPlannerSheetView(
+                    store: ecoStore,
+                    onClose: { ecoStore.sandboxSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { ecoStore.governanceSheetPresented },
+                set: { ecoStore.governanceSheetPresented = $0 }
+            )) {
+                TeamGovernanceSheetView(
+                    store: ecoStore,
+                    onClose: { ecoStore.governanceSheetPresented = false }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .onAppear {
+                if !model.isDemo {
+                    orchStore.allowReadOnlyTriageAgent = model.meshController.status.selfPolicy.allowReadOnlyTriageAgent
+                    ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: activeMeshShareIDs)
+                }
+            }
+            .onChange(of: ecosystemAccountKey) { _, key in
+                if !model.isDemo {
+                    ecoStore.syncAccountContext(accountKey: key, shareIds: activeMeshShareIDs)
+                }
+            }
+            .onChange(of: activeMeshShareIDs) { _, ids in
+                if !model.isDemo {
+                    ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: ids)
+                }
+            }
+            .onChange(of: model.meshController.status.selfPolicy.allowReadOnlyTriageAgent) { _, allowed in
+                if !model.isDemo {
+                    orchStore.allowReadOnlyTriageAgent = allowed
+                }
+            }
+    }
+}

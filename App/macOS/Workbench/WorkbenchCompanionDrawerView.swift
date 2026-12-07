@@ -1,9 +1,13 @@
 import SwiftUI
 import SSHMonCore
 
-/// Right-hand collapsible `CompanionDrawer` hosting `文件` (SFTP / local FS),
-/// `Diff` (native virtualized review), `Git / PR`, `CI 检查`, and `遥测` (`PanelView`).
-/// Every tab is strictly lazy-loaded so hidden tabs never open SFTP, parse diffs, or poll CI.
+/// Contextual right-hand collapsible inspector drawer.
+///
+/// Strictly filters tabs by active node capability (zero unavailable placeholders, zero 8pt squeeze):
+/// - Remote SSH / Direct nodes: `[ 文件 | 遥测 | 时间线 ]` (3 tabs, `⌥⌘1`–`⌥⌘3`)
+/// - Local `This Mac` node: `[ Diff | Git | CI | 时间线 ]` (4 tabs, `⌥⌘1`–`⌥⌘4`)
+///
+/// Every tab is lazily loaded so hidden tabs never open SFTP, parse diffs, or poll CI.
 struct WorkbenchCompanionDrawerView: View {
     var model: AppModel
     @Binding var selectedTab: WorkbenchCompanionTab
@@ -11,13 +15,22 @@ struct WorkbenchCompanionDrawerView: View {
     let activeHostState: HostState?
     let activeRemoteTerminal: SSHTerminalSession?
     var activeLocalSession: WorkbenchSessionItem? = nil
+    let onOpenRemoteTerminal: (UUID) -> Void
     let onCollapse: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabThumbNamespace
 
+    private var visibleTabs: [WorkbenchCompanionTab] {
+        WorkbenchCompanionTab.visibleTabs(isLocal: activeNode.isLocal)
+    }
+
+    private var effectiveTab: WorkbenchCompanionTab {
+        WorkbenchCompanionTab.normalizedTab(selectedTab, isLocal: activeNode.isLocal)
+    }
+
     private var activeSFTPTaskHostID: UUID? {
-        selectedTab == .files ? activeNode.serverID : nil
+        effectiveTab == .files ? activeNode.serverID : nil
     }
 
     private var activeLocalRepoPath: String? {
@@ -25,12 +38,12 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var activeDiffTaskKey: String? {
-        guard selectedTab == .diff else { return nil }
+        guard effectiveTab == .diff, activeNode.isLocal else { return nil }
         return "\(activeNode.id.uuidString):\(activeLocalRepoPath ?? "")"
     }
 
     private var activeSourceControlTaskKey: String? {
-        guard selectedTab == .sourceControl || selectedTab == .checks else { return nil }
+        guard (effectiveTab == .sourceControl || effectiveTab == .checks), activeNode.isLocal else { return nil }
         return "\(activeNode.id.uuidString):\(activeLocalRepoPath ?? "")"
     }
 
@@ -41,16 +54,16 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var activeTimelineTaskKey: String? {
-        guard selectedTab == .timeline else { return nil }
+        guard effectiveTab == .timeline else { return nil }
         return "\(activeNode.id.uuidString):\(activeTimelineSessionID)"
     }
 
     var body: some View {
         VStack(spacing: 0) {
             tabStrip
-            SettingsPalette.divider.frame(height: 0.75)
+            AirTTYPalette.Border.divider.frame(height: 1)
 
-            switch selectedTab {
+            switch effectiveTab {
             case .files:
                 filesContent
             case .diff:
@@ -65,7 +78,13 @@ struct WorkbenchCompanionDrawerView: View {
                 timelineContent
             }
         }
-        .background(SettingsPalette.inspector)
+        .background(AirTTYPalette.Surface.inspector)
+        .onChange(of: activeNode.isLocal, initial: true) { _, isLocal in
+            let normalized = WorkbenchCompanionTab.normalizedTab(selectedTab, isLocal: isLocal)
+            if selectedTab != normalized {
+                selectedTab = normalized
+            }
+        }
         .task(id: activeSFTPTaskHostID) {
             if let hostID = activeSFTPTaskHostID {
                 model.ensureWorkbenchSFTPSessionPresented(for: hostID)
@@ -105,53 +124,47 @@ struct WorkbenchCompanionDrawerView: View {
     }
 
     private var tabStrip: some View {
-        let totalTabs = WorkbenchCompanionTab.allCases.count
-        return HStack(spacing: 2) {
-            ForEach(WorkbenchCompanionTab.allCases) { tab in
-                let active = selectedTab == tab
+        let tabs = visibleTabs
+        let current = effectiveTab
+        return HStack(spacing: 3) {
+            ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                let active = current == tab
+                let shortcut = index + 1
                 Button {
-                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
-                        selectedTab = tab
-                    }
+                    selectedTab = tab
                 } label: {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 3) {
-                            Image(systemName: tab.symbolName)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            Text(verbatim: tab.title)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
+                    Text(verbatim: tab.title)
+                        .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 28)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(AirTTYPalette.Surface.segmentThumb)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(AirTTYPalette.Border.card, lineWidth: 0.75)
+                                    }
+                                    .modifier(EcosystemMatchedGeometryModifier(
+                                        id: "companionTabThumb",
+                                        namespace: tabThumbNamespace,
+                                        reduceMotion: reduceMotion
+                                    ))
+                            }
                         }
-                        VStack(spacing: 1.5) {
-                            Image(systemName: tab.symbolName)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                            Text(verbatim: tab.title)
-                                .font(.system(size: 10, weight: active ? .semibold : .medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                        }
-                    }
-                    .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 2)
-                    .background {
-                        if active {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(SettingsPalette.segmentThumb)
-                                .modifier(EcosystemMatchedGeometryModifier(id: "companionTabThumb", namespace: tabThumbNamespace, reduceMotion: reduceMotion))
-                        }
-                    }
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 26))
-                .help(Text(verbatim: "\(tab.title) (\(tab.shortcutDigit)/\(totalTabs))"))
-                .accessibilityLabel(Text(verbatim: "\(tab.title)，第 \(tab.shortcutDigit) 个标签，共 \(totalTabs) 个"))
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 28))
+                .help(Text(verbatim: "\(tab.title) (⌥⌘\(shortcut))"))
+                .accessibilityLabel(Text(verbatim: "\(tab.title)，第 \(shortcut) 个标签，共 \(tabs.count) 个"))
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
-        .padding(5)
-        .background(SettingsPalette.toolbar)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(AirTTYPalette.Surface.inspector)
     }
 
     @ViewBuilder
@@ -163,8 +176,11 @@ struct WorkbenchCompanionDrawerView: View {
                     hostState: hostState,
                     visibleColumns: [.sftp],
                     terminalOpen: activeRemoteTerminal != nil,
-                    openTerminal: { _ = model.openWorkspaceTerminal(for: serverID) },
-                    sendPathToTerminal: { path in activeRemoteTerminal?.sendShellCommand(path, execute: false) },
+                    embeddedInInspector: true,
+                    openTerminal: { onOpenRemoteTerminal(serverID) },
+                    sendPathToTerminal: { path in
+                        activeRemoteTerminal?.splitContainer.displaySession.insertEscapedPath(path)
+                    },
                     collapse: onCollapse
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -172,26 +188,18 @@ struct WorkbenchCompanionDrawerView: View {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text(verbatim: "正在准备 SFTP 会话…")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(MonitorColor.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-        } else {
-            emptyCard(
-                icon: "folder",
-                title: "本地文件系统",
-                subtitle: "可在 \(activeNode.name) 中使用 Diff / Git 标签审查本地仓库，或在远端节点打开 SFTP。"
-            )
         }
     }
 
     private var diffContent: some View {
         DiffReviewView(
             store: model.workbenchDiffReviewStore,
-            emptyHint: activeNode.isLocal
-                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
-                : "当前远端节点 \(activeNode.name) 的 Diff 审查需通过 airtty-netd 节点接入。"
+            emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -199,9 +207,7 @@ struct WorkbenchCompanionDrawerView: View {
     private var sourceControlContent: some View {
         SourceControlPanelView(
             store: model.workbenchSourceControlStore,
-            emptyHint: activeNode.isLocal
-                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
-                : "Git / PR 面板目前支持 This Mac 本地仓库。"
+            emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -209,9 +215,7 @@ struct WorkbenchCompanionDrawerView: View {
     private var checksContent: some View {
         ChecksPanelView(
             store: model.workbenchSourceControlStore,
-            emptyHint: activeNode.isLocal
-                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
-                : "CI 检查面板目前支持 This Mac 本地仓库。"
+            emptyHint: "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -219,14 +223,12 @@ struct WorkbenchCompanionDrawerView: View {
     @ViewBuilder
     private var telemetryContent: some View {
         if let hostState = activeHostState {
-            PanelView(model: hostState, isStandardWindow: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            emptyCard(
-                icon: "waveform.path.ecg",
-                title: "This Mac 伴生遥测",
-                subtitle: "本地 CPU / RAM / 磁盘与自动审批计数已在底部状态条常驻显示；远端主机可在此展开实时曲线。"
+            PanelView(
+                model: hostState,
+                isStandardWindow: true,
+                embeddedInInspector: true
             )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -238,23 +240,6 @@ struct WorkbenchCompanionDrawerView: View {
             onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
             onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) }
         )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func emptyCard(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 24, weight: .light))
-                .foregroundStyle(MonitorColor.secondary)
-            Text(verbatim: title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(MonitorColor.text)
-            Text(verbatim: subtitle)
-                .font(.system(size: 11.5))
-                .foregroundStyle(MonitorColor.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

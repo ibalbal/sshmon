@@ -1,7 +1,8 @@
 import Foundation
 import Observation
+import SSHMonCore
 
-/// Execution-node connectivity tier displayed in the unified Workbench node tree.
+/// Execution-node connectivity tier used internally for tooltips, landing copy, and launch metadata.
 enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
     case local
     case tier1SSH
@@ -11,18 +12,18 @@ enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
     var badgeLabel: String {
         switch self {
         case .local: return "本地"
-        case .tier1SSH: return "T1 SSH"
-        case .tier2SMLD: return "T2 SMLD"
-        case .tier3Mesh: return "T3 Mesh"
+        case .tier1SSH: return "SSH"
+        case .tier2SMLD: return "局域网"
+        case .tier3Mesh: return "直连"
         }
     }
 
     var detailLabel: String {
         switch self {
-        case .local: return "This Mac · 本地直跑"
-        case .tier1SSH: return "T1 SSH 零安装"
-        case .tier2SMLD: return "T2 SMLD 局域网"
-        case .tier3Mesh: return "T3 Mesh 跨网直连"
+        case .local: return "This Mac · 本机"
+        case .tier1SSH: return "SSH 远端主机"
+        case .tier2SMLD: return "局域网主机"
+        case .tier3Mesh: return "加密直连节点"
         }
     }
 
@@ -79,7 +80,7 @@ enum WorkbenchTurnState: String, Equatable, Sendable {
     case failed
 }
 
-/// Tiered auto-approval policy tier (N8): Tier C MUST NEVER offer workspace-wide auto-allow.
+/// Tiered auto-approval policy tier: Tier C MUST NEVER offer workspace-wide auto-allow.
 enum WorkbenchRiskTier: String, CaseIterable, Equatable, Sendable {
     case tierA = "A"
     case tierB = "B"
@@ -149,9 +150,39 @@ struct WorkbenchSessionItem: Identifiable, Equatable, Sendable {
     let agentKind: WorkbenchAgentKind?
     let turnState: WorkbenchTurnState
     let pendingApproval: WorkbenchPendingApproval?
+    var hasCompletedUnreadTask: Bool = false
+    var isOffline: Bool = false
+
+    var isWaitingApproval: Bool {
+        pendingApproval != nil || turnState == .waitingApproval
+    }
+
+    var isCompletedUnread: Bool {
+        !isWaitingApproval && turnState != .working && (turnState == .completed || hasCompletedUnreadTask)
+    }
+
+    /// Maps real terminal activity / turn state directly to a `PixelSpritePose`.
+    var spritePose: PixelSpritePose {
+        if isWaitingApproval { return .waiting }
+        if turnState == .working { return .working }
+        if isCompletedUnread { return .completed }
+        if isOffline || turnState == .failed { return .offline }
+        return .idle
+    }
+
+    /// Deterministic rank for default `按状态` sidebar sorting:
+    /// `waitingApproval` (0) → `working` (1) → `completed` unread (2) → `waitingInput` (3) → `failed` (4) → `idle` (5).
+    var statusSortRank: Int {
+        if isWaitingApproval { return 0 }
+        if turnState == .working { return 1 }
+        if isCompletedUnread { return 2 }
+        if turnState == .waitingInput { return 3 }
+        if turnState == .failed || isOffline { return 4 }
+        return 5
+    }
 }
 
-/// One execution node in the unified sidebar tree (`This Mac` is always pinned at index 0).
+/// One execution node in the flat sidebar host directory (`This Mac` is always pinned at index 0).
 struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
     /// Stable UUID representing `This Mac` as a first-class local execution node.
     static let localMacNodeID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
@@ -166,13 +197,139 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
     let cpuPercent: Double?
     let rttMillis: Int?
     let sessions: [WorkbenchSessionItem]
+    var username: String = ""
+    var spriteID: String? = nil
+    var isPeerDirect: Bool = false
+    var isJump: Bool = false
+    var isRelayFallback: Bool = false
+    var hasAlert: Bool = false
 
     var pendingApprovalCount: Int {
-        sessions.filter { $0.pendingApproval != nil || $0.turnState == .waitingApproval }.count
+        sessions.filter(\.isWaitingApproval).count
+    }
+
+    var nameHint: String {
+        "\(name) \(subtitle)"
+    }
+
+    /// Aggregated sprite pose across all sessions hosted on this node.
+    /// Animates `.working` whenever ANY session is working; otherwise strictly static (0% CPU).
+    var aggregatedSpritePose: PixelSpritePose {
+        if sessions.contains(where: \.isWaitingApproval) { return .waiting }
+        if sessions.contains(where: { $0.turnState == .working }) { return .working }
+        if sessions.contains(where: \.isCompletedUnread) { return .completed }
+        if !isLocal && !isOnline && !sessions.contains(where: \.isConnected) {
+            return .offline
+        }
+        return .idle
+    }
+
+    /// Resolves the raw sprite identifier for a session running on this node.
+    /// Uses explicit node `spriteID` if customized; otherwise uses `.bot` for active AI agent sessions.
+    func effectiveRawSpriteID(for session: WorkbenchSessionItem) -> String? {
+        if let explicit = spriteID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        if session.agentKind != nil {
+            return PixelSpriteID.bot.rawValue
+        }
+        return nil
+    }
+
+    /// Concise landing page subtitle (`user@host · 直连就绪` / `localhost · 本机`).
+    var landingSubtitle: String {
+        if isLocal {
+            let host = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(host.isEmpty ? "localhost" : host) · 本机"
+        }
+        let endpoint = username.isEmpty ? subtitle : "\(username)@\(subtitle)"
+        let readiness: String
+        if isPeerDirect {
+            readiness = isRelayFallback ? "中继就绪" : "直连就绪"
+        } else if isJump {
+            readiness = isOnline ? "跳板在线" : "跳板就绪"
+        } else if isOnline {
+            readiness = "在线"
+        } else {
+            readiness = "SSH 就绪"
+        }
+        return "\(endpoint) · \(readiness)"
     }
 }
 
-/// Tabs in the collapsible right-hand `CompanionDrawer`.
+/// Sort mode for the flat top-level `会话` (Active Sessions) group in `WorkbenchSidebarView`.
+enum WorkbenchSessionSortMode: String, CaseIterable, Equatable, Sendable {
+    case byStatus
+    case byNode
+
+    var title: String {
+        switch self {
+        case .byStatus: return "按状态"
+        case .byNode: return "按机器"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .byStatus: return "line.3.horizontal.decrease"
+        case .byNode: return "server.rack"
+        }
+    }
+
+    var next: WorkbenchSessionSortMode {
+        self == .byStatus ? .byNode : .byStatus
+    }
+}
+
+/// One flat session row entry pairing a `WorkbenchSessionItem` with its hosting `WorkbenchNodeItem`.
+struct WorkbenchSidebarSessionEntry: Identifiable, Equatable, Sendable {
+    let session: WorkbenchSessionItem
+    let node: WorkbenchNodeItem
+
+    var id: UUID { session.id }
+    var pose: PixelSpritePose { session.spritePose }
+
+    var effectiveRawSpriteID: String? {
+        node.effectiveRawSpriteID(for: session)
+    }
+
+    var compactSubtitle: String {
+        let dir = session.directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !dir.isEmpty {
+            return "\(node.name) · \(dir)"
+        }
+        return node.name
+    }
+}
+
+enum WorkbenchSidebarOrdering {
+    /// Produces the flat 1-level session list (zero tree indentation) sorted by status or by node.
+    static func sortedSessions(
+        from nodes: [WorkbenchNodeItem],
+        mode: WorkbenchSessionSortMode
+    ) -> [WorkbenchSidebarSessionEntry] {
+        let indexed: [(nodeIndex: Int, sessionIndex: Int, entry: WorkbenchSidebarSessionEntry)] = nodes.enumerated().flatMap { nodeIdx, node in
+            node.sessions.enumerated().map { sessIdx, session in
+                (nodeIdx, sessIdx, WorkbenchSidebarSessionEntry(session: session, node: node))
+            }
+        }
+        switch mode {
+        case .byNode:
+            return indexed.map(\.entry)
+        case .byStatus:
+            return indexed.sorted { lhs, rhs in
+                let lRank = lhs.entry.session.statusSortRank
+                let rRank = rhs.entry.session.statusSortRank
+                if lRank != rRank { return lRank < rRank }
+                if lhs.nodeIndex != rhs.nodeIndex { return lhs.nodeIndex < rhs.nodeIndex }
+                return lhs.sessionIndex < rhs.sessionIndex
+            }.map(\.entry)
+        }
+    }
+}
+
+/// Tabs in the collapsible right-hand `WorkbenchCompanionDrawerView`.
+/// Strictly filtered by node capability so zero unavailable placeholders appear.
 enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Sendable {
     case files
     case diff
@@ -183,12 +340,33 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
 
     var id: String { rawValue }
 
+    /// 3 contextual tabs for remote SSH / Mesh Direct nodes.
+    static let remoteTabs: [WorkbenchCompanionTab] = [.files, .telemetry, .timeline]
+    /// 4 contextual tabs for local `This Mac` node.
+    static let localTabs: [WorkbenchCompanionTab] = [.diff, .sourceControl, .checks, .timeline]
+
+    static func visibleTabs(isLocal: Bool) -> [WorkbenchCompanionTab] {
+        isLocal ? localTabs : remoteTabs
+    }
+
+    static func normalizedTab(_ current: WorkbenchCompanionTab, isLocal: Bool) -> WorkbenchCompanionTab {
+        let allowed = visibleTabs(isLocal: isLocal)
+        return allowed.contains(current) ? current : (allowed.first ?? .timeline)
+    }
+
+    static func tab(forShortcutDigit digit: Int, isLocal: Bool) -> WorkbenchCompanionTab? {
+        let allowed = visibleTabs(isLocal: isLocal)
+        let index = digit - 1
+        guard allowed.indices.contains(index) else { return nil }
+        return allowed[index]
+    }
+
     var title: String {
         switch self {
         case .files: return "文件"
         case .diff: return "Diff"
-        case .sourceControl: return "Git / PR"
-        case .checks: return "CI 检查"
+        case .sourceControl: return "Git"
+        case .checks: return "CI"
         case .telemetry: return "遥测"
         case .timeline: return "时间线"
         }
@@ -205,14 +383,19 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         }
     }
 
+    func shortcutDigit(isLocal: Bool) -> Int? {
+        guard let idx = Self.visibleTabs(isLocal: isLocal).firstIndex(of: self) else { return nil }
+        return idx + 1
+    }
+
     var shortcutDigit: Int {
         switch self {
         case .files: return 1
-        case .diff: return 2
-        case .sourceControl: return 3
-        case .checks: return 4
-        case .telemetry: return 5
-        case .timeline: return 6
+        case .diff: return 1
+        case .sourceControl: return 2
+        case .checks: return 3
+        case .telemetry: return 2
+        case .timeline: return 3
         }
     }
 }

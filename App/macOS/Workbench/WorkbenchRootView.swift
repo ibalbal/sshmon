@@ -1,22 +1,39 @@
 import SwiftUI
 import SSHMonCore
 
-/// Unified `Sidebar | MainStage | CompanionDrawer` macOS Workbench shell.
+/// Unified `Sidebar | MainStage | Inspector` macOS Workbench shell.
 ///
-/// Design invariants (D4 locked):
-/// - Zero AI-vs-Terminal mode split and zero "hide AI" toggle.
-/// - `This Mac` is always pinned first as a first-class execution node.
-/// - `WorkbenchInlineApprovalBar` appears progressively inside the terminal pane ONLY when
-///   `pendingApproval != nil`.
-/// - Monitoring lives as a companion highlight: compact footer bar + optional `遥测` drawer tab.
+/// Architecture invariants:
+/// - Single `38pt` `WorkbenchTopBar` + single `26pt` `WorkbenchTelemetryFooterBar` (`64pt` total chrome).
+/// - Zero double toolbars, zero double bottom bars, zero vertical jump between `This Mac` and remote SSH.
+/// - Draggable `1pt` AppKit split dividers (`WorkspaceColumnResizerLine`) with `UserDefaults` persistence.
+/// - Strict `>= 420pt` terminal floor and `< 960pt` sidebar/inspector mutual exclusion (zero overflow).
+/// - Zero SwiftUI spring animations rescaling the live Metal `MTKView` grid during drag or toggle.
 struct WorkbenchRootView: View {
     var model: AppModel
     @Bindable var state: WorkbenchState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    weak var ownerWindow: WorkbenchWindowController?
 
-    private var nodes: [WorkbenchNodeItem] { model.workbenchNodes }
+    @State var localTelemetrySampler: LocalMacTelemetrySampler
+    @State var draggingSidebar = false
+    @State var draggingInspector = false
+    @State var dragStartWidth: CGFloat = 0
 
-    private var activeNode: WorkbenchNodeItem {
+    init(
+        model: AppModel,
+        state: WorkbenchState,
+        ownerWindow: WorkbenchWindowController? = nil
+    ) {
+        self.model = model
+        self.state = state
+        self.ownerWindow = ownerWindow
+        self._localTelemetrySampler = State(initialValue: LocalMacTelemetrySampler(isDemo: model.isDemo))
+    }
+
+    var nodes: [WorkbenchNodeItem] { model.workbenchNodes }
+    var sharedState: WorkbenchState { model.workbenchState }
+
+    var activeNode: WorkbenchNodeItem {
         nodes.first { $0.id == state.selectedNodeID }
             ?? nodes.first
             ?? WorkbenchNodeItem(
@@ -29,15 +46,16 @@ struct WorkbenchRootView: View {
                 isOnline: true,
                 cpuPercent: nil,
                 rttMillis: 0,
-                sessions: []
+                sessions: [],
+                spriteID: sharedState.localSpriteID
             )
     }
 
-    private var activeHostState: HostState? {
+    var activeHostState: HostState? {
         activeNode.serverID.flatMap { model.states[$0] }
     }
 
-    private var activeRemoteTerminal: SSHTerminalSession? {
+    var activeRemoteTerminal: SSHTerminalSession? {
         guard let serverID = activeNode.serverID else { return nil }
         if let selectedID = state.selectedSessionID,
            let match = model.session(byTabID: selectedID),
@@ -47,22 +65,22 @@ struct WorkbenchRootView: View {
         return model.existingTerminalSession(for: serverID)
     }
 
-    private var activeLocalSession: WorkbenchSessionItem? {
+    var activeLocalSession: WorkbenchSessionItem? {
         guard activeNode.isLocal else { return nil }
-        _ = state.localPTYRevision
+        _ = sharedState.localPTYRevision
         if let selectedID = state.selectedSessionID,
-           let match = state.localSessions.first(where: { $0.id == selectedID }) {
+           let match = sharedState.localSessions.first(where: { $0.id == selectedID }) {
             return match
         }
-        return state.localSessions.first
+        return sharedState.localSessions.first
     }
 
-    private var activeLocalPTYSession: LocalPTYSession? {
+    var activeLocalPTYSession: LocalPTYSession? {
         guard let item = activeLocalSession else { return nil }
         return model.localPTYSession(for: item.id)
     }
 
-    private var activePendingApproval: WorkbenchPendingApproval? {
+    var activePendingApproval: WorkbenchPendingApproval? {
         Self.matchingApproval(
             in: model.allWorkbenchPendingApprovals,
             remoteTerminal: activeRemoteTerminal,
@@ -88,365 +106,249 @@ struct WorkbenchRootView: View {
         return nil
     }
 
-    private var companionDrawerWidth: CGFloat {
-        switch state.companionTab {
-        case .diff: return 520
-        case .timeline: return 368
-        case .sourceControl, .checks: return 340
-        case .files, .telemetry: return 288
-        }
+    private var allSortedSessions: [WorkbenchSidebarSessionEntry] {
+        WorkbenchSidebarOrdering.sortedSessions(from: nodes, mode: state.sessionSortMode)
     }
 
-    private var ecosystemAccountKey: String {
-        let s = model.meshController.status
-        return "\(s.loggedIn ? "1" : "0")|\(s.serverUrl)|\(s.user?.id ?? "")"
+    private var activeNodeSessions: [WorkbenchSidebarSessionEntry] {
+        activeNode.sessions.map { WorkbenchSidebarSessionEntry(session: $0, node: activeNode) }
     }
 
-    private var activeMeshShareIDs: [String] {
-        model.meshController.status.myShares.filter { $0.revokedAt == nil }.map(\.id)
-    }
-
-    private var activeWindowTitle: String {
+    private var activeSessionItem: WorkbenchSessionItem? {
         if let remote = activeRemoteTerminal {
-            let label = remote.splitContainer.displaySession.tabInlineContext
-            if let label, !label.isEmpty, label != activeNode.name {
-                return "\(activeNode.name) · \(label)"
+            return activeNode.sessions.first(where: { $0.id == remote.id })
+        }
+        return activeLocalSession
+    }
+
+    private var activeSessionContext: String? {
+        if let remote = activeRemoteTerminal {
+            let pane = remote.splitContainer.displaySession
+            let ctx = pane.tabInlineContext?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let ctx, !ctx.isEmpty, ctx != activeNode.name { return ctx }
+            let dir = pane.remoteDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            return dir.isEmpty ? nil : dir
+        }
+        if let local = activeLocalSession {
+            let dir = local.directory.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !dir.isEmpty && dir != local.title {
+                return "\(local.title) · \(dir)"
             }
-            return "\(activeNode.name) · ssh"
+            return local.title.isEmpty ? nil : local.title
         }
-        if let local = activeLocalSession, !local.title.isEmpty {
-            return "\(activeNode.name) · \(local.title)"
-        }
-        return activeNode.name
+        return nil
     }
 
     private var activeRepoRoot: String {
-        model.activeWorkbenchLocalRepoPath(for: activeNode) ?? FileManager.default.currentDirectoryPath
+        model.activeWorkbenchLocalRepoPath(for: activeNode, in: state) ?? FileManager.default.currentDirectoryPath
     }
 
     var body: some View {
         let allApprovals = model.allWorkbenchPendingApprovals
         let hasTierC = allApprovals.contains { $0.riskTier == .tierC }
         let orchStore = model.workbenchOrchestrationStore
-        let ecoStore = model.workbenchEcosystemStore
-        VStack(spacing: 0) {
-            WorkbenchTopBar(
-                activeTitle: activeWindowTitle,
-                pendingCount: allApprovals.count,
-                hasTierCApproval: hasTierC,
-                sidebarVisible: $state.sidebarVisible,
-                companionVisible: $state.companionVisible,
-                autopilotVisible: state.autopilotVisible,
-                orchestrationStore: orchStore,
-                onOpenInbox: {
-                    withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
-                        state.sidebarVisible = true
-                        state.inboxExpanded = true
-                    }
-                },
-                onOpenCommandPalette: {
-                    model.presentCommandPalette(preferredSession: activeRemoteTerminal)
-                },
-                onOpenQuickLauncher: {
-                    model.presentWorkbenchQuickLauncher(for: activeNode.id)
-                },
-                onToggleAutopilot: {
-                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
-                        state.autopilotVisible.toggle()
-                    }
-                },
-                onOpenWorktrees: {
-                    state.worktreeSheetPresented = true
-                }
+        let currentSession = activeSessionItem
+        let activePose = currentSession?.spritePose ?? activeNode.aggregatedSpritePose
+        let activeSpriteID = currentSession.map { activeNode.effectiveRawSpriteID(for: $0) } ?? activeNode.spriteID
+
+        GeometryReader { geometry in
+            let totalWidth = geometry.size.width
+            let bodyHeight = max(0, geometry.size.height - WorkbenchLayoutMetrics.topBarHeight)
+            let cols = WorkbenchLayoutMetrics.resolveColumns(
+                windowWidth: totalWidth,
+                sidebarVisible: state.sidebarVisible,
+                inspectorVisible: state.companionVisible,
+                preferredSidebar: state.sidebarWidth,
+                preferredInspector: state.preferredInspectorWidth
             )
-            SettingsPalette.divider.frame(height: 0.75)
 
-            HStack(spacing: 0) {
-                if state.sidebarVisible {
-                    WorkbenchSidebarView(
-                        nodes: nodes,
-                        pendingApprovals: allApprovals,
-                        selectedNodeID: activeNode.id,
-                        selectedSessionID: state.selectedSessionID,
-                        inboxExpanded: $state.inboxExpanded,
-                        expandedNodeIDs: $state.expandedNodeIDs,
-                        orchestrationStore: orchStore,
-                        onSelectApproval: { model.focusWorkbenchApproval($0) },
-                        onSelectNode: { model.selectWorkbenchNode($0) },
-                        onSelectSession: { model.selectWorkbenchSession(nodeID: $0, sessionID: $1) },
-                        onQuickLaunchForNode: { model.presentWorkbenchQuickLauncher(for: $0) },
-                        onAddRemoteServer: {
-                            model.selectServer(nil)
-                            model.openSettings?()
-                        },
-                        onOpenSettings: {
-                            model.showGlobalSettings()
-                            model.openSettings?()
-                        },
-                        onOpenSandboxPlanner: { model.openWorkbenchSandboxPlanner() },
-                        onOpenTeamGovernance: { model.openWorkbenchTeamGovernance(.members) }
-                    )
-                    .frame(width: 240)
-                    .transition(WorkbenchMotion.slideTransition(edge: .leading, reduceMotion: reduceMotion))
+            VStack(spacing: 0) {
+                WorkbenchTopBar(
+                    activeNode: activeNode,
+                    activeSessionContext: activeSessionContext,
+                    activeSessionPose: activePose,
+                    activeSessionRawSpriteID: activeSpriteID,
+                    activeNodeSessions: activeNodeSessions,
+                    allSessions: allSortedSessions,
+                    selectedSessionID: currentSession?.id ?? state.selectedSessionID,
+                    activeRemoteTerminal: activeRemoteTerminal,
+                    activeLocalPTY: activeLocalPTYSession,
+                    availableServers: model.orderedDockServers,
+                    isFullScreen: state.isFullScreen,
+                    pendingCount: allApprovals.count,
+                    hasTierCApproval: hasTierC,
+                    sidebarVisible: cols.showSidebar,
+                    companionVisible: cols.showInspector,
+                    autopilotVisible: state.autopilotVisible,
+                    orchestrationStore: orchStore,
+                    onToggleSidebar: {
+                        state.setSidebarVisible(!cols.showSidebar, windowWidth: totalWidth)
+                    },
+                    onToggleCompanion: {
+                        state.reconcileCompanionTab(isLocal: activeNode.isLocal)
+                        state.setCompanionVisible(!cols.showInspector, windowWidth: totalWidth)
+                    },
+                    onOpenInbox: {
+                        state.setSidebarVisible(true, windowWidth: totalWidth)
+                        state.inboxExpanded = true
+                    },
+                    onSelectSession: { nodeID, sessionID in
+                        model.selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: ownerWindow)
+                    },
+                    onCloseSession: { nodeID, sessionID in
+                        closeSession(nodeID: nodeID, sessionID: sessionID)
+                    },
+                    onInstantNewShell: {
+                        model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow)
+                    },
+                    onLaunchPreset: { preset in
+                        model.launchWorkbenchSession(
+                            WorkbenchLaunchRequest(nodeID: activeNode.id, directory: "~", preset: preset, customCommand: ""),
+                            in: ownerWindow
+                        )
+                    },
+                    onNewTabInCurrentDirectory: {
+                        model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow)
+                    },
+                    onNewWindow: {
+                        _ = model.workbenchRouter.openNewWorkbenchWindow(selecting: activeNode.id, focus: true)
+                    },
+                    onOpenQuickLauncher: {
+                        model.presentWorkbenchQuickLauncher(for: activeNode.id, in: ownerWindow)
+                    },
+                    onOpenCommandPalette: {
+                        model.presentCommandPalette(
+                            preferredSession: activeRemoteTerminal?.splitContainer.displaySession ?? activeRemoteTerminal
+                        )
+                    },
+                    onToggleAutopilot: {
+                        state.autopilotVisible.toggle()
+                    },
+                    onOpenWorktrees: {
+                        state.worktreeSheetPresented = true
+                    },
+                    onOpenOrchestration: {
+                        model.openWorkbenchOrchestration(.dagCanvas)
+                    },
+                    onOpenSandboxPlanner: {
+                        model.openWorkbenchSandboxPlanner()
+                    },
+                    onOpenTeamGovernance: {
+                        model.openWorkbenchTeamGovernance(.members)
+                    },
+                    onOpenAuditSheet: {
+                        model.presentWorkbenchAuditSheet(in: ownerWindow)
+                    }
+                )
 
-                    SettingsPalette.divider.frame(width: 0.75)
-                }
+                HStack(spacing: 0) {
+                    if cols.showSidebar {
+                        WorkbenchSidebarView(
+                            nodes: nodes,
+                            pendingApprovals: allApprovals,
+                            selectedNodeID: activeNode.id,
+                            selectedSessionID: currentSession?.id ?? state.selectedSessionID,
+                            sessionSortMode: $state.sessionSortMode,
+                            inboxExpanded: $state.inboxExpanded,
+                            orchestrationStore: orchStore,
+                            onSelectApproval: { model.focusWorkbenchApproval($0, in: ownerWindow) },
+                            onSelectSession: { nodeID, sessionID in
+                                model.selectWorkbenchSession(nodeID: nodeID, sessionID: sessionID, in: ownerWindow)
+                            },
+                            onCloseSession: { nodeID, sessionID in
+                                closeSession(nodeID: nodeID, sessionID: sessionID)
+                            },
+                            onSelectNode: { nodeID in
+                                model.selectWorkbenchNode(nodeID, in: ownerWindow)
+                            },
+                            onInstantNewShellForNode: { nodeID in
+                                model.workbenchRouter.openInstantShell(on: nodeID, in: ownerWindow)
+                            },
+                            onQuickLaunchForNode: { nodeID in
+                                model.presentWorkbenchQuickLauncher(for: nodeID, in: ownerWindow)
+                            },
+                            onOpenSFTPForNode: { nodeID in
+                                _ = model.workbenchRouter.openSFTP(for: nodeID, in: ownerWindow)
+                            },
+                            onChangeNodeSprite: { nodeID, spriteID in
+                                model.updateWorkbenchNodeSprite(nodeID: nodeID, spriteID: spriteID)
+                            },
+                            onEditNode: { nodeID in
+                                model.selectServer(nodeID)
+                                model.openSettings?()
+                            },
+                            onOpenNodeInNewWindow: { nodeID in
+                                _ = model.workbenchRouter.openNewWorkbenchWindow(selecting: nodeID, focus: true)
+                            },
+                            onAddRemoteServer: {
+                                model.requestAddServerSheet()
+                                model.openSettings?()
+                            },
+                            onToggleSortMode: {
+                                state.sessionSortMode = state.sessionSortMode.next
+                                state.persistSessionSortMode(to: model.defaults, isDemo: model.isDemo)
+                            }
+                        )
+                        .frame(width: cols.sidebarWidth, height: bodyHeight)
+                        .clipped()
 
-                mainStage(orchStore: orchStore)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        sidebarResizer(cols: cols, totalWidth: totalWidth)
+                    }
 
-                if state.companionVisible {
-                    SettingsPalette.divider.frame(width: 0.75)
-                    WorkbenchCompanionDrawerView(
-                        model: model,
-                        selectedTab: $state.companionTab,
-                        activeNode: activeNode,
-                        activeHostState: activeHostState,
-                        activeRemoteTerminal: activeRemoteTerminal,
-                        activeLocalSession: activeLocalSession,
-                        onCollapse: {
-                            withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
+                    mainStage(orchStore: orchStore, sidebarShown: cols.showSidebar, stageHeight: bodyHeight)
+                        .frame(width: cols.terminalWidth, height: bodyHeight)
+                        .clipped()
+
+                    if cols.showInspector {
+                        inspectorResizer(cols: cols, totalWidth: totalWidth)
+
+                        WorkbenchCompanionDrawerView(
+                            model: model,
+                            selectedTab: $state.companionTab,
+                            activeNode: activeNode,
+                            activeHostState: activeHostState,
+                            activeRemoteTerminal: activeRemoteTerminal,
+                            activeLocalSession: activeLocalSession,
+                            onOpenRemoteTerminal: { serverID in
+                                _ = model.workbenchRouter.openTerminal(for: serverID, in: ownerWindow)
+                            },
+                            onCollapse: {
                                 state.companionVisible = false
                             }
-                        }
-                    )
-                    .frame(width: companionDrawerWidth)
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: companionDrawerWidth)
-                    .transition(WorkbenchMotion.slideTransition(edge: .trailing, reduceMotion: reduceMotion))
-                }
-            }
-            .animation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion), value: state.sidebarVisible)
-            .animation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion), value: state.companionVisible)
-        }
-        .background(SettingsPalette.canvas)
-        .sheet(isPresented: $state.quickLauncherPresented) {
-            WorkbenchQuickLauncherSheet(
-                nodes: nodes,
-                initialNodeID: state.quickLauncherNodeID,
-                onCancel: { state.quickLauncherPresented = false },
-                onLaunch: { request in
-                    state.quickLauncherPresented = false
-                    model.launchWorkbenchSession(request)
-                }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(isPresented: $state.auditSheetPresented) {
-            WorkbenchAuditSheet(
-                entries: state.auditEntries,
-                autoApprovedCount: state.autoApprovedCount,
-                isConnected: state.brokerConnected,
-                isDemo: model.isDemo,
-                isLoading: state.brokerCoordinator?.isLoadingAudit ?? false,
-                errorMessage: state.brokerLastError,
-                onRefresh: {
-                    Task { @MainActor in
-                        await model.workbenchBrokerCoordinator.refreshAudit()
+                        )
+                        .frame(width: cols.inspectorWidth, height: bodyHeight)
+                        .clipped()
                     }
-                },
-                onClose: { state.auditSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(isPresented: $state.worktreeSheetPresented) {
-            WorktreeManagerSheet(
-                store: model.workbenchWorktreeStore,
-                nodes: nodes,
-                onCloseSheet: { state.worktreeSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(item: $state.pendingTrustConfigDraft) { draft in
-            WorktreeTrustConfigSheet(
-                draft: draft,
-                onTrustAndSave: { accepted in
-                    _ = model.workbenchWorktreeStore.trustAndSave(accepted)
-                    state.pendingTrustConfigDraft = nil
-                },
-                onOpenReadOnly: { rejected in
-                    model.workbenchWorktreeStore.openReadOnly(rejected)
-                    state.pendingTrustConfigDraft = nil
                 }
-            )
-            .withAppLanguageEnvironment()
+                .frame(width: totalWidth, height: bodyHeight, alignment: .leading)
+            }
+            .onChange(of: totalWidth, initial: true) { _, width in
+                guard width > 0 else { return }
+                state.enforceNarrowWindowSafety(for: width)
+            }
         }
-        .sheet(isPresented: Binding(
-            get: { orchStore.workspaceSheetPresented },
-            set: { orchStore.workspaceSheetPresented = $0 }
-        )) {
-            OrchestrationWorkspaceSheet(
-                store: orchStore,
-                defaultRepoRoot: activeRepoRoot,
-                onClose: { orchStore.workspaceSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(isPresented: Binding(
-            get: { orchStore.handoffSheetPresented },
-            set: { orchStore.handoffSheetPresented = $0 }
-        )) {
-            HandoffSheetView(
-                store: orchStore,
-                defaultRepoRoot: activeRepoRoot,
-                onClose: { orchStore.handoffSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(isPresented: Binding(
-            get: { ecoStore.sandboxSheetPresented },
-            set: { ecoStore.sandboxSheetPresented = $0 }
-        )) {
-            SandboxPlannerSheetView(
-                store: ecoStore,
-                onClose: { ecoStore.sandboxSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
-        .sheet(isPresented: Binding(
-            get: { ecoStore.governanceSheetPresented },
-            set: { ecoStore.governanceSheetPresented = $0 }
-        )) {
-            TeamGovernanceSheetView(
-                store: ecoStore,
-                onClose: { ecoStore.governanceSheetPresented = false }
-            )
-            .withAppLanguageEnvironment()
-        }
+        .background(AirTTYPalette.Surface.canvas)
+        .modifier(WorkbenchRootSheetsModifier(
+            model: model,
+            state: state,
+            nodes: nodes,
+            activeRepoRoot: activeRepoRoot,
+            ownerWindow: ownerWindow
+        ))
         .onAppear {
-            if !model.isDemo {
-                orchStore.allowReadOnlyTriageAgent = model.meshController.status.selfPolicy.allowReadOnlyTriageAgent
-                ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: activeMeshShareIDs)
-            }
+            state.loadPersistedLayoutIfNeeded(from: model.defaults, isDemo: model.isDemo)
+            state.reconcileCompanionTab(isLocal: activeNode.isLocal)
+            localTelemetrySampler.setActive(activeNode.isLocal)
         }
-        .onChange(of: ecosystemAccountKey) { _, key in
-            if !model.isDemo {
-                ecoStore.syncAccountContext(accountKey: key, shareIds: activeMeshShareIDs)
-            }
+        .onDisappear {
+            localTelemetrySampler.stop()
         }
-        .onChange(of: activeMeshShareIDs) { _, ids in
-            if !model.isDemo {
-                ecoStore.syncAccountContext(accountKey: ecosystemAccountKey, shareIds: ids)
-            }
+        .onChange(of: activeNode.isLocal) { _, isLocal in
+            state.reconcileCompanionTab(isLocal: isLocal)
+            localTelemetrySampler.setActive(isLocal)
         }
-        .onChange(of: model.meshController.status.selfPolicy.allowReadOnlyTriageAgent) { _, allowed in
-            if !model.isDemo {
-                orchStore.allowReadOnlyTriageAgent = allowed
-            }
+        .onChange(of: activeNode.name) { _, _ in
+            ownerWindow?.updateWindowTitle()
         }
-    }
-
-    private func mainStage(orchStore: OrchestrationWorkbenchStore) -> some View {
-        let handoffActive = orchStore.handoffSuggestion != nil || !orchStore.activePressureWarnings.isEmpty
-        return VStack(spacing: 0) {
-            if handoffActive {
-                WorkbenchHandoffBanner(store: orchStore)
-                    .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
-            }
-
-            if state.autopilotVisible {
-                WorkbenchAutopilotOverlayStrip(store: model.workbenchAutopilotStore, nodes: nodes)
-                    .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
-            }
-
-            if let approval = activePendingApproval {
-                WorkbenchInlineApprovalBar(approval: approval) { decision in
-                    model.resolveWorkbenchApproval(approval, decision: decision)
-                }
-                .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
-            }
-
-            if let remoteSession = activeRemoteTerminal, let hostState = activeHostState {
-                SSHTerminalPane(
-                    session: remoteSession,
-                    hostState: hostState,
-                    tabs: model.sessions(for: hostState.server.id),
-                    availableServers: model.orderedDockServers,
-                    monitorCollapsed: true,
-                    sftpExpanded: state.companionVisible && state.companionTab == .files,
-                    visibleColumns: [.terminal],
-                    toggleMonitorCollapsed: {
-                        state.companionTab = .telemetry
-                        state.companionVisible.toggle()
-                    },
-                    toggleSFTP: {
-                        if state.companionVisible && state.companionTab == .files {
-                            state.companionVisible = false
-                        } else {
-                            state.companionTab = .files
-                            state.companionVisible = true
-                        }
-                    },
-                    selectTab: { tabID in
-                        model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: tabID)
-                    },
-                    closeTab: { tabID in
-                        model.requestCloseWorkbenchRemoteTab(tabID)
-                    },
-                    addSameServerTab: { model.presentWorkbenchQuickLauncher(for: activeNode.id) },
-                    openServerTab: { model.selectWorkbenchNode($0) },
-                    connect: {
-                        if let window = state.windowController?.window {
-                            remoteSession.activate(in: window, focus: true)
-                        }
-                    },
-                    collapse: {},
-                    isStandardWindow: true
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let localPTY = activeLocalPTYSession {
-                WorkbenchLocalTerminalPane(
-                    activeSession: localPTY,
-                    allSessions: activeNode.sessions,
-                    onSelectSession: { id in
-                        model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: id)
-                    },
-                    onCloseSession: { id in
-                        model.requestCloseLocalPTYSession(id)
-                    },
-                    onNewSession: {
-                        model.presentWorkbenchQuickLauncher(for: WorkbenchNodeItem.localMacNodeID)
-                    },
-                    onRestartSession: {
-                        model.restartLocalPTYSession(localPTY.id)
-                    }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                WorkbenchNodeStagePlaceholder(
-                    node: activeNode,
-                    localSession: activeLocalSession,
-                    launchNotice: state.lastLaunchNotice,
-                    onLaunchPreset: { preset in
-                        model.launchWorkbenchSession(WorkbenchLaunchRequest(
-                            nodeID: activeNode.id,
-                            directory: "~",
-                            preset: preset,
-                            customCommand: ""
-                        ))
-                    },
-                    onOpenQuickLauncher: { model.presentWorkbenchQuickLauncher(for: activeNode.id) }
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            WorkbenchTelemetryFooterBar(
-                node: activeNode,
-                hostState: activeHostState,
-                autoApprovedCount: state.autoApprovedCount,
-                quotaSnapshot: state.activeQuotaSnapshot,
-                onTapAutoApprovalAudit: {
-                    model.presentWorkbenchAuditSheet()
-                },
-                onTapTelemetryDrawer: {
-                    withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
-                        state.companionTab = .telemetry
-                        state.companionVisible = true
-                    }
-                }
-            )
-        }
-        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: handoffActive)
-        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: state.autopilotVisible)
-        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: activePendingApproval?.id)
     }
 }

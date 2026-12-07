@@ -8,6 +8,7 @@ struct PanelView: View {
     var previewActions: PanelPreviewActions?
     var isStandardWindow: Bool
     var showsTrafficLightInset: Bool
+    var embeddedInInspector: Bool
     var terminalExpanded: Bool
     var sftpExpanded: Bool
     var terminalCompression: CGFloat
@@ -33,6 +34,7 @@ struct PanelView: View {
         previewActions: PanelPreviewActions? = nil,
         isStandardWindow: Bool = false,
         showsTrafficLightInset: Bool = false,
+        embeddedInInspector: Bool = false,
         terminalExpanded: Bool = false,
         sftpExpanded: Bool = false,
         terminalCompression: CGFloat = 0,
@@ -44,6 +46,7 @@ struct PanelView: View {
     ) {
         self.model = model; self.previewActions = previewActions
         self.isStandardWindow = isStandardWindow; self.showsTrafficLightInset = showsTrafficLightInset
+        self.embeddedInInspector = embeddedInInspector
         self.terminalExpanded = terminalExpanded; self.sftpExpanded = sftpExpanded
         self.terminalCompression = terminalCompression; self.visibleColumns = visibleColumns
         self.swapVisibleColumns = swapVisibleColumns; self.setColumnPreset = setColumnPreset
@@ -64,8 +67,8 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
+            if embeddedInInspector { embeddedInspectorHeader } else { header }
+            if !embeddedInInspector && model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
             else {
                 ScrollView(showsIndicators: true) {
                     VStack(spacing: 0) {
@@ -104,14 +107,14 @@ struct PanelView: View {
                     }.padding(.horizontal, horizontalInset)
                 }
             }
-            footer
+            if !embeddedInInspector { footer }
         }
         .font(.system(size: 11.5))
         .foregroundStyle(MonitorColor.text)
-        .background(MonitorColor.background)
-        .clipShape(RoundedRectangle(cornerRadius: (workspaceExpanded || isStandardWindow) ? 0 : 15, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke((workspaceExpanded || isStandardWindow) ? .clear : MonitorColor.border, lineWidth: 0.75))
-        .preferredColorScheme(model.preferences.appearance.colorScheme)
+        .background(embeddedInInspector ? AirTTYPalette.Surface.inspector : MonitorColor.background)
+        .clipShape(RoundedRectangle(cornerRadius: (workspaceExpanded || isStandardWindow || embeddedInInspector) ? 0 : 15, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke((workspaceExpanded || isStandardWindow || embeddedInInspector) ? .clear : MonitorColor.border, lineWidth: 0.75))
+        .preferredColorScheme(embeddedInInspector ? nil : model.preferences.appearance.colorScheme)
         .accessibilityElement(children: .contain)
     }
 
@@ -175,7 +178,7 @@ struct PanelView: View {
                         .help("更多窗口选项").accessibilityLabel("更多窗口选项")
                     if !isStandardWindow, let previewActions {
                         Button { previewActions.dismiss() } label: {
-                            Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
+                            Image(systemName: "xmark").font(.system(size: 10)).frame(width: 20, height: 22)
                         }.help("关闭悬停面板")
                             .accessibilityLabel("关闭悬停面板")
                     }
@@ -186,14 +189,14 @@ struct PanelView: View {
                 Spacer(minLength: 2)
                 AIApprovalActionBadge(serverID: model.server.id, compact: true)
                 if demo {
-                    Text(model.demoMaximum ? "DEMO 100%" : "DEMO").font(.system(size: 8, weight: .medium))
+                    Text(model.demoMaximum ? "DEMO 100%" : "DEMO").font(.system(size: 10, weight: .medium))
                         .foregroundStyle(MonitorColor.copper).fixedSize()
                 }
             }.font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
         }.padding(.horizontal, horizontalInset).padding(.top, showsTrafficLightInset ? 32 : 14).padding(.bottom, 12).buttonStyle(MonitorControlStyle(icon: true))
     }
 
-    private var hostSummary: String {
+    var hostSummary: String {
         if demo { return "Ubuntu · 8 核 · 32 GB" }
         guard let host = model.snapshot?.host else { return "SSH · 等待系统信息" }
         return "\(cleanLabel(host.operatingSystem)) · \(host.coreCount) 核" + (memory.map { " · \(MetricFormat.bytes($0.totalBytes))" } ?? "")
@@ -207,7 +210,7 @@ struct PanelView: View {
                         if model.isMonitoring { model.disconnect() } else { model.connectSelected?() }
                     } label: {
                         Image(systemName: model.isMonitoring ? "stop.fill" : "play.fill")
-                            .font(.system(size: 9.5))
+                            .font(.system(size: 10))
                             .foregroundStyle(model.isMonitoring ? MonitorColor.copper : MonitorColor.mint)
                     }
                     .buttonStyle(FooterIconButtonStyle())
@@ -292,7 +295,7 @@ struct PanelView: View {
                 }
             }
         }
-        .font(.system(size: 9.5))
+        .font(.system(size: 10))
         .lineLimit(1)
         .padding(.horizontal, horizontalInset)
         .padding(.vertical, 5)
@@ -304,7 +307,7 @@ struct PanelView: View {
     }
 
     var separator: some View { Rectangle().fill(MonitorColor.line).frame(height: 0.5) }
-    func chevron(_ expanded: Bool) -> some View { Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 8)) }
+    func chevron(_ expanded: Bool) -> some View { Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10)) }
     func sectionTitle(_ title: String, expanded: Bool) -> some View { HStack(spacing: 4) { Text(title).fontWeight(.medium); chevron(expanded) } }
     func emptyNote(_ text: String) -> some View { Text(text).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).frame(maxWidth: .infinity, alignment: .leading) }
     @ViewBuilder func moduleNote(_ key: String) -> some View {

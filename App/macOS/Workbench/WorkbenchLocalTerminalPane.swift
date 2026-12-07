@@ -1,124 +1,65 @@
 import SwiftUI
 
-/// Native local `This Mac` terminal pane hosting the shared 120Hz Metal `SSHShellView`.
-struct WorkbenchLocalTerminalPane: View {
+/// Pure, chrome-free local `This Mac` terminal stage hosting the shared 120Hz Metal `SSHShellView`.
+/// Shares the exact same `38pt` top bar and `26pt` bottom status bar owned by `WorkbenchRootView`
+/// so switching between `This Mac` and remote SSH nodes produces zero vertical chrome jump.
+struct WorkbenchLocalTerminalPane: View, Equatable {
     let activeSession: LocalPTYSession
-    let allSessions: [WorkbenchSessionItem]
-    let onSelectSession: (UUID) -> Void
-    let onCloseSession: (UUID) -> Void
-    let onNewSession: () -> Void
+    let isRunning: Bool
+    let isScaffoldOnly: Bool
     let onRestartSession: () -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(
+        activeSession: LocalPTYSession,
+        onRestartSession: @escaping () -> Void
+    ) {
+        self.activeSession = activeSession
+        self.isRunning = activeSession.isRunning
+        self.isScaffoldOnly = activeSession.isScaffoldOnly
+        self.onRestartSession = onRestartSession
+    }
+
+    nonisolated static func == (lhs: WorkbenchLocalTerminalPane, rhs: WorkbenchLocalTerminalPane) -> Bool {
+        lhs.activeSession === rhs.activeSession
+            && lhs.isRunning == rhs.isRunning
+            && lhs.isScaffoldOnly == rhs.isScaffoldOnly
+    }
+
+    private var canvasColor: Color {
+        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(
+            theme: activeSession.colorTheme,
+            appIsDark: colorScheme == .dark
+        ))
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            tabBar
-            SettingsPalette.divider.frame(height: 0.75)
-            TerminalEmulator(view: activeSession.terminal)
-                .id(activeSession.id)
+        ZStack(alignment: .bottomTrailing) {
+            canvasColor
+            TerminalEmulatorSurface(sessionID: activeSession.id, view: activeSession.terminal)
+                .equatable()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
 
-    private var tabBar: some View {
-        HStack(spacing: 6) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(allSessions) { item in
-                        tabChip(for: item)
-                    }
+            if !isRunning && !isScaffoldOnly {
+                Button(action: onRestartSession) {
+                    Label("重新启动终端", systemImage: "arrow.clockwise")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(MonitorColor.text)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                 }
-            }
-
-            Button(action: onNewSession) {
-                Image(systemName: "plus")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 22, height: 22)
-                    .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 5))
-            }
-            .buttonStyle(.plain)
-            .help("在 This Mac 新建会话 (⌘T)")
-
-            Spacer(minLength: 6)
-
-            Text(activeSession.directory)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(MonitorColor.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 200, alignment: .trailing)
-
-            Text("\(activeSession.columns)×\(activeSession.rows)")
-                .font(.system(size: 10, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(SettingsPalette.tertiaryText)
-
-            if !activeSession.isRunning && !activeSession.isScaffoldOnly {
-                Button("重启", action: onRestartSession)
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-            }
-
-            Button {
-                activeSession.clearScreen()
-            } label: {
-                Image(systemName: "eraser")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 22, height: 22)
-            }
-            .buttonStyle(.plain)
-            .help("清屏 (⌘K)")
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(SettingsPalette.toolbar)
-    }
-
-    private func tabChip(for item: WorkbenchSessionItem) -> some View {
-        let selected = item.id == activeSession.id
-        return HStack(spacing: 5) {
-            Circle()
-                .fill(item.isConnected ? MonitorColor.mint : SettingsPalette.tertiaryText)
-                .frame(width: 6, height: 6)
-            Text(item.title)
-                .font(.system(size: 11, weight: selected ? .semibold : .regular, design: .monospaced))
-                .foregroundStyle(selected ? MonitorColor.text : MonitorColor.secondary)
-                .lineLimit(1)
-            if let agent = item.agentKind {
-                Text(agent.shortName)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(MonitorColor.mint)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 0.5)
-                    .background(MonitorColor.mint.opacity(0.14), in: Capsule())
-            }
-            Button {
-                onCloseSession(item.id)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(WorkbenchPressableStyle(cornerRadius: 4, minWidth: 20, minHeight: 20))
-            .help("关闭会话")
-            .accessibilityLabel("关闭会话 \(item.title)")
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(
-            selected ? SettingsPalette.card : Color.clear,
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
-        .overlay {
-            if selected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75)
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 28))
+                .modifier(WorkbenchGlassSurface(cornerRadius: 999))
+                .padding(14)
+                .help("重新启动本机终端进程")
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { onSelectSession(item.id) }
+        .onChange(of: colorScheme) { _, next in
+            activeSession.refreshAppearance(isDark: next == .dark)
+        }
+        .onAppear {
+            activeSession.refreshAppearance(isDark: colorScheme == .dark)
+        }
     }
 }

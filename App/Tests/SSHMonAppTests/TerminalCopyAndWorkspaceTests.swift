@@ -298,33 +298,37 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         XCTAssertTrue(dock.preview.isVisible)
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
 
-        // Opening Terminal for A dismisses hover preview and opens a real standard NSWindow.
+        // Opening Terminal for A dismisses hover preview and opens unified WorkbenchWindow.
         dock.session.openTerminal(hostA)
         XCTAssertFalse(dock.preview.isVisible)
         XCTAssertTrue(model.hasOpenStandardWorkspaceWindows)
-        XCTAssertEqual(model.workspaceWindows.count, 1)
-        let primary = try XCTUnwrap(model.primaryWorkspaceWindow)
+        XCTAssertTrue(model.workspaceWindows.isEmpty)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        let primary = try XCTUnwrap(model.workbenchWindowController)
         XCTAssertTrue(primary.window.canBecomeMain)
         XCTAssertTrue(primary.window.styleMask.contains(.titled))
         XCTAssertTrue(primary.window.styleMask.contains(.closable))
         XCTAssertTrue(primary.window.styleMask.contains(.miniaturizable))
         XCTAssertFalse(policyEvents.isEmpty)
 
-        // Option A: Opening Terminal for B merges into primary Workspace window as a tab.
+        // Opening Terminal for B merges into primary WorkbenchWindow without spawning a second window.
         dock.session.openTerminal(hostB)
-        XCTAssertEqual(model.workspaceWindows.count, 1)
-        XCTAssertEqual(primary.openTabs.count, 2)
-        XCTAssertEqual(primary.currentHostID, hostB)
+        XCTAssertEqual(model.workbenchWindows.count, 1)
+        XCTAssertEqual(model.terminalSessions.count, 2)
+        XCTAssertEqual(primary.state.selectedNodeID, hostB)
 
-        // Optional "在新窗口打开终端" opens an independent second standard Workspace window.
+        // Optional "在新窗口打开终端" opens an independent second WorkbenchWindow.
         dock.session.openTerminal(hostA, inNewWindow: true)
-        XCTAssertEqual(model.workspaceWindows.count, 2)
+        XCTAssertEqual(model.workbenchWindows.count, 2)
 
-        // Closing all Workspace windows disconnects sessions and returns hasOpenStandardWorkspaceWindows to false.
-        for ws in Array(model.workspaceWindows) {
-            ws.forceCloseAndDisconnect()
+        // Closing all Workbench windows detaches cleanly and returns hasOpenStandardWorkspaceWindows to false.
+        for wb in Array(model.workbenchWindows) {
+            wb.detachAndClose()
         }
         XCTAssertFalse(model.hasOpenStandardWorkspaceWindows)
+        for session in Array(model.terminalSessions) {
+            model.closeWorkbenchRemoteTab(session.id)
+        }
         XCTAssertTrue(model.terminalSessions.isEmpty)
 
         await model.shutdown()

@@ -85,7 +85,7 @@ struct CollapsedMonitorTelemetryStrip: View {
                 HStack(spacing: 6) {
                     HStack(spacing: 2) {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                         Text(upText)
                             .monospacedDigit()
                             .frame(width: 58, alignment: .trailing)
@@ -94,7 +94,7 @@ struct CollapsedMonitorTelemetryStrip: View {
 
                     HStack(spacing: 2) {
                         Image(systemName: "arrow.down")
-                            .font(.system(size: 8, weight: .semibold))
+                            .font(.system(size: 10, weight: .semibold))
                         Text(downText)
                             .monospacedDigit()
                             .frame(width: 58, alignment: .trailing)
@@ -112,7 +112,7 @@ struct CollapsedMonitorTelemetryStrip: View {
                 hostState.connectSelected?()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: "play.fill").font(.system(size: 7.5))
+                    Image(systemName: "play.fill").font(.system(size: 10))
                     Text(hostState.connecting ? "正在连接监控…" : "开启实时监控指标")
                 }
                 .foregroundStyle(hostState.connecting ? MonitorColor.copper : mint)

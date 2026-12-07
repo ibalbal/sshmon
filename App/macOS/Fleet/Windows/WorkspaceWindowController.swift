@@ -2,6 +2,7 @@ import AppKit
 import QuartzCore
 import SwiftUI
 import SSHMonCore
+import SSHMonShared
 
 /// Owns one standard macOS Workspace window containing Monitor + SSH Terminal tabs + SFTP.
 /// Closing the window via the red traffic light detaches the UI while keeping background terminal
@@ -275,15 +276,16 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
 
     func updateWindowTitle() {
         let lang = AppLanguageStore.shared
+        let brand = BrandConstants.displayName
         let hostTitle = model.states[currentHostID].map { cleanLabel($0.title) } ?? lang.tr("终端工作台")
         if openTabs.count > 1 {
-            window.title = lang.trFormat("%@（%lld 个标签）— SSH Mon", hostTitle, openTabs.count)
+            window.title = "\(hostTitle)（\(openTabs.count) 个标签）— \(brand)"
         } else if terminalSession != nil && sftpSession != nil {
-            window.title = lang.trFormat("%@ · 终端与 SFTP — SSH Mon", hostTitle)
+            window.title = "\(hostTitle) · 终端与 SFTP — \(brand)"
         } else if sftpSession != nil {
-            window.title = "\(hostTitle) · SFTP — SSH Mon"
+            window.title = "\(hostTitle) · SFTP — \(brand)"
         } else {
-            window.title = "\(hostTitle) — SSH Mon"
+            window.title = "\(hostTitle) — \(brand)"
         }
     }
 

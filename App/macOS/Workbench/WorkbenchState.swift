@@ -1,8 +1,9 @@
+import CoreGraphics
 import Foundation
 import Observation
 import SSHMonCore
 
-/// Unified `⌘T` command presets — zero AI vs Terminal mode split.
+/// Unified command launcher presets (`⌥⌘T`) — zero AI vs Terminal mode split.
 enum WorkbenchCommandPreset: String, CaseIterable, Identifiable, Equatable, Sendable {
     case loginShell
     case claudeCode
@@ -23,6 +24,18 @@ enum WorkbenchCommandPreset: String, CaseIterable, Identifiable, Equatable, Send
         case .antigravity: return "Antigravity (agy)"
         case .openCode: return "OpenCode"
         case .custom: return "自定义命令"
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .loginShell: return "Shell"
+        case .claudeCode: return "Claude"
+        case .codexCLI: return "Codex"
+        case .geminiCLI: return "Gemini"
+        case .antigravity: return "agy"
+        case .openCode: return "OpenCode"
+        case .custom: return "自定义"
         }
     }
 
@@ -95,7 +108,7 @@ struct WorkbenchLaunchRequest: Equatable, Sendable {
     }
 }
 
-/// Pure `@Observable` state container for the unified macOS `Sidebar | MainStage | CompanionDrawer` shell.
+/// Pure `@Observable` state container for the unified macOS `Sidebar | MainStage | Inspector` shell.
 @MainActor
 @Observable
 final class WorkbenchState {
@@ -103,8 +116,14 @@ final class WorkbenchState {
     var selectedSessionID: UUID?
     var sidebarVisible = true
     var companionVisible = false
-    var companionTab: WorkbenchCompanionTab = .files
-    var inboxExpanded = false
+    var companionTab: WorkbenchCompanionTab = .diff
+    var sidebarWidth: CGFloat = WorkbenchLayoutMetrics.sidebarDefaultWidth
+    var inspectorWidth: CGFloat = WorkbenchLayoutMetrics.inspectorDefaultWidth
+    var inspectorDiffWidth: CGFloat = WorkbenchLayoutMetrics.inspectorDiffDefaultWidth
+    var sessionSortMode: WorkbenchSessionSortMode = .byStatus
+    var isFullScreen = false
+    var localSpriteID: String?
+    var inboxExpanded = true
     var expandedNodeIDs: Set<UUID> = [WorkbenchNodeItem.localMacNodeID]
     var quickLauncherPresented = false
     var quickLauncherNodeID: UUID = WorkbenchNodeItem.localMacNodeID
@@ -124,6 +143,8 @@ final class WorkbenchState {
     var workspaceAllowedRules: Set<String> = []
     var lastLaunchNotice: String?
 
+    @ObservationIgnored var lastWindowWidth: CGFloat = 1180
+    @ObservationIgnored var windowControllers: [WorkbenchWindowController] = []
     @ObservationIgnored var windowController: WorkbenchWindowController?
     @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
@@ -134,14 +155,131 @@ final class WorkbenchState {
     @ObservationIgnored var orchestrationStore: OrchestrationWorkbenchStore?
     @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
     @ObservationIgnored var defaultHooksInstalled = false
-    /// Tracks the remote `SSHTerminalSession.id` currently presented inside `WorkbenchWindow`
+    @ObservationIgnored var layoutLoaded = false
+    /// Tracks the remote `SSHTerminalSession.id` currently presented inside this window
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
     @ObservationIgnored var presentedRemoteSessionID: UUID?
-    /// Tracks the server ID whose `SSHSFTPSession` is currently presented inside `CompanionDrawer`.
+    /// Tracks the server ID whose `SSHSFTPSession` is currently presented inside the inspector.
     @ObservationIgnored var presentedSFTPHostID: UUID?
-    /// M1a Wave 2 plug-in point: spawn a live local `This Mac` PTY (via `airtty-netd` `c.sock`
-    /// Multi-Attach / direct `LocalProcessTerminalView`) instead of creating a scaffold entry.
+    /// Optional plug-in point to spawn a local `This Mac` PTY session.
     @ObservationIgnored var onSpawnLocalPTYSession: ((WorkbenchLaunchRequest) -> UUID?)?
-    /// M1a Wave 2 plug-in point: forward approval resolution to the loopback Approval Broker.
+    /// Optional plug-in point to forward approval resolution to the loopback Approval Broker.
     @ObservationIgnored var onResolveApproval: ((WorkbenchPendingApproval, WorkbenchApprovalDecision) -> Void)?
+
+    var preferredInspectorWidth: CGFloat {
+        companionTab == .diff ? inspectorDiffWidth : inspectorWidth
+    }
+
+    func setPreferredInspectorWidth(_ width: CGFloat) {
+        let clamped = WorkbenchLayoutMetrics.clampInspectorWidth(width)
+        if companionTab == .diff {
+            inspectorDiffWidth = clamped
+        } else {
+            inspectorWidth = clamped
+        }
+    }
+
+    func resetInspectorWidth() {
+        if companionTab == .diff {
+            inspectorDiffWidth = WorkbenchLayoutMetrics.inspectorDiffDefaultWidth
+        } else {
+            inspectorWidth = WorkbenchLayoutMetrics.inspectorDefaultWidth
+        }
+    }
+
+    func resetSidebarWidth() {
+        sidebarWidth = WorkbenchLayoutMetrics.sidebarDefaultWidth
+    }
+
+    /// Toggles sidebar while enforcing narrow-window (`< 960pt`) mutual exclusion with the inspector.
+    func setSidebarVisible(_ visible: Bool, windowWidth: CGFloat? = nil) {
+        let width = windowWidth ?? lastWindowWidth
+        if visible {
+            let minBoth = WorkbenchLayoutMetrics.sidebarMinWidth
+                + WorkbenchLayoutMetrics.inspectorMinWidth
+                + WorkbenchLayoutMetrics.minimumTerminalWidth
+                + 2 * WorkbenchLayoutMetrics.dividerWidth
+            if companionVisible && (width < WorkbenchLayoutMetrics.narrowMutexThreshold || width < minBoth) {
+                companionVisible = false
+            }
+        }
+        sidebarVisible = visible
+    }
+
+    /// Toggles right inspector while enforcing narrow-window (`< 960pt`) mutual exclusion with the sidebar.
+    func setCompanionVisible(_ visible: Bool, windowWidth: CGFloat? = nil) {
+        let width = windowWidth ?? lastWindowWidth
+        if visible {
+            let minBoth = WorkbenchLayoutMetrics.sidebarMinWidth
+                + WorkbenchLayoutMetrics.inspectorMinWidth
+                + WorkbenchLayoutMetrics.minimumTerminalWidth
+                + 2 * WorkbenchLayoutMetrics.dividerWidth
+            if sidebarVisible && (width < WorkbenchLayoutMetrics.narrowMutexThreshold || width < minBoth) {
+                sidebarVisible = false
+            }
+        }
+        companionVisible = visible
+    }
+
+    /// Auto-collapses inspector first, then sidebar, if shrinking the window cannot keep terminal `>= 420pt`.
+    func enforceNarrowWindowSafety(for windowWidth: CGFloat) {
+        guard windowWidth.isFinite, windowWidth > 0 else { return }
+        lastWindowWidth = windowWidth
+        let resolved = WorkbenchLayoutMetrics.resolveColumns(
+            windowWidth: windowWidth,
+            sidebarVisible: sidebarVisible,
+            inspectorVisible: companionVisible,
+            preferredSidebar: sidebarWidth,
+            preferredInspector: preferredInspectorWidth
+        )
+        if companionVisible != resolved.showInspector {
+            companionVisible = resolved.showInspector
+        }
+        if sidebarVisible != resolved.showSidebar {
+            sidebarVisible = resolved.showSidebar
+        }
+    }
+
+    /// Ensures `companionTab` always matches a valid tab for the current node capability.
+    func reconcileCompanionTab(isLocal: Bool) {
+        let valid = WorkbenchCompanionTab.normalizedTab(companionTab, isLocal: isLocal)
+        if companionTab != valid {
+            companionTab = valid
+        }
+    }
+
+    func loadPersistedLayoutIfNeeded(from defaults: UserDefaults, isDemo: Bool) {
+        guard !layoutLoaded else { return }
+        layoutLoaded = true
+        guard !isDemo else { return }
+        if let savedSide = defaults.object(forKey: WorkbenchLayoutMetrics.sidebarWidthDefaultsKey) as? Double {
+            sidebarWidth = WorkbenchLayoutMetrics.clampSidebarWidth(CGFloat(savedSide))
+        }
+        if let savedInsp = defaults.object(forKey: WorkbenchLayoutMetrics.inspectorWidthDefaultsKey) as? Double {
+            inspectorWidth = WorkbenchLayoutMetrics.clampInspectorWidth(CGFloat(savedInsp))
+        }
+        if let savedDiff = defaults.object(forKey: WorkbenchLayoutMetrics.inspectorDiffWidthDefaultsKey) as? Double {
+            inspectorDiffWidth = WorkbenchLayoutMetrics.clampInspectorWidth(CGFloat(savedDiff))
+        }
+        if let rawSort = defaults.string(forKey: WorkbenchLayoutMetrics.sessionSortModeDefaultsKey),
+           let parsed = WorkbenchSessionSortMode(rawValue: rawSort) {
+            sessionSortMode = parsed
+        }
+        if let savedSprite = defaults.string(forKey: WorkbenchLayoutMetrics.localSpriteIDDefaultsKey) {
+            let trimmed = savedSprite.trimmingCharacters(in: .whitespacesAndNewlines)
+            localSpriteID = trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    func persistColumnWidths(to defaults: UserDefaults, isDemo: Bool) {
+        guard !isDemo else { return }
+        defaults.set(Double(sidebarWidth), forKey: WorkbenchLayoutMetrics.sidebarWidthDefaultsKey)
+        defaults.set(Double(inspectorWidth), forKey: WorkbenchLayoutMetrics.inspectorWidthDefaultsKey)
+        defaults.set(Double(inspectorDiffWidth), forKey: WorkbenchLayoutMetrics.inspectorDiffWidthDefaultsKey)
+    }
+
+    func persistSessionSortMode(to defaults: UserDefaults, isDemo: Bool) {
+        guard !isDemo else { return }
+        defaults.set(sessionSortMode.rawValue, forKey: WorkbenchLayoutMetrics.sessionSortModeDefaultsKey)
+    }
 }

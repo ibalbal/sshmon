@@ -6,6 +6,24 @@ import SSHMonSSHMac
 extension SSHSFTPPane {
     // MARK: - Top Toolbar (38 pt)
 
+    /// Compact action-only bar rendered when `SSHSFTPPane` is hosted inside `WorkbenchCompanionDrawerView`
+    /// (strips redundant outer `"SFTP · host"` header and duplicate close button).
+    var embeddedActionStrip: some View {
+        HStack(spacing: 4) {
+            Circle()
+                .fill(statusDotColor)
+                .frame(width: 6, height: 6)
+            Text("\(entries.count) 项")
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(MonitorColor.secondary)
+            Spacer(minLength: 4)
+            actionButtons(showClose: false)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+    }
+
     var toolbar: some View {
         HStack(spacing: 4) {
             if showsTrafficLightInset {
@@ -27,92 +45,64 @@ extension SSHSFTPPane {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 2) {
-                Button {
-                    session.toggleAutoFollowTerminal()
-                } label: {
-                    Image(systemName: session.autoFollowTerminal ? "location.fill.viewfinder" : "location.viewfinder")
-                        .font(.system(size: 11, weight: session.autoFollowTerminal ? .semibold : .medium))
-                        .foregroundStyle(session.autoFollowTerminal ? MonitorColor.mint : MonitorColor.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(
-                            session.autoFollowTerminal ? MonitorColor.mint.opacity(0.16) : .clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        )
-                        .overlay {
-                            if session.autoFollowTerminal {
-                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                    .strokeBorder(MonitorColor.mint.opacity(0.45), lineWidth: 0.75)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .help(session.autoFollowTerminal ? "已开启跟随终端目录：SSH 终端进入或切换目录时自动同步（点击关闭）" : "开启跟随终端目录：开启后 SSH 终端进入目录自动同步")
-                .accessibilityLabel(session.autoFollowTerminal ? "关闭跟随终端目录" : "开启跟随终端目录")
-
-                Button {
-                    session.promptUploadPicker(in: NSApp.keyWindow)
-                } label: {
-                    Image(systemName: "arrow.up.to.line")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(MonitorColor.secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .disabled(!canOperateFiles)
-                .help("上传本地文件或文件夹（也支持从访达直接拖入）")
-                .accessibilityLabel("上传文件或文件夹")
-
-                if !selectedEntries.isEmpty {
-                    Button {
-                        session.promptAndDownload(entries: selectedEntries, in: NSApp.keyWindow)
-                    } label: {
-                        Image(systemName: "arrow.down.to.line")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(MonitorColor.mint)
-                    }
-                    .buttonStyle(MonitorControlStyle(icon: true))
-                    .disabled(!canOperateFiles)
-                    .help("下载所选的 \(selectedEntries.count) 项（默认保存至「下载」文件夹，可修改路径）")
-                    .accessibilityLabel("下载所选文件")
-                }
-
-                Button {
-                    beginCreateFolder()
-                } label: {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(MonitorColor.secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .disabled(!canOperateFiles)
-                .help("在当前目录新建文件夹")
-                .accessibilityLabel("新建文件夹")
-
-                Button {
-                    session.refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(MonitorColor.secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("刷新当前目录（⌘R）")
-                .accessibilityLabel("刷新目录")
-
-                moreOptionsMenu
-
-                Button(action: collapse) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(MonitorColor.secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("关闭 SFTP 面板（保留其他已开面板）")
-                .accessibilityLabel("关闭 SFTP 面板")
-            }
+            actionButtons(showClose: true)
         }
         .padding(.horizontal, 10)
         .frame(height: 38)
+    }
+
+    private func actionButtons(showClose: Bool) -> some View {
+        HStack(spacing: 2) {
+            Button { session.toggleAutoFollowTerminal() } label: {
+                Image(systemName: session.autoFollowTerminal ? "location.fill.viewfinder" : "location.viewfinder")
+                    .font(.system(size: 11, weight: session.autoFollowTerminal ? .semibold : .medium))
+                    .foregroundStyle(session.autoFollowTerminal ? MonitorColor.mint : MonitorColor.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(session.autoFollowTerminal ? MonitorColor.mint.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help(session.autoFollowTerminal ? "已开启跟随终端目录（点击关闭）" : "开启跟随终端目录")
+            .accessibilityLabel(session.autoFollowTerminal ? "关闭跟随终端目录" : "开启跟随终端目录")
+
+            Button { session.promptUploadPicker(in: NSApp.keyWindow) } label: {
+                Image(systemName: "arrow.up.to.line").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(MonitorColor.secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true, compact: embeddedInInspector))
+            .disabled(!canOperateFiles)
+            .help("上传本地文件或文件夹（也支持从访达直接拖入）").accessibilityLabel("上传文件或文件夹")
+
+            if !selectedEntries.isEmpty {
+                Button { session.promptAndDownload(entries: selectedEntries, in: NSApp.keyWindow) } label: {
+                    Image(systemName: "arrow.down.to.line").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(MonitorColor.mint)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true, compact: embeddedInInspector))
+                .disabled(!canOperateFiles)
+                .help("下载所选的 \(selectedEntries.count) 项").accessibilityLabel("下载所选文件")
+            }
+
+            Button { beginCreateFolder() } label: {
+                Image(systemName: "folder.badge.plus").font(.system(size: 10.5, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true, compact: embeddedInInspector))
+            .disabled(!canOperateFiles)
+            .help("在当前目录新建文件夹").accessibilityLabel("新建文件夹")
+
+            Button { session.refresh() } label: {
+                Image(systemName: "arrow.clockwise").font(.system(size: 10.5, weight: .medium)).foregroundStyle(MonitorColor.secondary)
+            }
+            .buttonStyle(MonitorControlStyle(icon: true, compact: embeddedInInspector))
+            .help("刷新当前目录（⌘R）").accessibilityLabel("刷新目录")
+
+            moreOptionsMenu
+
+            if showClose {
+                Button(action: collapse) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(MonitorColor.secondary)
+                }
+                .buttonStyle(MonitorControlStyle(icon: true))
+                .help("关闭 SFTP 面板（保留其他已开面板）").accessibilityLabel("关闭 SFTP 面板")
+            }
+        }
     }
 
     var moreOptionsMenu: some View {
@@ -253,7 +243,7 @@ extension SSHSFTPPane {
                             ForEach(Array(crumbs.enumerated()), id: \.element.path) { index, crumb in
                                 if index > 0 {
                                     Image(systemName: "chevron.right")
-                                        .font(.system(size: 7.5, weight: .semibold))
+                                        .font(.system(size: 10, weight: .semibold))
                                         .foregroundStyle(MonitorColor.secondary.opacity(0.6))
                                 }
                                 Button {
@@ -301,9 +291,9 @@ extension SSHSFTPPane {
                 }
             } label: {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(ui.showSearch || !session.searchQuery.isEmpty ? MonitorColor.mint : MonitorColor.secondary)
-                    .frame(width: 18, height: 20)
+                    .frame(width: 20, height: 20)
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .help("过滤当前目录文件")
@@ -332,7 +322,7 @@ extension SSHSFTPPane {
             Button {
                 session.errorMessage = ""
             } label: {
-                Image(systemName: "xmark").font(.system(size: 8.5))
+                Image(systemName: "xmark").font(.system(size: 10))
             }
             .buttonStyle(.plain)
             .foregroundStyle(MonitorColor.secondary)

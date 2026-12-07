@@ -1,0 +1,301 @@
+import AppKit
+import Foundation
+import SwiftUI
+import SwiftTerm
+import SSHMonCore
+
+private typealias Color = SwiftUI.Color
+
+/// Pure, chrome-free remote SSH / Mesh terminal stage containing only the split tree / Metal canvas,
+/// inline safety & prompt slots, and floating overlay pills.
+///
+/// Embedded inside `WorkbenchRootView` (which owns the single `38pt` top bar and single `26pt`
+/// bottom status bar) and composed by legacy `SSHTerminalPane` for standalone detail columns.
+struct TerminalStageView: View {
+    let session: SSHTerminalSession
+    private let canvasState: SSHTerminalSession.CanvasViewState
+    private let splitContainer: TerminalSplitContainer
+    let hostState: HostState
+    var tabs: [SSHTerminalSession] = []
+    var availableServers: [ServerDefinition] = []
+    var toggleSFTP: () -> Void = {}
+    var selectTab: (UUID) -> Void = { _ in }
+    var closeTab: (UUID) -> Void = { _ in }
+    var addSameServerTab: () -> Void = {}
+    var openTabInCurrentDirectory: ((UUID) -> Void)?
+    var openServerTab: (UUID) -> Void = { _ in }
+    var stepSession: ((Int) -> Void)?
+    var selectSessionIndex: ((Int) -> Void)?
+    let connect: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(
+        session: SSHTerminalSession,
+        hostState: HostState,
+        tabs: [SSHTerminalSession] = [],
+        availableServers: [ServerDefinition] = [],
+        toggleSFTP: @escaping () -> Void = {},
+        selectTab: @escaping (UUID) -> Void = { _ in },
+        closeTab: @escaping (UUID) -> Void = { _ in },
+        addSameServerTab: @escaping () -> Void = {},
+        openTabInCurrentDirectory: ((UUID) -> Void)? = nil,
+        openServerTab: @escaping (UUID) -> Void = { _ in },
+        stepSession: ((Int) -> Void)? = nil,
+        selectSessionIndex: ((Int) -> Void)? = nil,
+        connect: @escaping () -> Void
+    ) {
+        self.session = session
+        self.canvasState = session.canvasState
+        self.splitContainer = session.splitContainer
+        self.hostState = hostState
+        self.tabs = tabs
+        self.availableServers = availableServers
+        self.toggleSFTP = toggleSFTP
+        self.selectTab = selectTab
+        self.closeTab = closeTab
+        self.addSameServerTab = addSameServerTab
+        self.openTabInCurrentDirectory = openTabInCurrentDirectory
+        self.openServerTab = openServerTab
+        self.stepSession = stepSession
+        self.selectSessionIndex = selectSessionIndex
+        self.connect = connect
+    }
+
+    private var activePaneSession: SSHTerminalSession {
+        splitContainer.activeSession(fallback: session)
+    }
+
+    private var effectiveTabs: [SSHTerminalSession] {
+        tabs.isEmpty ? [session] : tabs
+    }
+
+    private var appIsDark: Bool { colorScheme == .dark }
+    private var isDark: Bool { canvasState.colorTheme.resolvesDark(appIsDark: appIsDark) }
+
+    private var canvasColor: Color {
+        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(theme: canvasState.colorTheme, appIsDark: appIsDark))
+    }
+
+    private var primaryText: Color {
+        isDark ? Color.white.opacity(0.93) : Color(red: 0.12, green: 0.15, blue: 0.18)
+    }
+
+    private var secondary: Color {
+        isDark ? Color(red: 0.68, green: 0.71, blue: 0.74) : Color(red: 0.35, green: 0.39, blue: 0.42)
+    }
+
+    private var mint: Color { MonitorColor.mint }
+
+    private var lineSeparator: Color {
+        isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.10)
+    }
+
+    private var pillBackground: Color {
+        isDark ? Color(red: 0.16, green: 0.19, blue: 0.22) : Color(red: 0.92, green: 0.94, blue: 0.96)
+    }
+
+    func connectPane(_ target: SSHTerminalSession) {
+        splitContainer.focus(target.id)
+        if target === session && !splitContainer.hasSplits {
+            connect()
+            return
+        }
+        if target.isDemo {
+            target.showPreview()
+            target.terminal.requestFocusWhenAttached()
+        } else if splitContainer.paneCount > 1 {
+            target.start(focusOnConnect: true)
+        } else if target.isPresented, let window = target.terminal.window ?? session.terminal.window, window.isVisible {
+            target.activate(in: window, focus: true)
+        } else {
+            target.start(focusOnConnect: true)
+        }
+    }
+
+    var body: some View {
+        let focusedPane = activePaneSession
+        let singlePaneStarted = focusedPane.canvasState.hasStarted
+        ZStack {
+            canvasColor
+            VStack(spacing: 0) {
+                TerminalBroadcastSafetySlot(
+                    splitContainer: splitContainer,
+                    isDark: isDark,
+                    primaryText: primaryText,
+                    lineSeparator: lineSeparator
+                )
+
+                TerminalMultilinePasteSlot(
+                    session: focusedPane,
+                    isDark: isDark,
+                    secondary: secondary,
+                    mint: mint,
+                    lineSeparator: lineSeparator
+                )
+
+                if !splitContainer.hasSplits {
+                    TerminalInlineActionPromptsSlot(
+                        session: focusedPane,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+
+                    TerminalStickyCommandBannerSlot(
+                        session: focusedPane,
+                        isDark: isDark,
+                        primaryText: primaryText,
+                        secondary: secondary,
+                        mint: mint,
+                        lineSeparator: lineSeparator
+                    )
+                }
+
+                ZStack(alignment: .bottomTrailing) {
+                    if splitContainer.hasSplits, let rootNode = splitContainer.rootNode {
+                        TerminalSplitTreeView(
+                            node: rootNode,
+                            splitContainer: splitContainer,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            secondary: secondary,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connectPane: connectPane
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if singlePaneStarted {
+                        TerminalEmulatorSurface(sessionID: focusedPane.id, view: focusedPane.terminal)
+                            .equatable()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                        TerminalFloatingOverlayPills(
+                            session: focusedPane,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connect: { connectPane(focusedPane) }
+                        )
+                    } else {
+                        unstartedEmptyState(for: focusedPane)
+
+                        TerminalFloatingOverlayPills(
+                            session: focusedPane,
+                            isDark: isDark,
+                            primaryText: primaryText,
+                            mint: mint,
+                            pillBackground: pillBackground,
+                            lineSeparator: lineSeparator,
+                            reduceMotion: reduceMotion,
+                            connect: { connectPane(focusedPane) }
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .foregroundStyle(primaryText)
+        .onChange(of: colorScheme) { _, next in
+            splitContainer.refreshAllPaneAppearances(isDark: next == .dark)
+        }
+        .onChange(of: session.id) { _, _ in
+            splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
+            bindTabShortcuts()
+        }
+        .onChange(of: tabs.map(\.id)) { _, _ in bindTabShortcuts() }
+        .onAppear {
+            splitContainer.refreshAllPaneAppearances(isDark: colorScheme == .dark)
+            bindTabShortcuts()
+        }
+    }
+
+    private func bindTabShortcuts() {
+        let sessionID = session.id
+        if let openTabInCurrentDirectory {
+            session.onOpenTabInCurrentDirectory = { openTabInCurrentDirectory(sessionID) }
+        }
+        session.onOpenSFTP = toggleSFTP
+        if session.onOpenCommandPalette == nil {
+            session.onOpenCommandPalette = {
+                TerminalCommandPaletteController.shared.present(
+                    activeSession: self.activePaneSession,
+                    tabs: self.effectiveTabs,
+                    availableServers: self.availableServers,
+                    selectTab: self.selectTab,
+                    openServerTab: self.openServerTab,
+                    toggleSFTP: self.toggleSFTP
+                )
+            }
+        }
+        session.onTabShortcut = { action in
+            switch action {
+            case .newSameServerTab:
+                addSameServerTab()
+            case .closeCurrentTab:
+                closeTab(session.id)
+            case .stepTab(let delta):
+                if let stepSession {
+                    stepSession(delta)
+                    return
+                }
+                let list = effectiveTabs
+                guard list.count > 1,
+                      let currentIdx = list.firstIndex(where: { $0.id == session.id }) else { return }
+                let nextIdx = (currentIdx + delta % list.count + list.count) % list.count
+                let target = list[nextIdx]
+                target.splitContainer.markAllRead()
+                selectTab(target.id)
+            case .selectIndex(let oneBased):
+                if let selectSessionIndex {
+                    selectSessionIndex(oneBased)
+                    return
+                }
+                let list = effectiveTabs
+                guard !list.isEmpty else { return }
+                let targetIdx = oneBased == 9 ? (list.count - 1) : (oneBased - 1)
+                guard list.indices.contains(targetIdx) else { return }
+                let target = list[targetIdx]
+                target.splitContainer.markAllRead()
+                selectTab(target.id)
+            }
+        }
+    }
+
+    private func unstartedEmptyState(for target: SSHTerminalSession) -> some View {
+        let server = hostState.server.id == target.server.id ? hostState.server : target.server
+        return VStack(spacing: 14) {
+            PixelSpriteView(server: server, pose: .idle, size: 48, isDecorative: true)
+            VStack(spacing: 4) {
+                Text(cleanLabel(server.displayName))
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(primaryText)
+                Text(target.isDemo
+                     ? "演示终端不会连接服务器"
+                     : (target.isPeerDirect ? "加密直连通道就绪" : (server.username.isEmpty ? server.host : "\(server.username)@\(server.host)")))
+                    .font(.system(size: 12))
+                    .foregroundStyle(secondary)
+            }
+            Button {
+                connectPane(target)
+            } label: {
+                Text(target.isDemo ? "预览终端" : (target.isPeerDirect ? "打开直连终端" : "连接 SSH"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.onAccent)
+                    .padding(.horizontal, 10)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(mint)
+            .controlSize(.regular)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

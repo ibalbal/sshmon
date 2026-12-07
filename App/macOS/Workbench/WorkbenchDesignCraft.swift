@@ -4,7 +4,7 @@ import SSHMonCore
 // MARK: - Liquid Glass & Solid Content-Layer Surfaces
 
 /// Two-layer Apple HIG Liquid Glass modifier reserved strictly for floating functional chrome
-/// (`WorkbenchTopBar`, `AutopilotGoalBarView`, `WorkbenchHandoffBanner`, zoom capsule, `EdgeApprovalCapsule`).
+/// (`WorkbenchTopBar`, `AutopilotGoalBarView`, `WorkbenchHandoffBanner`, floating zoom/restart pills).
 /// Always provides opaque elevated fallbacks for `accessibilityReduceTransparency` and crisp
 /// stroke reinforcement for `colorSchemeContrast == .increased`.
 struct WorkbenchGlassSurface: ViewModifier {
@@ -35,44 +35,6 @@ struct WorkbenchGlassSurface: ViewModifier {
                     }
                 }
                 .overlay { shape.strokeBorder(SettingsPalette.cardBorder, lineWidth: strokeW) }
-        }
-    }
-}
-
-/// Generic `InsettableShape` glass chrome for asymmetric floating handles (e.g. `EdgeApprovalCapsuleView`).
-struct WorkbenchShapeGlassSurface<S: InsettableShape>: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    let shape: S
-    var tint: Color?
-    var borderColor: Color = SettingsPalette.cardBorder
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        let strokeW: CGFloat = contrast == .increased ? 1.25 : 0.9
-        if reduceTransparency {
-            content
-                .background {
-                    ZStack {
-                        shape.fill(SettingsPalette.card)
-                        if let tint { shape.fill(tint.opacity(0.22)) }
-                    }
-                }
-                .overlay { shape.strokeBorder(borderColor, lineWidth: max(1, strokeW)) }
-        } else if #available(macOS 26.0, *) {
-            content
-                .glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
-                .overlay { shape.strokeBorder(borderColor, lineWidth: strokeW) }
-        } else {
-            content
-                .background {
-                    ZStack {
-                        shape.fill(MonitorColor.background.opacity(0.78))
-                        shape.fill(.ultraThinMaterial)
-                        if let tint { shape.fill(tint.opacity(0.22)) }
-                    }
-                }
-                .overlay { shape.strokeBorder(borderColor, lineWidth: strokeW) }
         }
     }
 }

@@ -7,29 +7,51 @@ import SSHMonCore
 /// Strictly NEVER auto-dismisses on a timer (`accessibility.md › Cognitive`).
 struct WorkbenchHandoffBanner: View {
     @Bindable var store: OrchestrationWorkbenchStore
+    var activeNodeName: String? = nil
+    var isLocalNode: Bool = false
+
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    static func matchingPressure(
+        in warnings: [(node: NodeScoreResult, warning: NodePressureWarning)],
+        activeNodeName: String?,
+        isLocal: Bool
+    ) -> (node: NodeScoreResult, warning: NodePressureWarning)? {
+        guard let activeNodeName else { return warnings.first }
+        let normalized = activeNodeName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return warnings.first { entry in
+            let id = entry.node.nodeId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let label = entry.node.label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if isLocal { return id == "local-mac" || label == normalized }
+            return id == normalized || label == normalized
+        }
+    }
+
+    private var displayedPressure: (node: NodeScoreResult, warning: NodePressureWarning)? {
+        Self.matchingPressure(in: store.activePressureWarnings, activeNodeName: activeNodeName, isLocal: isLocalNode)
+    }
 
     var hasVisibleBanner: Bool {
-        store.handoffSuggestion != nil || !store.activePressureWarnings.isEmpty
+        store.handoffSuggestion != nil || displayedPressure != nil
     }
 
     var body: some View {
         if hasVisibleBanner {
-            WorkbenchGlassGroup(spacing: 6) {
-                VStack(spacing: 6) {
-                    if let suggestion = store.handoffSuggestion {
-                        handoffRow(suggestion)
-                    }
-                    if let firstPressure = store.activePressureWarnings.first {
-                        pressureRow(node: firstPressure.node, warning: firstPressure.warning)
-                    }
+            VStack(spacing: 6) {
+                if let suggestion = store.handoffSuggestion {
+                    handoffRow(suggestion)
+                }
+                if let firstPressure = displayedPressure {
+                    pressureRow(node: firstPressure.node, warning: firstPressure.warning)
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(SettingsPalette.toolbar.opacity(0.65))
+            .background(AirTTYPalette.Surface.headerBar)
             .overlay(alignment: .bottom) {
-                SettingsPalette.divider.frame(height: 0.75)
+                AirTTYPalette.Border.divider.frame(height: 1)
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -67,7 +89,7 @@ struct WorkbenchHandoffBanner: View {
             } label: {
                 Text(verbatim: "交接到 \(suggestion.recommendedNodeLabel)")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(SettingsPalette.onAccent)
+                    .foregroundStyle(controlActiveState == .key ? AirTTYPalette.Ink.onAccent : MonitorColor.text)
             }
             .buttonStyle(.borderedProminent)
             .tint(MonitorColor.mint)
@@ -75,7 +97,7 @@ struct WorkbenchHandoffBanner: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .modifier(WorkbenchGlassSurface(cornerRadius: 12, tint: MonitorColor.copper.opacity(0.12)))
+        .modifier(WorkbenchSolidCard(cornerRadius: 8, borderColor: MonitorColor.copper.opacity(0.32), fillColor: MonitorColor.copper.opacity(0.08)))
     }
 
     private func pressureRow(node: NodeScoreResult, warning: NodePressureWarning) -> some View {
@@ -116,7 +138,7 @@ struct WorkbenchHandoffBanner: View {
                 } label: {
                     Label("休眠最久闲置 Worktree", systemImage: "moon.zzz.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isCritical ? SettingsPalette.onCoral : SettingsPalette.onCopper)
+                        .foregroundStyle(controlActiveState == .key ? (isCritical ? SettingsPalette.onCoral : SettingsPalette.onCopper) : MonitorColor.text)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(tint)
@@ -130,7 +152,7 @@ struct WorkbenchHandoffBanner: View {
                 } label: {
                     Label("暂停下一 DAG 波次", systemImage: "pause.circle.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(isCritical ? SettingsPalette.onCoral : SettingsPalette.onCopper)
+                        .foregroundStyle(controlActiveState == .key ? (isCritical ? SettingsPalette.onCoral : SettingsPalette.onCopper) : MonitorColor.text)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(tint)
@@ -139,7 +161,7 @@ struct WorkbenchHandoffBanner: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .modifier(WorkbenchGlassSurface(cornerRadius: 12, tint: tint.opacity(0.14)))
+        .modifier(WorkbenchSolidCard(cornerRadius: 8, borderColor: tint.opacity(0.34), fillColor: tint.opacity(0.08)))
     }
 
     private func scorePill(score: Double) -> some View {

@@ -154,7 +154,7 @@ final class MonitorDockSession {
     func favorite(_ id: UUID) {
         model.updateDockPreferences { if !$0.favorites.insert(id).inserted { $0.favorites.remove(id) } }
     }
-    func addServer() { model.selectServer(nil); model.openSettings?() }
+    func addServer() { model.requestAddServerSheet(); model.openSettings?() }
     func showSettings() { model.showGlobalSettings(page: .strip); model.openSettings?() }
     func isAlert(_ id: UUID, at date: Date = .now) -> Bool {
         guard let state = model.states[id] else { return false }

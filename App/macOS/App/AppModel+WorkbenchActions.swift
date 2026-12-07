@@ -3,40 +3,129 @@ import Foundation
 import SSHMonCore
 
 extension AppModel {
-    // MARK: - Window, Session Presentation & Approval Actions
+    // MARK: - Window Lifecycle, Multi-Window Registry & Sprite Customization
+
+    func registerWorkbenchWindow(_ controller: WorkbenchWindowController) {
+        let wb = workbenchState
+        if !wb.windowControllers.contains(where: { $0 === controller }) {
+            wb.windowControllers.append(controller)
+        }
+        if controller.isPrimaryWindow || wb.windowController == nil {
+            wb.windowController = controller
+        }
+    }
+
+    func unregisterWorkbenchWindow(_ controller: WorkbenchWindowController) {
+        let wb = workbenchState
+        wb.windowControllers.removeAll { $0 === controller }
+        if wb.windowController === controller {
+            wb.windowController = wb.windowControllers.first(where: \.isPrimaryWindow)
+                ?? wb.windowControllers.last
+        }
+    }
 
     @discardableResult
     func openPrimaryWorkbenchWindow(selecting hostID: UUID? = nil, focus: Bool = true) -> WorkbenchWindowController {
         let wb = workbenchState
+        wb.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
         if let hostID, states[hostID] != nil {
             let switchedNode = (wb.selectedNodeID != hostID)
             wb.selectedNodeID = hostID
             wb.expandedNodeIDs.insert(hostID)
+            wb.reconcileCompanionTab(isLocal: false)
             selectedID = hostID
             if switchedNode {
-                wb.selectedSessionID = activeWorkbenchRemoteSessionID
+                wb.selectedSessionID = activeWorkbenchRemoteSessionID(in: wb)
             }
         } else if hostID == WorkbenchNodeItem.localMacNodeID {
             let switchedNode = (wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID)
             wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
             wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
+            wb.reconcileCompanionTab(isLocal: true)
             if switchedNode {
                 wb.selectedSessionID = wb.localSessions.last?.id
             }
         }
         let controller: WorkbenchWindowController
-        if let existing = wb.windowController {
+        if let existing = wb.windowControllers.first(where: \.isPrimaryWindow) ?? wb.windowController {
             controller = existing
         } else {
-            let created = WorkbenchWindowController(model: self)
-            wb.windowController = created
+            let created = WorkbenchWindowController(model: self, state: wb)
+            registerWorkbenchWindow(created)
             controller = created
         }
         controller.present(focus: focus)
         return controller
     }
 
-    func isSessionPresentedOutsideWorkbench(_ sessionID: UUID) -> Bool {
+    /// Creates a secondary independent `WorkbenchWindow` (`⌘N` / "在新窗口打开").
+    @discardableResult
+    func createAdditionalWorkbenchWindow(selecting hostID: UUID? = nil, focus: Bool = true) -> WorkbenchWindowController {
+        let wb = workbenchState
+        if wb.windowControllers.isEmpty && wb.windowController == nil {
+            return openPrimaryWorkbenchWindow(selecting: hostID, focus: focus)
+        }
+        let windowState = WorkbenchState()
+        windowState.loadPersistedLayoutIfNeeded(from: defaults, isDemo: isDemo)
+        windowState.sessionSortMode = wb.sessionSortMode
+        let resolvedNode = hostID ?? wb.selectedNodeID
+        if resolvedNode != WorkbenchNodeItem.localMacNodeID, states[resolvedNode] != nil {
+            windowState.selectedNodeID = resolvedNode
+            windowState.selectedSessionID = existingTerminalSession(for: resolvedNode)?.id
+            windowState.reconcileCompanionTab(isLocal: false)
+        } else {
+            windowState.selectedNodeID = WorkbenchNodeItem.localMacNodeID
+            windowState.selectedSessionID = wb.localSessions.last?.id
+            windowState.reconcileCompanionTab(isLocal: true)
+        }
+        let offset = CGFloat((wb.windowControllers.count) % 6) * 26
+        let created = WorkbenchWindowController(model: self, state: windowState, cascadeOffset: offset)
+        registerWorkbenchWindow(created)
+        created.present(focus: focus)
+        return created
+    }
+
+    /// Persists a node's chosen colorful pixel sprite **without** calling `discardTerminal`
+    /// or resetting any live SSH / SFTP / local PTY session.
+    func updateWorkbenchNodeSprite(nodeID: UUID, spriteID: String?) {
+        let trimmed = spriteID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = (trimmed?.isEmpty == false) ? trimmed : nil
+        if nodeID == WorkbenchNodeItem.localMacNodeID {
+            guard workbenchState.localSpriteID != normalized else { return }
+            workbenchState.localSpriteID = normalized
+            if !isDemo {
+                if let normalized {
+                    defaults.set(normalized, forKey: WorkbenchLayoutMetrics.localSpriteIDDefaultsKey)
+                } else {
+                    defaults.removeObject(forKey: WorkbenchLayoutMetrics.localSpriteIDDefaultsKey)
+                }
+            }
+            notifyWorkspaceSessionsChanged()
+            return
+        }
+        guard let idx = servers.firstIndex(where: { $0.id == nodeID }) else { return }
+        var updated = servers[idx]
+        guard updated.spriteID != normalized else { return }
+        updated.spriteID = normalized
+        servers[idx] = updated
+        states[nodeID]?.server = updated
+        if !isDemo {
+            persist()
+        }
+        notifyWorkspaceSessionsChanged()
+    }
+
+    // MARK: - Session Presentation Tracking
+
+    func isSessionPresentedOutsideWorkbench(
+        _ sessionID: UUID,
+        excluding excludedController: WorkbenchWindowController? = nil
+    ) -> Bool {
+        if workbenchState.windowControllers.contains(where: {
+            $0 !== excludedController && $0.isOpenInDock && $0.state.presentedRemoteSessionID == sessionID
+        }) {
+            return true
+        }
         if workspaceWindows.contains(where: { $0.isOpenInDock && $0.terminalSession?.id == sessionID }) {
             return true
         }
@@ -46,7 +135,15 @@ extension AppModel {
         return false
     }
 
-    func isSFTPPresentedOutsideWorkbench(hostID: UUID) -> Bool {
+    func isSFTPPresentedOutsideWorkbench(
+        hostID: UUID,
+        excluding excludedController: WorkbenchWindowController? = nil
+    ) -> Bool {
+        if workbenchState.windowControllers.contains(where: {
+            $0 !== excludedController && $0.isOpenInDock && $0.state.presentedSFTPHostID == hostID
+        }) {
+            return true
+        }
         if workspaceWindows.contains(where: { $0.isOpenInDock && $0.sftpSession?.server.id == hostID }) {
             return true
         }
@@ -56,19 +153,21 @@ extension AppModel {
         return false
     }
 
-    /// Atomically updates `SSHTerminalSession.isPresented` for the session hosted in `WorkbenchWindow`
-    /// without clearing `isPresented` on sessions simultaneously hosted in a `WorkspaceWindow` or strip.
+    /// Atomically updates `SSHTerminalSession.isPresented` for the session hosted in a `WorkbenchWindow`
+    /// without clearing `isPresented` on sessions simultaneously hosted in another window or strip.
     func syncWorkbenchPresentedRemoteSession(
         to nextSessionID: UUID?,
+        in targetState: WorkbenchState? = nil,
         activateIn window: NSWindow? = nil,
         focus: Bool = false
     ) {
-        let wb = workbenchState
+        let wb = targetState ?? workbenchState
+        let owner = workbenchState.windowControllers.first(where: { $0.state === wb })
         let previousID = wb.presentedRemoteSessionID
         var changed = (previousID != nextSessionID)
         if let previousID, previousID != nextSessionID,
            let previous = session(byTabID: previousID),
-           !isSessionPresentedOutsideWorkbench(previousID) {
+           !isSessionPresentedOutsideWorkbench(previousID, excluding: owner) {
             previous.isPresented = false
             previous.inputFocused = false
             previous.splitContainer.syncInputFocus(windowIsKey: false)
@@ -88,12 +187,13 @@ extension AppModel {
         }
     }
 
-    func syncWorkbenchPresentedSFTP(for nextHostID: UUID?) {
-        let wb = workbenchState
+    func syncWorkbenchPresentedSFTP(for nextHostID: UUID?, in targetState: WorkbenchState? = nil) {
+        let wb = targetState ?? workbenchState
+        let owner = workbenchState.windowControllers.first(where: { $0.state === wb })
         let previousHostID = wb.presentedSFTPHostID
         if let previousHostID, previousHostID != nextHostID,
            let previous = existingSFTPSession(for: previousHostID),
-           !isSFTPPresentedOutsideWorkbench(hostID: previousHostID) {
+           !isSFTPPresentedOutsideWorkbench(hostID: previousHostID, excluding: owner) {
             previous.isPresented = false
         }
         wb.presentedSFTPHostID = nextHostID
@@ -102,77 +202,114 @@ extension AppModel {
         }
     }
 
-    /// Safe post-render entry point (invoked from `.task`) to lazily create & activate SFTP in `CompanionDrawer`.
-    func ensureWorkbenchSFTPSessionPresented(for hostID: UUID) {
+    /// Safe post-render entry point (invoked from `.task`) to lazily create & activate SFTP in the inspector.
+    func ensureWorkbenchSFTPSessionPresented(for hostID: UUID, in targetState: WorkbenchState? = nil) {
         guard states[hostID] != nil, let sftp = sftpSession(for: hostID) else {
-            syncWorkbenchPresentedSFTP(for: nil)
+            syncWorkbenchPresentedSFTP(for: nil, in: targetState)
             return
         }
-        syncWorkbenchPresentedSFTP(for: hostID)
+        syncWorkbenchPresentedSFTP(for: hostID, in: targetState)
         sftp.activate()
     }
+
+    // MARK: - Node & Session Selection
 
     func selectLocalWorkbenchNode(openWindow: Bool = false) {
         let wb = workbenchState
         wb.selectedNodeID = WorkbenchNodeItem.localMacNodeID
         wb.expandedNodeIDs.insert(WorkbenchNodeItem.localMacNodeID)
+        wb.reconcileCompanionTab(isLocal: true)
         wb.selectedSessionID = wb.localSessions.last?.id
-        syncWorkbenchPresentedRemoteSession(to: nil)
-        syncWorkbenchPresentedSFTP(for: nil)
+        syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
+        syncWorkbenchPresentedSFTP(for: nil, in: wb)
         if openWindow {
             _ = openPrimaryWorkbenchWindow(selecting: WorkbenchNodeItem.localMacNodeID, focus: true)
         }
     }
 
-    func selectWorkbenchNode(_ nodeID: UUID) {
-        let wb = workbenchState
+    func selectWorkbenchNode(_ nodeID: UUID, in controller: WorkbenchWindowController? = nil) {
+        let resolvedController = controller ?? workbenchWindowController
+        let wb = resolvedController?.state ?? workbenchState
+        let shared = workbenchState
+        let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
+
         wb.selectedNodeID = nodeID
         wb.expandedNodeIDs.insert(nodeID)
         if nodeID == WorkbenchNodeItem.localMacNodeID {
-            wb.selectedSessionID = wb.localSessions.last?.id
-            syncWorkbenchPresentedRemoteSession(to: nil)
-            syncWorkbenchPresentedSFTP(for: nil)
+            wb.reconcileCompanionTab(isLocal: true)
+            let latestLocalID = shared.localSessions.last?.id
+            wb.selectedSessionID = latestLocalID
+            syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
+            syncWorkbenchPresentedSFTP(for: nil, in: wb)
+            if let latestLocalID {
+                localPTYSession(for: latestLocalID)?.focus(in: visibleWin)
+            }
         } else if states[nodeID] != nil {
+            wb.reconcileCompanionTab(isLocal: false)
             selectedID = nodeID
             let nextID = existingTerminalSession(for: nodeID)?.id
             wb.selectedSessionID = nextID
-            let visibleWin = (wb.windowController?.window.isVisible == true) ? wb.windowController?.window : nil
-            syncWorkbenchPresentedRemoteSession(to: visibleWin != nil ? nextID : nil, activateIn: visibleWin, focus: false)
+            if let nextID, let term = session(byTabID: nextID) {
+                term.splitContainer.markAllRead()
+            }
+            syncWorkbenchPresentedRemoteSession(
+                to: visibleWin != nil ? nextID : nil,
+                in: wb,
+                activateIn: visibleWin,
+                focus: nextID != nil
+            )
         }
+        resolvedController?.updateWindowTitle()
         refreshDetailVisibility()
     }
 
-    func selectWorkbenchSession(nodeID: UUID, sessionID: UUID) {
-        let wb = workbenchState
+    func selectWorkbenchSession(nodeID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
+        let resolvedController = controller ?? workbenchWindowController
+        let wb = resolvedController?.state ?? workbenchState
+        let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
+
         wb.selectedNodeID = nodeID
         wb.expandedNodeIDs.insert(nodeID)
         if nodeID == WorkbenchNodeItem.localMacNodeID {
+            wb.reconcileCompanionTab(isLocal: true)
             wb.selectedSessionID = sessionID
-            syncWorkbenchPresentedRemoteSession(to: nil)
-            syncWorkbenchPresentedSFTP(for: nil)
-            let visibleWin = (wb.windowController?.window.isVisible == true) ? wb.windowController?.window : nil
+            syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
+            syncWorkbenchPresentedSFTP(for: nil, in: wb)
+            if let idx = workbenchState.localSessions.firstIndex(where: { $0.id == sessionID }) {
+                workbenchState.localSessions[idx].hasCompletedUnreadTask = false
+            }
             localPTYSession(for: sessionID)?.focus(in: visibleWin)
         } else if states[nodeID] != nil {
+            wb.reconcileCompanionTab(isLocal: false)
             selectedID = nodeID
             let resolvedRoot = terminalSessions.first(where: { $0.id == sessionID || $0.splitContainer.contains(sessionID) })
             let rootTabID = resolvedRoot?.id ?? sessionID
             wb.selectedSessionID = rootTabID
             setActiveTerminalTab(rootTabID)
-            if let resolvedRoot, resolvedRoot.id != sessionID {
-                resolvedRoot.splitContainer.focus(sessionID, makeFirstResponder: false)
+            if let resolvedRoot {
+                resolvedRoot.splitContainer.markAllRead()
+                if resolvedRoot.id != sessionID {
+                    resolvedRoot.splitContainer.focus(sessionID, makeFirstResponder: false)
+                }
             }
-            let visibleWin = (wb.windowController?.window.isVisible == true) ? wb.windowController?.window : nil
-            syncWorkbenchPresentedRemoteSession(to: visibleWin != nil ? rootTabID : nil, activateIn: visibleWin, focus: true)
+            syncWorkbenchPresentedRemoteSession(
+                to: visibleWin != nil ? rootTabID : nil,
+                in: wb,
+                activateIn: visibleWin,
+                focus: true
+            )
         }
+        resolvedController?.updateWindowTitle()
         refreshDetailVisibility()
     }
 
-    /// Prompts before stopping an active remote terminal tab inside `WorkbenchWindow`.
-    func requestCloseWorkbenchRemoteTab(_ tabID: UUID) {
+    // MARK: - Closing Sessions
+
+    func requestCloseWorkbenchRemoteTab(_ tabID: UUID, in controller: WorkbenchWindowController? = nil) {
         guard let target = session(byTabID: tabID) else { return }
         let activeCount = target.splitContainer.activeConnectionCount
         guard activeCount > 0,
-              let window = workbenchState.windowController?.window,
+              let window = (controller ?? workbenchWindowController)?.window,
               window.isVisible else {
             closeWorkbenchRemoteTab(tabID)
             return
@@ -193,290 +330,50 @@ extension AppModel {
         }
     }
 
-    /// Stops and removes a single remote terminal tab across both `WorkbenchWindow` and any owning `WorkspaceWindow`.
     func closeWorkbenchRemoteTab(_ tabID: UUID) {
         let hostID = session(byTabID: tabID)?.server.id
-        let wb = workbenchState
-        if wb.presentedRemoteSessionID == tabID {
-            syncWorkbenchPresentedRemoteSession(to: nil)
+        let allStates = ([workbenchState] + workbenchState.windowControllers.map(\.state))
+        var visited = Set<ObjectIdentifier>()
+        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
+            if state.presentedRemoteSessionID == tabID {
+                syncWorkbenchPresentedRemoteSession(to: nil, in: state)
+            }
         }
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(tabID) }) {
             ownerWorkspace.closeTab(tabID)
         } else {
             removeIdleDuplicateSessionIfUnused(tabID)
         }
-        if wb.selectedSessionID == tabID {
-            let fallbackID = hostID.flatMap { sessions(for: $0).last?.id }
-            wb.selectedSessionID = fallbackID
-            let visibleWin = (wb.windowController?.window.isVisible == true) ? wb.windowController?.window : nil
-            syncWorkbenchPresentedRemoteSession(to: visibleWin != nil ? fallbackID : nil, activateIn: visibleWin, focus: false)
+        visited.removeAll()
+        for state in allStates where visited.insert(ObjectIdentifier(state)).inserted {
+            if state.selectedSessionID == tabID {
+                let fallbackID = hostID.flatMap { sessions(for: $0).last?.id }
+                state.selectedSessionID = fallbackID
+                let owner = workbenchState.windowControllers.first(where: { $0.state === state })
+                let visibleWin = (owner?.window.isVisible == true) ? owner?.window : nil
+                syncWorkbenchPresentedRemoteSession(
+                    to: visibleWin != nil ? fallbackID : nil,
+                    in: state,
+                    activateIn: visibleWin,
+                    focus: fallbackID != nil
+                )
+            }
         }
         notifyWorkspaceSessionsChanged()
     }
 
-    func presentWorkbenchQuickLauncher(for nodeID: UUID? = nil) {
-        let wb = workbenchState
-        wb.quickLauncherNodeID = nodeID ?? WorkbenchNodeItem.localMacNodeID
+    func presentWorkbenchQuickLauncher(for nodeID: UUID? = nil, in controller: WorkbenchWindowController? = nil) {
+        let wb = (controller ?? workbenchWindowController)?.state ?? workbenchState
+        wb.quickLauncherNodeID = nodeID ?? wb.selectedNodeID
         wb.quickLauncherPresented = true
     }
 
-    func presentWorkbenchAuditSheet() {
-        let wb = workbenchState
+    func presentWorkbenchAuditSheet(in controller: WorkbenchWindowController? = nil) {
+        let wb = (controller ?? workbenchWindowController)?.state ?? workbenchState
         wb.auditSheetPresented = true
         guard !isDemo else { return }
         Task { @MainActor [weak self] in
             await self?.workbenchBrokerCoordinator.refreshAudit()
         }
-    }
-
-    /// Wires default live local PTY spawn & Go Broker approval resolution hooks for non-demo runs.
-    /// Existing caller/test-injected hooks are preserved without overwriting.
-    func installDefaultWorkbenchHooksIfNeeded() {
-        let wb = workbenchState
-        guard !isDemo, !wb.defaultHooksInstalled else { return }
-        wb.defaultHooksInstalled = true
-        if wb.onSpawnLocalPTYSession == nil {
-            wb.onSpawnLocalPTYSession = { [weak self] request in
-                self?.spawnLocalPTYSession(request)
-            }
-        }
-        if wb.onResolveApproval == nil {
-            wb.onResolveApproval = { [weak self] approval, decision in
-                guard let self else { return }
-                Task { @MainActor [weak self] in
-                    _ = await self?.workbenchBrokerCoordinator.resolve(approval: approval, decision: decision)
-                }
-            }
-        }
-    }
-
-    /// Spawns a live local `This Mac` PTY session backed by the shared Metal `SSHShellView`.
-    /// Never runs a real local shell when `isDemo == true`.
-    @discardableResult
-    func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> UUID? {
-        guard !isDemo else { return nil }
-        let wb = workbenchState
-        let session = LocalPTYSession(
-            request: request,
-            isDemo: false,
-            isDark: resolvedWorkbenchIsDark,
-            defaults: defaults
-        )
-        let sessionID = session.id
-        session.onStateChanged = { [weak self, weak session] in
-            guard let self, let session else { return }
-            let state = self.workbenchState
-            if let idx = state.localSessions.firstIndex(where: { $0.id == session.id }) {
-                let pending = state.localSessions[idx].pendingApproval
-                state.localSessions[idx] = session.toSessionItem(pendingApproval: pending)
-            }
-            state.localPTYRevision &+= 1
-        }
-        session.onNewTabRequested = { [weak self] in
-            self?.presentWorkbenchQuickLauncher(for: WorkbenchNodeItem.localMacNodeID)
-        }
-        session.onCloseRequested = { [weak self] in
-            self?.requestCloseLocalPTYSession(sessionID)
-        }
-        wb.localPTYSessions[sessionID] = session
-        wb.localSessions.append(session.toSessionItem())
-        wb.selectedSessionID = sessionID
-        wb.localPTYRevision &+= 1
-
-        launchOrRestartLocalPTY(session, restart: false)
-        session.focus(in: wb.windowController?.window)
-        return sessionID
-    }
-
-    func restartLocalPTYSession(_ sessionID: UUID) {
-        guard !isDemo, let session = workbenchState.localPTYSessions[sessionID] else { return }
-        launchOrRestartLocalPTY(session, restart: true)
-    }
-
-    private func launchOrRestartLocalPTY(_ session: LocalPTYSession, restart: Bool) {
-        let sessionID = session.id
-        let coordinator = workbenchBrokerCoordinator
-        guard !meshController.usesInProcessEngine, coordinator.brokerStatus?.enabled != false else {
-            if restart { session.restart() } else { _ = session.start() }
-            return
-        }
-        let root = LocalPTYSession.resolveWorkingDirectory(session.directory)
-        let timeout: TimeInterval = coordinator.brokerStatus?.enabled == true ? 0.35 : 0.2
-        Task { @MainActor [weak self, weak session] in
-            guard let self, let session, self.workbenchState.localPTYSessions[sessionID] === session else { return }
-            let hookEnv = await coordinator.fetchSessionEnv(sessionID: sessionID, workspaceRoot: root, timeout: timeout)
-            guard self.workbenchState.localPTYSessions[sessionID] === session else { return }
-            if restart { session.restart(additionalEnv: hookEnv) } else { _ = session.start(additionalEnv: hookEnv) }
-        }
-    }
-
-    func requestCloseLocalPTYSession(_ sessionID: UUID) {
-        guard let session = workbenchState.localPTYSessions[sessionID],
-              session.isRunning,
-              let window = workbenchState.windowController?.window,
-              window.isVisible else {
-            closeLocalPTYSession(sessionID)
-            return
-        }
-        let lang = AppLanguageStore.shared
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = lang.trFormat("停止并关闭本地会话「%@」？", session.title)
-        alert.informativeText = lang.tr("关闭此标签会终止当前本地终端进程；直接关闭窗口则仅分离界面并保持后台运行。")
-        let stopBtn = alert.addButton(withTitle: lang.tr("停止并关闭"))
-        stopBtn.hasDestructiveAction = true
-        alert.addButton(withTitle: lang.tr("取消"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.closeLocalPTYSession(sessionID)
-        }
-    }
-
-    func closeLocalPTYSession(_ sessionID: UUID) {
-        let wb = workbenchState
-        wb.localPTYSessions.removeValue(forKey: sessionID)?.stop()
-        wb.localSessions.removeAll { $0.id == sessionID }
-        if wb.selectedSessionID == sessionID {
-            wb.selectedSessionID = wb.localSessions.last?.id
-        }
-        wb.localPTYRevision &+= 1
-    }
-
-    func shutdownWorkbenchResources() {
-        let wb = workbenchState
-        wb.brokerCoordinator?.stop()
-        let sessions = Array(wb.localPTYSessions.values)
-        wb.localPTYSessions.removeAll()
-        for session in sessions { session.stop() }
-        wb.localPTYRevision &+= 1
-    }
-
-    /// Unified `⌘T` launch entry point for both **`This Mac`** and remote SSH / Mesh nodes.
-    func launchWorkbenchSession(_ request: WorkbenchLaunchRequest) {
-        installDefaultWorkbenchHooksIfNeeded()
-        let wb = workbenchState
-        wb.selectedNodeID = request.nodeID
-        wb.expandedNodeIDs.insert(request.nodeID)
-
-        if request.nodeID == WorkbenchNodeItem.localMacNodeID {
-            syncWorkbenchPresentedRemoteSession(to: nil)
-            syncWorkbenchPresentedSFTP(for: nil)
-            if let spawnedID = wb.onSpawnLocalPTYSession?(request) {
-                wb.selectedSessionID = spawnedID
-                wb.lastLaunchNotice = nil
-                return
-            }
-            let dir = request.normalizedDirectory.isEmpty ? "~" : request.normalizedDirectory
-            let cmd = request.resolvedCommand
-            let item = WorkbenchSessionItem(
-                id: UUID(),
-                nodeID: WorkbenchNodeItem.localMacNodeID,
-                title: cmd ?? "zsh",
-                directory: dir,
-                statusText: "已就绪（M1a Wave 2 将通过 airtty-netd c.sock 挂载本地持久化 PTY）",
-                isConnected: false,
-                isDetached: false,
-                hasUnreadOutput: false,
-                isLocalScaffold: true,
-                launchCommand: cmd,
-                agentKind: request.preset.agentKind,
-                turnState: .idle,
-                pendingApproval: nil
-            )
-            wb.localSessions.append(item)
-            wb.selectedSessionID = item.id
-            wb.lastLaunchNotice = "已在 This Mac 创建「\(item.title)」工作区会话（目录：\(dir)）。"
-            return
-        }
-
-        guard states[request.nodeID] != nil,
-              let created = createAdditionalTerminalSession(for: request.nodeID) else {
-            return
-        }
-        let dir = request.normalizedDirectory
-        if !dir.isEmpty && dir != "~" {
-            created.queueInitialDirectory(dir)
-        }
-        wb.selectedSessionID = created.id
-        wb.lastLaunchNotice = nil
-        selectedID = request.nodeID
-        if let cmd = request.resolvedCommand {
-            created.sendShellCommand(cmd, execute: true)
-        }
-        if let win = wb.windowController?.window, win.isVisible {
-            syncWorkbenchPresentedRemoteSession(to: created.id, activateIn: win, focus: true)
-        } else {
-            _ = openWorkspaceTerminal(for: request.nodeID, inNewWindow: false)
-        }
-        notifyWorkspaceSessionsChanged()
-    }
-
-    func focusWorkbenchApproval(_ approval: WorkbenchPendingApproval) {
-        selectWorkbenchSession(nodeID: approval.nodeID, sessionID: approval.sessionID)
-        _ = openPrimaryWorkbenchWindow(selecting: approval.nodeID, focus: true)
-    }
-
-    /// Enqueues an incoming approval or silently auto-approves it when permitted by a non-Tier-C workspace grant.
-    /// Hard safety invariant (N8): Tier C is NEVER auto-approved even if a matching rule exists.
-    @discardableResult
-    func enqueueWorkbenchApproval(_ approval: WorkbenchPendingApproval) -> Bool {
-        let wb = workbenchState
-        // When Go Broker is connected (`isBrokerAuthoritative`), PolicyEngine is the sole authority
-        // for silent auto-approvals and `autoApprovedCount` (Wave-2 #80 fix).
-        if !wb.isBrokerAuthoritative,
-           approval.allowsWorkspaceGrant,
-           wb.workspaceAllowedRules.contains(approval.workspaceRuleKey) {
-            recordSilentAutoApproval()
-            wb.onResolveApproval?(approval, .allowWorkspace)
-            return false
-        }
-        if !wb.pendingApprovals.contains(where: { $0.id == approval.id }) {
-            wb.pendingApprovals.append(approval)
-        }
-        return true
-    }
-
-    func recordSilentAutoApproval(count: Int = 1) {
-        guard count > 0 else { return }
-        workbenchState.autoApprovedCount += count
-    }
-
-    func resolveWorkbenchApproval(_ approval: WorkbenchPendingApproval, decision: WorkbenchApprovalDecision) {
-        installDefaultWorkbenchHooksIfNeeded()
-        let wb = workbenchState
-        // Hard safety invariant (N8): never grant workspace-wide allow for Tier C high-risk actions.
-        let effectiveDecision: WorkbenchApprovalDecision = (decision == .allowWorkspace && !approval.allowsWorkspaceGrant)
-            ? .allowOnce
-            : decision
-        if effectiveDecision == .allowWorkspace {
-            // Manual click stores the grant for future silent auto-approvals without inflating `autoApprovedCount`.
-            wb.workspaceAllowedRules.insert(approval.workspaceRuleKey)
-        }
-        wb.pendingApprovals.removeAll { $0.id == approval.id }
-        for idx in wb.localSessions.indices {
-            let local = wb.localSessions[idx]
-            if local.pendingApproval?.id == approval.id
-                || (local.id == approval.sessionID && local.pendingApproval != nil) {
-                wb.localSessions[idx] = WorkbenchSessionItem(
-                    id: local.id,
-                    nodeID: local.nodeID,
-                    title: local.title,
-                    directory: local.directory,
-                    statusText: local.statusText,
-                    isConnected: local.isConnected,
-                    isDetached: local.isDetached,
-                    hasUnreadOutput: local.hasUnreadOutput,
-                    isLocalScaffold: local.isLocalScaffold,
-                    launchCommand: local.launchCommand,
-                    agentKind: local.agentKind,
-                    turnState: local.turnState == .waitingApproval ? .idle : local.turnState,
-                    pendingApproval: nil
-                )
-            }
-        }
-        if approval.id.hasPrefix("probe-") {
-            TerminalApprovalRegistry.shared.remove(paneID: approval.sessionID)
-        }
-        wb.onResolveApproval?(approval, effectiveDecision)
     }
 }

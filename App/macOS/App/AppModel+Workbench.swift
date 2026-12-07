@@ -4,7 +4,7 @@ import SSHMonCore
 import SSHMonSSHMac
 
 @MainActor
-private enum AppModelWorkbenchStorage {
+enum AppModelWorkbenchStorage {
     static let states = NSMapTable<AppModel, WorkbenchState>.weakToStrongObjects()
 
     /// Cached once without calling blocking `Host.current()` mDNS resolution on `@MainActor`.
@@ -24,14 +24,37 @@ private enum AppModelWorkbenchStorage {
 }
 
 extension AppModel {
-    // MARK: - Unified Workbench State & Node Tree (`This Mac` First-Class)
+    // MARK: - Unified Workbench State, Multi-Window Lookup & Node Tree
 
     var workbenchState: WorkbenchState {
         AppModelWorkbenchStorage.state(for: self)
     }
 
+    var workbenchRouter: WorkbenchCommandRouter {
+        WorkbenchCommandRouter(model: self)
+    }
+
+    var workbenchWindows: [WorkbenchWindowController] {
+        workbenchState.windowControllers
+    }
+
     var workbenchWindowController: WorkbenchWindowController? {
-        workbenchState.windowController
+        let wb = workbenchState
+        if let primary = wb.windowController, wb.windowControllers.contains(where: { $0 === primary }) {
+            return primary
+        }
+        return wb.windowControllers.last(where: \.isOpenInDock) ?? wb.windowControllers.last ?? wb.windowController
+    }
+
+    func workbenchWindow(for window: NSWindow?) -> WorkbenchWindowController? {
+        guard let window else { return nil }
+        if let match = workbenchState.windowControllers.first(where: { $0.window === window }) {
+            return match
+        }
+        if let primary = workbenchState.windowController, primary.window === window {
+            return primary
+        }
+        return nil
     }
 
     var workbenchBrokerCoordinator: WorkbenchBrokerCoordinator {
@@ -80,18 +103,34 @@ extension AppModel {
         }
     }
 
+    var activeWorkbenchVisibleHostIDs: Set<UUID> {
+        var ids = Set<UUID>()
+        for controller in workbenchState.windowControllers where controller.isOpenInDock {
+            let selected = controller.state.selectedNodeID
+            if states[selected] != nil {
+                ids.insert(selected)
+            }
+        }
+        if let primary = workbenchState.windowController, primary.isOpenInDock {
+            let selected = primary.state.selectedNodeID
+            if states[selected] != nil {
+                ids.insert(selected)
+            }
+        }
+        return ids
+    }
+
     var activeWorkbenchVisibleHostID: UUID? {
-        guard let controller = workbenchState.windowController,
-              controller.window.isVisible || controller.window.isMiniaturized else {
+        guard let controller = workbenchWindowController, controller.isOpenInDock else {
             return nil
         }
-        let selected = workbenchState.selectedNodeID
+        let selected = controller.state.selectedNodeID
         return states[selected] != nil ? selected : nil
     }
 
-    /// Resolves the remote root-tab `SSHTerminalSession.id` currently targeted inside `WorkbenchRootView`.
-    var activeWorkbenchRemoteSessionID: UUID? {
-        let wb = workbenchState
+    /// Resolves the remote root-tab `SSHTerminalSession.id` targeted inside the given Workbench window state.
+    func activeWorkbenchRemoteSessionID(in targetState: WorkbenchState? = nil) -> UUID? {
+        let wb = targetState ?? workbenchState
         guard wb.selectedNodeID != WorkbenchNodeItem.localMacNodeID,
               states[wb.selectedNodeID] != nil else {
             return nil
@@ -104,9 +143,23 @@ extension AppModel {
         return existingTerminalSession(for: wb.selectedNodeID)?.id
     }
 
-    /// Unified execution-node tree with **`This Mac`** always pinned first (`.local`),
-    /// followed by remote hosts annotated with `T1 SSH` / `T2 SMLD` / `T3 Mesh`.
-    /// Never excludes `This Mac` even when no remote servers are configured.
+    var activeWorkbenchRemoteSessionID: UUID? {
+        activeWorkbenchRemoteSessionID(in: workbenchState)
+    }
+
+    func activeWorkbenchLocalSessionID(in targetState: WorkbenchState? = nil) -> UUID? {
+        let wb = targetState ?? workbenchState
+        guard wb.selectedNodeID == WorkbenchNodeItem.localMacNodeID else { return nil }
+        let shared = workbenchState
+        if let selected = wb.selectedSessionID,
+           shared.localSessions.contains(where: { $0.id == selected }) {
+            return selected
+        }
+        return shared.localSessions.first?.id
+    }
+
+    /// Unified execution-node directory with **`This Mac`** always pinned first (`.local`),
+    /// followed by remote hosts with sprite metadata, link flags, and active sessions.
     var workbenchNodes: [WorkbenchNodeItem] {
         _ = workspaceRevision
         _ = statusRevision
@@ -129,7 +182,9 @@ extension AppModel {
                 launchCommand: session.launchCommand,
                 agentKind: session.agentKind,
                 turnState: pending != nil ? .waitingApproval : session.turnState,
-                pendingApproval: pending
+                pendingApproval: pending,
+                hasCompletedUnreadTask: session.hasCompletedUnreadTask,
+                isOffline: session.isOffline
             )
         }
 
@@ -143,18 +198,24 @@ extension AppModel {
             isOnline: true,
             cpuPercent: nil,
             rttMillis: 0,
-            sessions: localSessions
+            sessions: localSessions,
+            spriteID: wb.localSpriteID
         )
 
         let remoteNodes = orderedDockServers.map { server -> WorkbenchNodeItem in
             let hostState = states[server.id]
             let tier = Self.workbenchTier(for: server)
             let peer = server.peerNodeID.flatMap { meshController.peer(for: $0) }
+            let hasAlert = (hostState?.hostKeyChanged == true) || !(hostState?.alertMessage.isEmpty ?? true)
             let isOnline = (hostState?.isMonitoring == true)
                 || (peer?.node.online == true)
-                || (isDemo && hostState?.alertMessage.isEmpty != false)
+                || (isDemo && !hasAlert)
+            let isRelay = peer?.linkType == .relay
             let cpu = hostState?.snapshot?.cpu?.overallPercent
             let rtt: Int? = hostState?.liveRTTMillis ?? peer.flatMap { $0.rttMillis > 0 ? Int($0.rttMillis) : nil }
+            let linkedUser = identity(for: server.identityID)?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let ownUser = server.username.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedUser = ownUser.isEmpty ? linkedUser : ownUser
 
             let mappedSessions = sessions(for: server.id).map { term -> WorkbenchSessionItem in
                 let ownedInVisibleWindow = term.isPresented
@@ -162,21 +223,29 @@ extension AppModel {
                 let isAlive = term.status == .connected || term.status == .connecting || term.status == .preview
                 let pending = approvalsBySession[term.id]?.first
                 let inferredAgent = Self.inferAgentKind(from: term.activeCommand)
-                let turnState = Self.mapTurnState(term.tabActivityState, hasPendingApproval: pending != nil)
+                let completedUnread = term.splitContainer.anyCompletedUnreadTask
+                let turnState = Self.mapTurnState(
+                    term.tabActivityState,
+                    hasPendingApproval: pending != nil,
+                    hasCompletedUnreadTask: completedUnread
+                )
+                let isOffline = !term.isDemo && (term.status == .failed || (term.canvasState.hasStarted && term.status == .ended))
                 return WorkbenchSessionItem(
                     id: term.id,
                     nodeID: server.id,
-                    title: term.tabInlineContext ?? cleanLabel(server.displayName),
-                    directory: term.remoteDirectory,
+                    title: term.splitContainer.displaySession.tabInlineContext ?? cleanLabel(server.displayName),
+                    directory: term.splitContainer.displaySession.remoteDirectory,
                     statusText: term.statusText,
                     isConnected: term.status == .connected || term.status == .preview,
                     isDetached: isAlive && !ownedInVisibleWindow,
-                    hasUnreadOutput: term.hasUnreadOutput || term.hasCompletedUnreadTask,
+                    hasUnreadOutput: term.splitContainer.anyUnreadOutput || completedUnread,
                     isLocalScaffold: false,
                     launchCommand: term.activeCommand.isEmpty ? nil : term.activeCommand,
                     agentKind: inferredAgent,
                     turnState: turnState,
-                    pendingApproval: pending
+                    pendingApproval: pending,
+                    hasCompletedUnreadTask: completedUnread,
+                    isOffline: isOffline
                 )
             }
 
@@ -190,14 +259,20 @@ extension AppModel {
                 isOnline: isOnline,
                 cpuPercent: cpu,
                 rttMillis: rtt,
-                sessions: mappedSessions
+                sessions: mappedSessions,
+                username: resolvedUser,
+                spriteID: server.spriteID,
+                isPeerDirect: server.isPeerDirect,
+                isJump: server.jumpChannelID != nil,
+                isRelayFallback: isRelay,
+                hasAlert: hasAlert
             )
         }
 
         return [thisMac] + remoteNodes
     }
 
-    /// Combines structured L1/L2 broker approvals with L3 screen-probe `TerminalApprovalRegistry` entries.
+    /// Combines structured broker approvals with terminal screen-probe `TerminalApprovalRegistry` entries.
     var allWorkbenchPendingApprovals: [WorkbenchPendingApproval] {
         var combined = workbenchState.pendingApprovals
         let coveredSessions = Set(combined.map(\.sessionID))
@@ -210,7 +285,7 @@ extension AppModel {
                     nodeTitle: cleanLabel(entry.serverTitle),
                     agentKind: Self.inferAgentKind(from: entry.topic) ?? .other,
                     toolName: "terminal",
-                    commandPreview: entry.topic.isEmpty ? "等待终端确认 (L3 探针)" : entry.topic,
+                    commandPreview: entry.topic.isEmpty ? "等待终端确认" : entry.topic,
                     targetPath: nil,
                     riskTier: .tierB,
                     createdAt: entry.updatedAt,
@@ -244,7 +319,8 @@ extension AppModel {
 
     private static func mapTurnState(
         _ state: SSHTerminalSession.TabActivityState,
-        hasPendingApproval: Bool
+        hasPendingApproval: Bool,
+        hasCompletedUnreadTask: Bool
     ) -> WorkbenchTurnState {
         if hasPendingApproval { return .waitingApproval }
         switch state {
@@ -252,12 +328,14 @@ extension AppModel {
             return .waitingApproval
         case .connecting, .runningCommand:
             return .working
-        case .interactiveIdle, .interactiveTUI:
+        case .interactiveIdle:
+            return hasCompletedUnreadTask ? .completed : .waitingInput
+        case .interactiveTUI:
             return .waitingInput
         case .abnormal:
             return .failed
         case .unstarted, .idlePrompt:
-            return .idle
+            return hasCompletedUnreadTask ? .completed : .idle
         }
     }
 }

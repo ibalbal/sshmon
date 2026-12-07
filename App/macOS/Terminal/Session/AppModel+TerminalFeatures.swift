@@ -136,19 +136,42 @@ extension AppModel {
             return
         }
 
-        // 2. Fallback: open or restore in Workspace window for hostID (or owner of tabID)
+        // 2. Primary route: focus or open inside `WorkbenchWindow` (zero duplicate legacy windows).
         let resolvedHostID = hostID
             ?? tabID.flatMap { id in terminalSessions.first(where: { $0.id == id || $0.splitContainer.contains(id) })?.server.id }
             ?? paneID.flatMap { id in terminalSessions.first(where: { $0.splitContainer.contains(id) })?.server.id }
-        guard let resolvedHostID, states[resolvedHostID] != nil else { return }
+        guard let resolvedHostID else { return }
 
-        if let ws = openWorkspaceTerminal(for: resolvedHostID, inNewWindow: false),
-           let activeTab = ws.terminalSession {
-            if let paneID, activeTab.splitContainer.contains(paneID) {
-                activeTab.splitContainer.focus(paneID, makeFirstResponder: true)
+        if resolvedHostID == WorkbenchNodeItem.localMacNodeID {
+            let targetSessionID = tabID ?? paneID
+            let wb = openPrimaryWorkbenchWindow(selecting: resolvedHostID, focus: true)
+            if let targetSessionID {
+                selectWorkbenchSession(nodeID: resolvedHostID, sessionID: targetSessionID, in: wb)
             }
             NSApp.activate(ignoringOtherApps: true)
+            return
         }
+        guard states[resolvedHostID] != nil else { return }
+
+        let targetTab = resolveTargetTab(in: sessions(for: resolvedHostID), hostID: resolvedHostID, tabID: tabID, paneID: paneID)
+        let wb: WorkbenchWindowController
+        if let targetTab {
+            wb = workbenchRouter.ensureWindow(selecting: resolvedHostID, focus: true)
+            selectWorkbenchSession(nodeID: resolvedHostID, sessionID: paneID ?? targetTab.id, in: wb)
+            let focusPaneID = paneID ?? targetTab.splitContainer.firstWaitingApprovalPane?.id ?? targetTab.splitContainer.focusedSessionID
+            targetTab.splitContainer.focus(focusPaneID, makeFirstResponder: true)
+            targetTab.splitContainer.displaySession.markRead()
+            wb.window.makeFirstResponder(targetTab.splitContainer.displaySession.terminal)
+        } else if let opened = workbenchRouter.openTerminal(for: resolvedHostID, focus: true) {
+            wb = opened
+            if let paneID,
+               let activeID = activeWorkbenchRemoteSessionID(in: wb.state),
+               let activeTab = session(byTabID: activeID),
+               activeTab.splitContainer.contains(paneID) {
+                activeTab.splitContainer.focus(paneID, makeFirstResponder: true)
+            }
+        }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func matchingWorkspaceWindow(hostID: UUID?, tabID: UUID?, paneID: UUID?) -> WorkspaceWindowController? {

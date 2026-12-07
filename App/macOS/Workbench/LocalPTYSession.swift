@@ -26,11 +26,12 @@ final class LocalPTYSession: Identifiable {
     var columns: Int = 80
     var rows: Int = 24
     var fontSize: CGFloat
+    var colorTheme: TerminalColorTheme
+    var fontFamily: String
+    var fontLigaturesEnabled: Bool
 
     @ObservationIgnored let terminal: SSHShellView
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let colorTheme: TerminalColorTheme
-    @ObservationIgnored private let fontFamily: String
     @ObservationIgnored private var isDarkAppearance: Bool
     @ObservationIgnored private let childSlot = LocalPTYChildSlot()
     @ObservationIgnored private var hasRenderedDemoBanner = false
@@ -39,7 +40,11 @@ final class LocalPTYSession: Identifiable {
 
     @ObservationIgnored var onStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onNewTabInCurrentDirectoryRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
+    @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
+    @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
 
     var childPID: pid_t? { childSlot.activePID }
 
@@ -65,6 +70,7 @@ final class LocalPTYSession: Identifiable {
         self.fontSize = SSHTerminalAppearance.preferredFontSize(defaults: isDemo ? nil : defaults)
         self.fontFamily = SSHTerminalAppearance.preferredFontFamily(defaults: isDemo ? nil : defaults)
         self.colorTheme = SSHTerminalAppearance.preferredTheme(defaults: isDemo ? nil : defaults)
+        self.fontLigaturesEnabled = SSHTerminalAppearance.preferredFontLigaturesEnabled(defaults: isDemo ? nil : defaults)
         self.terminal = SSHShellView(frame: CGRect(x: 0, y: 0, width: 760, height: 460))
         configureTerminalView()
     }
@@ -143,6 +149,33 @@ final class LocalPTYSession: Identifiable {
         SSHTerminalAppearance.applyColors(to: terminal, theme: colorTheme, isDark: isDark)
     }
 
+    func selectTheme(_ next: TerminalColorTheme) {
+        colorTheme = next
+        if !isDemo { SSHTerminalAppearance.savePreferredTheme(next, defaults: defaults) }
+        SSHTerminalAppearance.applyColors(to: terminal, theme: next, isDark: isDarkAppearance)
+    }
+
+    func selectFontFamily(_ family: String) {
+        fontFamily = family
+        if !isDemo { SSHTerminalAppearance.savePreferredFontFamily(family, defaults: defaults) }
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: family, size: fontSize)
+        terminal.syncPtyWindowSizeIfNeeded(force: true)
+    }
+
+    func changeFont(by delta: CGFloat) {
+        applyFontSize(min(22, max(10, fontSize + delta)))
+    }
+
+    func resetFont() {
+        applyFontSize(SSHTerminalAppearance.defaultFontSize)
+    }
+
+    func setFontLigaturesEnabled(_ enabled: Bool) {
+        fontLigaturesEnabled = enabled
+        if !isDemo { SSHTerminalAppearance.savePreferredFontLigaturesEnabled(enabled, defaults: defaults) }
+        terminal.fontLigaturesEnabled = enabled
+    }
+
     func focus(in window: NSWindow?) {
         hasUnreadOutput = false
         if let window, window.isVisible, terminal.window === window {
@@ -173,7 +206,8 @@ final class LocalPTYSession: Identifiable {
             isConnected: isConnected, isDetached: false, hasUnreadOutput: hasUnreadOutput,
             isLocalScaffold: isScaffoldOnly, launchCommand: launchCommand, agentKind: agentKind,
             turnState: pendingApproval != nil ? .waitingApproval : turnState,
-            pendingApproval: pendingApproval
+            pendingApproval: pendingApproval,
+            isOffline: !isScaffoldOnly && exitCode != nil && !isRunning
         )
     }
 
@@ -207,7 +241,11 @@ final class LocalPTYSession: Identifiable {
         terminal.visualBellEnabled = SSHTerminalAppearance.preferredVisualBellEnabled(defaults: prefs)
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
+        terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
         terminal.closeTabRequested = { [weak self] in self?.onCloseRequested?() }
+        terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onSwitchTabByDeltaRequested?(delta) }
+        terminal.selectTabIndexRequested = { [weak self] digit in self?.onSelectTabIndexRequested?(digit) }
+        terminal.openCommandPaletteRequested = { [weak self] in self?.onOpenCommandPaletteRequested?() }
         terminal.fontAdjustment = { [weak self] d in if let self { self.applyFontSize(min(22, max(10, self.fontSize + d))) } }
         terminal.resetFontRequested = { [weak self] in self?.applyFontSize(SSHTerminalAppearance.defaultFontSize) }
         terminal.windowAttachmentChanged = { [weak self] attached in

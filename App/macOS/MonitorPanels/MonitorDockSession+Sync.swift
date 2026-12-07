@@ -204,7 +204,7 @@ extension MonitorDockSession {
         guard ids.contains(id) else { return }
         dismiss()
         model.updateDockPreferences { $0.selectedHostID = id }
-        _ = model.openWorkspaceTerminal(for: id, inNewWindow: inNewWindow)
+        _ = model.workbenchRouter.openTerminal(for: id, inNewWindow: inNewWindow, focus: true)
     }
 
     func closeTerminal(for id: UUID? = nil) {
@@ -247,7 +247,7 @@ extension MonitorDockSession {
         guard ids.contains(id) else { return }
         dismiss()
         model.updateDockPreferences { $0.selectedHostID = id }
-        _ = model.openWorkspaceSFTP(for: id, inNewWindow: inNewWindow)
+        _ = model.workbenchRouter.openSFTP(for: id, inNewWindow: inNewWindow, focus: true)
     }
 
     func closeSFTPPane() {

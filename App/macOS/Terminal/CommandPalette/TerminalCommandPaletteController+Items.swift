@@ -187,7 +187,7 @@ extension TerminalCommandPaletteController {
                         searchKeywords: "window new server 新窗口 服务器 \(name) \(server.host)",
                         perform: { [weak self, weak model] _ in
                             self?.dismiss()
-                            _ = model?.openWorkspaceTerminal(for: server.id, inNewWindow: true)
+                            _ = model?.workbenchRouter.openTerminal(for: server.id, inNewWindow: true, focus: true)
                         }
                     )
                 )

@@ -9,6 +9,7 @@ struct SSHSFTPPane: View {
     var visibleColumns: [WorkspaceColumn]
     var terminalOpen: Bool
     var showsTrafficLightInset: Bool = false
+    var embeddedInInspector: Bool = false
     var openTerminal: () -> Void
     var sendPathToTerminal: (String) -> Void
     let collapse: () -> Void
@@ -38,6 +39,7 @@ struct SSHSFTPPane: View {
         visibleColumns: [WorkspaceColumn] = [.monitor, .sftp],
         terminalOpen: Bool = false,
         showsTrafficLightInset: Bool = false,
+        embeddedInInspector: Bool = false,
         openTerminal: @escaping () -> Void = {},
         sendPathToTerminal: @escaping (String) -> Void = { _ in },
         collapse: @escaping () -> Void
@@ -47,6 +49,7 @@ struct SSHSFTPPane: View {
         self.visibleColumns = visibleColumns
         self.terminalOpen = terminalOpen
         self.showsTrafficLightInset = showsTrafficLightInset
+        self.embeddedInInspector = embeddedInInspector
         self.openTerminal = openTerminal
         self.sendPathToTerminal = sendPathToTerminal
         self.collapse = collapse
@@ -59,8 +62,13 @@ struct SSHSFTPPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-                .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+            if embeddedInInspector {
+                embeddedActionStrip
+                    .overlay(alignment: .bottom) { AirTTYPalette.Border.divider.frame(height: 0.75) }
+            } else {
+                toolbar
+                    .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
+            }
 
             navigationBar
                 .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
@@ -129,12 +137,14 @@ struct SSHSFTPPane: View {
                     .overlay(alignment: .top) { MonitorColor.line.frame(height: 0.5) }
             }
 
-            footerBar
-                .overlay(alignment: .top) { MonitorColor.line.frame(height: 0.5) }
+            if !embeddedInInspector {
+                footerBar
+                    .overlay(alignment: .top) { MonitorColor.line.frame(height: 0.5) }
+            }
         }
         .font(.system(size: 11))
         .foregroundStyle(MonitorColor.text)
-        .background(MonitorColor.background)
+        .background(embeddedInInspector ? AirTTYPalette.Surface.inspector : MonitorColor.background)
         .focusable()
         .focusEffectDisabled()
         .focused($listFocused)

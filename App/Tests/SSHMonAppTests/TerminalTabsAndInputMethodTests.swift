@@ -87,9 +87,8 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         let hostA = model.servers[0].id
         let hostB = model.servers[1].id
 
-        // 1. Open initial terminal on host A in standard Workspace window
-        dock.openTerminal(for: hostA)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        // 1. Open initial terminal on host A in legacy WorkspaceWindowController directly to verify its standalone column logic
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostA))
         let tabA1 = try XCTUnwrap(workspace.presentation.terminal)
         tabA1.terminal.feed(text: "\r\nTAB_A1_OUTPUT\r\n")
         XCTAssertEqual(workspace.presentation.openTabs.count, 1)
@@ -312,8 +311,7 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         dock.revealDrawer(focus: false, animated: false)
         let hostA = model.servers[0].id
 
-        dock.openTerminal(for: hostA)
-        let workspace = try XCTUnwrap(model.primaryWorkspaceWindow)
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostA))
         let tab1 = try XCTUnwrap(workspace.presentation.terminal)
         tab1.showPreview()
         tab1.hostCurrentDirectoryUpdate(

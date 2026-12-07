@@ -1,0 +1,421 @@
+import AppKit
+import Foundation
+import SSHMonCore
+
+/// Result of pressing `⌘W` inside a `WorkbenchWindow`.
+enum WorkbenchCloseOutcome: Equatable, Sendable {
+    case closedSplitPane
+    case closedSessionTab(UUID)
+    case closedWindow
+    case ignored
+}
+
+/// Single unified command router directing Menu Bar, `⌘O` Command Palette, Status Bar,
+/// Jump Channels, MonitorDock, SFTP drawer, and Telemetry drawer into `WorkbenchWindow`
+/// without spawning duplicate legacy `WorkspaceWindowController` windows.
+@MainActor
+struct WorkbenchCommandRouter {
+    unowned let model: AppModel
+
+    // MARK: - Window Resolution
+
+    func resolveTargetWindow(
+        preferred: WorkbenchWindowController? = nil,
+        keyWindow: NSWindow? = nil
+    ) -> WorkbenchWindowController? {
+        if let preferred { return preferred }
+        if let key = keyWindow ?? NSApp.keyWindow,
+           let matched = model.workbenchWindow(for: key) {
+            return matched
+        }
+        return model.workbenchWindowController
+    }
+
+    @discardableResult
+    func ensureWindow(
+        selecting nodeID: UUID? = nil,
+        preferred: WorkbenchWindowController? = nil,
+        inNewWindow: Bool = false,
+        focus: Bool = true
+    ) -> WorkbenchWindowController {
+        if inNewWindow {
+            return openNewWorkbenchWindow(selecting: nodeID, focus: focus)
+        }
+        if let target = resolveTargetWindow(preferred: preferred) {
+            if let nodeID {
+                applyNodeSelection(nodeID, in: target.state)
+            }
+            target.present(focus: focus)
+            return target
+        }
+        return model.openPrimaryWorkbenchWindow(selecting: nodeID, focus: focus)
+    }
+
+    @discardableResult
+    func openNewWorkbenchWindow(
+        selecting nodeID: UUID? = nil,
+        openShell: Bool = false,
+        focus: Bool = true
+    ) -> WorkbenchWindowController {
+        let controller = model.createAdditionalWorkbenchWindow(selecting: nodeID, focus: focus)
+        if openShell {
+            openInstantShell(on: controller.state.selectedNodeID, in: controller)
+        }
+        return controller
+    }
+
+    // MARK: - Terminal & SFTP Routing
+
+    @discardableResult
+    func openTerminal(
+        for hostID: UUID,
+        in preferred: WorkbenchWindowController? = nil,
+        inNewWindow: Bool = false,
+        createNewTab: Bool = false,
+        initialDirectory: String? = nil,
+        focus: Bool = true
+    ) -> WorkbenchWindowController? {
+        guard !model.isUpdatingServers, !model.isShuttingDown else { return nil }
+        if hostID == WorkbenchNodeItem.localMacNodeID {
+            let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: focus)
+            if createNewTab || model.workbenchState.localSessions.isEmpty {
+                openInstantShell(on: hostID, in: controller, directory: initialDirectory ?? "~")
+            } else if let localID = model.activeWorkbenchLocalSessionID(in: controller.state) {
+                model.selectWorkbenchSession(nodeID: hostID, sessionID: localID, in: controller)
+            }
+            return controller
+        }
+        guard model.states[hostID] != nil else { return nil }
+        model.strip?.closePreview()
+
+        let session: SSHTerminalSession?
+        if createNewTab {
+            session = model.createAdditionalTerminalSession(for: hostID)
+        } else {
+            session = model.terminalSession(for: hostID)
+        }
+        guard let session else { return nil }
+        if let dir = initialDirectory?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !dir.isEmpty, dir != "~" {
+            session.queueInitialDirectory(dir)
+        }
+
+        let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
+        controller.state.selectedNodeID = hostID
+        controller.state.selectedSessionID = session.id
+        controller.state.reconcileCompanionTab(isLocal: false)
+        model.selectedID = hostID
+        model.setActiveTerminalTab(session.id)
+        controller.present(focus: focus)
+        model.notifyWorkspaceSessionsChanged()
+        return controller
+    }
+
+    @discardableResult
+    func openSFTP(
+        for hostID: UUID,
+        in preferred: WorkbenchWindowController? = nil,
+        inNewWindow: Bool = false,
+        toggleIfAlreadyShowing: Bool = false,
+        focus: Bool = true
+    ) -> WorkbenchWindowController? {
+        guard !model.isUpdatingServers, !model.isShuttingDown, model.states[hostID] != nil else { return nil }
+        model.strip?.closePreview()
+
+        if toggleIfAlreadyShowing, !inNewWindow,
+           let existing = resolveTargetWindow(preferred: preferred),
+           existing.window.isVisible,
+           existing.state.selectedNodeID == hostID,
+           existing.state.companionVisible,
+           existing.state.companionTab == .files {
+            existing.state.setCompanionVisible(false, windowWidth: existing.window.frame.width)
+            model.syncWorkbenchPresentedSFTP(for: nil, in: existing.state)
+            model.notifyWorkspaceSessionsChanged()
+            return existing
+        }
+
+        let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
+        controller.state.selectedNodeID = hostID
+        controller.state.companionTab = .files
+        controller.state.setCompanionVisible(true, windowWidth: controller.window.frame.width)
+        model.selectedID = hostID
+        controller.present(focus: focus)
+        model.ensureWorkbenchSFTPSessionPresented(for: hostID, in: controller.state)
+        model.notifyWorkspaceSessionsChanged()
+        return controller
+    }
+
+    func runTerminalCommand(for hostID: UUID, command: String, execute: Bool = true) {
+        guard let controller = openTerminal(for: hostID, focus: true),
+              let sessionID = model.activeWorkbenchRemoteSessionID(in: controller.state),
+              let session = model.session(byTabID: sessionID) else {
+            return
+        }
+        session.splitContainer.displaySession.sendShellCommand(command, execute: execute)
+    }
+
+    // MARK: - Instant Shell (`⌘T`), Quick Launcher (`⌥⌘T`), Same-CWD Tab (`⇧⌘T`)
+
+    func openInstantShell(
+        on nodeID: UUID? = nil,
+        in preferred: WorkbenchWindowController? = nil,
+        directory: String = "~"
+    ) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let targetNodeID = nodeID
+            ?? controller?.state.selectedNodeID
+            ?? model.workbenchState.selectedNodeID
+        let request = WorkbenchLaunchRequest(
+            nodeID: targetNodeID,
+            directory: directory,
+            preset: .loginShell,
+            customCommand: ""
+        )
+        model.launchWorkbenchSession(request, in: controller)
+    }
+
+    func openQuickLauncher(
+        for nodeID: UUID? = nil,
+        in preferred: WorkbenchWindowController? = nil
+    ) {
+        let controller = ensureWindow(preferred: preferred, focus: true)
+        let resolvedNode = nodeID ?? controller.state.selectedNodeID
+        model.presentWorkbenchQuickLauncher(for: resolvedNode, in: controller)
+    }
+
+    func openTabInCurrentDirectory(
+        in preferred: WorkbenchWindowController? = nil,
+        fromSessionID: UUID? = nil
+    ) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+
+        if let sourceID = fromSessionID, let sourceRemote = model.session(byTabID: sourceID) {
+            let dir = sourceRemote.currentWorkingDirectoryForNewTab ?? "~"
+            _ = openTerminal(
+                for: sourceRemote.server.id,
+                in: controller,
+                createNewTab: true,
+                initialDirectory: dir,
+                focus: true
+            )
+            return
+        }
+
+        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
+            let localDir = model.activeWorkbenchLocalSessionID(in: state)
+                .flatMap { id in
+                    model.localPTYSession(for: id)?.directory
+                        ?? model.workbenchState.localSessions.first(where: { $0.id == id })?.directory
+                }
+                ?? "~"
+            openInstantShell(on: WorkbenchNodeItem.localMacNodeID, in: controller, directory: localDir)
+            return
+        }
+
+        if let activeRemoteID = model.activeWorkbenchRemoteSessionID(in: state),
+           let sourceRemote = model.session(byTabID: activeRemoteID) {
+            let dir = sourceRemote.currentWorkingDirectoryForNewTab ?? "~"
+            _ = openTerminal(
+                for: sourceRemote.server.id,
+                in: controller,
+                createNewTab: true,
+                initialDirectory: dir,
+                focus: true
+            )
+        } else {
+            openInstantShell(on: state.selectedNodeID, in: controller)
+        }
+    }
+
+    // MARK: - Sidebar, Inspector & Contextual Tabs (`⌘\`, `⌥⌘]`, `⇧⌘E`, `⌃⌘S`, `⌥⌘1..4`)
+
+    func toggleSidebar(in preferred: WorkbenchWindowController? = nil) {
+        guard let controller = resolveTargetWindow(preferred: preferred) else {
+            model.workbenchState.setSidebarVisible(!model.workbenchState.sidebarVisible)
+            return
+        }
+        controller.state.setSidebarVisible(
+            !controller.state.sidebarVisible,
+            windowWidth: controller.window.frame.width
+        )
+    }
+
+    func toggleInspector(in preferred: WorkbenchWindowController? = nil) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
+        state.reconcileCompanionTab(isLocal: isLocal)
+        state.setCompanionVisible(!state.companionVisible, windowWidth: controller?.window.frame.width)
+    }
+
+    /// Fixes `toggleMonitorCollapsed` bug: if inspector is open on a different tab (e.g. `.files`),
+    /// switching to `.telemetry` keeps the drawer OPEN and activates `.telemetry`.
+    func toggleInspectorTab(
+        _ tab: WorkbenchCompanionTab,
+        in preferred: WorkbenchWindowController? = nil
+    ) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
+        let allowed = WorkbenchCompanionTab.visibleTabs(isLocal: isLocal)
+        guard allowed.contains(tab) else { return }
+        if state.companionVisible && state.companionTab == tab {
+            state.setCompanionVisible(false, windowWidth: controller?.window.frame.width)
+            if tab == .files {
+                model.syncWorkbenchPresentedSFTP(for: nil, in: state)
+            }
+        } else {
+            state.companionTab = tab
+            state.setCompanionVisible(true, windowWidth: controller?.window.frame.width)
+            if tab == .files, !isLocal, model.states[state.selectedNodeID] != nil {
+                model.ensureWorkbenchSFTPSessionPresented(for: state.selectedNodeID, in: state)
+            } else if tab != .files {
+                model.syncWorkbenchPresentedSFTP(for: nil, in: state)
+            }
+        }
+        model.notifyWorkspaceSessionsChanged()
+    }
+
+    func selectInspectorTab(
+        atShortcutDigit digit: Int,
+        in preferred: WorkbenchWindowController? = nil
+    ) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        let isLocal = (state.selectedNodeID == WorkbenchNodeItem.localMacNodeID)
+        guard let target = WorkbenchCompanionTab.tab(forShortcutDigit: digit, isLocal: isLocal) else { return }
+        state.companionTab = target
+        state.setCompanionVisible(true, windowWidth: controller?.window.frame.width)
+        if target == .files, !isLocal, model.states[state.selectedNodeID] != nil {
+            model.ensureWorkbenchSFTPSessionPresented(for: state.selectedNodeID, in: state)
+        } else {
+            model.syncWorkbenchPresentedSFTP(for: nil, in: state)
+        }
+        model.notifyWorkspaceSessionsChanged()
+    }
+
+    // MARK: - Session Switching (`⇧⌘[`, `⇧⌘]`, `⌘1..9`) & Smart `⌘W`
+
+    func orderedSessions(for state: WorkbenchState) -> [WorkbenchSidebarSessionEntry] {
+        WorkbenchSidebarOrdering.sortedSessions(from: model.workbenchNodes, mode: state.sessionSortMode)
+    }
+
+    func stepActiveSession(by delta: Int, in preferred: WorkbenchWindowController? = nil) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        let entries = orderedSessions(for: state)
+        guard entries.count > 1 else { return }
+        let currentID = currentActiveSessionID(in: state)
+        let currentIdx = currentID.flatMap { id in entries.firstIndex(where: { $0.id == id }) } ?? 0
+        let nextIdx = (currentIdx + delta % entries.count + entries.count) % entries.count
+        let target = entries[nextIdx]
+        model.selectWorkbenchSession(nodeID: target.node.id, sessionID: target.id, in: controller)
+    }
+
+    func selectSession(atShortcutIndex oneBased: Int, in preferred: WorkbenchWindowController? = nil) {
+        guard (1...9).contains(oneBased) else { return }
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        let entries = orderedSessions(for: state)
+        guard !entries.isEmpty else { return }
+        let targetIdx = oneBased == 9 ? (entries.count - 1) : (oneBased - 1)
+        guard entries.indices.contains(targetIdx) else { return }
+        let target = entries[targetIdx]
+        model.selectWorkbenchSession(nodeID: target.node.id, sessionID: target.id, in: controller)
+    }
+
+    func currentActiveSessionID(in state: WorkbenchState) -> UUID? {
+        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
+            return model.activeWorkbenchLocalSessionID(in: state)
+        }
+        return model.activeWorkbenchRemoteSessionID(in: state)
+    }
+
+    func hasActiveSessionToClose(in state: WorkbenchState) -> Bool {
+        currentActiveSessionID(in: state) != nil
+    }
+
+    /// Closes the focused split pane (if split), else the active terminal tab **first** — even when
+    /// the sidebar or topbar owns first responder — and closes the window ONLY when 0 active tabs remain.
+    @discardableResult
+    func closeActiveTabOrWindow(
+        in controller: WorkbenchWindowController,
+        sender: Any? = nil
+    ) -> WorkbenchCloseOutcome {
+        let state = controller.state
+        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID,
+           let localID = model.activeWorkbenchLocalSessionID(in: state) {
+            model.requestCloseLocalPTYSession(localID, in: controller)
+            return .closedSessionTab(localID)
+        }
+        if let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+           let remote = model.session(byTabID: remoteID) {
+            if remote.splitContainer.hasSplits {
+                let focused = remote.splitContainer.activeSession(fallback: remote)
+                if remote.splitContainer.closePane(focused.id) {
+                    return .closedSplitPane
+                }
+            }
+            model.requestCloseWorkbenchRemoteTab(remoteID, in: controller)
+            return .closedSessionTab(remoteID)
+        }
+        controller.window.performClose(sender)
+        return .closedWindow
+    }
+
+    // MARK: - Split & Focus Helpers (`⌘D`, `⇧⌘D`, `⌥⌘I`, `⌥⌘←`, `⌥⌘→`)
+
+    func splitActiveRemotePane(axis: SplitAxis, in preferred: WorkbenchWindowController? = nil) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+              let remote = model.session(byTabID: remoteID),
+              remote.splitContainer.canSplit else { return }
+        let focused = remote.splitContainer.activeSession(fallback: remote)
+        _ = remote.splitContainer.split(axis: axis, from: focused.id)
+    }
+
+    func toggleBroadcastInput(in preferred: WorkbenchWindowController? = nil) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+              let remote = model.session(byTabID: remoteID),
+              remote.splitContainer.hasSplits else { return }
+        remote.splitContainer.toggleBroadcastInput()
+    }
+
+    func focusAdjacentPane(delta: Int, in preferred: WorkbenchWindowController? = nil) {
+        let controller = resolveTargetWindow(preferred: preferred)
+        let state = controller?.state ?? model.workbenchState
+        guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),
+              let remote = model.session(byTabID: remoteID),
+              remote.splitContainer.hasSplits else { return }
+        if delta < 0 {
+            remote.splitContainer.focusPreviousPane()
+        } else {
+            remote.splitContainer.focusNextPane()
+        }
+    }
+
+    // MARK: - Internal Helpers
+
+    private func applyNodeSelection(_ nodeID: UUID, in state: WorkbenchState) {
+        if nodeID == WorkbenchNodeItem.localMacNodeID {
+            let switched = (state.selectedNodeID != nodeID)
+            state.selectedNodeID = nodeID
+            state.reconcileCompanionTab(isLocal: true)
+            if switched {
+                state.selectedSessionID = model.workbenchState.localSessions.last?.id
+            }
+        } else if model.states[nodeID] != nil {
+            let switched = (state.selectedNodeID != nodeID)
+            state.selectedNodeID = nodeID
+            state.reconcileCompanionTab(isLocal: false)
+            model.selectedID = nodeID
+            if switched {
+                state.selectedSessionID = model.existingTerminalSession(for: nodeID)?.id
+            }
+        }
+    }
+}

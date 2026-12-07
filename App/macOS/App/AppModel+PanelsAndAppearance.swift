@@ -37,7 +37,7 @@ extension AppModel {
     var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
 
     func showInitialPanels() {
-        // D4 Clean Reboot: fresh installs keep the optional edge capsule hidden (`stripVisible = false`)
+        // Fresh installs keep the optional edge strip hidden (`stripVisible = false`)
         // and open the primary `.regular` WorkbenchWindow with `This Mac` pinned first.
         if defaults.object(forKey: "strip.visible.v1") == nil {
             stripVisible = false
@@ -46,7 +46,7 @@ extension AppModel {
             detachedHostIDs.removeAll()
             persistDetachedPanels()
         }
-        openPrimaryWorkbenchWindow(selecting: selectedID, focus: false)
+        openPrimaryWorkbenchWindow(selecting: selectedID, focus: true)
         if stripVisible { showStrip() }
         refreshDetailVisibility()
         if !isDemo {
@@ -60,10 +60,10 @@ extension AppModel {
 
     func refreshDetailVisibility() {
         let previewID = strip?.session.previewID
-        let workbenchHostID = activeWorkbenchVisibleHostID
+        let visibleWorkbenchIDs = activeWorkbenchVisibleHostIDs
         for id in servers.map(\.id) {
             let visibleInWorkspace = workspaceWindows.contains { $0.isOpenInDock && $0.containsHost(id) }
-            let visible = (previewID == id) || (workbenchHostID == id) || visibleInWorkspace
+            let visible = (previewID == id) || visibleWorkbenchIDs.contains(id) || visibleInWorkspace
             connections[id]?.setDetailActive(visible)
         }
     }
@@ -93,8 +93,7 @@ extension AppModel {
 
     func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
         if meshController.isSelfOrStaleLocalNode(node) {
-            // `This Mac` is always pinned first as a first-class execution node in the Workbench;
-            // direct local PTY spawning bypasses the remote Mesh tunnel (wired in M1a Wave 2).
+            // `This Mac` is always pinned first as a first-class execution node in the Workbench.
             selectLocalWorkbenchNode(openWindow: true)
             meshController.setBanner("已定位到本机一等节点「This Mac」。", isError: false)
             return
@@ -238,8 +237,9 @@ extension AppModel {
     }
 
     func toggleAllPanels() {
-        if let wb = workbenchWindowController, wb.window.isVisible {
-            wb.detachAndClose()
+        let visible = workbenchWindows.filter { $0.window.isVisible }
+        if !visible.isEmpty {
+            for wb in visible { wb.detachAndClose() }
         } else {
             openPrimaryWorkbenchWindow(selecting: selectedID, focus: true)
         }
@@ -302,7 +302,7 @@ extension AppModel {
             panelPreferencesRevision &+= 1
         }
         strip?.setAppearance(value)
-        workbenchWindowController?.applyAppearance(value)
+        for wb in workbenchWindows { wb.applyAppearance(value) }
         for workspace in workspaceWindows { workspace.applyAppearance(value) }
         let isDark: Bool
         switch value {

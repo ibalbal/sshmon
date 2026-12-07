@@ -19,7 +19,7 @@ struct TerminalMultilinePasteSlot: View {
                         .font(.system(size: 10.5, weight: .semibold))
                     if !pending.preview.isEmpty {
                         Text(pending.preview)
-                            .font(.system(size: 9.5, design: .monospaced))
+                            .font(.system(size: 10, design: .monospaced))
                             .foregroundStyle(secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)

@@ -88,7 +88,7 @@ struct OrchestrationWorkspaceSheet: View {
                 .overlay { Capsule().strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75) }
             }
             .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 24))
-            .help(Text(verbatim: "切换编排入口位置：侧边栏底部折叠 / 顶部栏 Popover (N4)"))
+            .help(Text(verbatim: "切换编排入口位置：侧边栏底部折叠 / 顶部栏弹出面板"))
 
             Button {
                 Task { await store.refreshAll() }
