@@ -953,13 +953,15 @@ func (e *MeshMobileEngine) OpenPeerPTYWithOptions(
 		sessionID = newInProcessPTYSessionID()
 	}
 
+	clientInstanceID := newInProcessClientInstanceID()
 	stream, resp, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
-		Kind:         proto.StreamPeerPTY,
-		Cols:         uint16(cols),
-		Rows:         uint16(rows),
-		Term:         term,
-		SessionID:    sessionID,
-		ResumeOffset: callerReceivedBytes,
+		Kind:             proto.StreamPeerPTY,
+		Cols:             uint16(cols),
+		Rows:             uint16(rows),
+		Term:             term,
+		SessionID:        sessionID,
+		ResumeOffset:     callerReceivedBytes,
+		ClientInstanceID: clientInstanceID,
 	})
 	if err != nil {
 		return nil, err
@@ -997,6 +999,7 @@ func (e *MeshMobileEngine) OpenPeerPTYWithOptions(
 			return lt
 		},
 	)
+	coord.clientInstanceID = clientInstanceID
 	coord.initialOffset = initialOffset
 	coord.curRemoteAddr = stream.RemoteAddr()
 	coord.subscribeUpgradeFn = func(lt proto.LinkType, ra string) (<-chan struct{}, func()) {
@@ -1025,6 +1028,14 @@ func newInProcessPTYSessionID() string {
 		return fmt.Sprintf("mpty-%d", time.Now().UnixNano())
 	}
 	return "mpty-" + hex.EncodeToString(b[:])
+}
+
+func newInProcessClientInstanceID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("mcli-%d", time.Now().UnixNano())
+	}
+	return "mcli-" + hex.EncodeToString(b[:])
 }
 
 func sanitizeMobilePTYSessionID(raw string) string {
@@ -1072,6 +1083,7 @@ type inProcessPeerPTYCoordinator struct {
 	engine             *MeshMobileEngine
 	peerID             string
 	sessionID          string
+	clientInstanceID   string
 	term               string
 	initialOffset      uint64
 	openStreamFn       func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
@@ -1105,11 +1117,12 @@ func newInProcessPeerPTYCoordinator(
 	activeLinkFn func() proto.LinkType,
 ) *inProcessPeerPTYCoordinator {
 	c := &inProcessPeerPTYCoordinator{
-		ctx:          ctx,
-		engine:       engine,
-		peerID:       peerID,
-		sessionID:    sessionID,
-		term:         term,
+		ctx:              ctx,
+		engine:           engine,
+		peerID:           peerID,
+		sessionID:        sessionID,
+		clientInstanceID: newInProcessClientInstanceID(),
+		term:             term,
 		openStreamFn: openStreamFn,
 		activeLinkFn: activeLinkFn,
 		curStream:    initialStream,
@@ -1576,12 +1589,13 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 			sentCols, sentRows := c.dimensions()
 			reattachCtx, cancelReattach := context.WithTimeout(c.ctx, 8*time.Second)
 			nextStream, nextResp, nextErr := c.openStreamFn(reattachCtx, proto.StreamOpenRequest{
-				Kind:         proto.StreamPeerPTY,
-				Cols:         sentCols,
-				Rows:         sentRows,
-				Term:         c.term,
-				SessionID:    c.sessionID,
-				ResumeOffset: receivedBytes,
+				Kind:             proto.StreamPeerPTY,
+				Cols:             sentCols,
+				Rows:             sentRows,
+				Term:             c.term,
+				SessionID:        c.sessionID,
+				ResumeOffset:     receivedBytes,
+				ClientInstanceID: c.clientInstanceID,
 			})
 			cancelReattach()
 

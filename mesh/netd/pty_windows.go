@@ -427,49 +427,7 @@ func buildWindowsPTYEnv(term string) []string {
 }
 
 func buildWindowsPTYEnvWithSpec(term string, overrides []ptyEnvKV) []string {
-	base := os.Environ()
-	overrideUpper := make(map[string]struct{}, len(overrides))
-	effectiveTerm := sanitizeTerm(term)
-	for _, kv := range overrides {
-		if strings.EqualFold(kv.key, "TERM") {
-			effectiveTerm = sanitizeTerm(kv.val)
-			continue
-		}
-		overrideUpper[strings.ToUpper(kv.key)] = struct{}{}
-	}
-	out := make([]string, 0, len(base)+len(overrides)+2)
-	hasColorTerm := false
-	for _, kv := range base {
-		k, _, ok := strings.Cut(kv, "=")
-		if !ok || k == "" {
-			continue
-		}
-		if strings.EqualFold(k, "TERM") {
-			continue
-		}
-		if _, overridden := overrideUpper[strings.ToUpper(k)]; overridden {
-			// Note (N10): inherited proxy env stays untouched unless explicitly in overrides.
-			continue
-		}
-		if strings.EqualFold(k, "COLORTERM") {
-			hasColorTerm = true
-		}
-		out = append(out, kv)
-	}
-	for _, kv := range overrides {
-		if strings.EqualFold(kv.key, "TERM") {
-			continue
-		}
-		if strings.EqualFold(kv.key, "COLORTERM") {
-			hasColorTerm = true
-		}
-		out = append(out, kv.key+"="+kv.val)
-	}
-	if !hasColorTerm {
-		out = append(out, "COLORTERM=truecolor")
-	}
-	out = append(out, "TERM="+effectiveTerm)
-	return out
+	return mergeWindowsPTYEnv(os.Environ(), term, overrides)
 }
 
 func encodeWindowsEnvBlock(env []string) []uint16 {

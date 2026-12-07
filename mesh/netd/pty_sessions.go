@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ const (
 	minPTYRingCapacity          = 256 * 1024        // 256 KiB floor when client requests explicit size
 	maxPTYRingCapacity          = 4 * 1024 * 1024   // 4 MiB ceiling per session
 	maxTotalPTYRingBytes        = 128 * 1024 * 1024 // 128 MiB global ring memory budget
+	maxGrantPTYRingBytes        = 32 * 1024 * 1024  // 32 MiB per-grant ring budget cap (prevents cross-account DoS)
 	defaultPTYDetachedTTL       = 12 * time.Hour
 	defaultPTYExitedTTL         = 5 * time.Minute
 	maxManagedPTYSessions       = 64
@@ -121,10 +123,11 @@ var blockedPTYEnvKeys = map[string]struct{}{
 	"GIT_TEMPLATE_DIR":         {},
 	"GIT_EXTERNAL_DIFF":        {},
 	// Windows system / shell lookup hijacking
-	"COMSPEC":    {},
-	"PATHEXT":    {},
-	"SYSTEMROOT": {},
-	"WINDIR":     {},
+	"COMSPEC":      {},
+	"PATHEXT":      {},
+	"PSMODULEPATH": {},
+	"SYSTEMROOT":   {},
+	"WINDIR":       {},
 }
 
 var blockedPTYEnvPrefixes = []string{
@@ -253,6 +256,59 @@ func mergeUnixPTYEnv(base []string, term string, overrides []ptyEnvKV, fallbackU
 	return out
 }
 
+// mergeWindowsPTYEnv builds a Windows PTY process environment from base, deduplicating override
+// keys case-insensitively so CreateProcessW never receives duplicate keys differing only in case,
+// and leaving inherited proxy variables untouched unless explicitly in overrides (N10).
+func mergeWindowsPTYEnv(base []string, term string, overrides []ptyEnvKV) []string {
+	deduped := make([]ptyEnvKV, 0, len(overrides))
+	posByUpper := make(map[string]int, len(overrides))
+	effectiveTerm := sanitizeTerm(term)
+	for _, kv := range overrides {
+		upper := strings.ToUpper(kv.key)
+		if upper == "TERM" {
+			effectiveTerm = sanitizeTerm(kv.val)
+			continue
+		}
+		if idx, exists := posByUpper[upper]; exists {
+			deduped[idx] = kv
+		} else {
+			posByUpper[upper] = len(deduped)
+			deduped = append(deduped, kv)
+		}
+	}
+
+	out := make([]string, 0, len(base)+len(deduped)+2)
+	hasColorTerm := false
+	for _, kv := range base {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			continue
+		}
+		upper := strings.ToUpper(k)
+		if upper == "TERM" {
+			continue
+		}
+		if _, overridden := posByUpper[upper]; overridden {
+			continue
+		}
+		if upper == "COLORTERM" {
+			hasColorTerm = true
+		}
+		out = append(out, kv)
+	}
+	for _, kv := range deduped {
+		if strings.EqualFold(kv.key, "COLORTERM") {
+			hasColorTerm = true
+		}
+		out = append(out, kv.key+"="+kv.val)
+	}
+	if !hasColorTerm {
+		out = append(out, "COLORTERM=truecolor")
+	}
+	out = append(out, "TERM="+effectiveTerm)
+	return out
+}
+
 // sanitizePTYEnvOverrides validates and sorts custom PTY environment overrides, rejecting
 // malformed keys/values and dangerous loader/shell/runtime injection variables.
 // Inherited user proxy variables (HTTP_PROXY/HTTPS_PROXY/NO_PROXY/ALL_PROXY) are never altered
@@ -297,14 +353,21 @@ func validatePTYCwd(raw string) (string, error) {
 	if strings.ContainsRune(cwd, 0) {
 		return "", errors.New("invalid NUL byte in pty cwd")
 	}
-	st, err := os.Stat(cwd)
+	if !filepath.IsAbs(cwd) {
+		return "", fmt.Errorf("pty cwd %q must be an absolute path", cwd)
+	}
+	resolved, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return "", fmt.Errorf("invalid pty cwd %q: %w", cwd, err)
+	}
+	st, err := os.Stat(resolved)
 	if err != nil {
 		return "", fmt.Errorf("invalid pty cwd %q: %w", cwd, err)
 	}
 	if !st.IsDir() {
 		return "", fmt.Errorf("pty cwd %q is not a directory", cwd)
 	}
-	return cwd, nil
+	return resolved, nil
 }
 
 func validatePTYCommand(rawCmd string, rawArgs []string) (string, []string, error) {
@@ -315,8 +378,8 @@ func validatePTYCommand(rawCmd string, rawArgs []string) (string, []string, erro
 		}
 		return "", nil, nil
 	}
-	if strings.ContainsRune(cmd, 0) {
-		return "", nil, errors.New("invalid NUL byte in pty command")
+	if strings.ContainsAny(cmd, "\x00\r\n") {
+		return "", nil, errors.New("invalid control character in pty command")
 	}
 	if len(rawArgs) > maxPTYCommandArgs {
 		return "", nil, fmt.Errorf("too many pty args (%d > %d)", len(rawArgs), maxPTYCommandArgs)
@@ -486,7 +549,9 @@ type ptyCallerIdentity struct {
 	clientInstanceID string
 	grantID          string
 	shareID          string
-	isGuest          bool // true when authenticated via cross-account GrantTicket
+	maxSessions      int   // GrantTicketPayload.MaxSessions (0 = unlimited)
+	grantExpiresAt   int64 // GrantTicketPayload.ExpiresAt Unix seconds (0 = unset)
+	isGuest          bool  // true when authenticated via cross-account GrantTicket
 }
 
 type ptyAttachment struct {
@@ -500,12 +565,13 @@ type ptyAttachment struct {
 	rows             uint16
 	lastActiveAt     time.Time
 
-	cancel      context.CancelFunc
-	stream      io.ReadWriteCloser
-	cursor      uint64
-	wakeCh      chan struct{}
-	pendingPong bool
-	pendingCtrl [][]byte
+	cancel          context.CancelFunc
+	stream          io.ReadWriteCloser
+	streamCancelled bool // set under s.mu when terminateWithRevoke already issued CancelRead/CancelWrite
+	cursor          uint64
+	wakeCh          chan struct{}
+	pendingPong     bool
+	pendingCtrl     [][]byte
 }
 
 func (a *ptyAttachment) signalWake() {
@@ -578,10 +644,13 @@ type ptySessionManager struct {
 	sessions          map[string]*managedPTYSession
 	pendingSessions   int
 	pendingRingBytes  int64
+	pendingByGrant    map[string]int
+	pendingRingGrant  map[string]int64
 	detachedTTL       time.Duration
 	exitedTTL         time.Duration
 	ringCap           int
 	maxTotalRingBytes int64
+	maxGrantRingBytes int64
 	startFn           func(cols, rows uint16, spec ptyLaunchSpec) (ptyHandle, error)
 }
 
@@ -592,6 +661,7 @@ func newPTYSessionManager() *ptySessionManager {
 		exitedTTL:         defaultPTYExitedTTL,
 		ringCap:           defaultPTYRingCapacity,
 		maxTotalRingBytes: maxTotalPTYRingBytes,
+		maxGrantRingBytes: maxGrantPTYRingBytes,
 	}
 }
 
@@ -649,15 +719,43 @@ func (m *ptySessionManager) TotalRingBytes() int64 {
 	return m.usedRingBytesLocked()
 }
 
+func (m *ptySessionManager) grantUsageLocked(grantID string) (count int, ringBytes int64) {
+	if grantID == "" {
+		return 0, 0
+	}
+	count = m.pendingByGrant[grantID]
+	ringBytes = m.pendingRingGrant[grantID]
+	for _, sess := range m.sessions {
+		if sess.grantID != grantID {
+			continue
+		}
+		sess.mu.Lock()
+		closed := sess.closed
+		rc := sess.ringCap
+		if rc <= 0 {
+			rc = len(sess.ring)
+		}
+		sess.mu.Unlock()
+		if !closed {
+			count++
+			ringBytes += int64(rc)
+		}
+	}
+	return count, ringBytes
+}
+
 func (s *managedPTYSession) authorizeCaller(caller ptyCallerIdentity) error {
+	callerGrantID := strings.TrimSpace(caller.grantID)
+	callerUserID := strings.TrimSpace(caller.userID)
+
 	// Cross-account GrantTicket sessions stay strictly scoped to matching grantID + granteeUserID
 	// (falling back to ownerPub only if ownerUserID was empty).
 	if s.shareScope == proto.PTYShareScopeGrant || s.grantID != "" {
-		if caller.grantID == "" || caller.grantID != s.grantID {
+		if callerGrantID == "" || callerGrantID != s.grantID {
 			return errors.New("pty session belongs to a different grant or peer identity")
 		}
 		if s.ownerUserID != "" {
-			if caller.userID == "" || caller.userID != s.ownerUserID {
+			if callerUserID == "" || callerUserID != s.ownerUserID {
 				return errors.New("pty session belongs to a different account")
 			}
 			return nil
@@ -670,17 +768,17 @@ func (s *managedPTYSession) authorizeCaller(caller ptyCallerIdentity) error {
 
 	// Same-account approved non-guest devices may attach concurrently without failing ownerPub mismatch.
 	if s.ownerUserID != "" {
-		if caller.isGuest || caller.grantID != "" {
+		if caller.isGuest || callerGrantID != "" {
 			return errors.New("pty session belongs to a different account")
 		}
-		if caller.userID == "" || caller.userID != s.ownerUserID {
+		if callerUserID == "" || callerUserID != s.ownerUserID {
 			return errors.New("pty session belongs to a different account")
 		}
 		return nil
 	}
 
 	// Legacy pubkey-only sessions (e.g. local unit fixtures with empty ownerUserID): constant-time pubkey equality.
-	if caller.isGuest || caller.grantID != "" {
+	if caller.isGuest || callerGrantID != "" {
 		return errors.New("pty session belongs to a different peer identity")
 	}
 	if len(s.ownerPub) == 0 || subtle.ConstantTimeCompare(s.ownerPub, caller.pub) != 1 {
@@ -693,8 +791,9 @@ func (s *managedPTYSession) canCallerTerminateViaCtrl(caller ptyCallerIdentity) 
 	if err := s.authorizeCaller(caller); err != nil {
 		return false
 	}
+	callerUserID := strings.TrimSpace(caller.userID)
 	// Same-account non-guest owner can always terminate their own session via PEER_PTY_CTRL.
-	if s.shareScope == proto.PTYShareScopeAccount && !caller.isGuest && s.ownerUserID != "" && caller.userID == s.ownerUserID {
+	if s.shareScope == proto.PTYShareScopeAccount && !caller.isGuest && s.ownerUserID != "" && callerUserID == s.ownerUserID {
 		return true
 	}
 	// Legacy pubkey-only session: authorizeCaller already proved exact ownerPub match.
@@ -759,6 +858,12 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 	caller ptyCallerIdentity,
 	opts ptyCreateOptions,
 ) (*managedPTYSession, bool, error) {
+	caller.userID = strings.TrimSpace(caller.userID)
+	caller.grantID = strings.TrimSpace(caller.grantID)
+	caller.shareID = strings.TrimSpace(caller.shareID)
+	if caller.grantExpiresAt > 0 && time.Now().Unix() >= caller.grantExpiresAt {
+		return nil, false, errors.New("grantTicket expired")
+	}
 	attachMode, err := normalizePTYAttachMode(opts.attachMode)
 	if err != nil {
 		return nil, false, err
@@ -833,6 +938,21 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 		return nil, false, fmt.Errorf("max concurrent persistent PTY sessions (%d) reached", maxManagedPTYSessions)
 	}
 	ringCap := resolvePTYRingCapacity(opts.ringCapacityBytes, cleanLabels, m.ringCap)
+	if caller.grantID != "" {
+		grantCount, grantRing := m.grantUsageLocked(caller.grantID)
+		if caller.maxSessions > 0 && grantCount >= caller.maxSessions {
+			m.mu.Unlock()
+			return nil, false, fmt.Errorf("grant maxSessions (%d) reached for persistent PTY sessions", caller.maxSessions)
+		}
+		grantBudget := m.maxGrantRingBytes
+		if grantBudget <= 0 {
+			grantBudget = maxGrantPTYRingBytes
+		}
+		if grantRing+int64(ringCap) > grantBudget {
+			m.mu.Unlock()
+			return nil, false, fmt.Errorf("grant PTY ring buffer memory budget exceeded (%d + %d > %d bytes)", grantRing, ringCap, grantBudget)
+		}
+	}
 	budget := m.maxTotalRingBytes
 	if budget <= 0 {
 		budget = maxTotalPTYRingBytes
@@ -844,21 +964,48 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 	}
 	m.pendingSessions++
 	m.pendingRingBytes += int64(ringCap)
+	if caller.grantID != "" {
+		if m.pendingByGrant == nil {
+			m.pendingByGrant = make(map[string]int)
+		}
+		if m.pendingRingGrant == nil {
+			m.pendingRingGrant = make(map[string]int64)
+		}
+		m.pendingByGrant[caller.grantID]++
+		m.pendingRingGrant[caller.grantID] += int64(ringCap)
+	}
 	starter := m.startFn
 	m.mu.Unlock()
 
 	reserved := true
-	releaseReservation := func() {
+	releaseReservationLocked := func() {
+		if !reserved {
+			return
+		}
+		m.pendingSessions--
+		m.pendingRingBytes -= int64(ringCap)
+		if caller.grantID != "" {
+			if n := m.pendingByGrant[caller.grantID] - 1; n <= 0 {
+				delete(m.pendingByGrant, caller.grantID)
+			} else {
+				m.pendingByGrant[caller.grantID] = n
+			}
+			if rb := m.pendingRingGrant[caller.grantID] - int64(ringCap); rb <= 0 {
+				delete(m.pendingRingGrant, caller.grantID)
+			} else {
+				m.pendingRingGrant[caller.grantID] = rb
+			}
+		}
+		reserved = false
+	}
+	defer func() {
 		if !reserved {
 			return
 		}
 		m.mu.Lock()
-		m.pendingSessions--
-		m.pendingRingBytes -= int64(ringCap)
+		releaseReservationLocked()
 		m.mu.Unlock()
-		reserved = false
-	}
-	defer releaseReservation()
+	}()
 
 	if starter == nil {
 		starter = startPTYWithSpec
@@ -881,11 +1028,11 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 	now := time.Now()
 	sess := &managedPTYSession{
 		id:           sessionID,
-		ownerUserID:  strings.TrimSpace(caller.userID),
+		ownerUserID:  caller.userID,
 		shareScope:   shareScope,
 		ownerPub:     ed25519.PublicKey(ownerCopy),
-		grantID:      strings.TrimSpace(caller.grantID),
-		shareID:      strings.TrimSpace(caller.shareID),
+		grantID:      caller.grantID,
+		shareID:      caller.shareID,
 		cwd:          cleanSpec.Cwd,
 		command:      cleanSpec.Command,
 		args:         append([]string(nil), cleanSpec.Args...),
@@ -905,9 +1052,7 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 
 	m.mu.Lock()
 	if raceExisting, ok := m.sessions[sessionID]; ok {
-		m.pendingSessions--
-		m.pendingRingBytes -= int64(ringCap)
-		reserved = false
+		releaseReservationLocked()
 		m.mu.Unlock()
 		ptyH.Terminate()
 		_ = ptyH.Close()
@@ -920,21 +1065,19 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 		}
 		return raceExisting, true, nil
 	}
-	m.pendingSessions--
-	m.pendingRingBytes -= int64(ringCap)
-	reserved = false
-	m.sessions[sessionID] = sess
-	m.mu.Unlock()
-
+	releaseReservationLocked()
 	if opts.startDetachedTTL {
-		ttl := m.getDetachedTTL()
-		sess.mu.Lock()
-		if len(sess.attachments) == 0 && !sess.closed && !sess.exited {
-			sess.detachedAt = now
-			sess.armDetachTimerLocked(0, ttl)
+		ttl := m.detachedTTL
+		if ttl <= 0 {
+			ttl = defaultPTYDetachedTTL
 		}
+		sess.mu.Lock()
+		sess.detachedAt = now
+		sess.armDetachTimerLocked(0, ttl)
 		sess.mu.Unlock()
 	}
+	m.sessions[sessionID] = sess
+	m.mu.Unlock()
 
 	go sess.readPTYLoop()
 	return sess, false, nil
@@ -974,28 +1117,36 @@ func (m *ptySessionManager) listSessions(caller ptyCallerIdentity) []proto.Manag
 }
 
 func (m *ptySessionManager) handleCtrlRequest(caller ptyCallerIdentity, req proto.PTYCtrlRequest) proto.PTYCtrlResponse {
+	resp, _ := m.handleCtrlRequestWithSession(caller, req)
+	return resp
+}
+
+func (m *ptySessionManager) handleCtrlRequestWithSession(caller ptyCallerIdentity, req proto.PTYCtrlRequest) (proto.PTYCtrlResponse, *managedPTYSession) {
+	if caller.grantExpiresAt > 0 && time.Now().Unix() >= caller.grantExpiresAt {
+		return proto.PTYCtrlResponse{OK: false, Error: "grantTicket expired"}, nil
+	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
 	switch action {
 	case proto.PTYCtrlListSessions:
 		return proto.PTYCtrlResponse{
 			OK:       true,
 			Sessions: m.listSessions(caller),
-		}
+		}, nil
 
 	case proto.PTYCtrlInspectSession:
 		sid := sanitizePTYSessionID(req.SessionID)
 		if sid == "" {
-			return proto.PTYCtrlResponse{OK: false, Error: "invalid or missing sessionId"}
+			return proto.PTYCtrlResponse{OK: false, Error: "invalid or missing sessionId"}, nil
 		}
 		sess := m.lookup(sid)
 		if sess == nil || sess.authorizeCaller(caller) != nil {
-			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}
+			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}, nil
 		}
 		info, ok := sess.snapshotInfo()
 		if !ok {
-			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}
+			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}, nil
 		}
-		return proto.PTYCtrlResponse{OK: true, Session: &info}
+		return proto.PTYCtrlResponse{OK: true, Session: &info}, sess
 
 	case proto.PTYCtrlCreateSession:
 		sid := strings.TrimSpace(req.SessionID)
@@ -1004,7 +1155,7 @@ func (m *ptySessionManager) handleCtrlRequest(caller ptyCallerIdentity, req prot
 		} else {
 			sid = sanitizePTYSessionID(sid)
 			if sid == "" {
-				return proto.PTYCtrlResponse{OK: false, Error: "invalid sessionId"}
+				return proto.PTYCtrlResponse{OK: false, Error: "invalid sessionId"}, nil
 			}
 		}
 		sess, _, err := m.getOrCreateWithOptions(sid, caller, ptyCreateOptions{
@@ -1024,28 +1175,28 @@ func (m *ptySessionManager) handleCtrlRequest(caller ptyCallerIdentity, req prot
 			startDetachedTTL:  true,
 		})
 		if err != nil {
-			return proto.PTYCtrlResponse{OK: false, Error: err.Error()}
+			return proto.PTYCtrlResponse{OK: false, Error: err.Error()}, nil
 		}
 		info, _ := sess.snapshotInfo()
-		return proto.PTYCtrlResponse{OK: true, Session: &info}
+		return proto.PTYCtrlResponse{OK: true, Session: &info}, sess
 
 	case proto.PTYCtrlTerminateSession:
 		sid := sanitizePTYSessionID(req.SessionID)
 		if sid == "" {
-			return proto.PTYCtrlResponse{OK: false, Error: "invalid or missing sessionId"}
+			return proto.PTYCtrlResponse{OK: false, Error: "invalid or missing sessionId"}, nil
 		}
 		sess := m.lookup(sid)
 		if sess == nil || sess.authorizeCaller(caller) != nil {
-			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}
+			return proto.PTYCtrlResponse{OK: false, Error: "pty session not found or unauthorized"}, nil
 		}
 		if !sess.canCallerTerminateViaCtrl(caller) {
-			return proto.PTYCtrlResponse{OK: false, Error: "control denied: only owner or active controller can terminate session"}
+			return proto.PTYCtrlResponse{OK: false, Error: "control denied: only owner or active controller can terminate session"}, nil
 		}
 		m.closeSessionClean(sid, sess)
-		return proto.PTYCtrlResponse{OK: true}
+		return proto.PTYCtrlResponse{OK: true}, nil
 
 	default:
-		return proto.PTYCtrlResponse{OK: false, Error: fmt.Sprintf("unsupported pty ctrl action %q", req.Action)}
+		return proto.PTYCtrlResponse{OK: false, Error: fmt.Sprintf("unsupported pty ctrl action %q", req.Action)}, nil
 	}
 }
 
@@ -1065,6 +1216,18 @@ func (m *ptySessionManager) TerminateSession(sessionID string) {
 	if sess != nil {
 		sess.terminate()
 	}
+}
+
+func (m *ptySessionManager) terminateIfMatch(sessionID string, target *managedPTYSession) {
+	if target == nil {
+		return
+	}
+	m.mu.Lock()
+	if cur, ok := m.sessions[sessionID]; ok && cur == target {
+		delete(m.sessions, sessionID)
+	}
+	m.mu.Unlock()
+	target.terminate()
 }
 
 func (m *ptySessionManager) closeSessionClean(sessionID string, target *managedPTYSession) {
@@ -1122,18 +1285,40 @@ func (s *managedPTYSession) expandRing(requestedCap int) error {
 	defer s.manager.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.manager.sessions[s.id] != s {
 		return errors.New("pty session closed")
 	}
 	curCap := len(s.ring)
 	if target <= curCap {
 		return nil
 	}
+	delta := int64(target - curCap)
+	if s.grantID != "" {
+		grantBudget := s.manager.maxGrantRingBytes
+		if grantBudget <= 0 {
+			grantBudget = maxGrantPTYRingBytes
+		}
+		grantUsed := s.manager.pendingRingGrant[s.grantID] + int64(curCap)
+		for _, other := range s.manager.sessions {
+			if other == s || other.grantID != s.grantID {
+				continue
+			}
+			if other.ringCap > 0 {
+				grantUsed += int64(other.ringCap)
+			} else {
+				other.mu.Lock()
+				grantUsed += int64(len(other.ring))
+				other.mu.Unlock()
+			}
+		}
+		if grantUsed+delta > grantBudget {
+			return fmt.Errorf("grant PTY ring buffer memory budget exceeded (%d + %d > %d bytes)", grantUsed, delta, grantBudget)
+		}
+	}
 	budget := s.manager.maxTotalRingBytes
 	if budget <= 0 {
 		budget = maxTotalPTYRingBytes
 	}
-	delta := int64(target - curCap)
 	used := s.manager.pendingRingBytes
 	for _, other := range s.manager.sessions {
 		if other == s {
@@ -1561,6 +1746,9 @@ func (s *managedPTYSession) terminateWithRevoke(revoked bool) {
 	}
 	victims := make([]*ptyAttachment, 0, len(s.attachments))
 	for id, att := range s.attachments {
+		if att != nil {
+			att.streamCancelled = true
+		}
 		victims = append(victims, att)
 		delete(s.attachments, id)
 	}
@@ -1581,6 +1769,7 @@ func (s *managedPTYSession) terminateWithRevoke(revoked bool) {
 			if bs, ok := att.stream.(*BufferedStream); ok {
 				if !revoked || exited {
 					bs.CancelRead(0)
+					_ = bs.SetWriteDeadline(time.Unix(1, 0))
 				} else {
 					bs.CancelRead(quicErrRevoked)
 					bs.CancelWrite(quicErrRevoked)
@@ -1594,6 +1783,29 @@ func (s *managedPTYSession) terminateWithRevoke(revoked bool) {
 	_ = s.pty.Wait()
 }
 
+// closePTYAttachmentStreamClean unblocks both halves of a real QUIC *BufferedStream without
+// resetting the send side via CancelWrite (preserving clean FIN after PTYFrameExit).
+func closePTYAttachmentStreamClean(stream io.ReadWriteCloser, outDone <-chan struct{}, alreadyCancelled bool) {
+	if stream == nil {
+		return
+	}
+	if !alreadyCancelled {
+		if bs, ok := stream.(*BufferedStream); ok {
+			bs.CancelRead(0)
+			if outDone == nil {
+				_ = bs.SetWriteDeadline(time.Unix(1, 0))
+			} else {
+				select {
+				case <-outDone:
+				default:
+					_ = bs.SetWriteDeadline(time.Unix(1, 0))
+				}
+			}
+		}
+	}
+	_ = stream.Close()
+}
+
 func (s *managedPTYSession) armDetachTimerLocked(detachedGen uint64, ttl time.Duration) {
 	if s.detachTimer != nil {
 		s.detachTimer.Stop()
@@ -1603,11 +1815,23 @@ func (s *managedPTYSession) armDetachTimerLocked(detachedGen uint64, ttl time.Du
 		ttl = defaultPTYDetachedTTL
 	}
 	s.detachTimer = time.AfterFunc(ttl, func() {
+		mgr := s.manager
+		if mgr == nil {
+			return
+		}
+		mgr.mu.Lock()
 		s.mu.Lock()
-		stillDetached := len(s.attachments) == 0 && s.attachSeq == detachedGen && !s.closed
+		stillDetached := mgr.sessions[s.id] == s &&
+			len(s.attachments) == 0 &&
+			s.attachSeq == detachedGen &&
+			!s.closed
+		if stillDetached {
+			delete(mgr.sessions, s.id)
+		}
 		s.mu.Unlock()
-		if stillDetached && s.manager != nil {
-			s.manager.TerminateSession(s.id)
+		mgr.mu.Unlock()
+		if stillDetached {
+			s.terminate()
 		}
 	})
 }
@@ -1675,13 +1899,37 @@ func (s *managedPTYSession) attachWithCaller(
 		s.writeMode = proto.PTYWriteModeExclusive
 	}
 
-	// Only replace an existing leg when matching (nodeID, clientInstanceID) (both non-empty)
-	// reconnects / hot-migrates.
+	// Replace an existing leg only on hot-migration / reconnect:
+	//  1. Matching (nodeID, clientInstanceID) when both are non-empty.
+	//  2. Matching (pub, clientInstanceID) when clientInstanceID is set and nodeID is empty
+	//     (e.g. GrantTicket peer absent from local directory cache).
+	//  3. Legacy single-client reconnects without clientInstanceID where the exact same peer
+	//     pubkey reattaches with ResumeOffset > 0 in default attach mode.
 	var prevLeg *ptyAttachment
-	if nodeID != "" && clientInstID != "" {
+	if clientInstID != "" {
 		for id, existing := range s.attachments {
-			if existing.nodeID == nodeID && existing.clientInstanceID == clientInstID {
+			if existing.clientInstanceID != clientInstID {
+				continue
+			}
+			samePeer := false
+			if nodeID != "" && existing.nodeID != "" {
+				samePeer = existing.nodeID == nodeID
+			} else if len(pubCopy) > 0 && len(existing.pub) > 0 {
+				samePeer = subtle.ConstantTimeCompare(existing.pub, pubCopy) == 1
+			}
+			if samePeer {
 				prevLeg = existing
+				existing.streamCancelled = true
+				delete(s.attachments, id)
+				break
+			}
+		}
+	} else if req.ResumeOffset > 0 && attachMode == proto.PTYAttachAttach && len(pubCopy) > 0 {
+		for id, existing := range s.attachments {
+			if existing.clientInstanceID == "" && len(existing.pub) > 0 &&
+				subtle.ConstantTimeCompare(existing.pub, pubCopy) == 1 {
+				prevLeg = existing
+				existing.streamCancelled = true
 				delete(s.attachments, id)
 				break
 			}
@@ -1781,9 +2029,7 @@ func (s *managedPTYSession) attachWithCaller(
 		if prevLeg.cancel != nil {
 			prevLeg.cancel()
 		}
-		if prevLeg.stream != nil {
-			_ = prevLeg.stream.Close()
-		}
+		closePTYAttachmentStreamClean(prevLeg.stream, nil, false)
 	}
 
 	if !resumed && role == proto.PTYRoleController && req.Cols > 0 && req.Rows > 0 {
@@ -1925,16 +2171,23 @@ func (s *managedPTYSession) attachWithCaller(
 	}()
 
 	// Dedicated per-attachment bounded outbound pump goroutine driven from the shared ring buffer.
+	// Defer order is intentional (LIFO): close(outDone) executes before cancelAttach() so teardown
+	// observes outDone already closed on normal PTYFrameExit and sends a clean FIN without setting
+	// an expired write deadline.
 	outDone := make(chan struct{})
 	go func() {
-		defer close(outDone)
 		defer cancelAttach()
+		defer close(outDone)
 		s.runAttachmentPump(attachCtx, myAttach, fw, cursor)
 	}()
 
 	<-attachCtx.Done()
 	s.detach(myAttach)
-	_ = bs.Close()
+	s.mu.Lock()
+	alreadyCancelled := myAttach.streamCancelled
+	myAttach.streamCancelled = true
+	s.mu.Unlock()
+	closePTYAttachmentStreamClean(bs, outDone, alreadyCancelled)
 	<-outDone
 	<-inDone
 }
@@ -2225,6 +2478,8 @@ func (d *Daemon) resolvePTYCallerIdentity(
 		id.grantID = strings.TrimSpace(ticketPayload.GrantID)
 		id.shareID = strings.TrimSpace(ticketPayload.ShareCodeID)
 		id.userID = strings.TrimSpace(ticketPayload.GranteeUserID)
+		id.maxSessions = ticketPayload.MaxSessions
+		id.grantExpiresAt = ticketPayload.ExpiresAt
 		if peer, ok := d.findAnyKnownPeerByPubKey(callerPub); ok {
 			id.nodeID = peer.ID
 			id.deviceName = firstNonEmptyString(id.deviceName, peer.Name, peer.Hostname, peer.ID)
@@ -2355,13 +2610,34 @@ func (d *Daemon) serveInboundPTYCtrl(
 	}()
 
 	for {
-		_ = bs.SetReadDeadline(time.Now().Add(30 * time.Second))
+		now := time.Now()
+		if ticketPayload != nil && ticketPayload.ExpiresAt > 0 && now.Unix() >= ticketPayload.ExpiresAt {
+			_ = WriteJSONLine(bs, proto.PTYCtrlResponse{
+				OK:    false,
+				Error: "grantTicket expired",
+			})
+			return
+		}
+		deadline := now.Add(30 * time.Second)
+		if ticketPayload != nil && ticketPayload.ExpiresAt > 0 {
+			if expTime := time.Unix(ticketPayload.ExpiresAt, 0); expTime.Before(deadline) {
+				deadline = expTime
+			}
+		}
+		_ = bs.SetReadDeadline(deadline)
 		var ctrlReq proto.PTYCtrlRequest
 		if err := ReadJSONLine(bs.br, maxControlHeaderBytes, &ctrlReq); err != nil {
 			return
 		}
 		_ = bs.SetReadDeadline(time.Time{})
 
+		if ticketPayload != nil && ticketPayload.ExpiresAt > 0 && time.Now().Unix() >= ticketPayload.ExpiresAt {
+			_ = WriteJSONLine(bs, proto.PTYCtrlResponse{
+				OK:    false,
+				Error: "grantTicket expired",
+			})
+			return
+		}
 		if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
 			_ = WriteJSONLine(bs, proto.PTYCtrlResponse{
 				OK:    false,
@@ -2370,12 +2646,13 @@ func (d *Daemon) serveInboundPTYCtrl(
 			return
 		}
 
-		resp := d.ptyManager.handleCtrlRequest(caller, ctrlReq)
+		resp, createdSess := d.ptyManager.handleCtrlRequestWithSession(caller, ctrlReq)
 
-		// Close TOCTOU window if AllowHostPTY was revoked mid create_session.
+		// Close TOCTOU window if AllowHostPTY was revoked mid create_session, terminating ONLY
+		// the exact session instance just created.
 		if resp.OK && strings.EqualFold(strings.TrimSpace(ctrlReq.Action), proto.PTYCtrlCreateSession) &&
-			resp.Session != nil && (ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY) {
-			d.ptyManager.TerminateSession(resp.Session.SessionID)
+			createdSess != nil && (ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY) {
+			d.ptyManager.terminateIfMatch(createdSess.id, createdSess)
 			_ = WriteJSONLine(bs, proto.PTYCtrlResponse{
 				OK:    false,
 				Error: "host PTY shell disabled by target node self-policy",

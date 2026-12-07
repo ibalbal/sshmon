@@ -187,6 +187,9 @@ func TestInProcessPeerPTYRelayToDirectHotMigrationZeroLoss(t *testing.T) {
 	if capturedReq.ResumeOffset != uint64(len(initialGreeting)) {
 		t.Fatalf("expected ResumeOffset=%d, got %d", len(initialGreeting), capturedReq.ResumeOffset)
 	}
+	if capturedReq.ClientInstanceID == "" || capturedReq.ClientInstanceID != coord.clientInstanceID {
+		t.Fatalf("expected stable non-empty ClientInstanceID=%q on hot-migration reattach, got %q", coord.clientInstanceID, capturedReq.ClientInstanceID)
+	}
 
 	// Resize & Write concurrently while migration is mid-flight: neither may fail or drop!
 	if err := ts.Resize(132, 42); err != nil {
@@ -455,6 +458,9 @@ func TestInProcessPeerPTYDetachedOverflowEmitsVTRecoveryWithoutSkewingOffset(t *
 	if reqs[1].ResumeOffset != wantOffset2 {
 		t.Fatalf("reattach #2 ResumeOffset=%d, want %d (recovery sequence must NOT skew receivedBytes)", reqs[1].ResumeOffset, wantOffset2)
 	}
+	if reqs[0].ClientInstanceID == "" || reqs[0].ClientInstanceID != reqs[1].ClientInstanceID {
+		t.Fatalf("expected consistent non-empty ClientInstanceID across reattaches, got %q vs %q", reqs[0].ClientInstanceID, reqs[1].ClientInstanceID)
+	}
 }
 
 func TestCondTimeoutNoLostWakeupUnderRace(t *testing.T) {
@@ -529,6 +535,7 @@ func TestMobilePeerPTYDetachPreservesRemoteSessionWithoutCloseFrame(t *testing.T
 	stream1 := newFakePeerPTYStream()
 
 	var gotCloseFrame atomic.Bool
+	var gotDetachFrame atomic.Bool
 	go func() {
 		for {
 			ft, _, err := netd.ReadPTYFrame(stream1.clientToServerR)
@@ -537,6 +544,9 @@ func TestMobilePeerPTYDetachPreservesRemoteSessionWithoutCloseFrame(t *testing.T
 			}
 			if ft == proto.PTYFrameClose {
 				gotCloseFrame.Store(true)
+			}
+			if ft == proto.PTYFrameDetach {
+				gotDetachFrame.Store(true)
 			}
 		}
 	}()
@@ -620,6 +630,9 @@ func TestMobilePeerPTYDetachPreservesRemoteSessionWithoutCloseFrame(t *testing.T
 	time.Sleep(50 * time.Millisecond)
 	if gotCloseFrame.Load() {
 		t.Fatal("DetachTerminal must NOT send PTYFrameClose to remote 12h managedPTYSession")
+	}
+	if !gotDetachFrame.Load() {
+		t.Fatal("expected DetachTerminal to send explicit PTYFrameDetach(9)")
 	}
 }
 

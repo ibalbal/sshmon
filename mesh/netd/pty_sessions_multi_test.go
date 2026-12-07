@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/quic-go/quic-go"
 	"sshmon/mesh/proto"
 )
 
@@ -1105,12 +1106,19 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 
 	// 3. Cwd and Command validation.
 	validDir := t.TempDir()
+	wantDir, err := filepath.EvalSymlinks(validDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
 	regFile := filepath.Join(validDir, "file.txt")
 	if err := os.WriteFile(regFile, []byte("x"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
-	if got, err := validatePTYCwd(validDir); err != nil || got != validDir {
-		t.Fatalf("valid cwd rejected: got=%q err=%v", got, err)
+	if got, err := validatePTYCwd(validDir); err != nil || got != wantDir {
+		t.Fatalf("valid cwd rejected: got=%q want=%q err=%v", got, wantDir, err)
+	}
+	if _, err := validatePTYCwd("relative/dir"); err == nil {
+		t.Fatal("expected relative cwd rejected")
 	}
 	if _, err := validatePTYCwd(filepath.Join(validDir, "does-not-exist")); err == nil {
 		t.Fatal("expected missing cwd rejected")
@@ -1120,6 +1128,12 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 	}
 	if _, _, err := validatePTYCommand("", []string{"-c", "id"}); err == nil {
 		t.Fatal("expected args without command rejected")
+	}
+	if _, _, err := validatePTYCommand("/bin/sh\necho hi", nil); err == nil {
+		t.Fatal("expected newline in command rejected")
+	}
+	if _, _, err := validatePTYCommand("/bin/sh\recho hi", nil); err == nil {
+		t.Fatal("expected carriage return in command rejected")
 	}
 
 	// 4. PEER_PTY_CTRL tenant isolation & CRUD.
@@ -1155,11 +1169,11 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 		Env:       map[string]string{"AIRTTY_SESSION_ID": "alice-agent"},
 		Labels:    map[string]string{"agentKind": "claude", "workspaceId": "ws-1"},
 	})
-	if !crAlice.OK || crAlice.Session == nil || crAlice.Session.RingCapacityBytes != 2*1024*1024 || crAlice.Session.Cwd != validDir {
+	if !crAlice.OK || crAlice.Session == nil || crAlice.Session.RingCapacityBytes != 2*1024*1024 || crAlice.Session.Cwd != wantDir {
 		t.Fatalf("unexpected alice create_session resp: %+v", crAlice)
 	}
 	specMu.Lock()
-	if len(*specs) != 1 || (*specs)[0].Command != "/bin/sh" || (*specs)[0].Cwd != validDir {
+	if len(*specs) != 1 || (*specs)[0].Command != "/bin/sh" || (*specs)[0].Cwd != wantDir {
 		specMu.Unlock()
 		t.Fatalf("unexpected recorded launch spec: %+v", *specs)
 	}
@@ -1358,5 +1372,536 @@ func TestPTYFrameControlAndDetachRoundtrip(t *testing.T) {
 		if strings.Contains(string(raw), `"`+forbidden+`"`) {
 			t.Fatalf("expected %q omitted from minimal StreamOpenRequest JSON, got %s", forbidden, string(raw))
 		}
+	}
+}
+
+// halfCloseQUICStream mimics real quic.Stream semantics: Close() only closes the send side (FIN)
+// and neither unblocks ReceiveStream.Read nor aborts a SendStream.Write blocked on flow control
+// until CancelRead or an expired SetWriteDeadline is invoked.
+type halfCloseQUICStream struct {
+	quic.Stream
+	c2sR *io.PipeReader
+	s2cW *io.PipeWriter
+
+	mu            sync.Mutex
+	readCodes     []quic.StreamErrorCode
+	writeCodes    []quic.StreamErrorCode
+	writeBlocked  bool
+	writeEntered  chan struct{}
+	writeUnblock  chan struct{}
+	writeUnblOnce sync.Once
+	writeDeadline time.Time
+}
+
+func newHalfCloseQUICStreamPair() (*duplexPipeConn, *halfCloseQUICStream) {
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	cli := &duplexPipeConn{r: s2cR, w: c2sW}
+	srv := &halfCloseQUICStream{
+		c2sR:         c2sR,
+		s2cW:         s2cW,
+		writeEntered: make(chan struct{}),
+		writeUnblock: make(chan struct{}),
+	}
+	return cli, srv
+}
+
+func (s *halfCloseQUICStream) Read(p []byte) (int, error) {
+	return s.c2sR.Read(p)
+}
+
+func (s *halfCloseQUICStream) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	blocked := s.writeBlocked
+	dl := s.writeDeadline
+	s.mu.Unlock()
+	if !dl.IsZero() && !dl.After(time.Now()) {
+		return 0, context.DeadlineExceeded
+	}
+	if blocked {
+		select {
+		case <-s.writeEntered:
+		default:
+			close(s.writeEntered)
+		}
+		<-s.writeUnblock
+		return 0, context.DeadlineExceeded
+	}
+	return s.s2cW.Write(p)
+}
+
+// Close only sends FIN on s2cW (does NOT unblock c2sR.Read or flow-control-blocked Write).
+func (s *halfCloseQUICStream) Close() error {
+	return s.s2cW.Close()
+}
+
+func (s *halfCloseQUICStream) SetWriteDeadline(t time.Time) error {
+	s.mu.Lock()
+	s.writeDeadline = t
+	s.mu.Unlock()
+	if !t.IsZero() && !t.After(time.Now()) {
+		s.writeUnblOnce.Do(func() { close(s.writeUnblock) })
+	}
+	return nil
+}
+
+func (s *halfCloseQUICStream) SetReadDeadline(_ time.Time) error { return nil }
+func (s *halfCloseQUICStream) SetDeadline(_ time.Time) error     { return nil }
+
+func (s *halfCloseQUICStream) CancelRead(code quic.StreamErrorCode) {
+	s.mu.Lock()
+	s.readCodes = append(s.readCodes, code)
+	s.mu.Unlock()
+	_ = s.c2sR.CloseWithError(io.ErrClosedPipe)
+}
+
+func (s *halfCloseQUICStream) CancelWrite(code quic.StreamErrorCode) {
+	s.mu.Lock()
+	s.writeCodes = append(s.writeCodes, code)
+	s.mu.Unlock()
+	s.writeUnblOnce.Do(func() { close(s.writeUnblock) })
+	_ = s.s2cW.CloseWithError(io.ErrClosedPipe)
+}
+
+func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
+	mgr, mu, handles, _ := newStubPTYManager(4096)
+	defer mgr.CloseAll()
+
+	mac := ptyCallerIdentity{pub: mustGenTestPubKey(t), userID: "u-q", nodeID: "mac", clientInstanceID: "m1", deviceName: "Mac"}
+	ios := ptyCallerIdentity{pub: mustGenTestPubKey(t), userID: "u-q", nodeID: "ios", clientInstanceID: "i1", deviceName: "iPhone"}
+
+	// (a) PTYFrameExit returns cleanly without hanging <-inDone when peer has not closed its write half,
+	//     and does NOT call CancelWrite or expire write deadline before clean FIN.
+	sess1, _, err := mgr.getOrCreateWithOptions("quic-exit", mac, ptyCreateOptions{cols: 80, rows: 24})
+	if err != nil {
+		t.Fatalf("create quic-exit: %v", err)
+	}
+	mu.Lock()
+	fake1 := (*handles)[0]
+	mu.Unlock()
+
+	cli1, srv1 := newHalfCloseQUICStreamPair()
+	defer cli1.Close()
+	done1 := make(chan struct{})
+	go func() {
+		defer close(done1)
+		sess1.attachWithCaller(context.Background(), NewBufferedStream(srv1), mac, proto.StreamOpenRequest{
+			Kind: proto.StreamPeerPTY, SessionID: "quic-exit", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+		}, proto.LinkDirect, false)
+	}()
+
+	br1 := bufio.NewReader(cli1)
+	var r1 proto.StreamOpenResponse
+	if err := ReadJSONLine(br1, maxControlHeaderBytes, &r1); err != nil || !r1.OK {
+		t.Fatalf("openResp1: err=%v resp=%+v", err, r1)
+	}
+	fake1.finish(0)
+	ft, _, err := ReadPTYFrame(br1)
+	if err != nil || ft != proto.PTYFrameExit {
+		t.Fatalf("expected PTYFrameExit, got ft=%d err=%v", ft, err)
+	}
+	// Notice cli1 is intentionally NOT closed yet (peer hasn't sent FIN)!
+	select {
+	case <-done1:
+	case <-time.After(2 * time.Second):
+		t.Fatal("attachWithCaller leaked <-inDone on real QUIC half-close semantics after PTYFrameExit")
+	}
+	srv1.mu.Lock()
+	if len(srv1.readCodes) != 1 || srv1.readCodes[0] != 0 || len(srv1.writeCodes) != 0 || !srv1.writeDeadline.IsZero() {
+		srv1.mu.Unlock()
+		t.Fatalf("expected CancelRead(0) with zero CancelWrite and no expired write deadline on clean exit; read=%v write=%v dl=%v",
+			srv1.readCodes, srv1.writeCodes, srv1.writeDeadline)
+	}
+	srv1.mu.Unlock()
+
+	// (b) Flow-control-blocked observer sending PTYFrameDetach(9) unblocks <-outDone via SetWriteDeadline
+	//     without calling CancelWrite, and hot-migration prevLeg kick unblocks both halves too.
+	sess2, _, err := mgr.getOrCreateWithOptions("quic-stall", mac, ptyCreateOptions{cols: 80, rows: 24})
+	if err != nil {
+		t.Fatalf("create quic-stall: %v", err)
+	}
+	mu.Lock()
+	fake2 := (*handles)[1]
+	mu.Unlock()
+
+	macCli, macSrv := newHalfCloseQUICStreamPair()
+	defer macCli.Close()
+	macDone := make(chan struct{})
+	go func() {
+		defer close(macDone)
+		sess2.attachWithCaller(context.Background(), NewBufferedStream(macSrv), mac, proto.StreamOpenRequest{
+			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+		}, proto.LinkDirect, false)
+	}()
+	macBR := bufio.NewReader(macCli)
+	var mr proto.StreamOpenResponse
+	if err := ReadJSONLine(macBR, maxControlHeaderBytes, &mr); err != nil || !mr.OK {
+		t.Fatalf("mac openResp: err=%v resp=%+v", err, mr)
+	}
+
+	obsCli, obsSrv := newHalfCloseQUICStreamPair()
+	defer obsCli.Close()
+	obsDone := make(chan struct{})
+	go func() {
+		defer close(obsDone)
+		sess2.attachWithCaller(context.Background(), NewBufferedStream(obsSrv), ios, proto.StreamOpenRequest{
+			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve, ClientInstanceID: "i1",
+		}, proto.LinkDirect, true)
+	}()
+	obsBR := bufio.NewReader(obsCli)
+	var or proto.StreamOpenResponse
+	if err := ReadJSONLine(obsBR, maxControlHeaderBytes, &or); err != nil || !or.OK {
+		t.Fatalf("obs openResp: err=%v resp=%+v", err, or)
+	}
+
+	// Drain obs's initial presence_update so the synchronous io.Pipe is idle, then simulate a
+	// QUIC send flow-control stall on observer stream right before PTY output.
+	if _, _, rerr := ReadPTYFrame(obsBR); rerr != nil {
+		t.Fatalf("obs initial presence_update: %v", rerr)
+	}
+	obsSrv.mu.Lock()
+	obsSrv.writeBlocked = true
+	obsSrv.mu.Unlock()
+	go func() { _, _ = fake2.outW.Write([]byte("STALL_TRIGGER")) }()
+	select {
+	case <-obsSrv.writeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("observer pump never entered blocked Write")
+	}
+
+	if err := NewPTYFrameWriter(obsCli).WriteDetach(); err != nil {
+		t.Fatalf("obs WriteDetach: %v", err)
+	}
+	select {
+	case <-obsDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled observer leaked <-outDone after PTYFrameDetach on QUIC stream")
+	}
+	obsSrv.mu.Lock()
+	if len(obsSrv.writeCodes) != 0 {
+		obsSrv.mu.Unlock()
+		t.Fatalf("expected clean detach without CancelWrite, got %v", obsSrv.writeCodes)
+	}
+	obsSrv.mu.Unlock()
+
+	// (c) Hot-migration kick of flow-control-blocked prevLeg exits immediately.
+	// First drain earlier presence/STALL_TRIGGER frames from macBR so mac's synchronous io.Pipe
+	// write completes and the next Write hits the simulated QUIC flow-control block.
+	sawDetachPres := false
+	sawStallData := false
+	for !sawDetachPres || !sawStallData {
+		ft, payload, rerr := ReadPTYFrame(macBR)
+		if rerr != nil {
+			t.Fatalf("macBR drain: %v", rerr)
+		}
+		if ft == proto.PTYFrameControl {
+			var ctrl proto.PTYControlPayload
+			if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlPresenceUpdate && len(ctrl.Attachments) == 1 {
+				sawDetachPres = true
+			}
+		} else if ft == proto.PTYFrameData && strings.Contains(string(payload), "STALL_TRIGGER") {
+			sawStallData = true
+		}
+	}
+	macSrv.mu.Lock()
+	macSrv.writeBlocked = true
+	macSrv.mu.Unlock()
+	go func() { _, _ = fake2.outW.Write([]byte("KICK_TRIGGER")) }()
+	select {
+	case <-macSrv.writeEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("mac pump never entered blocked Write")
+	}
+	macCli2, macSrv2 := newHalfCloseQUICStreamPair()
+	defer macCli2.Close()
+	macDone2 := make(chan struct{})
+	go func() {
+		defer close(macDone2)
+		sess2.attachWithCaller(context.Background(), NewBufferedStream(macSrv2), mac, proto.StreamOpenRequest{
+			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+		}, proto.LinkDirect, true)
+	}()
+	var mr2 proto.StreamOpenResponse
+	if err := ReadJSONLine(bufio.NewReader(macCli2), maxControlHeaderBytes, &mr2); err != nil || !mr2.OK || mr2.Role != proto.PTYRoleController {
+		t.Fatalf("mac2 openResp: err=%v resp=%+v", err, mr2)
+	}
+	select {
+	case <-macDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("replaced prevLeg leaked goroutines on QUIC stream kick")
+	}
+	_ = NewPTYFrameWriter(macCli2).WriteClose()
+	<-macDone2
+}
+
+func TestMultiAttachHotMigrationEmptyNodeIDAndLegacyReconnect(t *testing.T) {
+	mgr, _, _, _ := newStubPTYManager(4096)
+	defer mgr.CloseAll()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. GrantTicket peer absent from local directory cache (nodeID == "") with stable clientInstanceId.
+	guestPub := mustGenTestPubKey(t)
+	guest := ptyCallerIdentity{pub: guestPub, userID: "u-guest", grantID: "g-1", isGuest: true, clientInstanceID: "mcli-abc", deviceName: "GuestPhone"}
+	sess, _, err := mgr.getOrCreateWithOptions("grant-mig", guest, ptyCreateOptions{cols: 80, rows: 24})
+	if err != nil {
+		t.Fatalf("create grant-mig: %v", err)
+	}
+	g1 := attachTestClient(t, ctx, sess, guest, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "grant-mig", Cols: 80, Rows: 24, ClientInstanceID: "mcli-abc",
+	}, false)
+	defer g1.conn.Close()
+	if g1.resp.Role != proto.PTYRoleController {
+		t.Fatalf("expected g1 controller, got %q", g1.resp.Role)
+	}
+	// Direct leg arrives BEFORE old Relay leg closes: must replace g1 and keep controller role!
+	g2 := attachTestClient(t, ctx, sess, guest, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "grant-mig", Cols: 80, Rows: 24, ClientInstanceID: "mcli-abc",
+	}, true)
+	defer g2.conn.Close()
+	if g2.resp.Role != proto.PTYRoleController {
+		t.Fatalf("expected g2 (empty nodeID + matching pub+clientInstanceId) to inherit controller, got %q", g2.resp.Role)
+	}
+	select {
+	case <-g1.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected g1 replaced on hot-migration with empty nodeID")
+	}
+
+	// 2. Legacy client WITHOUT clientInstanceId: fresh ResumeOffset==0 joins as concurrent observer,
+	//    while ResumeOffset>0 from identical pubkey replaces old leg and inherits controller.
+	legacyPub := mustGenTestPubKey(t)
+	legacy := ptyCallerIdentity{pub: legacyPub, userID: "u-leg", nodeID: "node-leg", deviceName: "LegacyCLI"}
+	sessL, _, err := mgr.getOrCreateWithOptions("legacy-mig", legacy, ptyCreateOptions{cols: 80, rows: 24})
+	if err != nil {
+		t.Fatalf("create legacy-mig: %v", err)
+	}
+	l1 := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24,
+	}, false)
+	defer l1.conn.Close()
+	lFresh := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24, ResumeOffset: 0,
+	}, true)
+	defer lFresh.conn.Close()
+	if lFresh.resp.Role != proto.PTYRoleObserver {
+		t.Fatalf("expected fresh empty-clientInstanceId ResumeOffset=0 attach to be observer, got %q", lFresh.resp.Role)
+	}
+	_ = lFresh.fw.WriteDetach()
+	<-lFresh.done
+
+	lMig := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24, ResumeOffset: 10,
+	}, true)
+	defer lMig.conn.Close()
+	if lMig.resp.Role != proto.PTYRoleController {
+		t.Fatalf("expected legacy same-pub ResumeOffset>0 reconnect to inherit controller, got %q", lMig.resp.Role)
+	}
+	select {
+	case <-l1.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected l1 replaced on legacy ResumeOffset>0 reconnect")
+	}
+}
+
+func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
+	mgr, _, _, _ := newStubPTYManager(defaultPTYRingCapacity)
+	mgr.maxGrantRingBytes = 4 * 1024 * 1024 // 4 MiB per-grant cap for lean -race test
+	defer mgr.CloseAll()
+
+	futureExp := time.Now().Add(time.Hour).Unix()
+	guest := ptyCallerIdentity{
+		pub:            mustGenTestPubKey(t),
+		userID:         "u-guest",
+		grantID:        "grant-capped",
+		maxSessions:    2,
+		grantExpiresAt: futureExp,
+		isGuest:        true,
+	}
+
+	if r := mgr.handleCtrlRequest(guest, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "g-1"}); !r.OK {
+		t.Fatalf("g-1 create failed: %+v", r)
+	}
+	if r := mgr.handleCtrlRequest(guest, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "g-2"}); !r.OK {
+		t.Fatalf("g-2 create failed: %+v", r)
+	}
+	if r := mgr.handleCtrlRequest(guest, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "g-3"}); r.OK || !strings.Contains(r.Error, "maxSessions") {
+		t.Fatalf("expected maxSessions rejection on 3rd grant session, got %+v", r)
+	}
+
+	// Host owner is unaffected by guest's MaxSessions cap.
+	owner := ptyCallerIdentity{pub: mustGenTestPubKey(t), userID: "u-owner"}
+	if r := mgr.handleCtrlRequest(owner, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "owner-1"}); !r.OK {
+		t.Fatalf("owner create failed: %+v", r)
+	}
+
+	// Per-grant ring budget rejects a single grant trying to exhaust host memory even when MaxSessions == 0.
+	unlimGuest := ptyCallerIdentity{
+		pub:            mustGenTestPubKey(t),
+		userID:         "u-guest2",
+		grantID:        "grant-ring",
+		maxSessions:    0,
+		grantExpiresAt: futureExp,
+		isGuest:        true,
+	}
+	if r := mgr.handleCtrlRequest(unlimGuest, proto.PTYCtrlRequest{
+		Action: proto.PTYCtrlCreateSession, SessionID: "gr-1", RingCapacityBytes: 4 * 1024 * 1024,
+	}); !r.OK {
+		t.Fatalf("gr-1 create failed: %+v", r)
+	}
+	if r := mgr.handleCtrlRequest(unlimGuest, proto.PTYCtrlRequest{
+		Action: proto.PTYCtrlCreateSession, SessionID: "gr-2",
+	}); r.OK || !strings.Contains(r.Error, "grant PTY ring buffer memory budget exceeded") {
+		t.Fatalf("expected grant ring budget rejection, got %+v", r)
+	}
+
+	// Wire-level serveInboundPTYCtrl rejects requests once GrantTicket expires mid-stream.
+	d, err := NewDaemon(Config{StateDir: filepath.Join(t.TempDir(), "state"), UDPPort: 0})
+	if err != nil {
+		t.Fatalf("NewDaemon: %v", err)
+	}
+	defer d.Close()
+	if err := d.SetSelfPolicyLocal(proto.NodeSelfPolicy{AllowHostPTY: true, SubnetPolicy: proto.SubnetPolicy{Mode: proto.SubnetNone}}); err != nil {
+		t.Fatalf("SetSelfPolicyLocal: %v", err)
+	}
+	d.ptyManager.startFn = func(_, _ uint16, _ ptyLaunchSpec) (ptyHandle, error) { return newFakePTYHandle(), nil }
+
+	cli, srv := net.Pipe()
+	defer cli.Close()
+	bs := NewBufferedStream(&recordingCancelQUICStream{Conn: srv})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	expiredTicket := &proto.GrantTicketPayload{
+		GrantID:       "grant-exp",
+		GranteeUserID: "u-exp",
+		MaxSessions:   1,
+		ExpiresAt:     time.Now().Add(-time.Second).Unix(),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.serveInboundPTYCtrl(ctx, bs, cancel, guest.pub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl}, expiredTicket, proto.LinkDirect)
+	}()
+	br := bufio.NewReader(cli)
+	var openResp proto.StreamOpenResponse
+	if err := ReadJSONLine(br, maxControlHeaderBytes, &openResp); err != nil || !openResp.OK {
+		t.Fatalf("openResp: err=%v resp=%+v", err, openResp)
+	}
+	var expResp proto.PTYCtrlResponse
+	if err := ReadJSONLine(br, maxControlHeaderBytes, &expResp); err != nil || expResp.OK || !strings.Contains(expResp.Error, "expired") {
+		t.Fatalf("expected grantTicket expired error on PEER_PTY_CTRL, got err=%v resp=%+v", err, expResp)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("serveInboundPTYCtrl did not exit after ticket expiry")
+	}
+}
+
+func TestManagedPTYDetachTimerTOCTOUAndCreateSessionImmediateTTL(t *testing.T) {
+	mgr, _, _, _ := newStubPTYManager(4096)
+	mgr.SetDetachedTTLForTest(80 * time.Millisecond)
+	defer mgr.CloseAll()
+
+	caller := ptyCallerIdentity{pub: mustGenTestPubKey(t), userID: "u-ttl"}
+
+	// 1. Stale session instance whose detachTimer fires after being replaced in m.sessions
+	//    by a newly recreated same-ID session MUST NOT kill the new session!
+	oldSess, _, err := mgr.getOrCreateWithOptions("reuse-id", caller, ptyCreateOptions{startDetachedTTL: true})
+	if err != nil {
+		t.Fatalf("create oldSess: %v", err)
+	}
+	// Replace in manager with a brand new session of the same ID while keeping oldSess's timer armed.
+	mgr.mu.Lock()
+	delete(mgr.sessions, "reuse-id")
+	mgr.mu.Unlock()
+	newSess, resumed, err := mgr.getOrCreateWithOptions("reuse-id", caller, ptyCreateOptions{})
+	if err != nil || resumed || newSess == oldSess {
+		t.Fatalf("recreate newSess failed: err=%v resumed=%v same=%v", err, resumed, newSess == oldSess)
+	}
+	time.Sleep(160 * time.Millisecond)
+	if cur := mgr.lookup("reuse-id"); cur != newSess {
+		t.Fatalf("stale detachTimer killed newly recreated same-ID session! cur=%v", cur)
+	}
+	oldSess.terminate()
+
+	// 2. Rapid create_session -> attach -> detach reaps cleanly without timer gen=0 overwrite leak.
+	crResp := mgr.handleCtrlRequest(caller, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "rapid-ttl"})
+	if !crResp.OK {
+		t.Fatalf("create rapid-ttl: %+v", crResp)
+	}
+	rapidSess := mgr.lookup("rapid-ttl")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cli := attachTestClient(t, ctx, rapidSess, caller, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "rapid-ttl"}, true)
+	_ = cli.fw.WriteDetach()
+	<-cli.done
+	_ = cli.conn.Close()
+
+	waitForCondition(t, 2*time.Second, "rapid attach+detach session reaped", func() bool {
+		return mgr.lookup("rapid-ttl") == nil
+	})
+
+	// 3. expandRing rejects a session already removed from manager.
+	if err := oldSess.expandRing(2 * 1024 * 1024); err == nil {
+		t.Fatal("expected expandRing rejected on closed/removed session")
+	}
+}
+
+func TestEnvSanitizationPSModulePathAndWindowsCaseDedup(t *testing.T) {
+	for _, k := range []string{"PSMODULEPATH", "PSModulePath", "psmodulepath"} {
+		if _, err := sanitizePTYEnvOverrides(map[string]string{k: `C:\evil`}); err == nil {
+			t.Fatalf("expected %q to be blocked", k)
+		}
+	}
+
+	overrides, err := sanitizePTYEnvOverrides(map[string]string{
+		"FOO": "upper",
+		"foo": "lower",
+		"Bar": "one",
+	})
+	if err != nil {
+		t.Fatalf("sanitizePTYEnvOverrides: %v", err)
+	}
+	base := []string{
+		"HTTP_PROXY=http://127.0.0.1:7890",
+		"Foo=inherited",
+		"TERM=vt100",
+	}
+	merged := mergeWindowsPTYEnv(base, "xterm-256color", overrides)
+	fooCount := 0
+	fooVal := ""
+	proxyVal := ""
+	for _, kv := range merged {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(k, "FOO") {
+			fooCount++
+			fooVal = v
+		}
+		if strings.EqualFold(k, "HTTP_PROXY") {
+			proxyVal = v
+		}
+	}
+	if fooCount != 1 || fooVal != "lower" {
+		t.Fatalf("expected exactly 1 case-deduplicated FOO='lower', got count=%d val=%q merged=%v", fooCount, fooVal, merged)
+	}
+	if proxyVal != "http://127.0.0.1:7890" {
+		t.Fatalf("expected inherited Windows HTTP_PROXY untouched, got %q", proxyVal)
+	}
+
+	// Whitespace-only userID/grantID treated as empty (pubkey fallback, never matches another pubkey).
+	mgr, _, _, _ := newStubPTYManager(4096)
+	defer mgr.CloseAll()
+	p1 := mustGenTestPubKey(t)
+	p2 := mustGenTestPubKey(t)
+	if _, _, err := mgr.getOrCreateWithOptions("ws-uid", ptyCallerIdentity{pub: p1, userID: "   "}, ptyCreateOptions{}); err != nil {
+		t.Fatalf("create ws-uid: %v", err)
+	}
+	if _, _, err := mgr.getOrCreateWithOptions("ws-uid", ptyCallerIdentity{pub: p2, userID: "   "}, ptyCreateOptions{}); err == nil {
+		t.Fatal("expected whitespace-only userID NOT to match a different peer pubkey")
 	}
 }
