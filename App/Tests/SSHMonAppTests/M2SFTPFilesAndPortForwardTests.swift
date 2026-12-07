@@ -108,6 +108,7 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
 
         // Verify additionalStagingRoots sweeps extra roots only when explicitly requested (MAS hygiene).
         let extraRoot = sandbox.appendingPathComponent("extra-legacy", isDirectory: true)
+        try FileManager.default.createDirectory(at: extraRoot, withIntermediateDirectories: true)
         let extraParent = extraRoot.appendingPathComponent("sm-edit-\(getuid())", isDirectory: true)
         let extraDead = try SFTPSecureStaging.ensureSecureDirectoryChain(root: extraParent, components: [UUID().uuidString])
         SSHOrphanSweeper.writeOwnerRecord(in: extraDead, appPID: 999_999)

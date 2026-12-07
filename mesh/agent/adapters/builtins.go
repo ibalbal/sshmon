@@ -9,12 +9,15 @@ import (
 	"sshmon/mesh/agent"
 	"sshmon/mesh/agent/adapters/agy"
 	"sshmon/mesh/agent/adapters/claude"
+	"sshmon/mesh/agent/adapters/codex"
+	"sshmon/mesh/agent/adapters/gemini"
 	"sshmon/mesh/agent/adapters/opencode"
 )
 
-// RegisterBuiltins constructs and registers the built-in claude, opencode, and
-// agy adapters on reg. It validates construction and duplicate IDs before
-// inserting so a pre-existing conflict does not leave partial registrations.
+// RegisterBuiltins constructs and registers all five built-in Tier-1 official
+// CLI adapters (claude, codex, gemini, agy, opencode) on reg. It validates
+// construction and duplicate IDs before inserting so a pre-existing conflict
+// does not leave partial registrations.
 func RegisterBuiltins(reg *agent.Registry) error {
 	if reg == nil {
 		return errors.New("registry must not be nil")
@@ -25,8 +28,10 @@ func RegisterBuiltins(reg *agent.Registry) error {
 		build func() (agent.AgentAdapter, error)
 	}{
 		{name: "claude", build: func() (agent.AgentAdapter, error) { return claude.New() }},
-		{name: "opencode", build: func() (agent.AgentAdapter, error) { return opencode.New() }},
+		{name: "codex", build: func() (agent.AgentAdapter, error) { return codex.New() }},
+		{name: "gemini", build: func() (agent.AgentAdapter, error) { return gemini.New() }},
 		{name: "agy", build: func() (agent.AgentAdapter, error) { return agy.New() }},
+		{name: "opencode", build: func() (agent.AgentAdapter, error) { return opencode.New() }},
 	}
 
 	built := make([]agent.AgentAdapter, 0, len(specs))
@@ -50,8 +55,8 @@ func RegisterBuiltins(reg *agent.Registry) error {
 	return nil
 }
 
-// NewDefaultRegistry returns a new agent.Registry pre-populated with all
-// built-in official CLI adapters (claude, opencode, agy).
+// NewDefaultRegistry returns a new agent.Registry pre-populated with all five
+// built-in official CLI adapters (claude, codex, gemini, agy, opencode).
 func NewDefaultRegistry() (*agent.Registry, error) {
 	reg := agent.NewRegistry()
 	if err := RegisterBuiltins(reg); err != nil {

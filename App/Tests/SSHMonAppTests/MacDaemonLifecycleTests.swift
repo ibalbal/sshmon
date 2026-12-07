@@ -190,8 +190,11 @@ final class MacDaemonLifecycleTests: XCTestCase {
         XCTAssertEqual(lstat(sockDir.path, &dirStat), 0)
         XCTAssertEqual(dirStat.st_mode & 0o777, mode_t(0o700))
 
-        for _ in 0..<40 {
-            if FileManager.default.fileExists(atPath: pidFile.path) { break }
+        for _ in 0..<200 {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+               Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
+                break
+            }
             try await Task.sleep(for: .milliseconds(25))
         }
         let spawnedPID = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))

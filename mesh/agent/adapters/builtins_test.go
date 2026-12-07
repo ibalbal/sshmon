@@ -17,7 +17,7 @@ func TestNewDefaultRegistry(t *testing.T) {
 		t.Fatalf("NewDefaultRegistry() error = %v", err)
 	}
 
-	wantIDs := []string{"agy", "claude", "opencode"}
+	wantIDs := []string{"agy", "claude", "codex", "gemini", "opencode"}
 	if got := reg.IDs(); !reflect.DeepEqual(got, wantIDs) {
 		t.Fatalf("IDs() = %v, want %v", got, wantIDs)
 	}
@@ -28,8 +28,10 @@ func TestNewDefaultRegistry(t *testing.T) {
 		kind   proto.AgentKind
 	}{
 		{id: "claude", binary: "claude", kind: proto.AgentKind("claude")},
-		{id: "opencode", binary: "opencode", kind: proto.AgentKind("opencode")},
+		{id: "codex", binary: "codex", kind: proto.AgentKind("codex")},
+		{id: "gemini", binary: "gemini", kind: proto.AgentKind("gemini")},
 		{id: "agy", binary: "agy", kind: proto.AgentKind("agy")},
+		{id: "opencode", binary: "opencode", kind: proto.AgentKind("opencode")},
 	}
 	for _, tc := range cases {
 		a, ok := reg.Get(tc.id)
@@ -95,8 +97,8 @@ func TestNewDefaultRegistryConcurrent(t *testing.T) {
 				errs <- err
 				return
 			}
-			if len(reg.IDs()) != 3 {
-				t.Errorf("len(reg.IDs()) = %d, want 3", len(reg.IDs()))
+			if len(reg.IDs()) != 5 {
+				t.Errorf("len(reg.IDs()) = %d, want 5", len(reg.IDs()))
 			}
 		}()
 	}
