@@ -2,11 +2,14 @@
 # Enforces Apple multiplatform Swift/SwiftUI engineering standards across SSHMon:
 # 1. Xcode 16+ Buildable Folders (PBXFileSystemSynchronizedRootGroup, objectVersion >= 70)
 # 2. Modular Local Swift Packages under Packages/SSHMonKit & Packages/SwiftTerm
-# 3. File size ceiling: every Swift source file in App/{macOS,iOS,Shared,Widgets,Helpers}
-#    and Packages/SSHMonKit/Sources <= 500 lines; every macOS SwiftUI View file <= 350 lines
-# 4. Pure @Observable state management across App/macOS (zero legacy ObservableObject / @Published)
-# 5. Native Assets.xcassets (macOS, iOS) & Localizable.xcstrings resources present
-# 6. Dual-track macOS distribution invariants (Direct Developer ID default + MAS opt-in),
+# 3. Native Assets.xcassets & valid Localizable.xcstrings (macOS + iOS) with macOS missing-'en' baseline ceiling
+# 4. File size ceiling: every Swift source file in App/{macOS,iOS,Shared,Widgets,Helpers}
+#    and Packages/SSHMonKit/Sources <= 500 lines; every macOS SwiftUI View file <= 350 lines;
+#    actionable warnings for pre-existing App/iOS SwiftUI views & CommandPalette files > 350 lines
+# 5. Pure @Observable state management across App/ and Packages/SSHMonKit/Sources/
+#    (zero legacy ObservableObject / @Published / @StateObject / @ObservedObject; excludes Packages/SwiftTerm/)
+# 6. Non-fatal warning scan for tracked exposed 139.224.*.* addresses (RFC 5737 hygiene)
+# 7. Dual-track macOS distribution invariants (Direct Developer ID default + MAS opt-in),
 #    zero Apple Watch targets/configs, & plist integrity
 
 set -euo pipefail
@@ -60,8 +63,12 @@ done
 sshmon_resolve_track "$cli_track" "local"
 
 failures=0
+warnings=0
+# Baseline ceiling for pre-existing untranslated macOS 'en' String Catalog entries
+# (HEAD 71173fb had 61/2147; working-tree extraction baseline is 187/2273; lower toward 0 as translations land).
+MACOS_MISSING_EN_BASELINE=187
 
-echo "==> [1/6] Checking Xcode 16+ Buildable Folders project structure..."
+echo "==> [1/7] Checking Xcode 16+ Buildable Folders project structure..."
 if ! grep -qE "objectVersion = 7[0-9];" SSHMon.xcodeproj/project.pbxproj; then
     echo "FAIL: SSHMon.xcodeproj is not using Xcode 16+ objectVersion >= 70"
     failures=$((failures + 1))
@@ -75,11 +82,12 @@ if [[ -f "Package.swift" || -f "scripts/generate-xcode-project.py" || -d ".swift
     failures=$((failures + 1))
 fi
 
-echo "==> [2/6] Checking Assets.xcassets & String Catalog resources..."
+echo "==> [2/7] Checking Assets.xcassets & String Catalog resources..."
 for required_path in \
     "App/macOS/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json" \
     "App/macOS/Resources/Localizable.xcstrings" \
     "App/iOS/Resources/Assets.xcassets/AppIcon.appiconset/Contents.json" \
+    "App/iOS/Resources/Localizable.xcstrings" \
     "Packages/SSHMonKit/Package.swift" \
     "Packages/SwiftTerm/Package.swift" \
     "scripts/test-all.sh"; do
@@ -89,7 +97,106 @@ for required_path in \
     fi
 done
 
-echo "==> [3/6] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)..."
+l10n_summary="unavailable"
+l10n_status=0
+l10n_output="$(python3 -B - "$ROOT" "$MACOS_MISSING_EN_BASELINE" <<'PYEOF'
+import json
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+macos_baseline = int(sys.argv[2])
+catalogs = [
+    ("macOS", root / "App/macOS/Resources/Localizable.xcstrings", macos_baseline),
+    ("iOS", root / "App/iOS/Resources/Localizable.xcstrings", None),
+]
+
+errors: list[str] = []
+summary_parts: list[str] = []
+
+for label, path, baseline in catalogs:
+    rel = path.relative_to(root)
+    if not path.exists():
+        summary_parts.append(f"{label}: missing")
+        continue
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        errors.append(f"Invalid JSON in {rel}: {exc}")
+        summary_parts.append(f"{label}: invalid JSON")
+        continue
+    if not isinstance(data, dict) or not isinstance(data.get("strings"), dict) or not isinstance(data.get("sourceLanguage"), str):
+        errors.append(f"Malformed String Catalog schema in {rel} (expected object with 'sourceLanguage' string and 'strings' object)")
+        summary_parts.append(f"{label}: malformed")
+        continue
+
+    source_lang = data["sourceLanguage"]
+    strings = data["strings"]
+    total = len(strings)
+    missing_en = 0
+    if source_lang != "en":
+        for entry in strings.values():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("shouldTranslate") is False:
+                continue
+            locs = entry.get("localizations")
+            en = locs.get("en") if isinstance(locs, dict) else None
+            has_en = False
+            if isinstance(en, dict):
+                unit = en.get("stringUnit")
+                if isinstance(unit, dict) and unit.get("value") is not None:
+                    has_en = True
+                elif en.get("variations") is not None or en.get("substitutions") is not None:
+                    has_en = True
+            if not has_en:
+                missing_en += 1
+
+    if baseline is not None:
+        summary_parts.append(f"{label} {missing_en}/{total} (ceiling <= {baseline})")
+        if missing_en > baseline:
+            errors.append(
+                f"{rel} has {missing_en}/{total} entries missing 'en' localization "
+                f"(exceeds baseline ceiling of {baseline})"
+            )
+        elif missing_en > 0:
+            print(
+                f"WARN: {rel} has {missing_en}/{total} entries missing 'en' localization "
+                f"(within baseline ceiling <= {baseline}; lower MACOS_MISSING_EN_BASELINE as translations land)"
+            )
+        else:
+            print(f"    OK: {rel} valid JSON ({total} keys, 0 missing 'en')")
+    else:
+        summary_parts.append(f"{label} {missing_en}/{total}")
+        if missing_en > 0:
+            print(f"WARN: {rel} has {missing_en}/{total} entries missing 'en' localization")
+        else:
+            print(f"    OK: {rel} valid JSON ({total} keys, 0 missing 'en')")
+
+print("SUMMARY:" + ", ".join(summary_parts))
+if errors:
+    for err in errors:
+        print(f"FAIL: {err}")
+    sys.exit(1)
+PYEOF
+)" || l10n_status=$?
+
+while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == SUMMARY:* ]]; then
+        l10n_summary="${line#SUMMARY:}"
+    else
+        echo "$line"
+        if [[ "$line" == WARN:* ]]; then
+            warnings=$((warnings + 1))
+        fi
+    fi
+done <<< "$l10n_output"
+if (( l10n_status != 0 )); then
+    failures=$((failures + 1))
+fi
+
+echo "==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)..."
 while IFS= read -r -d '' file; do
     lines=$(wc -l < "$file" | tr -d ' ')
     if (( lines > 500 )); then
@@ -105,7 +212,7 @@ done < <(find \
     Packages/SSHMonKit/Sources \
     -name '*.swift' -print0)
 
-echo "==> [4/6] Checking macOS SwiftUI View file line limits (<= 350 lines)..."
+echo "==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)..."
 while IFS= read -r -d '' file; do
     lines=$(wc -l < "$file" | tr -d ' ')
     if (( lines > 350 )); then
@@ -123,13 +230,88 @@ done < <(find \
     App/macOS/Mesh/Views \
     -name '*.swift' -print0)
 
-echo "==> [5/6] Checking pure @Observable adoption across App/macOS..."
-if grep -rnE 'ObservableObject|@ObservedObject|@StateObject|@Published' App/macOS/; then
-    echo "FAIL: Legacy Combine ObservableObject/@Published/@ObservedObject found in App/macOS/"
+# Advisory <= 350-line checks for pre-existing App/iOS SwiftUI views (files importing SwiftUI)
+# and App/macOS/Terminal/CommandPalette/ (all still hard-capped at 500 lines by step [3/7]).
+ios_view_over=0
+ios_view_list="$(
+    while IFS= read -r -d '' file; do
+        if grep -qE '^[[:space:]]*import[[:space:]]+SwiftUI([[:space:]]|$)' "$file"; then
+            lines=$(wc -l < "$file" | tr -d ' ')
+            if (( lines > 350 )); then
+                printf '%d %s\n' "$lines" "$file"
+            fi
+        fi
+    done < <(find App/iOS -name '*.swift' -print0) | sort -nr
+)"
+if [[ -n "$ios_view_list" ]]; then
+    while read -r lines file; do
+        [[ -z "$file" ]] && continue
+        over=$((lines - 350))
+        echo "WARN: iOS SwiftUI view $file has $lines lines (+${over} over 350-line target; split when refactoring)"
+        ios_view_over=$((ios_view_over + 1))
+        warnings=$((warnings + 1))
+    done <<< "$ios_view_list"
+    echo "    Summary: $ios_view_over App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)"
+else
+    echo "    OK: All App/iOS SwiftUI view files are <= 350 lines"
+fi
+
+palette_over=0
+if [[ -d "App/macOS/Terminal/CommandPalette" ]]; then
+    palette_list="$(
+        while IFS= read -r -d '' file; do
+            lines=$(wc -l < "$file" | tr -d ' ')
+            if (( lines > 350 )); then
+                printf '%d %s\n' "$lines" "$file"
+            fi
+        done < <(find App/macOS/Terminal/CommandPalette -name '*.swift' -print0) | sort -nr
+    )"
+    if [[ -n "$palette_list" ]]; then
+        while read -r lines file; do
+            [[ -z "$file" ]] && continue
+            over=$((lines - 350))
+            echo "WARN: CommandPalette file $file has $lines lines (+${over} over 350-line target; split when refactoring)"
+            palette_over=$((palette_over + 1))
+            warnings=$((warnings + 1))
+        done <<< "$palette_list"
+        echo "    Summary: $palette_over CommandPalette file(s) currently exceed 350 lines (advisory warning)"
+    else
+        echo "    OK: All App/macOS/Terminal/CommandPalette files are <= 350 lines"
+    fi
+fi
+
+echo "==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/..."
+if grep -rnE --include='*.swift' '(^|[^[:alnum:]_])(ObservableObject|@ObservedObject|@StateObject|@Published)([^[:alnum:]_]|$)' App/ Packages/SSHMonKit/Sources/; then
+    echo "FAIL: Legacy Combine ObservableObject/@Published/@StateObject/@ObservedObject found in App/ or Packages/SSHMonKit/Sources/ (Packages/SwiftTerm/ excluded)"
     failures=$((failures + 1))
 fi
 
-echo "==> [6/6] Checking dual-track macOS distribution & signing invariants (${SSHMON_TRACK_LABEL})..."
+echo "==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses (advisory warning)..."
+exposed_ip_files=0
+exposed_ip_hits=0
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    ip_matches="$(git grep -c '139\.224\.' -- . ':(exclude)scripts/check-apple-standards.sh' 2>/dev/null || true)"
+    if [[ -n "$ip_matches" ]]; then
+        while IFS=: read -r match_file match_count; do
+            [[ -z "$match_file" ]] && continue
+            exposed_ip_files=$((exposed_ip_files + 1))
+            exposed_ip_hits=$((exposed_ip_hits + match_count))
+        done <<< "$ip_matches"
+        echo "WARN: Found $exposed_ip_hits tracked occurrence(s) of exposed 139.224.*.* across $exposed_ip_files file(s) (non-fatal during M0; replace with RFC 5737 test IPs):"
+        while IFS=: read -r match_file match_count; do
+            [[ -z "$match_file" ]] && continue
+            echo "      - $match_file ($match_count match(es))"
+        done <<< "$ip_matches"
+        warnings=$((warnings + 1))
+    else
+        echo "    OK: 0 tracked occurrences of exposed 139.224.*.* found"
+    fi
+else
+    echo "WARN: Not inside a git worktree; skipping tracked 139.224.*.* scan"
+    warnings=$((warnings + 1))
+fi
+
+echo "==> [7/7] Checking dual-track macOS distribution & signing invariants (${SSHMON_TRACK_LABEL})..."
 for plist_file in Config/*.plist Config/*.entitlements; do
     if ! /usr/bin/plutil -lint -s "$plist_file"; then
         echo "FAIL: Invalid plist/entitlements XML: $plist_file"
@@ -253,13 +435,20 @@ if [[ -n "$verify_app" ]]; then
 fi
 
 if (( failures > 0 )); then
-    echo "Apple standards check FAILED with $failures issue(s)."
+    echo "Apple standards check FAILED with $failures issue(s) and $warnings warning(s)."
     exit 1
 fi
 
 max_app=$(find App/macOS App/iOS App/Shared App/Widgets App/Helpers -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
 max_pkg=$(find Packages/SSHMonKit/Sources -name '*.swift' -exec wc -l {} + | grep -v ' total$' | sort -nr | head -n 1 | awk '{print $1 " (" $2 ")"}')
-echo "PASS: All Apple development standard checks passed!"
+if (( warnings > 0 )); then
+    echo "PASS: All Apple development standard checks passed (with $warnings advisory warning(s))!"
+else
+    echo "PASS: All Apple development standard checks passed!"
+fi
 echo "  - Dual-track check: ${SSHMON_TRACK_LABEL}"
+echo "  - Missing 'en' l10n: $l10n_summary"
+echo "  - Advisory >350-line warnings: iOS SwiftUI views=$ios_view_over, CommandPalette=$palette_over"
+echo "  - Tracked 139.224.*.* warnings: $exposed_ip_hits match(es) across $exposed_ip_files file(s)"
 echo "  - Largest App Swift file: $max_app"
 echo "  - Largest SSHMonKit file: $max_pkg"

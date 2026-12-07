@@ -330,6 +330,9 @@ private final class HostSSHMockSocketServer: @unchecked Sendable {
         }
         let clientFD = pair[0]
         let serverFD = pair[1]
+        var yes: Int32 = 1
+        _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+        _ = setsockopt(serverFD, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             self.handle(serverFD)
             Darwin.close(serverFD)
@@ -338,8 +341,6 @@ private final class HostSSHMockSocketServer: @unchecked Sendable {
     }
 
     private func handle(_ fd: Int32) {
-        var yes: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         var raw = Data()
         var buf = [UInt8](repeating: 0, count: 4096)
         let sep = Data("\r\n\r\n".utf8)

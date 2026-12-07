@@ -266,10 +266,20 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         timeout: TimeInterval,
         cancelBox: SocketCancelBox
     ) throws -> Response {
+        var yes: Int32 = 1
         let fd: Int32
         if let connectionProvider {
             fd = try connectionProvider(timeout)
             guard fd >= 0 else { throw MeshIPCError.daemonUnavailable }
+            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+            // On Darwin AF_UNIX sockets, setsockopt(SO_NOSIGPIPE) fails with EINVAL once
+            // shutdown() or peer close() has occurred; apply it before exposing fd to cancelBox
+            // and abort rather than sending on a SIGPIPE-armed descriptor.
+            guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                Darwin.close(fd)
+                if cancelBox.wasCancelled { throw CancellationError() }
+                throw MeshIPCError.daemonUnavailable
+            }
             guard cancelBox.register(fd) else {
                 Darwin.close(fd)
                 throw CancellationError()
@@ -291,6 +301,11 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
             let rawFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
             guard rawFD >= 0 else { throw MeshIPCError.daemonUnavailable }
+            _ = fcntl(rawFD, F_SETFD, FD_CLOEXEC)
+            guard setsockopt(rawFD, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                Darwin.close(rawFD)
+                throw MeshIPCError.daemonUnavailable
+            }
             guard cancelBox.register(rawFD) else {
                 Darwin.close(rawFD)
                 throw CancellationError()
@@ -312,9 +327,6 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         }
         defer { cancelBox.closeIfNeeded() }
 
-        var yes: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         let wholeSec = max(1, Int(timeout.rounded(.up)))
         var tv = timeval(tv_sec: wholeSec, tv_usec: 0)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
@@ -341,6 +353,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         if let bodyData {
             wireRequest.append(bodyData)
         }
+        if cancelBox.wasCancelled { throw CancellationError() }
         try sendAll(wireRequest, to: fd)
 
         var rawResponse = Data()
@@ -438,11 +451,10 @@ private final class SocketCancelBox: @unchecked Sendable {
     func cancel() {
         lock.lock()
         cancelled = true
-        let current = fd
-        lock.unlock()
-        if current >= 0 {
-            _ = Darwin.shutdown(current, SHUT_RDWR)
+        if fd >= 0 {
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
         }
+        lock.unlock()
     }
 
     func closeIfNeeded() {

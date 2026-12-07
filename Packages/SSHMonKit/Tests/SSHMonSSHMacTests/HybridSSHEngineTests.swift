@@ -578,6 +578,46 @@ final class HybridSSHEngineTests: XCTestCase {
         XCTAssertEqual(launched.environment["TERM"], "xterm-256color")
         XCTAssertEqual(launched.environment["SSH_ASKPASS_REQUIRE"], "never")
     }
+
+    func testMeshIPCClientRejectsPeerClosedOrShutdownSocketWithoutSIGPIPE() async {
+        // Case 1: peer closed before client calls setsockopt(SO_NOSIGPIPE) -> EINVAL on Darwin;
+        // client must fail cleanly instead of sending and raising SIGPIPE (13).
+        let peerClosedClient = NativeSSHClient(connectionProvider: { _ in
+            var pair: [Int32] = [-1, -1]
+            guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
+                throw MeshIPCError.daemonUnavailable
+            }
+            Darwin.close(pair[1])
+            return pair[0]
+        })
+        do {
+            _ = try await peerClosedClient.pollPrompts(sessionID: "closed-peer", timeoutMs: 200)
+            XCTFail("Expected daemonUnavailable on peer-closed socketpair")
+        } catch MeshIPCError.daemonUnavailable {
+            // Expected
+        } catch {
+            XCTFail("Unexpected error on peer-closed socketpair: \(error)")
+        }
+
+        // Case 2: socket already shut down before client calls setsockopt(SO_NOSIGPIPE) -> EINVAL on Darwin.
+        let shutdownClient = NativeSSHClient(connectionProvider: { _ in
+            var pair: [Int32] = [-1, -1]
+            guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else {
+                throw MeshIPCError.daemonUnavailable
+            }
+            _ = Darwin.shutdown(pair[0], SHUT_RDWR)
+            Darwin.close(pair[1])
+            return pair[0]
+        })
+        do {
+            _ = try await shutdownClient.pollPrompts(sessionID: "shutdown-sock", timeoutMs: 200)
+            XCTFail("Expected daemonUnavailable on shut-down socketpair")
+        } catch MeshIPCError.daemonUnavailable {
+            // Expected
+        } catch {
+            XCTFail("Unexpected error on shut-down socketpair: \(error)")
+        }
+    }
 }
 
 private final class NativeSnapshotBox: @unchecked Sendable {
