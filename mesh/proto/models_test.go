@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -405,5 +406,56 @@ func TestLocalForwardPolicySigningAndDualACL(t *testing.T) {
 	}
 	if err := CheckLocalForwardPortAllowed(polSorted, grantTicket, 5173); err == nil {
 		t.Fatal("expected port 5173 blocked by narrower GrantTicket allowlist")
+	}
+}
+
+func TestNodeSelfPolicyAllowReadOnlyTriageAgentDefaultAndSignature(t *testing.T) {
+	var def NodeSelfPolicy
+	if def.AllowReadOnlyTriageAgent {
+		t.Fatal("AllowReadOnlyTriageAgent must default to false")
+	}
+	rawDef, err := json.Marshal(def)
+	if err != nil {
+		t.Fatalf("marshal default NodeSelfPolicy: %v", err)
+	}
+	if strings.Contains(string(rawDef), "allowReadOnlyTriageAgent") {
+		t.Fatalf("expected allowReadOnlyTriageAgent omitted when false, got %s", string(rawDef))
+	}
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	now := time.Now().UTC()
+	signedFalse, err := SignNodeSelfPolicy("node-triage", NodeSelfPolicy{
+		AllowHostMetrics: true,
+		SubnetPolicy:     SubnetPolicy{Mode: SubnetNone},
+	}, now.Unix(), priv)
+	if err != nil {
+		t.Fatalf("sign default policy: %v", err)
+	}
+	tampered := signedFalse
+	tampered.AllowReadOnlyTriageAgent = true
+	if err := VerifyNodeSelfPolicy("node-triage", tampered, pub, now); err == nil {
+		t.Fatal("SECURITY FAILURE: signature verified after flipping AllowReadOnlyTriageAgent to true")
+	}
+
+	signedTrue, err := SignNodeSelfPolicy("node-triage", NodeSelfPolicy{
+		AllowHostMetrics:         true,
+		AllowReadOnlyTriageAgent: true,
+		SubnetPolicy:             SubnetPolicy{Mode: SubnetNone},
+	}, now.Unix(), priv)
+	if err != nil {
+		t.Fatalf("sign triage-enabled policy: %v", err)
+	}
+	if err := VerifyNodeSelfPolicy("node-triage", signedTrue, pub, now); err != nil {
+		t.Fatalf("expected triage-enabled policy signature valid: %v", err)
+	}
+	rawTrue, err := json.Marshal(signedTrue)
+	if err != nil {
+		t.Fatalf("marshal triage-enabled policy: %v", err)
+	}
+	if !strings.Contains(string(rawTrue), `"allowReadOnlyTriageAgent":true`) {
+		t.Fatalf("expected allowReadOnlyTriageAgent:true in JSON, got %s", string(rawTrue))
 	}
 }

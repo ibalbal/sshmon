@@ -88,9 +88,44 @@ func cliCommandCatalog() []skillCommandDoc {
 			OfflineSafe: true,
 		},
 		{
+			Command:     "airtty ws handoff",
+			Summary:     "Prepare a secret-free Git hot-handoff package (temp branch, bounded patch <= 2 MiB, status, allowlisted env keys only) for a remote node.",
+			Flags:       []string{"--on <node>", "--repo <path>", "--ws <id>", "--branch <ref>", "--summary <text>", "--env-hints <k1,k2>", "--suspend", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
 			Command:     "airtty node list",
 			Summary:     "List local and peer nodes with connection tier metadata from the local airtty-netd control API.",
 			Flags:       []string{"--on <node|auto>", "--control-url <loopback-url>", "--control-sock <path>", "--control-token <tok>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty node score",
+			Summary:     "Score and rank candidate nodes using NodeDispatchScore (0..100), hard safety gates, and optional --gpu reweighting.",
+			Flags:       []string{"--gpu", "--candidates <file.json>", "--control-url <loopback-url>", "--control-sock <path>", "--control-token <tok>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty run <create|status|cancel>",
+			Summary:     "Create, inspect, or cancel a cross-machine DAG/autopilot/race run (supports --file run.yaml or JSON).",
+			Flags:       []string{"--strategy autopilot|dag|race", "--file <run.yaml|json|->", "--goal <text>", "--run <id>", "--gpu", "--on <node|auto>", "--max-retries <0-5>", "--max-minutes <1-1440>", "--store <path>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty dispatch <create|list|done>",
+			Summary:     "Dispatch, list, or complete cross-machine DAG nodes with dependency edges and parent-child worktree lineage.",
+			Flags:       []string{"--run <id>", "--node <id>", "--on <node|auto>", "--agent <kind>", "--depends-on <a,b>", "--prompt <text>", "--ws <id>", "--parent-ws <id>", "--status passed|failed|needs_attention", "--summary <text>", "--diff-stat <text>", "--files <a,b>", "--error <text>", "--store <path>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty ask",
+			Summary:     "Open a fail-closed DecisionGate (default 30m TTL) requiring Ed25519 approval before downstream DAG nodes continue.",
+			Flags:       []string{"--run <id>", "--gate <question>", "--node <id>", "--options <a,b>", "--context <text>", "--timeout <30m>", "--store <path>", "--json"},
 			SupportsOn:  true,
 			OfflineSafe: true,
 		},
@@ -155,6 +190,14 @@ func renderSkillManual(topic string, full bool) (string, error) {
 			b.WriteString("airtty diff comments --ws ws-1 --add --file main.go --line 12 --side new --body \"Handle error\" --json\n")
 			b.WriteString("airtty diff reply --ws ws-1 --comment cmt-1 --author agent --body \"Fixed\" --resolve --json\n")
 			b.WriteString("airtty node list --json\n")
+			b.WriteString("airtty node score --gpu --json\n")
+			b.WriteString("airtty run create --strategy dag --file run.yaml --json\n")
+			b.WriteString("airtty run status --run run-1 --json\n")
+			b.WriteString("airtty run cancel --run run-1 --json\n")
+			b.WriteString("airtty dispatch create --run run-1 --node api --on auto --depends-on plan --json\n")
+			b.WriteString("airtty dispatch done --run run-1 --node api --status passed --summary \"tests green\" --json\n")
+			b.WriteString("airtty ask --run run-1 --node release --gate \"Promote to staging?\" --timeout 30m --json\n")
+			b.WriteString("airtty ws handoff --on dev-linux-01 --repo . --suspend --json\n")
 			b.WriteString("airtty term list --on local --json\n")
 			b.WriteString("airtty sftp status --on auto --json\n")
 			b.WriteString("```\n")
@@ -163,19 +206,24 @@ func renderSkillManual(topic string, full bool) (string, error) {
 
 	case "orchestration":
 		var b strings.Builder
-		fmt.Fprintf(&b, "# AirTTY Autopilot Lite Orchestration Guide (protocolVersion=%s)\n\n", proto.AgentProtocolVersion)
+		fmt.Fprintf(&b, "# AirTTY Cross-Machine Orchestration & CLI v2 Guide (protocolVersion=%s)\n\n", proto.AgentProtocolVersion)
 		b.WriteString("1. Run `airtty ws check-config --repo <dir> --json` before touching hooks or auto-approval rules.\n")
-		b.WriteString("2. Run `airtty autopilot plan \"<goal>\" --on <node|auto> --json` to generate a single-task fast path or compact multi-module DAG plan card.\n")
-		b.WriteString("3. Validate edited plans with `airtty autopilot validate --file plan.json --json` (rejects cycles, duplicate IDs, missing dependencies).\n")
-		b.WriteString("4. Multi-module plans require explicit approval unless `autopilot.autoStartMulti: true` in trusted `airtty.yaml`.\n")
-		b.WriteString("5. All upstream handoffs (`UpstreamHandoff`) and self-heal retry tails are automatically scrubbed via `proto.RedactPreview`.\n")
-		b.WriteString("6. Built-in Tier C rules (`git push`, destructive `rm`, deployments, secrets) can never be weakened by `airtty.yaml`; `preset: yolo` is rejected fail-closed.\n")
-		b.WriteString("7. Supported Tier-1 adapters: `claude`, `codex`, `gemini`, `agy`, `opencode` (with automatic L1 -> L2 -> L3 fallback).\n")
-		b.WriteString("8. Review & reply to line-anchored diff notes using `airtty diff summary --json`, `airtty diff comments --ws <id> --status open --json`, and `airtty diff reply --ws <id> --comment <id> --body \"...\" --resolve --json`.\n")
+		b.WriteString("2. Rank eligible nodes with `airtty node score [--gpu] --json` (`0.30*(1-cpu)+0.30*mem+0.20*disk+0.10*gpu+0.10*latency`; `--gpu` shifts GPU weight to `0.50`, hard gates block offline / `<2 GiB` disk / `<512 MiB` RAM / `cpu >= 0.98` / missing GPU).\n")
+		b.WriteString("3. Run `airtty autopilot plan \"<goal>\" --on <node|auto> --json` or `airtty run create --strategy autopilot|dag|race [--file run.yaml] --json` to create a validated acyclic DAG run.\n")
+		b.WriteString("4. Validate edited plans with `airtty autopilot validate --file plan.json --json` (rejects cycles, duplicate IDs, missing dependencies).\n")
+		b.WriteString("5. Dispatch and complete nodes across nodes with `airtty dispatch create|list|done --run <id> [--on <node|auto>] [--depends-on a,b] --json` (records parent-child `WorktreeLineageEntry`).\n")
+		b.WriteString("6. Insert human checkpoints via `airtty ask --run <id> --gate \"<question>\" [--timeout 30m] --json`; gates fail closed to `expired` and require Ed25519 signatures (`airtty-gate-v1:\\n<id>\\n<true|false>\\n<option>\\n<nonce>\\n<tsMs>`) on remote mobile approval.\n")
+		b.WriteString("7. Hand off long-running (`>= 30m`) or low-battery (`< 20%` unplugged) local Mac sessions with `airtty ws handoff --on <node> [--repo <path>] [--suspend] --json` (creates `airtty/handoff-*` ref, bounded diff `<= 2 MiB`, allowlisted non-secret env key names ONLY — zero secret values).\n")
+		b.WriteString("8. Read-only AIOps bots default `autoTriggerEnabled: false`, require explicit locally signed `NodeSelfPolicy.allowReadOnlyTriageAgent: true`, enforce `30m` cooldown + `(nodeId, metricKind, incidentId)` dedup + strict read-only command whitelist (`ps`/`top`/`free`/`df`/`du`/`ss`/`journalctl -n <=200`/`docker ps`/`docker logs --tail <=200`/`dmesg -T`/`systemctl status`/`nvidia-smi`), and NEVER execute remediation commands without Ed25519 approval.\n")
+		b.WriteString("9. Built-in Tier C rules (`git push`, destructive `rm`, deployments, secrets) can never be weakened by `airtty.yaml`; `preset: yolo` is rejected fail-closed.\n")
+		b.WriteString("10. Supported Tier-1 adapters: `claude`, `codex`, `gemini`, `agy`, `opencode` (with automatic L1 -> L2 -> L3 fallback). Review diff notes via `airtty diff summary|comments|reply --json`.\n")
 		if full {
-			b.WriteString("\n## Retry & Timeout Guardrails\n")
+			b.WriteString("\n## Guardrails & Wire Contract\n")
 			b.WriteString("- `maxRetries`: default `3`, hard cap `5`.\n")
 			b.WriteString("- `maxRunMinutes`: default `45`, hard cap `1440`.\n")
+			b.WriteString("- `DecisionGate`: default `timeoutSec = 1800` (30m), atomic CAS returns `409` on double-decide and `410` on expiry.\n")
+			b.WriteString("- `AIOps`: `triageCooldownSec = 1800`, `dailyBudget = 10`, `maxToolRounds <= 8`, `maxDurationSec <= 90`, `SOUL.md`/`MEMORY.md <= 64 KiB` (`O_NOFOLLOW`).\n")
+			b.WriteString("- All loopback daemon IPC uses `http.Transport{Proxy: nil}` (N10) and emits compact single-line JSON envelopes.\n")
 			b.WriteString("- Exhausted retries transition to `needs_attention` and emit an `AUTOPILOT_SUMMARY` push body with zero source code.\n")
 		}
 		return b.String(), nil

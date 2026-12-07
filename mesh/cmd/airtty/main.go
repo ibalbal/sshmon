@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	cliVersion = "1.0.0-m2"
+	cliVersion = "1.5.0-m4"
 
 	exitOK          = 0
 	exitError       = 1
@@ -38,6 +38,7 @@ const (
 	envControlToken  = "AIRTTY_CONTROL_TOKEN"
 	envTrustFile     = "AIRTTY_TRUST_FILE"
 	envDiffStoreFile = "AIRTTY_DIFF_COMMENTS_FILE"
+	envRunStoreFile  = "AIRTTY_RUNS_FILE"
 	envWorkspaceID   = "AIRTTY_WORKSPACE_ID"
 
 	controlTokenHeader = "X-SSHMon-Control-Token"
@@ -265,6 +266,12 @@ func run(ctx context.Context, args []string, deps cliDeps) int {
 		return runWorkspace(ctx, subArgs, g, deps)
 	case "diff":
 		return runDiff(ctx, subArgs, g, deps)
+	case "run":
+		return runOrchestrationRun(ctx, subArgs, g, deps)
+	case "dispatch":
+		return runOrchestrationDispatch(ctx, subArgs, g, deps)
+	case "ask":
+		return runOrchestrationAsk(ctx, subArgs, g, deps)
 	case "node":
 		return runNode(ctx, subArgs, g, deps)
 	case "term":
@@ -797,7 +804,7 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 
 func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps) int {
 	if len(args) == 0 {
-		return writeFailure(deps, g.jsonOut, exitUsage, "missing_subcommand", "usage: airtty ws <list|trust|check-config> [flags]")
+		return writeFailure(deps, g.jsonOut, exitUsage, "missing_subcommand", "usage: airtty ws <list|trust|check-config|handoff> [flags]")
 	}
 	sub := args[0]
 	subArgs := args[1:]
@@ -944,8 +951,11 @@ func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps
 		human := fmt.Sprintf("trusted %s sha256=%s riskyFindings=%d\n", entry.RepoRoot, entry.SHA256, len(findings))
 		return writeSuccess(deps, g.jsonOut, payload, human)
 
+	case "handoff":
+		return runWorkspaceHandoff(ctx, subArgs, g, deps)
+
 	default:
-		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_subcommand", fmt.Sprintf("unknown ws subcommand %q (expected list|trust|check-config)", sub))
+		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_subcommand", fmt.Sprintf("unknown ws subcommand %q (expected list|trust|check-config|handoff)", sub))
 	}
 }
 
@@ -1020,8 +1030,14 @@ func fetchControlJSON(ctx context.Context, g globalOpts, deps cliDeps, path stri
 // --- node list ---
 
 func runNode(ctx context.Context, args []string, g globalOpts, deps cliDeps) int {
-	if len(args) == 0 || args[0] != "list" {
-		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_subcommand", "usage: airtty node list [--on <node|auto>] [--json]")
+	if len(args) == 0 {
+		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_subcommand", "usage: airtty node <list|score> [--on <node|auto>] [--gpu] [--json]")
+	}
+	if args[0] == "score" {
+		return runNodeScore(ctx, args[1:], g, deps)
+	}
+	if args[0] != "list" {
+		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_subcommand", "usage: airtty node <list|score> [--on <node|auto>] [--gpu] [--json]")
 	}
 	fs := flag.NewFlagSet("node list", flag.ContinueOnError)
 	bindCommonFlags(fs, &g)

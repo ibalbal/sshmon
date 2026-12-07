@@ -141,6 +141,9 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 
 	// M2/M3 local worktree, autopilot, and diff control endpoints
 	d.registerWorkspaceControlRoutes(mux)
+
+	// M4 cross-machine DAG orchestration, scoring, hot handoff, and read-only AIOps endpoints
+	d.registerOrchestrationControlRoutes(mux)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {

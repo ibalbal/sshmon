@@ -299,7 +299,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				if reqSubnetMode == "" {
 					reqSubnetMode = proto.SubnetNone
 				}
-				if req.Policy.AllowHostPTY || req.Policy.AllowHostSSH || req.Policy.AllowLocalForwards || len(normLocalFwdPorts) > 0 || req.Policy.ActAsConnector || reqSubnetMode != proto.SubnetNone {
+				if req.Policy.AllowHostPTY || req.Policy.AllowHostSSH || req.Policy.AllowLocalForwards || len(normLocalFwdPorts) > 0 || req.Policy.AllowReadOnlyTriageAgent || req.Policy.ActAsConnector || reqSubnetMode != proto.SubnetNone {
 					writeError(w, http.StatusForbidden, "安全拦截：节点密钥轮换时禁止开启终端、本机 SSH、端口暴露或内网转发权限，请完成注册后在本机重新授权")
 					return
 				}
@@ -308,9 +308,10 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				escalatesPTY := req.Policy.AllowHostPTY && !existing.AllowHostPTY
 				escalatesHostSSH := proto.HostSSHPolicyEscalates(existing.AllowHostSSH, existing.HostSSHPort, req.Policy.AllowHostSSH, req.Policy.HostSSHPort)
 				escalatesLocalFwd := proto.LocalForwardPolicyEscalates(existing.AllowLocalForwards, existing.LocalForwardPorts(), req.Policy.AllowLocalForwards, normLocalFwdPorts)
+				escalatesTriage := req.Policy.AllowReadOnlyTriageAgent && !existing.AllowReadOnlyTriageAgent
 				escalatesConn := (req.Policy.ActAsConnector && !existing.ActAsConnector) ||
 					(req.Policy.ActAsConnector && subnetPolicyEscalates(existing.SubnetPolicy(), req.Policy.SubnetPolicy))
-				if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConn {
+				if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesTriage || escalatesConn {
 					writeError(w, http.StatusForbidden, "安全拦截：未携带本机私钥签名的请求禁止开启终端、本机 SSH、端口暴露或内网转发权限")
 					return
 				}
@@ -357,6 +358,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				existing.HostSSHUser = ""
 				existing.AllowLocalForwards = false
 				existing.SetLocalForwardPorts(nil)
+				existing.AllowReadOnlyTriageAgent = false
 				existing.ActAsConnector = false
 				existing.SetSubnetPolicy(proto.SubnetPolicy{Mode: proto.SubnetNone})
 			} else {
@@ -378,6 +380,7 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 				if keyVerified || req.Policy.AllowLocalForwards || len(normLocalFwdPorts) > 0 || !existing.KeyVerified {
 					existing.SetLocalForwardPorts(normLocalFwdPorts)
 				}
+				existing.AllowReadOnlyTriageAgent = req.Policy.AllowReadOnlyTriageAgent
 				existing.ActAsConnector = req.Policy.ActAsConnector
 				existing.SetSubnetPolicy(req.Policy.SubnetPolicy)
 			}
@@ -488,29 +491,30 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		}
 
 		node = NodeModel{
-			ID:                 nodeID,
-			OwnerUserID:        user.ID,
-			MachineID:          storedMachineID,
-			Name:               name,
-			Hostname:           strings.TrimSpace(req.Hostname),
-			OSType:             strings.TrimSpace(req.OSType),
-			Version:            strings.TrimSpace(req.Version),
-			PublicKey:          canonicalPub,
-			KeyVerified:        keyVerified,
-			PendingApproval:    pendingApproval,
-			NATType:            nat,
-			HomeRelayID:        homeRelayID,
-			Online:             false,
-			AllowHostMetrics:   req.Policy.AllowHostMetrics,
-			AllowHostPTY:       req.Policy.AllowHostPTY,
-			AllowHostSSH:       req.Policy.AllowHostSSH,
-			HostSSHPort:        normHostSSHPort,
-			HostSSHUser:        sanitizedHostSSHUser,
-			AllowLocalForwards: req.Policy.AllowLocalForwards,
-			ActAsConnector:     req.Policy.ActAsConnector,
-			LastSeenAt:         now,
-			CreatedAt:          now,
-			UpdatedAt:          now,
+			ID:                       nodeID,
+			OwnerUserID:              user.ID,
+			MachineID:                storedMachineID,
+			Name:                     name,
+			Hostname:                 strings.TrimSpace(req.Hostname),
+			OSType:                   strings.TrimSpace(req.OSType),
+			Version:                  strings.TrimSpace(req.Version),
+			PublicKey:                canonicalPub,
+			KeyVerified:              keyVerified,
+			PendingApproval:          pendingApproval,
+			NATType:                  nat,
+			HomeRelayID:              homeRelayID,
+			Online:                   false,
+			AllowHostMetrics:         req.Policy.AllowHostMetrics,
+			AllowHostPTY:             req.Policy.AllowHostPTY,
+			AllowHostSSH:             req.Policy.AllowHostSSH,
+			HostSSHPort:              normHostSSHPort,
+			HostSSHUser:              sanitizedHostSSHUser,
+			AllowLocalForwards:       req.Policy.AllowLocalForwards,
+			AllowReadOnlyTriageAgent: req.Policy.AllowReadOnlyTriageAgent,
+			ActAsConnector:           req.Policy.ActAsConnector,
+			LastSeenAt:               now,
+			CreatedAt:                now,
+			UpdatedAt:                now,
 		}
 		node.SetEndpoints(req.Endpoints)
 		node.SetLANSubnets(req.LANSubnets)
@@ -655,9 +659,10 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 	escalatesPTY := req.AllowHostPTY && !node.AllowHostPTY
 	escalatesHostSSH := proto.HostSSHPolicyEscalates(node.AllowHostSSH, node.HostSSHPort, req.AllowHostSSH, req.HostSSHPort)
 	escalatesLocalFwd := proto.LocalForwardPolicyEscalates(node.AllowLocalForwards, node.LocalForwardPorts(), req.AllowLocalForwards, normLocalFwdPorts)
+	escalatesTriage := req.AllowReadOnlyTriageAgent && !node.AllowReadOnlyTriageAgent
 	escalatesConnector := (req.ActAsConnector && !node.ActAsConnector) ||
 		(req.ActAsConnector && subnetPolicyEscalates(node.SubnetPolicy(), req.SubnetPolicy))
-	escalates := escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConnector
+	escalates := escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesTriage || escalatesConnector
 
 	var verifiedSig string
 	var verifiedSignedAt int64
@@ -714,6 +719,7 @@ func (s *Server) handleUpdateNodePolicy(w http.ResponseWriter, r *http.Request, 
 	if verifiedSig != "" || req.AllowLocalForwards || len(normLocalFwdPorts) > 0 || !node.KeyVerified {
 		node.SetLocalForwardPorts(normLocalFwdPorts)
 	}
+	node.AllowReadOnlyTriageAgent = req.AllowReadOnlyTriageAgent
 	node.ActAsConnector = req.ActAsConnector
 	node.SetSubnetPolicy(req.SubnetPolicy)
 	node.UpdatedAt = now

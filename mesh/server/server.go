@@ -20,6 +20,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"sshmon/mesh/aiops"
 	"sshmon/mesh/proto"
 )
 
@@ -32,22 +33,24 @@ type Server struct {
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
 
-	signal         *SignalHub
-	relay          *RelayHub
-	udpRelay       *UDPRelayServer
-	extraRelaysMu  sync.Mutex
-	extraRelays    []*UDPRelayServer
-	regionsMu      sync.RWMutex
-	relayRegions   []proto.RelayRegion
-	stun           *STUNServer
-	snapshots      *SnapshotPool
-	alerts         *AlertEngine
-	apns           *APNsNotifier
-	outbox         *NotificationOutboxDispatcher
-	license        *LicenseVerifier
-	authLimiter    *AuthRateLimiter
-	webauthn       *WebAuthnChallengeStore
-	trustedProxies []netip.Prefix
+	signal          *SignalHub
+	relay           *RelayHub
+	udpRelay        *UDPRelayServer
+	extraRelaysMu   sync.Mutex
+	extraRelays     []*UDPRelayServer
+	regionsMu       sync.RWMutex
+	relayRegions    []proto.RelayRegion
+	stun            *STUNServer
+	snapshots       *SnapshotPool
+	alerts          *AlertEngine
+	apns            *APNsNotifier
+	outbox          *NotificationOutboxDispatcher
+	license         *LicenseVerifier
+	authLimiter     *AuthRateLimiter
+	webauthn        *WebAuthnChallengeStore
+	webhookReplay   *aiops.WebhookReplayGuard
+	webhookTriggers *aiops.TriggerEngine
+	trustedProxies  []netip.Prefix
 
 	clockMu sync.RWMutex
 	nowFn   func() time.Time
@@ -108,21 +111,23 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:            cfg,
-		db:             db,
-		readDB:         readDB,
-		serverPubKey:   pub,
-		serverPrivKey:  priv,
-		serverPubB64:   base64.StdEncoding.EncodeToString(pub),
-		stun:           stunSrv,
-		snapshots:      NewSnapshotPool(),
-		alerts:         NewAlertEngine(db, true),
-		license:        NewLicenseVerifier(cfg.LicenseKey, cfg.LicensePublicKey),
-		authLimiter:    newAuthRateLimiter(),
-		webauthn:       NewWebAuthnChallengeStore(),
-		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
-		relayRegions:   sanitizeRelayRegions(cfg.RelayRegions),
-		nowFn:          func() time.Time { return time.Now().UTC() },
+		cfg:             cfg,
+		db:              db,
+		readDB:          readDB,
+		serverPubKey:    pub,
+		serverPrivKey:   priv,
+		serverPubB64:    base64.StdEncoding.EncodeToString(pub),
+		stun:            stunSrv,
+		snapshots:       NewSnapshotPool(),
+		alerts:          NewAlertEngine(db, true),
+		license:         NewLicenseVerifier(cfg.LicenseKey, cfg.LicensePublicKey),
+		authLimiter:     newAuthRateLimiter(),
+		webauthn:        NewWebAuthnChallengeStore(),
+		webhookReplay:   aiops.NewWebhookReplayGuard(24*time.Hour, aiops.DefaultWebhookMaxSkew),
+		webhookTriggers: aiops.NewTriggerEngine(aiops.DefaultTriageCooldown, aiops.MaxDailyBudgetCap),
+		trustedProxies:  parseTrustedProxies(cfg.TrustedProxies),
+		relayRegions:    sanitizeRelayRegions(cfg.RelayRegions),
+		nowFn:           func() time.Time { return time.Now().UTC() },
 	}
 	s.apns = NewAPNsNotifier(s)
 	s.outbox = NewNotificationOutboxDispatcher(db, s.apns.SendOutboxRecord)
@@ -173,6 +178,9 @@ func (s *Server) SetClockForTest(fn func() time.Time) {
 		s.nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	s.clockMu.Unlock()
+	if s.webhookTriggers != nil {
+		s.webhookTriggers.SetClockForTest(fn)
+	}
 }
 
 // Outbox returns the persistent notification outbox dispatcher.
@@ -499,6 +507,13 @@ func (s *Server) buildHandler() http.Handler {
 	// Cross-Device TerminalSnippetStore LWW Sync Endpoints
 	mux.HandleFunc("GET /api/v1/snippets", s.withAuth(s.handleGetSnippets))
 	mux.HandleFunc("PUT /api/v1/snippets/sync", s.withAuth(s.handleSyncSnippets))
+
+	// M4 DecisionGate Ed25519 Signed Resolution & Inbound HMAC Webhook Triggers
+	mux.HandleFunc("POST /api/v1/gates", s.withAuth(s.handleCreateGate))
+	mux.HandleFunc("GET /api/v1/gates/pending", s.withAuth(s.handleGetPendingGates))
+	mux.HandleFunc("POST /api/v1/gates/{id}/decide", s.withAuth(s.handleDecideGate))
+	mux.HandleFunc("PUT /api/v1/webhooks/{provider}/secret", s.withAuth(s.handlePutWebhookSecret))
+	mux.HandleFunc("POST /api/v1/webhooks/{provider}", s.handleInboundWebhook)
 
 	// Offline Ed25519 License Status (Admin-Only, N5)
 	mux.HandleFunc("GET /api/v1/license/status", s.withAdmin(s.handleGetLicenseStatus))

@@ -322,6 +322,9 @@ type Daemon struct {
 
 	workspaceMu sync.Mutex
 	workspaceRT *workspaceControlRuntime
+
+	orchestrationMu sync.Mutex
+	orchestrationRT *orchestrationControlRuntime
 }
 
 func NewDaemon(cfg Config) (*Daemon, error) {
@@ -359,8 +362,9 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		}
 	} else if cfg.SandboxInProcess {
 		SetInProcessSandboxMode(true)
-		// App Sandbox in-process mode strictly disables direct host PTY/SFTP while preserving AllowHostSSH.
+		// App Sandbox in-process mode strictly disables direct host PTY/SFTP and read-only triage agent while preserving AllowHostSSH.
 		id.SelfPolicy.AllowHostPTY = false
+		id.SelfPolicy.AllowReadOnlyTriageAgent = false
 	}
 	id.SelfPolicy.HostSSHPort = proto.NormalizeHostSSHPort(id.SelfPolicy.HostSSHPort)
 	if id.SelfPolicy.AllowHostSSH {
@@ -752,11 +756,13 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 		policy.HostSSHUser = ""
 		policy.AllowLocalForwards = false
 		policy.LocalForwardPorts = nil
+		policy.AllowReadOnlyTriageAgent = false
 		policy.ActAsConnector = false
 		policy.SubnetPolicy = proto.SubnetPolicy{Mode: proto.SubnetNone}
 	} else {
 		if d.cfg.SandboxInProcess {
 			policy.AllowHostPTY = false
+			policy.AllowReadOnlyTriageAgent = false
 		}
 		if policy.AllowHostSSH {
 			if clean := proto.SanitizeHostSSHUser(policy.HostSSHUser); clean != "" {
@@ -4688,26 +4694,28 @@ func (d *Daemon) applyRemoteSelfPolicyUpdateWithPresence(remote proto.NodeInfo, 
 		return
 	}
 	incoming := proto.NodeSelfPolicy{
-		AllowHostMetrics:   remote.AllowHostMetrics,
-		AllowHostPTY:       remote.AllowHostPTY,
-		AllowHostSSH:       remote.AllowHostSSH,
-		HostSSHPort:        remote.HostSSHPort,
-		HostSSHUser:        remote.HostSSHUser,
-		AllowLocalForwards: remote.AllowLocalForwards,
-		LocalForwardPorts:  remote.LocalForwardPorts,
-		ActAsConnector:     remote.ActAsConnector,
-		SubnetPolicy:       remote.SubnetPolicy,
-		SignedAt:           remote.PolicySignedAt,
-		Signature:          remote.PolicySignature,
+		AllowHostMetrics:         remote.AllowHostMetrics,
+		AllowHostPTY:             remote.AllowHostPTY,
+		AllowHostSSH:             remote.AllowHostSSH,
+		HostSSHPort:              remote.HostSSHPort,
+		HostSSHUser:              remote.HostSSHUser,
+		AllowLocalForwards:       remote.AllowLocalForwards,
+		LocalForwardPorts:        remote.LocalForwardPorts,
+		AllowReadOnlyTriageAgent: remote.AllowReadOnlyTriageAgent,
+		ActAsConnector:           remote.ActAsConnector,
+		SubnetPolicy:             remote.SubnetPolicy,
+		SignedAt:                 remote.PolicySignedAt,
+		Signature:                remote.PolicySignature,
 	}
 
 	escalatesPTY := incoming.AllowHostPTY && !cur.AllowHostPTY
 	escalatesHostSSH := proto.HostSSHPolicyEscalates(cur.AllowHostSSH, cur.HostSSHPort, incoming.AllowHostSSH, incoming.HostSSHPort)
 	escalatesLocalFwd := proto.LocalForwardPolicyEscalates(cur.AllowLocalForwards, cur.LocalForwardPorts, incoming.AllowLocalForwards, incoming.LocalForwardPorts)
+	escalatesTriage := incoming.AllowReadOnlyTriageAgent && !cur.AllowReadOnlyTriageAgent
 	escalatesConn := (incoming.ActAsConnector && !cur.ActAsConnector) ||
 		(incoming.ActAsConnector && localSubnetPolicyEscalates(cur.SubnetPolicy, incoming.SubnetPolicy))
 
-	if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesConn {
+	if escalatesPTY || escalatesHostSSH || escalatesLocalFwd || escalatesTriage || escalatesConn {
 		if err := proto.VerifyNodeSelfPolicy(d.SelfNodeID(), incoming, d.pubKey, time.Now()); err != nil {
 			// Block unauthorized remote privilege escalation while honoring any safe non-escalating revocations!
 			safe := cur
@@ -4720,6 +4728,9 @@ func (d *Daemon) applyRemoteSelfPolicyUpdateWithPresence(remote proto.NodeInfo, 
 			}
 			if !incoming.AllowLocalForwards {
 				safe.AllowLocalForwards = false
+			}
+			if !incoming.AllowReadOnlyTriageAgent {
+				safe.AllowReadOnlyTriageAgent = false
 			}
 			if !incoming.ActAsConnector {
 				safe.ActAsConnector = false
@@ -4738,14 +4749,15 @@ func (d *Daemon) applyRemoteSelfPolicyUpdateWithPresence(remote proto.NodeInfo, 
 	}
 
 	_ = d.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-		AllowHostMetrics:   incoming.AllowHostMetrics,
-		AllowHostPTY:       incoming.AllowHostPTY,
-		AllowHostSSH:       incoming.AllowHostSSH,
-		HostSSHPort:        nextPort,
-		HostSSHUser:        incoming.HostSSHUser,
-		AllowLocalForwards: incoming.AllowLocalForwards,
-		LocalForwardPorts:  incoming.LocalForwardPorts,
-		ActAsConnector:     incoming.ActAsConnector,
-		SubnetPolicy:       incoming.SubnetPolicy,
+		AllowHostMetrics:         incoming.AllowHostMetrics,
+		AllowHostPTY:             incoming.AllowHostPTY,
+		AllowHostSSH:             incoming.AllowHostSSH,
+		HostSSHPort:              nextPort,
+		HostSSHUser:              incoming.HostSSHUser,
+		AllowLocalForwards:       incoming.AllowLocalForwards,
+		LocalForwardPorts:        incoming.LocalForwardPorts,
+		AllowReadOnlyTriageAgent: incoming.AllowReadOnlyTriageAgent,
+		ActAsConnector:           incoming.ActAsConnector,
+		SubnetPolicy:             incoming.SubnetPolicy,
 	})
 }

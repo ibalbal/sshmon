@@ -58,33 +58,34 @@ func (u *UserModel) ToProto() proto.UserInfo {
 }
 
 type NodeModel struct {
-	ID                    string    `gorm:"primaryKey;type:varchar(64)"`
-	OwnerUserID           string    `gorm:"type:varchar(64);not null;index"`
-	MachineID             string    `gorm:"type:varchar(128);index"`
-	Name                  string    `gorm:"type:varchar(128);not null"`
-	Hostname              string    `gorm:"type:varchar(255)"`
-	OSType                string    `gorm:"type:varchar(32)"`
-	Version               string    `gorm:"type:varchar(64)"`
-	PublicKey             string    `gorm:"type:varchar(255)"`
-	KeyVerified           bool      `gorm:"not null;default:false"`
-	PendingApproval       bool      `gorm:"not null;default:false;index"`
-	NATType               string    `gorm:"type:varchar(32);not null;default:'unknown'"`
-	HomeRelayID           string    `gorm:"type:varchar(64)"`
-	Online                bool      `gorm:"not null;default:false;index"`
-	EndpointsJSON         string    `gorm:"type:text"`
-	LANSubnetsJSON        string    `gorm:"type:text"`
-	AllowHostMetrics      bool      `gorm:"not null;default:false"`
-	AllowHostPTY          bool      `gorm:"not null;default:false"`
-	AllowHostSSH          bool      `gorm:"not null;default:false"`
-	HostSSHPort           int       `gorm:"not null;default:22"`
-	HostSSHUser           string    `gorm:"type:varchar(64)"`
-	AllowLocalForwards    bool      `gorm:"not null;default:false"`
-	LocalForwardPortsJSON string    `gorm:"type:text"`
-	ActAsConnector        bool      `gorm:"not null;default:false"`
-	SubnetPolicyJSON      string    `gorm:"type:text"`
-	LastSeenAt            time.Time `gorm:"not null"`
-	CreatedAt             time.Time `gorm:"not null"`
-	UpdatedAt             time.Time `gorm:"not null"`
+	ID                       string    `gorm:"primaryKey;type:varchar(64)"`
+	OwnerUserID              string    `gorm:"type:varchar(64);not null;index"`
+	MachineID                string    `gorm:"type:varchar(128);index"`
+	Name                     string    `gorm:"type:varchar(128);not null"`
+	Hostname                 string    `gorm:"type:varchar(255)"`
+	OSType                   string    `gorm:"type:varchar(32)"`
+	Version                  string    `gorm:"type:varchar(64)"`
+	PublicKey                string    `gorm:"type:varchar(255)"`
+	KeyVerified              bool      `gorm:"not null;default:false"`
+	PendingApproval          bool      `gorm:"not null;default:false;index"`
+	NATType                  string    `gorm:"type:varchar(32);not null;default:'unknown'"`
+	HomeRelayID              string    `gorm:"type:varchar(64)"`
+	Online                   bool      `gorm:"not null;default:false;index"`
+	EndpointsJSON            string    `gorm:"type:text"`
+	LANSubnetsJSON           string    `gorm:"type:text"`
+	AllowHostMetrics         bool      `gorm:"not null;default:false"`
+	AllowHostPTY             bool      `gorm:"not null;default:false"`
+	AllowHostSSH             bool      `gorm:"not null;default:false"`
+	HostSSHPort              int       `gorm:"not null;default:22"`
+	HostSSHUser              string    `gorm:"type:varchar(64)"`
+	AllowLocalForwards       bool      `gorm:"not null;default:false"`
+	LocalForwardPortsJSON    string    `gorm:"type:text"`
+	AllowReadOnlyTriageAgent bool      `gorm:"not null;default:false"`
+	ActAsConnector           bool      `gorm:"not null;default:false"`
+	SubnetPolicyJSON         string    `gorm:"type:text"`
+	LastSeenAt               time.Time `gorm:"not null"`
+	CreatedAt                time.Time `gorm:"not null"`
+	UpdatedAt                time.Time `gorm:"not null"`
 }
 
 func (NodeModel) TableName() string { return "nodes" }
@@ -181,33 +182,34 @@ func (n *NodeModel) ToProto(ownerUsername string, online bool) proto.NodeInfo {
 		hostSSHPort = n.EffectiveHostSSHPort()
 	}
 	return proto.NodeInfo{
-		ID:                 n.ID,
-		OwnerUserID:        n.OwnerUserID,
-		OwnerUsername:      ownerUsername,
-		Name:               n.Name,
-		Hostname:           n.Hostname,
-		OSType:             n.OSType,
-		Version:            n.Version,
-		PublicKey:          n.PublicKey,
-		KeyFingerprint:     proto.PublicKeyFingerprint(n.PublicKey),
-		KeyVerified:        n.KeyVerified,
-		PendingApproval:    n.PendingApproval,
-		NATType:            nat,
-		HomeRelayID:        strings.TrimSpace(n.HomeRelayID),
-		Online:             online,
-		Endpoints:          n.Endpoints(),
-		LANSubnets:         n.LANSubnets(),
-		AllowHostMetrics:   n.AllowHostMetrics,
-		AllowHostPTY:       n.AllowHostPTY,
-		AllowHostSSH:       n.AllowHostSSH,
-		HostSSHPort:        hostSSHPort,
-		HostSSHUser:        hostSSHUser,
-		AllowLocalForwards: n.AllowLocalForwards,
-		LocalForwardPorts:  n.LocalForwardPorts(),
-		ActAsConnector:     n.ActAsConnector,
-		SubnetPolicy:       n.SubnetPolicy(),
-		LastSeenAt:         n.LastSeenAt,
-		CreatedAt:          n.CreatedAt,
+		ID:                       n.ID,
+		OwnerUserID:              n.OwnerUserID,
+		OwnerUsername:            ownerUsername,
+		Name:                     n.Name,
+		Hostname:                 n.Hostname,
+		OSType:                   n.OSType,
+		Version:                  n.Version,
+		PublicKey:                n.PublicKey,
+		KeyFingerprint:           proto.PublicKeyFingerprint(n.PublicKey),
+		KeyVerified:              n.KeyVerified,
+		PendingApproval:          n.PendingApproval,
+		NATType:                  nat,
+		HomeRelayID:              strings.TrimSpace(n.HomeRelayID),
+		Online:                   online,
+		Endpoints:                n.Endpoints(),
+		LANSubnets:               n.LANSubnets(),
+		AllowHostMetrics:         n.AllowHostMetrics,
+		AllowHostPTY:             n.AllowHostPTY,
+		AllowHostSSH:             n.AllowHostSSH,
+		HostSSHPort:              hostSSHPort,
+		HostSSHUser:              hostSSHUser,
+		AllowLocalForwards:       n.AllowLocalForwards,
+		LocalForwardPorts:        n.LocalForwardPorts(),
+		AllowReadOnlyTriageAgent: n.AllowReadOnlyTriageAgent,
+		ActAsConnector:           n.ActAsConnector,
+		SubnetPolicy:             n.SubnetPolicy(),
+		LastSeenAt:               n.LastSeenAt,
+		CreatedAt:                n.CreatedAt,
 	}
 }
 
@@ -761,6 +763,9 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		&NodeInboxCommandModel{},
 		&NotificationOutboxModel{},
 		&UserSnippetModel{},
+		&DecisionGateModel{},
+		&WebhookSecretModel{},
+		&WebhookEventModel{},
 	); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema: %w", err)
 	}

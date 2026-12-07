@@ -34,10 +34,12 @@ const (
 	apnsSandboxDefaultURL    = "https://api.sandbox.push.apple.com"
 	apnsTokenCacheTTL        = 50 * time.Minute
 
-	// Canonical 3 actionable APNs categories for AirTTY iOS / iPadOS notifications.
+	// Canonical actionable APNs categories for AirTTY iOS / iPadOS notifications.
 	APNsCategoryApproval         = "AI_APPROVAL"
 	APNsCategoryApprovalHighRisk = "AI_APPROVAL_HIGH_RISK"
 	APNsCategoryAutopilotSummary = "AUTOPILOT_SUMMARY"
+	APNsCategoryDecisionGate     = "DECISION_GATE"
+	APNsCategoryAIOpsTriage      = "AIOPS_TRIAGE"
 
 	// Outbox category tag for silent background dismissal pushes (collapse-id withdrawal).
 	APNsCategoryApprovalDismiss = "AI_APPROVAL_DISMISS"
@@ -118,6 +120,10 @@ func AllowedLockScreenActions(category string) []string {
 		return []string{"OPEN_IN_APP", "DENY"}
 	case APNsCategoryAutopilotSummary:
 		return []string{"VIEW_SUMMARY", "OPEN_TERMINAL"}
+	case APNsCategoryDecisionGate:
+		return []string{"OPEN_IN_APP", "REJECT"}
+	case APNsCategoryAIOpsTriage:
+		return []string{"VIEW_DIAGNOSTIC", "OPEN_TERMINAL"}
 	default:
 		return nil
 	}
@@ -452,6 +458,159 @@ func BuildApprovalDismissAPNsMessage(approvalID, sessionID, workspaceID, status 
 		PushType:   apnsPushTypeBackground,
 		Priority:   "5",
 		CollapseID: ApprovalCollapseID(id),
+		TokenKind:  PushTokenKindAlert,
+		Payload:    raw,
+	}, nil
+}
+
+// APNsDecisionGatePayload is the redacted APNs wire payload for DECISION_GATE pushes.
+type APNsDecisionGatePayload struct {
+	APS              APNsActionableAPS `json:"aps"`
+	GateID           string            `json:"gateID"`
+	RunID            string            `json:"runID"`
+	NodeID           string            `json:"nodeID,omitempty"`
+	Nonce            string            `json:"nonce,omitempty"`
+	QuestionRedacted string            `json:"questionRedacted"`
+	ExpiresAt        int64             `json:"expiresAt"`
+	DeepLink         string            `json:"deepLink"`
+}
+
+// DecisionGateAPNsInput parameterizes BuildDecisionGateAPNsMessage.
+type DecisionGateAPNsInput struct {
+	GateID      string
+	RunID       string
+	NodeID      string
+	Question    string
+	Nonce       string
+	ExpiresAtMs int64
+	Title       string
+}
+
+// BuildDecisionGateAPNsMessage constructs a strictly redacted DECISION_GATE push (<= 160 runes,
+// zero raw secrets) linking to airtty://gate/<id>.
+func BuildDecisionGateAPNsMessage(in DecisionGateAPNsInput) (APNsOutboundMessage, error) {
+	gateID := strings.TrimSpace(in.GateID)
+	if gateID == "" {
+		return APNsOutboundMessage{}, errors.New("gateID is required")
+	}
+	title := proto.RedactPreview(in.Title, apnsMaxTitleRunes)
+	if title == "" {
+		title = "Decision Gate Required"
+	}
+	question := proto.RedactPreview(in.Question, apnsMaxPreviewRunes)
+	if question == "" {
+		question = "Open AirTTY to review and sign the decision gate."
+	}
+	deepLink := "airtty://gate/" + url.PathEscape(gateID)
+	payload := APNsDecisionGatePayload{
+		APS: APNsActionableAPS{
+			Alert: &apnsAlertBody{
+				Title: title,
+				Body:  question,
+			},
+			Sound:             "default",
+			Category:          APNsCategoryDecisionGate,
+			ThreadID:          boundAPNsCollapseID("run_" + strings.TrimSpace(in.RunID)),
+			InterruptionLevel: "time-sensitive",
+		},
+		GateID:           gateID,
+		RunID:            strings.TrimSpace(in.RunID),
+		NodeID:           strings.TrimSpace(in.NodeID),
+		Nonce:            strings.TrimSpace(in.Nonce),
+		QuestionRedacted: question,
+		ExpiresAt:        in.ExpiresAtMs,
+		DeepLink:         deepLink,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	if err := ValidateAPNsPayloadNoRawSecrets(raw); err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	var expSec int64
+	if in.ExpiresAtMs > 0 {
+		expSec = in.ExpiresAtMs / 1000
+	}
+	return APNsOutboundMessage{
+		PushType:   apnsPushTypeAlert,
+		Priority:   "10",
+		CollapseID: boundAPNsCollapseID("gate_" + gateID),
+		TokenKind:  PushTokenKindAlert,
+		Expiration: expSec,
+		Payload:    raw,
+	}, nil
+}
+
+// APNsAIOpsTriagePayload is the redacted APNs wire payload for AIOPS_TRIAGE pushes.
+type APNsAIOpsTriagePayload struct {
+	APS             APNsActionableAPS `json:"aps"`
+	TriageID        string            `json:"triageID"`
+	NodeID          string            `json:"nodeID,omitempty"`
+	MetricKind      string            `json:"metricKind,omitempty"`
+	SummaryRedacted string            `json:"summaryRedacted"`
+	DeepLink        string            `json:"deepLink"`
+}
+
+// AIOpsTriageAPNsInput parameterizes BuildAIOpsTriageAPNsMessage.
+type AIOpsTriageAPNsInput struct {
+	TriageID   string
+	NodeID     string
+	MetricKind string
+	Summary    string
+	Title      string
+}
+
+// BuildAIOpsTriageAPNsMessage constructs a strictly redacted AIOPS_TRIAGE push (<= 160 runes,
+// zero raw secrets) linking to airtty://aiops/<id>.
+func BuildAIOpsTriageAPNsMessage(in AIOpsTriageAPNsInput) (APNsOutboundMessage, error) {
+	triageID := strings.TrimSpace(in.TriageID)
+	if triageID == "" {
+		return APNsOutboundMessage{}, errors.New("triageID is required")
+	}
+	nodeID := proto.RedactPreview(in.NodeID, 64)
+	metric := proto.RedactPreview(in.MetricKind, 48)
+	title := proto.RedactPreview(in.Title, apnsMaxTitleRunes)
+	if title == "" {
+		if nodeID != "" && metric != "" {
+			title = proto.RedactPreview("AIOps Triage · "+nodeID+" ("+metric+")", apnsMaxTitleRunes)
+		} else {
+			title = "AIOps Read-Only Triage Ready"
+		}
+	}
+	summary := proto.RedactPreview(in.Summary, apnsMaxPreviewRunes)
+	if summary == "" {
+		summary = "Read-only diagnostic card ready. Open AirTTY to inspect and approve any fix."
+	}
+	deepLink := "airtty://aiops/" + url.PathEscape(triageID)
+	payload := APNsAIOpsTriagePayload{
+		APS: APNsActionableAPS{
+			Alert: &apnsAlertBody{
+				Title: title,
+				Body:  summary,
+			},
+			Sound:             "default",
+			Category:          APNsCategoryAIOpsTriage,
+			ThreadID:          boundAPNsCollapseID("aiops_" + nodeID),
+			InterruptionLevel: "time-sensitive",
+		},
+		TriageID:        triageID,
+		NodeID:          nodeID,
+		MetricKind:      metric,
+		SummaryRedacted: summary,
+		DeepLink:        deepLink,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	if err := ValidateAPNsPayloadNoRawSecrets(raw); err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	return APNsOutboundMessage{
+		PushType:   apnsPushTypeAlert,
+		Priority:   "10",
+		CollapseID: boundAPNsCollapseID("aiops_" + triageID),
 		TokenKind:  PushTokenKindAlert,
 		Payload:    raw,
 	}, nil

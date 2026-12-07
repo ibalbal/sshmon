@@ -35,6 +35,8 @@ type Config struct {
 	GrantTicketTTL      time.Duration // Finite short TTL for signed offline GrantTickets (default 12h, hard cap 24h)
 	LicenseKey          string        // Optional Ed25519-signed offline AirTTY license key (AIRTTY_LICENSE_KEY)
 	LicensePublicKey    string        // Optional base64 Ed25519 public key for offline license verification (AIRTTY_LICENSE_PUBKEY)
+	GitHubWebhookSecret string        // Optional server-level HMAC-SHA256 secret for POST /api/v1/webhooks/github
+	SentryWebhookSecret string        // Optional server-level HMAC-SHA256 secret for POST /api/v1/webhooks/sentry
 }
 
 // DefaultConfig returns production-ready defaults controllable by environment variables.
@@ -62,6 +64,8 @@ func DefaultConfig() Config {
 		GrantTicketTTL:      proto.DefaultGrantTicketTTL,
 		LicenseKey:          envOrDefault("AIRTTY_LICENSE_KEY", envOrDefault("SSHMON_LICENSE_KEY", "")),
 		LicensePublicKey:    envOrDefault("AIRTTY_LICENSE_PUBKEY", envOrDefault("SSHMON_LICENSE_PUBKEY", "")),
+		GitHubWebhookSecret: envOrDefault("AIRTTY_GITHUB_WEBHOOK_SECRET", ""),
+		SentryWebhookSecret: envOrDefault("AIRTTY_SENTRY_WEBHOOK_SECRET", ""),
 	}
 }
 

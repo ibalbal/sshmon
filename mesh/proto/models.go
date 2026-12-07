@@ -204,17 +204,18 @@ type SubnetPolicy struct {
 }
 
 type NodeSelfPolicy struct {
-	AllowHostMetrics   bool         `json:"allowHostMetrics"`
-	AllowHostPTY       bool         `json:"allowHostPTY"`
-	AllowHostSSH       bool         `json:"allowHostSSH"`
-	HostSSHPort        int          `json:"hostSSHPort,omitempty"`
-	HostSSHUser        string       `json:"hostSSHUser,omitempty"`
-	AllowLocalForwards bool         `json:"allowLocalForwards"`
-	LocalForwardPorts  []int        `json:"localForwardPorts,omitempty"`
-	ActAsConnector     bool         `json:"actAsConnector"`
-	SubnetPolicy       SubnetPolicy `json:"subnetPolicy"`
-	SignedAt           int64        `json:"signedAt,omitempty"`
-	Signature          string       `json:"signature,omitempty"`
+	AllowHostMetrics         bool         `json:"allowHostMetrics"`
+	AllowHostPTY             bool         `json:"allowHostPTY"`
+	AllowHostSSH             bool         `json:"allowHostSSH"`
+	HostSSHPort              int          `json:"hostSSHPort,omitempty"`
+	HostSSHUser              string       `json:"hostSSHUser,omitempty"`
+	AllowLocalForwards       bool         `json:"allowLocalForwards"`
+	LocalForwardPorts        []int        `json:"localForwardPorts,omitempty"`
+	AllowReadOnlyTriageAgent bool         `json:"allowReadOnlyTriageAgent,omitempty"`
+	ActAsConnector           bool         `json:"actAsConnector"`
+	SubnetPolicy             SubnetPolicy `json:"subnetPolicy"`
+	SignedAt                 int64        `json:"signedAt,omitempty"`
+	Signature                string       `json:"signature,omitempty"`
 }
 
 func (p NodeSelfPolicy) EffectiveHostSSHPort() int {
@@ -245,38 +246,39 @@ type NetPreferences struct {
 }
 
 type NodeInfo struct {
-	ID                 string              `json:"id"`
-	OwnerUserID        string              `json:"ownerUserId"`
-	OwnerUsername      string              `json:"ownerUsername"`
-	Name               string              `json:"name"`
-	Hostname           string              `json:"hostname"`
-	OSType             string              `json:"osType"` // "darwin", "linux", "windows"
-	Version            string              `json:"version"`
-	PublicKey          string              `json:"publicKey"` // base64 raw Ed25519 (32 bytes)
-	KeyFingerprint     string              `json:"keyFingerprint,omitempty"`
-	KeyVerified        bool                `json:"keyVerified,omitempty"`
-	PendingApproval    bool                `json:"pendingApproval,omitempty"`
-	NATType            NATType             `json:"natType"`
-	HomeRelayID        string              `json:"homeRelayId,omitempty"`
-	Online             bool                `json:"online"`
-	Endpoints          []CandidateEndpoint `json:"endpoints,omitempty"`
-	LANSubnets         []string            `json:"lanSubnets,omitempty"` // auto-detected physical LAN CIDRs on node
-	AllowHostMetrics   bool                `json:"allowHostMetrics"`
-	AllowHostPTY       bool                `json:"allowHostPTY"`
-	AllowHostSSH       bool                `json:"allowHostSSH"`
-	HostSSHPort        int                 `json:"hostSSHPort,omitempty"`
-	HostSSHUser        string              `json:"hostSSHUser,omitempty"`
-	AllowLocalForwards bool                `json:"allowLocalForwards"`
-	LocalForwardPorts  []int               `json:"localForwardPorts,omitempty"`
-	ActAsConnector     bool                `json:"actAsConnector"`
-	SubnetPolicy       SubnetPolicy        `json:"subnetPolicy"`
-	PolicySignedAt     int64               `json:"policySignedAt,omitempty"`
-	PolicySignature    string              `json:"policySignature,omitempty"`
-	IsSharedWithMe     bool                `json:"isSharedWithMe,omitempty"`
-	GrantID            string              `json:"grantId,omitempty"`
-	GrantTicket        string              `json:"grantTicket,omitempty"` // signed ticket if shared
-	LastSeenAt         time.Time           `json:"lastSeenAt"`
-	CreatedAt          time.Time           `json:"createdAt"`
+	ID                       string              `json:"id"`
+	OwnerUserID              string              `json:"ownerUserId"`
+	OwnerUsername            string              `json:"ownerUsername"`
+	Name                     string              `json:"name"`
+	Hostname                 string              `json:"hostname"`
+	OSType                   string              `json:"osType"` // "darwin", "linux", "windows"
+	Version                  string              `json:"version"`
+	PublicKey                string              `json:"publicKey"` // base64 raw Ed25519 (32 bytes)
+	KeyFingerprint           string              `json:"keyFingerprint,omitempty"`
+	KeyVerified              bool                `json:"keyVerified,omitempty"`
+	PendingApproval          bool                `json:"pendingApproval,omitempty"`
+	NATType                  NATType             `json:"natType"`
+	HomeRelayID              string              `json:"homeRelayId,omitempty"`
+	Online                   bool                `json:"online"`
+	Endpoints                []CandidateEndpoint `json:"endpoints,omitempty"`
+	LANSubnets               []string            `json:"lanSubnets,omitempty"` // auto-detected physical LAN CIDRs on node
+	AllowHostMetrics         bool                `json:"allowHostMetrics"`
+	AllowHostPTY             bool                `json:"allowHostPTY"`
+	AllowHostSSH             bool                `json:"allowHostSSH"`
+	HostSSHPort              int                 `json:"hostSSHPort,omitempty"`
+	HostSSHUser              string              `json:"hostSSHUser,omitempty"`
+	AllowLocalForwards       bool                `json:"allowLocalForwards"`
+	LocalForwardPorts        []int               `json:"localForwardPorts,omitempty"`
+	AllowReadOnlyTriageAgent bool                `json:"allowReadOnlyTriageAgent,omitempty"`
+	ActAsConnector           bool                `json:"actAsConnector"`
+	SubnetPolicy             SubnetPolicy        `json:"subnetPolicy"`
+	PolicySignedAt           int64               `json:"policySignedAt,omitempty"`
+	PolicySignature          string              `json:"policySignature,omitempty"`
+	IsSharedWithMe           bool                `json:"isSharedWithMe,omitempty"`
+	GrantID                  string              `json:"grantId,omitempty"`
+	GrantTicket              string              `json:"grantTicket,omitempty"` // signed ticket if shared
+	LastSeenAt               time.Time           `json:"lastSeenAt"`
+	CreatedAt                time.Time           `json:"createdAt"`
 }
 
 type RegisterNodeRequest struct {
@@ -318,17 +320,18 @@ func PublicKeyFingerprint(pubB64 string) string {
 }
 
 type canonicalSelfPolicyPayload struct {
-	NodeID             string     `json:"nid"`
-	AllowHostMetrics   bool       `json:"hm"`
-	AllowHostPTY       bool       `json:"hp"`
-	AllowHostSSH       bool       `json:"hs,omitempty"`
-	HostSSHPort        int        `json:"hsp,omitempty"`
-	AllowLocalForwards bool       `json:"lf,omitempty"`
-	LocalForwardPorts  []int      `json:"lfp,omitempty"`
-	ActAsConnector     bool       `json:"ac"`
-	Mode               SubnetMode `json:"sm"`
-	AllowedRules       []string   `json:"sr,omitempty"`
-	SignedAt           int64      `json:"iat"`
+	NodeID                   string     `json:"nid"`
+	AllowHostMetrics         bool       `json:"hm"`
+	AllowHostPTY             bool       `json:"hp"`
+	AllowHostSSH             bool       `json:"hs,omitempty"`
+	HostSSHPort              int        `json:"hsp,omitempty"`
+	AllowLocalForwards       bool       `json:"lf,omitempty"`
+	LocalForwardPorts        []int      `json:"lfp,omitempty"`
+	AllowReadOnlyTriageAgent bool       `json:"ta,omitempty"`
+	ActAsConnector           bool       `json:"ac"`
+	Mode                     SubnetMode `json:"sm"`
+	AllowedRules             []string   `json:"sr,omitempty"`
+	SignedAt                 int64      `json:"iat"`
 }
 
 func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) ([]byte, error) {
@@ -357,17 +360,18 @@ func buildSelfPolicySignBytes(nodeID string, p NodeSelfPolicy, signedAt int64) (
 		canonHostSSHPort = p.HostSSHPort
 	}
 	raw, err := json.Marshal(canonicalSelfPolicyPayload{
-		NodeID:             strings.TrimSpace(nodeID),
-		AllowHostMetrics:   p.AllowHostMetrics,
-		AllowHostPTY:       p.AllowHostPTY,
-		AllowHostSSH:       p.AllowHostSSH,
-		HostSSHPort:        canonHostSSHPort,
-		AllowLocalForwards: p.AllowLocalForwards,
-		LocalForwardPorts:  normFwdPorts,
-		ActAsConnector:     p.ActAsConnector,
-		Mode:               mode,
-		AllowedRules:       rules,
-		SignedAt:           signedAt,
+		NodeID:                   strings.TrimSpace(nodeID),
+		AllowHostMetrics:         p.AllowHostMetrics,
+		AllowHostPTY:             p.AllowHostPTY,
+		AllowHostSSH:             p.AllowHostSSH,
+		HostSSHPort:              canonHostSSHPort,
+		AllowLocalForwards:       p.AllowLocalForwards,
+		LocalForwardPorts:        normFwdPorts,
+		AllowReadOnlyTriageAgent: p.AllowReadOnlyTriageAgent,
+		ActAsConnector:           p.ActAsConnector,
+		Mode:                     mode,
+		AllowedRules:             rules,
+		SignedAt:                 signedAt,
 	})
 	if err != nil {
 		return nil, err
