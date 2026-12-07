@@ -166,7 +166,7 @@ struct PixelSpritePickerView: View {
                         .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(10.0 / 11.0)
 
                     Text(role)
                         .font(.system(size: 10, weight: .regular))
@@ -218,8 +218,8 @@ struct PixelSpritePickerView: View {
         guard let rgba = PixelRGBA(hex: sprite.accentHex) else {
             return MonitorColor.mint
         }
-        // Darken bright accents slightly in light appearance so selection rings hold clear contrast.
-        let scale: Double = colorScheme == .light ? 0.80 : 1.0
+        // Darken bright accents in light appearance so all selection rings meet >= 3:1 contrast on #EEF0F4.
+        let scale: Double = colorScheme == .light ? 0.70 : 1.0
         return Color(
             .sRGB,
             red: (Double(rgba.r) / 255.0) * scale,

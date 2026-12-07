@@ -37,7 +37,7 @@ public enum PixelSpriteCatalog {
     private static let sharedBasePalette: [String: String] = [
         "k": "#171C28", // Deep indigo-plum ink outline
         "W": "#FFFFFF", // Pure specular white / checkmark stroke
-        "G": "#22C55E", // Completed badge emerald
+        "G": "#16A34A", // Completed badge emerald (3.30:1 vs #FFFFFF, 5.08:1 vs #1B1E22)
         "Y": "#FBBF24", // Waiting badge vivid amber
         "I": "#181004", // Waiting badge centered exclamation ink
         // Offline desaturated cool-slate ramp
@@ -51,7 +51,7 @@ public enum PixelSpriteCatalog {
 
     private static let sharedDarkOverrides: [String: String] = [
         "k": "#0B0E16",
-        "G": "#22C55E",
+        "G": "#16A34A",
         "Y": "#FCD34D",
         "0": "#5A687D",
         "1": "#404C5E",
@@ -1201,11 +1201,11 @@ public enum PixelSpriteCatalog {
                     "...kddk.kddk....",
                     "................"
                 ]),
-                // Frame 3: happy hover-bob up 1px + glowing mint prompt
+                // Frame 3: happy hover-bob up 1px + glowing mint prompt (closed top bulb outline)
                 PixelSpriteFrame([
+                    ".....kkk........",
                     "....kWWyk.......",
-                    ".....kok........",
-                    "..kkkkkkkkkk....",
+                    "..kkkkokkkkk....",
                     ".kHHHHHHHHcCk...",
                     ".kHvvvvvvvvCk.e.",
                     ".kHveqvvqevCk..e",

@@ -575,6 +575,7 @@ public enum PixelSpriteValidationError: Error, LocalizedError, Equatable, Sendab
     case emptyPack
     case tooManySprites(count: Int, maxCount: Int)
     case duplicateSpriteID(String)
+    case cannotReplaceBuiltInPack(String)
     case cannotOverrideBuiltInSprite(String)
     case invalidSpriteID(String)
     case unsupportedGridSize(spriteID: String, width: Int, height: Int)
@@ -604,6 +605,8 @@ public enum PixelSpriteValidationError: Error, LocalizedError, Equatable, Sendab
             return "Sprite pack contains \(count) sprites (limit \(maxCount))."
         case let .duplicateSpriteID(id):
             return "Duplicate sprite identifier '\(id)' in pack."
+        case let .cannotReplaceBuiltInPack(id):
+            return "Sprite pack cannot replace built-in pack '\(id)'."
         case let .cannotOverrideBuiltInSprite(id):
             return "Sprite pack cannot override built-in sprite '\(id)'."
         case let .invalidSpriteID(id):

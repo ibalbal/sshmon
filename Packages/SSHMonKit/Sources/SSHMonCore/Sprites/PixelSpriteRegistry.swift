@@ -117,7 +117,11 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        if !allowOverridingBuiltIn && pack.packID != builtInPackID {
+        guard pack.packID != builtInPackID else {
+            throw PixelSpriteValidationError.cannotReplaceBuiltInPack(pack.packID)
+        }
+
+        if !allowOverridingBuiltIn {
             for sprite in pack.sprites where builtInIDs.contains(sprite.id) {
                 throw PixelSpriteValidationError.cannotOverrideBuiltInSprite(sprite.id.rawValue)
             }

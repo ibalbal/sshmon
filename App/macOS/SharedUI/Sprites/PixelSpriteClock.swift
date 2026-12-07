@@ -89,9 +89,12 @@ final class PixelSpriteClock {
 
     private func startTimerIfNeeded() {
         guard timer == nil else { return }
-        let scheduled = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        let scheduled = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self, self.workingCount > 0 else { return }
+                guard let self, self.workingCount > 0 else {
+                    timer.invalidate()
+                    return
+                }
                 self.tick &+= 1
             }
         }

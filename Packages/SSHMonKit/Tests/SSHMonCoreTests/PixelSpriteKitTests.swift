@@ -286,10 +286,74 @@ final class PixelSpriteKitTests: XCTestCase {
         XCTAssertEqual(registry.allSprites.count, 8)
         XCTAssertEqual(registry.revision, rev)
 
-        // Opt-in built-in override works cleanly and keeps order/count.
+        // Spoofing the built-in packID must NEVER bypass override checks or wipe built-in sprites.
+        let spoofedBuiltInPack = makeValidCustomPackJSON(
+            packID: PixelSpriteCatalog.builtInPackID,
+            spriteID: "coder"
+        )
+        for allowOverride in [false, true] {
+            XCTAssertThrowsError(
+                try registry.loadPack(fromJSON: Data(spoofedBuiltInPack.utf8), allowOverridingBuiltIn: allowOverride)
+            ) { error in
+                XCTAssertEqual(
+                    error as? PixelSpriteValidationError,
+                    .cannotReplaceBuiltInPack(PixelSpriteCatalog.builtInPackID)
+                )
+            }
+            XCTAssertEqual(registry.allSprites.count, 8)
+            XCTAssertEqual(registry.sprite(for: .coder)?.displayName.en, "Studio Coder")
+            XCTAssertEqual(registry.revision, rev)
+        }
+
+        // Spoofing built-in packID with a fresh sprite ID must also be rejected (cannot wipe built-in catalog).
+        let wipeBuiltInAttempt = makeValidCustomPackJSON(
+            packID: PixelSpriteCatalog.builtInPackID,
+            spriteID: "wizard"
+        )
+        XCTAssertThrowsError(try registry.loadPack(fromJSON: Data(wipeBuiltInAttempt.utf8))) { error in
+            XCTAssertEqual(
+                error as? PixelSpriteValidationError,
+                .cannotReplaceBuiltInPack(PixelSpriteCatalog.builtInPackID)
+            )
+        }
+        XCTAssertEqual(registry.allSprites.count, 8)
+        XCTAssertEqual(registry.revision, rev)
+
+        // Opt-in built-in override via a distinct packID works cleanly, keeps order/count,
+        // and unloading restores the original built-in sprite.
         XCTAssertNoThrow(try registry.loadPack(fromJSON: Data(overrideAttempt.utf8), allowOverridingBuiltIn: true))
         XCTAssertEqual(registry.allSprites.count, 8)
         XCTAssertEqual(registry.sprite(for: .coder)?.displayName.en, "Terminal Wizard")
+        XCTAssertTrue(registry.unloadPack(packID: "community.test"))
+        XCTAssertEqual(registry.allSprites.count, 8)
+        XCTAssertEqual(registry.sprite(for: .coder)?.displayName.en, "Studio Coder")
+    }
+
+    func testCompletedBadgeAndPickerAccentContrastThresholds() throws {
+        let white = try XCTUnwrap(PixelRGBA(hex: "#FFFFFF"))
+        let darkBg = PixelSpriteAppearance.dark.referenceBackdrop
+        let lightBg = PixelSpriteAppearance.light.referenceBackdrop
+
+        for sprite in PixelSpriteCatalog.builtInPack.sprites {
+            let darkG = try XCTUnwrap(sprite.resolvedPalette(for: .dark)["G"])
+            let lightG = try XCTUnwrap(sprite.resolvedPalette(for: .light)["G"])
+            XCTAssertGreaterThanOrEqual(darkG.contrastRatio(against: white), 3.0, "\(sprite.id) dark G vs white check")
+            XCTAssertGreaterThanOrEqual(darkG.contrastRatio(against: darkBg), 3.0, "\(sprite.id) dark G vs #1B1E22")
+            XCTAssertGreaterThanOrEqual(lightG.contrastRatio(against: white), 4.5, "\(sprite.id) light G vs white check")
+
+            // Verify picker light-mode 0.70 accent scale meets >= 3:1 UI contrast on #EEF0F4.
+            let accent = try XCTUnwrap(PixelRGBA(hex: sprite.accentHex))
+            let scaledLightAccent = PixelRGBA(
+                r: UInt8((Double(accent.r) * 0.70).rounded()),
+                g: UInt8((Double(accent.g) * 0.70).rounded()),
+                b: UInt8((Double(accent.b) * 0.70).rounded())
+            )
+            XCTAssertGreaterThanOrEqual(
+                scaledLightAccent.contrastRatio(against: lightBg),
+                3.0,
+                "\(sprite.id) light picker accent contrast below 3:1 on #EEF0F4"
+            )
+        }
     }
 
     func testBuiltInPackCodableRoundTrip() throws {
