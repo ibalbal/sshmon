@@ -484,7 +484,6 @@ func newTestManagedSession(ringCap int, fake *fakePTYHandle) *managedPTYSession 
 		pty:          fake,
 		ringCap:      ringCap,
 		ring:         make([]byte, ringCap),
-		changed:      make(chan struct{}),
 		attachments:  make(map[uint64]*ptyAttachment),
 		writeMode:    proto.PTYWriteModeExclusive,
 		readLoopDone: make(chan struct{}),

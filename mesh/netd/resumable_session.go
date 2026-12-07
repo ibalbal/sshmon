@@ -31,7 +31,8 @@ type resumableSession struct {
 	rxHalfClosed  bool
 	backendEOF    bool
 	closed        bool
-	wakeCh        chan struct{}
+	txWakeCh      chan struct{} // cap-1 signal for single active serveAttachment TX loop
+	spaceWakeCh   chan struct{} // cap-1 signal for single readBackendLoop
 	attachGen     uint64
 	activeCancel  context.CancelFunc
 	activeStream  *BufferedStream
@@ -41,9 +42,12 @@ type resumableSession struct {
 	writeBackendMu sync.Mutex
 }
 
-func (s *resumableSession) wakeLocked() {
-	close(s.wakeCh)
-	s.wakeCh = make(chan struct{})
+func (s *resumableSession) signalTXWake() {
+	signalWakeChan(s.txWakeCh)
+}
+
+func (s *resumableSession) signalSpaceWake() {
+	signalWakeChan(s.spaceWakeCh)
 }
 
 func (s *resumableSession) terminate() {
@@ -62,7 +66,8 @@ func (s *resumableSession) terminate() {
 	bs := s.activeStream
 	s.activeStream = nil
 	s.activeDone = nil
-	s.wakeLocked()
+	s.signalTXWake()
+	s.signalSpaceWake()
 	s.mu.Unlock()
 
 	if s.manager != nil {
@@ -93,9 +98,8 @@ func (s *resumableSession) readBackendLoop() {
 	for {
 		s.mu.Lock()
 		for !s.closed && s.txRing.freeSpace() == 0 {
-			w := s.wakeCh
 			s.mu.Unlock()
-			<-w
+			<-s.spaceWakeCh
 			s.mu.Lock()
 		}
 		if s.closed {
@@ -110,7 +114,7 @@ func (s *resumableSession) readBackendLoop() {
 			s.mu.Lock()
 			if !s.closed {
 				s.txRing.append(buf[:n])
-				s.wakeLocked()
+				s.signalTXWake()
 			}
 			s.mu.Unlock()
 		}
@@ -118,7 +122,7 @@ func (s *resumableSession) readBackendLoop() {
 			s.mu.Lock()
 			if !s.closed {
 				s.backendEOF = true
-				s.wakeLocked()
+				s.signalTXWake()
 			}
 			s.mu.Unlock()
 			return
@@ -205,6 +209,8 @@ func (s *resumableSession) serveAttachment(
 		s.onDetach(myGen)
 		return
 	}
+	ackThreshold := resumableAckWindowThreshold(len(s.txRing.buf))
+	lastAckSent := s.rxTotal
 	resp := proto.StreamOpenResponse{
 		OK:               true,
 		LinkType:         linkType,
@@ -238,19 +244,80 @@ func (s *resumableSession) serveAttachment(
 	rxDone := make(chan struct{})
 	go func() {
 		defer close(rxDone)
-		s.runAttachmentRX(legCtx, legCancel, bs, fw)
+		s.runAttachmentRX(legCtx, legCancel, bs)
 	}()
+
+	var ackTimer *time.Timer
+	var ackTimerCh <-chan time.Time
+	var ackArmedAt time.Time
+	ackArmed := false
+	ackDue := false
+	armAckTimer := func() {
+		if ackArmed || ackDue {
+			return
+		}
+		if ackTimer == nil {
+			ackTimer = time.NewTimer(resumableAckDelay)
+		} else {
+			ackTimer.Reset(resumableAckDelay)
+		}
+		ackTimerCh = ackTimer.C
+		ackArmedAt = time.Now()
+		ackArmed = true
+	}
+	stopAckTimer := func() {
+		if ackTimer != nil && ackArmed {
+			if !ackTimer.Stop() {
+				select {
+				case <-ackTimer.C:
+				default:
+				}
+			}
+		}
+		ackTimerCh = nil
+		ackArmed = false
+		ackDue = false
+	}
+	defer stopAckTimer()
 
 	cursor := resumeOffset
 	sentHalfClose := false
 	chunk := make([]byte, resumableMaxFrameChunk)
 	for {
+		if ackArmed {
+			select {
+			case <-ackTimerCh:
+				ackTimerCh = nil
+				ackArmed = false
+				ackDue = true
+			default:
+			}
+		}
+
 		s.mu.Lock()
-		for !s.closed && legCtx.Err() == nil && cursor >= s.txRing.total && (!s.backendEOF || sentHalfClose) {
-			w := s.wakeCh
+		for !s.closed && legCtx.Err() == nil {
+			var unacked uint64
+			if s.rxTotal > lastAckSent {
+				unacked = s.rxTotal - lastAckSent
+			}
+			urgentAck := unacked >= ackThreshold || (s.rxHalfClosed && unacked > 0)
+			delayedAck := ackDue && unacked > 0
+			needData := cursor < s.txRing.total
+			needEOF := s.backendEOF && !sentHalfClose && cursor == s.txRing.total
+			bothDone := s.backendEOF && s.rxHalfClosed && s.txRing.base == s.txRing.total && sentHalfClose
+			if urgentAck || delayedAck || needData || needEOF || bothDone {
+				break
+			}
+			if unacked > 0 {
+				armAckTimer()
+			}
 			s.mu.Unlock()
 			select {
-			case <-w:
+			case <-s.txWakeCh:
+			case <-ackTimerCh:
+				ackTimerCh = nil
+				ackArmed = false
+				ackDue = true
 			case <-legCtx.Done():
 			}
 			s.mu.Lock()
@@ -258,6 +325,28 @@ func (s *resumableSession) serveAttachment(
 		if s.closed || legCtx.Err() != nil {
 			s.mu.Unlock()
 			break
+		}
+
+		var unacked uint64
+		if s.rxTotal > lastAckSent {
+			unacked = s.rxTotal - lastAckSent
+		}
+		urgentAck := unacked >= ackThreshold || (s.rxHalfClosed && unacked > 0)
+		staleAck := ackDue && unacked > 0 && time.Since(ackArmedAt) >= resumableAckMaxDelay
+		if urgentAck || staleAck {
+			ackVal := s.rxTotal
+			s.mu.Unlock()
+			var ackBuf [8]byte
+			binary.BigEndian.PutUint64(ackBuf[:], ackVal)
+			if werr := fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:]); werr != nil {
+				break
+			}
+			lastAckSent = ackVal
+			stopAckTimer()
+			continue
+		}
+		if unacked > 0 {
+			armAckTimer()
 		}
 		if cursor < s.txRing.total {
 			n, cerr := s.txRing.copyAt(cursor, chunk)
@@ -272,6 +361,18 @@ func (s *resumableSession) serveAttachment(
 			cursor += uint64(n)
 			continue
 		}
+		if ackDue && unacked > 0 {
+			ackVal := s.rxTotal
+			s.mu.Unlock()
+			var ackBuf [8]byte
+			binary.BigEndian.PutUint64(ackBuf[:], ackVal)
+			if werr := fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:]); werr != nil {
+				break
+			}
+			lastAckSent = ackVal
+			stopAckTimer()
+			continue
+		}
 		if s.backendEOF && !sentHalfClose {
 			finalTX := s.txRing.total
 			s.mu.Unlock()
@@ -282,6 +383,13 @@ func (s *resumableSession) serveAttachment(
 			}
 			sentHalfClose = true
 			continue
+		}
+		if s.backendEOF && s.rxHalfClosed && s.txRing.base == s.txRing.total && sentHalfClose {
+			s.mu.Unlock()
+			_ = bs.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+			_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
+			s.terminate()
+			break
 		}
 		s.mu.Unlock()
 	}
@@ -294,11 +402,8 @@ func (s *resumableSession) serveAttachment(
 	s.onDetach(myGen)
 }
 
-func (s *resumableSession) runAttachmentRX(legCtx context.Context, legCancel context.CancelFunc, bs *BufferedStream, fw *PTYFrameWriter) {
+func (s *resumableSession) runAttachmentRX(legCtx context.Context, legCancel context.CancelFunc, bs *BufferedStream) {
 	var scratch []byte
-	s.mu.Lock()
-	lastAckSent := s.rxTotal
-	s.mu.Unlock()
 
 	for {
 		if legCtx.Err() != nil {
@@ -341,32 +446,23 @@ func (s *resumableSession) runAttachmentRX(legCtx context.Context, legCancel con
 			if doHalfClose {
 				s.rxHalfClosed = true
 			}
-			s.wakeLocked()
+			s.signalTXWake()
 			s.mu.Unlock()
 			if doHalfClose {
 				closeWriteBackend(s.backend)
-			}
-			if curRX-lastAckSent >= resumableAckThreshold || bs.br.Buffered() == 0 {
-				var ackBuf [8]byte
-				binary.BigEndian.PutUint64(ackBuf[:], curRX)
-				if fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:]) == nil {
-					lastAckSent = curRX
-				}
 			}
 
 		case proto.ResumableFrameAck:
 			if len(payload) >= 8 {
 				ackOff := binary.BigEndian.Uint64(payload[:8])
 				s.mu.Lock()
-				s.txRing.ack(ackOff)
-				bothDone := s.backendEOF && s.rxHalfClosed && s.txRing.base == s.txRing.total
-				s.wakeLocked()
-				s.mu.Unlock()
-				if bothDone {
-					_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
-					s.terminate()
-					return
+				if s.txRing.ack(ackOff) {
+					s.signalSpaceWake()
 				}
+				if s.backendEOF && s.rxHalfClosed && s.txRing.base == s.txRing.total {
+					s.signalTXWake()
+				}
+				s.mu.Unlock()
 			}
 
 		case proto.ResumableFrameHalfClose:
@@ -379,16 +475,10 @@ func (s *resumableSession) runAttachmentRX(legCtx context.Context, legCancel con
 				if doHalfClose {
 					s.rxHalfClosed = true
 				}
-				bothDone := s.backendEOF && s.rxHalfClosed && s.txRing.base == s.txRing.total
-				s.wakeLocked()
+				s.signalTXWake()
 				s.mu.Unlock()
 				if doHalfClose {
 					closeWriteBackend(s.backend)
-				}
-				if bothDone {
-					_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
-					s.terminate()
-					return
 				}
 			}
 

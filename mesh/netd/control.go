@@ -1016,6 +1016,60 @@ func parseUint64Query(raw string) uint64 {
 	return v
 }
 
+func sanitizePTYClientInstanceID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 128 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.') {
+			return ""
+		}
+	}
+	return s
+}
+
+func newPTYClientInstanceID() string {
+	var b [12]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("cli-%d", time.Now().UnixNano())
+	}
+	return "cli-" + hex.EncodeToString(b[:])
+}
+
+func shouldUseRelayPTYHotMigrationBridge(sessionID string, entry *peerConnEntry) bool {
+	return sessionID != "" && entry != nil && entry.linkType == proto.LinkRelay
+}
+
+func sanitizeTerminalNoticeText(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func formatPTYControlDeniedNotice(ctrl proto.PTYControlPayload) string {
+	reason := sanitizeTerminalNoticeText(ctrl.Reason)
+	if reason == "" {
+		reason = "write control is held by another attachment"
+	}
+	device := sanitizeTerminalNoticeText(ctrl.ControllerDeviceName)
+	if device != "" {
+		return fmt.Sprintf("\r\n[sshmon] read-only observer (%s; controller: %s)\r\n", reason, device)
+	}
+	return fmt.Sprintf("\r\n[sshmon] read-only observer (%s)\r\n", reason)
+}
+
 func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
@@ -1032,14 +1086,26 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	term := sanitizeTerm(q.Get("term"))
 	sessionID := sanitizePTYSessionID(q.Get("sessionId"))
 	resumeOffset := parseUint64Query(q.Get("resumeOffset"))
+	clientInstanceID := sanitizePTYClientInstanceID(q.Get("clientInstanceId"))
+	var attachMode string
+	if rawAttachMode := strings.TrimSpace(q.Get("attachMode")); rawAttachMode != "" {
+		var modeErr error
+		attachMode, modeErr = normalizePTYAttachMode(rawAttachMode)
+		if modeErr != nil {
+			writeControlError(w, http.StatusBadRequest, modeErr)
+			return
+		}
+	}
 
 	qstream, resp, err := d.OpenPeerStream(r.Context(), peerID, proto.StreamOpenRequest{
-		Kind:         proto.StreamPeerPTY,
-		Cols:         cols,
-		Rows:         rows,
-		Term:         term,
-		SessionID:    sessionID,
-		ResumeOffset: resumeOffset,
+		Kind:             proto.StreamPeerPTY,
+		Cols:             cols,
+		Rows:             rows,
+		Term:             term,
+		SessionID:        sessionID,
+		ResumeOffset:     resumeOffset,
+		AttachMode:       attachMode,
+		ClientInstanceID: clientInstanceID,
 	})
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
@@ -1054,12 +1120,18 @@ func (d *Daemon) handleBridgePTY(w http.ResponseWriter, r *http.Request) {
 	if resp.LinkType != "" {
 		headers[bridgeLinkTypeHeader] = string(resp.LinkType)
 	}
+	if resp.Role != "" {
+		headers["X-SSHMon-Role"] = resp.Role
+	}
+	if resp.WriteMode != "" {
+		headers["X-SSHMon-Write-Mode"] = resp.WriteMode
+	}
 	uconn, err := upgradeUnixConnWithHeaders(w, headers)
 	if err != nil {
 		_ = qstream.Close()
 		return
 	}
-	if sessionID != "" && qstream.entry != nil && qstream.entry.canUpgradeToBetterDirect() {
+	if shouldUseRelayPTYHotMigrationBridge(sessionID, qstream.entry) {
 		upCh, unsub := d.subscribeConnUpgrade(peerID, qstream.entry)
 		defer unsub()
 		bridgeRelayPTYWithHotMigration(uconn, qstream, upCh)
@@ -1422,9 +1494,21 @@ func isFatalPTYAttachError(err error) bool {
 }
 
 // RunAttachPTYWithSession attaches to a remote PEER_PTY stream. When sessionID is non-empty,
-// the remote daemon maintains a persistent PTY with a 256 KB replay ring buffer so transient
+// the remote daemon maintains a persistent PTY with a replay ring buffer so transient
 // QUIC / Wi-Fi / relay interruptions transparently reattach without killing the remote shell.
 func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, sessionID string, stdin *os.File, stdout io.Writer) (int, error) {
+	return runAttachPTYWithDialer(ctx, peerID, sessionID, stdin, stdout, func(dialCtx context.Context, pathAndQuery string) (*clientBridgeConn, error) {
+		return dialControlBridge(dialCtx, controlSocket, pathAndQuery)
+	})
+}
+
+func runAttachPTYWithDialer(
+	ctx context.Context,
+	peerID, sessionID string,
+	stdin *os.File,
+	stdout io.Writer,
+	dialFn func(context.Context, string) (*clientBridgeConn, error),
+) (int, error) {
 	if strings.TrimSpace(peerID) == "" {
 		return 1, errors.New("--peer is required")
 	}
@@ -1491,16 +1575,25 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 	defer stopResizeWatch()
 
 	const (
-		ptyKeepaliveInterval = 20 * time.Second
-		maxMissedPTYPongs    = 3
-		maxReconnectWindow   = 10 * time.Minute
+		ptyKeepaliveInterval    = 20 * time.Second
+		maxMissedPTYPongs       = 3
+		maxReconnectWindow      = 10 * time.Minute
+		controlDeniedNoticeRate = 2 * time.Second
 	)
+
+	var clientInstanceID string
+	if sessionID != "" {
+		clientInstanceID = newPTYClientInstanceID()
+	}
 
 	var receivedBytes uint64
 	var pendingStdin []byte
 	hasConnectedOnce := false
+	wasController := false
 	backoff := 400 * time.Millisecond
 	var disconnectSince time.Time
+	var lastDeniedNotice string
+	var lastDeniedAt time.Time
 
 	for {
 		cols, rows := currentWinSize()
@@ -1511,12 +1604,14 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		q.Set("term", term)
 		if sessionID != "" {
 			q.Set("sessionId", sessionID)
+			q.Set("clientInstanceId", clientInstanceID)
+			q.Set("attachMode", proto.PTYAttachAttach)
 			if hasConnectedOnce {
 				q.Set("resumeOffset", strconv.FormatUint(receivedBytes, 10))
 			}
 		}
 
-		bc, err := dialControlBridge(ctx, controlSocket, "/v1/bridge/pty?"+q.Encode())
+		bc, err := dialFn(ctx, "/v1/bridge/pty?"+q.Encode())
 		if err != nil {
 			if ctx.Err() != nil {
 				return 0, nil
@@ -1548,7 +1643,14 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 
 		resumedHeader := strings.EqualFold(strings.TrimSpace(bc.headers.Get("X-SSHMon-Resumed")), "true")
 		baseOffset := parseUint64Query(bc.headers.Get("X-SSHMon-Base-Offset"))
-		if hasConnectedOnce {
+		currentOffset := parseUint64Query(bc.headers.Get("X-SSHMon-Current-Offset"))
+		roleHeader := strings.TrimSpace(bc.headers.Get("X-SSHMon-Role"))
+		if !hasConnectedOnce {
+			receivedBytes = baseOffset
+			if roleHeader == proto.PTYRoleController || (roleHeader == "" && !resumedHeader) {
+				wasController = true
+			}
+		} else {
 			if !resumedHeader {
 				// Remote daemon either restarted or is an older version without resumable sessions;
 				// abort cleanly instead of dropping the user into a surprise fresh shell.
@@ -1564,6 +1666,11 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 					_ = bc.Close()
 					return 1, err
 				}
+			} else if currentOffset > 0 && receivedBytes > currentOffset {
+				receivedBytes = currentOffset
+			}
+			if roleHeader == proto.PTYRoleController {
+				wasController = true
 			}
 		}
 
@@ -1600,7 +1707,8 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 			}
 		}()
 
-		// Forward stdin, SIGWINCH, and periodic keepalive pings over this active bridge attempt.
+		// Forward stdin, SIGWINCH, control recovery, and periodic keepalive pings over this active bridge attempt.
+		claimCh := make(chan struct{}, 1)
 		fwdDone := make(chan struct{})
 		go func(startCols, startRows uint16) {
 			defer close(fwdDone)
@@ -1616,12 +1724,24 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 			var lastPingSentNs int64
 			missedPongs := 0
 			lastCols, lastRows := startCols, startRows
+			eofCh := stdinEOF
 			for {
 				select {
 				case <-attemptDone:
 					return
 				case <-ctx.Done():
 					return
+				case <-claimCh:
+					c, r := currentWinSize()
+					lastCols, lastRows = c, r
+					if err := fw.WriteControl(proto.PTYControlPayload{
+						Action: proto.PTYControlClaimControl,
+						Cols:   c,
+						Rows:   r,
+					}); err != nil {
+						_ = bc.Close()
+						return
+					}
 				case data := <-stdinCh:
 					if len(data) > 0 {
 						if err := fw.WriteData(data); err != nil {
@@ -1630,12 +1750,13 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 							return
 						}
 					}
-				case <-stdinEOF:
+				case <-eofCh:
 					// In legacy mode with piped stdin, signal half-close write so tests complete cleanly.
 					if sessionID == "" {
 						_ = bc.CloseWrite()
+						return
 					}
-					return
+					eofCh = nil
 				case <-winResizeCh:
 					c, r := currentWinSize()
 					if c != lastCols || r != lastRows {
@@ -1670,6 +1791,8 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 		var exited bool
 		var migrated bool
 		var exitCode int
+		var pendingRecoverySkip int
+		claimedControlThisAttempt := false
 		readScratch := make([]byte, 0, 16*1024)
 		for {
 			var ft byte
@@ -1690,7 +1813,62 @@ func RunAttachPTYWithSession(ctx context.Context, controlSocket, peerID, session
 						<-fwdDone
 						return 1, err
 					}
-					receivedBytes += uint64(len(payload))
+					counted := len(payload)
+					if pendingRecoverySkip > 0 {
+						if counted <= pendingRecoverySkip {
+							pendingRecoverySkip -= counted
+							counted = 0
+						} else {
+							counted -= pendingRecoverySkip
+							pendingRecoverySkip = 0
+						}
+					}
+					receivedBytes += uint64(counted)
+				}
+			case proto.PTYFrameControl:
+				var ctrl proto.PTYControlPayload
+				if json.Unmarshal(payload, &ctrl) == nil {
+					switch ctrl.Action {
+					case proto.PTYControlOverflowReset:
+						if ctrl.BaseOffset > receivedBytes {
+							receivedBytes = ctrl.BaseOffset
+						}
+						if ctrl.RecoveryBytes > 0 {
+							pendingRecoverySkip = ctrl.RecoveryBytes
+						}
+					case proto.PTYControlPresenceUpdate:
+						if ctrl.YourRole == proto.PTYRoleController {
+							wasController = true
+						} else if ctrl.YourRole == proto.PTYRoleObserver && ctrl.ControllerID != 0 {
+							wasController = false
+						}
+					case proto.PTYControlDenied:
+						if ctrl.ControllerID == 0 && wasController && !claimedControlThisAttempt {
+							// Recover once when this client previously held controller role and an
+							// early reconnect race left the session uncontrolled (controllerID == 0).
+							claimedControlThisAttempt = true
+							select {
+							case claimCh <- struct{}{}:
+							default:
+							}
+						} else {
+							if ctrl.ControllerID != 0 {
+								wasController = false
+							}
+							notice := formatPTYControlDeniedNotice(ctrl)
+							now := time.Now()
+							if notice != lastDeniedNotice || now.Sub(lastDeniedAt) >= controlDeniedNoticeRate {
+								lastDeniedNotice = notice
+								lastDeniedAt = now
+								if err := writeAll(stdout, []byte(notice)); err != nil {
+									close(attemptDone)
+									sendExplicitClose()
+									<-fwdDone
+									return 1, err
+								}
+							}
+						}
+					}
 				}
 			case proto.PTYFramePong:
 				// keepalive ack recorded via lastRecvNs

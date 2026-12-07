@@ -621,7 +621,6 @@ type managedPTYSession struct {
 	ringStart     int
 	ringLen       int
 	totalBytes    uint64
-	changed       chan struct{}
 	spaceCh       chan struct{}
 	attachments   map[uint64]*ptyAttachment
 	controllerID  uint64
@@ -1042,7 +1041,6 @@ func (m *ptySessionManager) getOrCreateWithOptions(
 		pty:          ptyH,
 		ringCap:      ringCap,
 		ring:         make([]byte, ringCap),
-		changed:      make(chan struct{}),
 		attachments:  make(map[uint64]*ptyAttachment),
 		writeMode:    writeMode,
 		cols:         cols,
@@ -1479,10 +1477,6 @@ func (s *managedPTYSession) snapshotInfo() (proto.ManagedPTYSessionInfo, bool) {
 }
 
 func (s *managedPTYSession) broadcastLocked() {
-	if s.changed != nil {
-		close(s.changed)
-		s.changed = make(chan struct{})
-	}
 	for _, att := range s.attachments {
 		att.signalWake()
 	}
@@ -1912,9 +1906,13 @@ func (s *managedPTYSession) attachWithCaller(
 				continue
 			}
 			samePeer := false
-			if nodeID != "" && existing.nodeID != "" {
+			bothHaveNode := nodeID != "" && existing.nodeID != ""
+			bothHavePub := len(pubCopy) > 0 && len(existing.pub) > 0
+			if bothHaveNode && bothHavePub {
+				samePeer = existing.nodeID == nodeID && subtle.ConstantTimeCompare(existing.pub, pubCopy) == 1
+			} else if bothHaveNode {
 				samePeer = existing.nodeID == nodeID
-			} else if len(pubCopy) > 0 && len(existing.pub) > 0 {
+			} else if bothHavePub {
 				samePeer = subtle.ConstantTimeCompare(existing.pub, pubCopy) == 1
 			}
 			if samePeer {
@@ -1925,14 +1923,28 @@ func (s *managedPTYSession) attachWithCaller(
 			}
 		}
 	} else if req.ResumeOffset > 0 && attachMode == proto.PTYAttachAttach && len(pubCopy) > 0 {
+		var fallbackID uint64
+		var fallback *ptyAttachment
 		for id, existing := range s.attachments {
-			if existing.clientInstanceID == "" && len(existing.pub) > 0 &&
-				subtle.ConstantTimeCompare(existing.pub, pubCopy) == 1 {
+			if existing.clientInstanceID != "" || len(existing.pub) == 0 ||
+				subtle.ConstantTimeCompare(existing.pub, pubCopy) != 1 {
+				continue
+			}
+			if existing.gen == s.controllerID {
 				prevLeg = existing
 				existing.streamCancelled = true
 				delete(s.attachments, id)
 				break
 			}
+			if fallback == nil {
+				fallbackID = id
+				fallback = existing
+			}
+		}
+		if prevLeg == nil && fallback != nil {
+			prevLeg = fallback
+			fallback.streamCancelled = true
+			delete(s.attachments, fallbackID)
 		}
 	}
 
@@ -1957,9 +1969,15 @@ func (s *managedPTYSession) attachWithCaller(
 		}
 		s.controllerID = gen
 	default:
-		if prevLeg != nil && s.controllerID == prevLeg.gen {
-			role = proto.PTYRoleController
-			s.controllerID = gen
+		if prevLeg != nil {
+			if s.controllerID == prevLeg.gen {
+				role = proto.PTYRoleController
+				s.controllerID = gen
+			} else {
+				// Preserve observer role when replacing an observer's own leg so a
+				// migrating/reconnecting observer is never auto-promoted if controllerID == 0.
+				role = proto.PTYRoleObserver
+			}
 		} else if s.controllerID == 0 {
 			role = proto.PTYRoleController
 			s.controllerID = gen

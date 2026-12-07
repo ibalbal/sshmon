@@ -35,6 +35,65 @@ type sshExecExitPayload struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// shouldInvalidateSSHPoolOnSessionError returns true only when err indicates the underlying
+// multiplexed SSH transport is broken or already closed. Channel/session-open rejections such as
+// OpenSSH MaxSessions (*ssh.OpenChannelError) or rejected exec requests travel over a healthy
+// encrypted transport and must NOT evict live sibling sessions sharing the pooled connection.
+func shouldInvalidateSSHPoolOnSessionError(pc *sshcore.PooledClient, err error) bool {
+	if err == nil {
+		return false
+	}
+	if pc != nil && !pc.IsAlive() {
+		return true
+	}
+	var openErr *ssh.OpenChannelError
+	if errors.As(err, &openErr) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "ssh: rejected:") ||
+		strings.Contains(lower, "maxsessions") ||
+		strings.Contains(lower, "resource shortage") ||
+		strings.Contains(lower, "channel open failed") ||
+		strings.Contains(lower, "administratively prohibited") ||
+		strings.Contains(lower, "ssh: command ") ||
+		strings.Contains(lower, "could not start command") ||
+		strings.Contains(lower, "request failed") {
+		return false
+	}
+	if strings.Contains(lower, "eof") ||
+		strings.Contains(lower, "closed network connection") ||
+		strings.Contains(lower, "broken pipe") ||
+		strings.Contains(lower, "connection reset") ||
+		strings.Contains(lower, "connection aborted") ||
+		strings.Contains(lower, "ssh: disconnect") ||
+		strings.Contains(lower, "handshake failed") ||
+		strings.Contains(lower, "connection lost") ||
+		strings.Contains(lower, "not connected") ||
+		strings.Contains(lower, "mac error") ||
+		strings.Contains(lower, "packet too large") {
+		return true
+	}
+	return false
+}
+
+func bulkPoolConnection(req sshcore.ConnectionRequest) sshcore.ConnectionRequest {
+	if strings.TrimSpace(req.PoolLane) == "" {
+		req.PoolLane = sshcore.PoolLaneBulk
+	}
+	return req
+}
+
 // ============================================================================
 // Server-Side Hijacked Native SSH Stream Bridges
 // ============================================================================
@@ -87,7 +146,9 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := pc.Client().NewSession()
 	if err != nil {
-		pc.Invalidate()
+		if shouldInvalidateSSHPoolOnSessionError(pc, err) {
+			pc.Invalidate()
+		}
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -218,10 +279,7 @@ func (d *Daemon) handleBridgeSSHSFTP(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(ticket.PromptSessionID)
 	}
 
-	connReq := ticket.Connection
-	if strings.TrimSpace(connReq.PoolLane) == "" {
-		connReq.PoolLane = sshcore.PoolLaneBulk
-	}
+	connReq := bulkPoolConnection(ticket.Connection)
 	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
@@ -231,7 +289,9 @@ func (d *Daemon) handleBridgeSSHSFTP(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := pc.Client().NewSession()
 	if err != nil {
-		pc.Invalidate()
+		if shouldInvalidateSSHPoolOnSessionError(pc, err) {
+			pc.Invalidate()
+		}
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -308,7 +368,8 @@ func (d *Daemon) handleBridgeSSHMonitor(w http.ResponseWriter, r *http.Request) 
 	}
 	slowScript := strings.TrimSpace(ticket.SlowScript)
 
-	pc, err := d.NativeSSH().pool.Acquire(r.Context(), ticket.Connection, d.sshDialOptions(ticket.PromptSessionID))
+	connReq := bulkPoolConnection(ticket.Connection)
+	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
@@ -317,7 +378,9 @@ func (d *Daemon) handleBridgeSSHMonitor(w http.ResponseWriter, r *http.Request) 
 
 	basicSess, basicOut, err := startCollectorSSHSession(pc.Client(), basicScript)
 	if err != nil {
-		pc.Invalidate()
+		if shouldInvalidateSSHPoolOnSessionError(pc, err) {
+			pc.Invalidate()
+		}
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -543,7 +606,8 @@ func (d *Daemon) handleBridgeSSHExec(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancelExec()
 
-	pc, err := d.NativeSSH().pool.Acquire(execCtx, ticket.Connection, d.sshDialOptions(ticket.PromptSessionID))
+	connReq := bulkPoolConnection(ticket.Connection)
+	pc, err := d.NativeSSH().pool.Acquire(execCtx, connReq, d.sshDialOptions(ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
@@ -552,7 +616,9 @@ func (d *Daemon) handleBridgeSSHExec(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := pc.Client().NewSession()
 	if err != nil {
-		pc.Invalidate()
+		if shouldInvalidateSSHPoolOnSessionError(pc, err) {
+			pc.Invalidate()
+		}
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
@@ -768,8 +834,12 @@ func RunSSHPTY(ctx context.Context, controlSocket, ticket string, stdin *os.File
 		}()
 	}
 
+	readScratch := make([]byte, 0, 16*1024)
 	for {
-		ft, payload, rerr := ReadPTYFrame(bc)
+		var ft byte
+		var payload []byte
+		var rerr error
+		ft, payload, readScratch, rerr = ReadPTYFrameInto(bc, readScratch)
 		if rerr != nil {
 			if ctx.Err() != nil {
 				return 0, nil

@@ -65,15 +65,23 @@ func (c *ResumableClientStream) reconnectLeg(resumeOffset uint64, fastUpgrade bo
 		}
 
 		timer := time.NewTimer(backoff)
-		c.mu.Lock()
-		w := c.wakeCh
-		c.mu.Unlock()
 		select {
 		case <-c.daemon.ctx.Done():
-			timer.Stop()
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
 			return nil, proto.StreamOpenResponse{}, net.ErrClosed
-		case <-w:
-			timer.Stop()
+		case <-c.closedCh:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return nil, proto.StreamOpenResponse{}, net.ErrClosed
 		case <-timer.C:
 		}
 		if backoff < 800*time.Millisecond {
@@ -92,7 +100,9 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 		txCursor = c.txRing.base
 	}
 	initConsumed := c.rxConsumed
-	c.wakeLocked()
+	ackThreshold := resumableAckWindowThreshold(len(c.txRing.buf))
+	c.wakeWriteLocked()
+	c.signalTXWake()
 	c.mu.Unlock()
 
 	fw := NewPTYFrameWriter(leg)
@@ -135,15 +145,16 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 				c.mu.Lock()
 				c.rxBuf = append(c.rxBuf, payload...)
 				c.rxReceived += uint64(len(payload))
-				c.wakeLocked()
+				c.wakeReadLocked()
 				c.mu.Unlock()
 
 			case proto.ResumableFrameAck:
 				if len(payload) >= 8 {
 					ackOff := binary.BigEndian.Uint64(payload[:8])
 					c.mu.Lock()
-					c.txRing.ack(ackOff)
-					c.wakeLocked()
+					if c.txRing.ack(ackOff) {
+						c.wakeWriteLocked()
+					}
 					c.mu.Unlock()
 				}
 
@@ -155,21 +166,57 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 					c.rxFinalOffset = finalOff
 					if c.localHalfClosed && c.rxReceived >= finalOff && c.txRing.base == c.txRing.total {
 						c.remoteClosed = true
+						c.wakeAllLocked()
+					} else {
+						c.wakeReadLocked()
+						c.signalTXWake()
 					}
-					c.wakeLocked()
 					c.mu.Unlock()
 				}
 
 			case proto.ResumableFrameClose:
 				c.mu.Lock()
 				c.remoteClosed = true
-				c.wakeLocked()
+				c.wakeAllLocked()
 				c.mu.Unlock()
 				legCancel()
 				return
 			}
 		}
 	}()
+
+	var ackTimer *time.Timer
+	var ackTimerCh <-chan time.Time
+	var ackArmedAt time.Time
+	ackArmed := false
+	ackDue := false
+	armAckTimer := func() {
+		if ackArmed || ackDue {
+			return
+		}
+		if ackTimer == nil {
+			ackTimer = time.NewTimer(resumableAckDelay)
+		} else {
+			ackTimer.Reset(resumableAckDelay)
+		}
+		ackTimerCh = ackTimer.C
+		ackArmedAt = time.Now()
+		ackArmed = true
+	}
+	stopAckTimer := func() {
+		if ackTimer != nil && ackArmed {
+			if !ackTimer.Stop() {
+				select {
+				case <-ackTimer.C:
+				default:
+				}
+			}
+		}
+		ackTimerCh = nil
+		ackArmed = false
+		ackDue = false
+	}
+	defer stopAckTimer()
 
 	sentHalfClose := false
 	lastAckSent := initConsumed
@@ -185,18 +232,39 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 				break
 			}
 		}
+		if ackArmed {
+			select {
+			case <-ackTimerCh:
+				ackTimerCh = nil
+				ackArmed = false
+				ackDue = true
+			default:
+			}
+		}
 		c.mu.Lock()
 		for !c.localClosed && !c.remoteClosed && legCtx.Err() == nil {
+			var unacked uint64
+			if c.rxConsumed > lastAckSent {
+				unacked = c.rxConsumed - lastAckSent
+			}
+			rxFinalConsumed := c.rxHasFinal && c.rxConsumed >= c.rxFinalOffset
+			urgentAck := unacked >= ackThreshold || (rxFinalConsumed && unacked > 0)
+			delayedAck := ackDue && unacked > 0
 			needData := txCursor < c.txRing.total
-			needAck := c.rxConsumed-lastAckSent >= resumableAckThreshold || (len(c.rxBuf) == 0 && c.rxConsumed > lastAckSent)
 			needEOF := c.localHalfClosed && !sentHalfClose && txCursor == c.txRing.total
-			if needData || needAck || needEOF {
+			if needData || urgentAck || delayedAck || needEOF {
 				break
 			}
-			w := c.wakeCh
+			if unacked > 0 {
+				armAckTimer()
+			}
 			c.mu.Unlock()
 			select {
-			case <-w:
+			case <-c.txWakeCh:
+			case <-ackTimerCh:
+				ackTimerCh = nil
+				ackArmed = false
+				ackDue = true
 			case <-upCh:
 				migrating = true
 				c.mu.Lock()
@@ -209,7 +277,14 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 			c.mu.Unlock()
 			break
 		}
-		if c.rxConsumed-lastAckSent >= resumableAckThreshold || (len(c.rxBuf) == 0 && c.rxConsumed > lastAckSent) {
+		var unacked uint64
+		if c.rxConsumed > lastAckSent {
+			unacked = c.rxConsumed - lastAckSent
+		}
+		rxFinalConsumed := c.rxHasFinal && c.rxConsumed >= c.rxFinalOffset
+		urgentAck := unacked >= ackThreshold || (rxFinalConsumed && unacked > 0)
+		staleAck := ackDue && unacked > 0 && time.Since(ackArmedAt) >= resumableAckMaxDelay
+		if urgentAck || staleAck {
 			ackVal := c.rxConsumed
 			c.mu.Unlock()
 			var ackBuf [8]byte
@@ -218,7 +293,11 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 				break
 			}
 			lastAckSent = ackVal
+			stopAckTimer()
 			continue
+		}
+		if unacked > 0 {
+			armAckTimer()
 		}
 		if txCursor < c.txRing.total {
 			n, cerr := c.txRing.copyAt(txCursor, chunk)
@@ -230,6 +309,18 @@ func (c *ResumableClientStream) runSingleLeg(leg *trackedStream, resp proto.Stre
 				break
 			}
 			txCursor += uint64(n)
+			continue
+		}
+		if ackDue && unacked > 0 {
+			ackVal := c.rxConsumed
+			c.mu.Unlock()
+			var ackBuf [8]byte
+			binary.BigEndian.PutUint64(ackBuf[:], ackVal)
+			if fw.WriteFrame(proto.ResumableFrameAck, ackBuf[:]) != nil {
+				break
+			}
+			lastAckSent = ackVal
+			stopAckTimer()
 			continue
 		}
 		if c.localHalfClosed && !sentHalfClose && txCursor == c.txRing.total {
@@ -255,9 +346,19 @@ afterTXLoop:
 	// from this TX goroutine so no concurrent PTYFrameWriter or SetWriteDeadline race can occur.
 	c.mu.Lock()
 	localClosed := c.localClosed
+	bothDone := c.localHalfClosed && c.rxHasFinal && c.rxReceived >= c.rxFinalOffset && c.txRing.base == c.txRing.total
+	finalTX := c.txRing.total
 	c.mu.Unlock()
 	if localClosed {
 		_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+		_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
+	} else if bothDone {
+		_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))
+		if !sentHalfClose {
+			var eofBuf [8]byte
+			binary.BigEndian.PutUint64(eofBuf[:], finalTX)
+			_ = fw.WriteFrame(proto.ResumableFrameHalfClose, eofBuf[:])
+		}
 		_ = fw.WriteFrame(proto.ResumableFrameClose, nil)
 	} else if migrating {
 		_ = leg.SetWriteDeadline(time.Now().Add(150 * time.Millisecond))

@@ -44,7 +44,9 @@ type ResumableClientStream struct {
 	terminalErr     error
 	readDeadline    time.Time
 	writeDeadline   time.Time
-	wakeCh          chan struct{}
+	readWakeCh      chan struct{} // lazy broadcast channel; nil when no Read caller is blocked
+	writeWakeCh     chan struct{} // lazy broadcast channel; nil when no Write caller is blocked
+	txWakeCh        chan struct{} // cap-1 signal for single active runSingleLeg TX loop
 
 	activeLeg      *trackedStream
 	activeLinkType proto.LinkType
@@ -52,6 +54,7 @@ type ResumableClientStream struct {
 	legStopFn      context.CancelFunc
 
 	closeOnce sync.Once
+	closedCh  chan struct{}
 	doneCh    chan struct{}
 }
 
@@ -68,10 +71,11 @@ func newResumableClientStream(
 		sessionID:      req.SessionID,
 		baseReq:        req,
 		txRing:         newSlidingByteRing(resumableRingCapacity),
-		wakeCh:         make(chan struct{}),
+		txWakeCh:       make(chan struct{}, 1),
 		activeLeg:      initialLeg,
 		activeLinkType: initialLeg.LinkType(),
 		activeRemote:   initialLeg.RemoteAddr(),
+		closedCh:       make(chan struct{}),
 		doneCh:         make(chan struct{}),
 	}
 	if cs.activeLinkType == "" {
@@ -81,9 +85,28 @@ func newResumableClientStream(
 	return cs
 }
 
-func (c *ResumableClientStream) wakeLocked() {
-	close(c.wakeCh)
-	c.wakeCh = make(chan struct{})
+func (c *ResumableClientStream) wakeReadLocked() {
+	if c.readWakeCh != nil {
+		close(c.readWakeCh)
+		c.readWakeCh = nil
+	}
+}
+
+func (c *ResumableClientStream) wakeWriteLocked() {
+	if c.writeWakeCh != nil {
+		close(c.writeWakeCh)
+		c.writeWakeCh = nil
+	}
+}
+
+func (c *ResumableClientStream) signalTXWake() {
+	signalWakeChan(c.txWakeCh)
+}
+
+func (c *ResumableClientStream) wakeAllLocked() {
+	c.wakeReadLocked()
+	c.wakeWriteLocked()
+	c.signalTXWake()
 }
 
 func (c *ResumableClientStream) LinkType() proto.LinkType {
@@ -105,7 +128,8 @@ func (c *ResumableClientStream) SetDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.readDeadline = t
 	c.writeDeadline = t
-	c.wakeLocked()
+	c.wakeReadLocked()
+	c.wakeWriteLocked()
 	c.mu.Unlock()
 	return nil
 }
@@ -113,7 +137,7 @@ func (c *ResumableClientStream) SetDeadline(t time.Time) error {
 func (c *ResumableClientStream) SetReadDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.readDeadline = t
-	c.wakeLocked()
+	c.wakeReadLocked()
 	c.mu.Unlock()
 	return nil
 }
@@ -121,7 +145,7 @@ func (c *ResumableClientStream) SetReadDeadline(t time.Time) error {
 func (c *ResumableClientStream) SetWriteDeadline(t time.Time) error {
 	c.mu.Lock()
 	c.writeDeadline = t
-	c.wakeLocked()
+	c.wakeWriteLocked()
 	c.mu.Unlock()
 	return nil
 }
@@ -134,8 +158,11 @@ func (c *ResumableClientStream) CancelWrite(_ quic.StreamErrorCode) {
 	_ = c.Close()
 }
 
-func (c *ResumableClientStream) waitSignalLocked(deadline time.Time) error {
-	w := c.wakeCh
+func (c *ResumableClientStream) waitSignalLocked(chPtr *chan struct{}, deadline time.Time) error {
+	if *chPtr == nil {
+		*chPtr = make(chan struct{})
+	}
+	w := *chPtr
 	if deadline.IsZero() {
 		c.mu.Unlock()
 		<-w
@@ -185,7 +212,7 @@ func (c *ResumableClientStream) Read(p []byte) (int, error) {
 				}
 			}
 			c.rxConsumed += uint64(n)
-			c.wakeLocked()
+			c.signalTXWake()
 			return n, nil
 		}
 		if c.localClosed {
@@ -200,7 +227,7 @@ func (c *ResumableClientStream) Read(p []byte) (int, error) {
 			}
 			return 0, io.EOF
 		}
-		if err := c.waitSignalLocked(c.readDeadline); err != nil {
+		if err := c.waitSignalLocked(&c.readWakeCh, c.readDeadline); err != nil {
 			return 0, err
 		}
 	}
@@ -229,10 +256,10 @@ func (c *ResumableClientStream) Write(p []byte) (int, error) {
 			take := min(len(p)-written, free)
 			c.txRing.append(p[written : written+take])
 			written += take
-			c.wakeLocked()
+			c.signalTXWake()
 			continue
 		}
-		if err := c.waitSignalLocked(c.writeDeadline); err != nil {
+		if err := c.waitSignalLocked(&c.writeWakeCh, c.writeDeadline); err != nil {
 			return written, err
 		}
 	}
@@ -244,7 +271,8 @@ func (c *ResumableClientStream) CloseWrite() error {
 	c.mu.Lock()
 	if !c.localClosed && !c.localHalfClosed {
 		c.localHalfClosed = true
-		c.wakeLocked()
+		c.wakeWriteLocked()
+		c.signalTXWake()
 	}
 	c.mu.Unlock()
 	return nil
@@ -254,7 +282,10 @@ func (c *ResumableClientStream) Close() error {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		c.localClosed = true
-		c.wakeLocked()
+		if c.closedCh != nil {
+			close(c.closedCh)
+		}
+		c.wakeAllLocked()
 		c.mu.Unlock()
 	})
 	return nil
@@ -272,7 +303,7 @@ func (c *ResumableClientStream) supervisorLoop(initialLeg *trackedStream, initia
 		c.mu.Lock()
 		if c.localClosed || c.remoteClosed || (c.localHalfClosed && c.rxHasFinal && c.rxReceived >= c.rxFinalOffset && c.txRing.base == c.txRing.total) {
 			c.activeLeg = nil
-			c.wakeLocked()
+			c.wakeAllLocked()
 			c.mu.Unlock()
 			return
 		}
@@ -291,7 +322,7 @@ func (c *ResumableClientStream) supervisorLoop(initialLeg *trackedStream, initia
 				c.terminalErr = err
 			}
 			c.activeLeg = nil
-			c.wakeLocked()
+			c.wakeAllLocked()
 			c.mu.Unlock()
 			return
 		}
@@ -305,7 +336,7 @@ func (c *ResumableClientStream) supervisorLoop(initialLeg *trackedStream, initia
 		c.activeLeg = nextLeg
 		c.activeLinkType = nextLeg.LinkType()
 		c.activeRemote = nextLeg.RemoteAddr()
-		c.wakeLocked()
+		c.wakeAllLocked()
 		c.mu.Unlock()
 
 		curLeg = nextLeg

@@ -13,12 +13,38 @@ import (
 )
 
 const (
-	resumableRingCapacity  = 256 * 1024
+	resumableRingCapacity  = 1024 * 1024
 	resumableMaxFrameChunk = 32 * 1024
-	resumableAckThreshold  = 32 * 1024
+	resumableAckThreshold  = 64 * 1024
+	resumableAckDelay      = 30 * time.Millisecond
+	resumableAckMaxDelay   = 60 * time.Millisecond
 	defaultResumableTTL    = 2 * time.Minute
 	maxResumableSessions   = 256
 )
+
+func resumableAckWindowThreshold(ringCap int) uint64 {
+	if ringCap <= 0 {
+		return resumableAckThreshold
+	}
+	quarter := ringCap / 4
+	if quarter < 1 {
+		quarter = 1
+	}
+	if quarter < resumableAckThreshold {
+		return uint64(quarter)
+	}
+	return resumableAckThreshold
+}
+
+func signalWakeChan(ch chan struct{}) {
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
 
 func isResumableStreamKind(kind proto.StreamKind) bool {
 	switch kind {
@@ -182,16 +208,17 @@ func (m *resumableSessionManager) registerNew(
 		ringCap = resumableRingCapacity
 	}
 	sess := &resumableSession{
-		id:        sessionID,
-		kind:      kind,
-		localPort: localPort,
-		ownerPub:  ed25519.PublicKey(ownerCopy),
-		grantID:   grantID,
-		shareID:   shareID,
-		manager:   m,
-		backend:   backend,
-		txRing:    newSlidingByteRing(ringCap),
-		wakeCh:    make(chan struct{}),
+		id:          sessionID,
+		kind:        kind,
+		localPort:   localPort,
+		ownerPub:    ed25519.PublicKey(ownerCopy),
+		grantID:     grantID,
+		shareID:     shareID,
+		manager:     m,
+		backend:     backend,
+		txRing:      newSlidingByteRing(ringCap),
+		txWakeCh:    make(chan struct{}, 1),
+		spaceWakeCh: make(chan struct{}, 1),
 	}
 	if len(initialServerBytes) > 0 {
 		sess.txRing.append(initialServerBytes)
