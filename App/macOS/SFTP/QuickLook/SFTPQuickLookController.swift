@@ -39,9 +39,18 @@ final class SFTPQuickLookController: NSObject, QLPreviewPanelDataSource, QLPrevi
     private var previewTask: Task<URL?, Never>?
     private var requestToken = UUID()
 
+    /// Default user-private Quick Look staging root inside `FileManager.default.temporaryDirectory`
+    /// (sandbox container `Data/tmp` on MAS; per-user `/var/folders/.../T` on Direct — never shared `/tmp`).
+    nonisolated static func defaultRootBaseDirectoryURL(
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        uid: uid_t = getuid()
+    ) -> URL {
+        temporaryDirectory.appendingPathComponent("airtty-ql-\(uid)", isDirectory: true)
+    }
+
     init(
         sessionID: UUID,
-        rootBaseDirectoryURL: URL = URL(fileURLWithPath: "/tmp/sm-ql-\(getuid())", isDirectory: true)
+        rootBaseDirectoryURL: URL = SFTPQuickLookController.defaultRootBaseDirectoryURL()
     ) {
         self.sessionID = sessionID
         self.rootBaseDirectoryURL = rootBaseDirectoryURL

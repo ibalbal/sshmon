@@ -2,53 +2,107 @@ import AppKit
 import Foundation
 
 extension SFTPExternalEditManager {
-    // MARK: - Line-Aware Editor Launching (Cursor / VS Code / Zed / Sublime Text / Windsurf)
+    // MARK: - Line-Aware Editor Launching (Cursor / VS Code / Zed / Sublime Text / Windsurf / Xcode / Antigravity)
 
-    struct KnownCodeEditorDescriptor {
-        let bundleIdentifier: String
-        let cliRelativePath: String
-        let usesGotoFlag: Bool
-        let urlScheme: String?
+    enum EditorCLIInvocationStyle: Equatable, Sendable {
+        /// `<path>:<line>[:<column>]` (Zed, Sublime Text)
+        case positionalPathWithLine
+        /// `--goto <path>:<line>[:<column>]` (Cursor, VS Code, Windsurf, Antigravity `agy`)
+        case gotoFlag
+        /// `--line <line> <path>` (Xcode `xed`)
+        case xedLineFlag
     }
 
-    static let knownCodeEditors: [KnownCodeEditorDescriptor] = [
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "com.todesktop.230313mzl4w4u92", // Cursor
-            cliRelativePath: "Contents/Resources/app/bin/cursor",
-            usesGotoFlag: true,
-            urlScheme: "cursor"
-        ),
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "com.microsoft.VSCode",
-            cliRelativePath: "Contents/Resources/app/bin/code",
-            usesGotoFlag: true,
-            urlScheme: "vscode"
-        ),
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "com.microsoft.VSCodeInsiders",
-            cliRelativePath: "Contents/Resources/app/bin/code-insiders",
-            usesGotoFlag: true,
-            urlScheme: "vscode-insiders"
-        ),
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "dev.zed.Zed",
-            cliRelativePath: "Contents/MacOS/cli",
-            usesGotoFlag: false,
-            urlScheme: "zed"
-        ),
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "com.exafunction.windsurf",
-            cliRelativePath: "Contents/Resources/app/bin/windsurf",
-            usesGotoFlag: true,
-            urlScheme: "windsurf"
-        ),
-        KnownCodeEditorDescriptor(
-            bundleIdentifier: "com.sublimetext.4",
-            cliRelativePath: "Contents/SharedSupport/bin/subl",
-            usesGotoFlag: false,
-            urlScheme: nil
-        )
-    ]
+    struct KnownCodeEditorDescriptor: Equatable, Sendable {
+        let bundleIdentifier: String
+        let cliRelativePath: String
+        let fallbackCLIPaths: [String]
+        let cliStyle: EditorCLIInvocationStyle
+        let urlScheme: String?
+
+        var usesGotoFlag: Bool { cliStyle == .gotoFlag }
+
+        init(
+            bundleIdentifier: String,
+            cliRelativePath: String,
+            fallbackCLIPaths: [String] = [],
+            cliStyle: EditorCLIInvocationStyle,
+            urlScheme: String?
+        ) {
+            self.bundleIdentifier = bundleIdentifier
+            self.cliRelativePath = cliRelativePath
+            self.fallbackCLIPaths = fallbackCLIPaths
+            self.cliStyle = cliStyle
+            self.urlScheme = urlScheme
+        }
+    }
+
+    static let xcodeBundleIdentifier = "com.apple.dt.Xcode"
+    static let antigravityBundleIdentifier = "com.google.antigravity"
+
+    static var knownCodeEditors: [KnownCodeEditorDescriptor] {
+        let home = NSHomeDirectory()
+        return [
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "com.todesktop.230313mzl4w4u92", // Cursor
+                cliRelativePath: "Contents/Resources/app/bin/cursor",
+                cliStyle: .gotoFlag,
+                urlScheme: "cursor"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "com.microsoft.VSCode",
+                cliRelativePath: "Contents/Resources/app/bin/code",
+                cliStyle: .gotoFlag,
+                urlScheme: "vscode"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "com.microsoft.VSCodeInsiders",
+                cliRelativePath: "Contents/Resources/app/bin/code-insiders",
+                cliStyle: .gotoFlag,
+                urlScheme: "vscode-insiders"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: antigravityBundleIdentifier, // Antigravity (`agy --goto <path>:<n>`)
+                cliRelativePath: "Contents/Resources/app/bin/agy",
+                fallbackCLIPaths: [
+                    "\(home)/.local/bin/agy",
+                    "/opt/homebrew/bin/agy",
+                    "/usr/local/bin/agy"
+                ],
+                cliStyle: .gotoFlag,
+                urlScheme: "antigravity"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "dev.zed.Zed",
+                cliRelativePath: "Contents/MacOS/cli",
+                cliStyle: .positionalPathWithLine,
+                urlScheme: "zed"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "com.exafunction.windsurf",
+                cliRelativePath: "Contents/Resources/app/bin/windsurf",
+                cliStyle: .gotoFlag,
+                urlScheme: "windsurf"
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: "com.sublimetext.4",
+                cliRelativePath: "Contents/SharedSupport/bin/subl",
+                cliStyle: .positionalPathWithLine,
+                urlScheme: nil
+            ),
+            KnownCodeEditorDescriptor(
+                bundleIdentifier: xcodeBundleIdentifier, // Xcode (`xed --line <n> <path>`)
+                cliRelativePath: "Contents/Developer/usr/bin/xed",
+                fallbackCLIPaths: ["/usr/bin/xed"],
+                cliStyle: .xedLineFlag,
+                urlScheme: nil
+            )
+        ]
+    }
+
+    static func descriptor(forBundleIdentifier bundleIdentifier: String) -> KnownCodeEditorDescriptor? {
+        knownCodeEditors.first { $0.bundleIdentifier == bundleIdentifier }
+    }
 
     static func formatLineTargetArgument(path: String, location: SFTPEditorJumpLocation) -> String {
         guard let line = location.line, line > 0 else { return path }
@@ -56,6 +110,39 @@ extension SFTPExternalEditManager {
             return "\(path):\(line):\(col)"
         }
         return "\(path):\(line)"
+    }
+
+    /// Builds direct `Process.arguments` argv array (zero shell interpolation).
+    static func buildCLIArguments(
+        for descriptor: KnownCodeEditorDescriptor,
+        filePath: String,
+        location: SFTPEditorJumpLocation
+    ) -> [String] {
+        switch descriptor.cliStyle {
+        case .positionalPathWithLine:
+            return [formatLineTargetArgument(path: filePath, location: location)]
+        case .gotoFlag:
+            return ["--goto", formatLineTargetArgument(path: filePath, location: location)]
+        case .xedLineFlag:
+            guard let line = location.line, line > 0 else { return [filePath] }
+            return ["--line", String(line), filePath]
+        }
+    }
+
+    /// Resolves the executable path inside `applicationURL` first, falling back to fixed trusted CLI paths.
+    static func resolveCLIExecutableURL(
+        for descriptor: KnownCodeEditorDescriptor,
+        applicationURL: URL,
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> URL? {
+        let bundled = applicationURL.appendingPathComponent(descriptor.cliRelativePath)
+        if isExecutable(bundled.path) {
+            return bundled
+        }
+        for path in descriptor.fallbackCLIPaths where isExecutable(path) {
+            return URL(fileURLWithPath: path)
+        }
+        return nil
     }
 
     static func buildEditorDeepLinkURL(scheme: String, filePath: String, location: SFTPEditorJumpLocation) -> URL? {
@@ -82,12 +169,10 @@ extension SFTPExternalEditManager {
 
         if let targetAppURL,
            let bundleID = Bundle(url: targetAppURL)?.bundleIdentifier,
-           let descriptor = knownCodeEditors.first(where: { $0.bundleIdentifier == bundleID }) {
+           let descriptor = descriptor(forBundleIdentifier: bundleID) {
             #if !SSHMON_MAS
-            let cliURL = targetAppURL.appendingPathComponent(descriptor.cliRelativePath)
-            if FileManager.default.isExecutableFile(atPath: cliURL.path) {
-                let targetSpec = formatLineTargetArgument(path: fileURL.path, location: location)
-                let args = descriptor.usesGotoFlag ? ["--goto", targetSpec] : [targetSpec]
+            if let cliURL = resolveCLIExecutableURL(for: descriptor, applicationURL: targetAppURL) {
+                let args = buildCLIArguments(for: descriptor, filePath: fileURL.path, location: location)
                 let launched = await runEditorCLI(executableURL: cliURL, arguments: args)
                 if launched {
                     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {

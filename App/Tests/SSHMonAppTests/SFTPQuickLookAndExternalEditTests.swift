@@ -103,12 +103,13 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         let maybeComposeURL = await session.previewInQuickLook(composeEntry, presentPanel: false)
         let stagedComposeURL = try XCTUnwrap(maybeComposeURL)
 
-        let expectedSessionDirPath = "/tmp/sm-ql-\(getuid())/\(session.id.uuidString)"
+        let expectedRootURL = SFTPQuickLookController.defaultRootBaseDirectoryURL()
+        let expectedSessionDirPath = expectedRootURL.appendingPathComponent(session.id.uuidString, isDirectory: true).path
         XCTAssertEqual(session.quickLookController.sessionStagingDirectoryURL.path, expectedSessionDirPath)
         XCTAssertTrue(stagedComposeURL.path.hasPrefix(expectedSessionDirPath + "/"))
         XCTAssertEqual(stagedComposeURL.lastPathComponent, "docker-compose.yml", "Exact filename must be preserved for Quick Look UTType inference")
 
-        assertSecureDirectory0700(atPath: "/tmp/sm-ql-\(getuid())")
+        assertSecureDirectory0700(atPath: expectedRootURL.path)
         assertSecureDirectory0700(atPath: expectedSessionDirPath)
         assertSecureDirectory0700(atPath: stagedComposeURL.deletingLastPathComponent().path)
         assertSecureRegularFile0600(atPath: stagedComposeURL.path)
