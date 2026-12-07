@@ -48,10 +48,11 @@ final class WorkspaceStoreOrchestrationTests: XCTestCase, @unchecked Sendable {
 
         let store = try await WorkspaceStore.open(url: url)
         let version = try await store.schemaVersion()
-        XCTAssertEqual(version, 3)
+        XCTAssertEqual(version, 4)
         let migrations = try await store.appliedMigrations()
-        XCTAssertEqual(migrations.map(\.version), [1, 2, 3])
+        XCTAssertEqual(migrations.map(\.version), [1, 2, 3, 4])
         XCTAssertEqual(migrations[2].name, "v3_orchestration_dag_gates_aiops")
+        XCTAssertEqual(migrations[3].name, "v4_ecosystem_transcripts_and_audit_cache")
 
         // Existing v2 rows must survive migration untouched.
         let comments = try await store.listDiffComments(workspaceID: "ws-alpha")
@@ -71,7 +72,7 @@ final class WorkspaceStoreOrchestrationTests: XCTestCase, @unchecked Sendable {
         // Reopen is idempotent.
         let reopened = try await WorkspaceStore.open(url: url)
         let reopenedMigrations = try await reopened.appliedMigrations()
-        XCTAssertEqual(reopenedMigrations.map(\.version), [1, 2, 3])
+        XCTAssertEqual(reopenedMigrations.map(\.version), [1, 2, 3, 4])
         let loadedRun = try await reopened.fetchDAGRun(id: "run-v3")
         XCTAssertEqual(loadedRun, run)
         try await reopened.close()

@@ -49,14 +49,15 @@ final class WorkspaceStoreDiffCommentsTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(sqlite3_exec(rawDB, v1SQL, nil, nil, nil), SQLITE_OK)
         sqlite3_close(rawDB)
 
-        // Open with WorkspaceStore -> must migrate v1 -> v3 seamlessly.
+        // Open with WorkspaceStore -> must migrate v1 -> v4 seamlessly.
         let store = try await WorkspaceStore.open(url: url)
         let version = try await store.schemaVersion()
-        XCTAssertEqual(version, 3)
+        XCTAssertEqual(version, 4)
         let migrations = try await store.appliedMigrations()
-        XCTAssertEqual(migrations.map(\.version), [1, 2, 3])
+        XCTAssertEqual(migrations.map(\.version), [1, 2, 3, 4])
         XCTAssertEqual(migrations[1].name, "v2_diff_comments_and_trusted_configs")
         XCTAssertEqual(migrations[2].name, "v3_orchestration_dag_gates_aiops")
+        XCTAssertEqual(migrations[3].name, "v4_ecosystem_transcripts_and_audit_cache")
 
         // Existing v1 rows remain intact.
         let nodes = try await store.listNodes()
@@ -82,7 +83,7 @@ final class WorkspaceStoreDiffCommentsTests: XCTestCase, @unchecked Sendable {
         // Re-opening migrated DB is idempotent.
         let reopened = try await WorkspaceStore.open(url: url)
         let reopenedMigrations = try await reopened.appliedMigrations()
-        XCTAssertEqual(reopenedMigrations.map(\.version), [1, 2, 3])
+        XCTAssertEqual(reopenedMigrations.map(\.version), [1, 2, 3, 4])
         let loaded = try await reopened.listDiffComments(workspaceID: "ws-1")
         XCTAssertEqual(loaded, [comment])
         try await reopened.close()
