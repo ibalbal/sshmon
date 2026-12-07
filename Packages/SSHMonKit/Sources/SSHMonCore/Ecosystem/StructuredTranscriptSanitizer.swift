@@ -109,7 +109,7 @@ public enum StructuredTranscriptSanitizer {
         var noMoreEnds = false
 
         while cursor < raw.endIndex {
-            guard let beginRange = raw.range(of: beginToken, range: cursor..<raw.endIndex) else {
+            guard let beginRange = raw.range(of: beginToken, options: .literal, range: cursor..<raw.endIndex) else {
                 out.append(contentsOf: raw[cursor...])
                 break
             }
@@ -122,13 +122,13 @@ public enum StructuredTranscriptSanitizer {
             }
 
             out.append(redactedPlaceholder)
-            let nextBegin = raw.range(of: beginToken, range: headerEnd..<raw.endIndex)
+            let nextBegin = raw.range(of: beginToken, options: .literal, range: headerEnd..<raw.endIndex)
 
             if !noMoreEnds && (cachedNextEnd == nil || cachedNextEnd!.lowerBound < headerEnd) {
                 cachedNextEnd = nil
                 var scanPos = max(endSearchCursor, headerEnd)
                 while scanPos < raw.endIndex {
-                    guard let candidate = raw.range(of: endToken, range: scanPos..<raw.endIndex) else {
+                    guard let candidate = raw.range(of: endToken, options: .literal, range: scanPos..<raw.endIndex) else {
                         endSearchCursor = raw.endIndex
                         noMoreEnds = true
                         break
@@ -158,22 +158,31 @@ public enum StructuredTranscriptSanitizer {
         return out
     }
 
+    private static let privateKeySuffixUTF8 = Array("PRIVATE KEY-----".utf8)
+    private static let maxPEMLabelBytes = 64
+
+    /// Strictly O(1) bounded matcher inspecting at most `maxPEMLabelBytes` (64) label UTF-8 bytes
+    /// plus the 16-byte `"PRIVATE KEY-----"` suffix, never scanning to EOF on newline-free input.
     private static func matchPrivateKeyMarkerEnd(
         in text: String,
         from labelStart: String.Index
     ) -> String.Index? {
-        let suffix = "PRIVATE KEY-----"
-        let lineEnd = text[labelStart...].firstIndex(of: "\n") ?? text.endIndex
-        guard let suffixRange = text.range(of: suffix, range: labelStart..<lineEnd) else {
-            return nil
-        }
-        let label = text[labelStart..<suffixRange.lowerBound]
-        guard label.utf8.count <= 64 else { return nil }
-        for b in label.utf8 {
-            let valid = (b >= 0x41 && b <= 0x5A) || (b >= 0x30 && b <= 0x39) || b == 0x20
+        let utf8 = text.utf8
+        let suffix = privateKeySuffixUTF8
+        var pos = labelStart
+        var labelBytes = 0
+        while pos < utf8.endIndex && labelBytes <= maxPEMLabelBytes {
+            let byte = utf8[pos]
+            if byte == 0x50, utf8[pos...].starts(with: suffix) { // 'P'
+                return utf8.index(pos, offsetBy: suffix.count)
+            }
+            guard labelBytes < maxPEMLabelBytes else { return nil }
+            let valid = (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x30 && byte <= 0x39) || byte == 0x20
             if !valid { return nil }
+            pos = utf8.index(after: pos)
+            labelBytes += 1
         }
-        return suffixRange.upperBound
+        return nil
     }
 
     private static func consumeTruncatedPEMBody(
@@ -199,7 +208,7 @@ public enum StructuredTranscriptSanitizer {
         var consumedBodyLine = false
         var sawMetadataHeader = false
         while lineStart < limit {
-            let lineEnd = text[lineStart..<limit].firstIndex(of: "\n") ?? limit
+            let lineEnd = text.utf8[lineStart..<limit].firstIndex(of: 0x0A) ?? limit
             let trimmed = text[lineStart..<lineEnd].trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
             if trimmed.isEmpty {
                 if sawMetadataHeader && !consumedBodyLine {
@@ -227,20 +236,20 @@ public enum StructuredTranscriptSanitizer {
     }
 
     private static func isPEMBase64Line(_ trimmed: String, afterBodyLine: Bool) -> Bool {
-        let bytes = Array(trimmed.utf8)
-        guard bytes.count >= 4, bytes.count <= 128 else { return false }
+        let count = trimmed.utf8.count
+        guard count >= 4, count <= 128 else { return false }
         var hasUpper = false
         var hasLower = false
         var hasDigit = false
         var hasBase64Symbol = false
-        for b in bytes {
+        for b in trimmed.utf8 {
             if b >= 0x41 && b <= 0x5A { hasUpper = true }
             else if b >= 0x61 && b <= 0x7A { hasLower = true }
             else if b >= 0x30 && b <= 0x39 { hasDigit = true }
             else if b == 0x2B || b == 0x2F || b == 0x3D { hasBase64Symbol = true }
             else { return false }
         }
-        if hasBase64Symbol || bytes.count >= 16 { return true }
+        if hasBase64Symbol || count >= 16 { return true }
         let classes = (hasUpper ? 1 : 0) + (hasLower ? 1 : 0) + (hasDigit ? 1 : 0)
         return afterBodyLine && classes >= 2
     }

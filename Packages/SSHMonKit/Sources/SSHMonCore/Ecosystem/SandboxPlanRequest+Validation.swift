@@ -143,6 +143,7 @@ public extension SandboxPlanRequest {
             .reversed()
             .map(String.init)
         var hops = 0
+        var startedAtSyntheticRootHome = false
 
         while let part = pending.popLast() {
             if part.isEmpty || part == "." { continue }
@@ -166,9 +167,11 @@ public extension SandboxPlanRequest {
                 guard hops <= maxSymlinkHops else {
                     throw SandboxValidationError.dangerousWorkspacePath(original)
                 }
-                if isMacOSSyntheticRootHome(candidate: candidate, target: target) {
-                    resolvedParts.append("home")
-                    continue
+                // Always expand /home -> /System/Volumes/Data/home at full POSIX depth (4) so
+                // subsequent '..' components cannot collapse '/System/Library' into '/Library'.
+                if hops == 1 && resolvedParts.isEmpty
+                    && isMacOSSyntheticRootHome(candidate: candidate, target: target) {
+                    startedAtSyntheticRootHome = true
                 }
                 if target.hasPrefix("/") {
                     resolvedParts.removeAll(keepingCapacity: true)
@@ -180,6 +183,15 @@ public extension SandboxPlanRequest {
                     }
                 }
             }
+        }
+        if startedAtSyntheticRootHome,
+           resolvedParts.count >= 4,
+           resolvedParts[0].lowercased() == "system",
+           resolvedParts[1].lowercased() == "volumes",
+           resolvedParts[2].lowercased() == "data",
+           resolvedParts[3].lowercased() == "home" {
+            let suffix = resolvedParts.dropFirst(4)
+            return suffix.isEmpty ? "/home" : "/home/" + suffix.joined(separator: "/")
         }
         return resolvedParts.isEmpty ? "/" : "/" + resolvedParts.joined(separator: "/")
     }

@@ -13,22 +13,28 @@ final class M5EcosystemSecurityTests: XCTestCase {
         let hyphenPayload = String(repeating: "a-", count: 32_768) // 64 KiB
         let skAntPayload = "sk-ant-" + String(repeating: "-", count: 65_500) + "!"
         let repeatedPEM = String(repeating: "-----BEGIN PRIVATE KEY-----\n", count: 2_300) // ~64 KiB
+        let noNewlineBegin = String(repeating: "-----BEGIN ", count: 5_950) // ~65 KiB, no '\n'
+        let noNewlineEnd = "-----BEGIN PRIVATE KEY-----" + String(repeating: "-----END ", count: 7_200) // ~65 KiB, no '\n'
         let oversizedWithHugeLimit = String(repeating: "a-", count: 100_000) // 200 KiB
 
         let start = CFAbsoluteTimeGetCurrent()
         let r1 = StructuredTranscriptSanitizer.sanitize(hyphenPayload)
         let r2 = StructuredTranscriptSanitizer.sanitize(skAntPayload)
         let r3 = StructuredTranscriptSanitizer.sanitize(repeatedPEM)
-        let r4 = StructuredTranscriptSanitizer.sanitize(oversizedWithHugeLimit, maxBytes: 1_000_000)
-        let r5 = StructuredTranscriptSanitizer.redactTokens(oversizedWithHugeLimit)
+        let r4 = StructuredTranscriptSanitizer.sanitize(noNewlineBegin)
+        let r5 = StructuredTranscriptSanitizer.sanitize(noNewlineEnd)
+        let r6 = StructuredTranscriptSanitizer.sanitize(oversizedWithHugeLimit, maxBytes: 1_000_000)
+        let r7 = StructuredTranscriptSanitizer.redactTokens(oversizedWithHugeLimit)
         let elapsed = CFAbsoluteTimeGetCurrent() - start
 
         XCTAssertLessThanOrEqual(r1.utf8.count, StructuredTranscriptSanitizer.maxUTF8Bytes)
         XCTAssertLessThanOrEqual(r2.utf8.count, StructuredTranscriptSanitizer.maxUTF8Bytes)
         XCTAssertTrue(r3.hasPrefix("[REDACTED]"))
         XCTAssertLessThanOrEqual(r4.utf8.count, StructuredTranscriptSanitizer.maxUTF8Bytes)
-        XCTAssertLessThanOrEqual(r5.utf8.count, StructuredTranscriptSanitizer.maxScanInputBytes)
-        // With O(N) scanning, all five 64-200 KiB inputs complete well under 1 second.
+        XCTAssertTrue(r5.hasPrefix("[REDACTED]"))
+        XCTAssertLessThanOrEqual(r6.utf8.count, StructuredTranscriptSanitizer.maxUTF8Bytes)
+        XCTAssertLessThanOrEqual(r7.utf8.count, StructuredTranscriptSanitizer.maxScanInputBytes)
+        // With O(N) scanning, all seven 64-200 KiB inputs complete well under 1 second.
         XCTAssertLessThan(elapsed, 2.0, "Pathological sanitization took \(elapsed)s")
     }
 
@@ -106,14 +112,20 @@ final class M5EcosystemSecurityTests: XCTestCase {
             switch path {
             case "/home":
                 return .symlink(target: "/System/Volumes/Data/home")
-            case "/home/dev":
+            case "/System", "/System/Volumes", "/System/Volumes/Data",
+                 "/System/Volumes/Data/home", "/System/Volumes/Data/home/dev",
+                 "/System/Library", "/tmp":
                 return .regular
-            case "/home/dev/escape":
+            case "/System/Volumes/Data/home/dev/escape":
                 return .symlink(target: "/etc")
+            case "/System/Volumes/Data/home/dev/escape-sys":
+                return .symlink(target: "../../../../Library")
             case "/etc":
                 return .symlink(target: "private/etc")
             case "/tmp/evil":
                 return .symlink(target: "/System/Volumes/Data/home")
+            case "/tmp/evil-home-up":
+                return .symlink(target: "/home/../../../Library")
             case "/locked":
                 return .unreadable
             default:
@@ -129,6 +141,18 @@ final class M5EcosystemSecurityTests: XCTestCase {
         // Symlink inside /home escaping to /etc is still blocked.
         XCTAssertThrowsError(
             try SandboxPlanRequest(workspacePath: "/home/dev/escape")
+                .validated(resolveSymlinks: true, probeEntry: syntheticHomeProbe)
+        )
+
+        // Depth-4 POSIX expansion prevents /home/dev/escape-sys -> ../../../../Library from collapsing to /Library.
+        XCTAssertThrowsError(
+            try SandboxPlanRequest(workspacePath: "/home/dev/escape-sys")
+                .validated(resolveSymlinks: true, probeEntry: syntheticHomeProbe)
+        )
+
+        // Depth-4 POSIX expansion blocks /tmp/evil-home-up -> /home/../../../Library (resolves to /System/Library).
+        XCTAssertThrowsError(
+            try SandboxPlanRequest(workspacePath: "/tmp/evil-home-up")
                 .validated(resolveSymlinks: true, probeEntry: syntheticHomeProbe)
         )
 
