@@ -451,6 +451,7 @@ func TestPrepareSessionAndGoldenHooksJSON(t *testing.T) {
 		"hooks.Stop=",
 		"hooks.Interrupt=",
 		"timeout=300,onFailure=\"block\"",
+		"--timeout 295s",
 		"timeout=3}",
 		"timeout=1}",
 		"--token-env AIRTTY_HOOK_TOKEN",
@@ -489,8 +490,36 @@ func TestPrepareSessionAndGoldenHooksJSON(t *testing.T) {
 		t.Fatalf("PrepareSession clamped: %v", err)
 	}
 	clampedJoined := strings.Join(clamped.PreArgs, " ")
-	if !strings.Contains(clampedJoined, "timeout=600,onFailure=\"block\"") || !strings.Contains(clampedJoined, "'airtty-hook-bridge'") {
-		t.Fatalf("expected 600s clamped timeout and default bridge binary, got %s", clampedJoined)
+	if !strings.Contains(clampedJoined, "timeout=600,onFailure=\"block\"") ||
+		!strings.Contains(clampedJoined, "--timeout 595s") ||
+		!strings.Contains(clampedJoined, "'airtty-hook-bridge'") {
+		t.Fatalf("expected 600s clamped timeout with 595s bridge headroom and default bridge binary, got %s", clampedJoined)
+	}
+
+	// Verify exact timeout headroom across boundary values (1s -> 500ms, 2s -> 1s, 5s -> 4s, 6s -> 1s).
+	for _, tc := range []struct {
+		reqSec   int
+		wantFlag string
+	}{
+		{1, "--timeout 500ms"},
+		{2, "--timeout 1s"},
+		{5, "--timeout 4s"},
+		{6, "--timeout 1s"},
+		{300, "--timeout 295s"},
+		{600, "--timeout 595s"},
+	} {
+		hp, err := a.PrepareSession(agent.SessionLaunchSpec{
+			SessionID:          "sess-headroom",
+			BrokerEndpoint:     "http://127.0.0.1:41900",
+			HookToken:          "tok-hr",
+			ApprovalTimeoutSec: tc.reqSec,
+		})
+		if err != nil {
+			t.Fatalf("headroom %ds: %v", tc.reqSec, err)
+		}
+		if !strings.Contains(strings.Join(hp.PreArgs, " "), tc.wantFlag) {
+			t.Errorf("headroom %ds: expected %q in PreArgs, got %v", tc.reqSec, tc.wantFlag, hp.PreArgs[:6])
+		}
 	}
 
 	// L2 read-only mode emits strictly the 6 lifecycle hooks (14 args), never PreToolUse/PermissionRequest/onFailure.
@@ -643,6 +672,7 @@ func TestPrepareSessionSecurityValidation(t *testing.T) {
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok bad"},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", HookBridgePath: "/bin/x\n"},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", HookBridgePath: "/bin/`id`"},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", HookBridgePath: "-leading-dash"},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", WorkspaceID: "ws\r"},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", WorkDir: "/tmp/a\x00b"},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", NodeID: "n\t1"},
@@ -651,14 +681,33 @@ func TestPrepareSessionSecurityValidation(t *testing.T) {
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"K\n": "v"}},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"K": "v\x00"}},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX": "1"}},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_YOLO": "1"}},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_SANDBOX_MODE": "danger-full-access"}},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_SANDBOX_MODE": "bogus-mode"}},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_BYPASS_HOOK_TRUST": "1"}},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_FLAGS": "--dangerously-bypass-approvals-and-sandbox"}},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_FLAGS": "--yolo"}},
+		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_FLAGS": "-m gpt-5.4 --yolo=true"}},
 		{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900", HookToken: "tok", ExtraEnv: map[string]string{"CODEX_FLAGS": "--dangerously-bypass-hook-trust"}},
 	}
 	for i, sp := range badSpecs {
 		if _, err := a.PrepareSession(sp); !errors.Is(err, ErrInvalidSessionSpec) {
 			t.Errorf("badSpecs[%d]: expected ErrInvalidSessionSpec, got %v", i, err)
 		}
+	}
+
+	// Token-aware --yolo check must not reject benign paths containing "--yolo" inside a segment,
+	// and safe CODEX_SANDBOX_MODE values remain accepted.
+	if _, err := a.PrepareSession(agent.SessionLaunchSpec{
+		SessionID:      "s-safe-env",
+		BrokerEndpoint: "http://127.0.0.1:41900",
+		HookToken:      "tok",
+		ExtraEnv: map[string]string{
+			"WORK_LABEL":         "/tmp/my--yolo-dir",
+			"CODEX_SANDBOX_MODE": "workspace-write",
+		},
+	}); err != nil {
+		t.Fatalf("benign ExtraEnv rejected unexpectedly: %v", err)
 	}
 }
 
@@ -676,7 +725,12 @@ func TestValidateLaunchArgs(t *testing.T) {
 		"-s", "workspace-write",
 		"-m", "gpt-5.4",
 		"-c", `model="gpt-5.4"`,
-		"-c", `features={plugin_hooks=false}`,
+		"-c", `features={hooks=true, plugin_hooks=false}`,
+		"-c", `features.hooks=true`,
+		"-c", `sandbox_mode="workspace-write"`,
+		"-c", `approval_policy="on-request"`,
+		"-c", `profiles.dev.model="gpt-5.4"`,
+		"-c", `profiles.dev={sandbox_mode="read-only", features={hooks=true}}`,
 		"--strict-config",
 		"--no-daemon",
 		"--",
@@ -693,6 +747,9 @@ func TestValidateLaunchArgs(t *testing.T) {
 	rejected := [][]string{
 		{"--dangerously-bypass-approvals-and-sandbox"},
 		{"--dangerously-bypass-approvals-and-sandbox=true"},
+		{"--yolo"},
+		{"--yolo=true"},
+		{"--YOLO"},
 		{"--dangerously-bypass-hook-trust"},
 		{"--dangerously-bypass-hook-trust=true"},
 		{"-s", "danger-full-access"},
@@ -702,6 +759,17 @@ func TestValidateLaunchArgs(t *testing.T) {
 		{"--sandbox=danger-full-access"},
 		{"-c", `sandbox_mode="danger-full-access"`},
 		{"--config=sandbox_mode='danger-full-access'"},
+		{"-c", `sandbox_mode="""danger-full-access"""`},
+		{"-c", `sandbox_mode='''danger-full-access'''`},
+		{"-c", `sandbox_mode="\u0064anger-full-access"`},
+		{"-c", `sandbox_mode="\x64anger-full-access"`},
+		{"-c", `sandbox_mode="danger-full-access" # hi`},
+		{"-c", `sandbox_mode="workspace-write" # hi`},
+		{"-c", `sandbox_mode="unknown"`},
+		{"-c", `"\u0073andbox_mode"="danger-full-access"`},
+		{"-c", `profiles.dev.sandbox_mode="danger-full-access"`},
+		{"-c", `profiles.dev={sandbox_mode="danger-full-access"}`},
+		{"-c", `profiles={dev={sandbox_mode="danger-full-access"}}`},
 		{"-a", "untrusted"},
 		{"-a=untrusted"},
 		{"-auntrusted"},
@@ -709,16 +777,38 @@ func TestValidateLaunchArgs(t *testing.T) {
 		{"--ask-for-approval=untrusted"},
 		{"-c", `approval_policy="untrusted"`},
 		{"-c", "approval_policy=untrusted"},
+		{"-c", `approval_policy="""untrusted"""`},
+		{"-c", `approval_policy="\u0075ntrusted"`},
+		{"-c", `approval_policy="on-request" # hi`},
+		{"-c", `profiles.dev.approval_policy="untrusted"`},
 		{"-a", "on-failure"},
 		{"--ask-for-approval=on-failure"},
 		{"-c", "bypass_hook_trust=true"},
+		{"-c", "profiles.dev.bypass_hook_trust=true"},
 		{"--disable", "hooks"},
 		{"--disable=codex_hooks"},
 		{"-c", "features.hooks=false"},
+		{"-c", "features.hooks=false # hi"},
+		{"-c", "features.hooks=true # hi"},
+		{"-c", `features.hooks="true"`},
 		{"-c", "features.codex_hooks=false"},
+		{"-c", "features.codex_hooks=false # hi"},
+		{"-c", `"features"."hooks"=false`},
+		{"-c", `features . hooks = false`},
+		{"-c", `features."\u0068ooks"=false`},
 		{"-c", "features={hooks = false}"},
+		{"-c", "features={hooks=false # x\n}"},
+		{"-c", `features={"\u0068ooks"=false}`},
+		{"-c", `features={hooks="true"}`},
+		{"-c", `profiles.dev.features.hooks=false`},
+		{"-c", `profiles.dev={features={hooks=false}}`},
+		{"-c", `profiles.dev={features.hooks=false}`},
 		{"-c", "hooks.PreToolUse=[]"},
+		{"-c", `"hooks".PreToolUse=[]`},
+		{"-c", `"\u0068ooks".PreToolUse=[]`},
 		{"-c", "hooks={}"},
+		{"-c", "profiles.dev.hooks.PreToolUse=[]"},
+		{"-c", "profiles.dev={hooks={}}"},
 		{"--", "prompt\x00nul"},
 		{"-s", "bad\x00val"},
 		{"--sandbox", "bad\x00val"},
@@ -737,7 +827,9 @@ func TestValidateLaunchArgs(t *testing.T) {
 	}
 	gatedArgs := []string{
 		"--dangerously-bypass-approvals-and-sandbox",
+		"--yolo",
 		"-s", "danger-full-access",
+		"-c", `sandbox_mode="danger-full-access"`,
 		"--dangerously-bypass-hook-trust",
 	}
 	p, err := a.PrepareSessionWithArgsAndOptions(baseSpec, gatedArgs, allOptIn)
@@ -1106,7 +1198,7 @@ func TestPolicyPrecedenceAndToolExtraction(t *testing.T) {
 		t.Fatalf("expected Tier C for Move to /etc/cron.d/pwn, got ev=%+v err=%v", evMove, err)
 	}
 
-	// apply_patch exceeding maxPatchPaths (>256) caps cleanly and keeps >= tier_b_ask.
+	// apply_patch exceeding maxPatchPaths (>256) caps cleanly and escalates fail-closed to tier_c_escalate.
 	var bigPatch strings.Builder
 	bigPatch.WriteString("*** Begin Patch\n")
 	for i := 0; i < maxPatchPaths+10; i++ {
@@ -1122,8 +1214,101 @@ func TestPolicyPrecedenceAndToolExtraction(t *testing.T) {
 		"tool_input":      map[string]string{"input": bigPatch.String()},
 	})
 	evBig, err := a.TranslateInbound(bigPayload, agent.InboundToolBefore)
-	if err != nil || evBig.Approval.PolicyTier != proto.PolicyTierBAsk || !strings.Contains(evBig.Approval.CommandPreviewRedacted, "+255+ files") {
+	if err != nil || evBig.Approval.PolicyTier != proto.PolicyTierCEscalate ||
+		evBig.Approval.PolicyRuleID != "codex.patch_path_limit_exceeded" ||
+		!strings.Contains(evBig.Approval.CommandPreviewRedacted, "+255+ files") {
 		t.Fatalf("unexpected truncated big patch result: ev=%+v err=%v", evBig, err)
+	}
+
+	// Bare CR line endings in apply_patch header still extract secret paths.
+	evCR, err := a.TranslateInbound([]byte(`{
+		"session_id":"s1","cwd":"/ws","hook_event_name":"PreToolUse",
+		"tool_name":"apply_patch","tool_use_id":"p_cr",
+		"tool_input":{"input":"*** Begin Patch\r*** Update File: .env\r+K=V\r*** End Patch"}
+	}`), agent.InboundToolBefore)
+	if err != nil || evCR.Approval.PolicyTier != proto.PolicyTierCEscalate || evCR.Approval.TargetPath != ".env" {
+		t.Fatalf("expected bare-CR patch targeting .env to escalate to Tier C, got ev=%+v err=%v", evCR, err)
+	}
+
+	// Deterministic truncation of apply_patch `changes` map keys (>256) sorts all keys before slicing.
+	bigChanges := make(map[string]any, maxPatchPaths+5)
+	for i := 0; i < maxPatchPaths+5; i++ {
+		bigChanges[fmt.Sprintf("z%03d.go", i)] = map[string]string{}
+	}
+	bigChanges["a_first.go"] = map[string]string{}
+	bigChangesRaw, _ := json.Marshal(map[string]any{
+		"session_id":      "s1",
+		"cwd":             "/ws",
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "apply_patch",
+		"tool_use_id":     "p_big_map",
+		"tool_input":      map[string]any{"changes": bigChanges},
+	})
+	evBigMap, err := a.TranslateInbound(bigChangesRaw, agent.InboundToolBefore)
+	if err != nil || evBigMap.Approval.PolicyTier != proto.PolicyTierCEscalate || evBigMap.Approval.TargetPath != "a_first.go" {
+		t.Fatalf("expected sorted deterministic truncation + Tier C, got ev=%+v err=%v", evBigMap, err)
+	}
+
+	// Truncated >128-arg command array must NEVER auto-approve as tier_a_auto.
+	longCmd := make([]string, 0, maxCommandArrayItems+2)
+	longCmd = append(longCmd, "ls")
+	for i := 0; i < maxCommandArrayItems; i++ {
+		longCmd = append(longCmd, fmt.Sprintf("f%03d", i))
+	}
+	longCmd = append(longCmd, "/Users/dev/.ssh/id_rsa")
+	longCmdRaw, _ := json.Marshal(map[string]any{
+		"session_id":      "s1",
+		"cwd":             "/ws",
+		"hook_event_name": "PreToolUse",
+		"tool_name":       "local_shell",
+		"tool_use_id":     "c_long",
+		"tool_input":      map[string]any{"command": longCmd},
+	})
+	evLongCmd, err := a.TranslateInbound(longCmdRaw, agent.InboundToolBefore)
+	if err != nil || evLongCmd.Approval.PolicyTier != proto.PolicyTierCEscalate ||
+		evLongCmd.Approval.PolicyRuleID != "codex.command_arg_limit_exceeded" {
+		t.Fatalf("expected truncated command array escalated to Tier C, got ev=%+v err=%v", evLongCmd, err)
+	}
+
+	// Read-only shell command with secret-directory shellWorkdir escalates to tier_b_ask.
+	for idx, secretWD := range []string{"/Users/dev/.ssh", "/Users/dev/.aws"} {
+		raw := fmt.Sprintf(`{"session_id":"s1","cwd":"/ws","hook_event_name":"PreToolUse","tool_name":"exec_command","tool_use_id":"wd_sec_%d","tool_input":{"cmd":"cat config","workdir":%q}}`, idx, secretWD)
+		evWD, err := a.TranslateInbound([]byte(raw), agent.InboundToolBefore)
+		if err != nil || evWD.Approval.PolicyTier != proto.PolicyTierBAsk {
+			t.Errorf("secret workdir %q: expected tier_b_ask, got ev=%+v err=%v", secretWD, evWD, err)
+		}
+	}
+
+	// Opaque, host-bearing, percent-encoded, and malformed file: URIs must NOT stay tier_a_auto.
+	for idx, uri := range []string{
+		"file:.env",
+		"file:.ssh/id_rsa",
+		"file:%2eenv",
+		"file://.env",
+		"file://.ssh/id_rsa",
+		"file://server/share/.env",
+		"file:///ws/%ZZ.env",
+		"file:///ws/%252eenv",
+		"file://",
+		"file:",
+	} {
+		raw, _ := json.Marshal(map[string]any{
+			"session_id":      "s1",
+			"cwd":             "/ws",
+			"hook_event_name": "PreToolUse",
+			"tool_name":       "read_mcp_resource",
+			"tool_use_id":     fmt.Sprintf("uri_%d", idx),
+			"tool_input":      map[string]string{"uri": uri},
+		})
+		evURI, err := a.TranslateInbound(raw, agent.InboundToolBefore)
+		if err != nil || evURI.Approval.PolicyTier == proto.PolicyTierAAuto {
+			t.Errorf("file URI %q: must not auto-approve, got ev=%+v err=%v", uri, evURI, err)
+		}
+	}
+	// Ordinary localhost safe file URI remains tier_a_auto.
+	evSafeURI, err := a.TranslateInbound([]byte(`{"session_id":"s1","cwd":"/ws","hook_event_name":"PreToolUse","tool_name":"read_mcp_resource","tool_use_id":"uri_safe","tool_input":{"uri":"file://localhost/ws/README.md"}}`), agent.InboundToolBefore)
+	if err != nil || evSafeURI.Approval.PolicyTier != proto.PolicyTierAAuto {
+		t.Fatalf("safe localhost file URI: expected tier_a_auto, got ev=%+v err=%v", evSafeURI, err)
 	}
 
 	// Additional tool variants + non-object tool_input.
@@ -1485,4 +1670,115 @@ func TestReplyCacheIsolationEvictionTTLAndConcurrency(t *testing.T) {
 		}(g)
 	}
 	wg.Wait()
+}
+
+func TestTranslateDecisionAtomicLockClockAndGuidance(t *testing.T) {
+	base := time.UnixMilli(1_765_000_000_000)
+	var mu sync.Mutex
+	calls := 0
+	var injected bool
+	var targetAdapter *Adapter
+	var targetEnv proto.ApprovalEnvelope
+
+	// Simulate an entry inserted AFTER the initial peek (hasPeek==false) AND
+	// verify tampered TTL rejection inside takeIfMatch does NOT consume it.
+	clockInsert := func() time.Time {
+		mu.Lock()
+		calls++
+		shouldInject := calls == 2 && !injected && targetAdapter != nil
+		if shouldInject {
+			injected = true
+		}
+		mu.Unlock()
+		// call 1 = peek inside TranslateDecision (cache still empty);
+		// call 2 = validateAllowAgainstEnvelope -> inject real pending entry before takeIfMatch!
+		if shouldInject {
+			targetAdapter.replyCache.putIfAbsent(
+				replyKey{sessionID: targetEnv.SessionID, approvalID: targetEnv.ApprovalID},
+				replyContext{
+					sessionID:       targetEnv.SessionID,
+					hookEventName:   hookEventPermissionRequest,
+					toolName:        targetEnv.ToolName,
+					policyTier:      proto.PolicyTierBAsk,
+					expiresAtUnixMs: targetEnv.ExpiresAtUnixMs,
+				},
+			)
+		}
+		return base
+	}
+	targetAdapter = MustNew(WithClock(clockInsert))
+	targetEnv = proto.ApprovalEnvelope{
+		ApprovalID:      "apr-race-ttl",
+		SessionID:       "sess-race",
+		AgentKind:       proto.AgentKindCodex,
+		ToolName:        "exec_command",
+		RiskLevel:       proto.RiskHigh,
+		PolicyTier:      proto.PolicyTierBAsk,
+		Status:          proto.ApprovalPending,
+		CreatedAtUnixMs: base.UnixMilli(),
+		ExpiresAtUnixMs: base.UnixMilli() + proto.DefaultApprovalTTLMs,
+	}
+	tampered := targetEnv
+	tampered.ExpiresAtUnixMs += 60_000
+	body, code, err := targetAdapter.TranslateDecision(tampered, proto.ApprovalDecision{
+		ApprovalID:      tampered.ApprovalID,
+		Allow:           true,
+		Source:          proto.DecisionUserMobile,
+		DecidedAtUnixMs: base.UnixMilli() + 100,
+	})
+	if code != ExitBlockDeny || !errors.Is(err, ErrInvalidDecision) {
+		t.Fatalf("expected atomic tampered TTL rejection, got code=%d err=%v", code, err)
+	}
+	parsed := assertSingleLineJSON(t, body)
+	if parsed["hookSpecificOutput"].(map[string]any)["hookEventName"] != "PermissionRequest" {
+		t.Fatalf("expected hook-accurate PermissionRequest deny, got %s", string(body))
+	}
+	// Legitimate entry must STILL be intact inside replyCache!
+	if targetAdapter.replyCache.len() != 1 {
+		t.Fatalf("tampered concurrent TranslateDecision wiped cached entry!")
+	}
+	okBody, okCode, okErr := targetAdapter.TranslateDecision(targetEnv, proto.ApprovalDecision{
+		ApprovalID:      targetEnv.ApprovalID,
+		Allow:           true,
+		Source:          proto.DecisionUserMobile,
+		DecidedAtUnixMs: base.UnixMilli() + 200,
+	})
+	if okErr != nil || okCode != ExitAllowOrJSON || !strings.Contains(string(okBody), `"behavior":"allow"`) {
+		t.Fatalf("expected intact pending entry to allow, got body=%q code=%d err=%v", string(okBody), okCode, okErr)
+	}
+
+	// Simulate clock crossing expiresAtUnixMs right between validateAllowAgainstEnvelope and takeIfMatch.
+	step := 0
+	expAdapter := MustNew(WithClock(func() time.Time {
+		step++
+		// step 1 = TranslateInbound, step 2 = putIfAbsent, step 3 = peek, step 4 = validateAllowAgainstEnvelope;
+		// step 5 = takeIfMatch under replyCache.mu -> right at expiry!
+		if step >= 5 {
+			return base.Add(proto.DefaultApprovalTTLMs * time.Millisecond)
+		}
+		return base
+	}))
+	ev, err := expAdapter.TranslateInbound(readFixture(t, "pre_tool_use_shell.json"), agent.InboundToolBefore)
+	if err != nil {
+		t.Fatalf("inbound: %v", err)
+	}
+	if _, c, e := expAdapter.TranslateDecision(*ev.Approval, proto.ApprovalDecision{
+		ApprovalID:      ev.Approval.ApprovalID,
+		Allow:           true,
+		Source:          proto.DecisionUserMac,
+		DecidedAtUnixMs: base.UnixMilli() + 10,
+	}); c != ExitBlockDeny || !errors.Is(e, ErrInvalidDecision) {
+		t.Fatalf("expected atomic lock-clock expiry rejection, got code=%d err=%v", c, e)
+	}
+
+	// Verify updated PolicyGuidance fields cover 0.169.0 vs 0.173.0 onFailure and launch flag caveats.
+	g := targetAdapter.PolicyGuidance()
+	if !strings.Contains(g.TimeoutBehavior, "0.169.0") || !strings.Contains(g.TimeoutBehavior, "0.173.0") {
+		t.Fatalf("TimeoutBehavior should distinguish 0.169.0 vs 0.173.0: %q", g.TimeoutBehavior)
+	}
+	for _, kw := range []string{"--profile", "--approve-for-me", "--remote", "--trust", "--ignore-rules", "--yolo"} {
+		if !strings.Contains(g.LaunchFlagCaveats, kw) {
+			t.Errorf("LaunchFlagCaveats missing %q: %q", kw, g.LaunchFlagCaveats)
+		}
+	}
 }

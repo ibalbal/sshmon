@@ -20,10 +20,15 @@
 //   - Timeouts: integer seconds (`s`). Upstream default is `600s` for
 //     `PreToolUse`, `PermissionRequest`, `PostToolUse`, `SessionStart`,
 //     `UserPromptSubmit`, and `Stop`; `SessionEnd` is clamped to `3s`;
-//     `Interrupt` is clamped to `1s`. Upstream default `onFailure` is
-//     `"continue"` (`fail_open`); AirTTY sets `onFailure = "block"` on blocking
-//     `PreToolUse` and `PermissionRequest` hooks to harden timeout/crash failure
-//     handling inside Codex.
+//     `Interrupt` is clamped to `1s`. Upstream `0.169.0` uses a 6-field
+//     `HookHandlerConfig::Command` struct without `onFailure` (always fails
+//     open on parent hook timeout, harmlessly ignoring unknown `onFailure`);
+//     `0.173.0-alpha.4.1` expanded it to 7 fields adding `onFailure`
+//     (`"continue"` default vs `"block"`). AirTTY both sets `onFailure = "block"`
+//     (active on `>= 0.173.0`) AND applies strict bridge `--timeout` headroom
+//     (`sec-5` when `>5s`, `sec-1` for `2..5s`, `500ms` for `1s`) so
+//     `airtty-hook-bridge` fails closed (`exit 2`) before Codex's parent timer
+//     expires on `0.169.0`.
 //   - `PreToolUse` runtime contract: natively intercepts `ExecCommandHandler`
 //     (`exec_command`/`Bash`), `ApplyPatchHandler` (`apply_patch`), and
 //     `McpHandler` (`mcp__*`). Upstream rejects bare `permissionDecision:"allow"`
@@ -56,6 +61,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -106,8 +112,14 @@ const (
 
 	// Forbidden / gated Codex CLI launch flags.
 	FlagBypassApprovalsAndSandbox = "--dangerously-bypass-approvals-and-sandbox"
+	FlagYoloAlias                 = "--yolo" // undocumented clap alias for FlagBypassApprovalsAndSandbox
 	FlagBypassHookTrust           = "--dangerously-bypass-hook-trust"
 	SandboxDangerFullAccess       = "danger-full-access"
+
+	// Headroom subtracted from blocking PreToolUse/PermissionRequest bridge
+	// --timeout so airtty-hook-bridge times out fail-closed (exit 2) before
+	// Codex's parent timer expires (critical on 0.169.0 where onFailure is absent).
+	blockingTimeoutHeadroomSec = 5
 
 	// Command-hook exit codes returned by TranslateDecision.
 	ExitAllowOrJSON = 0
@@ -254,6 +266,7 @@ type Guidance struct {
 	PreToolUseOutputRestrictions        string
 	PermissionRequestOutputRestrictions string
 	DoublePromptCaveat                  string
+	LaunchFlagCaveats                   string
 	AppServerFallback                   string
 	MacOSBundledFallbackNote            string
 }
@@ -384,10 +397,11 @@ func (a *Adapter) PolicyGuidance() Guidance {
 		SupportedApprovalPolicies:           []string{"on-request", "never"},
 		RetiredApprovalPolicies:             []string{"untrusted"},
 		DeprecatedApprovalPolicies:          []string{"on-failure"},
-		TimeoutBehavior:                     "Unit is integer seconds (default 600s, fail_open via onFailure=continue; SessionEnd clamped to 3s, Interrupt clamped to 1s). AirTTY emits onFailure=block on blocking PreToolUse and PermissionRequest hooks to fail closed on timeout or crash.",
+		TimeoutBehavior:                     "Unit is integer seconds (default 600s, fail_open; SessionEnd clamped to 3s, Interrupt clamped to 1s). onFailure=block is enforced in >= 0.173.0-alpha.4.1 (7-field HookHandlerConfig::Command) and silently ignored in 0.169.0 (6-field struct, always fail_open on timeout). AirTTY emits onFailure=block AND subtracts strict bridge --timeout headroom (5s when >5s, 1s for 2..5s, 500ms for 1s) so airtty-hook-bridge exits 2 fail-closed before Codex's parent timer fires.",
 		PreToolUseOutputRestrictions:        "Codex rejects bare permissionDecision:allow without updatedInput, permissionDecision:ask, decision:approve, continue:false, suppressOutput, stopReason, and permissionDecision:deny without a non-empty permissionDecisionReason. Passthrough allow emits {} (exit 0); deny emits permissionDecision:deny + non-empty reason (exit 2).",
 		PermissionRequestOutputRestrictions: "Codex currently fails closed if PermissionRequest output contains interrupt:true, updatedInput, or updatedPermissions (or continue:false, suppressOutput, stopReason). All are omitted.",
 		DoublePromptCaveat:                  "PreToolUse runs before execution and returns {} on allow; commands inside sandbox proceed without prompting, while sandbox-escalating calls fire PermissionRequest where behavior:allow resolves approval directly.",
+		LaunchFlagCaveats:                   "Caller flags -p/--profile layer $CODEX_HOME/<name>.config.toml (vet profile files so they do not set sandbox_mode=danger-full-access or disable hooks); --approve-for-me routes approvals through Guardian auto-review; --remote attaches to an external app-server whose hook environment may differ; `codex exec --trust` persists project trust across chats and `--ignore-rules` skips execpolicy .rules files. Hidden clap alias --yolo maps directly to --dangerously-bypass-approvals-and-sandbox and is blocked by default.",
 		AppServerFallback:                   "Headless alternative: `codex app-server --listen stdio://` JSON-RPC 2.0 handles item/commandExecution/requestApproval, item/fileChange/requestApproval, item/permissions/requestApproval, mcpServer/elicitation/request (plus legacy execCommandApproval and applyPatchApproval) without requiring /hooks trust hashes.",
 		MacOSBundledFallbackNote:            "When `codex` is absent from PATH on macOS, callers may enable WithMacOSBundledFallback(true) to probe standard /Applications and ~/Applications bundles (ChatGPT.app and Codex.app). Ephemeral /private/var/folders/.../AppTranslocation/<UUID>/ paths are never hardcoded.",
 	}
@@ -552,9 +566,10 @@ func ValidateLaunchArgsWithOptions(args []string, tier proto.IntegrationTier, op
 		}
 		low := strings.ToLower(trimmed)
 
-		if low == FlagBypassApprovalsAndSandbox || strings.HasPrefix(low, FlagBypassApprovalsAndSandbox+"=") {
+		if low == FlagBypassApprovalsAndSandbox || strings.HasPrefix(low, FlagBypassApprovalsAndSandbox+"=") ||
+			low == FlagYoloAlias || strings.HasPrefix(low, FlagYoloAlias+"=") {
 			if !(safeOptIn && opts.AllowDangerouslyBypassApprovalsAndSandbox) {
-				return fmt.Errorf("%w: forbidden flag %q (requires explicit L1 opt-in)", ErrInvalidLaunchArgs, FlagBypassApprovalsAndSandbox)
+				return fmt.Errorf("%w: forbidden flag %q (requires explicit L1 opt-in)", ErrInvalidLaunchArgs, trimmed)
 			}
 			continue
 		}
@@ -650,32 +665,82 @@ func parseFlagValue(args []string, idx int, shortFlag, longFlag string) (val str
 }
 
 func validateConfigOverride(expr string, tier proto.IntegrationTier, safeOptIn bool, opts LaunchOptions) error {
-	eq := strings.IndexByte(expr, '=')
-	if eq <= 0 {
+	rawKey, rawVal, ok, ambiguous := splitTOMLKeyValue(expr)
+	if ambiguous {
+		return fmt.Errorf("%w: ambiguous or escaped TOML config override key", ErrInvalidLaunchArgs)
+	}
+	if !ok {
 		return nil
 	}
-	key := strings.ToLower(strings.TrimSpace(expr[:eq]))
-	val := unquoteTOMLScalar(strings.TrimSpace(expr[eq+1:]))
-	lowVal := strings.ToLower(val)
+	segs, badKey := parseTOMLDottedKey(rawKey)
+	if badKey {
+		return fmt.Errorf("%w: config override key contains disallowed escape, comment, or quote syntax", ErrInvalidLaunchArgs)
+	}
+	if len(segs) == 0 {
+		return nil
+	}
 
+	// Unwrap profiles.<name>.* overrides so profile-scoped config keys receive
+	// the exact same fail-closed allowlists as top-level keys.
+	if segs[0] == "profiles" {
+		if len(segs) == 1 {
+			if tier != proto.IntegrationProbeL3 || hasUnsafeTOMLSyntax(rawVal) {
+				return fmt.Errorf("%w: inline table override on %q is disallowed; use explicit dotted keys", ErrInvalidLaunchArgs, "profiles")
+			}
+			return nil
+		}
+		if len(segs) == 2 {
+			return validateProfileInlineTable(rawVal, tier, safeOptIn, opts)
+		}
+		segs = segs[2:]
+	}
+
+	return validateNormalizedConfigEntry(segs, rawVal, tier, safeOptIn, opts)
+}
+
+func validateNormalizedConfigEntry(segs []string, rawVal string, tier proto.IntegrationTier, safeOptIn bool, opts LaunchOptions) error {
+	key := strings.Join(segs, ".")
 	switch {
 	case key == "approval_policy":
-		if lowVal == "untrusted" {
-			return fmt.Errorf("%w: config approval_policy=%q is retired and fails startup in Codex CLI", ErrInvalidLaunchArgs, lowVal)
+		val, ok := parseTOMLLiteralScalar(rawVal)
+		if !ok {
+			return fmt.Errorf("%w: config approval_policy must be a plain literal (on-request, never, or on-failure)", ErrInvalidLaunchArgs)
+		}
+		switch strings.ToLower(val) {
+		case "on-request", "never", "on-failure":
+			return nil
+		default:
+			return fmt.Errorf("%w: config approval_policy=%q is disallowed (use on-request or never)", ErrInvalidLaunchArgs, val)
 		}
 	case key == "sandbox_mode":
-		if lowVal == SandboxDangerFullAccess && !(safeOptIn && opts.AllowDangerFullAccess) {
+		val, ok := parseTOMLLiteralScalar(rawVal)
+		if !ok {
+			return fmt.Errorf("%w: config sandbox_mode must be a plain literal (read-only or workspace-write)", ErrInvalidLaunchArgs)
+		}
+		switch strings.ToLower(val) {
+		case "read-only", "workspace-write":
+			return nil
+		case SandboxDangerFullAccess:
+			if safeOptIn && opts.AllowDangerFullAccess {
+				return nil
+			}
 			return fmt.Errorf("%w: config sandbox_mode=%q requires explicit L1 opt-in", ErrInvalidLaunchArgs, SandboxDangerFullAccess)
+		default:
+			return fmt.Errorf("%w: config sandbox_mode=%q is disallowed", ErrInvalidLaunchArgs, val)
 		}
 	case key == "bypass_hook_trust":
 		return fmt.Errorf("%w: config override %q is unsupported under --strict-config", ErrInvalidLaunchArgs, key)
 	case key == "features.hooks" || key == "features.codex_hooks":
-		if tier != proto.IntegrationProbeL3 && lowVal == "false" {
-			return fmt.Errorf("%w: config override %s=false disables AirTTY hooks on %s", ErrInvalidLaunchArgs, key, tier)
+		if tier != proto.IntegrationProbeL3 {
+			if !isExactTOMLBareTrue(rawVal) {
+				return fmt.Errorf("%w: config override %s must be literal true on %s", ErrInvalidLaunchArgs, key, tier)
+			}
 		}
 	case key == "features":
-		if tier != proto.IntegrationProbeL3 && disablesHooksInInlineTable(lowVal) {
-			return fmt.Errorf("%w: config override disables AirTTY hooks on %s", ErrInvalidLaunchArgs, tier)
+		if tier != proto.IntegrationProbeL3 {
+			if err := validateFeaturesInlineTable(rawVal, tier); err != nil {
+				return err
+			}
 		}
 	case key == "hooks" || strings.HasPrefix(key, "hooks."):
 		if tier != proto.IntegrationProbeL3 {
@@ -685,33 +750,248 @@ func validateConfigOverride(expr string, tier proto.IntegrationTier, safeOptIn b
 	return nil
 }
 
-func disablesHooksInInlineTable(lowVal string) bool {
-	trimmed := strings.TrimSpace(lowVal)
-	if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
-		return false
+func validateProfileInlineTable(rawVal string, tier proto.IntegrationTier, safeOptIn bool, opts LaunchOptions) error {
+	entries, err := parseStrictTOMLInlineTable(rawVal, "profiles.<name>")
+	if err != nil {
+		return err
 	}
-	inner := trimmed[1 : len(trimmed)-1]
-	for _, entry := range strings.Split(inner, ",") {
-		eq := strings.IndexByte(entry, '=')
-		if eq <= 0 {
-			continue
-		}
-		k := strings.TrimSpace(unquoteTOMLScalar(strings.TrimSpace(entry[:eq])))
-		v := strings.TrimSpace(unquoteTOMLScalar(strings.TrimSpace(entry[eq+1:])))
-		if (k == hookFeatureName || k == legacyHookFeatureName) && v == "false" {
-			return true
+	for _, entry := range entries {
+		if err := validateNormalizedConfigEntry(entry.segs, entry.rawVal, tier, safeOptIn, opts); err != nil {
+			return err
 		}
 	}
-	return false
+	return nil
 }
 
-func unquoteTOMLScalar(s string) string {
-	if len(s) >= 2 {
-		if (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'') {
-			return strings.TrimSpace(s[1 : len(s)-1])
+func validateFeaturesInlineTable(rawVal string, tier proto.IntegrationTier) error {
+	entries, err := parseStrictTOMLInlineTable(rawVal, "features")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		k := strings.Join(entry.segs, ".")
+		if k == hookFeatureName || k == legacyHookFeatureName {
+			if !isExactTOMLBareTrue(entry.rawVal) {
+				return fmt.Errorf("%w: features.%s must be literal true on %s", ErrInvalidLaunchArgs, k, tier)
+			}
 		}
 	}
-	return s
+	return nil
+}
+
+type tomlInlineEntry struct {
+	segs   []string
+	rawVal string
+}
+
+func parseStrictTOMLInlineTable(rawVal, label string) ([]tomlInlineEntry, error) {
+	if hasUnsafeTOMLSyntax(rawVal) {
+		return nil, fmt.Errorf("%w: inline table %s must not contain comments, escapes, newlines, or triple quotes", ErrInvalidLaunchArgs, label)
+	}
+	trimmed := strings.Trim(rawVal, " \t")
+	if !strings.HasPrefix(trimmed, "{") || !strings.HasSuffix(trimmed, "}") {
+		return nil, fmt.Errorf("%w: %s override must be a plain TOML inline table", ErrInvalidLaunchArgs, label)
+	}
+	inner := strings.Trim(trimmed[1:len(trimmed)-1], " \t")
+	if inner == "" {
+		return nil, nil
+	}
+	parts, ok := splitTOMLTopLevelCommas(inner)
+	if !ok {
+		return nil, fmt.Errorf("%w: malformed TOML inline table for %s", ErrInvalidLaunchArgs, label)
+	}
+	out := make([]tomlInlineEntry, 0, len(parts))
+	for _, part := range parts {
+		p := strings.Trim(part, " \t")
+		if p == "" {
+			return nil, fmt.Errorf("%w: trailing or empty entry in TOML inline table %s", ErrInvalidLaunchArgs, label)
+		}
+		kRaw, vRaw, hasEq, amb := splitTOMLKeyValue(p)
+		if amb || !hasEq {
+			return nil, fmt.Errorf("%w: invalid entry in TOML inline table %s", ErrInvalidLaunchArgs, label)
+		}
+		segs, badKey := parseTOMLDottedKey(kRaw)
+		if badKey || len(segs) == 0 {
+			return nil, fmt.Errorf("%w: invalid key in TOML inline table %s", ErrInvalidLaunchArgs, label)
+		}
+		out = append(out, tomlInlineEntry{segs: segs, rawVal: vRaw})
+	}
+	return out, nil
+}
+
+func splitTOMLTopLevelCommas(s string) ([]string, bool) {
+	var parts []string
+	var quote byte
+	braceDepth := 0
+	bracketDepth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '{':
+			braceDepth++
+		case '}':
+			if braceDepth == 0 {
+				return nil, false
+			}
+			braceDepth--
+		case '[':
+			bracketDepth++
+		case ']':
+			if bracketDepth == 0 {
+				return nil, false
+			}
+			bracketDepth--
+		case ',':
+			if braceDepth == 0 && bracketDepth == 0 {
+				parts = append(parts, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	if quote != 0 || braceDepth != 0 || bracketDepth != 0 {
+		return nil, false
+	}
+	parts = append(parts, s[start:])
+	return parts, true
+}
+
+func splitTOMLKeyValue(expr string) (rawKey, rawVal string, ok, ambiguous bool) {
+	var quote byte
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		if c == '\\' || c == '\r' || c == '\n' {
+			return "", "", false, true
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '#' {
+			return "", "", false, true
+		}
+		if c == '"' || c == '\'' {
+			if i+2 < len(expr) && expr[i+1] == c && expr[i+2] == c {
+				return "", "", false, true
+			}
+			quote = c
+			continue
+		}
+		if c == '=' {
+			if i == 0 {
+				return "", "", false, false
+			}
+			return expr[:i], expr[i+1:], true, false
+		}
+	}
+	if quote != 0 {
+		return "", "", false, true
+	}
+	return "", "", false, false
+}
+
+func parseTOMLDottedKey(rawKey string) ([]string, bool) {
+	if hasUnsafeTOMLSyntax(rawKey) {
+		return nil, true
+	}
+	var segs []string
+	var quote byte
+	start := 0
+	for i := 0; i < len(rawKey); i++ {
+		c := rawKey[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '.':
+			seg, ok := normalizeTOMLKeySegment(rawKey[start:i])
+			if !ok {
+				return nil, true
+			}
+			segs = append(segs, seg)
+			start = i + 1
+		}
+	}
+	if quote != 0 {
+		return nil, true
+	}
+	seg, ok := normalizeTOMLKeySegment(rawKey[start:])
+	if !ok {
+		return nil, true
+	}
+	segs = append(segs, seg)
+	return segs, false
+}
+
+func normalizeTOMLKeySegment(raw string) (string, bool) {
+	s := strings.Trim(raw, " \t")
+	if s == "" {
+		return "", false
+	}
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '\'' && s[len(s)-1] == '\'')) {
+		q := s[0]
+		inner := s[1 : len(s)-1]
+		if inner == "" || strings.IndexByte(inner, q) >= 0 {
+			return "", false
+		}
+		return strings.ToLower(inner), true
+	}
+	if strings.ContainsAny(s, "\"' \t{}[],#\\") {
+		return "", false
+	}
+	return strings.ToLower(s), true
+}
+
+func parseTOMLLiteralScalar(rawVal string) (string, bool) {
+	if hasUnsafeTOMLSyntax(rawVal) {
+		return "", false
+	}
+	s := strings.Trim(rawVal, " \t")
+	if s == "" {
+		return "", false
+	}
+	if s[0] == '"' || s[0] == '\'' {
+		if len(s) < 2 || s[len(s)-1] != s[0] {
+			return "", false
+		}
+		inner := s[1 : len(s)-1]
+		if strings.IndexByte(inner, s[0]) >= 0 {
+			return "", false
+		}
+		return inner, true
+	}
+	if strings.ContainsAny(s, "\"' \t{}[],#\\") {
+		return "", false
+	}
+	return s, true
+}
+
+func isExactTOMLBareTrue(rawVal string) bool {
+	if hasUnsafeTOMLSyntax(rawVal) {
+		return false
+	}
+	return strings.Trim(rawVal, " \t") == "true"
+}
+
+func hasUnsafeTOMLSyntax(s string) bool {
+	return strings.ContainsAny(s, "#\\\r\n\x00") ||
+		strings.Contains(s, `"""`) ||
+		strings.Contains(s, `'''`)
 }
 
 // PrepareSessionWithArgs validates caller-supplied extra CLI arguments under
@@ -906,6 +1186,20 @@ func (a *Adapter) effectiveApprovalTimeoutSec(requestedSec int) int {
 	return a.manifest.EffectiveTimeoutSec(requestedSec)
 }
 
+func bridgeTimeoutArg(hookTimeoutSec int, blocking bool) string {
+	if !blocking {
+		return fmt.Sprintf("%ds", hookTimeoutSec)
+	}
+	switch {
+	case hookTimeoutSec > blockingTimeoutHeadroomSec:
+		return fmt.Sprintf("%ds", hookTimeoutSec-blockingTimeoutHeadroomSec)
+	case hookTimeoutSec >= 2:
+		return fmt.Sprintf("%ds", hookTimeoutSec-1)
+	default:
+		return "500ms"
+	}
+}
+
 func (a *Adapter) hookSpecsForTier(tier proto.IntegrationTier, baseURL, bridgePath string, requestedTimeoutSec int) []orderedHookSpec {
 	approvalTimeout := a.effectiveApprovalTimeoutSec(requestedTimeoutSec)
 	observerTimeout := min(DefaultObserverTimeoutSec, approvalTimeout)
@@ -913,13 +1207,14 @@ func (a *Adapter) hookSpecsForTier(tier proto.IntegrationTier, baseURL, bridgePa
 	interruptTimeout := min(MaxInterruptTimeoutSec, approvalTimeout)
 
 	makeHandler := func(event proto.AgentEventKind, timeoutSec int, onFailure string) HookHandler {
+		blocking := event == proto.EventApprovalRequested
 		cmd := fmt.Sprintf(
-			"%s --cli codex --event %s --endpoint %s --token-env %s --timeout %ds",
+			"%s --cli codex --event %s --endpoint %s --token-env %s --timeout %s",
 			shellQuote(bridgePath),
 			string(event),
 			shellQuote(baseURL),
 			EnvHookToken,
-			timeoutSec,
+			bridgeTimeoutArg(timeoutSec, blocking),
 		)
 		return HookHandler{
 			Type:      "command",
@@ -1100,9 +1395,16 @@ func buildSanitizedExtraEnv(extra map[string]string, tier proto.IntegrationTier,
 		}
 		upper := strings.ToUpper(trimmedKey)
 		switch upper {
-		case "CODEX_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX", "DANGEROUSLY_SKIP_PERMISSIONS":
+		case "CODEX_DANGEROUSLY_BYPASS_APPROVALS_AND_SANDBOX", "CODEX_YOLO", "DANGEROUSLY_SKIP_PERMISSIONS":
 			if !(safeOptIn && opts.AllowDangerouslyBypassApprovalsAndSandbox) {
 				return nil, fmt.Errorf("%w: forbidden env var %q", ErrInvalidSessionSpec, trimmedKey)
+			}
+		case "CODEX_SANDBOX_MODE":
+			modeVal := strings.ToLower(strings.TrimSpace(v))
+			if modeVal != "" && modeVal != "read-only" && modeVal != "workspace-write" {
+				if !(modeVal == SandboxDangerFullAccess && safeOptIn && opts.AllowDangerFullAccess) {
+					return nil, fmt.Errorf("%w: forbidden env var %q value %q", ErrInvalidSessionSpec, trimmedKey, v)
+				}
 			}
 		case "CODEX_DANGEROUSLY_BYPASS_HOOK_TRUST", "CODEX_BYPASS_HOOK_TRUST":
 			if !(safeOptIn && opts.AllowBypassHookTrust) {
@@ -1110,8 +1412,9 @@ func buildSanitizedExtraEnv(extra map[string]string, tier proto.IntegrationTier,
 			}
 		}
 		lowVal := strings.ToLower(v)
-		if strings.Contains(lowVal, FlagBypassApprovalsAndSandbox) && !(safeOptIn && opts.AllowDangerouslyBypassApprovalsAndSandbox) {
-			return nil, fmt.Errorf("%w: extra env %q contains forbidden flag %s", ErrInvalidSessionSpec, trimmedKey, FlagBypassApprovalsAndSandbox)
+		if (strings.Contains(lowVal, FlagBypassApprovalsAndSandbox) || containsFlagToken(lowVal, FlagYoloAlias)) &&
+			!(safeOptIn && opts.AllowDangerouslyBypassApprovalsAndSandbox) {
+			return nil, fmt.Errorf("%w: extra env %q contains forbidden approval-bypass flag", ErrInvalidSessionSpec, trimmedKey)
 		}
 		if strings.Contains(lowVal, FlagBypassHookTrust) && !(safeOptIn && opts.AllowBypassHookTrust) {
 			return nil, fmt.Errorf("%w: extra env %q contains forbidden flag %s", ErrInvalidSessionSpec, trimmedKey, FlagBypassHookTrust)
@@ -1119,6 +1422,18 @@ func buildSanitizedExtraEnv(extra map[string]string, tier proto.IntegrationTier,
 		env[trimmedKey] = v
 	}
 	return env, nil
+}
+
+func containsFlagToken(lowVal, flag string) bool {
+	fields := strings.FieldsFunc(lowVal, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '"' || r == '\'' || r == ';' || r == ',' || r == '(' || r == ')' || r == '[' || r == ']'
+	})
+	for _, tok := range fields {
+		if tok == flag || strings.HasPrefix(tok, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // Strict per-event wire structs matching Codex CLI's embedded Draft-07 JSON
@@ -1530,12 +1845,40 @@ func (a *Adapter) populateApprovalEvent(
 
 	verdict, escalatedTarget := a.evaluateToolPolicy(parsed, workspaceRoot)
 	actionKind, riskLevel, policyTier, ruleID := applyManifestRiskDefaults(a.manifest.DefaultRiskRules, parsed.toolName, verdict)
-	if parsed.truncatedPaths && tierRank(policyTier) < tierRank(proto.PolicyTierBAsk) {
-		policyTier = proto.PolicyTierBAsk
+	if parsed.truncatedCommand {
+		if tierRank(policyTier) < tierRank(proto.PolicyTierCEscalate) {
+			policyTier = proto.PolicyTierCEscalate
+			ruleID = "codex.command_arg_limit_exceeded"
+		}
 		if riskLevel.Rank() < proto.RiskHigh.Rank() {
 			riskLevel = proto.RiskHigh
 		}
-		ruleID = "codex.patch_path_limit_exceeded"
+	}
+	if parsed.truncatedPaths {
+		if isEditActionTool(actionKind, parsed.toolName) {
+			// File #257+ in a truncated patch/edit could touch a secret path or
+			// escape the workspace, so escalate fail-closed to Tier C.
+			if tierRank(policyTier) < tierRank(proto.PolicyTierCEscalate) {
+				policyTier = proto.PolicyTierCEscalate
+				ruleID = "codex.patch_path_limit_exceeded"
+			}
+			if riskLevel.Rank() < proto.RiskHigh.Rank() {
+				riskLevel = proto.RiskHigh
+			}
+		} else if tierRank(policyTier) < tierRank(proto.PolicyTierBAsk) {
+			policyTier = proto.PolicyTierBAsk
+			if riskLevel.Rank() < proto.RiskMedium.Rank() {
+				riskLevel = proto.RiskMedium
+			}
+			ruleID = "codex.path_limit_exceeded"
+		}
+	}
+	if parsed.unverifiedPaths && tierRank(policyTier) < tierRank(proto.PolicyTierBAsk) {
+		policyTier = proto.PolicyTierBAsk
+		if riskLevel.Rank() < proto.RiskMedium.Rank() {
+			riskLevel = proto.RiskMedium
+		}
+		ruleID = "codex.unverified_file_uri"
 	}
 
 	targetForEnvelope := firstNonEmpty(escalatedTarget, parsed.primaryTarget)
@@ -1601,17 +1944,66 @@ func (a *Adapter) evaluateToolPolicy(parsed parsedToolInput, workspaceRoot strin
 			}
 		}
 	}
-	if parsed.shellWorkdir != "" && workspaceRoot != "" {
-		// Never widen workspaceRoot to tool_input.workdir; if a non-auto shell
-		// call sets workdir outside the workspace or inside a secret directory,
-		// escalate using PolicyEngine's path checks.
-		wdVerdict := a.policy.EvaluateForWorkspace("", "edit_file", "", parsed.shellWorkdir, workspaceRoot, nil)
-		if wdVerdict.Tier == proto.PolicyTierCEscalate && !best.AllowAuto && isStricterVerdict(wdVerdict, best) {
-			best = wdVerdict
-			bestTarget = parsed.shellWorkdir
+	if parsed.shellWorkdir != "" {
+		// Never widen workspaceRoot to tool_input.workdir. Check both write-path
+		// rules (outside workspace / secret dir for non-auto shell calls) and
+		// secret-dir read rules (e.g. `cat config` inside ~/.ssh or ~/.aws even
+		// when the command itself looks Tier A).
+		if best.AllowAuto {
+			for _, candidate := range shellWorkdirReadCandidates(parsed.shellWorkdir, parsed.rawCmd) {
+				rdVerdict := a.policy.EvaluateForWorkspace("", "read_file", "", candidate, workspaceRoot, nil)
+				if isStricterVerdict(rdVerdict, best) {
+					best = rdVerdict
+					bestTarget = candidate
+				}
+			}
+		} else {
+			wdVerdict := a.policy.EvaluateForWorkspace("", "edit_file", "", parsed.shellWorkdir, workspaceRoot, nil)
+			if wdVerdict.Tier == proto.PolicyTierCEscalate && isStricterVerdict(wdVerdict, best) {
+				best = wdVerdict
+				bestTarget = parsed.shellWorkdir
+			}
 		}
 	}
 	return best, bestTarget
+}
+
+func shellWorkdirReadCandidates(workdir, rawCmd string) []string {
+	wd := strings.TrimSpace(workdir)
+	if wd == "" {
+		return nil
+	}
+	out := []string{wd}
+	norm := strings.ToLower(strings.ReplaceAll(wd, "\\", "/"))
+	for _, seg := range strings.Split(norm, "/") {
+		switch seg {
+		case ".aws":
+			out = append(out, filepath.Join(wd, "credentials"))
+		case ".kube":
+			out = append(out, filepath.Join(wd, "config"))
+		}
+	}
+	fields := strings.Fields(rawCmd)
+	for i := 1; i < len(fields) && i <= maxCommandArrayItems; i++ {
+		tok := strings.Trim(fields[i], "\"'")
+		if tok == "" || strings.HasPrefix(tok, "-") || filepath.IsAbs(tok) {
+			continue
+		}
+		out = append(out, filepath.Join(wd, tok))
+	}
+	return out
+}
+
+func isEditActionTool(actionKind, toolName string) bool {
+	if actionKind == "edit" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "apply_patch", "edit_file", "write_file", "edit", "write", "delete_file":
+		return true
+	default:
+		return false
+	}
 }
 
 func isStricterVerdict(candidate, current agent.PolicyVerdict) bool {
@@ -1722,33 +2114,32 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 		return denyJSONForHook(hookHint, "approvalId mismatch; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: decision approvalId %q != envelope %q", ErrInvalidDecision, decision.ApprovalID, envelope.ApprovalID)
 	}
 
-	nowMs := a.now().UnixMilli()
 	if decision.Allow {
-		if err := validateAllowAgainstEnvelope(envelope, decision, nowMs); err != nil {
-			return denyJSONForHook(hookHint, err.userMsg), ExitBlockDeny, err.err
-		}
-		if hasPeek {
-			if err := validateAllowAgainstCached(envelope, decision, peeked, nowMs); err != nil {
-				// Leave legitimate pending approval intact if an invalid
-				// auto_policy downgrade targets a cached Tier C request.
-				return denyJSONForHook(hookHint, err.userMsg), ExitBlockDeny, err.err
-			}
+		if rej := validateAllowAgainstEnvelope(envelope, decision, a.now().UnixMilli()); rej != nil {
+			return denyJSONForHook(hookHint, rej.userMsg), ExitBlockDeny, rej.err
 		}
 	}
 
 	key := replyKey{sessionID: envelope.SessionID, approvalID: envelope.ApprovalID}
-	replyCtx, found, mismatch := a.replyCache.takeIfMatch(key, func(rc replyContext) bool {
+	var cachedReject *allowReject
+	replyCtx, found, mismatch := a.replyCache.takeIfMatch(key, func(rc replyContext, lockNow time.Time) bool {
 		if rc.sessionID != envelope.SessionID || !canonicalToolEqual(rc.toolName, normalizedTool) {
 			return false
 		}
-		if decision.Allow && isTierCAutoApproval(envelope, decision, rc.policyTier) {
-			return false
+		if decision.Allow {
+			if rej := validateAllowAgainstCached(envelope, decision, rc, lockNow.UnixMilli()); rej != nil {
+				// Leave legitimate pending approval intact on any mismatch,
+				// Tier C auto_policy downgrade, tampered TTL, or expiry check
+				// evaluated atomically under replyCache.mu.
+				cachedReject = rej
+				return false
+			}
 		}
 		return true
 	})
 	if mismatch {
-		if decision.Allow && isTierCAutoApproval(envelope, decision, replyCtx.policyTier) {
-			return denyJSONForHook(replyCtx.hookEventName, "tier_c_escalate action cannot be auto-approved; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: auto_policy cannot allow cached tier_c_escalate approval", ErrInvalidDecision)
+		if cachedReject != nil {
+			return denyJSONForHook(replyCtx.hookEventName, cachedReject.userMsg), ExitBlockDeny, cachedReject.err
 		}
 		return denyJSONForHook(replyCtx.hookEventName, "approval toolName mismatch; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: envelope toolName %q does not match cached %q", ErrInvalidDecision, normalizedTool, replyCtx.toolName)
 	}
@@ -1774,9 +2165,6 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 	}
 
 	if decision.Allow {
-		if err := validateAllowAgainstCached(envelope, decision, replyCtx, nowMs); err != nil {
-			return denyJSONForHook(hookEvent, err.userMsg), ExitBlockDeny, err.err
-		}
 		if hookEvent == hookEventPermissionRequest {
 			body, marshalErr := json.Marshal(codexHookResponse{
 				HookSpecificOutput: permissionRequestOutput{
@@ -1964,13 +2352,15 @@ func resolveHookEventName(rawName string, kind agent.InboundKind) (string, error
 }
 
 type parsedToolInput struct {
-	toolName       string
-	rawCmd         string
-	preview        string
-	primaryTarget  string
-	targetPaths    []string
-	shellWorkdir   string
-	truncatedPaths bool
+	toolName         string
+	rawCmd           string
+	preview          string
+	primaryTarget    string
+	targetPaths      []string
+	shellWorkdir     string
+	truncatedPaths   bool
+	truncatedCommand bool
+	unverifiedPaths  bool
 }
 
 func parseToolFields(rawToolName string, rawToolInput json.RawMessage) (parsedToolInput, error) {
@@ -1999,8 +2389,11 @@ func parseToolFields(rawToolName string, rawToolInput json.RawMessage) (parsedTo
 		}
 	}
 
-	command := extractCommandField(rawMap, "command")
-	cmd := extractCommandField(rawMap, "cmd")
+	command, cmdTrunc1 := extractCommandField(rawMap, "command")
+	cmd, cmdTrunc2 := extractCommandField(rawMap, "cmd")
+	if cmdTrunc1 || cmdTrunc2 {
+		out.truncatedCommand = true
+	}
 	description := strings.TrimSpace(extractJSONString(rawMap, "description"))
 	justification := strings.TrimSpace(extractJSONString(rawMap, "justification"))
 	filePath := strings.TrimSpace(extractJSONString(rawMap, "file_path"))
@@ -2037,11 +2430,14 @@ func parseToolFields(rawToolName string, rawToolInput json.RawMessage) (parsedTo
 	for _, candidate := range []string{filePath, targetVal, pathVal} {
 		addTarget(candidate)
 	}
-	if fp := extractFileURIPath(uriVal); fp != "" {
-		addTarget(fp)
-	}
-	if fp := extractFileURIPath(urlVal); fp != "" {
-		addTarget(fp)
+	for _, uriCandidate := range []string{uriVal, urlVal} {
+		fps, unverified := extractFileURIPaths(uriCandidate)
+		if unverified {
+			out.unverifiedPaths = true
+		}
+		for _, fp := range fps {
+			addTarget(fp)
+		}
 	}
 
 	lowTool := strings.ToLower(toolName)
@@ -2134,53 +2530,55 @@ func extractJSONString(m map[string]json.RawMessage, key string) string {
 	return s
 }
 
-func extractCommandField(m map[string]json.RawMessage, key string) string {
+func extractCommandField(m map[string]json.RawMessage, key string) (string, bool) {
 	if len(m) == 0 {
-		return ""
+		return "", false
 	}
 	raw, ok := m[key]
 	if !ok {
-		return ""
+		return "", false
 	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return ""
+		return "", false
 	}
 	if trimmed[0] == '"' {
 		var s string
 		if err := json.Unmarshal(trimmed, &s); err == nil {
-			return s
+			return s, false
 		}
-		return ""
+		return "", false
 	}
 	if trimmed[0] == '[' {
 		var items []json.RawMessage
 		if err := json.Unmarshal(trimmed, &items); err != nil || len(items) == 0 {
-			return ""
+			return "", false
 		}
+		truncated := false
 		if len(items) > maxCommandArrayItems {
 			items = items[:maxCommandArrayItems]
+			truncated = true
 		}
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
 			itTrim := bytes.TrimSpace(it)
 			if len(itTrim) == 0 || itTrim[0] != '"' {
-				return ""
+				return "", truncated
 			}
 			var s string
 			if err := json.Unmarshal(itTrim, &s); err != nil {
-				return ""
+				return "", truncated
 			}
 			parts = append(parts, s)
 		}
 		// Unwrap legacy Codex shell array form ["bash", "-lc", "<script>"] so
 		// PolicyEngine evaluates the actual inner shell command accurately.
-		if len(parts) == 3 && isShellBinary(parts[0]) && (parts[1] == "-c" || parts[1] == "-lc") {
-			return parts[2]
+		if !truncated && len(parts) == 3 && isShellBinary(parts[0]) && (parts[1] == "-c" || parts[1] == "-lc") {
+			return parts[2], false
 		}
-		return strings.Join(parts, " ")
+		return strings.Join(parts, " "), truncated
 	}
-	return ""
+	return "", false
 }
 
 func isShellBinary(tok string) bool {
@@ -2207,8 +2605,9 @@ func extractApplyPatchPaths(patchText string) ([]string, bool) {
 	seen := make(map[string]struct{})
 	truncated := false
 
-	for _, line := range strings.Split(patchText, "\n") {
-		line = strings.TrimRight(line, "\r")
+	normalized := strings.ReplaceAll(patchText, "\r\n", "\n")
+	normalized = strings.ReplaceAll(normalized, "\r", "\n")
+	for _, line := range strings.Split(normalized, "\n") {
 		for _, pref := range prefixes {
 			if strings.HasPrefix(line, pref) {
 				p := strings.TrimSpace(strings.TrimPrefix(line, pref))
@@ -2240,27 +2639,18 @@ func extractObjectKeys(raw json.RawMessage, limit int) ([]string, bool) {
 	if err := json.Unmarshal(trimmed, &m); err != nil {
 		return nil, false
 	}
-	keys := make([]string, 0, min(len(m), limit))
-	truncated := false
-	// Deterministic sorted order via simple insertion since map sizes are small.
+	keys := make([]string, 0, len(m))
 	for k := range m {
 		k = strings.TrimSpace(k)
-		if k == "" {
-			continue
+		if k != "" {
+			keys = append(keys, k)
 		}
-		if len(keys) >= limit {
-			truncated = true
-			continue
-		}
-		pos := len(keys)
-		for pos > 0 && keys[pos-1] > k {
-			pos--
-		}
-		keys = append(keys, "")
-		copy(keys[pos+1:], keys[pos:])
-		keys[pos] = k
 	}
-	return keys, truncated
+	sort.Strings(keys)
+	if len(keys) > limit {
+		return keys[:limit], true
+	}
+	return keys, false
 }
 
 func summarizePatchPreview(paths []string, truncated bool, fallback string) string {
@@ -2280,18 +2670,91 @@ func summarizePatchPreview(paths []string, truncated bool, fallback string) stri
 	}
 }
 
-func extractFileURIPath(raw string) string {
-	if raw == "" || !strings.HasPrefix(strings.ToLower(raw), "file://") {
-		return ""
+func extractFileURIPaths(raw string) ([]string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || !strings.HasPrefix(strings.ToLower(s), "file:") {
+		return nil, false
 	}
-	u, err := url.Parse(raw)
+	u, err := url.Parse(s)
 	if err != nil || !strings.EqualFold(u.Scheme, "file") {
-		return ""
+		return nil, true
+	}
+
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		for _, existing := range out {
+			if existing == p {
+				return
+			}
+		}
+		out = append(out, p)
+	}
+	unescapeAndAdd := func(seg string) bool {
+		if seg == "" {
+			return true
+		}
+		decoded, uErr := url.PathUnescape(seg)
+		if uErr != nil {
+			return false
+		}
+		add(decoded)
+		if strings.ContainsRune(decoded, '%') {
+			if decoded2, uErr2 := url.PathUnescape(decoded); uErr2 == nil {
+				add(decoded2)
+			} else {
+				return false
+			}
+		}
+		return true
+	}
+
+	unverified := false
+	if u.Opaque != "" {
+		if !unescapeAndAdd(u.Opaque) {
+			unverified = true
+		}
 	}
 	if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
-		return ""
+		hostDec, hErr := url.PathUnescape(u.Host)
+		if hErr != nil {
+			unverified = true
+		} else {
+			rawPath := u.RawPath
+			if rawPath == "" {
+				rawPath = u.Path
+			}
+			pathDec, pErr := url.PathUnescape(rawPath)
+			if pErr != nil {
+				unverified = true
+			} else {
+				if pathDec != "" {
+					add(hostDec + pathDec)
+					add(pathDec)
+				} else {
+					add(hostDec)
+				}
+			}
+		}
+	} else {
+		rawPath := u.RawPath
+		if rawPath == "" {
+			rawPath = u.Path
+		}
+		if rawPath != "" {
+			if !unescapeAndAdd(rawPath) {
+				unverified = true
+			}
+		}
 	}
-	return strings.TrimSpace(u.Path)
+
+	if len(out) == 0 {
+		unverified = true
+	}
+	return out, unverified
 }
 
 func extractToolResponseError(raw json.RawMessage) (string, bool) {
@@ -2593,6 +3056,9 @@ func validateBridgePath(raw string) (string, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return DefaultHookBridgeBinary, nil
+	}
+	if strings.HasPrefix(s, "-") {
+		return "", errors.New("hookBridgePath must not start with '-'")
 	}
 	// Reject '$' and '`' so no pre-shell variable or command expansion can ever
 	// break out of POSIX single-quoted hook commands.

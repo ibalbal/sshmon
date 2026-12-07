@@ -143,10 +143,11 @@ func (c *replyCache) peek(key replyKey) (replyContext, bool) {
 }
 
 // takeIfMatch consumes and returns the entry for key if it exists, is unexpired,
-// and match(entry) returns true. On match failure the entry is left intact and
+// and match(entry, now) returns true (where now is the single clock instant
+// captured under c.mu). On match failure the entry is left intact and
 // (entryCopy, true, true) is returned so callers can emit hook-accurate
 // fail-closed deny responses without wiping legitimate pending approvals.
-func (c *replyCache) takeIfMatch(key replyKey, match func(replyContext) bool) (ctx replyContext, found bool, mismatch bool) {
+func (c *replyCache) takeIfMatch(key replyKey, match func(replyContext, time.Time) bool) (ctx replyContext, found bool, mismatch bool) {
 	if key.sessionID == "" || key.approvalID == "" {
 		return replyContext{}, false, false
 	}
@@ -167,7 +168,7 @@ func (c *replyCache) takeIfMatch(key replyKey, match func(replyContext) bool) (c
 		return replyContext{}, false, false
 	}
 	out := item.value
-	if match != nil && !match(out) {
+	if match != nil && !match(out, now) {
 		return out, true, true
 	}
 	c.removeElementLocked(el)

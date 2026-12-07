@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/usr/local/bin/airtty-hook-bridge' --cli codex --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 600s",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli codex --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 595s",
             "timeout": 600,
             "onFailure": "block"
           }
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "'/usr/local/bin/airtty-hook-bridge' --cli codex --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 600s",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli codex --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 595s",
             "timeout": 600,
             "onFailure": "block"
           }
