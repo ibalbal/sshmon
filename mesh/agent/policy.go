@@ -493,7 +493,7 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 		if seg.hasInputRedir || seg.hasHereDoc {
 			return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", fmt.Sprintf("%s with redirected/here-string script input requires explicit approval", cmd))
 		}
-		if script, sawC := extractDashCArg(args); sawC {
+		if script, sawC := extractDashCArg(cmd, args); sawC {
 			if script != "" {
 				if v, blocked := checkShellTierC(script, targetPath, workspaceRoot, depth+1); blocked {
 					return v, true
@@ -574,9 +574,18 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 		if matchSubcommandOrFallback(args, spec, 1, "publish", "unpublish") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s publish/unpublish requires explicit approval", cmd))
 		}
+		if (cmd == "npm" || cmd == "pnpm") && hasShortOrLongFlag(args, 0, "--script-shell") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", fmt.Sprintf("%s --script-shell overrides the shell executable", cmd))
+		}
+		if cmd == "bun" && hasShortOrLongFlag(args, 'r', "--preload") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "bun --preload/-r executes arbitrary code before running")
+		}
 	case "cargo":
 		if matchSubcommandOrFallback(args, cargoFlagSpec, 1, "publish", "yank") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "cargo publish/yank requires explicit approval")
+		}
+		if hasShortOrLongFlag(args, 0, "--config") {
+			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "cargo --config can override compiler/test runner executables")
 		}
 	case "twine":
 		if matchSubcommandOrFallback(args, genericPkgFlagSpec, 1, "upload") {
@@ -687,21 +696,16 @@ func checkGoTierC(args []string, workspaceRoot string) (PolicyVerdict, bool) {
 		return PolicyVerdict{}, false
 	}
 	sub := subs[0]
-	for _, a := range args[1:] {
-		if a == "--" {
-			break
-		}
-		if a == "-exec" || strings.HasPrefix(a, "-exec=") ||
-			a == "-toolexec" || strings.HasPrefix(a, "-toolexec=") {
-			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", fmt.Sprintf("go %s %s runs an arbitrary wrapper binary", sub, strings.SplitN(a, "=", 2)[0]))
-		}
-		if sub == "vet" && (a == "-vettool" || strings.HasPrefix(a, "-vettool=")) {
-			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "go vet -vettool runs an arbitrary analyzer binary")
-		}
+	rest := args[1:]
+	if hasAnySingleDashFlag(rest, "-exec", "-toolexec") {
+		return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", fmt.Sprintf("go %s -exec/-toolexec runs an arbitrary wrapper binary", sub))
+	}
+	if sub == "vet" && hasAnySingleDashFlag(rest, "-vettool") {
+		return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "go vet -vettool runs an arbitrary analyzer binary")
 	}
 	if sub == "test" || sub == "build" {
 		for _, flagName := range []string{"-o", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-coverprofile", "-outputdir"} {
-			if vals := extractLongSingleDashValues(args[1:], flagName); len(vals) > 0 {
+			if vals := extractLongSingleDashValues(rest, flagName); len(vals) > 0 {
 				if v, blocked := checkWriteTargetsTierC("go "+sub+" "+flagName, vals, workspaceRoot); blocked {
 					return v, true
 				}
@@ -926,7 +930,7 @@ func isSegmentDefaultTierA(seg shellSegment, workspaceRoot string, strict bool) 
 	return ok
 }
 
-func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, bool) {
+func matchSegmentTierARule(seg shellSegment, workspaceRoot string, strict bool) (string, bool) {
 	if len(seg.tokens) == 0 || len(seg.redirectTargets) > 0 || seg.hasHereDoc {
 		return "", false
 	}
@@ -1045,11 +1049,21 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 	case "eslint", "swiftlint", "mypy", "pyright", "flake8", "golangci-lint", "tsc", "shellcheck":
 		return "builtin.tier_a.lint_or_check", true
 	case "ruff":
+		if hasShortOrLongFlag(args, 0, "--config") {
+			return "", false
+		}
 		subs, unknown := parseCLISubcommands(args, ruffFlagSpec, 1)
 		if !unknown && len(subs) > 0 && (subs[0] == "check" || subs[0] == "format") {
 			return "builtin.tier_a.lint_or_check", true
 		}
 	case "swift":
+		if hasShortOrLongFlag(args, 0, "--toolchain") ||
+			hasShortOrLongFlag(args, 0, "--sdk") ||
+			hasShortOrLongFlag(args, 0, "--config-path") ||
+			hasShortOrLongFlag(args, 0, "--security-path") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 'C', "--package-path") {
+			return "", false
+		}
 		subs, unknown := parseCLISubcommands(args, swiftFlagSpec, 1)
 		if !unknown && len(subs) > 0 && subs[0] == "test" {
 			return "builtin.tier_a.unit_test", true
@@ -1066,6 +1080,10 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 			}
 		}
 	case "cargo":
+		if hasShortOrLongFlag(args, 'Z', "--config") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 'C', "--manifest-path") {
+			return "", false
+		}
 		subs, unknown := parseCLISubcommands(args, cargoFlagSpec, 1)
 		if unknown || len(subs) == 0 {
 			return "", false
@@ -1079,6 +1097,9 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 			return "builtin.tier_a.formatter", true
 		}
 	case "npm", "pnpm", "yarn", "bun":
+		if hasUnsafePkgManagerTierAFlag(cmd, args, workspaceRoot) {
+			return "", false
+		}
 		subs, unknown := parseCLISubcommands(args, pkgManagerFlagSpec(cmd), 1)
 		if unknown || len(subs) == 0 {
 			return "", false
@@ -2738,11 +2759,59 @@ func extractCopyMoveDestinations(args []string) []string {
 	return dests
 }
 
-// extractDashCArg parses POSIX shell option clusters accurately so invocations
-// such as `bash -c -- "cmd"`, `bash -c -l "cmd"`, `sh -c -e "cmd"`, and
-// `sh -o errexit -c "cmd"` return the actual first command_string operand.
-func extractDashCArg(args []string) (string, bool) {
+// hasUnsafePkgManagerTierAFlag refuses Tier A auto-approval when config, rc,
+// shell, preload, registry, or outside-workspace directory flags are passed.
+func hasUnsafePkgManagerTierAFlag(cmd string, args []string, workspaceRoot string) bool {
+	switch cmd {
+	case "npm":
+		return hasShortOrLongFlag(args, 0, "--script-shell") ||
+			hasShortOrLongFlag(args, 0, "--userconfig") ||
+			hasShortOrLongFlag(args, 0, "--globalconfig") ||
+			hasShortOrLongFlag(args, 0, "--registry") ||
+			hasShortOrLongFlag(args, 0, "--cache") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 'C', "--prefix")
+	case "pnpm":
+		return hasShortOrLongFlag(args, 0, "--config") ||
+			hasShortOrLongFlag(args, 0, "--script-shell") ||
+			hasShortOrLongFlag(args, 0, "--registry") ||
+			hasShortOrLongFlag(args, 0, "--store-dir") ||
+			hasShortOrLongFlag(args, 0, "--virtual-store-dir") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 'C', "--dir")
+	case "yarn":
+		return hasShortOrLongFlag(args, 0, "--use-yarnrc") ||
+			hasShortOrLongFlag(args, 0, "--registry") ||
+			hasShortOrLongFlag(args, 0, "--cache-folder") ||
+			hasShortOrLongFlag(args, 0, "--modules-folder") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 0, "--cwd")
+	case "bun":
+		return hasShortOrLongFlag(args, 'r', "--preload") ||
+			hasShortOrLongFlag(args, 'c', "--config") ||
+			hasShortOrLongFlag(args, 0, "--env-file") ||
+			hasOutsideWorkspaceFlagValue(args, workspaceRoot, 0, "--cwd")
+	}
+	return false
+}
+
+func hasOutsideWorkspaceFlagValue(args []string, workspaceRoot string, short byte, long string) bool {
+	if workspaceRoot == "" {
+		return false
+	}
+	for _, v := range extractFlagValues(args, short, long) {
+		if isOutsideWorkspace(v, workspaceRoot) {
+			return true
+		}
+	}
+	return false
+}
+
+// extractDashCArg parses POSIX/bash/zsh/fish shell option clusters accurately so
+// invocations such as `bash -c -- "cmd"`, `bash -c -l "cmd"`, `sh -c -e "cmd"`,
+// `sh -o errexit -c "cmd"`, `bash -O extglob -c "cmd"`, `fish --command "cmd"`,
+// and `fish -C "cmd"` return the actual inline command string.
+func extractDashCArg(shellName string, args []string) (string, bool) {
+	isFish := shellName == "fish"
 	sawC := false
+	sawUnknownOpt := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -2752,28 +2821,80 @@ func extractDashCArg(args []string) (string, bool) {
 			return "", sawC
 		}
 		if strings.HasPrefix(a, "--") {
-			// GNU bash long option (--login, --norc, --rcfile <f>, --init-file <f>).
-			if a == "--rcfile" || a == "--init-file" || a == "--o" {
+			if isFish {
+				if a == "--command" || a == "--init-command" {
+					if i+1 < len(args) {
+						return args[i+1], true
+					}
+					return "", true
+				}
+				if strings.HasPrefix(a, "--command=") {
+					return strings.TrimPrefix(a, "--command="), true
+				}
+				if strings.HasPrefix(a, "--init-command=") {
+					return strings.TrimPrefix(a, "--init-command="), true
+				}
+			}
+			switch a {
+			case "--rcfile", "--init-file", "--o", "--profile", "--profile-startup", "--debug", "--debug-output", "--features":
 				i++
+			case "--login", "--norc", "--noprofile", "--posix", "--restricted", "--verbose", "--noediting", "--interactive", "--private", "--no-execute", "--no-config", "--print-rusage-self", "--print-rusage-children":
+				// known boolean long flags
+			default:
+				if !strings.ContainsRune(a, '=') {
+					sawUnknownOpt = true
+				}
 			}
 			continue
 		}
 		if (strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+")) && len(a) > 1 {
-			if a == "-o" || a == "+o" {
+			if a == "-o" || a == "+o" || a == "-O" || a == "+O" {
 				i++
 				continue
+			}
+			if isFish && a[0] == '-' && (a == "-C" || strings.HasPrefix(a, "-C")) {
+				if len(a) > 2 {
+					return a[2:], true
+				}
+				if i+1 < len(args) {
+					return args[i+1], true
+				}
+				return "", true
 			}
 			if a[0] == '-' && strings.ContainsRune(a[1:], 'c') {
 				sawC = true
 			}
-			if strings.ContainsRune(a[1:], 'o') && a[len(a)-1] == 'o' {
+			if last := a[len(a)-1]; last == 'o' || last == 'O' {
 				i++
+				continue
+			}
+			for k := 1; k < len(a); k++ {
+				if !strings.ContainsRune("abCefhijklmnpqrstuvxBcdeEHPToOs", rune(a[k])) {
+					sawUnknownOpt = true
+				}
 			}
 			continue
 		}
 		// First non-option operand.
 		if sawC {
 			return a, true
+		}
+		// Fail closed if an earlier unrecognized flag may have consumed this operand
+		// and an inline command flag appears later before '--'.
+		if sawUnknownOpt {
+			for j := i + 1; j < len(args); j++ {
+				tok := args[j]
+				if tok == "--" {
+					break
+				}
+				if (strings.HasPrefix(tok, "-") && !strings.HasPrefix(tok, "--") && strings.ContainsRune(tok[1:], 'c')) ||
+					(isFish && (tok == "-C" || tok == "--command" || strings.HasPrefix(tok, "--command=") || tok == "--init-command" || strings.HasPrefix(tok, "--init-command="))) {
+					if j+1 < len(args) {
+						return args[j+1], true
+					}
+					return "", true
+				}
+			}
 		}
 		return "", false
 	}
