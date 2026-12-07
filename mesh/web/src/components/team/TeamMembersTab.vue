@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, Lock, Plus, Trash2, Users } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
 import type { TeamMemberRecord, TeamRole, TeamSummary } from '@/types/team'
@@ -39,96 +39,131 @@ const { toast } = useToast()
 
 const addBarRef = ref<InstanceType<typeof AddMemberBar> | null>(null)
 const adding = ref(false)
-const busyMemberId = ref<string | null>(null)
+const busyMembers = ref<Record<string, boolean>>({})
 const licenseUpgradeMsg = ref('')
 const mutationError = ref('')
 const removeTarget = ref<TeamMemberRecord | null>(null)
 const removeDialogOpen = ref(false)
+let mutationGen = 0
 
 const callerRole = computed<TeamRole | null>(() => props.team?.myRole ?? null)
 const canManage = computed(() => canManageTeam(callerRole.value))
 const assignableRoles = computed(() => assignableRolesFor(callerRole.value))
 const ownerCount = computed(() => props.members.filter((m) => m.role === 'owner').length)
+const isRemoveBusy = computed(() => Boolean(removeTarget.value && busyMembers.value[removeTarget.value.id]))
+
+function isMemberBusy(id: string): boolean {
+  return Boolean(busyMembers.value[id])
+}
+function setMemberBusy(id: string, busy: boolean) {
+  const next = { ...busyMembers.value }
+  if (busy) next[id] = true
+  else delete next[id]
+  busyMembers.value = next
+}
 
 watch(
   () => props.team?.id,
   () => {
+    mutationGen++
+    adding.value = false
+    busyMembers.value = {}
     licenseUpgradeMsg.value = ''
     mutationError.value = ''
     removeTarget.value = null
     removeDialogOpen.value = false
   },
 )
+onBeforeUnmount(() => {
+  mutationGen++
+})
 
 function guardFor(member: TeamMemberRecord) {
   return getMemberActionGuard(callerRole.value, member.role, ownerCount.value)
 }
 
 async function handleAddMember(payload: { username: string; role: TeamRole }) {
-  if (!props.team || !canManage.value) return
+  if (!props.team || !canManage.value || adding.value || !assignableRoles.value.includes(payload.role)) return
+  const teamId = props.team.id
+  const gen = mutationGen
   adding.value = true
   licenseUpgradeMsg.value = ''
   mutationError.value = ''
   try {
-    await teamApi.addMember(props.team.id, payload)
+    await teamApi.addMember(teamId, payload)
+    if (gen !== mutationGen) return
     addBarRef.value?.clear()
     toast({ title: '已添加团队成员', description: `@${payload.username} 已授予 ${payload.role} 角色`, variant: 'success' })
     emit('refresh')
   } catch (err) {
+    if (gen !== mutationGen) return
     if (isLicenseUpgradeError(err)) {
       licenseUpgradeMsg.value = formatErrorMessage(err, '当前 Free Personal 授权仅支持单席位团队；升级至 Team 或 Enterprise 后可添加更多成员。')
     } else {
       mutationError.value = formatErrorMessage(err, '添加成员失败')
     }
   } finally {
-    adding.value = false
+    if (gen === mutationGen) adding.value = false
   }
 }
 
 async function handleRoleChange(member: TeamMemberRecord, value: unknown) {
   if (!props.team || typeof value !== 'string' || !TEAM_ROLES.includes(value as TeamRole)) return
   const nextRole = value as TeamRole
-  if (nextRole === member.role || !guardFor(member).canEditRole) return
-
-  busyMemberId.value = member.id
+  if (nextRole === member.role || isMemberBusy(member.id) || !guardFor(member).canEditRole || !assignableRoles.value.includes(nextRole)) return
+  const teamId = props.team.id
+  const gen = mutationGen
+  setMemberBusy(member.id, true)
   licenseUpgradeMsg.value = ''
   mutationError.value = ''
   try {
-    await teamApi.updateMemberRole(props.team.id, member.id, { role: nextRole })
+    await teamApi.updateMemberRole(teamId, member.id, { role: nextRole })
+    if (gen !== mutationGen) return
     toast({ title: '成员角色已更新', description: `@${member.username} 已调整为 ${nextRole}`, variant: 'success' })
     emit('refresh')
   } catch (err) {
+    if (gen !== mutationGen) return
     if (isLicenseUpgradeError(err)) {
       licenseUpgradeMsg.value = formatErrorMessage(err, '需要升级离线授权以执行此变更')
     } else {
       mutationError.value = formatErrorMessage(err, '更新成员角色失败')
     }
   } finally {
-    busyMemberId.value = null
+    if (gen === mutationGen) setMemberBusy(member.id, false)
   }
 }
 
 function promptRemove(member: TeamMemberRecord) {
-  if (!guardFor(member).canRemove) return
+  if (!guardFor(member).canRemove || isMemberBusy(member.id)) return
   removeTarget.value = member
   removeDialogOpen.value = true
 }
 
+function handleRemoveOpenChange(next: boolean) {
+  if (!next && isRemoveBusy.value) return
+  removeDialogOpen.value = next
+}
+
 async function confirmRemove() {
-  if (!props.team || !removeTarget.value) return
+  if (!props.team || !removeTarget.value || isMemberBusy(removeTarget.value.id)) return
+  const teamId = props.team.id
+  const teamName = props.team.name
   const target = removeTarget.value
-  busyMemberId.value = target.id
+  const gen = mutationGen
+  setMemberBusy(target.id, true)
   mutationError.value = ''
   try {
-    await teamApi.removeMember(props.team.id, target.id)
-    toast({ title: '已移除团队成员', description: `@${target.username} 已从团队「${props.team.name}」移除`, variant: 'success' })
+    await teamApi.removeMember(teamId, target.id)
+    if (gen !== mutationGen) return
+    toast({ title: '已移除团队成员', description: `@${target.username} 已从团队「${teamName}」移除`, variant: 'success' })
     removeDialogOpen.value = false
     removeTarget.value = null
     emit('refresh')
   } catch (err) {
+    if (gen !== mutationGen) return
     mutationError.value = formatErrorMessage(err, '移除成员失败')
   } finally {
-    busyMemberId.value = null
+    if (gen === mutationGen) setMemberBusy(target.id, false)
   }
 }
 </script>
@@ -167,17 +202,12 @@ async function confirmRemove() {
         </p>
       </div>
 
-      <Alert
-        v-if="licenseUpgradeMsg"
-        class="border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200"
-      >
+      <Alert v-if="licenseUpgradeMsg" class="border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200">
         <AlertTriangle class="size-4 text-amber-600 dark:text-amber-400" />
         <AlertTitle>需要 Team / Enterprise 授权以添加更多成员</AlertTitle>
         <AlertDescription class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span>{{ licenseUpgradeMsg }}</span>
-          <Button type="button" variant="outline" size="xs" @click="emit('open-license')">
-            查看授权与配额
-          </Button>
+          <Button type="button" variant="outline" size="xs" @click="emit('open-license')">查看授权与配额</Button>
         </AlertDescription>
       </Alert>
 
@@ -185,18 +215,8 @@ async function confirmRemove() {
         <AlertDescription>{{ mutationError || errorMsg }}</AlertDescription>
       </Alert>
 
-      <AddMemberBar
-        v-if="canManage"
-        ref="addBarRef"
-        :team-id="team.id"
-        :assignable-roles="assignableRoles"
-        :busy="adding"
-        @submit="handleAddMember"
-      />
-      <div
-        v-else
-        class="flex items-center gap-2 rounded-lg border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground"
-      >
+      <AddMemberBar v-if="canManage" ref="addBarRef" :team-id="team.id" :assignable-roles="assignableRoles" :busy="adding" @submit="handleAddMember" />
+      <div v-else class="flex items-center gap-2 rounded-lg border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
         <Lock class="size-3.5 shrink-0" />
         <span>当前角色为 {{ team.myRole }}（只读视图），仅 owner 与 admin 可增删或调整团队成员角色。</span>
       </div>
@@ -240,19 +260,10 @@ async function confirmRemove() {
                 >
                   {{ getRoleMeta(member.role).label }}
                 </span>
-                <Select
-                  v-else
-                  :model-value="member.role"
-                  :disabled="busyMemberId === member.id"
-                  @update:model-value="handleRoleChange(member, $event)"
-                >
-                  <SelectTrigger class="h-8 w-44 text-xs" :aria-label="`调整 ${member.username} 的角色`">
-                    <SelectValue />
-                  </SelectTrigger>
+                <Select v-else :model-value="member.role" :disabled="isMemberBusy(member.id)" @update:model-value="handleRoleChange(member, $event)">
+                  <SelectTrigger class="h-8 w-44 text-xs" :aria-label="`调整 ${member.username} 的角色`"><SelectValue /></SelectTrigger>
                   <SelectContent>
-                    <SelectItem v-for="role in assignableRoles" :key="role" :value="role">
-                      {{ getRoleMeta(role).label }}
-                    </SelectItem>
+                    <SelectItem v-for="role in assignableRoles" :key="role" :value="role">{{ getRoleMeta(role).label }}</SelectItem>
                   </SelectContent>
                 </Select>
               </TableCell>
@@ -269,16 +280,7 @@ async function confirmRemove() {
                   </TooltipTrigger>
                   <TooltipContent side="left">{{ guardFor(member).reason }}</TooltipContent>
                 </Tooltip>
-                <Button
-                  v-else
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  class="text-muted-foreground hover:text-destructive"
-                  :disabled="busyMemberId === member.id"
-                  :aria-label="`移除成员 ${member.username}`"
-                  @click="promptRemove(member)"
-                >
+                <Button v-else type="button" variant="ghost" size="icon-sm" class="text-muted-foreground hover:text-destructive" :disabled="isMemberBusy(member.id)" :aria-label="`移除成员 ${member.username}`" @click="promptRemove(member)">
                   <Trash2 class="size-3.5" />
                 </Button>
               </TableCell>
@@ -289,23 +291,18 @@ async function confirmRemove() {
       </ScrollArea>
     </template>
 
-    <AlertDialog v-model:open="removeDialogOpen">
+    <AlertDialog :open="removeDialogOpen" @update:open="handleRemoveOpenChange">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>确认移除团队成员？</AlertDialogTitle>
           <AlertDialogDescription>
-            将把 <span class="font-medium text-foreground">@{{ removeTarget?.username }}</span>
-            （{{ removeTarget?.role }}）从团队「{{ team?.name }}」移除，该操作会立即记录至防篡改审计链。
+            将把 <span class="font-medium text-foreground">@{{ removeTarget?.username }}</span>（{{ removeTarget?.role }}）从团队「{{ team?.name }}」移除，该操作会立即记录至防篡改审计链。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel :disabled="Boolean(busyMemberId)">取消</AlertDialogCancel>
-          <AlertDialogAction
-            class="bg-destructive text-white hover:bg-destructive/90"
-            :disabled="Boolean(busyMemberId)"
-            @click.prevent="confirmRemove"
-          >
-            {{ busyMemberId ? '移除中...' : '确认移除' }}
+          <AlertDialogCancel :disabled="isRemoveBusy">取消</AlertDialogCancel>
+          <AlertDialogAction class="bg-destructive text-white hover:bg-destructive/90" :disabled="isRemoveBusy" @click.prevent="confirmRemove">
+            {{ isRemoveBusy ? '移除中...' : '确认移除' }}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

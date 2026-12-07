@@ -149,7 +149,11 @@ const isNearCap = computed(() => {
         </div>
 
         <div class="mt-4 space-y-1.5">
-          <Progress :model-value="usagePercent" class="h-2" />
+          <Progress
+            :model-value="usagePercent"
+            :aria-label="`节点配额已使用 ${usagePercent}%（${license.activeNodes} / ${license.effectiveMaxNodes} 台）`"
+            class="h-2"
+          />
           <div class="flex items-center justify-between text-xs tabular-nums">
             <span :class="isNearCap ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-muted-foreground'">
               已使用 {{ usagePercent }}%（剩余可注册 {{ license.remainingNodes }} 台）
@@ -184,7 +188,7 @@ const isNearCap = computed(() => {
         <div>
           <dt class="text-xs text-muted-foreground">过期时间</dt>
           <dd class="mt-1 text-xs text-foreground tabular-nums">
-            {{ license.configured ? formatUnixSec(license.expiresAtUnix) : '—' }}
+            {{ license.configured && license.state !== 'invalid' ? formatUnixSec(license.expiresAtUnix) : '—' }}
           </dd>
         </div>
         <div>

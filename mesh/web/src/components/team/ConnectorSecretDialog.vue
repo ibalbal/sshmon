@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Eye, EyeOff, KeyRound } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
 import type { ConnectorProvider } from '@/types/team'
@@ -37,14 +37,15 @@ const signingSecret = ref('')
 const revealSecret = ref(false)
 const saving = ref(false)
 const saveError = ref('')
+let submitGen = 0
 
 const providerLabel = computed(() => (props.provider === 'slack' ? 'Slack' : 'Linear'))
 const secretBytes = computed(() => utf8ByteLength(signingSecret.value))
 
 const secretError = computed(() => {
   if (!signingSecret.value) return ''
-  if (signingSecret.value.length < CONNECTOR_SECRET_MIN_BYTES || secretBytes.value < CONNECTOR_SECRET_MIN_BYTES) {
-    return `签名密钥长度至少为 ${CONNECTOR_SECRET_MIN_BYTES} 个字符`
+  if (secretBytes.value < CONNECTOR_SECRET_MIN_BYTES) {
+    return `签名密钥长度至少为 ${CONNECTOR_SECRET_MIN_BYTES} 字节 (UTF-8)`
   }
   if (secretBytes.value > CONNECTOR_SECRET_MAX_BYTES) {
     return `签名密钥 UTF-8 字节数不得超过 ${CONNECTOR_SECRET_MAX_BYTES} 字节`
@@ -56,7 +57,6 @@ const canSave = computed(
   () =>
     !saving.value &&
     Boolean(props.teamId) &&
-    signingSecret.value.length >= CONNECTOR_SECRET_MIN_BYTES &&
     secretBytes.value >= CONNECTOR_SECRET_MIN_BYTES &&
     secretBytes.value <= CONNECTOR_SECRET_MAX_BYTES,
 )
@@ -70,35 +70,49 @@ function clearSecret() {
 watch(
   () => [props.open, props.teamId, props.provider],
   () => {
+    submitGen++
+    saving.value = false
     clearSecret()
   },
 )
 
-onUnmounted(clearSecret)
+onBeforeUnmount(() => {
+  submitGen++
+  clearSecret()
+})
+
+function handleOpenChange(next: boolean) {
+  if (!next && saving.value) return
+  emit('update:open', next)
+}
 
 async function handleSave() {
   if (!canSave.value) return
+  const teamId = props.teamId
   const payload = signingSecret.value
   const provider = props.provider
+  const gen = ++submitGen
   saving.value = true
   saveError.value = ''
   try {
-    await teamApi.rotateConnectorSecret(props.teamId, provider, {
+    await teamApi.rotateConnectorSecret(teamId, provider, {
       signingSecret: payload,
     })
+    if (gen !== submitGen) return
     clearSecret()
     emit('update:open', false)
     emit('saved', provider)
   } catch (err) {
+    if (gen !== submitGen) return
     saveError.value = formatErrorMessage(err, '保存签名密钥失败')
   } finally {
-    saving.value = false
+    if (gen === submitGen) saving.value = false
   }
 }
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="emit('update:open', $event)">
+  <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent class="sm:max-w-[440px]">
       <DialogHeader>
         <DialogTitle>{{ providerLabel }} 签名密钥轮换</DialogTitle>
@@ -116,7 +130,7 @@ async function handleSave() {
               v-model="signingSecret"
               :type="revealSecret ? 'text' : 'password'"
               class="mono pr-9"
-              placeholder="至少 16 位字符的 HMAC 签名密钥"
+              placeholder="至少 16 字节 (UTF-8) 的 HMAC 签名密钥"
               autocomplete="new-password"
               spellcheck="false"
               :aria-invalid="Boolean(secretError)"
@@ -136,7 +150,7 @@ async function handleSave() {
           </div>
           <p v-if="secretError" class="text-xs text-destructive">{{ secretError }}</p>
           <p v-else class="text-xs text-muted-foreground tabular-nums">
-            已输入 {{ signingSecret.length }} 字符（{{ secretBytes }} / {{ CONNECTOR_SECRET_MAX_BYTES }} 字节，最少 {{ CONNECTOR_SECRET_MIN_BYTES }} 字符）
+            已输入 {{ secretBytes }} / {{ CONNECTOR_SECRET_MAX_BYTES }} 字节（要求 {{ CONNECTOR_SECRET_MIN_BYTES }}-{{ CONNECTOR_SECRET_MAX_BYTES }} UTF-8 字节）
           </p>
         </div>
 

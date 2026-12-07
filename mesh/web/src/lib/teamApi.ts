@@ -1,9 +1,9 @@
 import {
   API_ORIGIN,
   ApiError,
-  api,
   apiRequest,
   loadStoredSession,
+  refreshSessionOnce,
   saveStoredSession,
 } from '@/lib/api'
 import type {
@@ -41,10 +41,12 @@ function encodeSegment(value: string, label: string): string {
 async function fetchAuthenticatedText(
   path: string,
   accept: string,
+  signal?: AbortSignal,
   retried = false,
 ): Promise<string> {
   const headers: Record<string, string> = { Accept: accept }
   const session = loadStoredSession()
+  const hadAccessToken = Boolean(session?.accessToken)
   if (session?.accessToken) {
     headers.Authorization = `Bearer ${session.accessToken}`
   }
@@ -52,23 +54,27 @@ async function fetchAuthenticatedText(
   const res = await fetch(`${API_ORIGIN}/api/v1${path}`, {
     method: 'GET',
     headers,
+    signal,
   })
 
   if (res.status === 401 && !retried) {
-    if (session?.refreshToken) {
-      try {
-        const refreshed = await api.auth.refresh(session.refreshToken)
-        saveStoredSession({
-          accessToken: refreshed.accessToken,
-          refreshToken: refreshed.refreshToken,
-          expiresAt: refreshed.expiresAt,
-          serverPublicKey: refreshed.serverPublicKey,
-          user: refreshed.user,
-        })
-        return fetchAuthenticatedText(path, accept, true)
-      } catch {
-        saveStoredSession(null)
-      }
+    if (signal?.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+    const latest = loadStoredSession()
+    if (!hadAccessToken || !latest) {
+      throw new ApiError('登录会话已过期，请重新登录', 401)
+    }
+    if (!latest.refreshToken) {
+      saveStoredSession(null)
+      throw new ApiError('登录会话已过期，请重新登录', 401)
+    }
+    const refreshed = await refreshSessionOnce()
+    if (signal?.aborted) {
+      throw new DOMException('Request aborted', 'AbortError')
+    }
+    if (refreshed?.accessToken && loadStoredSession()?.accessToken) {
+      return fetchAuthenticatedText(path, accept, signal, true)
     }
     throw new ApiError('登录会话已过期，请重新登录', 401)
   }
@@ -172,12 +178,13 @@ export const teamApi = {
     return apiRequest<AuditChainVerification>(`/teams/${id}/audit/verify`)
   },
 
-  async exportAuditNdjson(teamId: string, limit = 1000): Promise<string> {
+  async exportAuditNdjson(teamId: string, limit = 1000, signal?: AbortSignal): Promise<string> {
     const id = encodeSegment(teamId, '团队 ID')
-    const clamped = Math.min(1000, Math.max(1, Math.floor(limit)))
+    const safeLimit = Number.isFinite(limit) ? Math.min(1000, Math.max(1, Math.floor(limit))) : 1000
     return fetchAuthenticatedText(
-      `/teams/${id}/audit/export?limit=${clamped}`,
+      `/teams/${id}/audit/export?limit=${safeLimit}`,
       'application/x-ndjson, text/plain',
+      signal,
     )
   },
 

@@ -1,23 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, Plus } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
-import {
-  RELAY_REGION_CODE_PATTERN,
-  formatErrorMessage,
-  isLicenseUpgradeError,
-  validateRelayEndpointUrl,
-} from '@/components/team/teamFormat'
+import { RELAY_REGION_CODE_PATTERN, formatErrorMessage, isLicenseUpgradeError, validateRelayEndpointUrl } from '@/components/team/teamFormat'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -41,10 +29,13 @@ const rttMsHint = ref('0')
 const submitting = ref(false)
 const errorMsg = ref('')
 const needsLicense = ref(false)
+let submitGen = 0
 
 watch(
   () => props.open,
   (isOpen) => {
+    submitGen++
+    submitting.value = false
     if (isOpen) {
       regionCode.value = ''
       displayName.value = ''
@@ -58,6 +49,9 @@ watch(
     }
   },
 )
+onBeforeUnmount(() => {
+  submitGen++
+})
 
 const normalizedCode = computed(() => regionCode.value.trim().toLowerCase())
 const codeError = computed(() => {
@@ -111,14 +105,21 @@ const canSubmit = computed(
     !rttError.value,
 )
 
+function handleOpenChange(next: boolean) {
+  if (!next && submitting.value) return
+  emit('update:open', next)
+}
+
 async function handleSubmit() {
   if (!canSubmit.value || !endpointCheck.value?.valid) return
+  const code = normalizedCode.value
+  const gen = ++submitGen
   submitting.value = true
   errorMsg.value = ''
   needsLicense.value = false
   try {
     await teamApi.createAdminRelay({
-      regionCode: normalizedCode.value,
+      regionCode: code,
       displayName: displayName.value.trim(),
       endpointUrl: endpointCheck.value.normalized,
       udpRelayHost: udpRelayHost.value.trim() || undefined,
@@ -127,9 +128,11 @@ async function handleSubmit() {
       healthy: true,
       rttMsHint: parsedRtt.value,
     })
-    emit('created', normalizedCode.value)
+    if (gen !== submitGen) return
+    emit('created', code)
     emit('update:open', false)
   } catch (err) {
+    if (gen !== submitGen) return
     needsLicense.value = isLicenseUpgradeError(err)
     errorMsg.value = formatErrorMessage(
       err,
@@ -138,7 +141,7 @@ async function handleSubmit() {
         : '注册中继区域失败',
     )
   } finally {
-    submitting.value = false
+    if (gen === submitGen) submitting.value = false
   }
 }
 
@@ -149,7 +152,7 @@ function goLicense() {
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="emit('update:open', $event)">
+  <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent class="sm:max-w-[490px]">
       <DialogHeader>
         <DialogTitle>注册多区域中继节点</DialogTitle>

@@ -125,19 +125,32 @@ export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).length
 }
 
+const MAX_JS_DATE_MS = 8.64e15
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/
+const RAW_USERINFO_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^/?#]*@/
+
+function safeIsoFromMs(ms: number): string | null {
+  if (!Number.isFinite(ms) || ms <= 0 || ms > MAX_JS_DATE_MS) return null
+  const date = new Date(ms)
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 export function formatUnixMs(ms?: number | null): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return '—'
-  return formatDateTime(new Date(ms).toISOString())
+  if (!ms) return '—'
+  const iso = safeIsoFromMs(ms)
+  return iso ? formatDateTime(iso) : '—'
 }
 
 export function formatRelativeUnixMs(ms?: number | null): string {
-  if (!ms || !Number.isFinite(ms) || ms <= 0) return '从未'
-  return formatRelativeTime(new Date(ms).toISOString())
+  if (!ms) return '从未'
+  const iso = safeIsoFromMs(ms)
+  return iso ? formatRelativeTime(iso) : '从未'
 }
 
 export function formatUnixSec(sec?: number | null): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return '永久有效'
-  return formatDateTime(new Date(sec * 1000).toISOString())
+  const iso = safeIsoFromMs(sec * 1000)
+  return iso ? formatDateTime(iso) : '—'
 }
 
 export function truncateHash(hash?: string | null, head = 10, tail = 8): string {
@@ -170,12 +183,113 @@ export function slugifyTeamName(name: string): string {
     .slice(0, 48)
 }
 
+function isBlockedIPv4Octets(a: number, b: number, c: number): boolean {
+  if (a === 0 || a === 10 || a === 127) return true
+  if (a === 100 && b >= 64 && b <= 127) return true
+  if (a === 169 && b === 254) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true
+  if (a === 192 && b === 168) return true
+  if (a === 198 && (b === 18 || b === 19)) return true
+  if (a === 198 && b === 51 && c === 100) return true
+  if (a === 203 && b === 0 && c === 113) return true
+  if (a >= 224) return true
+  return false
+}
+
+function parseIPv4Octets(host: string): [number, number, number, number] | null {
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+  if (!m) return null
+  const parts = m.slice(1).map(Number)
+  if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+  return [parts[0]!, parts[1]!, parts[2]!, parts[3]!]
+}
+
+function parseIPv6Hextets(raw: string): number[] | null {
+  const bare = raw.replace(/^\[|\]$/g, '').toLowerCase()
+  const zoneIdx = bare.indexOf('%')
+  const addr = zoneIdx >= 0 ? bare.slice(0, zoneIdx) : bare
+  const halves = addr.split('::')
+  if (halves.length > 2) return null
+
+  const parsePart = (part: string): number[] | null => {
+    if (!part) return []
+    const out: number[] = []
+    const tokens = part.split(':')
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null
+        const v4 = parseIPv4Octets(tok)
+        if (!v4) return null
+        out.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3])
+      } else if (/^[0-9a-f]{1,4}$/.test(tok)) {
+        out.push(Number.parseInt(tok, 16))
+      } else {
+        return null
+      }
+    }
+    return out
+  }
+
+  const left = parsePart(halves[0]!)
+  const right = halves.length === 2 ? parsePart(halves[1]!) : []
+  if (!left || !right) return null
+  if (halves.length === 1) return left.length === 8 ? left : null
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return null
+  return [...left, ...Array<number>(missing).fill(0), ...right]
+}
+
+function isBlockedRelayHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, '')
+  if (!host) return true
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true
+  }
+  const v4 = parseIPv4Octets(host)
+  if (v4) return isBlockedIPv4Octets(v4[0], v4[1], v4[2])
+
+  if (host.startsWith('[') && host.endsWith(']')) {
+    const h = parseIPv6Hextets(host)
+    if (!h) return true
+    const allZero = h.every((x) => x === 0)
+    const isLoopback = h.slice(0, 7).every((x) => x === 0) && h[7] === 1
+    if (allZero || isLoopback) return true
+    if ((h[0]! & 0xfe00) === 0xfc00) return true // fc00::/7 ULA
+    if ((h[0]! & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
+    if ((h[0]! & 0xffc0) === 0xfec0) return true // fec0::/10 site-local
+    if ((h[0]! & 0xff00) === 0xff00) return true // ff00::/8 multicast
+    if (h[0] === 0x2001 && h[1] === 0x0db8) return true // documentation
+    const isV4Mapped = h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff
+    const isNat64 = h[0] === 0x0064 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)
+    if (isV4Mapped || isNat64) {
+      const a = (h[6]! >> 8) & 0xff
+      const b = h[6]! & 0xff
+      const c = (h[7]! >> 8) & 0xff
+      return isBlockedIPv4Octets(a, b, c)
+    }
+  }
+  return false
+}
+
 export function validateRelayEndpointUrl(
   raw: string,
 ): { valid: true; normalized: string } | { valid: false; message: string } {
   const trimmed = raw.trim()
   if (!trimmed) {
     return { valid: false, message: '请输入中继访问地址（https:// 或 wss://）' }
+  }
+  if (CONTROL_CHAR_PATTERN.test(trimmed)) {
+    return { valid: false, message: '地址不得包含控制字符或换行符' }
+  }
+  if (RAW_USERINFO_PATTERN.test(trimmed)) {
+    return { valid: false, message: '地址中不得包含内嵌账号、密码或 @ 凭据段' }
   }
   let parsed: URL
   try {
@@ -189,10 +303,16 @@ export function validateRelayEndpointUrl(
   if (parsed.username || parsed.password) {
     return { valid: false, message: '地址中不得包含内嵌账号或密码凭据' }
   }
+  if (parsed.hash) {
+    return { valid: false, message: '地址不得包含 # 片段标识' }
+  }
   if (!parsed.hostname) {
     return { valid: false, message: '缺少有效的主机名或域名' }
   }
-  return { valid: true, normalized: trimmed }
+  if (isBlockedRelayHostname(parsed.hostname)) {
+    return { valid: false, message: '禁止指向本机、内网、链路本地或保留地址' }
+  }
+  return { valid: true, normalized: parsed.href }
 }
 
 export function sortRelaysRecommended(list: RelayRegionInfo[]): RelayRegionInfo[] {
@@ -205,9 +325,10 @@ export function sortRelaysRecommended(list: RelayRegionInfo[]): RelayRegionInfo[
 }
 
 export function connectorWebhookUrl(provider: ConnectorProvider, teamId: string): string {
-  const base =
+  const base = (
     API_ORIGIN || (typeof window !== 'undefined' ? window.location.origin : '')
-  const encodedTeam = encodeURIComponent(teamId)
+  ).replace(/\/+$/, '')
+  const encodedTeam = encodeURIComponent(teamId.trim())
   if (provider === 'slack') {
     return `${base}/api/v1/connectors/slack/events/${encodedTeam}`
   }
@@ -293,10 +414,14 @@ export async function copyToClipboard(value: string): Promise<boolean> {
     el.style.position = 'fixed'
     el.style.opacity = '0'
     document.body.appendChild(el)
-    el.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(el)
-    return ok
+    try {
+      el.select()
+      return document.execCommand('copy')
+    } finally {
+      if (el.parentNode) {
+        el.parentNode.removeChild(el)
+      }
+    }
   } catch {
     return false
   }

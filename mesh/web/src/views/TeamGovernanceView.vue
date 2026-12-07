@@ -210,7 +210,7 @@ function handleTabChange(value: unknown) {
               :connectors="connectors"
               :loading="connectorsLoading || teamsLoading"
               :error-msg="connectorsError"
-              @refresh="selectedTeamId && loadTeamScoped(selectedTeamId)"
+              @refresh="selectedTeamId && loadTeamScoped(selectedTeamId, { preserveFilters: true })"
               @create-team="createDialogOpen = true"
             />
           </div>

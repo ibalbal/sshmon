@@ -1,17 +1,12 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, Copy, Download, Plus, RotateCcw, Search, ShieldCheck } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
 import type { AuditChainVerification, TeamAuditEntry, TeamSummary } from '@/types/team'
 import { useToast } from '@/composables/useToast'
 import {
-  canManageTeam,
-  copyToClipboard,
-  formatErrorMessage,
-  formatUnixMs,
-  isGenesisHash,
-  sanitizeFilenameSegment,
-  truncateHash,
+  canManageTeam, copyToClipboard, formatErrorMessage, formatUnixMs,
+  isGenesisHash, sanitizeFilenameSegment, truncateHash,
 } from '@/components/team/teamFormat'
 import TeamAuditVerifyBanner from '@/components/team/TeamAuditVerifyBanner.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -19,14 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 const props = defineProps<{
@@ -54,20 +42,32 @@ const actorFilter = ref('')
 const exporting = ref(false)
 const copiedKey = ref<string | null>(null)
 let copyTimer: number | null = null
+let exportGen = 0
+let exportAbort: AbortController | null = null
 
 const canExport = computed(() => canManageTeam(props.team?.myRole))
 const hasActiveFilters = computed(() => Boolean(actionFilter.value.trim() || actorFilter.value.trim()))
+
+function cancelPendingExport() {
+  exportGen++
+  if (exportAbort) {
+    exportAbort.abort()
+    exportAbort = null
+  }
+  exporting.value = false
+}
 
 watch(
   () => props.team?.id,
   () => {
     actionFilter.value = ''
     actorFilter.value = ''
-    exporting.value = false
+    cancelPendingExport()
   },
 )
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  cancelPendingExport()
   if (copyTimer !== null) {
     window.clearTimeout(copyTimer)
     copyTimer = null
@@ -100,30 +100,42 @@ async function copyHash(value: string, key: string, label: string) {
 
 async function handleExportNdjson() {
   if (!props.team || !canExport.value || exporting.value) return
+  const teamId = props.team.id
   const slugSeg = sanitizeFilenameSegment(props.team.slug)
+  const gen = ++exportGen
+  const controller = new AbortController()
+  exportAbort = controller
   exporting.value = true
   try {
-    const ndjson = await teamApi.exportAuditNdjson(props.team.id, 1000)
+    const ndjson = await teamApi.exportAuditNdjson(teamId, 1000, controller.signal)
+    if (gen !== exportGen || controller.signal.aborted) return
     const blob = new Blob([ndjson], { type: 'application/x-ndjson;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
-    link.href = url
-    link.download = `airtty-audit-${slugSeg}.ndjson`
-    link.rel = 'noopener'
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    try {
+      link.href = url
+      link.download = `airtty-audit-${slugSeg}.ndjson`
+      link.rel = 'noopener'
+      document.body.appendChild(link)
+      link.click()
+    } finally {
+      if (link.parentNode) link.parentNode.removeChild(link)
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
     const lineCount = ndjson ? ndjson.trim().split('\n').filter(Boolean).length : 0
     toast({ title: '审计日志已导出 (NDJSON)', description: `已下载 ${lineCount} 条哈希链条目`, variant: 'success' })
   } catch (err) {
+    if (gen !== exportGen || controller.signal.aborted) return
     toast({
       title: '导出审计日志失败',
       description: formatErrorMessage(err, '请确认拥有 owner 或 admin 权限'),
       variant: 'destructive',
     })
   } finally {
-    exporting.value = false
+    if (gen === exportGen) {
+      exporting.value = false
+      exportAbort = null
+    }
   }
 }
 </script>

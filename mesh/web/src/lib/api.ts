@@ -97,23 +97,30 @@ export function saveStoredSession(session: StoredAuthSession | null) {
 async function performRefresh(): Promise<StoredAuthSession | null> {
   const current = loadStoredSession()
   if (!current?.refreshToken) {
-    saveStoredSession(null)
+    if (current) saveStoredSession(null)
     return null
   }
+  const attemptedToken = current.refreshToken
 
   try {
     const res = await fetch(apiURL('/auth/refresh'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: current.refreshToken }),
+      body: JSON.stringify({ refreshToken: attemptedToken }),
     })
 
     if (!res.ok) {
-      saveStoredSession(null)
+      if (loadStoredSession()?.refreshToken === attemptedToken) {
+        saveStoredSession(null)
+      }
       return null
     }
 
     const data = (await res.json()) as AuthResponse
+    // Do not resurrect a logged-out session or clobber a newer login.
+    if (loadStoredSession()?.refreshToken !== attemptedToken) {
+      return null
+    }
     const next: StoredAuthSession = {
       accessToken: data.accessToken,
       refreshToken: data.refreshToken,
@@ -124,12 +131,14 @@ async function performRefresh(): Promise<StoredAuthSession | null> {
     saveStoredSession(next)
     return next
   } catch {
-    saveStoredSession(null)
+    if (loadStoredSession()?.refreshToken === attemptedToken) {
+      saveStoredSession(null)
+    }
     return null
   }
 }
 
-async function refreshSessionOnce(): Promise<StoredAuthSession | null> {
+export async function refreshSessionOnce(): Promise<StoredAuthSession | null> {
   if (!refreshInFlight) {
     refreshInFlight = performRefresh().finally(() => {
       refreshInFlight = null

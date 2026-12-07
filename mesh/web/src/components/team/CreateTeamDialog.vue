@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { AlertTriangle, Plus } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
 import type { TeamSummary } from '@/types/team'
@@ -38,10 +38,13 @@ const slugEdited = ref(false)
 const submitting = ref(false)
 const errorMsg = ref('')
 const needsLicense = ref(false)
+let submitGen = 0
 
 watch(
   () => props.open,
   (isOpen) => {
+    submitGen++
+    submitting.value = false
     if (isOpen) {
       name.value = ''
       slug.value = ''
@@ -51,6 +54,10 @@ watch(
     }
   },
 )
+
+onBeforeUnmount(() => {
+  submitGen++
+})
 
 watch(name, (next) => {
   if (!slugEdited.value) {
@@ -90,8 +97,14 @@ function onSlugInput(value: string | number) {
   slug.value = String(value).toLowerCase()
 }
 
+function handleOpenChange(next: boolean) {
+  if (!next && submitting.value) return
+  emit('update:open', next)
+}
+
 async function handleSubmit() {
   if (!canSubmit.value) return
+  const gen = ++submitGen
   submitting.value = true
   errorMsg.value = ''
   needsLicense.value = false
@@ -100,13 +113,15 @@ async function handleSubmit() {
       name: trimmedName.value,
       slug: normalizedSlug.value,
     })
+    if (gen !== submitGen) return
     emit('created', team)
     emit('update:open', false)
   } catch (err) {
+    if (gen !== submitGen) return
     needsLicense.value = isLicenseUpgradeError(err)
     errorMsg.value = formatErrorMessage(err, '创建团队失败，请检查名称与唯一标识')
   } finally {
-    submitting.value = false
+    if (gen === submitGen) submitting.value = false
   }
 }
 
@@ -117,7 +132,7 @@ function goLicense() {
 </script>
 
 <template>
-  <Dialog :open="open" @update:open="emit('update:open', $event)">
+  <Dialog :open="open" @update:open="handleOpenChange">
     <DialogContent class="sm:max-w-[440px]">
       <DialogHeader>
         <DialogTitle>新建 AirTTY 团队</DialogTitle>

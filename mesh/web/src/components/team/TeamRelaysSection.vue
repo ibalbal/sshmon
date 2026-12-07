@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, CheckCircle2, Copy, Plus, Trash2, XCircle } from 'lucide-vue-next'
 import { teamApi } from '@/lib/teamApi'
 import type { RelayRegionInfo } from '@/types/team'
@@ -55,10 +55,25 @@ const deleting = ref(false)
 const actionError = ref('')
 const copiedId = ref<string | null>(null)
 let copyTimer: number | null = null
+let deleteGen = 0
 
 const orderedRelays = computed(() => sortRelaysRecommended(props.relays))
 
-onUnmounted(() => {
+watch(
+  () => props.isAdmin,
+  (isAdmin) => {
+    if (!isAdmin) {
+      deleteGen++
+      deleting.value = false
+      deleteOpen.value = false
+      deleteTarget.value = null
+      registerOpen.value = false
+    }
+  },
+)
+
+onBeforeUnmount(() => {
+  deleteGen++
   if (copyTimer !== null) {
     window.clearTimeout(copyTimer)
     copyTimer = null
@@ -94,17 +109,25 @@ function onRelayCreated(code: string) {
 }
 
 function promptDelete(relay: RelayRegionInfo) {
+  if (!props.isAdmin || deleting.value) return
   deleteTarget.value = relay
   deleteOpen.value = true
 }
 
+function handleDeleteOpenChange(next: boolean) {
+  if (!next && deleting.value) return
+  deleteOpen.value = next
+}
+
 async function confirmDelete() {
-  if (!deleteTarget.value || deleting.value) return
+  if (!props.isAdmin || !deleteTarget.value || deleting.value) return
   const target = deleteTarget.value
+  const gen = ++deleteGen
   deleting.value = true
   actionError.value = ''
   try {
     await teamApi.deleteAdminRelay(target.id)
+    if (gen !== deleteGen) return
     toast({
       title: '已删除中继区域',
       description: `区域 ${target.regionCode} (${target.displayName}) 已移除`,
@@ -114,9 +137,10 @@ async function confirmDelete() {
     deleteTarget.value = null
     emit('refresh')
   } catch (err) {
+    if (gen !== deleteGen) return
     actionError.value = formatErrorMessage(err, '删除中继区域失败')
   } finally {
-    deleting.value = false
+    if (gen === deleteGen) deleting.value = false
   }
 }
 </script>
@@ -244,7 +268,7 @@ async function confirmDelete() {
       @open-license="emit('open-license')"
     />
 
-    <AlertDialog v-model:open="deleteOpen">
+    <AlertDialog :open="deleteOpen" @update:open="handleDeleteOpenChange">
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>确认删除中继区域？</AlertDialogTitle>

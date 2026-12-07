@@ -1,4 +1,4 @@
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError } from '@/lib/api'
 import { teamApi } from '@/lib/teamApi'
 import { useAuthStore } from '@/stores/auth'
@@ -50,7 +50,7 @@ export function useTeamGovernance() {
   const licenseLoading = ref(false)
   const licenseError = ref('')
 
-  // Monotonic generation counters guard against stale async races during rapid switches.
+  // Monotonic generation counters guard against stale async races during rapid switches or logout.
   let teamsGen = 0
   let teamScopeGen = 0
   let auditGen = 0
@@ -71,19 +71,57 @@ export function useTeamGovernance() {
       licenseLoading.value,
   )
 
-  function clearTeamScopedState() {
+  function invalidateAllRequests() {
+    teamsGen++
+    teamScopeGen++
+    auditGen++
+    verifyGen++
+    relayGen++
+    licenseGen++
+  }
+
+  function clearTeamScopedState(clearFilters = true) {
     members.value = []
+    membersLoading.value = false
     membersError.value = ''
     auditEntries.value = []
     auditNextBeforeSeq.value = 0
+    auditLoading.value = false
+    auditLoadingMore.value = false
     auditError.value = ''
     auditVerification.value = null
+    auditVerifying.value = false
     connectors.value = []
+    connectorsLoading.value = false
     connectorsError.value = ''
+    if (clearFilters) {
+      auditActionFilter.value = ''
+      auditActorFilter.value = ''
+    }
+  }
+
+  function clearAllState() {
+    invalidateAllRequests()
+    teams.value = []
+    selectedTeamId.value = ''
+    teamsLoading.value = false
+    teamsError.value = ''
+    clearTeamScopedState(true)
+    relays.value = []
+    relaysLoading.value = false
+    relaysError.value = ''
+    license.value = null
+    licenseUnavailable.value = false
+    licenseLoading.value = false
+    licenseError.value = ''
   }
 
   async function loadTeams(preferredId?: string): Promise<boolean> {
     const gen = ++teamsGen
+    if (!auth.isAuthenticated) {
+      teamsLoading.value = false
+      return false
+    }
     const prevId = selectedTeamId.value
     teamsLoading.value = true
     teamsError.value = ''
@@ -105,10 +143,15 @@ export function useTeamGovernance() {
   }
 
   async function loadAuditPage(teamId: string, reset: boolean) {
+    if (!teamId || !auth.isAuthenticated) return
+    if (!reset && (auditLoadingMore.value || auditLoading.value || auditNextBeforeSeq.value <= 0)) {
+      return
+    }
     const scopeGen = teamScopeGen
     const gen = ++auditGen
     if (reset) {
       auditLoading.value = true
+      auditLoadingMore.value = false
     } else {
       auditLoadingMore.value = true
     }
@@ -139,17 +182,23 @@ export function useTeamGovernance() {
     }
   }
 
-  async function loadTeamScoped(teamId: string) {
+  async function loadTeamScoped(teamId: string, options: { preserveFilters?: boolean } = {}) {
+    const { preserveFilters = false } = options
     const gen = ++teamScopeGen
     auditGen++
     verifyGen++
+    auditVerifying.value = false
     auditVerification.value = null
-    auditActionFilter.value = ''
-    auditActorFilter.value = ''
+    auditLoadingMore.value = false
 
-    if (!teamId) {
-      clearTeamScopedState()
+    if (!teamId || !auth.isAuthenticated) {
+      clearTeamScopedState(true)
       return
+    }
+
+    if (!preserveFilters) {
+      // Clear previous team rows immediately so cross-team records never leak during load or error.
+      clearTeamScopedState(true)
     }
 
     membersLoading.value = true
@@ -186,7 +235,7 @@ export function useTeamGovernance() {
 
   async function handleVerifyAudit() {
     const teamId = selectedTeamId.value
-    if (!teamId) return
+    if (!teamId || !auth.isAuthenticated || auditVerifying.value) return
     const scopeGen = teamScopeGen
     const gen = ++verifyGen
     auditVerifying.value = true
@@ -217,24 +266,29 @@ export function useTeamGovernance() {
 
   async function loadRelays() {
     const gen = ++relayGen
+    if (!auth.isAuthenticated) {
+      relaysLoading.value = false
+      return
+    }
     relaysLoading.value = true
     relaysError.value = ''
     try {
-      const recommended = await teamApi.listRecommendedRelays()
-      if (gen !== relayGen) return
+      let list: RelayRegionInfo[]
       if (auth.isAdmin) {
         try {
-          const allAdmin = await teamApi.listAdminRelays()
-          if (gen !== relayGen) return
-          relays.value = sortRelaysRecommended(allAdmin.length > 0 ? allAdmin : recommended)
-          return
+          list = await teamApi.listAdminRelays()
         } catch (adminErr) {
-          if (!(adminErr instanceof ApiError && (adminErr.status === 403 || adminErr.status === 404))) {
+          if (adminErr instanceof ApiError && (adminErr.status === 403 || adminErr.status === 404)) {
+            list = await teamApi.listRecommendedRelays()
+          } else {
             throw adminErr
           }
         }
+      } else {
+        list = await teamApi.listRecommendedRelays()
       }
-      relays.value = sortRelaysRecommended(recommended)
+      if (gen !== relayGen) return
+      relays.value = sortRelaysRecommended(list)
     } catch (err) {
       if (gen !== relayGen) return
       relaysError.value = formatErrorMessage(err, '加载中继区域列表失败')
@@ -245,9 +299,10 @@ export function useTeamGovernance() {
 
   async function loadLicense() {
     const gen = ++licenseGen
-    if (!auth.isAdmin) {
+    if (!auth.isAuthenticated || !auth.isAdmin) {
       license.value = null
       licenseUnavailable.value = false
+      licenseLoading.value = false
       licenseError.value = ''
       return
     }
@@ -270,14 +325,14 @@ export function useTeamGovernance() {
   async function refreshAll() {
     const [teamChanged] = await Promise.all([loadTeams(), loadRelays(), loadLicense()])
     if (!teamChanged && selectedTeamId.value) {
-      await loadTeamScoped(selectedTeamId.value)
+      await loadTeamScoped(selectedTeamId.value, { preserveFilters: true })
     }
   }
 
   async function refreshAfterTeamMutation() {
     const changed = await loadTeams(selectedTeamId.value)
     if (!changed && selectedTeamId.value) {
-      await loadTeamScoped(selectedTeamId.value)
+      await loadTeamScoped(selectedTeamId.value, { preserveFilters: true })
     }
   }
 
@@ -289,7 +344,7 @@ export function useTeamGovernance() {
     })
     const changed = await loadTeams(team.id)
     if (!changed && selectedTeamId.value) {
-      await loadTeamScoped(selectedTeamId.value)
+      await loadTeamScoped(selectedTeamId.value, { preserveFilters: false })
     }
   }
 
@@ -302,11 +357,35 @@ export function useTeamGovernance() {
   }
 
   watch(selectedTeamId, (nextId) => {
-    void loadTeamScoped(nextId)
+    void loadTeamScoped(nextId, { preserveFilters: false })
   })
 
+  watch(
+    () => [auth.isAuthenticated, auth.user?.id ?? '', auth.isAdmin] as const,
+    ([isAuthed, userId, isAdmin], [prevAuthed, prevUserId, prevAdmin]) => {
+      if (!isAuthed) {
+        clearAllState()
+        return
+      }
+      if (!prevAuthed || userId !== prevUserId) {
+        clearAllState()
+        void Promise.all([loadTeams(), loadRelays(), loadLicense()])
+        return
+      }
+      if (isAdmin !== prevAdmin) {
+        void Promise.all([loadRelays(), loadLicense()])
+      }
+    },
+  )
+
   onMounted(() => {
-    void Promise.all([loadTeams(), loadRelays(), loadLicense()])
+    if (auth.isAuthenticated) {
+      void Promise.all([loadTeams(), loadRelays(), loadLicense()])
+    }
+  })
+
+  onBeforeUnmount(() => {
+    invalidateAllRequests()
   })
 
   return {
