@@ -1156,6 +1156,16 @@
         }
       }
     },
+    "/Users/dev/workspace/project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/Users/dev/workspace/project"
+          }
+        }
+      }
+    },
     "/path/to/agent.sock" : {
       "localizations" : {
         "en" : {
@@ -3863,6 +3873,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "bastion.example.com"
+          }
+        }
+      }
+    },
+    "ghcr.io/airtty/dev-sandbox:latest" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ghcr.io/airtty/dev-sandbox:latest"
           }
         }
       }
@@ -7746,6 +7766,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部停止监听"
+          }
+        }
+      }
+    },
+    "全部动作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All Actions"
           }
         }
       }
@@ -12471,6 +12501,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Scrollback History (%@ lines)"
+          }
+        }
+      }
+    },
+    "团队治理与审计哈希链" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team Governance & Audit Hash Chain"
+          }
+        }
+      }
+    },
+    "团队治理与审计哈希链…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team Governance & Audit Hash Chain…"
           }
         }
       }
@@ -19507,6 +19557,16 @@
         }
       }
     },
+    "拦截样例" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked Sample"
+          }
+        }
+      }
+    },
     "拷贝" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19713,6 +19773,16 @@
         }
       }
     },
+    "按 action 筛选（如 member.added）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter by action (e.g. member.added)"
+          }
+        }
+      }
+    },
     "按住左右拖动调整分栏宽度（双击恢复默认比例）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19826,6 +19896,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按名称排序"
+          }
+        }
+      }
+    },
+    "按操作人筛选（@user / id）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter by actor (@user / id)"
           }
         }
       }
@@ -25647,6 +25727,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沙盒合规 · 经组网隧道连接本机 SSH"
+          }
+        }
+      }
+    },
+    "沙盒隔离计划与审计" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sandbox Isolation Plan & Audit"
+          }
+        }
+      }
+    },
+    "沙盒隔离计划与审计…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sandbox Isolation Plan & Audit…"
           }
         }
       }
@@ -32351,6 +32451,16 @@
         }
       }
     },
+    "角色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Role"
+          }
+        }
+      }
+    },
     "警告：服务器主机密钥已变更" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -33432,6 +33542,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "读取监控数据"
+          }
+        }
+      }
+    },
+    "读取策略" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load Policy"
           }
         }
       }
@@ -34875,6 +34995,16 @@
         }
       }
     },
+    "输入或选择共享 ID（如 share-demo-staging）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter or select share ID (e.g. share-demo-staging)"
+          }
+        }
+      }
+    },
     "输入有误，请查看底部提示。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34888,6 +35018,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "输入有误，请查看底部提示。"
+          }
+        }
+      }
+    },
+    "输入用户名添加成员（如 dev-ops）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter username to add member (e.g. dev-ops)"
           }
         }
       }
