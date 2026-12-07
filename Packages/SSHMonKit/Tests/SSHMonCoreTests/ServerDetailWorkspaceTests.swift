@@ -17,7 +17,7 @@ final class ServerDetailWorkspaceTests: XCTestCase {
 
     func testExpandedHeldDetailsAllowHoverSwitchAndPauseCarousel() {
         var state = MonitorDockInteraction()
-        var preferences = MonitorDockPreferences(); preferences.expanded = false
+        var preferences = MonitorDockPreferences(); preferences.expanded = false; preferences.hoverPreview = true
         state.synchronize(ids: [a,b], preferred: a, now: 0)
         state.choose(a, hold: true, now: 0)
         state.setTerminalExpanded(true, now: 1)
@@ -35,15 +35,16 @@ final class ServerDetailWorkspaceTests: XCTestCase {
 
     func testTerminalFocusCancelsPendingHoverAndExplicitClickChangesTarget() {
         var state = MonitorDockInteraction()
+        var preferences = MonitorDockPreferences(); preferences.hoverPreview = true
         state.synchronize(ids: [a,b], preferred: a, now: 0)
         state.choose(a, hold: true, now: 0)
         state.setTerminalExpanded(true, now: 1)
         state.hover(b, entered: true, now: 2)
         state.setTerminalInputFocused(true, now: 2.1)
-        state.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 3)
+        state.tick(ids: [a,b], preferences: preferences, now: 3)
         XCTAssertEqual(state.previewID, a)
         state.hover(b, entered: true, now: 4)
-        state.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 5)
+        state.tick(ids: [a,b], preferences: preferences, now: 5)
         XCTAssertEqual(state.previewID, a)
         state.choose(b, hold: true, now: 6)
         XCTAssertEqual(state.previewID, b)
@@ -53,6 +54,7 @@ final class ServerDetailWorkspaceTests: XCTestCase {
 
     func testCollapsingAndDismissingResetOnlyWorkspaceInteraction() {
         var state = MonitorDockInteraction()
+        var preferences = MonitorDockPreferences(); preferences.hoverPreview = true
         state.choose(a, hold: true, now: 0)
         state.setTerminalExpanded(true, now: 1)
         state.setTerminalInputFocused(true, now: 2)
@@ -60,7 +62,7 @@ final class ServerDetailWorkspaceTests: XCTestCase {
         XCTAssertEqual(state.previewID, a)
         XCTAssertFalse(state.terminalInputFocused)
         state.hover(b, entered: true, now: 4)
-        state.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 5)
+        state.tick(ids: [a,b], preferences: preferences, now: 5)
         XCTAssertEqual(state.previewID, a, "A held narrow detail keeps its original behavior")
         state.dismiss(now: 6)
         XCTAssertFalse(state.terminalExpanded)

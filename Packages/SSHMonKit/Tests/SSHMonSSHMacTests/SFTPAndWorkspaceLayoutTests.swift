@@ -84,10 +84,12 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
     func testMonitorDockInteractionKeepsSFTPWorkspacePersistent() {
         let a = UUID(), b = UUID()
         var state = MonitorDockInteraction()
+        var preferences = MonitorDockPreferences()
+        preferences.hoverPreview = true
         state.synchronize(ids: [a, b], preferred: a, now: 0)
         state.choose(a, hold: false, now: 0)
         state.hover(a, entered: true, now: 0)
-        state.tick(ids: [a, b], preferences: MonitorDockPreferences(), now: 0.3)
+        state.tick(ids: [a, b], preferences: preferences, now: 0.3)
         XCTAssertEqual(state.previewID, a)
 
         // Opening SFTP locks preview so moving pointer out to Finder never auto-closes it
@@ -96,7 +98,7 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         XCTAssertTrue(state.workspaceExpanded)
         XCTAssertTrue(state.held)
         state.pointer(dock: false, preview: false, now: 2)
-        state.tick(ids: [a, b], preferences: MonitorDockPreferences(), now: 50)
+        state.tick(ids: [a, b], preferences: preferences, now: 50)
         XCTAssertEqual(state.previewID, a)
         XCTAssertTrue(state.sftpExpanded)
     }

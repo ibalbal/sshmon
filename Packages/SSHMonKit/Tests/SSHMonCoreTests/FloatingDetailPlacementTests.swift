@@ -20,18 +20,20 @@ final class FloatingDetailPlacementTests: XCTestCase {
     func testDetailDragKeepsItsHostAndCancelsPendingHover() {
         let a = UUID(), b = UUID()
         var interaction = MonitorDockInteraction()
+        var preferences = MonitorDockPreferences()
+        preferences.hoverPreview = true
         interaction.choose(a, hold: true, now: 0)
         interaction.setTerminalExpanded(true, now: 1)
         interaction.hover(b, entered: true, now: 2)
         interaction.setDragging(true, now: 2.1, dismissPreview: false)
-        interaction.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 4)
+        interaction.tick(ids: [a,b], preferences: preferences, now: 4)
         interaction.hover(b, entered: true, now: 5)
-        interaction.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 6)
+        interaction.tick(ids: [a,b], preferences: preferences, now: 6)
         XCTAssertEqual(interaction.previewID, a)
         XCTAssertTrue(interaction.dragging)
         interaction.setDragging(false, now: 7, dismissPreview: false)
         interaction.hover(b, entered: true, now: 8)
-        interaction.tick(ids: [a,b], preferences: MonitorDockPreferences(), now: 9)
+        interaction.tick(ids: [a,b], preferences: preferences, now: 9)
         XCTAssertEqual(interaction.previewID, b)
     }
 
