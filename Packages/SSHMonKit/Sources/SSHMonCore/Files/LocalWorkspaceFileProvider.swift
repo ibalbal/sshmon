@@ -2,8 +2,7 @@ import Darwin
 import Foundation
 
 /// Pure local `FileManager` + POSIX implementation of `WorkspaceFileProvider` with a
-/// canonical symlink-aware root jail so locked worktree browsers can never read, list,
-/// write, or rename outside `workspaceRoot`.
+/// canonical symlink-aware root jail and `O_NOFOLLOW`/`O_EXCL` TOCTOU protections.
 public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
     public let scope: WorkspaceFileScope
     public let workspaceRoot: String
@@ -47,8 +46,8 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
         let resolved = try canonicalizePath(path, followLeafSymlink: followSymlinks)
         let res = LocalWorkspacePathJail.posixStat(resolved, followSymlinks: followSymlinks)
         guard res.status == 0 else {
-            if errno == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
-            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            if res.errNo == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(res.errNo)))
         }
         return makeEntry(
             name: resolved == "/" ? "/" : (resolved as NSString).lastPathComponent,
@@ -61,10 +60,10 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
     public func listDirectory(_ path: String) async throws -> [WorkspaceFileEntry] {
         try Task.checkCancellation()
         let dirPath = try canonicalizePath(path, followLeafSymlink: true)
-        let dirRes = LocalWorkspacePathJail.posixStat(dirPath, followSymlinks: true)
+        let dirRes = LocalWorkspacePathJail.posixStat(dirPath, followSymlinks: false)
         guard dirRes.status == 0 else {
-            if errno == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
-            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            if dirRes.errNo == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(dirRes.errNo)))
         }
         guard (dirRes.info.st_mode & S_IFMT) == S_IFDIR else {
             throw WorkspaceFileProviderError.notADirectory(path)
@@ -91,59 +90,48 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
     public func readData(_ path: String, maxBytes: UInt64) async throws -> Data {
         try Task.checkCancellation()
         let resolved = try canonicalizePath(path, followLeafSymlink: true)
-        let res = LocalWorkspacePathJail.posixStat(resolved, followSymlinks: true)
-        guard res.status == 0 else {
-            if errno == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
-            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
-        }
-        guard (res.info.st_mode & S_IFMT) == S_IFREG else {
-            throw WorkspaceFileProviderError.notARegularFile(path)
-        }
-        let size = UInt64(max(0, res.info.st_size))
-        guard size <= maxBytes else {
-            throw WorkspaceFileProviderError.fileTooLarge(limit: maxBytes)
-        }
-        do {
-            return try Data(contentsOf: URL(fileURLWithPath: resolved))
-        } catch {
-            throw WorkspaceFileProviderError.ioFailure(error.localizedDescription)
-        }
+        return try readRegularFileBounded(atPath: resolved, requestedPath: path, maxBytes: maxBytes).data
     }
 
     public func readText(_ path: String, maxBytes: UInt64) async throws -> (text: String, permissions: UInt32?) {
-        let entry = try await stat(path, followSymlinks: true)
-        let data = try await readData(path, maxBytes: maxBytes)
-        if data.contains(0) {
+        try Task.checkCancellation()
+        let resolved = try canonicalizePath(path, followLeafSymlink: true)
+        let result = try readRegularFileBounded(atPath: resolved, requestedPath: path, maxBytes: maxBytes)
+        if result.data.contains(0) {
             throw WorkspaceFileProviderError.binaryFileNotEditable
         }
-        guard let decoded = String(data: data, encoding: .utf8) else {
+        guard let decoded = String(data: result.data, encoding: .utf8) else {
             throw WorkspaceFileProviderError.binaryFileNotEditable
         }
-        return (decoded, entry.permissions)
+        return (decoded, result.permissions)
     }
 
     public func writeText(_ text: String, to path: String, permissions: UInt32?) async throws {
         try Task.checkCancellation()
         let target = try canonicalizePath(path, followLeafSymlink: false)
         let existing = LocalWorkspacePathJail.posixStat(target, followSymlinks: false)
+        var resolvedMode: mode_t = mode_t((permissions ?? 0o644) & 0o7777)
         if existing.status == 0 {
-            let mode = existing.info.st_mode & S_IFMT
-            if mode == S_IFLNK { throw WorkspaceFileProviderError.symlinkRejected(path) }
-            if mode == S_IFDIR { throw WorkspaceFileProviderError.notARegularFile(path) }
-        }
-        do {
-            try Data(text.utf8).write(to: URL(fileURLWithPath: target), options: .atomic)
-            if let permissions {
-                _ = Darwin.chmod(target, mode_t(permissions & 0o7777))
+            let fileType = existing.info.st_mode & S_IFMT
+            if fileType == S_IFLNK { throw WorkspaceFileProviderError.symlinkRejected(path) }
+            if fileType == S_IFDIR { throw WorkspaceFileProviderError.notARegularFile(path) }
+            if permissions == nil {
+                resolvedMode = mode_t(existing.info.st_mode & 0o777)
             }
-        } catch {
-            throw WorkspaceFileProviderError.ioFailure(error.localizedDescription)
         }
+        try writeDataAtomically(Data(text.utf8), toPath: target, mode: resolvedMode)
     }
 
     public func makeDirectory(_ path: String, permissions: UInt32) async throws {
         try Task.checkCancellation()
         let resolved = try canonicalizePath(path, followLeafSymlink: false)
+        let existing = LocalWorkspacePathJail.posixStat(resolved, followSymlinks: false)
+        if existing.status == 0 {
+            let fileType = existing.info.st_mode & S_IFMT
+            if fileType == S_IFLNK { throw WorkspaceFileProviderError.symlinkRejected(path) }
+            if fileType != S_IFDIR { throw WorkspaceFileProviderError.alreadyExists(path) }
+            return
+        }
         do {
             try FileManager.default.createDirectory(
                 atPath: resolved,
@@ -157,16 +145,19 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
 
     public func rename(from oldPath: String, to newPath: String, overwrite: Bool) async throws {
         try Task.checkCancellation()
+        let root = currentCanonicalRoot()
         let src = try canonicalizePath(oldPath, followLeafSymlink: false)
         let dst = try canonicalizePath(newPath, followLeafSymlink: false)
-        if isLockedToRoot && src == currentCanonicalRoot() {
-            throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: oldPath, root: currentCanonicalRoot())
+        if isLockedToRoot && (src == root || dst == root) {
+            throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: src == root ? oldPath : newPath, root: root)
         }
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: src) || isSymlink(atPath: src) else {
-            throw WorkspaceFileProviderError.notFound(oldPath)
+        let srcStat = LocalWorkspacePathJail.posixStat(src, followSymlinks: false)
+        guard srcStat.status == 0 else {
+            if srcStat.errNo == ENOENT { throw WorkspaceFileProviderError.notFound(oldPath) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(srcStat.errNo)))
         }
-        if fm.fileExists(atPath: dst) || isSymlink(atPath: dst) {
+        let dstStat = LocalWorkspacePathJail.posixStat(dst, followSymlinks: false)
+        if dstStat.status == 0 {
             guard overwrite else {
                 throw WorkspaceFileProviderError.alreadyExists(newPath)
             }
@@ -176,7 +167,7 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
             return
         }
         do {
-            try fm.moveItem(atPath: src, toPath: dst)
+            try FileManager.default.moveItem(atPath: src, toPath: dst)
         } catch {
             throw WorkspaceFileProviderError.ioFailure(error.localizedDescription)
         }
@@ -184,14 +175,15 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
 
     public func remove(_ path: String, recursive: Bool) async throws {
         try Task.checkCancellation()
+        let root = currentCanonicalRoot()
         let target = try canonicalizePath(path, followLeafSymlink: false)
-        if isLockedToRoot && target == currentCanonicalRoot() {
-            throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: path, root: currentCanonicalRoot())
+        if isLockedToRoot && target == root {
+            throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: path, root: root)
         }
         let res = LocalWorkspacePathJail.posixStat(target, followSymlinks: false)
         guard res.status == 0 else {
-            if errno == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
-            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            if res.errNo == ENOENT { throw WorkspaceFileProviderError.notFound(path) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(res.errNo)))
         }
         if (res.info.st_mode & S_IFMT) == S_IFDIR && !recursive {
             guard Darwin.rmdir(target) == 0 else {
@@ -233,11 +225,101 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
         try copyRegularFileAtomically(from: localSource, to: URL(fileURLWithPath: dstPath), progress: progress)
     }
 
-    // MARK: - Helpers
+    // MARK: - TOCTOU-Safe POSIX Helpers
 
     private func isSymlink(atPath path: String) -> Bool {
         let res = LocalWorkspacePathJail.posixStat(path, followSymlinks: false)
         return res.status == 0 && (res.info.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    private func readRegularFileBounded(
+        atPath canonicalPath: String,
+        requestedPath: String,
+        maxBytes: UInt64
+    ) throws -> (data: Data, permissions: UInt32) {
+        let fd = Darwin.open(canonicalPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            let err = errno
+            if err == ENOENT { throw WorkspaceFileProviderError.notFound(requestedPath) }
+            if err == ELOOP { throw WorkspaceFileProviderError.symlinkRejected(requestedPath) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(err)))
+        }
+        defer { Darwin.close(fd) }
+
+        var st = Darwin.stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw WorkspaceFileProviderError.notARegularFile(requestedPath)
+        }
+        let initialSize = UInt64(max(0, st.st_size))
+        guard initialSize <= maxBytes else {
+            throw WorkspaceFileProviderError.fileTooLarge(limit: maxBytes)
+        }
+
+        var collected = Data()
+        collected.reserveCapacity(Int(min(initialSize, 1_048_576)))
+        let chunkCap = 65_536
+        var scratch = [UInt8](repeating: 0, count: chunkCap)
+        while true {
+            try Task.checkCancellation()
+            let n = scratch.withUnsafeMutableBytes { buf in
+                Darwin.read(fd, buf.baseAddress, chunkCap)
+            }
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            }
+            if n == 0 { break }
+            if UInt64(collected.count) + UInt64(n) > maxBytes {
+                throw WorkspaceFileProviderError.fileTooLarge(limit: maxBytes)
+            }
+            collected.append(contentsOf: scratch.prefix(n))
+        }
+        return (collected, UInt32(st.st_mode))
+    }
+
+    private func writeDataAtomically(_ data: Data, toPath targetPath: String, mode: mode_t) throws {
+        let parent = (targetPath as NSString).deletingLastPathComponent
+        let tempPath = (parent.isEmpty ? "/" : parent)
+            .appending("/.airtty-tmp-\(UUID().uuidString.prefix(12).lowercased())")
+        let fd = Darwin.open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+        guard fd >= 0 else {
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+        }
+        var fdClosed = false
+        do {
+            _ = Darwin.fchmod(fd, mode)
+            try writeAllBytes(data, toFD: fd)
+            let closeRC = Darwin.close(fd)
+            fdClosed = true
+            guard closeRC == 0 else {
+                throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            }
+            guard Darwin.rename(tempPath, targetPath) == 0 else {
+                throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            }
+        } catch {
+            if !fdClosed { _ = Darwin.close(fd) }
+            _ = Darwin.unlink(tempPath)
+            throw error
+        }
+    }
+
+    private func writeAllBytes(_ data: Data, toFD fd: Int32) throws {
+        try data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            var written = 0
+            while written < raw.count {
+                let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+                }
+                written += n
+            }
+        }
     }
 
     private func makeEntry(
@@ -261,13 +343,12 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
             kind = .symlink
             if let realTarget = LocalWorkspacePathJail.posixRealpath(path),
                !isLockedToRoot || LocalWorkspacePathJail.isPath(realTarget, insideCanonicalRoot: canonicalRoot) {
-                let targetRes = LocalWorkspacePathJail.posixStat(realTarget, followSymlinks: true)
+                let targetRes = LocalWorkspacePathJail.posixStat(realTarget, followSymlinks: false)
                 if targetRes.status == 0 {
                     targetIsDir = (targetRes.info.st_mode & S_IFMT) == S_IFDIR
                     size = targetIsDir ? nil : UInt64(max(0, targetRes.info.st_size))
                 }
             } else {
-                // Never dereference metadata of a symlink that escapes the canonical root jail.
                 targetIsDir = false
                 size = nil
             }
@@ -294,46 +375,61 @@ public struct LocalWorkspaceFileProvider: WorkspaceFileProvider, Sendable {
         to destinationURL: URL,
         progress: (@Sendable (UInt64, UInt64) -> Void)?
     ) throws {
-        let res = LocalWorkspacePathJail.posixStat(sourceURL.path, followSymlinks: false)
-        guard res.status == 0 else {
-            throw WorkspaceFileProviderError.notFound(sourceURL.path)
+        let srcFD = Darwin.open(sourceURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard srcFD >= 0 else {
+            let err = errno
+            if err == ENOENT { throw WorkspaceFileProviderError.notFound(sourceURL.path) }
+            if err == ELOOP { throw WorkspaceFileProviderError.symlinkRejected(sourceURL.path) }
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(err)))
         }
-        if (res.info.st_mode & S_IFMT) == S_IFLNK {
-            throw WorkspaceFileProviderError.symlinkRejected(sourceURL.path)
+        defer { Darwin.close(srcFD) }
+
+        var st = Darwin.stat()
+        guard Darwin.fstat(srcFD, &st) == 0 else {
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
         }
-        guard (res.info.st_mode & S_IFMT) == S_IFREG else {
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
             throw WorkspaceFileProviderError.notARegularFile(sourceURL.path)
         }
-        let total = UInt64(max(0, res.info.st_size))
+        let total = UInt64(max(0, st.st_size))
+        let mode = mode_t(st.st_mode & 0o777)
         let parent = destinationURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        let tempURL = parent.appendingPathComponent(".airtty-copy-\(UUID().uuidString.prefix(12))")
+        let tempPath = parent.appendingPathComponent(".airtty-copy-\(UUID().uuidString.prefix(12).lowercased())").path
+        let dstFD = Darwin.open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+        guard dstFD >= 0 else {
+            throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+        }
+        var dstClosed = false
         progress?(0, total)
         do {
-            let reader = try FileHandle(forReadingFrom: sourceURL)
-            defer { try? reader.close() }
-            FileManager.default.createFile(
-                atPath: tempURL.path,
-                contents: nil,
-                attributes: [.posixPermissions: Int(res.info.st_mode & 0o777)]
-            )
-            let writer = try FileHandle(forWritingTo: tempURL)
-            defer { try? writer.close() }
+            _ = Darwin.fchmod(dstFD, mode)
+            var buf = [UInt8](repeating: 0, count: 262_144)
             var copied: UInt64 = 0
             while true {
                 try Task.checkCancellation()
-                guard let chunk = try reader.read(upToCount: 262_144), !chunk.isEmpty else { break }
-                try writer.write(contentsOf: chunk)
-                copied += UInt64(chunk.count)
+                let n = buf.withUnsafeMutableBytes { Darwin.read(srcFD, $0.baseAddress, 262_144) }
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+                }
+                if n == 0 { break }
+                try writeAllBytes(Data(buf.prefix(n)), toFD: dstFD)
+                copied += UInt64(n)
                 progress?(copied, max(copied, total))
             }
-            try writer.close()
-            guard Darwin.rename(tempURL.path, destinationURL.path) == 0 else {
+            guard Darwin.close(dstFD) == 0 else {
+                dstClosed = true
+                throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
+            }
+            dstClosed = true
+            guard Darwin.rename(tempPath, destinationURL.path) == 0 else {
                 throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(errno)))
             }
             progress?(total, total)
         } catch {
-            try? FileManager.default.removeItem(at: tempURL)
+            if !dstClosed { _ = Darwin.close(dstFD) }
+            _ = Darwin.unlink(tempPath)
             if let providerErr = error as? WorkspaceFileProviderError { throw providerErr }
             throw WorkspaceFileProviderError.ioFailure(error.localizedDescription)
         }

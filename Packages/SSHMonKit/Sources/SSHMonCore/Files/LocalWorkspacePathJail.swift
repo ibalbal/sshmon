@@ -1,9 +1,18 @@
 import Darwin
 import Foundation
 
-/// Symlink-aware canonical POSIX path resolver used by `LocalWorkspaceFileProvider`
-/// to enforce worktree root jails across existing files, non-existent leaves, and dangling symlinks.
+/// Symlink-aware canonical POSIX path walker used by `LocalWorkspaceFileProvider`
+/// to enforce worktree root jails across existing files, non-existent leaves,
+/// chained dangling symlinks, and `..` traversal after dangling symlinks.
 enum LocalWorkspacePathJail {
+    static let maxSymlinkHops = 32
+
+    struct PosixStatResult: Sendable {
+        let status: Int32
+        let errNo: Int32
+        let info: Darwin.stat
+    }
+
     static func isPath(_ candidate: String, insideCanonicalRoot root: String) -> Bool {
         if root == "/" { return candidate.hasPrefix("/") }
         return candidate == root || candidate.hasPrefix(root + "/")
@@ -15,32 +24,29 @@ enum LocalWorkspacePathJail {
         return String(cString: ptr)
     }
 
-    static func posixStat(_ path: String, followSymlinks: Bool) -> (status: Int32, info: Darwin.stat) {
+    static func posixStat(_ path: String, followSymlinks: Bool) -> PosixStatResult {
         var st = Darwin.stat()
         let flags: Int32 = followSymlinks ? 0 : AT_SYMLINK_NOFOLLOW
         let rc = Darwin.fstatat(AT_FDCWD, path, &st, flags)
-        return (rc, st)
+        let err: Int32 = rc == 0 ? 0 : errno
+        return PosixStatResult(status: rc, errNo: err, info: st)
     }
 
     static func canonicalizeExistingOrLexical(_ rawPath: String) -> String {
-        let normalized = SFTPPath.normalize(rawPath)
-        if let real = posixRealpath(normalized) {
-            return real
+        let absolute: String
+        if rawPath.hasPrefix("/") {
+            absolute = rawPath
+        } else {
+            let cwd = FileManager.default.currentDirectoryPath
+            absolute = cwd == "/" ? "/\(rawPath)" : "\(cwd)/\(rawPath)"
         }
-        var current = normalized
-        var tail: [String] = []
-        while current != "/" {
-            let parent = SFTPPath.parent(of: current)
-            let leaf = (current as NSString).lastPathComponent
-            tail.append(leaf)
-            if let realParent = posixRealpath(parent) {
-                let suffix = tail.reversed().joined(separator: "/")
-                return realParent == "/" ? "/\(suffix)" : "\(realParent)/\(suffix)"
-            }
-            if parent == current { break }
-            current = parent
+        if let walked = try? walkCanonicalComponents(absolutePath: absolute, followLeafSymlink: true) {
+            return walked
         }
-        return URL(fileURLWithPath: normalized).standardizedFileURL.resolvingSymlinksInPath().path
+        return URL(fileURLWithPath: SFTPPath.normalize(absolute))
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
     }
 
     static func resolve(
@@ -62,99 +68,74 @@ enum LocalWorkspacePathJail {
             combined = canonicalRoot == "/" ? "/\(trimmed)" : "\(canonicalRoot)/\(trimmed)"
         }
 
-        let lexical = SFTPPath.normalize(combined)
-        let resolved: String
-        if followLeafSymlink {
-            resolved = try resolveFollowingSymlinks(combined, lexicalFallback: lexical)
-        } else {
-            resolved = try resolveParentOnly(combined, lexicalFallback: lexical)
-        }
-
+        let resolved = try walkCanonicalComponents(
+            absolutePath: combined,
+            followLeafSymlink: followLeafSymlink
+        )
         if isLockedToRoot && !isPath(resolved, insideCanonicalRoot: canonicalRoot) {
             throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: rawPath, root: canonicalRoot)
         }
         return resolved
     }
 
-    private static func resolveFollowingSymlinks(_ rawPath: String, lexicalFallback: String) throws -> String {
-        if let real = posixRealpath(rawPath) {
-            return real
-        }
-        let lstatRes = posixStat(rawPath, followSymlinks: false)
-        if lstatRes.status == 0, (lstatRes.info.st_mode & S_IFMT) == S_IFLNK {
-            return try resolveSymlinkChain(at: rawPath, maxHops: 32)
-        }
-        return try resolveDeepestExistingAncestor(of: rawPath, lexicalFallback: lexicalFallback)
-    }
+    /// Left-to-right POSIX path resolution expanding every symlink component (including dangling
+    /// symlink targets via `readlink`) with a shared `maxSymlinkHops` budget so `hop -> escape/sub`
+    /// and `dangling_escape/..` never bypass the root jail.
+    private static func walkCanonicalComponents(
+        absolutePath: String,
+        followLeafSymlink: Bool
+    ) throws -> String {
+        var resolved: [String] = []
+        // Store pending components in reversed order so popLast() is O(1).
+        var pending: [String] = absolutePath
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .map(String.init)
+            .reversed()
+        var remainingHops = maxSymlinkHops
 
-    private static func resolveParentOnly(_ rawPath: String, lexicalFallback: String) throws -> String {
-        let cleaned = rawPath.count > 1 && rawPath.hasSuffix("/")
-            ? String(rawPath.dropLast())
-            : rawPath
-        if cleaned == "/" { return "/" }
-        let ns = cleaned as NSString
-        let leaf = ns.lastPathComponent
-        let parentRaw = ns.deletingLastPathComponent
-        if leaf == "." || leaf == ".." || leaf.isEmpty {
-            return try resolveFollowingSymlinks(cleaned, lexicalFallback: lexicalFallback)
-        }
-        let parentBase = parentRaw.isEmpty ? "/" : parentRaw
-        let resolvedParent = try resolveFollowingSymlinks(parentBase, lexicalFallback: SFTPPath.normalize(parentBase))
-        return resolvedParent == "/" ? "/\(leaf)" : "\(resolvedParent)/\(leaf)"
-    }
+        while let segment = pending.popLast() {
+            if segment.isEmpty || segment == "." {
+                continue
+            }
+            if segment == ".." {
+                if !resolved.isEmpty {
+                    resolved.removeLast()
+                }
+                continue
+            }
 
-    private static func resolveDeepestExistingAncestor(of rawPath: String, lexicalFallback: String) throws -> String {
-        var segments: [String] = []
-        var probe = rawPath.count > 1 && rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
-        while probe != "/" && !probe.isEmpty {
-            if let real = posixRealpath(probe) {
-                return applyRelativeSegments(segments.reversed(), onto: real)
+            let isLeaf = pending.isEmpty
+            let candidate = "/" + (resolved + [segment]).joined(separator: "/")
+            if !isLeaf || followLeafSymlink {
+                let st = posixStat(candidate, followSymlinks: false)
+                if st.status == 0 {
+                    if (st.info.st_mode & S_IFMT) == S_IFLNK {
+                        remainingHops -= 1
+                        guard remainingHops >= 0 else {
+                            throw WorkspaceFileProviderError.invalidPath("符号链接层级过深或存在循环。")
+                        }
+                        guard let linkTarget = readLinkTarget(at: candidate) else {
+                            throw WorkspaceFileProviderError.ioFailure("无法解析符号链接：\(candidate)")
+                        }
+                        if linkTarget.hasPrefix("/") {
+                            resolved.removeAll(keepingCapacity: true)
+                        }
+                        let targetSegments = linkTarget
+                            .split(separator: "/", omittingEmptySubsequences: true)
+                            .map(String.init)
+                        for part in targetSegments.reversed() {
+                            pending.append(part)
+                        }
+                        continue
+                    }
+                } else if st.errNo != ENOENT && st.errNo != ENOTDIR {
+                    throw WorkspaceFileProviderError.ioFailure(String(cString: strerror(st.errNo)))
+                }
             }
-            let lstatRes = posixStat(probe, followSymlinks: false)
-            if lstatRes.status == 0, (lstatRes.info.st_mode & S_IFMT) == S_IFLNK {
-                let target = try resolveSymlinkChain(at: probe, maxHops: 32)
-                return applyRelativeSegments(segments.reversed(), onto: target)
-            }
-            let ns = probe as NSString
-            let leaf = ns.lastPathComponent
-            let parent = ns.deletingLastPathComponent
-            if leaf == ".." {
-                return canonicalizeExistingOrLexical(lexicalFallback)
-            }
-            if !leaf.isEmpty && leaf != "." {
-                segments.append(leaf)
-            }
-            if parent == probe { break }
-            probe = parent.isEmpty ? "/" : parent
+            resolved.append(segment)
         }
-        return applyRelativeSegments(segments.reversed(), onto: "/")
-    }
 
-    private static func resolveSymlinkChain(at symlinkPath: String, maxHops: Int) throws -> String {
-        var current = symlinkPath
-        var remaining = maxHops
-        while remaining > 0 {
-            remaining -= 1
-            if let real = posixRealpath(current) {
-                return real
-            }
-            let lstatRes = posixStat(current, followSymlinks: false)
-            guard lstatRes.status == 0, (lstatRes.info.st_mode & S_IFMT) == S_IFLNK else {
-                return canonicalizeExistingOrLexical(current)
-            }
-            guard let linkTarget = readLinkTarget(at: current) else {
-                throw WorkspaceFileProviderError.ioFailure("无法解析符号链接：\(current)")
-            }
-            if linkTarget.hasPrefix("/") {
-                current = linkTarget
-            } else {
-                let parent = (current as NSString).deletingLastPathComponent
-                let parentBase = parent.isEmpty ? "/" : parent
-                let resolvedParent = posixRealpath(parentBase) ?? canonicalizeExistingOrLexical(parentBase)
-                current = resolvedParent == "/" ? "/\(linkTarget)" : "\(resolvedParent)/\(linkTarget)"
-            }
-        }
-        throw WorkspaceFileProviderError.invalidPath("符号链接层级过深或存在循环。")
+        return resolved.isEmpty ? "/" : "/" + resolved.joined(separator: "/")
     }
 
     private static func readLinkTarget(at path: String) -> String? {
@@ -163,21 +144,5 @@ enum LocalWorkspacePathJail {
         guard len > 0 else { return nil }
         buf[len] = 0
         return String(decoding: buf.prefix(len).map(UInt8.init(bitPattern:)), as: UTF8.self)
-    }
-
-    private static func applyRelativeSegments<S: Sequence>(
-        _ segments: S,
-        onto base: String
-    ) -> String where S.Element == String {
-        var parts = base == "/" ? [] : base.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        for seg in segments {
-            if seg.isEmpty || seg == "." { continue }
-            if seg == ".." {
-                if !parts.isEmpty { parts.removeLast() }
-            } else {
-                parts.append(seg)
-            }
-        }
-        return parts.isEmpty ? "/" : "/" + parts.joined(separator: "/")
     }
 }

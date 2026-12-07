@@ -16,11 +16,17 @@ final class SFTPUploadMockFS: @unchecked Sendable {
         var maxWriteLength: UInt64 = 64 * 1024
         var dropAfterWrittenBytes: Int? = nil
         var writeDelayMs: Int = 0
+        var stallAllWrites: Bool = false
+        var failStagingToTargetLegacyRenameAfterBackup: Bool = false
+        var vanishStagingOnFirstLegacyRename: Bool = false
     }
 
     let lock = NSLock()
     var entries: [String: Entry] = [:]
+    var realPathMap: [String: String] = [:]
+    var failRealPathFor: [String: UInt32] = [:]
     var openCalls: [(path: String, flags: UInt32)] = []
+    var openDirCalls: [String] = []
     var writeOffsets: [(path: String, offset: UInt64, length: Int)] = []
     var readCalls: [(path: String, offset: UInt64, length: UInt32)] = []
     var posixRenameCalls: [(from: String, to: String)] = []
@@ -31,6 +37,7 @@ final class SFTPUploadMockFS: @unchecked Sendable {
     func resetTrace() {
         lock.withLock {
             openCalls.removeAll()
+            openDirCalls.removeAll()
             writeOffsets.removeAll()
             readCalls.removeAll()
             posixRenameCalls.removeAll()
@@ -144,6 +151,9 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                     if !sendStatus(fd: fd, reqID: reqID, code: SFTPError.statusFailure) { return }
                     continue
                 }
+                if config.stallAllWrites {
+                    continue // Deliberately withhold SSH_FXP_STATUS to test immediate cancellation
+                }
                 if let limit = config.dropAfterWrittenBytes, bytesWrittenThisSession >= limit {
                     return
                 }
@@ -187,12 +197,74 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                     if !sendStatus(fd: fd, reqID: reqID, code: SFTPError.statusEOF) { return }
                 }
 
+            case SFTPPacketType.realpath.rawValue:
+                guard let reqID = try? dec.readUInt32(),
+                      let path = try? dec.readString() else { return }
+                let outcome: (resolved: String?, errCode: UInt32) = fs.lock.withLock {
+                    if let code = fs.failRealPathFor[path] {
+                        return (nil, code)
+                    }
+                    if let mapped = fs.realPathMap[path] {
+                        return (mapped, 0)
+                    }
+                    if fs.entries[path] != nil {
+                        return (SFTPPath.normalize(path), 0)
+                    }
+                    return (nil, SFTPError.statusNoSuchFile)
+                }
+                if let resolved = outcome.resolved {
+                    var rep = SFTPBufferWriter()
+                    rep.writeUInt32(reqID)
+                    rep.writeUInt32(1)
+                    rep.writeString(resolved)
+                    rep.writeString(resolved)
+                    rep.writeAttributes(SFTPFileAttributes())
+                    if !writeFramed(fd: fd, packet: rep.framedPacket(type: .name)) { return }
+                } else {
+                    if !sendStatus(fd: fd, reqID: reqID, code: outcome.errCode) { return }
+                }
+
+            case SFTPPacketType.opendir.rawValue:
+                guard let reqID = try? dec.readUInt32(),
+                      let path = try? dec.readString() else { return }
+                fs.lock.withLock { fs.openDirCalls.append(path) }
+                let handle = Data("d-\(nextHandle)".utf8)
+                nextHandle += 1
+                handles[handle] = path
+                var rep = SFTPBufferWriter()
+                rep.writeUInt32(reqID)
+                rep.writeData(handle)
+                if !writeFramed(fd: fd, packet: rep.framedPacket(type: .handle)) { return }
+
+            case SFTPPacketType.readdir.rawValue:
+                guard let reqID = try? dec.readUInt32(),
+                      let _ = try? dec.readData() else { return }
+                if !sendStatus(fd: fd, reqID: reqID, code: SFTPError.statusEOF) { return }
+
+            case SFTPPacketType.mkdir.rawValue:
+                guard let reqID = try? dec.readUInt32(),
+                      let path = try? dec.readString(),
+                      let _ = try? dec.readAttributes() else { return }
+                fs.lock.withLock {
+                    fs.entries[path] = .init(data: Data(), permissions: 0o040755, isSymlink: false, isDirectory: true)
+                }
+                if !sendStatus(fd: fd, reqID: reqID, code: 0) { return }
+
             case SFTPPacketType.rename.rawValue:
                 guard let reqID = try? dec.readUInt32(),
                       let oldPath = try? dec.readString(),
                       let newPath = try? dec.readString() else { return }
                 let code: UInt32 = fs.lock.withLock {
                     fs.legacyRenameCalls.append((oldPath, newPath))
+                    if config.vanishStagingOnFirstLegacyRename && oldPath.contains(SFTPStreamClient.uploadStagingPrefix) {
+                        fs.entries.removeValue(forKey: oldPath)
+                        return SFTPError.statusNoSuchFile
+                    }
+                    if config.failStagingToTargetLegacyRenameAfterBackup
+                        && oldPath.contains(SFTPStreamClient.uploadStagingPrefix)
+                        && fs.entries[newPath] == nil {
+                        return SFTPError.statusFailure
+                    }
                     if fs.entries[newPath] != nil {
                         return SFTPError.statusFailure
                     }

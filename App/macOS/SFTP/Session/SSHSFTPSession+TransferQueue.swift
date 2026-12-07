@@ -148,8 +148,8 @@ extension SSHSFTPSession {
             let removed = queuedTransferJobs.remove(at: qIdx)
             removed.onFinish?(.failure(SFTPError.cancelled))
         }
-        runningTransferTasks[id]?.cancel()
-        runningTransferTasks.removeValue(forKey: id)
+        let cancelledTask = runningTransferTasks.removeValue(forKey: id)
+        cancelledTask?.cancel()
         if let cb = runningTransferCallbacks.removeValue(forKey: id) {
             cb(.failure(SFTPError.cancelled))
         }
@@ -161,8 +161,10 @@ extension SSHSFTPSession {
                 stagingTarget = (localURL, transfers[idx].remotePath)
             }
         }
-        if let stagingTarget, let activeClient = client, activeClient.isConnected {
+        if let stagingTarget, let activeClient = client {
             Task.detached(priority: .utility) {
+                await cancelledTask?.value
+                guard activeClient.isConnected else { return }
                 try? await activeClient.discardUploadStaging(
                     localURL: stagingTarget.localURL,
                     remotePath: stagingTarget.remotePath

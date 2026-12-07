@@ -105,7 +105,8 @@ extension SSHSFTPSession {
         directoryToken = token
         directoryTask = Task { [weak self] in
             guard let self else { return }
-            guard let canonical = try? await activeClient.realPath(resolved),
+            guard let rawCanonical = try? await activeClient.realPath(resolved),
+                  let canonical = try? await self.canonicalizedLockedDirectory(rawCanonical, client: activeClient),
                   let attrs = try? await activeClient.stat(canonical, followSymlinks: true),
                   attrs.isDirectory,
                   !Task.isCancelled,

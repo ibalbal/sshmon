@@ -28,6 +28,7 @@ extension AppModel {
         let target = terminalSessions[idx]
         target.stop()
         terminalSessions.remove(at: idx)
+        discardSFTPSessions(forSessionID: tabID)
         if activeTerminalByHost[target.server.id] == tabID {
             activeTerminalByHost[target.server.id] = sessions(for: target.server.id).last?.id
         }
@@ -185,10 +186,10 @@ extension AppModel {
         session.didConnect = { [weak self, weak session] in
             guard let self else { return }
             self.start(id, automatic: true, reveal: false)
-            if let tabID = session?.id,
-               let scoped = self.existingSFTPSession(for: .session(hostID: id, sessionID: tabID)),
-               scoped.isLiveFollowingActive {
-                scoped.followTerminalPath(silentIfUnavailable: true)
+            if let tabID = session?.id {
+                for scoped in self.existingSFTPSessions(forHost: id, sessionID: tabID) where scoped.isLiveFollowingActive {
+                    scoped.followTerminalPath(silentIfUnavailable: true)
+                }
             }
             if let sftp = self.existingSFTPSession(for: id), sftp.isLiveFollowingActive {
                 sftp.followTerminalPath(silentIfUnavailable: true)
@@ -196,7 +197,7 @@ extension AppModel {
         }
         session.shouldLiveSyncDirectory = { [weak self, weak session] in
             guard let self, let session else { return false }
-            if self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?.isLiveFollowingActive == true {
+            if self.existingSFTPSessions(forHost: id, sessionID: session.id).contains(where: \.isLiveFollowingActive) {
                 return true
             }
             return self.existingTerminalSession(for: id)?.id == session.id
@@ -204,16 +205,18 @@ extension AppModel {
         }
         session.onRemoteDirectoryChanged = { [weak self, weak session] dir in
             guard let self, let session else { return }
-            self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?
-                .handleTerminalDirectoryChanged(dir, verified: true)
+            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.id) {
+                scoped.handleTerminalDirectoryChanged(dir, verified: true)
+            }
             if self.existingTerminalSession(for: id)?.id == session.id {
                 self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: true)
             }
         }
         session.onHeuristicDirectoryChanged = { [weak self, weak session] dir in
             guard let self, let session else { return }
-            self.existingSFTPSession(for: .session(hostID: id, sessionID: session.id))?
-                .handleTerminalDirectoryChanged(dir, verified: false)
+            for scoped in self.existingSFTPSessions(forHost: id, sessionID: session.id) {
+                scoped.handleTerminalDirectoryChanged(dir, verified: false)
+            }
             if self.existingTerminalSession(for: id)?.id == session.id {
                 self.existingSFTPSession(for: id)?.handleTerminalDirectoryChanged(dir, verified: false)
             }
@@ -264,6 +267,17 @@ extension AppModel {
 
     func existingSFTPSessions(forHost hostID: UUID) -> [SSHSFTPSession] {
         sftpSessions.compactMap { $0.key.hostID == hostID ? $0.value : nil }
+    }
+
+    func existingSFTPSessions(forHost hostID: UUID, sessionID: UUID) -> [SSHSFTPSession] {
+        sftpSessions.compactMap { ($0.key.hostID == hostID && $0.key.sessionID == sessionID) ? $0.value : nil }
+    }
+
+    func discardSFTPSessions(forSessionID sessionID: UUID) {
+        let keys = sftpSessions.keys.filter { $0.sessionID == sessionID }
+        for key in keys {
+            sftpSessions.removeValue(forKey: key)?.stop()
+        }
     }
 
     func sftpSession(for id: UUID) -> SSHSFTPSession? {
@@ -386,6 +400,10 @@ extension AppModel {
         activeTerminalByHost.removeValue(forKey: id)
         nextTerminalInstanceByHost.removeValue(forKey: id)
         EphemeralPortForwardRegistry.shared.clearServer(id, model: self)
+        let removedMeshForwards = EphemeralPortForwardRegistry.shared.clearServerMeshForwards(id, model: self)
+        if !removedMeshForwards.isEmpty && !isShuttingDown {
+            stopTrackedMeshDirectPortForwards(removedMeshForwards)
+        }
         for session in matching { session.stop() }
         let keysToRemove = sftpSessions.keys.filter { $0.hostID == id }
         for key in keysToRemove {

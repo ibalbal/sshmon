@@ -289,13 +289,13 @@ extension SSHSFTPSession {
                 let detectedHome = (try? await connectedClient.realPath(".")) ?? "/"
                 self.homeDirectory = SFTPPath.normalize(detectedHome)
 
-                var targetRaw = initialDirectory ?? (self.hasInitializedPath ? self.currentPath : detectedHome)
+                var targetRaw = self.initialDirectoryCandidate(explicit: initialDirectory, detectedHome: detectedHome)
                 if initialDirectory == nil,
                    self.autoFollowTerminal,
                    let terminal = self.activeTerminalProvider?(),
                    let terminalDir = await terminal.resolveCurrentRemoteDirectory(),
                    !terminalDir.isEmpty {
-                    targetRaw = self.resolveTerminalPathCandidate(terminalDir)
+                    targetRaw = self.adoptedTerminalDirectoryCandidate(terminalDir, fallback: targetRaw)
                 }
                 let resolvedPath = (try? await connectedClient.realPath(targetRaw)) ?? SFTPPath.normalize(targetRaw == "." ? "/" : targetRaw)
                 guard !Task.isCancelled, self.generation == currentGen else { return }
@@ -460,7 +460,7 @@ extension SSHSFTPSession {
         isLoadingDirectory = true
         errorMessage = ""
         do {
-            let resolved = (try? await activeClient.realPath(path)) ?? SFTPPath.normalize(path)
+            let resolved = try await canonicalizedLockedDirectory(path, client: activeClient)
             let listed = try await activeClient.listDirectory(resolved)
             guard !Task.isCancelled, directoryToken == effectiveToken else { return }
             if recordHistory && currentPath != resolved && hasInitializedPath {

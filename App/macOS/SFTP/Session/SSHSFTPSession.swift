@@ -114,6 +114,48 @@ final class SSHSFTPSession: Identifiable {
         return normalized
     }
 
+    func initialDirectoryCandidate(explicit initialDirectory: String?, detectedHome: String) -> String {
+        if let anchor = effectiveRootAnchorPath {
+            if let initialDirectory {
+                let norm = SFTPPath.normalize(initialDirectory)
+                if LocalWorkspaceFileProvider.isPath(norm, insideCanonicalRoot: anchor) {
+                    return norm
+                }
+            }
+            if hasInitializedPath {
+                let normCurrent = SFTPPath.normalize(currentPath)
+                if LocalWorkspaceFileProvider.isPath(normCurrent, insideCanonicalRoot: anchor) {
+                    return normCurrent
+                }
+            }
+            return anchor
+        }
+        return initialDirectory ?? (hasInitializedPath ? currentPath : detectedHome)
+    }
+
+    func adoptedTerminalDirectoryCandidate(_ terminalDir: String, fallback: String) -> String {
+        let candidate = resolveTerminalPathCandidate(terminalDir)
+        if let anchor = effectiveRootAnchorPath,
+           !LocalWorkspaceFileProvider.isPath(SFTPPath.normalize(candidate), insideCanonicalRoot: anchor) {
+            return fallback
+        }
+        return candidate
+    }
+
+    /// Resolves `path` via remote `REALPATH`. When `isLockedToRoot` is enabled, fails closed if
+    /// either the anchor or target cannot be canonicalized or escapes `canonicalAnchor`.
+    func canonicalizedLockedDirectory(_ path: String, client activeClient: SSHSFTPClient) async throws -> String {
+        guard let anchorRaw = effectiveRootAnchorPath else {
+            return (try? await activeClient.realPath(path)) ?? SFTPPath.normalize(path)
+        }
+        let canonicalAnchor = try await activeClient.realPath(anchorRaw)
+        let canonicalTarget = try await activeClient.realPath(path)
+        guard LocalWorkspaceFileProvider.isPath(canonicalTarget, insideCanonicalRoot: canonicalAnchor) else {
+            throw WorkspaceFileProviderError.pathEscapesWorkspaceRoot(requested: path, root: canonicalAnchor)
+        }
+        return canonicalTarget
+    }
+
     init(
         id: UUID = UUID(),
         sessionKey: SFTPSessionKey? = nil,

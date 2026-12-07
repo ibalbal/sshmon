@@ -198,6 +198,42 @@ extension SFTPStreamClient {
         try verifyOKStatus(type: type, payload: payload)
     }
 
+    public func readFileData(
+        _ remotePath: String,
+        maxBytes: UInt64 = maxEditableTextBytes
+    ) async throws -> (data: Data, permissions: UInt32?) {
+        try Task.checkCancellation()
+        let attrs = try await stat(remotePath, followSymlinks: true)
+        if let size = attrs.size, size > maxBytes {
+            throw SFTPError.fileTooLargeForEditor(maxBytes)
+        }
+        let handle = try await openFile(remotePath, pflags: Self.openRead, attrs: SFTPFileAttributes())
+        let cap = max(1, min(effectiveReadChunkSize, Int(clamping: maxBytes)))
+        let readChunkLen = UInt32(cap)
+        var collected = Data()
+        if let size = attrs.size, size > 0 {
+            collected.reserveCapacity(Int(min(size, maxBytes)))
+        }
+        do {
+            var offset: UInt64 = 0
+            while true {
+                try Task.checkCancellation()
+                let chunk = try await readChunk(handle: handle, offset: offset, length: readChunkLen)
+                if chunk.isEmpty { break }
+                if UInt64(collected.count) + UInt64(chunk.count) > maxBytes {
+                    throw SFTPError.fileTooLargeForEditor(maxBytes)
+                }
+                collected.append(chunk)
+                offset += UInt64(chunk.count)
+            }
+            try await closeHandle(handle)
+        } catch {
+            try? await closeHandle(handle)
+            throw error
+        }
+        return (collected, attrs.permissions)
+    }
+
     public func readTextFile(
         _ remotePath: String,
         maxBytes: UInt64 = maxEditableTextBytes

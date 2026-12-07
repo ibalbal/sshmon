@@ -197,10 +197,83 @@ final class SFTPUploadResumeTests: XCTestCase {
 
         fs.lock.withLock {
             XCTAssertTrue(fs.posixRenameCalls.isEmpty)
-            XCTAssertEqual(fs.legacyRenameCalls.count, 2, "Should try rename first, then remove + rename")
-            XCTAssertEqual(fs.removeCalls, [remoteTarget])
+            XCTAssertEqual(fs.legacyRenameCalls.count, 3, "Should try rename, backup target, then promote staging")
+            XCTAssertTrue(fs.legacyRenameCalls[1].to.contains(SFTPStreamClient.uploadBackupPrefix))
+            XCTAssertEqual(fs.removeCalls.count, 1)
+            XCTAssertTrue(fs.removeCalls[0].contains(SFTPStreamClient.uploadBackupPrefix), "Live target must never be unlinked directly")
             XCTAssertEqual(fs.entries[remoteTarget]?.data, newBytes)
         }
+    }
+
+    func testLegacyRenameFallbackProtectsTargetWhenStagingVanishesOrRenameFails() async throws {
+        let tmpDir = makeTempDir("sftp-up-rollback")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let oldBytes = Data("precious-live-data".utf8)
+        let newBytes = Data("replacement-payload".utf8)
+        let localURL = tmpDir.appendingPathComponent("prod.bin")
+        try newBytes.write(to: localURL)
+        let remoteTarget = "/srv/prod.bin"
+
+        // Case 1: staging vanishes before rename (statusNoSuchFile) -> live target untouched.
+        let fs1 = SFTPUploadMockFS()
+        fs1.entries[remoteTarget] = .init(data: oldBytes, permissions: 0o100644, isSymlink: false, isDirectory: false)
+        let (c1, d1) = try await connectMockServer(
+            fs: fs1,
+            config: .init(advertisePosixRename: false, vanishStagingOnFirstLegacyRename: true)
+        )
+        do {
+            try await c1.uploadFile(localURL: localURL, remotePath: remoteTarget)
+            XCTFail("Expected statusNoSuchFile failure")
+        } catch SFTPError.remoteStatus(code: SFTPError.statusNoSuchFile, _) {}
+        c1.close()
+        await fulfillment(of: [d1], timeout: 5)
+        fs1.lock.withLock {
+            XCTAssertEqual(fs1.entries[remoteTarget]?.data, oldBytes)
+            XCTAssertTrue(fs1.removeCalls.isEmpty)
+        }
+
+        // Case 2: staging -> target fails after target -> backup -> rolls back backup -> target!
+        let fs2 = SFTPUploadMockFS()
+        fs2.entries[remoteTarget] = .init(data: oldBytes, permissions: 0o100644, isSymlink: false, isDirectory: false)
+        let (c2, d2) = try await connectMockServer(
+            fs: fs2,
+            config: .init(advertisePosixRename: false, failStagingToTargetLegacyRenameAfterBackup: true)
+        )
+        do {
+            try await c2.uploadFile(localURL: localURL, remotePath: remoteTarget)
+            XCTFail("Expected rename failure")
+        } catch SFTPError.remoteStatus(code: SFTPError.statusFailure, _) {}
+        c2.close()
+        await fulfillment(of: [d2], timeout: 5)
+        XCTAssertEqual(fs2.lock.withLock { fs2.entries[remoteTarget]?.data }, oldBytes, "Backup must be rolled back on rename failure")
+    }
+
+    func testImmediateCancellationOnStalledSingleWindowUpload() async throws {
+        let tmpDir = makeTempDir("sftp-up-stall-cancel")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let localURL = tmpDir.appendingPathComponent("small.bin")
+        try makeDeterministicPayload(size: 32 * 1024, seed: 3).write(to: localURL)
+
+        let fs = SFTPUploadMockFS()
+        let (client, done) = try await connectMockServer(
+            fs: fs,
+            config: .init(maxWriteLength: 64 * 1024, stallAllWrites: true)
+        )
+        let start = Date()
+        let uploadTask = Task {
+            try await client.uploadFile(localURL: localURL, remotePath: "/srv/small.bin")
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        uploadTask.cancel()
+        do {
+            try await uploadTask.value
+            XCTFail("Expected immediate SFTPError.cancelled on stalled single-window upload")
+        } catch SFTPError.cancelled {}
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0, "Cancellation must not stall on unacknowledged writes")
+        client.close()
+        await fulfillment(of: [done], timeout: 5)
     }
 
     func testRejectsPathTraversalAndRemoteSymlinks() async throws {
@@ -210,9 +283,14 @@ final class SFTPUploadResumeTests: XCTestCase {
         let localURL = tmpDir.appendingPathComponent("safe.txt")
         try Data("hello".utf8).write(to: localURL)
 
-        for badPath in ["", "/", "/srv/dir/", "/srv/../etc/passwd", "../escape.txt", "/srv/./file.txt", "/srv/bad\0name"] {
+        for badPath in [
+            "", "/", "/srv/dir/", "/srv/../etc/passwd", "../escape.txt", "/srv/./file.txt",
+            "/srv/bad\0name", "/C:\\foo\\..\\bar", "C:\\foo\\..\\bar", "C:\\foo\\.\\bar"
+        ] {
             XCTAssertThrowsError(try SFTPStreamClient.validateRemoteUploadTargetPath(badPath), "Must reject \(badPath)")
         }
+        _ = try SFTPStreamClient.uploadStagingPath(for: "/srv/ok.bin", fileSize: 10, modifiedAt: .distantFuture)
+        _ = try SFTPStreamClient.uploadStagingPath(for: "/srv/ok.bin", fileSize: 10, modifiedAt: .distantPast)
 
         let fs = SFTPUploadMockFS()
         let symlinkTarget = "/srv/link.txt"

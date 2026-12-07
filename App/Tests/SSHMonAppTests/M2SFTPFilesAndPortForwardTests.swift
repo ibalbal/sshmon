@@ -9,6 +9,7 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
     private final class ForwardStubMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
         let lock = NSLock()
         var receivedRequests: [MeshStartLocalForwardRequest] = []
+        var receivedStopRequests: [MeshStopLocalForwardRequest] = []
         var nextResponse: MeshLocalForwardsResponse?
         var nextError: Error?
 
@@ -46,6 +47,10 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
                 return resp
             }
             return MeshLocalForwardsResponse(ok: false, forward: nil, forwards: [])
+        }
+        func stopLocalForward(_ request: MeshStopLocalForwardRequest, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus] {
+            lock.withLock { receivedStopRequests.append(request) }
+            return []
         }
     }
 
@@ -100,6 +105,18 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
         SSHOrphanSweeper.sweepStagingDirectories(in: sandbox, currentPID: getpid())
         XCTAssertFalse(FileManager.default.fileExists(atPath: deadSession.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: liveSession.path))
+
+        // Verify additionalStagingRoots sweeps extra roots only when explicitly requested (MAS hygiene).
+        let extraRoot = sandbox.appendingPathComponent("extra-legacy", isDirectory: true)
+        let extraParent = extraRoot.appendingPathComponent("sm-edit-\(getuid())", isDirectory: true)
+        let extraDead = try SFTPSecureStaging.ensureSecureDirectoryChain(root: extraParent, components: [UUID().uuidString])
+        SSHOrphanSweeper.writeOwnerRecord(in: extraDead, appPID: 999_999)
+        let isolatedTemp = sandbox.appendingPathComponent("isolated-temp", isDirectory: true)
+        try FileManager.default.createDirectory(at: isolatedTemp, withIntermediateDirectories: true)
+        SSHOrphanSweeper.sweep(in: isolatedTemp, currentPID: getpid())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: extraDead.path), "Extra root must not be swept unless passed")
+        SSHOrphanSweeper.sweep(in: isolatedTemp, currentPID: getpid(), additionalStagingRoots: [extraRoot])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: extraDead.path))
     }
 
     @MainActor
@@ -135,6 +152,17 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
         sessionB.navigate(to: "/var/log")
         XCTAssertEqual(sessionB.currentPath, "/var/log")
         XCTAssertTrue(sessionB.canGoUp)
+
+        XCTAssertEqual(sessionA.initialDirectoryCandidate(explicit: nil, detectedHome: "/home/deploy"), "/home/deploy/app")
+        XCTAssertEqual(sessionA.initialDirectoryCandidate(explicit: "/etc", detectedHome: "/home/deploy"), "/home/deploy/app")
+
+        // Per-tab `.workspace(hostID:, workspaceID:, sessionID:)` is cleaned up when tab is removed.
+        let tab = try XCTUnwrap(model.createAdditionalTerminalSession(for: hostID))
+        let tabKey = SFTPSessionKey.workspace(hostID: hostID, workspaceID: wsA, sessionID: tab.id)
+        _ = try XCTUnwrap(model.sftpSession(for: tabKey))
+        XCTAssertNotNil(model.existingSFTPSession(for: tabKey))
+        model.removeIdleDuplicateSessionIfUnused(tab.id)
+        XCTAssertNil(model.existingSFTPSession(for: tabKey), "Closing a terminal tab must release its scoped SFTP session")
 
         // Discarding one workspace leaves sibling & host default alive.
         model.discardSFTPSession(for: .workspace(hostID: hostID, workspaceID: wsA))
@@ -214,6 +242,66 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
             XCTFail("Expected failure when daemonUnavailable")
         } catch SSHError.invalidConfiguration {}
 
+        // 4. End-to-end establish + reuse + cleanup for isPeerSelfHost tracks & stops ephemeral Mesh forward,
+        //    and surfaces errors instead of falling through to SSH peer.local:22!
+        let peerServer = ServerDefinition(
+            id: UUID(),
+            name: "peer-worker",
+            host: "peer.local",
+            port: 22,
+            username: "",
+            peerNodeID: "node-worker-1",
+            isPeerSelfHost: true
+        )
+        let peerModel = AppModel(
+            isDemo: false,
+            autoLaunchMeshDaemon: false,
+            customDefaults: defaults,
+            customMeshController: mesh,
+            initialServers: [peerServer]
+        )
+        let ownerTabID = UUID()
+        stub.lock.withLock {
+            stub.nextError = nil
+            stub.nextResponse = MeshLocalForwardsResponse(ok: true, forward: fwd, forwards: [fwd])
+            stub.receivedRequests.removeAll()
+            stub.receivedStopRequests.removeAll()
+        }
+        let firstPort = try await peerModel.establishEphemeralLocalPortForward(
+            for: peerServer.id,
+            ownerSessionID: ownerTabID,
+            remotePort: 8_080
+        )
+        XCTAssertEqual(firstPort, 41_234)
+        let reusedPort = try await peerModel.establishEphemeralLocalPortForward(
+            for: peerServer.id,
+            ownerSessionID: ownerTabID,
+            remotePort: 8_080
+        )
+        XCTAssertEqual(reusedPort, 41_234)
+        XCTAssertEqual(stub.lock.withLock { stub.receivedRequests.count }, 1, "Tracked ephemeral Mesh forward should be reused")
+
+        peerModel.cleanupEphemeralLocalPortForwards(for: peerServer.id, ownerSessionID: ownerTabID)
+        let deadline = Date().addingTimeInterval(2.0)
+        while stub.lock.withLock({ stub.receivedStopRequests.isEmpty }) && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(
+            stub.lock.withLock { stub.receivedStopRequests },
+            [MeshStopLocalForwardRequest(id: "fwd-1", localPort: 41_234)]
+        )
+
+        stub.lock.withLock { stub.nextError = MeshIPCError.daemonUnavailable }
+        do {
+            _ = try await peerModel.establishEphemeralLocalPortForward(
+                for: peerServer.id,
+                ownerSessionID: ownerTabID,
+                remotePort: 9_999
+            )
+            XCTFail("Expected SSHError.invalidConfiguration instead of falling through to SSH peer.local:22")
+        } catch SSHError.invalidConfiguration {}
+
+        await peerModel.shutdown()
         await model.shutdown()
     }
 }

@@ -145,15 +145,36 @@ final class WorkspaceFileProviderTests: XCTestCase {
             XCTFail("Locked provider must block mkdir through symlinked dir outside root")
         } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
 
-        // 4. Dangling symlink pointing outside root must be caught via readlink resolution.
+        // 4. Dangling symlink, chained dangling symlink, dangling+`..`, trailing slashes, and symlink loop!
+        let chainedHop = root.appendingPathComponent("hop-escape")
+        try FileManager.default.createSymbolicLink(atPath: chainedHop.path, withDestinationPath: "dangling-escape/sub/file.txt")
+        let loopA = root.appendingPathComponent("loop-a")
+        let loopB = root.appendingPathComponent("loop-b")
+        try FileManager.default.createSymbolicLink(atPath: loopA.path, withDestinationPath: "loop-b")
+        try FileManager.default.createSymbolicLink(atPath: loopB.path, withDestinationPath: "loop-a")
+
+        for badLink in ["dangling-escape", "dangling-escape///", "hop-escape", "dangling-escape/.."] {
+            do {
+                _ = try await locked.resolvePath(badLink)
+                XCTFail("Locked provider must block \(badLink)")
+            } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        }
         do {
-            _ = try await locked.resolvePath("dangling-escape")
-            XCTFail("Locked provider must block dangling symlink escaping root")
-        } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+            _ = try await locked.resolvePath("loop-a")
+            XCTFail("Expected invalidPath for symlink cycle")
+        } catch WorkspaceFileProviderError.invalidPath {}
         do {
             try await locked.writeText("pwn", to: "dangling-escape")
             XCTFail("Locked provider must refuse writing onto a symlink leaf")
         } catch WorkspaceFileProviderError.symlinkRejected {}
+        do {
+            try await locked.makeDirectory("dangling-escape")
+            XCTFail("Locked provider must refuse mkdir onto a symlink leaf")
+        } catch WorkspaceFileProviderError.symlinkRejected {}
+        do {
+            _ = try await locked.readData("inside.txt", maxBytes: 1)
+            XCTFail("Expected fileTooLarge for bounded readData")
+        } catch WorkspaceFileProviderError.fileTooLarge(limit: 1) {}
 
         // 5. listDirectory must NOT leak size/targetIsDirectory of escaping symlinks.
         let listing = try await locked.listDirectory(".")
@@ -208,5 +229,70 @@ final class WorkspaceFileProviderTests: XCTestCase {
             try await meshProvider.remove("/srv/worktrees/feat-a", recursive: true)
             XCTFail("Expected root removal rejection")
         } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+    }
+
+    func testSFTPWorkspaceFileProviderFailClosedCanonicalJailAndSymlinkDefenses() async throws {
+        let fs = SFTPUploadMockFS()
+        let root = "/srv/worktrees/feat-a"
+        fs.entries[root] = .init(data: Data(), permissions: 0o040755, isSymlink: false, isDirectory: true)
+        fs.entries["\(root)/inside.txt"] = .init(data: Data("0123456789".utf8), permissions: 0o100644, isSymlink: false, isDirectory: false)
+        fs.entries["\(root)/escape-dir"] = .init(data: Data(), permissions: 0o120777, isSymlink: true, isDirectory: false)
+        fs.entries["\(root)/leaf-link"] = .init(data: Data(), permissions: 0o120777, isSymlink: true, isDirectory: false)
+        fs.entries["/etc/passwd"] = .init(data: Data("root:x:0:0".utf8), permissions: 0o100644, isSymlink: false, isDirectory: false)
+        fs.realPathMap[root] = root
+        fs.realPathMap["\(root)/escape-dir"] = "/etc"
+        fs.realPathMap["\(root)/escape-dir/passwd"] = "/etc/passwd"
+        fs.realPathMap["\(root)/leaf-link"] = "/etc/passwd"
+        fs.failRealPathFor["\(root)/broken-dir"] = SFTPError.statusFailure
+
+        var fds: [Int32] = [-1, -1]
+        XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
+        let clientFD = fds[0]
+        let serverFD = fds[1]
+        var noSigPipe: Int32 = 1
+        _ = setsockopt(serverFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        let done = expectation(description: "mock jail SFTP server")
+        DispatchQueue.global().async {
+            defer { _ = Darwin.close(serverFD); done.fulfill() }
+            SFTPUploadMockFS.runServer(fd: serverFD, fs: fs, config: .init(advertisePosixRename: false))
+        }
+        let client = try await SFTPStreamClient.connect(socketFD: clientFD)
+        let provider = SFTPWorkspaceFileProvider.remoteSFTP(
+            hostID: UUID(),
+            rootPath: root,
+            client: client,
+            isLockedToRoot: true
+        )
+
+        // Escaping symlink dir blocked across list, lstat, write, mkdir, rename, remove.
+        do { _ = try await provider.listDirectory("escape-dir"); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { _ = try await provider.stat("escape-dir/passwd", followSymlinks: false); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { try await provider.writeText("x", to: "escape-dir/pwn"); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { try await provider.makeDirectory("escape-dir/sub"); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { try await provider.rename(from: "inside.txt", to: "escape-dir/pwn"); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { try await provider.rename(from: "inside.txt", to: root); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+        do { try await provider.remove("escape-dir/passwd"); XCTFail() } catch WorkspaceFileProviderError.pathEscapesWorkspaceRoot {}
+
+        // REALPATH failure fails closed (never proceeds on error).
+        do { _ = try await provider.listDirectory("broken-dir"); XCTFail() } catch SFTPError.remoteStatus(code: SFTPError.statusFailure, _) {}
+
+        // writeText refuses symlink leaf inside root.
+        do { try await provider.writeText("x", to: "leaf-link"); XCTFail() } catch WorkspaceFileProviderError.symlinkRejected {}
+
+        // Bounded readData rejects oversize without unbounded temp download.
+        do { _ = try await provider.readData("inside.txt", maxBytes: 4); XCTFail() } catch WorkspaceFileProviderError.fileTooLarge(limit: 4) {}
+        let okData = try await provider.readData("inside.txt", maxBytes: 64)
+        XCTAssertEqual(okData, Data("0123456789".utf8))
+
+        // remove(recursive: true) on a symlink MUST unlink symlink via removeFile, NEVER openDir!
+        try await provider.remove("escape-dir", recursive: true)
+        fs.lock.withLock {
+            XCTAssertTrue(fs.openDirCalls.isEmpty, "Recursive remove of symlink must never call OPENDIR")
+            XCTAssertEqual(fs.removeCalls, ["\(root)/escape-dir"])
+            XCTAssertNotNil(fs.entries["/etc/passwd"], "External target must remain untouched")
+        }
+
+        client.close()
+        await fulfillment(of: [done], timeout: 5)
     }
 }

@@ -47,8 +47,43 @@ extension SFTPStreamClient {
     }
 }
 
+/// Tracks active upload write tasks so parent task cancellation immediately aborts every
+/// in-flight `SSH_FXP_WRITE` request without waiting for a stalled server response.
+final class SFTPUploadTaskTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var tasks: [Int: Task<Void, Error>] = [:]
+
+    func register(_ task: Task<Void, Error>, id: Int) {
+        let shouldCancelNow: Bool = lock.withLock {
+            if cancelled { return true }
+            tasks[id] = task
+            return false
+        }
+        if shouldCancelNow {
+            task.cancel()
+        }
+    }
+
+    func unregister(id: Int) {
+        lock.withLock { _ = tasks.removeValue(forKey: id) }
+    }
+
+    func cancelAll() {
+        let active: [Task<Void, Error>] = lock.withLock {
+            cancelled = true
+            let list = Array(tasks.values)
+            tasks.removeAll()
+            return list
+        }
+        for task in active {
+            task.cancel()
+        }
+    }
+}
+
 /// Dispatches pipelined `SSH_FXP_WRITE` packets onto the transport FD in strict monotonic offset order
-/// without blocking Swift concurrency threads, preventing sparse holes if a sequential server drops mid-flight.
+/// using a lock-guarded FIFO drain queue so OS thread preemption can never reorder consecutive tickets.
 final class SFTPUploadWriteOrderGate: @unchecked Sendable {
     private struct QueuedPacket {
         let requestID: UInt32
@@ -60,60 +95,99 @@ final class SFTPUploadWriteOrderGate: @unchecked Sendable {
     private weak var client: SFTPStreamClient?
     private var nextTicket: Int = 0
     private var aborted = false
+    private var abortError: Error = SFTPError.cancelled
+    private var isDraining = false
     private var buffered: [Int: QueuedPacket] = [:]
+    private var pendingDispatch: [QueuedPacket] = []
+    private var dispatchHead: Int = 0
 
     init(client: SFTPStreamClient) {
         self.client = client
     }
 
     func enqueue(ticket: Int, requestID: UInt32, packet: Data) {
-        var ready: [QueuedPacket] = []
-        var wasAborted = false
+        var immediateFailure: Error?
+        var shouldScheduleDrain = false
+
         lock.lock()
         if aborted {
-            wasAborted = true
+            immediateFailure = abortError
         } else {
             buffered[ticket] = QueuedPacket(requestID: requestID, packet: packet)
             while let next = buffered.removeValue(forKey: nextTicket) {
-                ready.append(next)
+                pendingDispatch.append(next)
                 nextTicket += 1
+            }
+            if !isDraining && dispatchHead < pendingDispatch.count {
+                isDraining = true
+                shouldScheduleDrain = true
             }
         }
         lock.unlock()
 
-        if wasAborted {
-            client?.failPendingRequest(id: requestID, with: SFTPError.cancelled)
+        if let immediateFailure {
+            client?.failPendingRequest(id: requestID, with: immediateFailure)
             return
         }
-        guard !ready.isEmpty else { return }
-        let batch = ready
-        serialQueue.async { [weak self] in
-            guard let self, let client = self.client else { return }
-            for item in batch {
-                if self.lock.withLock({ self.aborted }) {
-                    client.failPendingRequest(id: item.requestID, with: SFTPError.cancelled)
-                    continue
-                }
-                do {
-                    try client.writeRaw(item.packet)
-                } catch {
-                    self.abort()
-                    client.failPendingRequest(id: item.requestID, with: error)
-                }
+        if shouldScheduleDrain {
+            serialQueue.async {
+                self.drainPending()
             }
         }
     }
 
-    func abort() {
-        let dropped: [QueuedPacket] = lock.withLock {
-            aborted = true
-            let vals = Array(buffered.values)
+    private func drainPending() {
+        while true {
+            let nextItem: QueuedPacket? = lock.withLock {
+                guard !aborted, dispatchHead < pendingDispatch.count else {
+                    isDraining = false
+                    if dispatchHead >= pendingDispatch.count {
+                        pendingDispatch.removeAll(keepingCapacity: false)
+                        dispatchHead = 0
+                    }
+                    return nil
+                }
+                let item = pendingDispatch[dispatchHead]
+                dispatchHead += 1
+                if dispatchHead >= 64 && dispatchHead * 2 >= pendingDispatch.count {
+                    pendingDispatch.removeFirst(dispatchHead)
+                    dispatchHead = 0
+                }
+                return item
+            }
+            guard let item = nextItem else { return }
+            guard let client = self.client else {
+                abort(with: SFTPError.disconnected)
+                return
+            }
+            do {
+                try client.writeRaw(item.packet)
+            } catch {
+                abort(with: error)
+                client.failPendingRequest(id: item.requestID, with: error)
+                return
+            }
+        }
+    }
+
+    func abort(with error: Error = SFTPError.cancelled) {
+        let (dropped, resolvedError): ([QueuedPacket], Error) = lock.withLock {
+            if !aborted {
+                aborted = true
+                abortError = error
+            }
+            var items = Array(buffered.values)
             buffered.removeAll()
-            return vals
+            if dispatchHead < pendingDispatch.count {
+                items.append(contentsOf: pendingDispatch[dispatchHead...])
+            }
+            pendingDispatch.removeAll()
+            dispatchHead = 0
+            return (items, abortError)
         }
         guard let client else { return }
         for item in dropped {
-            client.failPendingRequest(id: item.requestID, with: SFTPError.cancelled)
+            client.failPendingRequest(id: item.requestID, with: resolvedError)
         }
     }
 }

@@ -214,6 +214,13 @@ extension AppModel {
                 }
             }
         }
+        if server.isPeerSelfHost, let peerNodeID = server.peerNodeID, !peerNodeID.isEmpty {
+            let tracked = EphemeralPortForwardRegistry.shared.meshForwards(for: serverID, model: self)
+            if let existing = tracked.first(where: { $0.peerNodeID == peerNodeID && $0.remotePort == remotePort }),
+               (1...65_535).contains(existing.localPort) {
+                return existing.localPort
+            }
+        }
         return nil
     }
 
@@ -233,9 +240,19 @@ extension AppModel {
         }
 
         if !isDemo, server.isPeerSelfHost, let peerNodeID = server.peerNodeID, !peerNodeID.isEmpty {
-            if let meshPort = try? await startMeshDirectPortForward(peerNodeID: peerNodeID, remotePort: remotePort) {
-                return meshPort
-            }
+            let started = try await startMeshDirectPortForwardHandle(peerNodeID: peerNodeID, remotePort: remotePort)
+            EphemeralPortForwardRegistry.shared.upsertMeshForward(
+                .init(
+                    ownerSessionID: ownerSessionID,
+                    serverID: serverID,
+                    peerNodeID: peerNodeID,
+                    remotePort: remotePort,
+                    localPort: started.localPort,
+                    forwardID: started.forwardID
+                ),
+                model: self
+            )
+            return started.localPort
         }
 
         let usedEphemeralPorts = Set(
@@ -287,6 +304,14 @@ extension AppModel {
     }
 
     func cleanupEphemeralLocalPortForwards(for serverID: UUID, ownerSessionID: UUID) {
+        let removedMesh = EphemeralPortForwardRegistry.shared.removeAllMeshForwards(
+            ownerSessionID: ownerSessionID,
+            for: serverID,
+            model: self
+        )
+        if !removedMesh.isEmpty && !isShuttingDown {
+            stopTrackedMeshDirectPortForwards(removedMesh)
+        }
         guard EphemeralPortForwardRegistry.shared.removeAll(
             ownerSessionID: ownerSessionID,
             for: serverID,
@@ -305,7 +330,27 @@ extension AppModel {
         }
     }
 
+    func stopTrackedMeshDirectPortForwards(_ forwards: [EphemeralPortForwardRegistry.TrackedMeshForward]) {
+        guard !forwards.isEmpty else { return }
+        let requests = forwards.map { MeshStopLocalForwardRequest(id: $0.forwardID, localPort: $0.localPort) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for req in requests {
+                if let remaining = try? await self.meshController.client.stopLocalForward(req, timeout: 10) {
+                    self.meshController.status.localForwards = remaining
+                }
+            }
+        }
+    }
+
     func startMeshDirectPortForward(peerNodeID: String, remotePort: Int) async throws -> Int {
+        try await startMeshDirectPortForwardHandle(peerNodeID: peerNodeID, remotePort: remotePort).localPort
+    }
+
+    private func startMeshDirectPortForwardHandle(
+        peerNodeID: String,
+        remotePort: Int
+    ) async throws -> (localPort: Int, forwardID: String) {
         let trimmedPeer = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPeer.isEmpty, (1...65_535).contains(remotePort) else {
             throw SSHError.invalidConfiguration("无效的组网节点或远端端口：\(remotePort)")
@@ -336,7 +381,9 @@ extension AppModel {
         #endif
     }
 
-    private func startMeshDirectPortForwardViaIPC(_ request: MeshStartLocalForwardRequest) async throws -> Int {
+    private func startMeshDirectPortForwardViaIPC(
+        _ request: MeshStartLocalForwardRequest
+    ) async throws -> (localPort: Int, forwardID: String) {
         let response: MeshLocalForwardsResponse
         do {
             response = try await meshController.client.startLocalForward(request, timeout: 15)
@@ -347,19 +394,22 @@ extension AppModel {
         if !response.forwards.isEmpty {
             meshController.status.localForwards = response.forwards
         }
-        let resolvedPort = response.forward?.localPort
+        let matched = response.forward
             ?? response.forwards.first(where: {
                 $0.peerNodeId == request.peerNodeId && $0.remotePort == request.remotePort
-            })?.localPort
-        guard response.ok, let port = resolvedPort, (1...65_535).contains(port) else {
+            })
+        guard response.ok, let port = matched?.localPort, (1...65_535).contains(port) else {
             throw SSHError.invalidConfiguration("组网直连端口转发未返回有效本地监听端口")
         }
-        return port
+        return (port, matched?.id ?? "")
     }
 
-    private func startMeshDirectPortForwardInProcess(_ request: MeshStartLocalForwardRequest) async throws -> Int {
+    private func startMeshDirectPortForwardInProcess(
+        _ request: MeshStartLocalForwardRequest
+    ) async throws -> (localPort: Int, forwardID: String) {
         struct LegacyForwardStartResp: Decodable, Sendable {
             struct ForwardItem: Decodable, Sendable {
+                let id: String?
                 let localPort: Int?
             }
             let ok: Bool?
@@ -379,15 +429,19 @@ extension AppModel {
             if !decoded.forwards.isEmpty {
                 meshController.status.localForwards = decoded.forwards
             }
-            if decoded.ok, let port = decoded.forward?.localPort, (1...65_535).contains(port) {
-                return port
+            let matched = decoded.forward
+                ?? decoded.forwards.first(where: {
+                    $0.peerNodeId == request.peerNodeId && $0.remotePort == request.remotePort
+                })
+            if decoded.ok, let port = matched?.localPort, (1...65_535).contains(port) {
+                return (port, matched?.id ?? "")
             }
         }
         if resp.ok,
            let legacy = try? JSONDecoder().decode(LegacyForwardStartResp.self, from: bodyData),
            let port = legacy.forward?.localPort ?? legacy.localPort,
            (1...65_535).contains(port) {
-            return port
+            return (port, legacy.forward?.id ?? "")
         }
         throw SSHError.invalidConfiguration("组网直连端口转发暂不可用")
     }

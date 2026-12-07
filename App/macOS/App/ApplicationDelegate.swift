@@ -116,7 +116,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             self?.settingsWindow?.appearance = appearance.nativeAppearance
         }
         if !appModel.isDemo {
+            #if SSHMON_MAS
             DispatchQueue.global(qos: .utility).async { SSHOrphanSweeper.sweep() }
+            #else
+            DispatchQueue.global(qos: .utility).async {
+                SSHOrphanSweeper.sweep(
+                    additionalStagingRoots: [URL(fileURLWithPath: "/tmp", isDirectory: true)]
+                )
+            }
+            #endif
             LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
         }
         appModel.openSettings = { [weak self] in self?.openSettings() }

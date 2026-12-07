@@ -70,7 +70,8 @@ public enum SSHOrphanSweeper {
     public static func sweep(
         in tempDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true),
         currentPID: pid_t = getpid(),
-        stagingRootDirectory: URL? = nil
+        stagingRootDirectory: URL? = nil,
+        additionalStagingRoots: [URL] = []
     ) {
         let fm = FileManager.default
         let myUID = getuid()
@@ -112,18 +113,21 @@ public enum SSHOrphanSweeper {
 
         let defaultTempURL = FileManager.default.temporaryDirectory
         let defaultTempPath = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).standardizedFileURL.path
+        let primaryStagingRoot: URL
         if let stagingRootDirectory {
-            sweepStagingDirectories(in: stagingRootDirectory, currentPID: currentPID)
+            primaryStagingRoot = stagingRootDirectory
         } else if tempDirectory.standardizedFileURL.path == defaultTempPath {
-            sweepStagingDirectories(in: defaultTempURL, currentPID: currentPID)
-            #if !SSHMON_MAS
-            let legacyTmp = URL(fileURLWithPath: "/tmp", isDirectory: true)
-            if legacyTmp.standardizedFileURL.path != defaultTempURL.standardizedFileURL.path {
-                sweepStagingDirectories(in: legacyTmp, currentPID: currentPID)
-            }
-            #endif
+            primaryStagingRoot = defaultTempURL
         } else {
-            sweepStagingDirectories(in: tempDirectory, currentPID: currentPID)
+            primaryStagingRoot = tempDirectory
+        }
+        var seenRoots: Set<String> = [primaryStagingRoot.standardizedFileURL.path]
+        sweepStagingDirectories(in: primaryStagingRoot, currentPID: currentPID)
+        for extraRoot in additionalStagingRoots {
+            let key = extraRoot.standardizedFileURL.path
+            if seenRoots.insert(key).inserted {
+                sweepStagingDirectories(in: extraRoot, currentPID: currentPID)
+            }
         }
     }
 
