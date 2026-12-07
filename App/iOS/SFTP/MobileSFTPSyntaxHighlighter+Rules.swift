@@ -11,8 +11,7 @@ extension MobileSFTPSyntaxHighlighter {
     ]
 
     private static let inlinePreviewExtensions: Set<String> = [
-        "json", "jsonc", "geojson", "xcstrings",
-        "md", "markdown", "mdx",
+        "json", "jsonc", "geojson", "xcstrings", "md", "markdown", "mdx",
         "swift", "go", "js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx",
         "py", "pyi", "rs", "sh", "bash", "zsh", "fish",
         "yaml", "yml", "toml", "ini", "conf", "cfg", "properties", "env",
@@ -20,6 +19,34 @@ extension MobileSFTPSyntaxHighlighter {
         "sql", "c", "h", "cpp", "hpp", "cc", "m", "mm", "java", "kt", "kts",
         "rb", "php", "lua", "zig", "tf", "hcl", "proto", "graphql", "diff", "patch",
         "xcconfig", "entitlements", "mod", "sum", "lock",
+    ]
+
+    private static let pemBeginRegex = try! NSRegularExpression(
+        pattern: #"-----BEGIN (?:[A-Z0-9 ]{1,32} )?PRIVATE KEY-----"#
+    )
+    private static let pemEndRegex = try! NSRegularExpression(
+        pattern: #"-----END (?:[A-Z0-9 ]{1,32} )?PRIVATE KEY-----"#
+    )
+    private static let redactionRules: [(NSRegularExpression, String)] = [
+        (try! NSRegularExpression(
+            pattern: #"\bBearer[ \t]+[A-Za-z0-9._\-+/=]{8,}"#,
+            options: [.caseInsensitive]
+        ), "Bearer [REDACTED]"),
+        (try! NSRegularExpression(
+            pattern: #"\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{12,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{10,})\b"#
+        ), "[REDACTED_TOKEN]"),
+        (try! NSRegularExpression(
+            pattern: #"(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret)["']?[ \t]*[:=][ \t]*)"[^"\r\n]{6,}""#,
+            options: [.caseInsensitive]
+        ), "$1\"[REDACTED]\""),
+        (try! NSRegularExpression(
+            pattern: #"(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret)["']?[ \t]*[:=][ \t]*)'[^'\r\n]{6,}'"#,
+            options: [.caseInsensitive]
+        ), "$1'[REDACTED]'"),
+        (try! NSRegularExpression(
+            pattern: #"(["']?(?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret)["']?[ \t]*[:=][ \t]*)([^\s"',;}{&#)\]]{6,})"#,
+            options: [.caseInsensitive]
+        ), "$1[REDACTED]"),
     ]
 
     public static func detect(fileName: String) -> Language {
@@ -37,10 +64,7 @@ extension MobileSFTPSyntaxHighlighter {
         case "yaml", "yml": return .yaml
         case "log": return .log
         default:
-            if [".zshrc", ".bashrc", ".profile", "dockerfile", "makefile"].contains(lowerName) {
-                return .shell
-            }
-            return .plainText
+            return [".zshrc", ".bashrc", ".profile", "dockerfile", "makefile"].contains(lowerName) ? .shell : .plainText
         }
     }
 
@@ -58,13 +82,10 @@ extension MobileSFTPSyntaxHighlighter {
         let sample = data.prefix(min(data.count, 8192))
         let bytes = Array(sample)
         if hasBinaryMagicHeader(bytes) { return true }
-
         var suspicious = 0
         for byte in bytes {
             if byte == 0x00 { return true }
-            if byte == 0x7F {
-                suspicious += 1
-            } else if byte < 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D && byte != 0x0C && byte != 0x1B {
+            if byte == 0x7F || (byte < 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0D && byte != 0x0C && byte != 0x1B) {
                 suspicious += 1
             }
         }
@@ -72,64 +93,118 @@ extension MobileSFTPSyntaxHighlighter {
         return String(data: trimIncompleteTrailingUTF8(sample), encoding: .utf8) == nil
     }
 
-    public static func decodePreview(
-        _ data: Data,
-        totalSize: UInt64?,
-        truncated: Bool
-    ) -> DecodedPreview {
+    public static func decodePreview(_ data: Data, totalSize: UInt64?, truncated: Bool) -> DecodedPreview {
         let capped = data.count > maxPreviewBytes ? data.prefix(maxPreviewBytes) : data[...]
-        let effectiveTruncated = truncated
-            || data.count > maxPreviewBytes
+        let effectiveTruncated = truncated || data.count > maxPreviewBytes
             || (totalSize.map { $0 > UInt64(capped.count) } ?? false)
         let rawSlice = Data(capped)
-        if isLikelyBinary(rawSlice) {
-            return .binary(byteCount: rawSlice.count, totalBytes: totalSize)
-        }
+        if isLikelyBinary(rawSlice) { return .binary(byteCount: rawSlice.count, totalBytes: totalSize) }
         let safeUTF8 = effectiveTruncated ? trimIncompleteTrailingUTF8(rawSlice) : rawSlice
         guard let decoded = String(data: safeUTF8, encoding: .utf8) else {
             return .binary(byteCount: rawSlice.count, totalBytes: totalSize)
         }
-        let normalized = decoded
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        return .text(
-            content: normalized,
-            isTruncated: effectiveTruncated,
-            byteCount: rawSlice.count,
-            totalBytes: totalSize
-        )
+        let normalized = decoded.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        return .text(content: normalized, isTruncated: effectiveTruncated, byteCount: rawSlice.count, totalBytes: totalSize)
     }
 
-    /// Pretty-prints valid JSON objects or arrays (`<= maxPreviewBytes`). Returns `nil` for invalid JSON or fragments.
+    /// Fast linear `O(N)` pre-check guarding nesting depth (`<= 64`) and estimated formatted output (`<= 1 MiB`)
+    /// so deeply nested compact JSON cannot cause transient memory amplification in `JSONSerialization`.
+    public static func isWithinJSONPrettyPrintBudget(_ data: Data) -> Bool {
+        guard !data.isEmpty, data.count <= maxPreviewBytes else { return false }
+        var firstByte: UInt8?
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var estimatedBytes = data.count
+        for byte in data {
+            if firstByte == nil {
+                if byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D { continue }
+                guard byte == 0x7B || byte == 0x5B else { return false } // `{` or `[`
+                firstByte = byte
+            }
+            if inString {
+                if escaped { escaped = false }
+                else if byte == 0x5C { escaped = true }
+                else if byte == 0x22 { inString = false }
+                continue
+            }
+            switch byte {
+            case 0x22: inString = true
+            case 0x7B, 0x5B: // `{`, `[`
+                depth += 1
+                if depth > maxJSONPrettyDepth { return false }
+                estimatedBytes += depth * 2 + 2
+                if estimatedBytes > maxJSONPrettyOutputBytes { return false }
+            case 0x7D, 0x5D: // `}`, `]`
+                depth = max(0, depth - 1)
+                estimatedBytes += depth * 2 + 2
+                if estimatedBytes > maxJSONPrettyOutputBytes { return false }
+            case 0x2C: // `,`
+                estimatedBytes += depth * 2 + 2
+                if estimatedBytes > maxJSONPrettyOutputBytes { return false }
+            default: break
+            }
+        }
+        return firstByte != nil && !inString && depth == 0
+    }
+
+    /// Pretty-prints valid JSON objects or arrays within depth/size budgets. Safe to run off `@MainActor`.
     public static func prettyPrintJSON(_ text: String) -> String? {
         guard text.utf8.count <= maxPreviewBytes,
               let data = text.data(using: .utf8),
+              isWithinJSONPrettyPrintBudget(data),
               let object = try? JSONSerialization.jsonObject(with: data, options: []),
               JSONSerialization.isValidJSONObject(object),
               let formatted = try? JSONSerialization.data(
                   withJSONObject: object,
                   options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-              ) else {
+              ),
+              formatted.count <= maxJSONPrettyOutputBytes else {
             return nil
         }
         return String(data: formatted, encoding: .utf8)
     }
 
-    /// Masks private key PEM blocks, bearer tokens, common API keys, and inline secret assignments before copy.
+    /// Linear-time secret redaction covering closed & truncated PEM private keys (incl. PKCS#8),
+    /// Bearer tokens (same-line only), API tokens, and single/double-quoted or unquoted key assignments.
     public static func redactSecrets(in text: String) -> String {
-        var result = text
-        let rules: [(String, String, NSRegularExpression.Options)] = [
-            (#"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"#, "[REDACTED_PRIVATE_KEY]", []),
-            (#"\bBearer\s+[A-Za-z0-9._\-+/=]{8,}"#, "Bearer [REDACTED]", [.caseInsensitive]),
-            (#"\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9\-]{10,})\b"#, "[REDACTED_TOKEN]", []),
-            (#"((?:"?(?:password|passwd|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|private[_-]?key|client[_-]?secret)"?)\s*[:=]\s*["']?)([^\s"',;}{]{6,})(["']?)"#, "$1[REDACTED]$3", [.caseInsensitive]),
-        ]
-        for (pattern, template, options) in rules {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { continue }
+        var result = scrubPEMPrivateKeys(in: text)
+        for (regex, template) in redactionRules {
             let range = NSRange(result.startIndex..<result.endIndex, in: result)
             result = regex.stringByReplacingMatches(in: result, options: [], range: range, withTemplate: template)
         }
         return result
+    }
+
+    private static func scrubPEMPrivateKeys(in text: String) -> String {
+        let ns = text as NSString
+        let totalLen = ns.length
+        guard totalLen > 0 else { return text }
+        var output = ""
+        var cursor = 0
+        var mutated = false
+        while cursor < totalLen {
+            let searchRange = NSRange(location: cursor, length: totalLen - cursor)
+            guard let beginMatch = pemBeginRegex.firstMatch(in: text, options: [], range: searchRange) else {
+                if mutated { output += ns.substring(with: searchRange) }
+                break
+            }
+            mutated = true
+            if beginMatch.range.location > cursor {
+                output += ns.substring(with: NSRange(location: cursor, length: beginMatch.range.location - cursor))
+            }
+            output += "[REDACTED_PRIVATE_KEY]"
+            let afterBegin = NSMaxRange(beginMatch.range)
+            if afterBegin >= totalLen { break }
+            let tailRange = NSRange(location: afterBegin, length: totalLen - afterBegin)
+            if let endMatch = pemEndRegex.firstMatch(in: text, options: [], range: tailRange) {
+                cursor = NSMaxRange(endMatch.range)
+            } else {
+                // Truncated/unterminated PEM block: redact through EOF in O(1) without quadratic rescan.
+                break
+            }
+        }
+        return mutated ? output : text
     }
 
     private static func hasBinaryMagicHeader(_ bytes: [UInt8]) -> Bool {

@@ -272,7 +272,7 @@ extension MobileSFTPFDClient {
         maxBytes: Int = 256 * 1024,
         expectedSize: UInt64? = nil
     ) async throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
-        let limit = max(1, maxBytes)
+        let limit = min(max(1, maxBytes), 16 * 1024 * 1024 - 1)
         return try await runOnIOQueue { cancelBox in
             try self.readPrefixSync(
                 remotePath: remotePath,
@@ -297,6 +297,7 @@ extension MobileSFTPFDClient {
         var buffer = Data()
         buffer.reserveCapacity(min(targetCap, Int(min(totalSize ?? UInt64(targetCap), UInt64(targetCap)))))
         var offset: UInt64 = 0
+        var reachedEOF = false
         let chunkLimit = maxReadChunkBytes
 
         while buffer.count < targetCap {
@@ -316,7 +317,7 @@ extension MobileSFTPFDClient {
                 var sr = WireReader(b)
                 _ = try sr.readUInt32()
                 let code = try sr.readUInt32()
-                if code == SFTPError.statusEOF { break }
+                if code == SFTPError.statusEOF { reachedEOF = true; break }
                 let msg = (try? sr.readString()) ?? ""
                 throw SFTPError.remoteStatus(code: code, message: msg)
             }
@@ -324,14 +325,16 @@ extension MobileSFTPFDClient {
             var dr = WireReader(b)
             _ = try dr.readUInt32()
             let chunk = try dr.readData()
-            if chunk.isEmpty { break }
-            buffer.append(chunk)
-            offset += UInt64(chunk.count)
+            if chunk.isEmpty { reachedEOF = true; break }
+            let takeCount = min(chunk.count, remaining)
+            buffer.append(chunk.prefix(takeCount))
+            offset += UInt64(takeCount)
         }
 
         let exceeded = buffer.count > maxBytes
         let slice = exceeded ? Data(buffer.prefix(maxBytes)) : buffer
-        let isTruncated = exceeded || (totalSize.map { $0 > UInt64(slice.count) } ?? false)
-        return (slice, totalSize, isTruncated)
+        let effectiveTotal: UInt64? = reachedEOF ? UInt64(slice.count) : totalSize
+        let isTruncated = exceeded || (!reachedEOF && (effectiveTotal.map { $0 > UInt64(slice.count) } ?? false))
+        return (slice, effectiveTotal, isTruncated)
     }
 }

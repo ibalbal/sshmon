@@ -20,25 +20,13 @@ public struct MobileSFTPTransferItem: Identifiable, Sendable, Equatable {
     public var finishedAt: Date?
 
     public init(
-        id: UUID = UUID(),
-        direction: MobileSFTPTransferDirection,
-        fileName: String,
-        remotePath: String,
-        bytesTransferred: UInt64 = 0,
-        totalBytes: UInt64? = nil,
-        state: MobileSFTPTransferState = .queued,
-        createdAt: Date = Date(),
-        finishedAt: Date? = nil
+        id: UUID = UUID(), direction: MobileSFTPTransferDirection, fileName: String, remotePath: String,
+        bytesTransferred: UInt64 = 0, totalBytes: UInt64? = nil, state: MobileSFTPTransferState = .queued,
+        createdAt: Date = Date(), finishedAt: Date? = nil
     ) {
-        self.id = id
-        self.direction = direction
-        self.fileName = fileName
-        self.remotePath = remotePath
-        self.bytesTransferred = bytesTransferred
-        self.totalBytes = totalBytes
-        self.state = state
-        self.createdAt = createdAt
-        self.finishedAt = finishedAt
+        self.id = id; self.direction = direction; self.fileName = fileName; self.remotePath = remotePath
+        self.bytesTransferred = bytesTransferred; self.totalBytes = totalBytes
+        self.state = state; self.createdAt = createdAt; self.finishedAt = finishedAt
     }
 
     public var fraction: Double {
@@ -116,6 +104,7 @@ public final class MobileSFTPTransferQueue {
     @ObservationIgnored private var runningTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var activeRunTokens: [UUID: UUID] = [:]
     @ObservationIgnored private var inFlightSlotTokens: Set<UUID> = []
+    @ObservationIgnored private var inFlightCountsByID: [UUID: Int] = [:]
 
     public init(maxConcurrent: Int = 2) {
         self.maxConcurrent = max(1, maxConcurrent)
@@ -127,6 +116,7 @@ public final class MobileSFTPTransferQueue {
     public var completedCount: Int { items.reduce(0) { $0 + ($1.state == .completed ? 1 : 0) } }
     public var inFlightCount: Int { inFlightSlotTokens.count }
     public var isIdle: Bool { inFlightSlotTokens.isEmpty && pendingOrder.isEmpty }
+    var retainedJobCount: Int { jobs.count }
 
     @discardableResult
     public func enqueue(
@@ -168,7 +158,7 @@ public final class MobileSFTPTransferQueue {
         }
     }
 
-    public func cancelAll() {
+    public func cancelAll(clearJobs: Bool = false) {
         let now = Date()
         pendingOrder.removeAll()
         for idx in items.indices where items[idx].isActive {
@@ -176,6 +166,7 @@ public final class MobileSFTPTransferQueue {
             items[idx].finishedAt = now
         }
         activeRunTokens.removeAll()
+        if clearJobs { jobs.removeAll() }
         let tasks = Array(runningTasks.values)
         runningTasks.removeAll()
         tasks.forEach { $0.cancel() }
@@ -210,11 +201,15 @@ public final class MobileSFTPTransferQueue {
     }
 
     private func drainQueue() {
-        while inFlightSlotTokens.count < maxConcurrent, !pendingOrder.isEmpty {
-            let nextID = pendingOrder.removeFirst()
+        var cursor = 0
+        while inFlightSlotTokens.count < maxConcurrent, cursor < pendingOrder.count {
+            let nextID = pendingOrder[cursor]
             guard let idx = items.firstIndex(where: { $0.id == nextID }),
-                  items[idx].state == .queued,
-                  let job = jobs[nextID] else { continue }
+                  items[idx].state == .queued, let job = jobs[nextID] else {
+                pendingOrder.remove(at: cursor); continue
+            }
+            if (inFlightCountsByID[nextID] ?? 0) > 0 { cursor += 1; continue }
+            pendingOrder.remove(at: cursor)
             start(id: nextID, index: idx, job: job)
         }
     }
@@ -225,6 +220,7 @@ public final class MobileSFTPTransferQueue {
         items[index].finishedAt = nil
         activeRunTokens[id] = runToken
         inFlightSlotTokens.insert(runToken)
+        inFlightCountsByID[id, default: 0] += 1
 
         let reportProgress: ProgressReporter = { [weak self] done, total in
             Task { @MainActor [weak self] in
@@ -265,6 +261,10 @@ public final class MobileSFTPTransferQueue {
         onCompleted: CompletionHook?
     ) {
         inFlightSlotTokens.remove(runToken)
+        if let activeForID = inFlightCountsByID[id] {
+            if activeForID <= 1 { inFlightCountsByID.removeValue(forKey: id) }
+            else { inFlightCountsByID[id] = activeForID - 1 }
+        }
         defer { drainQueue() }
         guard activeRunTokens[id] == runToken else { return }
         activeRunTokens.removeValue(forKey: id)
@@ -278,6 +278,7 @@ public final class MobileSFTPTransferQueue {
                 items[idx].bytesTransferred = max(items[idx].bytesTransferred, total)
             }
             items[idx].state = .completed
+            jobs.removeValue(forKey: id)
             onCompleted?()
         case .failure(let error):
             items[idx].state = (error is CancellationError || Task.isCancelled)

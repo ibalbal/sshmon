@@ -7,6 +7,8 @@ public enum MobileSFTPSyntaxHighlighter {
     public static let maxPreviewBytes: Int = 256 * 1024
     public static let maxHighlightedLineLength: Int = 2048
     public static let maxHighlightedLines: Int = 4000
+    public static let maxJSONPrettyDepth: Int = 64
+    public static let maxJSONPrettyOutputBytes: Int = maxPreviewBytes * 4
 
     public enum Language: String, Sendable, Equatable, CaseIterable {
         case json, markdown, swift, go, javascript, typescript, python, rust, shell, yaml, log, plainText
@@ -187,9 +189,16 @@ public enum MobileSFTPSyntaxHighlighter {
     private static func highlightJSON(_ line: String, palette: Palette) -> AttributedString {
         var out = AttributedString()
         var idx = line.startIndex
+        var plainStart = idx
+        func flushPlain(upTo end: String.Index) {
+            if plainStart < end {
+                append(line[plainStart..<end], to: &out, color: palette.plain)
+            }
+        }
         while idx < line.endIndex {
             let ch = line[idx]
             if ch == "\"" {
+                flushPlain(upTo: idx)
                 let end = scanQuoted(in: line, from: idx, quote: "\"")
                 var probe = end
                 while probe < line.endIndex && (line[probe] == " " || line[probe] == "\t") {
@@ -198,23 +207,30 @@ public enum MobileSFTPSyntaxHighlighter {
                 let isKey = probe < line.endIndex && line[probe] == ":"
                 append(line[idx..<end], to: &out, color: isKey ? palette.key : palette.string)
                 idx = end
+                plainStart = end
             } else if ch == "-" || (ch.isASCII && ch.isNumber) {
                 let end = scanNumber(in: line, from: idx)
                 let isNumeric = end > line.index(after: idx) || ch.isNumber
-                append(line[idx..<end], to: &out, color: isNumeric ? palette.number : palette.plain)
+                if isNumeric {
+                    flushPlain(upTo: idx)
+                    append(line[idx..<end], to: &out, color: palette.number)
+                    plainStart = end
+                }
                 idx = end
             } else if ch.isASCII && ch.isLetter {
                 let end = scanIdentifier(in: line, from: idx)
                 let word = line[idx..<end]
-                let isLit = word == "true" || word == "false" || word == "null"
-                append(word, to: &out, color: isLit ? palette.literal : palette.plain)
+                if word == "true" || word == "false" || word == "null" {
+                    flushPlain(upTo: idx)
+                    append(word, to: &out, color: palette.literal)
+                    plainStart = end
+                }
                 idx = end
             } else {
-                let next = line.index(after: idx)
-                append(line[idx..<next], to: &out, color: palette.plain)
-                idx = next
+                idx = line.index(after: idx)
             }
         }
+        flushPlain(upTo: line.endIndex)
         return out
     }
 

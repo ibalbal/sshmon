@@ -4,7 +4,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Read-only in-memory inline preview sheet for remote text, code, Markdown, JSON, YAML, and log files.
-/// Fetches at most 256 KiB directly into memory (zero temp file leak) and refuses binary garbage bytes.
+/// Fetches at most 256 KiB directly into memory (zero temp file leak), refuses binary bytes,
+/// and computes syntax highlighting & optional JSON pretty-printing lazily off `@MainActor`.
 struct MobileSFTPInlinePreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -16,15 +17,17 @@ struct MobileSFTPInlinePreviewSheet: View {
 
     private enum LoadState {
         case loading
-        case text(raw: String, prettyJSON: String?, isTruncated: Bool, byteCount: Int, totalBytes: UInt64?)
+        case text(raw: String, isTruncated: Bool, byteCount: Int, totalBytes: UInt64?)
         case binary(byteCount: Int, totalBytes: UInt64?)
         case failed(String)
     }
-
     private enum CopyFeedback { case redacted, raw }
 
     @State private var loadState: LoadState = .loading
     @State private var highlightedDoc: MobileSFTPSyntaxHighlighter.HighlightedDocument?
+    @State private var cachedPrettyJSON: String?
+    @State private var jsonPrettySupported: Bool = false
+    @State private var highlightTask: Task<Void, Never>?
     @State private var showLineNumbers: Bool = true
     @State private var prettyPrintJSON: Bool = false
     @State private var showSearchBar: Bool = false
@@ -32,18 +35,11 @@ struct MobileSFTPInlinePreviewSheet: View {
     @State private var searchQuery: String = ""
     @State private var copyFeedback: CopyFeedback?
 
-    private var language: MobileSFTPSyntaxHighlighter.Language {
-        MobileSFTPSyntaxHighlighter.detect(fileName: entry.name)
-    }
+    private var language: MobileSFTPSyntaxHighlighter.Language { MobileSFTPSyntaxHighlighter.detect(fileName: entry.name) }
 
     private var activeText: String? {
-        guard case .text(let raw, let pretty, _, _, _) = loadState else { return nil }
-        return (prettyPrintJSON && pretty != nil) ? pretty : raw
-    }
-
-    private var canPrettyPrintJSON: Bool {
-        if case .text(_, let pretty, _, _, _) = loadState { return pretty != nil }
-        return false
+        guard case .text(let raw, _, _, _) = loadState else { return nil }
+        return (prettyPrintJSON && cachedPrettyJSON != nil) ? cachedPrettyJSON : raw
     }
 
     var body: some View {
@@ -57,15 +53,16 @@ struct MobileSFTPInlinePreviewSheet: View {
                     ToolbarItemGroup(placement: .topBarTrailing) { trailingToolbar }
                 }
                 .task { await loadPreview() }
-                .onChange(of: prettyPrintJSON) { _, _ in rebuildHighlight() }
-                .onChange(of: colorScheme) { _, _ in rebuildHighlight() }
+                .onChange(of: prettyPrintJSON) { _, _ in scheduleHighlight() }
+                .onChange(of: colorScheme) { _, _ in scheduleHighlight() }
+                .onDisappear { highlightTask?.cancel(); highlightTask = nil }
         }
     }
 
     @ViewBuilder
     private var trailingToolbar: some View {
         if activeText != nil {
-            if canPrettyPrintJSON {
+            if jsonPrettySupported {
                 Button { prettyPrintJSON.toggle() } label: {
                     Image(systemName: prettyPrintJSON ? "curlybraces.square.fill" : "curlybraces.square")
                 }
@@ -81,9 +78,7 @@ struct MobileSFTPInlinePreviewSheet: View {
                     showSearchBar.toggle()
                     if !showSearchBar { searchQuery = ""; filterMatchingOnly = false }
                 }
-            } label: {
-                Image(systemName: showSearchBar ? "magnifyingglass.circle.fill" : "magnifyingglass")
-            }
+            } label: { Image(systemName: showSearchBar ? "magnifyingglass.circle.fill" : "magnifyingglass") }
             .accessibilityLabel("搜索文件内容")
 
             Menu {
@@ -110,15 +105,12 @@ struct MobileSFTPInlinePreviewSheet: View {
             VStack(spacing: 12) {
                 ProgressView()
                 Text("正在读取文件预览…").font(MobileType.footnoteMedium).foregroundStyle(MobilePalette.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
 
         case .failed(let message):
             ContentUnavailableView {
                 Label("无法预览文件", systemImage: "exclamationmark.triangle")
-            } description: {
-                Text(message)
-            } actions: {
+            } description: { Text(message) } actions: {
                 Button("重试") { Task { await loadPreview() } }
                 Button("下载并分享 / 存入文件") { dismiss(); onDownloadForShare() }
             }
@@ -133,11 +125,10 @@ struct MobileSFTPInlinePreviewSheet: View {
                 Button("下载并分享 / 存入文件") { dismiss(); onDownloadForShare() }
             }
 
-        case .text(_, _, let isTruncated, let byteCount, let totalBytes):
+        case .text(_, let isTruncated, let byteCount, let totalBytes):
             let doc = highlightedDoc ?? MobileSFTPSyntaxHighlighter.HighlightedDocument(rawLines: [], lines: [], skippedLongLineCount: 0)
             let needle = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            let matched = needle.isEmpty
-                ? Array(doc.lines.indices)
+            let matched = needle.isEmpty ? Array(doc.lines.indices)
                 : doc.rawLines.indices.filter { doc.rawLines[$0].localizedCaseInsensitiveContains(needle) }
             let visible = (filterMatchingOnly && !needle.isEmpty) ? matched : Array(doc.lines.indices)
 
@@ -150,10 +141,8 @@ struct MobileSFTPInlinePreviewSheet: View {
 
     private func metadataStrip(lines: Int, bytes: UInt64, skipped: Int) -> some View {
         HStack(spacing: 8) {
-            Text(language.badgeTitle)
-                .font(MobileType.monoMicro).foregroundStyle(MobilePalette.accentText)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(MobilePalette.accentSoft, in: Capsule())
+            Text(language.badgeTitle).font(MobileType.monoMicro).foregroundStyle(MobilePalette.accentText)
+                .padding(.horizontal, 6).padding(.vertical, 2).background(MobilePalette.accentSoft, in: Capsule())
             Text("只读").font(MobileType.micro).foregroundStyle(MobilePalette.secondary)
             Text("\(lines) 行 · \(formatBytes(bytes))").font(MobileType.monoMicro).foregroundStyle(MobilePalette.secondary)
             Spacer(minLength: 4)
@@ -161,8 +150,7 @@ struct MobileSFTPInlinePreviewSheet: View {
                 Text("已跳过 \(skipped) 超长行着色").font(MobileType.micro).foregroundStyle(MobilePalette.amber).lineLimit(1)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(MobilePalette.surface)
+        .padding(.horizontal, 12).padding(.vertical, 6).background(MobilePalette.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.line).frame(height: 0.5) }
     }
 
@@ -189,10 +177,8 @@ struct MobileSFTPInlinePreviewSheet: View {
             if let matchCount {
                 Text("\(matchCount) 行命中").font(MobileType.monoMicro).foregroundStyle(MobilePalette.secondary)
             }
-            Toggle(isOn: $filterMatchingOnly) {
-                Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 14))
-            }
-            .toggleStyle(.button).controlSize(.mini).accessibilityLabel("仅显示匹配行")
+            Toggle(isOn: $filterMatchingOnly) { Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 14)) }
+                .toggleStyle(.button).controlSize(.mini).accessibilityLabel("仅显示匹配行")
         }
         .padding(.horizontal, 12).padding(.vertical, 6).background(MobilePalette.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.line).frame(height: 0.5) }
@@ -205,38 +191,43 @@ struct MobileSFTPInlinePreviewSheet: View {
                 ForEach(indices, id: \.self) { idx in
                     HStack(alignment: .top, spacing: 8) {
                         if showLineNumbers {
-                            Text("\(idx + 1)")
-                                .font(MobileType.monoCaption).foregroundStyle(MobilePalette.muted)
+                            Text("\(idx + 1)").font(MobileType.monoCaption).foregroundStyle(MobilePalette.muted)
                                 .frame(width: gutterWidth, alignment: .trailing).monospacedDigit()
                         }
-                        let line = query.isEmpty ? doc.lines[idx]
-                            : MobileSFTPSyntaxHighlighter.applySearchHighlight(
-                                to: doc.lines[idx], rawLine: doc.rawLines[idx], query: query, isDark: colorScheme == .dark
-                            )
+                        let line = query.isEmpty ? doc.lines[idx] : MobileSFTPSyntaxHighlighter.applySearchHighlight(
+                            to: doc.lines[idx], rawLine: doc.rawLines[idx], query: query, isDark: colorScheme == .dark
+                        )
                         Text(line.characters.isEmpty ? AttributedString(" ") : line)
-                            .font(MobileType.monoCaption).fixedSize(horizontal: true, vertical: false)
-                            .textSelection(.enabled)
-                    }
-                    .padding(.horizontal, 10)
+                            .font(MobileType.monoCaption).fixedSize(horizontal: true, vertical: false).textSelection(.enabled)
+                    }.padding(.horizontal, 10)
                 }
-            }
-            .padding(.vertical, 10)
+            }.padding(.vertical, 10)
         }
     }
 
     private func loadPreview() async {
-        loadState = .loading
-        highlightedDoc = nil
+        highlightTask?.cancel()
+        loadState = .loading; highlightedDoc = nil; cachedPrettyJSON = nil
+        jsonPrettySupported = false; prettyPrintJSON = false
         do {
             let fetched = try await fetchPrefix()
             guard !Task.isCancelled else { return }
-            switch MobileSFTPSyntaxHighlighter.decodePreview(fetched.data, totalSize: fetched.totalSize, truncated: fetched.truncated) {
-            case .binary(let count, let total):
-                loadState = .binary(byteCount: count, totalBytes: total)
+            let lang = language; let dark = colorScheme == .dark
+            let result = await Task.detached(priority: .userInitiated) { () -> (MobileSFTPSyntaxHighlighter.DecodedPreview, MobileSFTPSyntaxHighlighter.HighlightedDocument?, Bool) in
+                let decoded = MobileSFTPSyntaxHighlighter.decodePreview(
+                    fetched.data, totalSize: fetched.totalSize, truncated: fetched.truncated
+                )
+                guard case .text(let content, let isTruncated, _, _) = decoded else { return (decoded, nil, false) }
+                let budgetOK = (lang == .json && !isTruncated)
+                    && MobileSFTPSyntaxHighlighter.isWithinJSONPrettyPrintBudget(Data(content.utf8))
+                return (decoded, MobileSFTPSyntaxHighlighter.highlight(content, language: lang, isDark: dark), budgetOK)
+            }.value
+            guard !Task.isCancelled else { return }
+            switch result.0 {
+            case .binary(let count, let total): loadState = .binary(byteCount: count, totalBytes: total)
             case .text(let content, let isTruncated, let count, let total):
-                let pretty = (language == .json && !isTruncated) ? MobileSFTPSyntaxHighlighter.prettyPrintJSON(content) : nil
-                loadState = .text(raw: content, prettyJSON: pretty, isTruncated: isTruncated, byteCount: count, totalBytes: total)
-                rebuildHighlight()
+                jsonPrettySupported = result.2; highlightedDoc = result.1
+                loadState = .text(raw: content, isTruncated: isTruncated, byteCount: count, totalBytes: total)
             }
         } catch is CancellationError {
             return
@@ -245,9 +236,26 @@ struct MobileSFTPInlinePreviewSheet: View {
         }
     }
 
-    private func rebuildHighlight() {
-        guard let text = activeText else { highlightedDoc = nil; return }
-        highlightedDoc = MobileSFTPSyntaxHighlighter.highlight(text, language: language, isDark: colorScheme == .dark)
+    private func scheduleHighlight() {
+        guard case .text(let raw, _, _, _) = loadState else { highlightedDoc = nil; return }
+        let wantPretty = prettyPrintJSON; let existingPretty = cachedPrettyJSON
+        let lang = language; let dark = colorScheme == .dark
+        highlightTask?.cancel()
+        highlightTask = Task {
+            let computed = await Task.detached(priority: .userInitiated) { () -> (String?, Bool, MobileSFTPSyntaxHighlighter.HighlightedDocument) in
+                if wantPretty {
+                    if let formatted = existingPretty ?? MobileSFTPSyntaxHighlighter.prettyPrintJSON(raw) {
+                        return (formatted, true, MobileSFTPSyntaxHighlighter.highlight(formatted, language: lang, isDark: dark))
+                    }
+                    return (nil, false, MobileSFTPSyntaxHighlighter.highlight(raw, language: lang, isDark: dark))
+                }
+                return (existingPretty, true, MobileSFTPSyntaxHighlighter.highlight(raw, language: lang, isDark: dark))
+            }.value
+            guard !Task.isCancelled else { return }
+            cachedPrettyJSON = computed.0
+            if wantPretty && !computed.1 { jsonPrettySupported = false; prettyPrintJSON = false }
+            highlightedDoc = computed.2
+        }
     }
 
     private func copyText(redacted: Bool) {
@@ -259,10 +267,7 @@ struct MobileSFTPInlinePreviewSheet: View {
         )
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         copyFeedback = redacted ? .redacted : .raw
-        Task {
-            try? await Task.sleep(for: .seconds(1.5))
-            copyFeedback = nil
-        }
+        Task { try? await Task.sleep(for: .seconds(1.5)); copyFeedback = nil }
     }
 
     private func formatBytes(_ value: UInt64) -> String {

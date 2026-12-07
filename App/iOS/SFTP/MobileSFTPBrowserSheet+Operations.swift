@@ -1,7 +1,15 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 import SSHMonCore
+
+/// Thread-safe dismissal token preventing unwinding background transfers from re-creating temp dirs.
+final class MobileSFTPSessionLifetime: Sendable {
+    private let invalidated = OSAllocatedUnfairLock(initialState: false)
+    var isInvalidated: Bool { invalidated.withLock { $0 } }
+    func invalidate() { invalidated.withLock { $0 = true } }
+}
 
 // MARK: - SFTP Directory, Inline Preview & Concurrent Transfer Operations
 
@@ -126,7 +134,15 @@ extension MobileSFTPBrowserSheet {
         let routeSSH = sshConfig
         let routePeerID = peerNodeID
         let itemID = UUID()
-        let localURL = uniqueLocalDownloadURL(for: entry, transferID: itemID)
+        let previewRoot = sessionPreviewDir
+        let lifetime = sessionLifetime
+        let localURL = Self.makeSafeDownloadURL(
+            baseDir: previewRoot,
+            remotePath: entry.path,
+            fileName: entry.name,
+            transferID: itemID
+        )
+        let slotDir = localURL.deletingLastPathComponent()
         let remotePath = entry.path
         let expectedSize = entry.size
 
@@ -137,17 +153,29 @@ extension MobileSFTPBrowserSheet {
             remotePath: remotePath,
             totalBytes: expectedSize,
             onCompleted: {
+                guard !lifetime.isInvalidated else {
+                    Self.removeSafelyIfInside(slotDir, root: previewRoot)
+                    return
+                }
                 self.completedDownloads[itemID] = (url: localURL, forQuickLook: forQuickLook)
                 if self.quickLookURL == nil && self.sharingFileURL == nil && self.inlinePreviewEntry == nil {
                     self.presentLocalDownload(url: localURL, forQuickLook: forQuickLook)
                 }
             },
             operation: { reportProgress in
+                guard !lifetime.isInvalidated else { throw CancellationError() }
+                defer {
+                    if lifetime.isInvalidated {
+                        Self.removeSafelyIfInside(slotDir, root: previewRoot)
+                        try? FileManager.default.removeItem(at: previewRoot)
+                    }
+                }
                 try await Self.withDedicatedSFTPClient(
                     transport: routeTransport,
                     sshConfig: routeSSH,
                     peerNodeID: routePeerID
                 ) { worker in
+                    guard !lifetime.isInvalidated else { throw CancellationError() }
                     try await worker.downloadFile(
                         remotePath: remotePath,
                         expectedSize: expectedSize,
@@ -166,6 +194,7 @@ extension MobileSFTPBrowserSheet {
         let routeTransport = transport
         let routeSSH = sshConfig
         let routePeerID = peerNodeID
+        let lifetime = sessionLifetime
 
         for url in urls {
             let fileName = url.lastPathComponent
@@ -180,11 +209,11 @@ extension MobileSFTPBrowserSheet {
                 remotePath: remoteDest,
                 totalBytes: knownSize,
                 onCompleted: {
-                    if self.currentPath == targetFolder {
-                        Task { await self.reloadDirectory() }
-                    }
+                    guard !lifetime.isInvalidated, self.currentPath == targetFolder else { return }
+                    Task { await self.reloadDirectory() }
                 },
                 operation: { reportProgress in
+                    guard !lifetime.isInvalidated else { throw CancellationError() }
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
                     try await Self.withDedicatedSFTPClient(
@@ -192,6 +221,7 @@ extension MobileSFTPBrowserSheet {
                         sshConfig: routeSSH,
                         peerNodeID: routePeerID
                     ) { worker in
+                        guard !lifetime.isInvalidated else { throw CancellationError() }
                         try await worker.uploadFile(localURL: url, remotePath: remoteDest) { done, total in
                             reportProgress(done, total)
                         }
@@ -213,15 +243,24 @@ extension MobileSFTPBrowserSheet {
             if let removed = completedDownloads.removeValue(forKey: id) {
                 let stillReferenced = completedDownloads.values.contains { $0.url == removed.url }
                 if !stillReferenced && quickLookURL != removed.url && sharingFileURL?.url != removed.url {
-                    try? FileManager.default.removeItem(at: removed.url.deletingLastPathComponent())
+                    let slotDir = removed.url.standardizedFileURL.deletingLastPathComponent()
+                    Self.removeSafelyIfInside(slotDir, root: sessionPreviewDir)
                 }
             }
         }
     }
 
-    func cleanupSessionPreviewDirectory() {
+    func teardownSession() {
+        sessionLifetime.invalidate()
+        transferQueue.cancelAll(clearJobs: true)
+        client?.close()
+        client = nil
         completedDownloads.removeAll()
         try? FileManager.default.removeItem(at: sessionPreviewDir)
+        if let token = meshDemandToken {
+            MobileLifecycleCoordinator.shared.releaseMeshDemand(token)
+            meshDemandToken = nil
+        }
     }
 
     private func presentLocalDownload(url: URL, forQuickLook: Bool) {
@@ -232,17 +271,74 @@ extension MobileSFTPBrowserSheet {
         }
     }
 
-    private func uniqueLocalDownloadURL(for entry: SFTPDirectoryEntry, transferID: UUID) -> URL {
-        let digest = SHA256.hash(data: Data(entry.path.utf8))
-        let tag = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
-        let slot = String(transferID.uuidString.prefix(8)).lowercased()
-        return sessionPreviewDir
-            .appendingPathComponent("\(tag)-\(slot)", isDirectory: true)
-            .appendingPathComponent(entry.name, isDirectory: false)
+    /// Sanitizes an untrusted remote SFTP filename into a single flat basename (`<= 200` UTF-8 bytes)
+    /// preventing path traversal (`../`, `/`, `\`, `:`, NUL, controls) and `ENAMETOOLONG` with `.sshmon-part`.
+    nonisolated static func sanitizeDownloadFileName(_ raw: String, maxUTF8Bytes: Int = 200) -> String {
+        var cleanedScalars = String.UnicodeScalarView()
+        cleanedScalars.reserveCapacity(raw.unicodeScalars.count)
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if scalar == "/" || scalar == "\\" || scalar == ":" || v == 0 || v < 0x20 || v == 0x7F
+                || scalar.properties.generalCategory == .control {
+                cleanedScalars.append("_")
+            } else {
+                cleanedScalars.append(scalar)
+            }
+        }
+        let replaced = String(cleanedScalars).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !replaced.isEmpty, replaced != ".", replaced != ".." else {
+            return "download"
+        }
+        if replaced.utf8.count <= maxUTF8Bytes { return replaced }
+
+        let ns = replaced as NSString
+        let ext = ns.pathExtension
+        let suffix = (!ext.isEmpty && ext.utf8.count <= 32 && ext.utf8.count + 1 < maxUTF8Bytes) ? ".\(ext)" : ""
+        let stemSource = suffix.isEmpty ? replaced : String(replaced.dropLast(suffix.count))
+        let stemBudget = max(1, maxUTF8Bytes - suffix.utf8.count)
+        var stem = ""
+        for ch in stemSource {
+            let nextBytes = String(ch).utf8.count
+            if stem.utf8.count + nextBytes > stemBudget { break }
+            stem.append(ch)
+        }
+        let result = (stem.isEmpty || stem == "." || stem == "..") ? "download\(suffix)" : "\(stem)\(suffix)"
+        return result.utf8.count <= maxUTF8Bytes ? result : "download"
     }
 
-    /// Opens an isolated `MobileSFTPFDClient` for one transfer or preview read so cancellation
-    /// tears down ONLY this socket without impacting sibling transfers or directory browsing.
+    nonisolated static func makeSafeDownloadURL(
+        baseDir: URL,
+        remotePath: String,
+        fileName: String,
+        transferID: UUID
+    ) -> URL {
+        let root = baseDir.standardizedFileURL
+        let digest = SHA256.hash(data: Data(remotePath.utf8))
+        let tag = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        let slot = String(transferID.uuidString.prefix(8)).lowercased()
+        let slotDir = root.appendingPathComponent("\(tag)-\(slot)", isDirectory: true).standardizedFileURL
+        let safeName = sanitizeDownloadFileName(fileName)
+        let candidate = slotDir.appendingPathComponent(safeName, isDirectory: false).standardizedFileURL
+        guard candidate.deletingLastPathComponent() == slotDir, isStrictlyInside(candidate, root: root) else {
+            return slotDir.appendingPathComponent("download", isDirectory: false)
+        }
+        return candidate
+    }
+
+    nonisolated static func isStrictlyInside(_ target: URL, root: URL) -> Bool {
+        let targetPath = target.standardizedFileURL.path
+        let rootPath = root.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        return targetPath.count > prefix.count && targetPath.hasPrefix(prefix)
+    }
+
+    private nonisolated static func removeSafelyIfInside(_ target: URL, root: URL) {
+        guard isStrictlyInside(target, root: root) else { return }
+        try? FileManager.default.removeItem(at: target.standardizedFileURL)
+    }
+
+    /// Opens an isolated `MobileSFTPFDClient` for one transfer or preview read.
+    /// Attaches the client BEFORE `performHandshake()` so cancellation immediately shuts down the FD.
     private nonisolated static func withDedicatedSFTPClient<T: Sendable>(
         transport: MobileChannelTransport,
         sshConfig: MobileBridgeSSHConfig,
@@ -261,7 +357,7 @@ extension MobileSFTPBrowserSheet {
                 _ = Darwin.close(fd)
                 throw CancellationError()
             }
-            let worker = try await MobileSFTPFDClient.connect(socketFD: fd)
+            let worker = try MobileSFTPFDClient(socketFD: fd)
             guard box.attach(worker) else {
                 throw CancellationError()
             }
@@ -269,6 +365,7 @@ extension MobileSFTPBrowserSheet {
                 box.clear()
                 worker.close()
             }
+            try await worker.performHandshake()
             return try await body(worker)
         } onCancel: {
             box.cancelAndClose()

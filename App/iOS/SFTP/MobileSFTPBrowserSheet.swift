@@ -28,6 +28,7 @@ struct MobileSFTPBrowserSheet: View {
     // 2-way concurrent background transfer queue
     @State var transferQueue = MobileSFTPTransferQueue(maxConcurrent: 2)
     @State var completedDownloads: [UUID: (url: URL, forQuickLook: Bool)] = [:]
+    @State var sessionLifetime = MobileSFTPSessionLifetime()
     @State var sessionPreviewDir: URL = FileManager.default.temporaryDirectory
         .appendingPathComponent("SSHMonSFTPPreview-\(UUID().uuidString)", isDirectory: true)
 
@@ -35,7 +36,7 @@ struct MobileSFTPBrowserSheet: View {
     @State var inlinePreviewEntry: SFTPDirectoryEntry?
     @State var quickLookURL: URL?
     @State var sharingFileURL: IdentifiableSFTPFileURL?
-    @State private var isImportingFiles: Bool = false
+    @State var isImportingFiles: Bool = false
 
     // Dialogs
     @State private var showingNewFolderAlert: Bool = false
@@ -43,7 +44,11 @@ struct MobileSFTPBrowserSheet: View {
     @State private var renamingEntry: SFTPDirectoryEntry?
     @State private var renameDraft: String = ""
     @State private var deletingEntry: SFTPDirectoryEntry?
-    @State private var meshDemandToken: UUID?
+    @State var meshDemandToken: UUID?
+
+    private var hasPresentedModal: Bool {
+        quickLookURL != nil || sharingFileURL != nil || inlinePreviewEntry != nil || isImportingFiles
+    }
 
     private var filteredEntries: [SFTPDirectoryEntry] {
         entries.filter { entry in
@@ -78,7 +83,7 @@ struct MobileSFTPBrowserSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭") { teardownSession(); dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
@@ -158,14 +163,8 @@ struct MobileSFTPBrowserSheet: View {
                 await connectAndOpenInitialDirectory()
             }
             .onDisappear {
-                transferQueue.cancelAll()
-                client?.close()
-                client = nil
-                cleanupSessionPreviewDirectory()
-                if let token = meshDemandToken {
-                    MobileLifecycleCoordinator.shared.releaseMeshDemand(token)
-                    meshDemandToken = nil
-                }
+                guard !hasPresentedModal else { return }
+                teardownSession()
             }
         }
     }
@@ -281,7 +280,7 @@ struct MobileSFTPBrowserSheet: View {
                             .font(MobileType.monoMicro)
                             .foregroundStyle(MobilePalette.muted)
                         if let size = entry.size, !entry.navigatesAsDirectory {
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(min(size, UInt64(Int64.max))), countStyle: .file))
                                 .font(MobileType.monoMicro)
                                 .foregroundStyle(MobilePalette.secondary)
                         }
