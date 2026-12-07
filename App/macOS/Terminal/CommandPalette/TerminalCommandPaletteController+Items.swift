@@ -25,11 +25,6 @@ extension TerminalCommandPaletteController {
                     candidateTabs.append(tab)
                 }
             }
-            for panel in model.panels.values {
-                for tab in panel.openTabs where seenTabs.insert(tab.id).inserted {
-                    candidateTabs.append(tab)
-                }
-            }
             for tab in model.terminalSessions where seenTabs.insert(tab.id).inserted {
                 candidateTabs.append(tab)
             }

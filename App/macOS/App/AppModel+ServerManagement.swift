@@ -101,7 +101,6 @@ extension AppModel {
                 isUpdatingServers = false
                 return
             }
-            panels.removeValue(forKey: server.id)?.hide()
             if !isDemo {
                 try? CredentialsStore(allowInteraction: false).deleteSSHPrivateKey(for: server.id)
                 clearCachedKeychainPublicKey(for: server.id)

@@ -180,7 +180,6 @@ extension AppModel {
             discardTerminal(for: target.id)
             connections[target.id]?.disconnect()
             let removedConn = connections.removeValue(forKey: target.id)
-            panels.removeValue(forKey: target.id)?.hide()
             states[target.id]?.connectionState.onLowFrequencyChange = nil
             states.removeValue(forKey: target.id)
             lastObservedHostStatus.removeValue(forKey: target.id)

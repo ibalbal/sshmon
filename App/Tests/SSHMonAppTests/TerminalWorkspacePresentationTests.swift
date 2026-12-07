@@ -8,25 +8,22 @@ import XCTest
 
 final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
     @MainActor
-    func testFloatingWindowLaysOutBeforeFeedingItsFirstPrompt() async throws {
+    func testWorkspaceWindowLaysOutBeforeFeedingItsFirstPrompt() async throws {
         _ = NSApplication.shared
-        let server = ServerDefinition(name: "preview", host: "demo.invalid")
-        let state = HostState(server: server, isDemo: true)
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
-        let controller = FloatingPanelController(model: state)
-        defer { controller.hide() }
-        let window = controller.panel.windowNumber
-        controller.toggleTerminal(session)
+        let model = AppModel(isDemo: true)
+        let hostID = try XCTUnwrap(model.servers.first?.id)
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
+        let session = try XCTUnwrap(workspace.terminalSession)
+        defer { workspace.forceCloseAndDisconnect() }
+        let windowNumber = workspace.window.windowNumber
         try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(controller.panel.windowNumber, window)
+        XCTAssertEqual(workspace.window.windowNumber, windowNumber)
         XCTAssertGreaterThan(session.terminal.frame.width, 400)
         XCTAssertGreaterThan(session.columns, 40)
-        XCTAssertTrue(buffer(session.terminal).contains("deploy@preview:~$ uptime"), buffer(session.terminal))
+        XCTAssertTrue(buffer(session.terminal).contains("uptime"), buffer(session.terminal))
         session.changeFont(by: 1)
         XCTAssertEqual(session.columns, session.terminal.getTerminal().cols)
-        controller.collapseTerminal()
-        XCTAssertFalse(session.isPresented)
-        XCTAssertTrue(buffer(session.terminal).contains("docker ps"))
+        await model.shutdown()
     }
 
     @MainActor
@@ -53,7 +50,8 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         first.terminal.feed(text: "\r\nretained-session-A\r\n")
         XCTAssertTrue(workspace.window.canBecomeMain)
         XCTAssertEqual(workspace.window.level, .normal)
-        XCTAssertEqual(workspace.presentation.monitorWidth, 240)
+        XCTAssertTrue(workspace.monitorCollapsed)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 0)
         XCTAssertEqual(model.states[a]?.connectionGeneration, monitorGeneration)
         XCTAssertFalse(model.states[a]?.connecting ?? true)
 
@@ -68,34 +66,23 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
     }
 
     @MainActor
-    func testAnimatedWorkspaceCanReverseWithoutReplacingTheShellOrLosingItsOutput() async throws {
+    func testWorkspaceMonitorTogglePreservesShellAndOutput() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let server = model.servers[0]
-        let state = try XCTUnwrap(model.states[server.id])
-        let panelController = FloatingPanelController(model: state)
-        defer { panelController.hide() }
-        panelController.show()
-        let originalFrame = panelController.panel.frame
-        let originalContent = panelController.panel.contentView
-        let shell = try XCTUnwrap(model.terminalSession(for: server.id))
-        panelController.toggleTerminal(shell)
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: server.id))
+        let originalContent = workspace.window.contentView
+        let shell = try XCTUnwrap(workspace.terminalSession)
         shell.terminal.feed(text: "\r\nanimation-keeps-this-output\r\n")
-        try await Task.sleep(for: .milliseconds(70))
-        panelController.collapseTerminal()
-        try await Task.sleep(for: .milliseconds(35))
-        panelController.toggleTerminal(shell)
-        try await settle(panelController.presentation)
-        XCTAssertTrue(panelController.panel.contentView === originalContent)
-        XCTAssertTrue(panelController.presentation.terminal === shell)
-        XCTAssertEqual(panelController.presentation.monitorWidth, 240)
+        workspace.toggleMonitorCollapsed()
+        XCTAssertEqual(workspace.presentation.monitorWidth, 240)
+        workspace.toggleMonitorCollapsed()
+        XCTAssertTrue(workspace.window.contentView === originalContent)
+        XCTAssertTrue(workspace.presentation.terminal === shell)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 0)
         XCTAssertFalse(shell.terminal.geometrySuspended)
         XCTAssertTrue(buffer(shell.terminal).contains("animation-keeps-this-output"))
-        panelController.collapseTerminal()
-        try await settle(panelController.presentation)
-        XCTAssertEqual(panelController.panel.frame.width, originalFrame.width, accuracy: 1)
-        XCTAssertNil(panelController.presentation.terminal)
-        XCTAssertFalse(shell.terminal.geometrySuspended)
+        workspace.forceCloseAndDisconnect()
         await model.shutdown()
     }
 
@@ -201,32 +188,15 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
     }
 
     @MainActor
-    func testDetachedCompactPanelLocksHeightAndTerminalExpandsToFullWidth() async throws {
+    func testDockPanelPreservesFloatingMonitorPanelSuperclassAfterN3Retirement() {
         _ = NSApplication.shared
-        let server = ServerDefinition(name: "detached-compact", host: "demo.invalid")
-        let state = HostState(server: server, isDemo: true)
-        state.updatePreferences { $0.compact = true; $0.width = 320 }
-        let controller = FloatingPanelController(model: state)
-        defer { controller.hide() }
-
-        controller.show()
-        try await settle(controller.presentation)
-        XCTAssertEqual(controller.panel.frame.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
-        XCTAssertEqual(controller.panel.minSize.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
-        XCTAssertEqual(controller.panel.maxSize.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
-
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
-        controller.toggleTerminal(session)
-        try await settle(controller.presentation)
-        XCTAssertGreaterThan(controller.panel.frame.width, 800,
-                             "Detached panel terminal must expand to full monitor+terminal width, not clamp at 440pt")
-        XCTAssertNotNil(controller.presentation.terminal)
-        XCTAssertEqual(controller.presentation.terminalOpacity, 1, accuracy: 0.01)
-
-        controller.collapseTerminal()
-        try await settle(controller.presentation)
-        XCTAssertEqual(controller.panel.frame.height, FloatingPanelController.compactPanelHeight, accuracy: 1)
-        XCTAssertEqual(controller.panel.frame.width, 320, accuracy: 1)
+        let dockPanel = DockPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 28, height: 76),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        XCTAssertTrue((dockPanel as Any) is FloatingMonitorPanel, "DockPanel must continue inheriting from FloatingMonitorPanel")
     }
 
     @MainActor
@@ -283,14 +253,6 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         let model = AppModel(isDemo: true)
         let firstID = try XCTUnwrap(model.servers.first?.id)
         let state = try XCTUnwrap(model.states[firstID])
-
-        // Hidden detached panels must not instantiate NSHostingView at launch.
-        let panelController = FloatingPanelController(model: state)
-        XCTAssertFalse(panelController.isContentMounted, "Hidden panels must not mount SwiftUI views or timers")
-        panelController.show()
-        XCTAssertTrue(panelController.isContentMounted)
-        panelController.hide()
-        XCTAssertFalse(panelController.isContentMounted, "Hiding a detached panel without a terminal must release its view hierarchy")
 
         // Steady-state 1 Hz metric frames must not spam AppModel @Observable invalidation.
         final class Counter: @unchecked Sendable { var count = 0 }
@@ -359,25 +321,23 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
     }
 
     @MainActor
-    func testClickThroughIsSuspendedWhileTerminalIsExpandedAndRestoredOnCollapse() async throws {
+    func testClosingWorkspaceWindowDetachesLiveSessionsWithoutStoppingThem() async throws {
         _ = NSApplication.shared
-        let server = ServerDefinition(name: "clickthrough", host: "demo.invalid")
-        let state = HostState(server: server, isDemo: true)
-        state.updatePreferences { $0.clickThrough = true }
-        let panelController = FloatingPanelController(model: state)
-        defer { panelController.hide() }
+        let model = AppModel(isDemo: true)
+        let hostID = try XCTUnwrap(model.servers.first?.id)
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
+        let session = try XCTUnwrap(workspace.terminalSession)
+        session.tabState.status = .connected
+        session.terminal.feed(text: "\r\nsurvives-window-close\r\n")
 
-        panelController.show()
-        XCTAssertTrue(panelController.panel.ignoresMouseEvents)
+        XCTAssertTrue(workspace.windowShouldClose(workspace.window))
+        workspace.detachAndCloseWindow()
 
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
-        panelController.toggleTerminal(session)
-        try await settle(panelController.presentation)
-        XCTAssertFalse(panelController.panel.ignoresMouseEvents, "Interactive SSH terminal must never be locked out by click-through")
-
-        panelController.collapseTerminal()
-        try await settle(panelController.presentation)
-        XCTAssertTrue(panelController.panel.ignoresMouseEvents, "Collapsing terminal must restore configured click-through")
+        XCTAssertFalse(session.isPresented)
+        XCTAssertEqual(session.status, .connected, "Closing the workspace window must detach UI without stopping live sessions")
+        XCTAssertTrue(model.terminalSessions.contains(where: { $0.id == session.id }))
+        XCTAssertTrue(buffer(session.terminal).contains("survives-window-close"))
+        await model.shutdown()
     }
 
     @MainActor

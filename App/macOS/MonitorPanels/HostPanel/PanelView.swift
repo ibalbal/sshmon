@@ -133,16 +133,15 @@ struct PanelView: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: workspaceExpanded ? 1 : 3) {
-                    if !isStandardWindow {
+                    if !isStandardWindow, let previewActions {
                         Button {
-                            if let previewActions { previewActions.detach() }
-                            else { model.updatePreferences { $0.alwaysOnTop.toggle() } }
+                            previewActions.detach()
                         } label: {
-                            Image(systemName: previewActions == nil && model.preferences.alwaysOnTop ? "pin.fill" : "pin")
+                            Image(systemName: "macwindow")
                                 .frame(width: 18, height: 22)
-                                .foregroundStyle(previewActions == nil && model.preferences.alwaysOnTop ? MonitorColor.mint : MonitorColor.secondary)
-                        }.help(previewActions == nil ? "切换置顶" : "独立显示，保留这个浮窗")
-                            .accessibilityLabel(previewActions == nil ? "切换置顶" : "独立显示")
+                                .foregroundStyle(MonitorColor.secondary)
+                        }.help("在主工作台中打开")
+                            .accessibilityLabel("在主工作台中打开")
                     }
                     Menu {
                         if visibleColumns.count >= 2 {
@@ -168,20 +167,17 @@ struct PanelView: View {
                             Divider()
                         }
                         Button("服务器设置…") { model.showSettings?() }
-                        if !isStandardWindow {
-                            Button("复位窗口位置") { resetPosition() }
-                        }
-                        if previewActions == nil && !isStandardWindow {
-                            Button(model.preferences.clickThrough ? "恢复交互" : "启用鼠标穿透") { model.updatePreferences { $0.clickThrough.toggle() } }
+                        if !isStandardWindow, previewActions != nil {
+                            Button("复位预览位置") { resetPosition() }
                         }
                     } label: { Image(systemName: "ellipsis").frame(width: 16, height: 22) }
                         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                         .help("更多窗口选项").accessibilityLabel("更多窗口选项")
-                    if !isStandardWindow {
-                        Button { if let previewActions { previewActions.dismiss() } else { model.hidePanel?() } } label: {
+                    if !isStandardWindow, let previewActions {
+                        Button { previewActions.dismiss() } label: {
                             Image(systemName: "xmark").font(.system(size: 9)).frame(width: 16, height: 22)
-                        }.help(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
-                            .accessibilityLabel(previewActions == nil ? "收纳此浮窗" : "关闭悬停面板")
+                        }.help("关闭悬停面板")
+                            .accessibilityLabel("关闭悬停面板")
                     }
                 }
             }

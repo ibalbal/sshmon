@@ -32,13 +32,21 @@ extension AppModel {
     var connectSelected: (() -> Void)? { { [weak self] in self?.startSelected() } }
     var resetPosition: (() -> Void)? { { [weak self] in
         guard let self, let id = selectedID else { return }
-        panels[id]?.resetPosition(show: false)
-        showPanel(for: id)
+        openPrimaryWorkbenchWindow(selecting: id, focus: true)
     } }
     var forgetCredentials: ((ServerDefinition) -> Void)? { { [weak self] in self?.forget(for: $0) } }
 
     func showInitialPanels() {
-        if servers.isEmpty { openSettings?() }
+        // D4 Clean Reboot: fresh installs keep the optional edge capsule hidden (`stripVisible = false`)
+        // and open the primary `.regular` WorkbenchWindow with `This Mac` pinned first.
+        if defaults.object(forKey: "strip.visible.v1") == nil {
+            stripVisible = false
+        }
+        if !detachedHostIDs.isEmpty {
+            detachedHostIDs.removeAll()
+            persistDetachedPanels()
+        }
+        openPrimaryWorkbenchWindow(selecting: selectedID, focus: false)
         if stripVisible { showStrip() }
         refreshDetailVisibility()
         if !isDemo {
@@ -52,9 +60,10 @@ extension AppModel {
 
     func refreshDetailVisibility() {
         let previewID = strip?.session.previewID
+        let workbenchHostID = activeWorkbenchVisibleHostID
         for id in servers.map(\.id) {
             let visibleInWorkspace = workspaceWindows.contains { $0.isOpenInDock && $0.containsHost(id) }
-            let visible = (previewID == id) || (panels[id]?.panel.isVisible == true) || visibleInWorkspace
+            let visible = (previewID == id) || (workbenchHostID == id) || visibleInWorkspace
             connections[id]?.setDetailActive(visible)
         }
     }
@@ -83,8 +92,11 @@ extension AppModel {
     }
 
     func addOrSelectPeerSelfServer(_ node: MeshNodeInfo) {
-        guard !meshController.isSelfOrStaleLocalNode(node) else {
-            meshController.setBanner("当前设备为本机节点，无需作为远端服务器加入列表。", isError: false)
+        if meshController.isSelfOrStaleLocalNode(node) {
+            // `This Mac` is always pinned first as a first-class execution node in the Workbench;
+            // direct local PTY spawning bypasses the remote Mesh tunnel (wired in M1a Wave 2).
+            selectLocalWorkbenchNode(openWindow: true)
+            meshController.setBanner("已定位到本机一等节点「This Mac」。", isError: false)
             return
         }
         clearPeerDismissedFromAutoSync(node.id)
@@ -202,17 +214,16 @@ extension AppModel {
         }
     }
 
+    /// Routes legacy per-host floating-panel callers to the unified primary `WorkbenchWindow`
+    /// without starting or altering any connection (N3 retirement).
     func showPanel(for id: UUID) {
-        guard let panel = panels[id] else { return }
-        detachedHostIDs.insert(id)
-        panel.show()
-        panel.panel.makeKeyAndOrderFront(nil)
-        persistDetachedPanels()
+        guard states[id] != nil else { return }
+        selectedID = id
+        openPrimaryWorkbenchWindow(selecting: id, focus: true)
         refreshDetailVisibility()
     }
 
     func hidePanel(for id: UUID) {
-        panels[id]?.hide()
         detachedHostIDs.remove(id)
         persistDetachedPanels()
         refreshDetailVisibility()
@@ -227,10 +238,10 @@ extension AppModel {
     }
 
     func toggleAllPanels() {
-        guard !detachedHostIDs.isEmpty else { return }
-        let visible = detachedHostIDs.contains { panels[$0]?.panel.isVisible == true }
-        for id in detachedHostIDs {
-            if visible { panels[id]?.hide() } else { panels[id]?.show() }
+        if let wb = workbenchWindowController, wb.window.isVisible {
+            wb.detachAndClose()
+        } else {
+            openPrimaryWorkbenchWindow(selecting: selectedID, focus: true)
         }
     }
 
@@ -243,10 +254,11 @@ extension AppModel {
 
     func resetAllPositions() {
         restoreInteraction()
-        for panel in panels.values { panel.resetPosition(show: false) }
-        showSidebarHandle()
-        strip?.resetPreviewPosition()
-        strip?.resetPosition()
+        if stripVisible {
+            strip?.resetPreviewPosition()
+            strip?.resetPosition()
+        }
+        workbenchWindowController?.window.center()
     }
 
     func toggleStrip() {
@@ -290,7 +302,7 @@ extension AppModel {
             panelPreferencesRevision &+= 1
         }
         strip?.setAppearance(value)
-        for panel in panels.values { panel.applyPreferences() }
+        workbenchWindowController?.applyAppearance(value)
         for workspace in workspaceWindows { workspace.applyAppearance(value) }
         let isDark: Bool
         switch value {
@@ -307,7 +319,16 @@ extension AppModel {
     }
 
     func writeSelectedSnapshot(to url: URL) throws {
-        if let id = selectedID { try panels[id]?.writeSnapshot(to: url) }
+        // Per-host FloatingPanelController windows were retired in N3; render active workbench window if visible.
+        guard let contentView = workbenchWindowController?.window.contentView ?? primaryWorkspaceWindow?.window.contentView else {
+            return
+        }
+        contentView.layoutSubtreeIfNeeded()
+        guard let rep = contentView.bitmapImageRepForCachingDisplay(in: contentView.bounds) else { return }
+        contentView.cacheDisplay(in: contentView.bounds, to: rep)
+        if let png = rep.representation(using: .png, properties: [:]) {
+            try png.write(to: url, options: .atomic)
+        }
     }
 
     func showStrip() {
@@ -344,10 +365,10 @@ extension AppModel {
 
     func collectPanels() {
         strip?.closePreview()
-        for panel in panels.values { panel.hide() }
-        detachedHostIDs.removeAll()
-        persistDetachedPanels()
-        showSidebarHandle()
+        if !detachedHostIDs.isEmpty {
+            detachedHostIDs.removeAll()
+            persistDetachedPanels()
+        }
         refreshDetailVisibility()
     }
 

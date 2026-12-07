@@ -147,6 +147,8 @@ extension MacOSOptimizationRegressionTests {
         delegate.toggleWorkspaceSFTPColumn(nil)
         XCTAssertNotNil(workspace.sftpSession)
 
+        XCTAssertTrue(workspace.monitorCollapsed)
+        delegate.toggleWorkspaceMonitorColumn(nil)
         XCTAssertFalse(workspace.monitorCollapsed)
         delegate.toggleWorkspaceMonitorColumn(nil)
         XCTAssertTrue(workspace.monitorCollapsed)

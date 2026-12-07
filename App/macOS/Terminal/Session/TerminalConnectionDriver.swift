@@ -57,12 +57,25 @@ final class TerminalConnectionDriver {
         self.selfMeshNodeIDProvider = selfMeshNodeIDProvider
     }
 
+    /// Returns `true` when the requested target refers to `This Mac` and should attach to a direct
+    /// local PTY (via `airtty-netd` `c.sock` Multi-Attach in M1a Wave 2) instead of dialing a remote
+    /// QUIC tunnel back into our own node ID.
+    static func shouldRouteToLocalPTY(isLocalMac: Bool, peerNodeID: String?, selfNodeID: String?) -> Bool {
+        if isLocalMac { return true }
+        let peer = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let selfID = selfNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return !peer.isEmpty && !selfID.isEmpty && peer == selfID
+    }
+
     static func validateNotSelfMeshNode(peerNodeID: String?, selfNodeID: String?) throws {
+        // Prevents remote QUIC loopback tunneling when dialing over Mesh.
+        // Local execution on `This Mac` is first-class and bypasses Mesh tunneling;
+        // M1a Wave 2 plugs direct local PTY spawning into `shouldRouteToLocalPTY(...)`.
         let peer = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let selfID = selfNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !peer.isEmpty && !selfID.isEmpty && peer == selfID {
             throw SSHError.invalidConfiguration(
-                AppLanguageStore.shared.tr("无法通过组网隧道连接本机自身，请从其他设备连接本机。")
+                AppLanguageStore.shared.tr("本机节点「This Mac」将通过本地 PTY 直接运行，无需经远端组网隧道回环。")
             )
         }
     }

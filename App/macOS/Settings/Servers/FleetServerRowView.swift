@@ -23,7 +23,6 @@ struct FleetServerRowView: View {
         guard !model.isUpdatingServers, !model.isShuttingDown, let peer = boundMeshPeer else { return false }
         return peer.node.online && peer.linkType == .relay
     }
-    private var detached: Bool { model.detachedHostIDs.contains(server.id) }
     private var starred: Bool { model.dockPreferences.favorites.contains(server.id) }
     private var demoProfile: DemoServerProfile? {
         guard model.isDemo, state.snapshot == nil, !state.connecting, !state.hostKeyChanged else { return nil }
@@ -257,8 +256,8 @@ struct FleetServerRowView: View {
         } else if canOfferDirectUpgrade {
             Button("升级直连") { triggerRowDirectUpgrade() }
         }
-        Button(detached ? "收纳独立浮窗" : "独立显示悬浮面板") {
-            if detached { model.hidePanel(for: server.id) } else { model.showPanel(for: server.id) }
+        Button("在主工作台中打开") {
+            model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true)
         }
         Button(starred ? "取消侧边栏置顶" : "置顶到侧边栏") {
             model.updateDockPreferences { if starred { $0.favorites.remove(server.id) } else { $0.favorites.insert(server.id) } }

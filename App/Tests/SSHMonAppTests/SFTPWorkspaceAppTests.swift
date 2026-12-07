@@ -169,15 +169,16 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         dock.openSFTP(for: hostID)
         try await settle(dock.presentation)
 
-        // Detach from hover preview into standalone floating panel
+        // Detach from hover preview routes into unified standard workspace window (no retired per-host floating panel)
         dock.session.detach(hostID)
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(dock.preview.isVisible)
-        XCTAssertTrue(model.detachedHostIDs.contains(hostID))
+        XCTAssertFalse(model.detachedHostIDs.contains(hostID))
         let sftp = try XCTUnwrap(model.existingSFTPSession(for: hostID))
         let terminal = try XCTUnwrap(model.existingTerminalSession(for: hostID))
         XCTAssertTrue(sftp.isPresented)
         XCTAssertTrue(terminal.isPresented)
+        model.workbenchWindowController?.detachAndClose()
 
         dock.shutdown()
         await model.shutdown()

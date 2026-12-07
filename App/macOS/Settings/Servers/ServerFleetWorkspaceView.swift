@@ -170,10 +170,6 @@ struct ServerFleetWorkspaceView: View {
                 SettingsUnderlineTab(title: "异常 \(attentionCount)", active: fleetFilter == .attention) { fleetFilter = .attention }
                 SettingsUnderlineTab(title: "未连接 \(offlineCount)", active: fleetFilter == .offline) { fleetFilter = .offline }
                 Spacer(minLength: 4)
-                if !model.detachedHostIDs.isEmpty {
-                    Button("收纳浮窗 (\(model.detachedHostIDs.count))") { model.collectPanels() }
-                        .buttonStyle(SettingsNeutralButtonStyle(compact: true))
-                }
             }
         }
         .padding(.bottom, 10)

@@ -14,10 +14,6 @@ struct WorkspaceStudioView: View {
                 HStack(spacing: 8) {
                     Button("重置坐标") { model.resetAllPositions() }
                         .buttonStyle(SettingsNeutralButtonStyle())
-                    if !model.detachedHostIDs.isEmpty {
-                        Button("收纳全部浮窗 (\(model.detachedHostIDs.count))") { model.collectPanels() }
-                            .buttonStyle(SettingsNeutralButtonStyle())
-                    }
                 }
             }
 

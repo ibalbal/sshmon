@@ -1,0 +1,136 @@
+import AppKit
+import SSHMonCore
+import SSHMonShared
+import SwiftUI
+
+/// Primary `.regular` macOS `WorkbenchWindow` hosting the unified
+/// `Sidebar | MainStage | CompanionDrawer` container (`WorkbenchRootView`).
+///
+/// Closing the window detaches the UI without calling `tab.stop()` so background terminal
+/// and agent sessions stay alive and reattach immediately when reopened from Dock / menu bar.
+@MainActor
+final class WorkbenchWindowController: NSObject, NSWindowDelegate {
+    static let windowFrameDefaultsKey = "workbench.window.frame.v1"
+
+    let window: WorkspaceWindow
+    unowned let model: AppModel
+    private var contentInstalled = false
+
+    init(model: AppModel) {
+        self.model = model
+        let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
+        let defaultWidth = min(max(1080, screen.width * 0.78), screen.width - 48)
+        let defaultHeight = min(max(660, screen.height * 0.80), screen.height - 48)
+        var initialRect = CGRect(
+            x: screen.midX - defaultWidth / 2,
+            y: screen.midY - defaultHeight / 2,
+            width: defaultWidth,
+            height: defaultHeight
+        )
+        if !model.isDemo,
+           let saved = model.defaults.string(forKey: Self.windowFrameDefaultsKey) {
+            let parsed = NSRectFromString(saved)
+            if parsed.width >= 760 && parsed.height >= 480 {
+                initialRect = PanelLayout.reachableFrame(parsed, visibleFrames: MonitorScreenGeometry.visibleFrames)
+            }
+        }
+
+        window = WorkspaceWindow(
+            contentRect: initialRect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        super.init()
+        window.title = BrandConstants.displayName
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.titlebarSeparatorStyle = .none
+        window.isMovableByWindowBackground = false
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.level = .normal
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.appearance = model.appAppearance.nativeAppearance
+        window.minSize = NSSize(width: 760, height: 480)
+        window.delegate = self
+    }
+
+    func present(focus: Bool) {
+        installContentIfNeeded()
+        window.appearance = model.appAppearance.nativeAppearance
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        model.standardWindowsDidChange?(focus)
+        if focus {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderFront(nil)
+        }
+        model.refreshDetailVisibility()
+    }
+
+    func bringToFront() {
+        present(focus: true)
+    }
+
+    func applyAppearance(_ appearance: PanelAppearance) {
+        window.appearance = appearance.nativeAppearance
+    }
+
+    /// Closes the primary window while keeping all live terminal & agent sessions running in background.
+    func detachAndClose() {
+        detachPresentedSessions()
+        if window.isVisible || window.isMiniaturized {
+            window.close()
+        }
+    }
+
+    private func installContentIfNeeded() {
+        guard !contentInstalled else { return }
+        contentInstalled = true
+        let root = WorkbenchRootView(model: model, state: model.workbenchState)
+            .ignoresSafeArea(.container, edges: .top)
+            .withAppLanguageEnvironment()
+        let hosting = NSHostingController(rootView: root)
+        hosting.safeAreaRegions = []
+        window.contentViewController = hosting
+    }
+
+    private func detachPresentedSessions() {
+        for session in model.terminalSessions where session.terminal.window === window {
+            session.isPresented = false
+            session.inputFocused = false
+            session.splitContainer.syncInputFocus(windowIsKey: false)
+        }
+        for sftp in model.sftpSessions.values where sftp.isPresented {
+            if !model.workspaceWindows.contains(where: { $0.isOpenInDock && $0.sftpSession === sftp }) {
+                sftp.isPresented = false
+            }
+        }
+        model.notifyWorkspaceSessionsChanged()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // Detach UI on window close — background sessions survive!
+        true
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        persistFrame()
+        detachPresentedSessions()
+        model.refreshDetailVisibility()
+        model.standardWindowsDidChange?(false)
+    }
+
+    func windowDidMove(_ notification: Notification) { persistFrame() }
+    func windowDidEndLiveResize(_ notification: Notification) { persistFrame() }
+
+    private func persistFrame() {
+        guard !model.isDemo else { return }
+        model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
+    }
+}

@@ -196,6 +196,31 @@ extension WorkspaceWindowController {
         model.defaults.set(monitorCollapsed, forKey: Self.monitorCollapsedDefaultsKey)
     }
 
+    /// Prompts for confirmation when closing an individual tab with active connections,
+    /// since window-close detaches while tab-close explicitly stops that session.
+    func requestCloseTab(_ tabID: UUID) {
+        guard let target = openTabs.first(where: { $0.id == tabID }) else { return }
+        let activeCount = target.splitContainer.activeConnectionCount
+        guard activeCount > 0, window.isVisible else {
+            closeTab(tabID)
+            return
+        }
+        let lang = AppLanguageStore.shared
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang.trFormat("停止并关闭「%@」？", target.tabServerTitle)
+        alert.informativeText = activeCount > 1
+            ? lang.trFormat("该标签包含 %lld 个活跃终端分屏。关闭标签会终止这些会话；直接关闭窗口则仅分离界面并保持后台运行。", activeCount)
+            : lang.tr("关闭此标签会终止当前终端会话；直接关闭窗口则仅分离界面并保持后台运行。")
+        let stopButton = alert.addButton(withTitle: lang.tr("停止并关闭"))
+        stopButton.hasDestructiveAction = true
+        alert.addButton(withTitle: lang.tr("取消"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            self.closeTab(tabID)
+        }
+    }
+
     func closeTab(_ tabID: UUID) {
         guard let idx = openTabs.firstIndex(where: { $0.id == tabID }) else { return }
         let removed = openTabs.remove(at: idx)
@@ -210,7 +235,7 @@ extension WorkspaceWindowController {
             if sftpSession != nil {
                 syncWorkspaceUI(animated: false)
             } else {
-                forceCloseAndDisconnect()
+                detachAndCloseWindow()
             }
             return
         }
@@ -284,6 +309,39 @@ extension WorkspaceWindowController {
             let focusTarget = terminalSession.splitContainer.displaySession
             window.makeFirstResponder(focusTarget.terminal)
         }
+    }
+
+    /// Closes this window while detaching live terminal & SFTP sessions so they continue running in the background.
+    func detachAndCloseWindow() {
+        isForceClosing = false
+        detachOwnedSessions()
+        if window.isVisible || window.isMiniaturized {
+            window.close()
+        } else {
+            onDidClose?(self)
+            onWindowStateChanged?(false)
+        }
+    }
+
+    /// Detaches all hosted terminal & SFTP views from this window WITHOUT calling `tab.stop()`.
+    /// Sessions remain alive inside `model.terminalSessions` / `airtty-netd` for instant reattach.
+    func detachOwnedSessions() {
+        guard !hasCleanedUp else { return }
+        hasCleanedUp = true
+        presentation.finish()
+        let detachedTabs = openTabs
+        openTabs.removeAll()
+        terminalSession = nil
+        for tab in detachedTabs {
+            tab.isPresented = false
+            tab.inputFocused = false
+            tab.splitContainer.syncInputFocus(windowIsKey: false)
+        }
+        if let sftp = sftpSession {
+            sftp.isPresented = false
+            sftpSession = nil
+        }
+        model.notifyWorkspaceSessionsChanged()
     }
 
     /// Closes this standard window immediately and disconnects all terminal sessions owned by it.

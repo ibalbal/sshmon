@@ -4,8 +4,8 @@ import SwiftUI
 import SSHMonCore
 
 /// Owns one standard macOS Workspace window containing Monitor + SSH Terminal tabs + SFTP.
-/// Closing the window via the red traffic light disconnects all sessions hosted inside it (with
-/// confirmation when active sessions exist), while minimizing keeps connections alive in the Dock.
+/// Closing the window via the red traffic light detaches the UI while keeping background terminal
+/// and agent sessions alive (use explicit tab close / stop to terminate a single session).
 @MainActor
 final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     static let sftpWidthDefaultsKey = "workspace.sftpWidth.v1"
@@ -21,7 +21,9 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     var openTabs: [SSHTerminalSession] = []
     var terminalSession: SSHTerminalSession?
     var sftpSession: SSHSFTPSession?
-    var monitorCollapsed = false
+    /// D4 Clean Reboot default: monitor column starts collapsed so terminals claim full width;
+    /// telemetry remains visible in the compact single-line footer bar.
+    var monitorCollapsed = true
     var customMonitorWidth: CGFloat?
     var sftpWidth = ServerDetailLayout.defaultSFTPWidth
 
@@ -160,7 +162,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             collapseSFTP: { [weak self] in self?.collapseSFTP() },
             toggleMonitorCollapsed: { [weak self] in self?.toggleMonitorCollapsed() },
             selectTerminalTab: { [weak self] tabID in self?.selectTab(tabID) },
-            closeTerminalTab: { [weak self] tabID in self?.closeTab(tabID) },
+            closeTerminalTab: { [weak self] tabID in self?.requestCloseTab(tabID) },
             addSameServerTab: { [weak self] in self?.addSameServerTab() },
             openTabInCurrentDirectory: { [weak self] tabID in self?.openTabInCurrentDirectory(from: tabID) },
             openServerTab: { [weak self] serverID in self?.openServerTab(serverID) },
@@ -288,31 +290,18 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     // MARK: - NSWindowDelegate
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if isForceClosing {
-            return true
-        }
-        let activeCount = openTabs.reduce(0) { $0 + $1.splitContainer.activeConnectionCount }
-        guard activeCount > 0 else {
-            cleanupOwnedSessions()
-            return true
-        }
-        let lang = AppLanguageStore.shared
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = lang.trFormat("关闭工作台并断开 %lld 个活跃连接？", activeCount)
-        alert.informativeText = lang.tr("关闭此窗口将断开窗口内所有终端会话。如需暂时隐藏并保持连接，请点击左上角黄色按钮最小化到程序坞。")
-        let closeButton = alert.addButton(withTitle: lang.tr("断开并关闭"))
-        closeButton.hasDestructiveAction = true
-        alert.addButton(withTitle: lang.tr("取消"))
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .alertFirstButtonReturn else { return }
-            self.forceCloseAndDisconnect()
-        }
-        return false
+        // Default window close detaches UI without killing live terminal / agent sessions.
+        // Explicit termination happens only on per-tab close (`requestCloseTab` / `closeTab`)
+        // or `forceCloseAndDisconnect()` during explicit shutdown.
+        true
     }
 
     func windowWillClose(_ notification: Notification) {
-        cleanupOwnedSessions()
+        if isForceClosing {
+            cleanupOwnedSessions()
+        } else {
+            detachOwnedSessions()
+        }
         onDidClose?(self)
         onWindowStateChanged?(false)
         model.refreshDetailVisibility()

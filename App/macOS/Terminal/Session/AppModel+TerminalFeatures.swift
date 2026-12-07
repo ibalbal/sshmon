@@ -136,29 +136,7 @@ extension AppModel {
             return
         }
 
-        // 2. Check detached Floating Host Panels
-        if let panelController = matchingFloatingPanel(hostID: hostID, tabID: tabID, paneID: paneID) {
-            if let targetTab = resolveTargetTab(in: panelController.openTabs, hostID: hostID, tabID: tabID, paneID: paneID) {
-                if panelController.terminalSession?.id != targetTab.id {
-                    panelController.selectTab(targetTab.id)
-                }
-                let targetPaneID = paneID ?? targetTab.splitContainer.firstWaitingApprovalPane?.id ?? targetTab.splitContainer.focusedSessionID
-                targetTab.splitContainer.focus(targetPaneID, makeFirstResponder: false)
-            }
-            if !panelController.panel.isVisible {
-                panelController.show()
-            }
-            panelController.panel.makeKeyAndOrderFront(nil)
-            if let activeTab = panelController.terminalSession {
-                let targetPane = activeTab.splitContainer.displaySession
-                targetPane.markRead()
-                panelController.panel.makeFirstResponder(targetPane.terminal)
-            }
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-
-        // 3. Fallback: open or restore in Workspace window for hostID (or owner of tabID)
+        // 2. Fallback: open or restore in Workspace window for hostID (or owner of tabID)
         let resolvedHostID = hostID
             ?? tabID.flatMap { id in terminalSessions.first(where: { $0.id == id || $0.splitContainer.contains(id) })?.server.id }
             ?? paneID.flatMap { id in terminalSessions.first(where: { $0.splitContainer.contains(id) })?.server.id }
@@ -192,21 +170,6 @@ extension AppModel {
         if let hostID {
             return workspaceWindows.last(where: { $0.isOpenInDock && $0.containsHost(hostID) })
                 ?? workspaceWindows.last(where: { !$0.hasCleanedUp && $0.containsHost(hostID) })
-        }
-        return nil
-    }
-
-    private func matchingFloatingPanel(hostID: UUID?, tabID: UUID?, paneID: UUID?) -> FloatingPanelController? {
-        if let tabID, let exact = panels.values.first(where: { $0.hasOpenTab(tabID) }) {
-            return exact
-        }
-        if let paneID, let exact = panels.values.first(where: { panel in
-            panel.openTabs.contains { $0.splitContainer.contains(paneID) }
-        }) {
-            return exact
-        }
-        if let hostID, let panel = panels[hostID], panel.terminalSession != nil {
-            return panel
         }
         return nil
     }

@@ -153,7 +153,13 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
                       "Selecting tabA1 must restore host A's monitor state on the left")
         XCTAssertTrue(buffer(tabA1.terminal).contains("TAB_A1_OUTPUT"))
 
-        // 5. Collapse left monitor column -> outer window width stays fixed while terminal widens
+        // 5. Fresh workspace starts with monitorCollapsed = true; expand then collapse to verify PTY widens while outer width stays fixed
+        XCTAssertTrue(workspace.presentation.monitorCollapsed)
+        XCTAssertEqual(workspace.presentation.monitorWidth, 0, accuracy: 0.5)
+        workspace.toggleMonitorCollapsed()
+        workspace.window.contentView?.layoutSubtreeIfNeeded()
+        tabA1.refreshDimensions()
+
         let outerWidthBeforeCollapse = workspace.window.frame.width
         let colsWithMonitor = tabA1.columns
         XCTAssertEqual(workspace.presentation.monitorWidth, 240, accuracy: 0.5)

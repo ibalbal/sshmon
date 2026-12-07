@@ -81,7 +81,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        // D4 Clean Reboot: always launch as a standard `.regular` macOS application (Dock + Cmd-Tab).
+        NSApp.setActivationPolicy(.regular)
         let env = ProcessInfo.processInfo.environment
         if env["XCTestBundlePath"] != nil || env["XCTestConfigurationFilePath"] != nil {
             return
@@ -171,8 +172,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             return
         }
         guard let id = WidgetSnapshotContract.hostID(from: url), model.states[id] != nil else { return }
-        // Showing a configured panel never starts or changes a connection.
-        model.showPanel(for: id)
+        // Showing a configured host never starts or changes a connection.
+        model.openPrimaryWorkbenchWindow(selecting: id, focus: true)
     }
 
     @objc private func willSleep() { sleeping = true; model?.suspendAll() }
@@ -199,6 +200,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let workbench = model?.workbenchWindowController,
+           workbench.window.isMiniaturized || workbench.window.isVisible {
+            workbench.bringToFront()
+            return true
+        }
         if let workspace = model?.workspaceWindows.last(where: { $0.window.isMiniaturized })
             ?? model?.workspaceWindows.last(where: { $0.window.isVisible }) {
             workspace.bringToFront()
@@ -210,22 +216,20 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             NSApp.activate(ignoringOtherApps: true)
             return true
         }
+        if let model {
+            model.openPrimaryWorkbenchWindow(selecting: model.selectedID, focus: true)
+            return true
+        }
         return false
     }
 
     func reconcileActivationPolicy(excluding closingWindow: NSWindow? = nil, activateIfRegular: Bool = false) {
-        let hasWorkspace = model?.workspaceWindows.contains {
-            $0.window !== closingWindow && ($0.window.isVisible || $0.window.isMiniaturized)
-        } ?? false
-        let hasSettings = settingsWindow != nil
-            && settingsWindow !== closingWindow
-            && (settingsWindow?.isVisible == true || settingsWindow?.isMiniaturized == true)
-        let hasStandardWindow = hasWorkspace || hasSettings
-        let desiredPolicy: NSApplication.ActivationPolicy = hasStandardWindow ? .regular : .accessory
-        if NSApp.activationPolicy() != desiredPolicy {
-            NSApp.setActivationPolicy(desiredPolicy)
+        // D4 Clean Reboot: stay permanently `.regular` so Dock & Cmd-Tab access remain available
+        // even after closing the main Workbench window to detach background sessions.
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
         }
-        if hasStandardWindow && activateIfRegular {
+        if activateIfRegular {
             NSApp.activate(ignoringOtherApps: true)
         }
     }

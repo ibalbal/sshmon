@@ -271,18 +271,27 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
     @MainActor
     func testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows() throws {
         _ = NSApplication.shared
-        let model = AppModel(isDemo: true)
+        let suiteName = "com.airtty.tests.sidebar.\(UUID().uuidString)"
+        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { testDefaults.removePersistentDomain(forName: suiteName) }
+
+        let model = AppModel(isDemo: true, customDefaults: testDefaults)
         let id = try XCTUnwrap(model.servers.first?.id)
         model.detachedHostIDs.insert(id)
         model.showInitialPanels()
-        defer { model.strip?.shutdown() }
+        defer {
+            model.strip?.shutdown()
+            model.workbenchWindowController?.detachAndClose()
+        }
 
-        let strip = try XCTUnwrap(model.strip)
-        XCTAssertFalse(model.panels[id]?.panel.isVisible == true)
-        XCTAssertFalse(strip.edge.drawerOpen)
+        // Fresh install defaults stripVisible = false, clears retired detachedHostIDs, and opens WorkbenchWindow.
+        XCTAssertFalse(model.stripVisible)
+        XCTAssertTrue(model.detachedHostIDs.isEmpty)
+        XCTAssertNotNil(model.workbenchWindowController)
+
         model.toggleServerSidebar()
+        let strip = try XCTUnwrap(model.strip)
         XCTAssertTrue(strip.edge.drawerOpen)
-        XCTAssertFalse(model.panels[id]?.panel.isVisible == true)
         model.toggleServerSidebar()
         XCTAssertFalse(strip.edge.drawerOpen)
         XCTAssertTrue(model.stripVisible)

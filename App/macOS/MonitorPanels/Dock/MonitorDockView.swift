@@ -171,16 +171,6 @@ struct MonitorDockView: View {
                     .font(.system(size: 11)).buttonStyle(MonitorControlStyle())
                     .help("添加新服务器")
                 Spacer(minLength: 4)
-                if !model.detachedHostIDs.isEmpty {
-                    Button { model.collectPanels() } label: {
-                        Image(systemName: "rectangle.stack")
-                            .font(.system(size: 11))
-                            .frame(width: 22, height: 24)
-                    }
-                    .buttonStyle(MonitorControlStyle(icon: true))
-                    .help("收纳全部独立浮窗 (\(model.detachedHostIDs.count))")
-                    .accessibilityLabel("收纳全部独立浮窗")
-                }
 
                 Button(action: session.showSettings) {
                     Image(systemName: "gearshape")
@@ -225,7 +215,7 @@ struct MonitorDockView: View {
     @ViewBuilder private var dockMenu: some View {
         Button("收起服务器列表", action: onCollapse)
         Divider()
-        Button("收纳全部独立浮窗") { model.collectPanels() }
+        Button("打开主工作台") { model.openPrimaryWorkbenchWindow(selecting: model.selectedID, focus: true) }
         Button("添加服务器…", action: session.addServer)
         Button("侧边栏设置…", action: session.showSettings)
         expandedOverflowMenu
@@ -237,7 +227,7 @@ struct MonitorDockView: View {
         Button("在新窗口打开终端") { session.openTerminal(server.id, inNewWindow: true) }
         Button("打开 SFTP 文件管理") { session.openSFTP(server.id) }
         Button("在新窗口打开 SFTP") { session.openSFTP(server.id, inNewWindow: true) }
-        Button("独立显示监控浮窗") { session.detach(server.id) }
+        Button("在主工作台中打开") { session.detach(server.id) }
         Button(model.dockPreferences.favorites.contains(server.id) ? "取消收藏" : "收藏并排在前面") { session.favorite(server.id) }
         Divider()
         Button(state.isMonitoring || state.connecting ? "断开连接" : "开始监控") {

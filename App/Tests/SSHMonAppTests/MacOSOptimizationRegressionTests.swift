@@ -184,7 +184,9 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         XCTAssertFalse(model.detachedHostIDs.contains(hostA))
         model.services.options.handleNotificationUserInfo(["hostID": hostA.uuidString])
         XCTAssertEqual(model.selectedID, hostA)
-        XCTAssertTrue(model.detachedHostIDs.contains(hostA))
+        XCTAssertFalse(model.detachedHostIDs.contains(hostA))
+        XCTAssertEqual(model.workbenchState.selectedNodeID, hostA)
+        model.workbenchWindowController?.detachAndClose()
 
         let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostB, inNewWindow: false))
         workspace.openServerTab(hostA)
@@ -223,6 +225,9 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         let workspace1 = try XCTUnwrap(model1.openWorkspaceTerminal(for: serverA.id))
         workspace1.openSFTP(for: serverA.id)
         XCTAssertNil(workspace1.customMonitorWidth)
+        XCTAssertTrue(workspace1.monitorCollapsed, "Fresh WorkspaceWindowController defaults monitorCollapsed = true")
+        XCTAssertEqual(workspace1.presentation.monitorWidth, 0, accuracy: 0.5)
+        workspace1.toggleMonitorCollapsed()
         XCTAssertEqual(workspace1.presentation.monitorWidth, ServerDetailLayout.terminalMonitorWidth, accuracy: 0.5)
         XCTAssertEqual(workspace1.sftpWidth, ServerDetailLayout.defaultSFTPWidth, accuracy: 0.5)
 

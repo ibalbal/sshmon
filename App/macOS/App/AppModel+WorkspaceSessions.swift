@@ -34,20 +34,15 @@ extension AppModel {
     }
 
     func openTabInCurrentDirectory(from sourceTabID: UUID) {
-        guard let source = session(byTabID: sourceTabID) else { return }
+        guard session(byTabID: sourceTabID) != nil else { return }
         if let ownerWorkspace = workspaceWindows.first(where: { $0.hasOpenTab(sourceTabID) }) {
             ownerWorkspace.openTabInCurrentDirectory(from: sourceTabID)
-            return
-        }
-        if let ownerPanel = panels.values.first(where: { $0.hasOpenTab(sourceTabID) }) {
-            ownerPanel.openTabInCurrentDirectory(from: sourceTabID)
             return
         }
         if let strip {
             strip.session.openTabInCurrentDirectory(from: sourceTabID)
             return
         }
-        panels[source.server.id]?.openTabInCurrentDirectory(from: sourceTabID)
     }
 
     func notifyWorkspaceSessionsChanged() {
@@ -73,12 +68,7 @@ extension AppModel {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        if let panel = panels[hostID], panel.panel.isVisible {
-            panel.panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        showPanel(for: hostID)
+        openPrimaryWorkbenchWindow(selecting: hostID, focus: true)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -114,7 +104,6 @@ extension AppModel {
     func openWorkspaceTerminal(for id: UUID, inNewWindow: Bool = false) -> WorkspaceWindowController? {
         guard !isUpdatingServers, !isShuttingDown, states[id] != nil else { return nil }
         strip?.closePreview()
-        panels[id]?.collapseTerminal()
 
         let controller: WorkspaceWindowController
         if !inNewWindow,
@@ -136,7 +125,6 @@ extension AppModel {
     func openWorkspaceSFTP(for id: UUID, inNewWindow: Bool = false) -> WorkspaceWindowController? {
         guard !isUpdatingServers, !isShuttingDown, states[id] != nil else { return nil }
         strip?.closePreview()
-        panels[id]?.collapseSFTP()
 
         let controller: WorkspaceWindowController
         if !inNewWindow,
@@ -243,8 +231,7 @@ extension AppModel {
     }
 
     func prepareSharedTerminal(for id: UUID) -> SSHTerminalSession? {
-        panels[id]?.collapseTerminal()
-        return terminalSession(for: id)
+        terminalSession(for: id)
     }
 
     func existingSFTPSession(for id: UUID) -> SSHSFTPSession? {
@@ -281,8 +268,7 @@ extension AppModel {
     }
 
     func prepareSharedSFTP(for id: UUID) -> SSHSFTPSession? {
-        panels[id]?.collapseSFTP()
-        return sftpSession(for: id)
+        sftpSession(for: id)
     }
 
     func openSFTP(for id: UUID, toggle: Bool = true) {
@@ -290,7 +276,7 @@ extension AppModel {
     }
 
     func detachWorkspace(for id: UUID, expandTerminal: Bool, expandSFTP: Bool) {
-        guard !isUpdatingServers, let panel = panels[id] else { return }
+        guard !isUpdatingServers, states[id] != nil else { return }
         strip?.handoffTerminalPreview(for: id)
         if expandTerminal || expandSFTP {
             if expandTerminal {
@@ -301,10 +287,8 @@ extension AppModel {
             }
             return
         }
-        detachedHostIDs.insert(id)
-        panel.show()
-        panel.panel.makeKeyAndOrderFront(nil)
-        persistDetachedPanels()
+        // N3 retirement: per-host independent floating monitor windows are gone; route to primary WorkbenchWindow.
+        openPrimaryWorkbenchWindow(selecting: id, focus: true)
         refreshDetailVisibility()
     }
 
@@ -323,8 +307,6 @@ extension AppModel {
         for workspace in workspaceWindows {
             workspace.removeHostSessions(id)
         }
-        panels[id]?.collapseTerminal()
-        panels[id]?.collapseSFTP()
         strip?.collapseTerminal(for: id)
         strip?.collapseSFTP(for: id)
         let matching = terminalSessions.filter { $0.server.id == id }
@@ -397,14 +379,6 @@ extension AppModel {
         }
         for workspace in workspaceWindows {
             for tab in workspace.openTabs {
-                visit(tab)
-            }
-        }
-        for panel in panels.values {
-            if let active = panel.terminalSession {
-                visit(active)
-            }
-            for tab in panel.openTabs {
                 visit(tab)
             }
         }

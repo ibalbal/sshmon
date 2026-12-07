@@ -125,6 +125,10 @@ extension ApplicationDelegate {
         title.isEnabled = false
         menu.addItem(title)
 
+        let openWorkbenchItem = NSMenuItem(title: statusTr("打开主工作台"), action: #selector(openPrimaryWorkbench), keyEquivalent: "")
+        openWorkbenchItem.target = self
+        menu.addItem(openWorkbenchItem)
+
         let openConsoleItem = NSMenuItem(title: statusTr("打开管理控制台…"), action: #selector(openFleetConsole), keyEquivalent: "o")
         openConsoleItem.keyEquivalentModifierMask = [.command, .shift]
         openConsoleItem.target = self
@@ -173,11 +177,6 @@ extension ApplicationDelegate {
                 openFiles.isEnabled = !model.isUpdatingServers
                 submenu.addItem(openFiles)
 
-                let show = NSMenuItem(title: statusTr("独立显示悬浮面板"), action: #selector(showHost(_:)), keyEquivalent: "")
-                show.target = self
-                show.representedObject = server.id.uuidString
-                submenu.addItem(show)
-
                 let connect = NSMenuItem(
                     title: state?.isMonitoring == true || state?.connecting == true
                         ? statusTr("断开监控连接")
@@ -207,10 +206,6 @@ extension ApplicationDelegate {
         sidebarShortcut.keyEquivalentModifierMask = [.command, .option]
         sidebarShortcut.target = self
         menu.addItem(sidebarShortcut)
-        if !model.detachedHostIDs.isEmpty {
-            addMenuItem(menu, statusTr("显示 / 隐藏独立浮窗"), #selector(togglePanels))
-            addMenuItem(menu, statusTr("收纳全部独立浮窗"), #selector(collectPanels))
-        }
         addMenuItem(menu, statusTr("恢复全部鼠标交互"), #selector(restoreInteraction))
         addMenuItem(menu, statusTr("重置全部位置"), #selector(resetPanels))
         menu.addItem(.separator())
@@ -231,9 +226,13 @@ extension ApplicationDelegate {
         menu.addItem(item)
     }
 
+    @objc func openPrimaryWorkbench() {
+        model?.openPrimaryWorkbenchWindow(selecting: model?.selectedID, focus: true)
+    }
+
     @objc func showHost(_ sender: NSMenuItem) {
         if let text = sender.representedObject as? String, let id = UUID(uuidString: text) {
-            model?.showPanel(for: id)
+            model?.openPrimaryWorkbenchWindow(selecting: id, focus: true)
         }
     }
 
