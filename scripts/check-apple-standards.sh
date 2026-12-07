@@ -66,7 +66,7 @@ failures=0
 warnings=0
 # Baseline ceiling for pre-existing untranslated macOS 'en' String Catalog entries
 # (HEAD 71173fb had 61/2147; working-tree extraction baseline is 187/2273; lower toward 0 as translations land).
-MACOS_MISSING_EN_BASELINE=187
+MACOS_MISSING_EN_BASELINE=0
 
 echo "==> [1/7] Checking Xcode 16+ Buildable Folders project structure..."
 if ! grep -qE "objectVersion = 7[0-9];" SSHMon.xcodeproj/project.pbxproj; then
