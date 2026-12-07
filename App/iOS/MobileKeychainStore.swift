@@ -1,10 +1,11 @@
 import Foundation
 import Security
+import SSHMonShared
 
 /// Strict iOS Keychain store for all sensitive tokens, SSH passwords, PEM private keys, and passphrases.
 /// Secrets are NEVER written to UserDefaults or uploaded to sshmon-server.
 public struct MobileKeychainStore: Sendable {
-    public static let shared = MobileKeychainStore(service: "com.sshmon.ios.secrets")
+    public static let shared = MobileKeychainStore(service: BrandConstants.iosSecretsKeychainService)
     public let service: String
 
     public init(service: String) {

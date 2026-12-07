@@ -1,5 +1,6 @@
 import Foundation
 import SSHMonCore
+import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
@@ -294,8 +295,8 @@ extension MeshDaemonController {
         )
         let demoShare = MeshShareCodeInfo(
             id: "share-demo-1",
-            code: "SM-8K2P-9X4A",
-            shareUrl: "sshmon://share/SM-8K2P-9X4A?server=https://api.sshmon.com",
+            code: "\(BrandConstants.shareCodePrefix)8K2P-9X4A",
+            shareUrl: BrandConstants.shareURLString(code: "\(BrandConstants.shareCodePrefix)8K2P-9X4A", serverURL: "https://api.sshmon.com"),
             nodeId: "node-mac-studio-local",
             nodeName: "Mac Studio 控制台",
             ownerUserId: "user-demo-1",
@@ -313,7 +314,7 @@ extension MeshDaemonController {
         let demoGrant = MeshShareGrantInfo(
             id: "grant-demo-1",
             shareCodeId: "share-ext-9",
-            code: "SM-4T7W-2M9C",
+            code: "\(BrandConstants.shareCodePrefix)4T7W-2M9C",
             nodeId: "peer-demo-relay",
             nodeName: "深圳机房边缘节点",
             ownerUserId: "user-demo-2",

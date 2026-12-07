@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonShared
 
 public struct MeshCreateShareRequest: Codable, Equatable, Sendable {
     public var nodeId: String
@@ -308,14 +309,16 @@ public struct MeshParsedShareLink: Equatable, Sendable {
 }
 
 public enum MeshShareLinkParser {
-    private static let codeRegex = try! NSRegularExpression(pattern: #"^SM-[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})+$"#)
+    private static let codeRegex = try! NSRegularExpression(
+        pattern: "^\(NSRegularExpression.escapedPattern(for: BrandConstants.shareCodePrefix))[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})+$"
+    )
 
-    /// Parses either a raw share code (`SM-8K2P-9X4A`) or a `sshmon://share/SM-8K2P-9X4A?server=https://...` URL.
+    /// Parses either a raw share code (`AT-8K2P-9X4A`) or an `airtty://share/AT-8K2P-9X4A?server=https://...` URL.
     public static func parse(_ input: String) -> MeshParsedShareLink? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= 1_024 else { return nil }
 
-        if trimmed.lowercased().hasPrefix("sshmon://") {
+        if trimmed.lowercased().hasPrefix(BrandConstants.urlSchemePrefix) {
             guard let url = URL(string: trimmed) else { return nil }
             return parse(url)
         }
@@ -326,7 +329,7 @@ public enum MeshShareLinkParser {
 
     public static func parse(_ url: URL) -> MeshParsedShareLink? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == "sshmon",
+              components.scheme?.lowercased() == BrandConstants.urlScheme,
               components.host?.lowercased() == "share",
               components.user == nil,
               components.password == nil,

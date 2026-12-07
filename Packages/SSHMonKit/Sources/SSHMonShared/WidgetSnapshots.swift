@@ -25,13 +25,13 @@ public enum WidgetSnapshotContract {
     }
 
     public static func hostURL(_ id: UUID) -> URL {
-        URL(string: "sshmon://host/\(id.uuidString.lowercased())")!
+        URL(string: "\(BrandConstants.urlSchemePrefix)host/\(id.uuidString.lowercased())")!
     }
 
     /// URLs only identify an existing panel. They carry no connection parameters.
     public static func hostID(from url: URL) -> UUID? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme?.lowercased() == "sshmon", parts.host == "host",
+              parts.scheme?.lowercased() == BrandConstants.urlScheme, parts.host == "host",
               parts.user == nil, parts.password == nil, parts.port == nil,
               parts.query == nil, parts.fragment == nil else { return nil }
         let components = parts.path.split(separator: "/", omittingEmptySubsequences: false)

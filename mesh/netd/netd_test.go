@@ -1270,8 +1270,8 @@ func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&cs)
 			_ = json.NewEncoder(w).Encode(proto.ShareCodeInfo{
 				ID:       "share-abc",
-				Code:     "SM-TEST-CODE",
-				ShareURL: "sshmon://share/SM-TEST-CODE",
+				Code:     proto.ShareCodePrefix + "TEST-CODE",
+				ShareURL: proto.BrandURLScheme + "://share/" + proto.ShareCodePrefix + "TEST-CODE",
 				NodeID:   cs.NodeID,
 			})
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/revoke"):
@@ -1280,7 +1280,7 @@ func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(proto.ShareGrantInfo{
 				ID:          "grant-abc",
 				ShareCodeID: "share-abc",
-				Code:        "SM-TEST-CODE",
+				Code:        proto.ShareCodePrefix + "TEST-CODE",
 				NodeID:      "remote-peer-node-99",
 			})
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/policy"):
@@ -1375,7 +1375,7 @@ func TestControlAPIAndSignalingWithMockServer(t *testing.T) {
 	}
 	_ = shResp.Body.Close()
 
-	rdResp, err := client.Post("http://unix/v1/shares/redeem", "application/json", strings.NewReader(`{"code":"SM-TEST-CODE"}`))
+	rdResp, err := client.Post("http://unix/v1/shares/redeem", "application/json", strings.NewReader(`{"code":"`+proto.ShareCodePrefix+`TEST-CODE"}`))
 	if err != nil || rdResp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /v1/shares/redeem failed: %v", err)
 	}

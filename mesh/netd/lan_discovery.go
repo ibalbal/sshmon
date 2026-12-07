@@ -17,11 +17,12 @@ import (
 	"sshmon/mesh/proto"
 )
 
-// Zero-Server LAN mDNS/Multicast Discovery ("_sshmon-mesh._udp" / SMLD v1):
+// Zero-Server LAN mDNS/Multicast Discovery (proto.BonjourServiceType = "_airtty-mesh._udp" / SMLD v1):
 // Peers on the same L2/Wi-Fi segment exchange Ed25519-signed beacons over administratively
 // scoped IPv4 multicast (239.255.77.83:41829) and IPv6 link-local multicast ([ff02::7373:686d]:41829),
 // verifying TOFU-pinned Ed25519 identities before triggering immediate <50ms Direct mTLS QUIC.
 const (
+	lanBonjourServiceType = proto.BonjourServiceType
 	lanBeaconMagic        = "SMLD"
 	lanBeaconVersion      = byte(1)
 	lanBeaconTypeAnnounce = byte(1)

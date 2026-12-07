@@ -297,7 +297,7 @@ struct AccountAuthFormCard: View {
         case .empty:
             return "globe"
         case .valid(let normalized, _):
-            return WatchEndpoint.isEncrypted(normalized) ? "lock.fill" : "network"
+            return HostSnapshotEndpoint.isEncrypted(normalized) ? "lock.fill" : "network"
         case .invalid:
             return "exclamationmark.triangle.fill"
         }
@@ -308,7 +308,7 @@ struct AccountAuthFormCard: View {
         case .empty:
             return MobilePalette.muted
         case .valid(let normalized, _):
-            return WatchEndpoint.isEncrypted(normalized) ? MobilePalette.pulse : MobilePalette.cyan
+            return HostSnapshotEndpoint.isEncrypted(normalized) ? MobilePalette.pulse : MobilePalette.cyan
         case .invalid:
             return MobilePalette.amber
         }
@@ -322,7 +322,7 @@ struct AccountAuthFormCard: View {
                 .font(MobileType.caption)
                 .foregroundStyle(MobilePalette.muted)
         case .valid(let normalized, let autoPrepended):
-            if WatchEndpoint.isEncrypted(normalized) {
+            if HostSnapshotEndpoint.isEncrypted(normalized) {
                 Label(
                     autoPrepended ? "TLS 加密传输 · 将自动使用 \(normalized)" : "HTTPS 加密连接 · 符合 iOS ATS 安全要求",
                     systemImage: "checkmark.shield.fill"

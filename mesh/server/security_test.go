@@ -166,14 +166,14 @@ func TestSecurityHardening_PasswordPolicyBruteForceTOTPAndSessionRevocation(t *t
 	// 7. Share code redemption brute-force rate limiter triggers 429 Too Many Requests!
 	for i := 0; i < maxRedeemFailuresKey; i++ {
 		st := env.doJSON(http.MethodPost, "/api/v1/shares/redeem", pwChangeResp.AccessToken, proto.RedeemShareRequest{
-			Code: fmt.Sprintf("SM-BAD%d-XXXX", i),
+			Code: fmt.Sprintf("%sBAD%d-XXXX", proto.ShareCodePrefix, i),
 		}, nil)
 		if st != http.StatusNotFound {
 			t.Fatalf("redeem attempt %d expected 404, got %d", i, st)
 		}
 	}
 	if redeemLocked := env.doJSON(http.MethodPost, "/api/v1/shares/redeem", pwChangeResp.AccessToken, proto.RedeemShareRequest{
-		Code: "SM-MORE-GUESS",
+		Code: proto.ShareCodePrefix + "MORE-GUESS",
 	}, nil); redeemLocked != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 Too Many Requests on share code brute-force, got %d", redeemLocked)
 	}

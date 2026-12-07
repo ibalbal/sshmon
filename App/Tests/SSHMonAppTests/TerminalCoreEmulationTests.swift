@@ -285,6 +285,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         XCTAssertTrue(SSHShellView.isAllowedLink("http://127.0.0.1:8080/metrics"))
         XCTAssertFalse(SSHShellView.isAllowedLink("file:///etc/passwd"))
         XCTAssertFalse(SSHShellView.isAllowedLink("ssh://root@10.0.0.1"))
+        XCTAssertFalse(SSHShellView.isAllowedLink("airtty://host/1234"))
         XCTAssertFalse(SSHShellView.isAllowedLink("sshmon://host/1234"))
         XCTAssertFalse(SSHShellView.isAllowedLink("javascript:alert(1)"))
     }

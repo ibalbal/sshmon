@@ -2,7 +2,7 @@
 // Config/Local.xcconfig is gitignored and never modified by build scripts or sync-signing-config.py.
 // macOS App Groups must use your real 10-character Team ID prefix; do not paste a placeholder Team ID.
 DEVELOPMENT_TEAM = YOUR_REAL_TEAM_ID
-SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
+SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.airtty.shared
 
 // -----------------------------------------------------------------------------
 // Dual-Track macOS Distribution (see Config/README.md for full build & verify guide)
@@ -36,8 +36,8 @@ SSHMON_APP_GROUP = YOUR_REAL_TEAM_ID.com.sshmon.shared
 // -----------------------------------------------------------------------------
 // SSHMonIOS and SSHMonIOSWidget bundle IDs align from SSHMON_IOS_BUNDLE_ID.
 // Xcode Scheme Pre-Actions and build-*.sh run `python3 scripts/sync-signing-config.py` automatically:
-// SSHMON_IOS_BUNDLE_ID = com.yourname.sshmon.ios
-// SSHMON_IOS_GROUP = group.com.yourname.sshmon.ios
+// SSHMON_IOS_BUNDLE_ID = com.yourname.airtty.ios
+// SSHMON_IOS_GROUP = group.com.yourname.airtty.ios
 
 // Optional: Free Personal Apple ID (个人免费账号真机调试) compatibility.
 // Personal Teams do not support App Groups, APNs Push, or Time-Sensitive Notifications;

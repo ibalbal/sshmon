@@ -1,5 +1,6 @@
 #if canImport(ActivityKit)
 import ActivityKit
+import SSHMonShared
 import SwiftUI
 import WidgetKit
 
@@ -38,7 +39,7 @@ struct IOSTerminalLiveActivityWidget: Widget {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .widgetURL(URL(string: "sshmon://terminal"))
+            .widgetURL(URL(string: "\(BrandConstants.urlSchemePrefix)terminal"))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -73,7 +74,7 @@ struct IOSTerminalLiveActivityWidget: Widget {
                 Image(systemName: "terminal.fill")
                     .foregroundStyle(context.state.isWaitingApproval ? .orange : .green)
             }
-            .widgetURL(URL(string: "sshmon://terminal"))
+            .widgetURL(URL(string: "\(BrandConstants.urlSchemePrefix)terminal"))
         }
     }
 }

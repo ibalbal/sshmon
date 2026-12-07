@@ -1,5 +1,6 @@
 #if os(macOS)
 import SSHMonCore
+import SSHMonShared
 import Foundation
 import Security
 import LocalAuthentication
@@ -15,7 +16,7 @@ public protocol CredentialsStoring: Sendable {
 public final class CredentialsStore: CredentialsStoring, @unchecked Sendable {
     private let service: String
     private let allowInteraction: Bool
-    public init(service: String = "local.sshmon.ssh.credentials", allowInteraction: Bool = true) {
+    public init(service: String = BrandConstants.macCredentialsKeychainService, allowInteraction: Bool = true) {
         self.service = service; self.allowInteraction = allowInteraction
     }
 

@@ -20,7 +20,7 @@ struct MobileSettingsView: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
-                    if let bundle = authStore.authBundle, WatchEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
+                    if let bundle = authStore.authBundle, HostSnapshotEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
                         MobileSettingsInsecureHTTPBanner {
                             showingReloginSheet = true
                         }

@@ -266,8 +266,8 @@ def main() -> None:
     ios_push_disabled = has_ios_push and is_disabled_flag(ios_push)
     ios_ts_disabled = ios_push_disabled or (has_ios_ts and is_disabled_flag(ios_ts))
     if ios_group_empty or ios_push_disabled or ios_ts_disabled:
-        ios_override: dict[str, object] = {"keychain-access-groups": ["$(AppIdentifierPrefix)com.sshmon.ios.shared"]}
-        ios_widget_override: dict[str, object] = {"keychain-access-groups": ["$(AppIdentifierPrefix)com.sshmon.ios.shared"]}
+        ios_override: dict[str, object] = {"keychain-access-groups": ["$(AppIdentifierPrefix)$(AIRTTY_IOS_KEYCHAIN_GROUP)"]}
+        ios_widget_override: dict[str, object] = {"keychain-access-groups": ["$(AppIdentifierPrefix)$(AIRTTY_IOS_KEYCHAIN_GROUP)"]}
         if not ios_group_empty:
             ios_override["com.apple.security.application-groups"] = ["$(SSHMON_IOS_GROUP)"]
             ios_widget_override["com.apple.security.application-groups"] = ["$(SSHMON_IOS_GROUP)"]

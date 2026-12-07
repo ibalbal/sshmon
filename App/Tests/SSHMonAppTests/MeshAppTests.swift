@@ -151,12 +151,12 @@ final class MeshAppTests: XCTestCase {
         XCTAssertEqual(model.settingsRoute, .connection)
         XCTAssertEqual(model.pendingPeerNodeIDForNewServer, "peer-demo-relay")
 
-        let shareURL = try XCTUnwrap(URL(string: "sshmon://share/SM-7K9P-3M2W?server=https://mesh.sshmon.app"))
+        let shareURL = try XCTUnwrap(URL(string: "airtty://share/AT-7K9P-3M2W?server=https://mesh.sshmon.app"))
         let parsed = try XCTUnwrap(MeshShareLinkParser.parse(shareURL))
         model.handleMeshShareLink(parsed)
         XCTAssertEqual(model.settingsRoute, .mesh)
         try await Task.sleep(for: .milliseconds(40))
-        XCTAssertTrue(model.meshController.status.receivedGrants.contains { $0.code == "SM-7K9P-3M2W" })
+        XCTAssertTrue(model.meshController.status.receivedGrants.contains { $0.code == "AT-7K9P-3M2W" })
 
         let subnetA = ServerDefinition(
             name: "lan-a-db", host: "192.168.1.50", port: 22, username: "postgres",

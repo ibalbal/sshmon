@@ -12,9 +12,11 @@ import (
 	"math/big"
 	"net/url"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
-const MeshALPN = "sshmon-mesh/1"
+const MeshALPN = proto.MeshALPN
 
 // BuildNodeTLSCertificate creates a self-signed X.509 v3 certificate bound to the node's Ed25519 keypair.
 func BuildNodeTLSCertificate(priv ed25519.PrivateKey, nodeID string) (tls.Certificate, error) {
@@ -30,12 +32,12 @@ func BuildNodeTLSCertificate(priv ed25519.PrivateKey, nodeID string) (tls.Certif
 	}
 
 	now := time.Now()
-	spiffeURI, _ := url.Parse("spiffe://sshmon.mesh/node/" + nodeID)
+	spiffeURI, _ := url.Parse("spiffe://" + proto.CertSPIFFEDomain + "/node/" + nodeID)
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
 			CommonName:   nodeID,
-			Organization: []string{"SSHMon Mesh"},
+			Organization: []string{proto.CertOrganization},
 		},
 		NotBefore:             now.Add(-1 * time.Hour),
 		NotAfter:              now.Add(10 * 365 * 24 * time.Hour),
@@ -103,7 +105,7 @@ func BuildClientTLSConfigWithCache(selfCert tls.Certificate, peerNodeID string, 
 
 	serverName := peerNodeID
 	if serverName == "" {
-		serverName = "sshmon-peer"
+		serverName = proto.DefaultPeerSNI
 	}
 
 	return &tls.Config{

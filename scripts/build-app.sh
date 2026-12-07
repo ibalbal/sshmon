@@ -203,24 +203,38 @@ else
   printf '%s\n' "Warning: ad-hoc codesign (-); set CODESIGN_IDENTITY or Config/Local.xcconfig DEVELOPMENT_TEAM for stable identity." >&2
 fi
 
+mac_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_dir/Contents/Info.plist" 2>/dev/null || true)"
+if [[ -z "$mac_bundle_id" || "$mac_bundle_id" == *'$'* ]]; then
+  mac_bundle_id="${AIRTTY_MAC_BUNDLE_ID:-com.airtty.mac}"
+fi
+askpass_bundle_id="${AIRTTY_MAC_ASKPASS_BUNDLE_ID:-${mac_bundle_id}.askpass}"
+netd_bundle_id="${AIRTTY_MAC_NETD_BUNDLE_ID:-${mac_bundle_id}.netd}"
+widget_bundle_id=""
+if [[ -f "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/Info.plist" ]]; then
+  widget_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_dir/Contents/PlugIns/SSHMonWidget.appex/Contents/Info.plist" 2>/dev/null || true)"
+fi
+if [[ -z "$widget_bundle_id" || "$widget_bundle_id" == *'$'* ]]; then
+  widget_bundle_id="${AIRTTY_MAC_WIDGET_BUNDLE_ID:-${mac_bundle_id}.widgets}"
+fi
+
 if [[ "$SSHMON_MAS_BOOL" -eq 0 ]]; then
-  codesign "${sign_args[@]}" --identifier com.sshmon.mac.askpass "$app_dir/Contents/Helpers/SSHMonAskpass"
+  codesign "${sign_args[@]}" --identifier "$askpass_bundle_id" "$app_dir/Contents/Helpers/SSHMonAskpass"
   if [[ -f "$app_dir/Contents/Helpers/sshmon-netd" ]]; then
-    codesign "${sign_args[@]}" --identifier com.sshmon.mac.netd "$app_dir/Contents/Helpers/sshmon-netd"
+    codesign "${sign_args[@]}" --identifier "$netd_bundle_id" "$app_dir/Contents/Helpers/sshmon-netd"
   fi
 fi
 if [[ -d "$app_dir/Contents/PlugIns/SSHMonWidget.appex" && -n "$widget_entitlements" && -f "$widget_entitlements" ]]; then
-  codesign "${sign_args[@]}" --entitlements "$widget_entitlements" --identifier com.sshmon.mac.widgets "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
+  codesign "${sign_args[@]}" --entitlements "$widget_entitlements" --identifier "$widget_bundle_id" "$app_dir/Contents/PlugIns/SSHMonWidget.appex"
 fi
 if [[ "$SSHMON_MAS_BOOL" -eq 1 ]]; then
   if [[ -z "$app_entitlements" || ! -f "$app_entitlements" ]]; then
     app_entitlements="$PWD/Config/macOS-MAS.entitlements"
   fi
-  codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier com.sshmon.mac "$app_dir"
+  codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier "$mac_bundle_id" "$app_dir"
 elif [[ -n "$app_entitlements" && -f "$app_entitlements" ]]; then
-  codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier com.sshmon.mac "$app_dir"
+  codesign "${sign_args[@]}" --entitlements "$app_entitlements" --identifier "$mac_bundle_id" "$app_dir"
 else
-  codesign "${sign_args[@]}" --identifier com.sshmon.mac "$app_dir"
+  codesign "${sign_args[@]}" --identifier "$mac_bundle_id" "$app_dir"
 fi
 
 if [[ "${ONLY_ACTIVE_ARCH:-YES}" == "NO" ]]; then

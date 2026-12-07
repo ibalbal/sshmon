@@ -33,7 +33,7 @@ struct AccountSettingsView: View {
     }
 
     private var urlValidation: ServerAddressValidationResult {
-        WatchEndpoint.validateServerAddress(serverURLInput)
+        HostSnapshotEndpoint.validateServerAddress(serverURLInput)
     }
 
     private var canSubmitAuth: Bool {
@@ -133,7 +133,7 @@ struct AccountSettingsView: View {
 
     private func loggedInForm(bundle: MobileAuthBundle) -> some View {
         Form {
-            if WatchEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
+            if HostSnapshotEndpoint.isInsecurePublicHTTP(bundle.serverUrl) {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(alignment: .top, spacing: 8) {
@@ -160,8 +160,8 @@ struct AccountSettingsView: View {
                 detailRow("服务端点", bundle.serverUrl)
                 detailRow(
                     "传输加密",
-                    WatchEndpoint.isEncrypted(bundle.serverUrl) ? "已加密 (HTTPS)" : "未加密 (HTTP)",
-                    valueColor: WatchEndpoint.isEncrypted(bundle.serverUrl) ? MobilePalette.pulse : MobilePalette.amber
+                    HostSnapshotEndpoint.isEncrypted(bundle.serverUrl) ? "已加密 (HTTPS)" : "未加密 (HTTP)",
+                    valueColor: HostSnapshotEndpoint.isEncrypted(bundle.serverUrl) ? MobilePalette.pulse : MobilePalette.amber
                 )
                 detailRow("连线状态", authStore.daemonStatus.signalConnected ? "在线连接" : "重连中")
                 NavigationLink {
@@ -220,7 +220,7 @@ struct AccountSettingsView: View {
             usernameInput = bundle.user.username
         }
         if serverURLInput.isEmpty || serverURLInput == Self.defaultServerURL {
-            let host = WatchEndpoint.displayHost(from: bundle.serverUrl)
+            let host = HostSnapshotEndpoint.displayHost(from: bundle.serverUrl)
             let isIPv4 = host.split(separator: ":").first.map { part in
                 part.split(separator: ".").count == 4 && part.allSatisfy({ $0.isNumber || $0 == "." })
             } ?? false
@@ -231,7 +231,7 @@ struct AccountSettingsView: View {
     }
 
     private func submitAuth() {
-        guard case .valid(let normalizedURL, _) = WatchEndpoint.validateServerAddress(serverURLInput) else {
+        guard case .valid(let normalizedURL, _) = HostSnapshotEndpoint.validateServerAddress(serverURLInput) else {
             return
         }
         focusedField = nil
@@ -257,7 +257,7 @@ struct AccountSettingsView: View {
     }
 
     private func submitTwoFactorCode(_ code: String) async {
-        guard case .valid(let normalizedURL, _) = WatchEndpoint.validateServerAddress(serverURLInput) else {
+        guard case .valid(let normalizedURL, _) = HostSnapshotEndpoint.validateServerAddress(serverURLInput) else {
             return
         }
         let cleanUser = usernameInput.trimmingCharacters(in: .whitespacesAndNewlines)

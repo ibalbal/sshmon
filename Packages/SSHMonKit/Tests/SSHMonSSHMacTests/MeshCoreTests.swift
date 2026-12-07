@@ -109,43 +109,45 @@ final class MeshCoreTests: XCTestCase {
     func testMeshShareLinkParserHandlesRawCodesAndDeepLinksSecurely() throws {
         // Raw code
         XCTAssertEqual(
-            MeshShareLinkParser.parse("  sm-8k2p-9x4a \n"),
-            MeshParsedShareLink(code: "SM-8K2P-9X4A", serverURL: nil)
+            MeshShareLinkParser.parse("  at-8k2p-9x4a \n"),
+            MeshParsedShareLink(code: "AT-8K2P-9X4A", serverURL: nil)
         )
 
         // Deep link without server
-        let bareURL = try XCTUnwrap(URL(string: "sshmon://share/SM-8K2P-9X4A"))
+        let bareURL = try XCTUnwrap(URL(string: "airtty://share/AT-8K2P-9X4A"))
         XCTAssertEqual(
             MeshShareLinkParser.parse(bareURL),
-            MeshParsedShareLink(code: "SM-8K2P-9X4A", serverURL: nil)
+            MeshParsedShareLink(code: "AT-8K2P-9X4A", serverURL: nil)
         )
 
         // Deep link with server query parameter
-        let fullString = "sshmon://share/sm-8k2p-9x4a?server=https%3A%2F%2Fmesh.sshmon.app%2F"
+        let fullString = "airtty://share/at-8k2p-9x4a?server=https%3A%2F%2Fmesh.sshmon.app%2F"
         XCTAssertEqual(
             MeshShareLinkParser.parse(fullString),
-            MeshParsedShareLink(code: "SM-8K2P-9X4A", serverURL: "https://mesh.sshmon.app")
+            MeshParsedShareLink(code: "AT-8K2P-9X4A", serverURL: "https://mesh.sshmon.app")
         )
 
         // Local dev HTTP server
-        let devString = "sshmon://share/SM-1234-ABCD?server=http://127.0.0.1:8090/"
+        let devString = "airtty://share/AT-1234-ABCD?server=http://127.0.0.1:8090/"
         XCTAssertEqual(
             MeshShareLinkParser.parse(devString),
-            MeshParsedShareLink(code: "SM-1234-ABCD", serverURL: "http://127.0.0.1:8090")
+            MeshParsedShareLink(code: "AT-1234-ABCD", serverURL: "http://127.0.0.1:8090")
         )
 
-        // Reject invalid codes, host URLs, embedded credentials, and unsafe server schemes
+        // Reject legacy prefix/scheme, invalid codes, host URLs, embedded credentials, and unsafe server schemes
         XCTAssertNil(MeshShareLinkParser.parse(""))
         XCTAssertNil(MeshShareLinkParser.parse("INVALID-CODE"))
-        XCTAssertNil(MeshShareLinkParser.parse("SM-8K2P-9X4A;id"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://host/11111111-1111-1111-1111-111111111111"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://user:pass@share/SM-8K2P-9X4A"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=file:///etc/passwd"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=javascript:alert(1)"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=https://user:secret@mesh.sshmon.app"))
+        XCTAssertNil(MeshShareLinkParser.parse("SM-8K2P-9X4A"))
+        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/AT-8K2P-9X4A"))
+        XCTAssertNil(MeshShareLinkParser.parse("AT-8K2P-9X4A;id"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://host/11111111-1111-1111-1111-111111111111"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://user:pass@share/AT-8K2P-9X4A"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://share/AT-8K2P-9X4A?server=file:///etc/passwd"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://share/AT-8K2P-9X4A?server=javascript:alert(1)"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://share/AT-8K2P-9X4A?server=https://user:secret@mesh.sshmon.app"))
         // Cleartext http:// MUST be rejected for non-loopback public domains!
         XCTAssertNil(MeshShareLinkParser.validateServerURL("http://mesh.public-attacker.example:8090"))
-        XCTAssertNil(MeshShareLinkParser.parse("sshmon://share/SM-8K2P-9X4A?server=http://mesh.public-attacker.example"))
+        XCTAssertNil(MeshShareLinkParser.parse("airtty://share/AT-8K2P-9X4A?server=http://mesh.public-attacker.example"))
         XCTAssertEqual(MeshShareLinkParser.validateServerURL("https://mesh.sshmon.app/"), "https://mesh.sshmon.app")
         XCTAssertEqual(MeshShareLinkParser.validateServerURL("http://localhost:8090/"), "http://localhost:8090")
     }
@@ -381,7 +383,7 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(pinged.rttMillis, 24)
 
         do {
-            _ = try await client.redeemShare(serverURL: "https://mesh.sshmon.app", code: "SM-8K2P-9X4A")
+            _ = try await client.redeemShare(serverURL: "https://mesh.sshmon.app", code: "AT-8K2P-9X4A")
             XCTFail("Expected 400 error")
         } catch let error as MeshIPCError {
             XCTAssertEqual(error, .apiError(statusCode: 400, message: "共享码已超过最大使用次数"))

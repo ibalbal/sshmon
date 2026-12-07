@@ -541,7 +541,7 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 	switch driver {
 	case "sqlite", "sqlite3":
 		if dbDSN == "" {
-			dbDSN = "./data/sshmon.db"
+			dbDSN = "./data/" + proto.DefaultDBFileName
 		}
 		if dbDSN != ":memory:" && !strings.HasPrefix(dbDSN, "file:") {
 			dir := filepath.Dir(dbDSN)

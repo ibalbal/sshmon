@@ -10,7 +10,7 @@ final class SSHRuntimeServicesTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let khFile = dir.appendingPathComponent("SSHMon/known_hosts")
+        let khFile = dir.appendingPathComponent("AirTTY/known_hosts")
         SSHKnownHostsStore.ensurePrepared(at: khFile)
         XCTAssertTrue(FileManager.default.fileExists(atPath: khFile.path))
 

@@ -424,8 +424,8 @@ private final class HostSSHStubMeshIPCClient: MeshIPCClientProtocol, @unchecked 
             createdShares.append(createRequest)
             return MeshShareCodeInfo(
                 id: "share-test-1",
-                code: "SM-TEST-1234",
-                shareUrl: "sshmon://share/SM-TEST-1234",
+                code: "AT-TEST-1234",
+                shareUrl: "airtty://share/AT-TEST-1234",
                 nodeId: createRequest.nodeId,
                 allowHostMetrics: createRequest.allowHostMetrics,
                 allowHostPTY: createRequest.allowHostPTY,

@@ -37,7 +37,7 @@ final class PolicyStubMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable 
     }
 
     func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-        MeshShareCodeInfo(id: "s", code: "SM-0000-0000", shareUrl: "sshmon://share/SM-0000-0000", nodeId: createRequest.nodeId)
+        MeshShareCodeInfo(id: "s", code: "AT-0000-0000", shareUrl: "airtty://share/AT-0000-0000", nodeId: createRequest.nodeId)
     }
 
     func revokeShare(shareID: String, timeout: TimeInterval) async throws {}

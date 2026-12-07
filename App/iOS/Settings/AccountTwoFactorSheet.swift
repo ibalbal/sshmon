@@ -28,7 +28,7 @@ struct AccountTwoFactorSheet: View {
     }
 
     private var serverHostLabel: String {
-        let host = WatchEndpoint.displayHost(from: serverAddress)
+        let host = HostSnapshotEndpoint.displayHost(from: serverAddress)
         return host.isEmpty ? serverAddress : host
     }
 

@@ -644,7 +644,7 @@
 				INFOPLIST_FILE = "Config/macOSWidget-Info.plist";
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_WIDGET_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonWidget;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -671,7 +671,7 @@
 				);
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_TESTS_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonAppTests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -748,7 +748,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.askpass;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_ASKPASS_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonAskpass;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -771,7 +771,7 @@
 				INFOPLIST_FILE = "Config/macOSWidget-Info.plist";
 				ONLY_ACTIVE_ARCH = NO;
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.widgets;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_WIDGET_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonWidget;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -841,7 +841,7 @@
 					Security,
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = SSHMonApp;
 				PRODUCT_NAME = "SSH Mon";
 				SDKROOT = macosx;
@@ -865,7 +865,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.askpass;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_ASKPASS_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonAskpass;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -891,7 +891,7 @@
 				);
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_SWIFT_FLAGS = "$(inherited) -disable-sandbox";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_TESTS_BUNDLE_ID)";
 				PRODUCT_NAME = SSHMonAppTests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1015,7 +1015,7 @@
 					Security,
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited)";
-				PRODUCT_BUNDLE_IDENTIFIER = com.sshmon.mac;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(AIRTTY_MAC_BUNDLE_ID)";
 				PRODUCT_MODULE_NAME = SSHMonApp;
 				PRODUCT_NAME = "SSH Mon";
 				SDKROOT = macosx;

@@ -5,6 +5,20 @@ MACOSX_DEPLOYMENT_TARGET = 15.0
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
 SWIFT_VERSION = 6.0
 SWIFT_EMIT_LOC_STRINGS = YES
+// Centralized provisional brand identifiers (AirTTY — Master Plan D1 / N1, Sec 8.2).
+// Keep synchronized with mesh/proto/brand.go and Packages/SSHMonKit/Sources/SSHMonShared/BrandConstants.swift.
+AIRTTY_DISPLAY_NAME = AirTTY
+AIRTTY_SLUG = airtty
+AIRTTY_URL_SCHEME = airtty
+AIRTTY_BONJOUR_SERVICE = _airtty-mesh._udp
+AIRTTY_BUNDLE_ID_PREFIX = com.airtty
+AIRTTY_MAC_BUNDLE_ID = $(AIRTTY_BUNDLE_ID_PREFIX).mac
+AIRTTY_MAC_ASKPASS_BUNDLE_ID = $(AIRTTY_MAC_BUNDLE_ID).askpass
+AIRTTY_MAC_NETD_BUNDLE_ID = $(AIRTTY_MAC_BUNDLE_ID).netd
+AIRTTY_MAC_WIDGET_BUNDLE_ID = $(AIRTTY_MAC_BUNDLE_ID).widgets
+AIRTTY_MAC_TESTS_BUNDLE_ID = $(AIRTTY_MAC_BUNDLE_ID).tests
+AIRTTY_IOS_BUNDLE_ID = $(AIRTTY_BUNDLE_ID_PREFIX).ios
+AIRTTY_IOS_KEYCHAIN_GROUP = $(AIRTTY_IOS_BUNDLE_ID).shared
 // Sandboxed CLI scripts build with CODE_SIGNING_ALLOWED=NO; signed Release archives omit -disable-sandbox.
 SSHMON_SANDBOX_SWIFT_FLAGS_NO = -disable-sandbox
 SSHMON_SANDBOX_SWIFT_FLAGS_YES =
@@ -14,7 +28,7 @@ ENABLE_DEBUG_DYLIB = NO
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 ALWAYS_SEARCH_USER_PATHS = NO
 DEVELOPMENT_TEAM =
-SSHMON_IOS_BUNDLE_ID = com.sshmon.ios
+SSHMON_IOS_BUNDLE_ID = $(AIRTTY_IOS_BUNDLE_ID)
 // Dual-track macOS distribution switch (see Config/README.md):
 //   NO  (default, Primary Track — Official Website Direct Developer ID): Non-sandboxed,
 //       Hardened Runtime + notarization ready, embeds Contents/Helpers/{sshmon-netd,SSHMonAskpass}
@@ -26,7 +40,7 @@ SSHMON_MAS_BUILD = NO
 SSHMON_MAS_SWIFT_FLAGS_YES = SSHMON_MAS
 SSHMON_MAS_SWIFT_FLAGS_NO =
 SSHMON_APP_GROUP =
-SSHMON_IOS_GROUP = group.com.sshmon.ios
+SSHMON_IOS_GROUP = group.$(AIRTTY_IOS_BUNDLE_ID)
 SSHMON_APP_ENTITLEMENTS_NO = Config/macOS.entitlements
 SSHMON_APP_ENTITLEMENTS_YES = Config/macOS-MAS.entitlements
 SSHMON_APP_ENTITLEMENTS = $(SSHMON_APP_ENTITLEMENTS_$(SSHMON_MAS_BUILD))

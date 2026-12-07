@@ -1,4 +1,5 @@
 import AppKit
+import SSHMonShared
 import SwiftUI
 
 @main
@@ -6,7 +7,7 @@ struct SSHMonMacApp: App {
     @NSApplicationDelegateAdaptor(ApplicationDelegate.self) private var appDelegate
 
     static var demoMode: Bool {
-        CommandLine.arguments.contains("--demo") || Bundle.main.bundleIdentifier == "com.sshmon.mac.demo"
+        CommandLine.arguments.contains("--demo") || Bundle.main.bundleIdentifier == BrandConstants.macDemoBundleID
     }
 
     init() {

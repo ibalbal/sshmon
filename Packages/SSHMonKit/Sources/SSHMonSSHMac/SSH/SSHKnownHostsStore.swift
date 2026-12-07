@@ -2,6 +2,7 @@
 import CryptoKit
 import Foundation
 import SSHMonCore
+import SSHMonShared
 
 /// Manages the app-scoped known_hosts store so jump/target HostKeyAlias hashes
 /// do not pollute ~/.ssh/known_hosts, and supports explicit trust reset after OS reinstalls.
@@ -9,7 +10,7 @@ public enum SSHKnownHostsStore {
     public static var defaultKnownHostsURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("SSHMon", isDirectory: true).appendingPathComponent("known_hosts")
+        return base.appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true).appendingPathComponent("known_hosts")
     }
 
     public static func ensurePrepared(at url: URL = defaultKnownHostsURL) {
@@ -84,7 +85,7 @@ public enum SSHKnownHostsStore {
             }
         }
         // ssh-keygen -R leaves a .old backup file next to the target; remove only our appFile backup.
-        if fileURL.lastPathComponent == "known_hosts" && fileURL.path.contains("/SSHMon/") {
+        if fileURL.lastPathComponent == "known_hosts" && fileURL.path.contains("/\(BrandConstants.appSupportDirName)/") {
             let backup = URL(fileURLWithPath: fileURL.path + ".old")
             try? FileManager.default.removeItem(at: backup)
             try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)

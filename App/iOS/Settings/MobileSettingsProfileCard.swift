@@ -7,7 +7,7 @@ struct MobileSettingsProfileCard: View {
     @Environment(AuthStore.self) private var authStore
 
     var body: some View {
-        let encrypted = authStore.authBundle.map { WatchEndpoint.isEncrypted($0.serverUrl) } ?? true
+        let encrypted = authStore.authBundle.map { HostSnapshotEndpoint.isEncrypted($0.serverUrl) } ?? true
         let initial: String = {
             if let name = authStore.authBundle?.user.username.trimmingCharacters(in: .whitespacesAndNewlines),
                let first = name.first {
@@ -24,7 +24,7 @@ struct MobileSettingsProfileCard: View {
                     avatar(initial: initial, encrypted: encrypted)
 
                     if let bundle = authStore.authBundle {
-                        let domain = WatchEndpoint.displayHost(from: bundle.serverUrl)
+                        let domain = HostSnapshotEndpoint.displayHost(from: bundle.serverUrl)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 7) {
                                 Text(bundle.user.username)

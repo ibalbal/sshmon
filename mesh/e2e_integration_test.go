@@ -282,8 +282,8 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	}, &shareInfo); code != http.StatusOK && code != http.StatusCreated {
 		t.Fatalf("create share on macB failed: %d", code)
 	}
-	if !strings.HasPrefix(shareInfo.Code, "SM-") {
-		t.Fatalf("expected SM-XXXX-XXXX share code, got %q", shareInfo.Code)
+	if !strings.HasPrefix(shareInfo.Code, proto.ShareCodePrefix) {
+		t.Fatalf("expected %sXXXX-XXXX share code, got %q", proto.ShareCodePrefix, shareInfo.Code)
 	}
 
 	// Register Bob on MacC and redeem Alice's share code!

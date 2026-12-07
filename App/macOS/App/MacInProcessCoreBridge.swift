@@ -1,7 +1,7 @@
-import Darwin
 import Foundation
 import SSHMonCore
 import SSHMonMobileCore
+import SSHMonShared
 import SSHMonSSHMac
 
 final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable {
@@ -16,60 +16,18 @@ final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport.appendingPathComponent("SSHMon/mesh-inproc", isDirectory: true)
-    }
-
-    static func legacyDaemonStateDirectory() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
-                .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
+        return appSupport
+            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
+            .appendingPathComponent("mesh-inproc", isDirectory: true)
     }
 
     static func defaultDirectClientSSHStateDirectory() -> URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport.appendingPathComponent("SSHMon/ssh-inproc", isDirectory: true)
-    }
-
-    /// Migrates `identity.json` (and companion session/TOFU state) from the legacy `SSHMon/mesh`
-    /// directory into `SSHMon/mesh-inproc` on first run so this Mac preserves a single `nodeId`
-    /// instead of registering a duplicate self-node under the same account.
-    static func migrateLegacyMeshStateIfNeeded(into targetDir: URL, legacyDir: URL? = nil) {
-        let fm = FileManager.default
-        let sourceDir = legacyDir ?? legacyDaemonStateDirectory()
-        guard sourceDir.standardizedFileURL != targetDir.standardizedFileURL else { return }
-
-        let targetIdentity = targetDir.appendingPathComponent("identity.json", isDirectory: false)
-        let sourceIdentity = sourceDir.appendingPathComponent("identity.json", isDirectory: false)
-        guard !fm.fileExists(atPath: targetIdentity.path),
-              isSafeRegularUserFile(at: sourceIdentity.path) else {
-            return
-        }
-
-        try? fm.createDirectory(
-            at: targetDir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: targetDir.path)
-
-        let candidates = ["identity.json", "session.json", "known_peers.json", "net_prefs.json"]
-        for filename in candidates {
-            let src = sourceDir.appendingPathComponent(filename, isDirectory: false)
-            let dst = targetDir.appendingPathComponent(filename, isDirectory: false)
-            guard !fm.fileExists(atPath: dst.path), isSafeRegularUserFile(at: src.path) else { continue }
-            guard let data = try? Data(contentsOf: src), !data.isEmpty else { continue }
-            try? data.write(to: dst, options: .atomic)
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dst.path)
-        }
-    }
-
-    private static func isSafeRegularUserFile(at path: String) -> Bool {
-        var st = stat()
-        guard Darwin.lstat(path, &st) == 0 else { return false }
-        return (st.st_mode & S_IFMT) == S_IFREG && st.st_uid == getuid()
+        return appSupport
+            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
+            .appendingPathComponent("ssh-inproc", isDirectory: true)
     }
 
     @discardableResult
@@ -134,9 +92,6 @@ final class MacInProcessCoreBridge: SSHInProcessCoreBackend, @unchecked Sendable
             attributes: [.posixPermissions: 0o700]
         )
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dirURL.path)
-        if dirURL.standardizedFileURL == Self.defaultStateDirectory().standardizedFileURL {
-            Self.migrateLegacyMeshStateIfNeeded(into: dirURL)
-        }
 
         let raw = consumeCString {
             stateDirectory.withCString { SMMobile_Init($0) }

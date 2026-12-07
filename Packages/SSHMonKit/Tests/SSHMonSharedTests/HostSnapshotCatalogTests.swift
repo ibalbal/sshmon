@@ -2,10 +2,10 @@ import Foundation
 import XCTest
 @testable import SSHMonShared
 
-final class WatchTransportTests: XCTestCase {
+final class HostSnapshotCatalogTests: XCTestCase {
     func testEndpointAllowsLoopbackLANmDNSTailscaleAndRejectsUnsafeURLs() throws {
-        XCTAssertEqual(try WatchEndpoint.url(from: "http://mac.local:18765").absoluteString, "http://mac.local:18765/v1/snapshots")
-        XCTAssertEqual(try WatchEndpoint.url(from: "https://monitor.example.com/").path, WatchCatalog.path)
+        XCTAssertEqual(try HostSnapshotEndpoint.url(from: "http://mac.local:18765").absoluteString, "http://mac.local:18765/v1/snapshots")
+        XCTAssertEqual(try HostSnapshotEndpoint.url(from: "https://monitor.example.com/").path, HostSnapshotCatalog.path)
 
         let allowedHTTPAddresses: [(input: String, expectedURL: String)] = [
             ("http://127.0.0.1:8090", "http://127.0.0.1:8090/v1/snapshots"),
@@ -16,11 +16,11 @@ final class WatchTransportTests: XCTestCase {
             ("http://100.127.255.254:8090", "http://100.127.255.254:8090/v1/snapshots"),
         ]
         for entry in allowedHTTPAddresses {
-            XCTAssertEqual(try WatchEndpoint.url(from: entry.input).absoluteString, entry.expectedURL, entry.input)
+            XCTAssertEqual(try HostSnapshotEndpoint.url(from: entry.input).absoluteString, entry.expectedURL, entry.input)
         }
 
         for host in ["10.0.0.1", "172.16.2.1", "172.31.255.1", "192.168.1.9"] {
-            XCTAssertNoThrow(try WatchEndpoint.url(from: "http://\(host):18765"), host)
+            XCTAssertNoThrow(try HostSnapshotEndpoint.url(from: "http://\(host):18765"), host)
         }
 
         let rejectedAddresses = [
@@ -49,44 +49,44 @@ final class WatchTransportTests: XCTestCase {
             "",
         ]
         for address in rejectedAddresses {
-            XCTAssertThrowsError(try WatchEndpoint.url(from: address), address)
-            XCTAssertThrowsError(try WatchEndpoint.normalizedBaseURL(from: address), address)
+            XCTAssertThrowsError(try HostSnapshotEndpoint.url(from: address), address)
+            XCTAssertThrowsError(try HostSnapshotEndpoint.normalizedBaseURL(from: address), address)
         }
     }
 
     func testEndpointNormalizationPreservesReverseProxySubpathAndDisplayHost() throws {
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "https://mesh.example.com/"), "https://mesh.example.com")
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "https://mesh.example.com/v1/snapshots"), "https://mesh.example.com")
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "http://192.168.1.20:8080/"), "http://192.168.1.20:8080")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "https://mesh.example.com/"), "https://mesh.example.com")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "https://mesh.example.com/v1/snapshots"), "https://mesh.example.com")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "http://192.168.1.20:8080/"), "http://192.168.1.20:8080")
 
         // Reverse-proxy subpath preservation & idempotent normalization
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/"), "https://mesh.example.com/sshmon")
-        XCTAssertEqual(try WatchEndpoint.url(from: "https://mesh.example.com/sshmon/").absoluteString, "https://mesh.example.com/sshmon/v1/snapshots")
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/v1/snapshots"), "https://mesh.example.com/sshmon")
-        XCTAssertEqual(try WatchEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/v1/snapshots/"), "https://mesh.example.com/sshmon")
-        XCTAssertEqual(try WatchEndpoint.url(from: "https://mesh.example.com/sshmon/v1/snapshots").absoluteString, "https://mesh.example.com/sshmon/v1/snapshots")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/"), "https://mesh.example.com/sshmon")
+        XCTAssertEqual(try HostSnapshotEndpoint.url(from: "https://mesh.example.com/sshmon/").absoluteString, "https://mesh.example.com/sshmon/v1/snapshots")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/v1/snapshots"), "https://mesh.example.com/sshmon")
+        XCTAssertEqual(try HostSnapshotEndpoint.normalizedBaseURL(from: "https://mesh.example.com/sshmon/v1/snapshots/"), "https://mesh.example.com/sshmon")
+        XCTAssertEqual(try HostSnapshotEndpoint.url(from: "https://mesh.example.com/sshmon/v1/snapshots").absoluteString, "https://mesh.example.com/sshmon/v1/snapshots")
 
-        XCTAssertEqual(WatchEndpoint.displayHost(from: "https://mesh.example.com"), "mesh.example.com")
-        XCTAssertEqual(WatchEndpoint.displayHost(from: "https://mesh.example.com:8443/sshmon"), "mesh.example.com:8443")
+        XCTAssertEqual(HostSnapshotEndpoint.displayHost(from: "https://mesh.example.com"), "mesh.example.com")
+        XCTAssertEqual(HostSnapshotEndpoint.displayHost(from: "https://mesh.example.com:8443/sshmon"), "mesh.example.com:8443")
     }
 
     func testCatalogRoundTripPreservesMissingReadingsAndRejectsInvalidCatalogs() throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
         let host = HostSnapshot(hostID: UUID(), name: "生产机", status: .disconnected, sampledAt: date, cpuPercent: 0)
-        let catalog = WatchCatalog(hosts: [host], generatedAt: date)
-        let decoded = try WatchCatalog.decode(catalog.encoded())
+        let catalog = HostSnapshotCatalog(hosts: [host], generatedAt: date)
+        let decoded = try HostSnapshotCatalog.decode(catalog.encoded())
         XCTAssertEqual(decoded, catalog)
         XCTAssertEqual(decoded.hosts[0].cpuPercent, 0)
         XCTAssertNil(decoded.hosts[0].memoryPercent)
         XCTAssertTrue(decoded.hosts[0].isStale(at: date))
-        XCTAssertThrowsError(try WatchCatalog(hosts: [host, host]).encoded())
+        XCTAssertThrowsError(try HostSnapshotCatalog(hosts: [host, host]).encoded())
         var invalid = catalog
         invalid.schemaVersion = 2
         XCTAssertThrowsError(try invalid.encoded())
         var hostInvalid = host
         hostInvalid.cpuPercent = 101
-        XCTAssertThrowsError(try WatchCatalog(hosts: [hostInvalid]).encoded())
-        XCTAssertThrowsError(try WatchCatalog.decode(Data(repeating: 32, count: WatchCatalog.maximumBytes + 1)))
+        XCTAssertThrowsError(try HostSnapshotCatalog(hosts: [hostInvalid]).encoded())
+        XCTAssertThrowsError(try HostSnapshotCatalog.decode(Data(repeating: 32, count: HostSnapshotCatalog.maximumBytes + 1)))
     }
 
     func testHostSnapshotPreservesCompoundZWJEmojiAndSanitizesControlAndBidiCharacters() throws {
@@ -103,8 +103,8 @@ final class WatchTransportTests: XCTestCase {
         XCTAssertEqual(emojiHost.name, emojiName)
         XCTAssertTrue(emojiHost.isValid)
 
-        let emojiCatalogData = try WatchCatalog(hosts: [emojiHost], generatedAt: sampledAt).encoded()
-        let decodedEmojiCatalog = try WatchCatalog.decode(emojiCatalogData)
+        let emojiCatalogData = try HostSnapshotCatalog(hosts: [emojiHost], generatedAt: sampledAt).encoded()
+        let decodedEmojiCatalog = try HostSnapshotCatalog.decode(emojiCatalogData)
         XCTAssertEqual(decodedEmojiCatalog.hosts.first?.name, emojiName)
         XCTAssertTrue(decodedEmojiCatalog.hosts[0].isValid)
 
@@ -114,7 +114,7 @@ final class WatchTransportTests: XCTestCase {
         XCTAssertEqual(sanitizedInit.name, "node01")
         XCTAssertTrue(sanitizedInit.isValid)
 
-        // Raw JSON decode sanitizes untrusted control/bidi scalars without failing WatchCatalog.decode.
+        // Raw JSON decode sanitizes untrusted control/bidi scalars without failing HostSnapshotCatalog.decode.
         let hostID1 = UUID()
         let hostID2 = UUID()
         let rawCatalogJSON: [String: Any] = [
@@ -140,7 +140,7 @@ final class WatchTransportTests: XCTestCase {
             ],
         ]
         let rawData = try JSONSerialization.data(withJSONObject: rawCatalogJSON)
-        let decodedDirtyCatalog = try WatchCatalog.decode(rawData)
+        let decodedDirtyCatalog = try HostSnapshotCatalog.decode(rawData)
         XCTAssertTrue(decodedDirtyCatalog.isValid)
         XCTAssertEqual(decodedDirtyCatalog.hosts.count, 2)
         XCTAssertEqual(decodedDirtyCatalog.hosts[0].name, "node01")
@@ -181,53 +181,53 @@ final class WatchTransportTests: XCTestCase {
     func testServerAddressValidationRejectsPublicHTTPAllowsLANAndAutoPrependsHTTPS() {
         // Bare domain automatically prepends https://
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("api.sshmon.com"),
+            HostSnapshotEndpoint.validateServerAddress("api.sshmon.com"),
             .valid(normalizedURL: "https://api.sshmon.com", autoPrependedHTTPS: true)
         )
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("api.sshmon.com/sshmon/"),
+            HostSnapshotEndpoint.validateServerAddress("api.sshmon.com/sshmon/"),
             .valid(normalizedURL: "https://api.sshmon.com/sshmon", autoPrependedHTTPS: true)
         )
 
         // Explicit HTTPS accepted without prepending
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("https://api.sshmon.com/"),
+            HostSnapshotEndpoint.validateServerAddress("https://api.sshmon.com/"),
             .valid(normalizedURL: "https://api.sshmon.com", autoPrependedHTTPS: false)
         )
 
         // Private LAN / mDNS / Tailscale HTTP allowed
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("http://192.168.1.20:8090"),
+            HostSnapshotEndpoint.validateServerAddress("http://192.168.1.20:8090"),
             .valid(normalizedURL: "http://192.168.1.20:8090", autoPrependedHTTPS: false)
         )
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("http://mac.local:8090"),
+            HostSnapshotEndpoint.validateServerAddress("http://mac.local:8090"),
             .valid(normalizedURL: "http://mac.local:8090", autoPrependedHTTPS: false)
         )
         XCTAssertEqual(
-            WatchEndpoint.validateServerAddress("http://100.64.0.1:8090"),
+            HostSnapshotEndpoint.validateServerAddress("http://100.64.0.1:8090"),
             .valid(normalizedURL: "http://100.64.0.1:8090", autoPrependedHTTPS: false)
         )
 
         // Public HTTP rejected with Chinese reason
-        let publicIPResult = WatchEndpoint.validateServerAddress("http://203.0.113.10:8090")
+        let publicIPResult = HostSnapshotEndpoint.validateServerAddress("http://203.0.113.10:8090")
         XCTAssertFalse(publicIPResult.isValid)
         XCTAssertTrue(publicIPResult.errorReason?.contains("HTTPS") == true)
 
-        let publicDomainResult = WatchEndpoint.validateServerAddress("http://api.sshmon.com")
+        let publicDomainResult = HostSnapshotEndpoint.validateServerAddress("http://api.sshmon.com")
         XCTAssertFalse(publicDomainResult.isValid)
         XCTAssertTrue(publicDomainResult.errorReason?.contains("HTTPS") == true)
 
-        XCTAssertEqual(WatchEndpoint.validateServerAddress("   "), .empty)
+        XCTAssertEqual(HostSnapshotEndpoint.validateServerAddress("   "), .empty)
 
         // Insecure saved address detector
-        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://203.0.113.10:8090"))
-        XCTAssertTrue(WatchEndpoint.isInsecurePublicHTTP("http://api.sshmon.com"))
-        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("https://api.sshmon.com"))
-        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://192.168.1.20:8090"))
-        XCTAssertFalse(WatchEndpoint.isInsecurePublicHTTP("http://mac.local:8090"))
-        XCTAssertTrue(WatchEndpoint.isEncrypted("https://api.sshmon.com"))
-        XCTAssertFalse(WatchEndpoint.isEncrypted("http://203.0.113.10:8090"))
+        XCTAssertTrue(HostSnapshotEndpoint.isInsecurePublicHTTP("http://203.0.113.10:8090"))
+        XCTAssertTrue(HostSnapshotEndpoint.isInsecurePublicHTTP("http://api.sshmon.com"))
+        XCTAssertFalse(HostSnapshotEndpoint.isInsecurePublicHTTP("https://api.sshmon.com"))
+        XCTAssertFalse(HostSnapshotEndpoint.isInsecurePublicHTTP("http://192.168.1.20:8090"))
+        XCTAssertFalse(HostSnapshotEndpoint.isInsecurePublicHTTP("http://mac.local:8090"))
+        XCTAssertTrue(HostSnapshotEndpoint.isEncrypted("https://api.sshmon.com"))
+        XCTAssertFalse(HostSnapshotEndpoint.isEncrypted("http://203.0.113.10:8090"))
     }
 
     func testFleetPollingPolicyVisibilityToIntervalMapping() {

@@ -14,6 +14,8 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/argon2"
+
+	"sshmon/mesh/proto"
 )
 
 const (
@@ -96,7 +98,7 @@ func issueAccessToken(user *UserModel, priv ed25519.PrivateKey, now time.Time) (
 			Subject:   user.ID,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(exp),
-			Issuer:    "sshmon-server",
+			Issuer:    proto.ServerIssuerName,
 		},
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
@@ -141,22 +143,22 @@ func hashRefreshToken(rawToken string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// GenerateShareCode creates an unambiguous code shaped SM-XXXX-XXXX.
+// GenerateShareCode creates an unambiguous code shaped <ShareCodePrefix>XXXX-XXXX (e.g. AT-XXXX-XXXX).
 func GenerateShareCode() (string, error) {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", err
 	}
-	var out [12]byte
-	out[0] = 'S'
-	out[1] = 'M'
-	out[2] = '-'
+	prefix := proto.ShareCodePrefix
+	out := make([]byte, len(prefix)+9)
+	copy(out, prefix)
+	offset := len(prefix)
 	for i := 0; i < 4; i++ {
-		out[3+i] = shareCodeAlphabet[int(b[i])%len(shareCodeAlphabet)]
+		out[offset+i] = shareCodeAlphabet[int(b[i])%len(shareCodeAlphabet)]
 	}
-	out[7] = '-'
+	out[offset+4] = '-'
 	for i := 0; i < 4; i++ {
-		out[8+i] = shareCodeAlphabet[int(b[4+i])%len(shareCodeAlphabet)]
+		out[offset+5+i] = shareCodeAlphabet[int(b[4+i])%len(shareCodeAlphabet)]
 	}
-	return string(out[:]), nil
+	return string(out), nil
 }

@@ -498,7 +498,7 @@ func TestShareRedeemLimitsGrantTicketsAndRevokePush(t *testing.T) {
 	}, &share); st != http.StatusOK {
 		t.Fatalf("create share failed: %d", st)
 	}
-	if !strings.HasPrefix(share.Code, "SM-") || len(share.Code) != 12 {
+	if !strings.HasPrefix(share.Code, proto.ShareCodePrefix) || len(share.Code) != len(proto.ShareCodePrefix)+9 {
 		t.Fatalf("unexpected share code format: %q", share.Code)
 	}
 	if !strings.HasPrefix(share.ShareURL, "sshmon://share/"+share.Code+"?server=") {

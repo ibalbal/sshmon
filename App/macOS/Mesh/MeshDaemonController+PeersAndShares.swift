@@ -1,5 +1,6 @@
 import Foundation
 import SSHMonCore
+import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
@@ -280,11 +281,11 @@ extension MeshDaemonController {
         }
 
         if isDemo {
-            let code = "SM-DEMO-2026"
+            let code = "\(BrandConstants.shareCodePrefix)DEMO-2026"
             let share = MeshShareCodeInfo(
                 id: UUID().uuidString,
                 code: code,
-                shareUrl: "sshmon://share/\(code)?server=\(status.serverUrl)",
+                shareUrl: BrandConstants.shareURLString(code: code, serverURL: status.serverUrl),
                 nodeId: status.selfNodeId,
                 nodeName: "本机 Mac Studio",
                 ownerUserId: status.user?.id ?? "u-demo",
@@ -430,7 +431,7 @@ extension MeshDaemonController {
         }
         if status.loggedIn {
             Task { [weak self] in
-                await self?.redeemShareInput(link.serverURL != nil ? "sshmon://share/\(link.code)?server=\(link.serverURL!)" : link.code)
+                await self?.redeemShareInput(link.serverURL != nil ? BrandConstants.shareURLString(code: link.code, serverURL: link.serverURL) : link.code)
             }
         } else {
             setBanner("已暂存共享码 \(link.code)，请先登录账号以完成自动接入。", isError: false)

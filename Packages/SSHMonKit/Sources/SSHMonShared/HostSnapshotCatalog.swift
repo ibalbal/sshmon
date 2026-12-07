@@ -1,7 +1,7 @@
 import Foundation
 
 /// Transport shared by the Mac publisher and iOS clients/widgets. Never contains SSH configuration.
-public struct WatchCatalog: Codable, Equatable, Sendable {
+public struct HostSnapshotCatalog: Codable, Equatable, Sendable {
     public var schemaVersion: Int = 1
     public var generatedAt: Date
     public var hosts: [HostSnapshot]
@@ -19,25 +19,25 @@ public struct WatchCatalog: Codable, Equatable, Sendable {
     }
 
     public func encoded() throws -> Data {
-        guard isValid else { throw WatchTransportError.invalidData }
+        guard isValid else { throw HostSnapshotTransportError.invalidData }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .millisecondsSince1970
         let data = try encoder.encode(self)
-        guard data.count <= Self.maximumBytes else { throw WatchTransportError.invalidData }
+        guard data.count <= Self.maximumBytes else { throw HostSnapshotTransportError.invalidData }
         return data
     }
 
-    public static func decode(_ data: Data) throws -> WatchCatalog {
-        guard data.count <= maximumBytes else { throw WatchTransportError.invalidData }
+    public static func decode(_ data: Data) throws -> HostSnapshotCatalog {
+        guard data.count <= maximumBytes else { throw HostSnapshotTransportError.invalidData }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
         let value = try decoder.decode(Self.self, from: data)
-        guard value.isValid else { throw WatchTransportError.invalidData }
+        guard value.isValid else { throw HostSnapshotTransportError.invalidData }
         return value
     }
 }
 
-public enum WatchTransportError: Error, LocalizedError {
+public enum HostSnapshotTransportError: Error, LocalizedError {
     case invalidAddress, invalidData, unauthorized, serverUnavailable
     public var errorDescription: String? {
         switch self {
@@ -49,22 +49,22 @@ public enum WatchTransportError: Error, LocalizedError {
     }
 }
 
-public enum WatchEndpoint {
+public enum HostSnapshotEndpoint {
     /// HTTP is deliberately limited to loopback, mDNS, private LAN, and Tailscale/CGNAT addresses.
     /// Public endpoints require TLS. Clean reverse-proxy base paths (e.g. `https://example.com/sshmon`) are preserved.
     public static func url(from address: String) throws -> URL {
         let basePrefix = try validatedBaseComponents(from: address)
         var parts = basePrefix
         let prefixPath = parts.path
-        parts.path = prefixPath.isEmpty ? WatchCatalog.path : (prefixPath + WatchCatalog.path)
-        guard let url = parts.url else { throw WatchTransportError.invalidAddress }
+        parts.path = prefixPath.isEmpty ? HostSnapshotCatalog.path : (prefixPath + HostSnapshotCatalog.path)
+        guard let url = parts.url else { throw HostSnapshotTransportError.invalidAddress }
         return url
     }
 
     public static func normalizedBaseURL(from address: String) throws -> String {
         let parts = try validatedBaseComponents(from: address)
         guard let normalized = parts.url?.absoluteString, !normalized.isEmpty else {
-            throw WatchTransportError.invalidAddress
+            throw HostSnapshotTransportError.invalidAddress
         }
         return normalized
     }
@@ -75,7 +75,7 @@ public enum WatchEndpoint {
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
               parts.port.map({ (1...65535).contains($0) }) ?? true,
               scheme == "https" || (scheme == "http" && isLocalHost(host))
-        else { throw WatchTransportError.invalidAddress }
+        else { throw HostSnapshotTransportError.invalidAddress }
 
         var cleanPath = parts.path
         while cleanPath.count > 1 && cleanPath.hasSuffix("/") {
@@ -84,16 +84,16 @@ public enum WatchEndpoint {
         if cleanPath == "/" {
             cleanPath = ""
         }
-        if cleanPath == WatchCatalog.path {
+        if cleanPath == HostSnapshotCatalog.path {
             cleanPath = ""
-        } else if cleanPath.hasSuffix(WatchCatalog.path) {
-            cleanPath = String(cleanPath.dropLast(WatchCatalog.path.count))
+        } else if cleanPath.hasSuffix(HostSnapshotCatalog.path) {
+            cleanPath = String(cleanPath.dropLast(HostSnapshotCatalog.path.count))
         }
         if !cleanPath.isEmpty {
             let segments = cleanPath.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
             guard !segments.isEmpty,
                   segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains("\\") }) else {
-                throw WatchTransportError.invalidAddress
+                throw HostSnapshotTransportError.invalidAddress
             }
         }
 

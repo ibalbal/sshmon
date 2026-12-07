@@ -1,5 +1,6 @@
 import SwiftUI
 import SSHMonCore
+import SSHMonShared
 
 extension MeshNetworkView {
     // MARK: - On-Demand Share Code Creator Sheet
@@ -156,7 +157,7 @@ extension MeshNetworkView {
 
     func generatedShareCallout(_ share: MeshShareCodeInfo) -> some View {
         let resolvedLink = share.shareUrl.isEmpty
-            ? "sshmon://share/\(share.code)?server=\(mesh.status.serverUrl)"
+            ? BrandConstants.shareURLString(code: share.code, serverURL: mesh.status.serverUrl)
             : share.shareUrl
 
         return HStack(spacing: 12) {

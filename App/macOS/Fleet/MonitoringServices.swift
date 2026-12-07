@@ -80,7 +80,7 @@ final class MonitoringServices {
         self.isDemo = isDemo
         options = RuntimeOptions(isDemo: isDemo)
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("SSHMon", isDirectory: true)
+            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
         let groupDirectory = WidgetSnapshotContract.sharedDirectory()
         widgetSharingEnabled = sharedDirectory == nil && groupDirectory != nil
         backend = PersistenceBackend(directory: directory, sharedDirectory: sharedDirectory ?? groupDirectory)

@@ -488,7 +488,7 @@ private final class UpgradeSyncStubMeshIPCClient: MeshIPCClientProtocol, @unchec
     func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-        MeshShareCodeInfo(id: "s1", code: "SM-UPGR-1234", shareUrl: "sshmon://share/SM-UPGR-1234", nodeId: createRequest.nodeId)
+        MeshShareCodeInfo(id: "s1", code: "AT-UPGR-1234", shareUrl: "airtty://share/AT-UPGR-1234", nodeId: createRequest.nodeId)
     }
     func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
     func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}

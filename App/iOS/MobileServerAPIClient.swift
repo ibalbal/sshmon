@@ -248,9 +248,9 @@ public actor MobileServerAPIClient {
         return (data, http)
     }
 
-    public func fetchSnapshots(serverURL: String, accessToken: String) async throws -> WatchCatalog {
+    public func fetchSnapshots(serverURL: String, accessToken: String) async throws -> HostSnapshotCatalog {
         let (data, _) = try await send(baseURL: serverURL, bearer: accessToken, method: "GET", path: "/v1/snapshots")
-        return try WatchCatalog.decode(data)
+        return try HostSnapshotCatalog.decode(data)
     }
 
     public func registerPushToken(serverURL: String, accessToken: String, payload: MobilePushTokenRequest) async throws {

@@ -93,20 +93,22 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testSelfNodeFilteringLegacyMigrationAndSilentMeshServerSyncWithoutAutoMonitoring() async throws {
+    func testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-mesh-sync-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        let legacyDir = tempRoot.appendingPathComponent("legacy-mesh", isDirectory: true)
         let inprocDir = tempRoot.appendingPathComponent("mesh-inproc", isDirectory: true)
-        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(at: inprocDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-        // 1. Legacy identity.json migration preserves single local nodeId
-        let sampleIdentity = Data(#"{"nodeId":"node-this-mac","publicKey":"ed25519-self-pub"}"#.utf8)
-        try sampleIdentity.write(to: legacyDir.appendingPathComponent("identity.json"))
-        MacInProcessCoreBridge.migrateLegacyMeshStateIfNeeded(into: inprocDir, legacyDir: legacyDir)
-        let migrated = try Data(contentsOf: inprocDir.appendingPathComponent("identity.json"))
-        XCTAssertEqual(migrated, sampleIdentity)
+        // 1. Default state directories flow from centralized BrandConstants.appSupportDirName (D4 Clean Reboot)
+        XCTAssertTrue(
+            MacInProcessCoreBridge.defaultStateDirectory().path
+                .hasSuffix("/\(BrandConstants.appSupportDirName)/mesh-inproc")
+        )
+        XCTAssertTrue(
+            MacInProcessCoreBridge.defaultDirectClientSSHStateDirectory().path
+                .hasSuffix("/\(BrandConstants.appSupportDirName)/ssh-inproc")
+        )
 
         // 2. Self-node exclusion + silent remote peer sync without starting monitoring
         let suiteName = "com.sshmon.tests.silentsync.\(UUID().uuidString)"

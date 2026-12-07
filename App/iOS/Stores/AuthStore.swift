@@ -1,4 +1,5 @@
 import SSHMonCore
+import SSHMonShared
 import Foundation
 import Observation
 import UIKit
@@ -297,7 +298,7 @@ public final class AuthStore {
         #else
         let env = "production"
         #endif
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.sshmon.ios"
+        let bundleID = Bundle.main.bundleIdentifier ?? BrandConstants.iosBundleID
         let req = MobilePushTokenRequest(
             deviceToken: hex,
             bundleId: bundleID,

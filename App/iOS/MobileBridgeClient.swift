@@ -17,7 +17,7 @@ public final class MobileBridgeClient: Sendable {
 
     public static func defaultStateDirectoryURL() -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("SSHMonMobileMesh", isDirectory: true)
+            .appendingPathComponent(BrandConstants.iosMobileMeshDirName, isDirectory: true)
     }
 
     /// Persists the Keychain-backed stable device ID into `<stateDir>/device_machine_id` (mode `0600`)

@@ -124,7 +124,7 @@ public final class MobileAppModel {
     /// Persists the current merged host catalog to the shared App Group for iOS Widgets (`SSHMonIOSWidget`).
     private func publishWidgetCatalog() {
         guard authStore.authBundle != nil || !fleetStore.localServers.isEmpty else { return }
-        let catalog = WatchCatalog(hosts: Array(fleetStore.realMergedHosts.prefix(128)))
+        let catalog = HostSnapshotCatalog(hosts: Array(fleetStore.realMergedHosts.prefix(128)))
         guard catalog.isValid else { return }
         MobileAppGroupCache.saveCatalog(catalog)
     }

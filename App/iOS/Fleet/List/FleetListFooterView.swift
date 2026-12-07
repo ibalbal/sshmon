@@ -14,7 +14,7 @@ struct FleetListFooterView: View {
                 return "演示数据"
             }
             if let bundle = authStore.authBundle {
-                let host = WatchEndpoint.displayHost(from: bundle.serverUrl)
+                let host = HostSnapshotEndpoint.displayHost(from: bundle.serverUrl)
                 return host.isEmpty ? "云端" : host
             }
             return "本地 SSH"

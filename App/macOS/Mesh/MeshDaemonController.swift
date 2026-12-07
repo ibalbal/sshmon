@@ -6,6 +6,7 @@ import LocalAuthentication
 import Network
 import Observation
 import SSHMonCore
+import SSHMonShared
 import SSHMonSSHMac
 
 @MainActor
@@ -188,20 +189,11 @@ final class MeshDaemonController {
         if let customStateDirectory {
             self.stateDirectory = customStateDirectory
         } else if resolvedInProcess {
-            let inprocDir = MacInProcessCoreBridge.defaultStateDirectory()
-            if !isDemo {
-                MacInProcessCoreBridge.migrateLegacyMeshStateIfNeeded(into: inprocDir)
-            }
-            self.stateDirectory = inprocDir
+            self.stateDirectory = MacInProcessCoreBridge.defaultStateDirectory()
         } else {
-            let daemonDir = appSupport.appendingPathComponent("SSHMon/mesh", isDirectory: true)
-            if !isDemo {
-                MacInProcessCoreBridge.migrateLegacyMeshStateIfNeeded(
-                    into: daemonDir,
-                    legacyDir: MacInProcessCoreBridge.defaultStateDirectory()
-                )
-            }
-            self.stateDirectory = daemonDir
+            self.stateDirectory = appSupport
+                .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
+                .appendingPathComponent("mesh", isDirectory: true)
         }
 
         let savedURL = isDemo ? nil : defaults.string(forKey: "mesh.server-url.v1")?.trimmingCharacters(in: .whitespacesAndNewlines)

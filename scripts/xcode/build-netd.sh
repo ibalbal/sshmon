@@ -56,6 +56,9 @@ mkdir -p "$helper_dir" "$slice_dir"
 signing_allowed="${CODE_SIGNING_ALLOWED:-YES}"
 sign_id="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$sign_id" ]] || sign_id="-"
+mac_bundle_id="${PRODUCT_BUNDLE_IDENTIFIER:-${AIRTTY_MAC_BUNDLE_ID:-com.airtty.mac}}"
+askpass_bundle_id="${AIRTTY_MAC_ASKPASS_BUNDLE_ID:-${mac_bundle_id}.askpass}"
+netd_bundle_id="${AIRTTY_MAC_NETD_BUNDLE_ID:-${mac_bundle_id}.netd}"
 
 sign_nested_helper() {
   local target_bin="$1"
@@ -81,11 +84,11 @@ sign_nested_helper() {
 if [[ ! -x "$askpass_dst" && -x "$askpass_src" ]]; then
   cp -f "$askpass_src" "$askpass_dst"
   chmod +x "$askpass_dst"
-  sign_nested_helper "$askpass_dst" "com.sshmon.mac.askpass"
+  sign_nested_helper "$askpass_dst" "$askpass_bundle_id"
   echo "note: Restored Contents/Helpers/SSHMonAskpass for Direct Developer ID track"
 fi
 
-fingerprint="${ARCHS:-}|${CONFIGURATION:-}|${ACTION:-}|${MACOSX_DEPLOYMENT_TARGET:-}|${SDKROOT:-}|$signing_allowed|$sign_id"
+fingerprint="${ARCHS:-}|${CONFIGURATION:-}|${ACTION:-}|${MACOSX_DEPLOYMENT_TARGET:-}|${SDKROOT:-}|$signing_allowed|$sign_id|$askpass_bundle_id|$netd_bundle_id"
 
 # Fast path: Go sources and scripts unchanged since the last signed helper -> nothing to rebuild or re-sign.
 if [[ -x "$helper" && -f "$stamp" \
@@ -145,5 +148,5 @@ EOF
 fi
 
 chmod +x "$helper"
-sign_nested_helper "$helper" "com.sshmon.mac.netd"
+sign_nested_helper "$helper" "$netd_bundle_id"
 printf '%s' "$fingerprint" > "$stamp"

@@ -261,7 +261,7 @@ private final class MockSnapshotMeshIPCClient: MeshIPCClientProtocol, @unchecked
         lock.withLock { currentStatus.selfPolicy = policy; return currentStatus }
     }
     func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-        MeshShareCodeInfo(id: "s1", code: "SM-TEST-0001", shareUrl: "sshmon://share/SM-TEST-0001", nodeId: createRequest.nodeId)
+        MeshShareCodeInfo(id: "s1", code: "AT-TEST-0001", shareUrl: "airtty://share/AT-TEST-0001", nodeId: createRequest.nodeId)
     }
     func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
     func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}

@@ -4,11 +4,11 @@ import SSHMonShared
 import WidgetKit
 #endif
 
-/// Shared WatchCatalog cache in the iOS App Group (`$(SSHMON_IOS_GROUP)` / `IOSAppGroup`),
+/// Shared HostSnapshotCatalog cache in the iOS App Group (`$(SSHMON_IOS_GROUP)` / `IOSAppGroup`),
 /// with automatic Application Support fallback for unsigned Simulator development runs.
 public enum MobileAppGroupCache {
     public static let appGroupInfoKey = "IOSAppGroup"
-    public static let catalogFileName = "ios-watch-catalog-v1.json"
+    public static let catalogFileName = "ios-host-snapshot-catalog-v1.json"
 
     public static func configuredGroup(in bundle: Bundle = .main) -> String? {
         for key in [appGroupInfoKey, WidgetSnapshotContract.appGroupInfoKey] {
@@ -29,20 +29,20 @@ public enum MobileAppGroupCache {
         }
         guard allowLocalFallback else { return nil }
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("SSHMonIOSShared", isDirectory: true)
+            .appendingPathComponent(BrandConstants.iosSharedFallbackDirName, isDirectory: true)
     }
 
-    public static func loadCatalog(in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> WatchCatalog? {
+    public static func loadCatalog(in bundle: Bundle = .main, allowLocalFallback: Bool = true) -> HostSnapshotCatalog? {
         guard let dir = containerDirectory(in: bundle, allowLocalFallback: allowLocalFallback) else { return nil }
         let fileURL = dir.appendingPathComponent(catalogFileName)
         guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: WatchCatalog.maximumBytes + 1),
-              data.count <= WatchCatalog.maximumBytes else { return nil }
-        return try? WatchCatalog.decode(data)
+        guard let data = try? handle.read(upToCount: HostSnapshotCatalog.maximumBytes + 1),
+              data.count <= HostSnapshotCatalog.maximumBytes else { return nil }
+        return try? HostSnapshotCatalog.decode(data)
     }
 
-    public static func saveCatalog(_ catalog: WatchCatalog, in bundle: Bundle = .main, reloadWidgets: Bool = true) {
+    public static func saveCatalog(_ catalog: HostSnapshotCatalog, in bundle: Bundle = .main, reloadWidgets: Bool = true) {
         guard catalog.isValid,
               let data = try? catalog.encoded(),
               let dir = containerDirectory(in: bundle, allowLocalFallback: true) else { return }

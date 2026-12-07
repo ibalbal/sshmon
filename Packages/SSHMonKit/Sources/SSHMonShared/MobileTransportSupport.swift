@@ -116,7 +116,7 @@ public enum ServerAddressValidationResult: Equatable, Sendable {
     }
 }
 
-public extension WatchEndpoint {
+public extension HostSnapshotEndpoint {
     /// Validates user-entered server addresses using the same security rules as `normalizedBaseURL`:
     /// - Bare domains/hosts without scheme automatically prepend `https://`
     /// - Public endpoints require `https://`

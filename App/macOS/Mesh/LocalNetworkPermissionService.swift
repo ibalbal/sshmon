@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Network
 import Observation
+import SSHMonShared
 
 /// Manages macOS 15+ Local Network Privacy registration, diagnosis, and Settings deep-link
 /// in the parent `.app` process so child helpers (`ssh`, `sshmon-netd`, and remote/local CLIs)
@@ -17,7 +18,7 @@ final class LocalNetworkPermissionService {
     }
 
     static let shared = LocalNetworkPermissionService()
-    static let bonjourServiceType = "_sshmon-mesh._udp"
+    static let bonjourServiceType = BrandConstants.bonjourServiceType
 
     private(set) var state: AuthorizationState = .unknown
 

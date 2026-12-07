@@ -379,7 +379,7 @@ private final class NodeMgmtStubMeshIPCClient: MeshIPCClientProtocol, @unchecked
     func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-        MeshShareCodeInfo(id: "s", code: "SM-0000-0000", shareUrl: "", nodeId: createRequest.nodeId)
+        MeshShareCodeInfo(id: "s", code: "AT-0000-0000", shareUrl: "", nodeId: createRequest.nodeId)
     }
     func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
     func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}

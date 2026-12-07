@@ -5,11 +5,13 @@ import XCTest
 final class WidgetSnapshotTests: XCTestCase {
     func testDeepLinksRejectConnectionParametersAndMalformedPaths() {
         let id = UUID()
+        XCTAssertEqual(WidgetSnapshotContract.hostURL(id).scheme, BrandConstants.urlScheme)
         XCTAssertEqual(WidgetSnapshotContract.hostID(from: WidgetSnapshotContract.hostURL(id)), id)
-        for value in ["sshmon://host/\(id)?connect=true", "sshmon://host/\(id)#x",
-                      "sshmon://user@host/\(id)", "sshmon://host:22/\(id)",
-                      "sshmon://host/\(id)/", "sshmon://host//\(id)",
-                      "sshmon://connect/\(id)", "https://host/\(id)", "sshmon://host/no"] {
+        for value in ["airtty://host/\(id)?connect=true", "airtty://host/\(id)#x",
+                      "airtty://user@host/\(id)", "airtty://host:22/\(id)",
+                      "airtty://host/\(id)/", "airtty://host//\(id)",
+                      "airtty://connect/\(id)", "https://host/\(id)",
+                      "sshmon://host/\(id)", "airtty://host/no"] {
             XCTAssertNil(WidgetSnapshotContract.hostID(from: URL(string: value)!))
         }
     }
