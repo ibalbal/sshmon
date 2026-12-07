@@ -90,12 +90,15 @@ final class PixelSpriteClock {
     private func startTimerIfNeeded() {
         guard timer == nil else { return }
         let scheduled = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
-            MainActor.assumeIsolated {
+            let shouldContinue = MainActor.assumeIsolated {
                 guard let self, self.workingCount > 0 else {
-                    timer.invalidate()
-                    return
+                    return false
                 }
                 self.tick &+= 1
+                return true
+            }
+            if !shouldContinue {
+                timer.invalidate()
             }
         }
         scheduled.tolerance = interval * 0.12
