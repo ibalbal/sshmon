@@ -150,6 +150,8 @@ extension AppModel {
             wb.selectedSessionID = sessionID
             syncWorkbenchPresentedRemoteSession(to: nil)
             syncWorkbenchPresentedSFTP(for: nil)
+            let visibleWin = (wb.windowController?.window.isVisible == true) ? wb.windowController?.window : nil
+            localPTYSession(for: sessionID)?.focus(in: visibleWin)
         } else if states[nodeID] != nil {
             selectedID = nodeID
             let resolvedRoot = terminalSessions.first(where: { $0.id == sessionID || $0.splitContainer.contains(sessionID) })
@@ -218,12 +220,139 @@ extension AppModel {
         wb.quickLauncherPresented = true
     }
 
+    func presentWorkbenchAuditSheet() {
+        let wb = workbenchState
+        wb.auditSheetPresented = true
+        guard !isDemo else { return }
+        Task { @MainActor [weak self] in
+            await self?.workbenchBrokerCoordinator.refreshAudit()
+        }
+    }
+
+    /// Wires default live local PTY spawn & Go Broker approval resolution hooks for non-demo runs.
+    /// Existing caller/test-injected hooks are preserved without overwriting.
+    func installDefaultWorkbenchHooksIfNeeded() {
+        let wb = workbenchState
+        guard !isDemo, !wb.defaultHooksInstalled else { return }
+        wb.defaultHooksInstalled = true
+        if wb.onSpawnLocalPTYSession == nil {
+            wb.onSpawnLocalPTYSession = { [weak self] request in
+                self?.spawnLocalPTYSession(request)
+            }
+        }
+        if wb.onResolveApproval == nil {
+            wb.onResolveApproval = { [weak self] approval, decision in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    _ = await self?.workbenchBrokerCoordinator.resolve(approval: approval, decision: decision)
+                }
+            }
+        }
+    }
+
+    /// Spawns a live local `This Mac` PTY session backed by the shared Metal `SSHShellView`.
+    /// Never runs a real local shell when `isDemo == true`.
+    @discardableResult
+    func spawnLocalPTYSession(_ request: WorkbenchLaunchRequest) -> UUID? {
+        guard !isDemo else { return nil }
+        let wb = workbenchState
+        let session = LocalPTYSession(
+            request: request,
+            isDemo: false,
+            isDark: resolvedWorkbenchIsDark,
+            defaults: defaults
+        )
+        let sessionID = session.id
+        session.onStateChanged = { [weak self, weak session] in
+            guard let self, let session else { return }
+            let state = self.workbenchState
+            if let idx = state.localSessions.firstIndex(where: { $0.id == session.id }) {
+                let pending = state.localSessions[idx].pendingApproval
+                state.localSessions[idx] = session.toSessionItem(pendingApproval: pending)
+            }
+            state.localPTYRevision &+= 1
+        }
+        session.onNewTabRequested = { [weak self] in
+            self?.presentWorkbenchQuickLauncher(for: WorkbenchNodeItem.localMacNodeID)
+        }
+        session.onCloseRequested = { [weak self] in
+            self?.requestCloseLocalPTYSession(sessionID)
+        }
+        wb.localPTYSessions[sessionID] = session
+        wb.localSessions.append(session.toSessionItem())
+        wb.selectedSessionID = sessionID
+        wb.localPTYRevision &+= 1
+
+        launchOrRestartLocalPTY(session, restart: false)
+        session.focus(in: wb.windowController?.window)
+        return sessionID
+    }
+
+    func restartLocalPTYSession(_ sessionID: UUID) {
+        guard !isDemo, let session = workbenchState.localPTYSessions[sessionID] else { return }
+        launchOrRestartLocalPTY(session, restart: true)
+    }
+
+    private func launchOrRestartLocalPTY(_ session: LocalPTYSession, restart: Bool) {
+        let sessionID = session.id
+        let coordinator = workbenchBrokerCoordinator
+        guard coordinator.brokerStatus?.enabled == true else {
+            if restart { session.restart() } else { _ = session.start() }
+            return
+        }
+        let root = LocalPTYSession.resolveWorkingDirectory(session.directory)
+        Task { @MainActor [weak self, weak session] in
+            guard let self, let session, self.workbenchState.localPTYSessions[sessionID] === session else { return }
+            let hookEnv = await coordinator.fetchSessionEnv(sessionID: sessionID, workspaceRoot: root)
+            guard self.workbenchState.localPTYSessions[sessionID] === session else { return }
+            if restart { session.restart(additionalEnv: hookEnv) } else { _ = session.start(additionalEnv: hookEnv) }
+        }
+    }
+
+    func requestCloseLocalPTYSession(_ sessionID: UUID) {
+        guard let session = workbenchState.localPTYSessions[sessionID],
+              session.isRunning,
+              let window = workbenchState.windowController?.window,
+              window.isVisible else {
+            closeLocalPTYSession(sessionID)
+            return
+        }
+        let lang = AppLanguageStore.shared
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = lang.trFormat("停止并关闭本地会话「%@」？", session.title)
+        alert.informativeText = lang.tr("关闭此标签会终止当前本地终端进程；直接关闭窗口则仅分离界面并保持后台运行。")
+        let stopBtn = alert.addButton(withTitle: lang.tr("停止并关闭"))
+        stopBtn.hasDestructiveAction = true
+        alert.addButton(withTitle: lang.tr("取消"))
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertFirstButtonReturn else { return }
+            self.closeLocalPTYSession(sessionID)
+        }
+    }
+
+    func closeLocalPTYSession(_ sessionID: UUID) {
+        let wb = workbenchState
+        wb.localPTYSessions.removeValue(forKey: sessionID)?.stop()
+        wb.localSessions.removeAll { $0.id == sessionID }
+        if wb.selectedSessionID == sessionID {
+            wb.selectedSessionID = wb.localSessions.last?.id
+        }
+        wb.localPTYRevision &+= 1
+    }
+
+    func shutdownWorkbenchResources() {
+        let wb = workbenchState
+        wb.brokerCoordinator?.stop()
+        let sessions = Array(wb.localPTYSessions.values)
+        wb.localPTYSessions.removeAll()
+        for session in sessions { session.stop() }
+        wb.localPTYRevision &+= 1
+    }
+
     /// Unified `⌘T` launch entry point for both **`This Mac`** and remote SSH / Mesh nodes.
-    ///
-    /// **M1a Wave 2 plug-in point**: Set `workbenchState.onSpawnLocalPTYSession` to spawn a real
-    /// local PTY managed by `airtty-netd` (`c.sock` Multi-Attach) so `This Mac` sessions survive
-    /// GUI crashes identically to remote `PEER_PTY` sessions.
     func launchWorkbenchSession(_ request: WorkbenchLaunchRequest) {
+        installDefaultWorkbenchHooksIfNeeded()
         let wb = workbenchState
         wb.selectedNodeID = request.nodeID
         wb.expandedNodeIDs.insert(request.nodeID)
@@ -291,7 +420,11 @@ extension AppModel {
     @discardableResult
     func enqueueWorkbenchApproval(_ approval: WorkbenchPendingApproval) -> Bool {
         let wb = workbenchState
-        if approval.allowsWorkspaceGrant && wb.workspaceAllowedRules.contains(approval.workspaceRuleKey) {
+        // When Go Broker is connected (`isBrokerAuthoritative`), PolicyEngine is the sole authority
+        // for silent auto-approvals and `autoApprovedCount` (Wave-2 #80 fix).
+        if !wb.isBrokerAuthoritative,
+           approval.allowsWorkspaceGrant,
+           wb.workspaceAllowedRules.contains(approval.workspaceRuleKey) {
             recordSilentAutoApproval()
             wb.onResolveApproval?(approval, .allowWorkspace)
             return false
@@ -308,6 +441,7 @@ extension AppModel {
     }
 
     func resolveWorkbenchApproval(_ approval: WorkbenchPendingApproval, decision: WorkbenchApprovalDecision) {
+        installDefaultWorkbenchHooksIfNeeded()
         let wb = workbenchState
         // Hard safety invariant (N8): never grant workspace-wide allow for Tier C high-risk actions.
         let effectiveDecision: WorkbenchApprovalDecision = (decision == .allowWorkspace && !approval.allowsWorkspaceGrant)

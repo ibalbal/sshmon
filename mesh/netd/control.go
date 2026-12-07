@@ -135,6 +135,9 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 
 	// Built-in native SSH engine endpoints & hijacked stream bridges
 	d.registerNativeSSHRoutes(mux)
+
+	// Canonical AirTTY Agent Protocol v1 broker & local PTY control endpoints
+	d.registerAgentBrokerRoutes(mux)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {

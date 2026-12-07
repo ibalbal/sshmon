@@ -48,11 +48,17 @@ struct WorkbenchRootView: View {
 
     private var activeLocalSession: WorkbenchSessionItem? {
         guard activeNode.isLocal else { return nil }
+        _ = state.localPTYRevision
         if let selectedID = state.selectedSessionID,
            let match = state.localSessions.first(where: { $0.id == selectedID }) {
             return match
         }
         return state.localSessions.first
+    }
+
+    private var activeLocalPTYSession: LocalPTYSession? {
+        guard let item = activeLocalSession else { return nil }
+        return model.localPTYSession(for: item.id)
     }
 
     private var activePendingApproval: WorkbenchPendingApproval? {
@@ -158,6 +164,23 @@ struct WorkbenchRootView: View {
             )
             .withAppLanguageEnvironment()
         }
+        .sheet(isPresented: $state.auditSheetPresented) {
+            WorkbenchAuditSheet(
+                entries: state.auditEntries,
+                autoApprovedCount: state.autoApprovedCount,
+                isConnected: state.brokerConnected,
+                isDemo: model.isDemo,
+                isLoading: state.brokerCoordinator?.isLoadingAudit ?? false,
+                errorMessage: state.brokerLastError,
+                onRefresh: {
+                    Task { @MainActor in
+                        await model.workbenchBrokerCoordinator.refreshAudit()
+                    }
+                },
+                onClose: { state.auditSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
     }
 
     private var mainStage: some View {
@@ -206,6 +229,24 @@ struct WorkbenchRootView: View {
                     isStandardWindow: true
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let localPTY = activeLocalPTYSession {
+                WorkbenchLocalTerminalPane(
+                    activeSession: localPTY,
+                    allSessions: activeNode.sessions,
+                    onSelectSession: { id in
+                        model.selectWorkbenchSession(nodeID: WorkbenchNodeItem.localMacNodeID, sessionID: id)
+                    },
+                    onCloseSession: { id in
+                        model.requestCloseLocalPTYSession(id)
+                    },
+                    onNewSession: {
+                        model.presentWorkbenchQuickLauncher(for: WorkbenchNodeItem.localMacNodeID)
+                    },
+                    onRestartSession: {
+                        model.restartLocalPTYSession(localPTY.id)
+                    }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 WorkbenchNodeStagePlaceholder(
                     node: activeNode,
@@ -228,6 +269,9 @@ struct WorkbenchRootView: View {
                 node: activeNode,
                 hostState: activeHostState,
                 autoApprovedCount: state.autoApprovedCount,
+                onTapAutoApprovalAudit: {
+                    model.presentWorkbenchAuditSheet()
+                },
                 onTapTelemetryDrawer: {
                     state.companionTab = .telemetry
                     state.companionVisible = true

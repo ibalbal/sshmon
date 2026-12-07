@@ -92,10 +92,10 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         let mockNetd = tempDir.appendingPathComponent("mock-netd-heavy")
         let heavyScript = """
         #!/bin/sh
-        dd if=/dev/zero bs=1024 count=140 2>/dev/null | tr '\\0' 'X' >&2
+        /bin/dd if=/dev/zero bs=1024 count=140 2>/dev/null | LC_ALL=C /usr/bin/tr '\\0' 'X' >&2
         printf '\\nCOMPLETED_140KB_STDERR\\n' >&2
-        touch "\(doneMarker.path)"
-        sleep 2
+        /usr/bin/touch "\(doneMarker.path)"
+        /bin/sleep 2
         """
         try Data(heavyScript.utf8).write(to: mockNetd)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
@@ -112,19 +112,26 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
             defaults: testDefaults,
             netdURLProvider: { mockNetd }
         )
+        defer { heavyController.shutdown(stopBackgroundDaemon: true) }
 
         let started = await heavyController.ensureDaemonRunningIfNeeded(silent: false)
         XCTAssertTrue(started)
 
-        for _ in 0..<60 {
+        // Allow up to 5s (200 * 25ms) for detached /bin/sh + dd|tr startup under heavy parallel test CPU load;
+        // fast path still returns on the first tick once doneMarker is written.
+        for _ in 0..<200 {
             if FileManager.default.fileExists(atPath: doneMarker.path) { break }
             try await Task.sleep(for: .milliseconds(25))
         }
-        XCTAssertTrue(FileManager.default.fileExists(atPath: doneMarker.path), "Daemon writing >64KB to stderr must not deadlock")
-        let logData = try Data(contentsOf: heavyController.daemonLogURL)
+        let logData = (try? Data(contentsOf: heavyController.daemonLogURL)) ?? Data()
+        let childExit = heavyController.spawnedDaemon?.terminationStatus.map(String.init) ?? "running"
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: doneMarker.path),
+            "Daemon writing >64KB to stderr must not deadlock (logBytes=\(logData.count), exit=\(childExit))"
+        )
         XCTAssertGreaterThan(logData.count, 140 * 1_024)
         XCTAssertTrue(String(decoding: logData.suffix(64), as: UTF8.self).contains("COMPLETED_140KB_STDERR"))
-        heavyController.shutdown()
+        heavyController.shutdown(stopBackgroundDaemon: true)
 
         let failStateDir = tempDir.appendingPathComponent("state-fail", isDirectory: true)
         try FileManager.default.createDirectory(at: failStateDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

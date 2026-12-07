@@ -315,6 +315,10 @@ type Daemon struct {
 	controlSrv          *http.Server
 	controlToken        string
 	controlRequireToken bool
+
+	agentMu     sync.Mutex
+	agentRT     *agentBrokerRuntime
+	agentClosed bool
 }
 
 func NewDaemon(cfg Config) (*Daemon, error) {
@@ -474,6 +478,13 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 	d.quicListener = ln
 
+	if err := d.initAgentBroker(); err != nil {
+		_ = ln.Close()
+		_ = ms.Close()
+		cancel()
+		return nil, fmt.Errorf("init agent broker: %w", err)
+	}
+
 	return d, nil
 }
 
@@ -553,6 +564,11 @@ func (d *Daemon) Start() error {
 		if err := d.startControlServer(d.cfg.ControlSocket); err != nil {
 			return err
 		}
+		if d.agentHookAllowed() {
+			if _, err := d.EnsureAgentHookListener(); err != nil {
+				log.Printf("[netd] agent broker loopback hook listener unavailable: %v", err)
+			}
+		}
 	}
 
 	// If session was persisted from previous run, resume server sync & signaling in background
@@ -588,6 +604,8 @@ func (d *Daemon) Close() error {
 		if d.portMapper != nil {
 			d.portMapper.Close()
 		}
+
+		d.closeAgentBroker()
 
 		if d.controlSrv != nil {
 			ctx, c := context.WithTimeout(context.Background(), 2*time.Second)

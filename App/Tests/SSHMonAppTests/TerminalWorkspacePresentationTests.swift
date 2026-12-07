@@ -110,7 +110,13 @@ final class TerminalWorkspacePresentationTests: SSHTerminalTestCase {
         try await settle(dock.presentation)
         let expected = MonitorDockLayout.previewFrame(anchor: dock.edge.drawerFrame, size: dock.preview.frame.size,
             screens: MonitorScreenGeometry.visibleFrames)
-        XCTAssertEqual(dock.preview.frame, expected)
+        // AppKit's NSWindow.setFrame(_:display:) snaps fractional centered origins (e.g. 139.5 -> 139.0)
+        // onto the WindowServer integral point grid on odd-height display visibleFrames.
+        let actual = dock.preview.frame
+        XCTAssertEqual(actual.origin.x, expected.origin.x, accuracy: 1.0, "actual=\(actual) expected=\(expected)")
+        XCTAssertEqual(actual.origin.y, expected.origin.y, accuracy: 1.0, "actual=\(actual) expected=\(expected)")
+        XCTAssertEqual(actual.size.width, expected.size.width, accuracy: 0.5, "actual=\(actual) expected=\(expected)")
+        XCTAssertEqual(actual.size.height, expected.size.height, accuracy: 0.5, "actual=\(actual) expected=\(expected)")
         await model.shutdown()
     }
 

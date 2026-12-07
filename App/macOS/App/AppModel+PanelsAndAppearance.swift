@@ -311,6 +311,7 @@ extension AppModel {
         case .system: isDark = AppAppearanceStore.shared.resolvedIsDark()
         }
         for session in terminalSessions { session.refreshAppearance(isDark: isDark) }
+        for localSession in workbenchState.localPTYSessions.values { localSession.refreshAppearance(isDark: isDark) }
         appearanceDidChange?(value)
         if !isDemo {
             defaults.set(value.rawValue, forKey: "app.appearance.v1")

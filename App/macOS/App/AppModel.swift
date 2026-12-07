@@ -371,6 +371,7 @@ final class AppModel {
         GlobalHotKeyCenter.shared.unregister()
         strip?.shutdown()
         workbenchWindowController?.detachAndClose()
+        shutdownWorkbenchResources()
         let openWorkspaces = workspaceWindows
         workspaceWindows.removeAll()
         workspaceRevision &+= 1

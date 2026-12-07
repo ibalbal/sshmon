@@ -203,14 +203,14 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     // MARK: - In-Process Dispatch
 
-    private struct EmptyBody: Encodable {}
+    struct EmptyBody: Encodable {}
 
     private struct ControlErrorPayload: Decodable {
         var error: String?
         var totpRequired: Bool?
     }
 
-    private func request<Body: Encodable, Response: Decodable & Sendable>(
+    func request<Body: Encodable, Response: Decodable & Sendable>(
         method: String,
         path: String,
         body: Body?,

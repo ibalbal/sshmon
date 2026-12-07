@@ -57,6 +57,8 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     func present(focus: Bool) {
+        model.installDefaultWorkbenchHooksIfNeeded()
+        model.workbenchBrokerCoordinator.start()
         installContentIfNeeded()
         window.appearance = model.appAppearance.nativeAppearance
         if window.isMiniaturized {
@@ -123,6 +125,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     private func teardownDetachedWindow() {
+        model.workbenchState.brokerCoordinator?.stop()
         detachPresentedSessions()
         // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
         window.contentViewController = nil

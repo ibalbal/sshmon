@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SSHMonCore
+import SSHMonSSHMac
 
 @MainActor
 private enum AppModelWorkbenchStorage {
@@ -31,6 +32,52 @@ extension AppModel {
 
     var workbenchWindowController: WorkbenchWindowController? {
         workbenchState.windowController
+    }
+
+    var workbenchBrokerCoordinator: WorkbenchBrokerCoordinator {
+        let wb = workbenchState
+        if let existing = wb.brokerCoordinator {
+            return existing
+        }
+        let ipcClient: any AgentBrokerIPCClientProtocol
+        if let conforming = meshController.client as? any AgentBrokerIPCClientProtocol {
+            ipcClient = conforming
+        } else if meshController.usesInProcessEngine {
+            ipcClient = InProcessMeshIPCClient()
+        } else {
+            ipcClient = MeshIPCClient(socketPath: meshController.controlSocketPath)
+        }
+        let coordinator = WorkbenchBrokerCoordinator(
+            client: ipcClient,
+            state: wb,
+            isDemo: isDemo,
+            nodeResolver: { [weak self] rawNodeID in
+                guard let self else {
+                    return .init(id: WorkbenchNodeItem.localMacNodeID, title: "This Mac")
+                }
+                let trimmed = rawNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !trimmed.isEmpty,
+                   trimmed != self.meshController.status.selfNodeId,
+                   let match = self.servers.first(where: { $0.peerNodeID == trimmed }) {
+                    return .init(id: match.id, title: cleanLabel(match.displayName))
+                }
+                return .init(id: WorkbenchNodeItem.localMacNodeID, title: "This Mac")
+            }
+        )
+        wb.brokerCoordinator = coordinator
+        return coordinator
+    }
+
+    func localPTYSession(for id: UUID) -> LocalPTYSession? {
+        workbenchState.localPTYSessions[id]
+    }
+
+    var resolvedWorkbenchIsDark: Bool {
+        switch appAppearance {
+        case .dark: return true
+        case .light: return false
+        case .system: return AppAppearanceStore.shared.resolvedIsDark()
+        }
     }
 
     var activeWorkbenchVisibleHostID: UUID? {
@@ -64,6 +111,7 @@ extension AppModel {
         _ = workspaceRevision
         _ = statusRevision
         let wb = workbenchState
+        _ = wb.localPTYRevision
         let approvalsBySession = Dictionary(grouping: allWorkbenchPendingApprovals, by: \.sessionID)
 
         let localSessions = wb.localSessions.map { session in

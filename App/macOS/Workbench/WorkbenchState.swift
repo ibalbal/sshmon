@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SSHMonCore
 
 /// Unified `⌘T` command presets — zero AI vs Terminal mode split.
 enum WorkbenchCommandPreset: String, CaseIterable, Identifiable, Equatable, Sendable {
@@ -107,13 +108,22 @@ final class WorkbenchState {
     var expandedNodeIDs: Set<UUID> = [WorkbenchNodeItem.localMacNodeID]
     var quickLauncherPresented = false
     var quickLauncherNodeID: UUID = WorkbenchNodeItem.localMacNodeID
+    var auditSheetPresented = false
     var autoApprovedCount = 0
+    var auditEntries: [CanonicalApprovalEnvelope] = []
+    var isBrokerAuthoritative = false
+    var brokerConnected = false
+    var brokerLastError: String?
+    var localPTYRevision = 0
     var pendingApprovals: [WorkbenchPendingApproval] = []
     var localSessions: [WorkbenchSessionItem] = []
     var workspaceAllowedRules: Set<String> = []
     var lastLaunchNotice: String?
 
     @ObservationIgnored var windowController: WorkbenchWindowController?
+    @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
+    @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
+    @ObservationIgnored var defaultHooksInstalled = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside `WorkbenchWindow`
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
     @ObservationIgnored var presentedRemoteSessionID: UUID?
