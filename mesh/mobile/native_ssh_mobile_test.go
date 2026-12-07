@@ -143,11 +143,16 @@ type inProcMockSSHServer struct {
 	expectedPass string
 	router       *memRouter
 
-	connCount   atomic.Int32
-	slowStarts  atomic.Int32
-	slowCloses  atomic.Int32
-	sftpStarts  atomic.Int32
-	sftpCloses  atomic.Int32
+	connCount      atomic.Int32
+	slowStarts     atomic.Int32
+	slowCloses     atomic.Int32
+	sftpStarts     atomic.Int32
+	sftpCloses     atomic.Int32
+	rejectSessions atomic.Bool
+	rejectReason   atomic.Uint32
+
+	connMu   sync.Mutex
+	lastConn *ssh.ServerConn
 }
 
 func newInProcMockSSHServer(t *testing.T, user, pass string, router *memRouter) *inProcMockSSHServer {
@@ -178,6 +183,9 @@ func (s *inProcMockSSHServer) serveConn(raw net.Conn) {
 		return
 	}
 	s.connCount.Add(1)
+	s.connMu.Lock()
+	s.lastConn = sc
+	s.connMu.Unlock()
 	defer sc.Close()
 
 	go func() {
@@ -227,6 +235,14 @@ func (s *inProcMockSSHServer) serveConn(raw net.Conn) {
 			}()
 
 		case "session":
+			if s.rejectSessions.Load() {
+				reason := ssh.RejectionReason(s.rejectReason.Load())
+				if reason == 0 {
+					reason = ssh.ResourceShortage
+				}
+				_ = newCh.Reject(reason, "MaxSessions exceeded")
+				continue
+			}
 			ch, chReqs, err := newCh.Accept()
 			if err != nil {
 				continue
@@ -276,6 +292,21 @@ func (s *inProcMockSSHServer) handleSession(ch ssh.Channel, reqs <-chan *ssh.Req
 				}
 				defer srv.Close()
 				_ = srv.Serve()
+			}()
+
+		case "pty-req", "window-change":
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+
+		case "shell":
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+			go func() {
+				defer ch.Close()
+				_, _ = ch.Write([]byte("PTY_READY$ "))
+				_, _ = io.Copy(io.Discard, ch)
 			}()
 
 		case "exec":
@@ -570,7 +601,7 @@ func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
 	}
 
 	// 4. OpenSFTPFD over real POSIX socketpair + real github.com/pkg/sftp server on dedicated "bulk" PoolLane
-	// (isolated from interactive PTY/ExecScript lane, and pooled across concurrent/subsequent SFTP handles!)
+	// (shared with ExecScript so background scripts & SFTP stay off PoolLaneInteractive, and pooled across SFTP handles!)
 	sftpReq, _ := json.Marshal(map[string]any{
 		"connection": connReq,
 	})
@@ -578,16 +609,29 @@ func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
 	if err != nil || peerFD < 0 {
 		t.Fatalf("OpenSFTPFD failed: fd=%d err=%v", peerFD, err)
 	}
-	if srv.connCount.Load() != 2 {
-		t.Fatalf("expected OpenSFTPFD to open dedicated bulk PoolLane connection (total 2), got %d", srv.connCount.Load())
+	if srv.connCount.Load() != 1 {
+		t.Fatalf("expected OpenSFTPFD to reuse ExecScript's bulk PoolLane connection (total 1), got %d", srv.connCount.Load())
 	}
 	peerFD2, err2 := mgr.OpenSFTPFD(string(sftpReq))
 	if err2 != nil || peerFD2 < 0 {
 		t.Fatalf("second OpenSFTPFD failed: fd=%d err=%v", peerFD2, err2)
 	}
 	_ = syscall.Close(int(peerFD2))
+	if srv.connCount.Load() != 1 {
+		t.Fatalf("expected second OpenSFTPFD to reuse pooled bulk SSH connection (total 1), got %d", srv.connCount.Load())
+	}
+	// Interactive acquire must still open a dedicated PoolLaneInteractive connection isolated from bulk.
+	intPC, intErr := mgr.sshPool().Acquire(context.Background(), connReq, mgr.buildMobileSSHCoreDialOpts(mgr.getEngineOrNil(), connReq, promptSID))
+	if intErr != nil {
+		t.Fatalf("interactive Acquire failed: %v", intErr)
+	}
+	if intPC.Lane() != sshcore.PoolLaneInteractive {
+		intPC.Release()
+		t.Fatalf("expected interactive lane, got %q", intPC.Lane())
+	}
+	intPC.Release()
 	if srv.connCount.Load() != 2 {
-		t.Fatalf("expected second OpenSFTPFD to reuse pooled bulk SSH connection, got %d", srv.connCount.Load())
+		t.Fatalf("expected interactive acquire to open separate connection (total 2), got %d", srv.connCount.Load())
 	}
 
 	peerFile := os.NewFile(uintptr(peerFD), "swift-sftp-peer")
@@ -927,6 +971,292 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 	// Cleanly close embedded daemon
 	if eng := mgr.getEngineOrNil(); eng != nil {
 		_ = eng.Close()
+	}
+}
+
+func TestInProcessMonitorAndExecScriptUseBulkLaneIsolatedFromInteractivePTY(t *testing.T) {
+	router := newMemRouter()
+	srv := newInProcMockSSHServer(t, "ops", "secret", router)
+	router.register("10.30.0.21:22", srv.serveConn)
+
+	prevHook := tcpDialHook
+	tcpDialHook = func(ctx context.Context, addr string, _ time.Duration) (net.Conn, error) {
+		return router.dial(ctx, addr)
+	}
+	defer func() { tcpDialHook = prevHook }()
+
+	mgr := &BridgeManager{}
+	if err := mgr.Init(t.TempDir()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer mgr.sshPool().Close()
+
+	promptSID := "lane-iso-1"
+	stopApprover := startPromptAutoApprover(mgr, promptSID)
+	defer stopApprover()
+
+	connReq := sshcore.ConnectionRequest{
+		ServerID:       "srv-lane-iso",
+		Host:           "10.30.0.21",
+		Port:           22,
+		Username:       "ops",
+		AuthMethod:     "password",
+		Password:       "secret",
+		TimeoutSeconds: 10,
+	}
+
+	// 1. StartCollector (req.Connection path) defaults to PoolLaneBulk.
+	detailOff := false
+	colReq, _ := json.Marshal(CollectorStartRequest{
+		Connection:            &connReq,
+		Basic:                 "STREAM=basic",
+		DetailInitiallyActive: &detailOff,
+		PromptSessionID:       promptSID,
+	})
+	colHandle := mgr.StartCollector(string(colReq))
+	defer mgr.StopCollector(colHandle)
+
+	gotBasic := false
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && !gotBasic {
+		var poll CollectorPollResponse
+		_ = json.Unmarshal([]byte(mgr.PollCollector(colHandle, 200)), &poll)
+		if poll.State == "error" {
+			t.Fatalf("collector error: %s", poll.Error)
+		}
+		for _, line := range poll.Lines {
+			if strings.Contains(line, `"kind":"basic"`) {
+				gotBasic = true
+			}
+		}
+	}
+	if !gotBasic {
+		t.Fatal("timed out waiting for basic frame on bulk lane")
+	}
+	if active, ok := mgr.sshPool().ActiveClient("srv-lane-iso"); !ok {
+		t.Fatal("expected active pooled client after StartCollector")
+	} else {
+		lane := active.Lane()
+		active.Release()
+		if lane != sshcore.PoolLaneBulk {
+			t.Fatalf("expected StartCollector to acquire bulk lane, got %q", lane)
+		}
+	}
+	if srv.connCount.Load() != 1 {
+		t.Fatalf("expected 1 bulk connection after StartCollector, got %d", srv.connCount.Load())
+	}
+
+	// 2. ExecScript shares the exact same PoolLaneBulk connection (connCount stays 1).
+	execReq, _ := json.Marshal(map[string]any{
+		"connection": connReq,
+		"script":     "whoami",
+	})
+	var execResp ExecScriptResponse
+	if err := json.Unmarshal([]byte(mgr.ExecScript(string(execReq))), &execResp); err != nil || !execResp.OK {
+		t.Fatalf("ExecScript failed: err=%v resp=%+v", err, execResp)
+	}
+	if srv.connCount.Load() != 1 {
+		t.Fatalf("expected ExecScript to reuse collector bulk connection (total 1), got %d", srv.connCount.Load())
+	}
+
+	// 3. OpenTerminal opens a dedicated PoolLaneInteractive connection (connCount becomes 2)
+	// and reuses the trusted host key without prompting again.
+	termReq, _ := json.Marshal(TerminalOpenRequest{
+		Connection: &connReq,
+		Cols:       100,
+		Rows:       30,
+		Term:       "xterm-256color",
+	})
+	termHandle := mgr.OpenTerminal(string(termReq))
+	defer mgr.CloseTerminal(termHandle)
+
+	gotConnected := false
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && !gotConnected {
+		kind, _, metaJSON := mgr.ReadTerminal(termHandle, 200)
+		if kind == 2 {
+			var ev TerminalMetaEvent
+			_ = json.Unmarshal([]byte(metaJSON), &ev)
+			if ev.State == "error" {
+				t.Fatalf("OpenTerminal error: %s", ev.Error)
+			}
+			if ev.State == "connected" {
+				gotConnected = true
+			}
+		}
+	}
+	if !gotConnected {
+		t.Fatal("timed out waiting for interactive terminal connected event")
+	}
+	if srv.connCount.Load() != 2 {
+		t.Fatalf("expected OpenTerminal to open separate interactive connection (total 2), got %d", srv.connCount.Load())
+	}
+	if active, ok := mgr.sshPool().ActiveClient("srv-lane-iso"); !ok {
+		t.Fatal("expected active client")
+	} else {
+		lane := active.Lane()
+		active.Release()
+		if lane != sshcore.PoolLaneInteractive {
+			t.Fatalf("expected ActiveClient to prefer interactive lane when both exist, got %q", lane)
+		}
+	}
+
+	// 4. Legacy/iOS req.SSH collector branch also defaults to PoolLaneBulk (reuses bulk conn, total stays 2).
+	iosColReq, _ := json.Marshal(CollectorStartRequest{
+		Transport: TransportDirect,
+		SSH: SSHConnectConfig{
+			Identifier:     "srv-lane-iso",
+			Host:           "10.30.0.21",
+			Port:           22,
+			TimeoutSeconds: 10,
+			Transport:      TransportDirect,
+			Auth: SSHAuthConfig{
+				Method:   "password",
+				Username: "ops",
+				Password: "secret",
+			},
+		},
+		Basic:                 "STREAM=basic",
+		DetailInitiallyActive: &detailOff,
+	})
+	iosHandle := mgr.StartCollector(string(iosColReq))
+	defer mgr.StopCollector(iosHandle)
+
+	gotIOSBasic := false
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) && !gotIOSBasic {
+		var poll CollectorPollResponse
+		_ = json.Unmarshal([]byte(mgr.PollCollector(iosHandle, 200)), &poll)
+		if poll.State == "error" {
+			t.Fatalf("iOS req.SSH collector error: %s", poll.Error)
+		}
+		for _, line := range poll.Lines {
+			if strings.Contains(line, `"kind":"basic"`) {
+				gotIOSBasic = true
+			}
+		}
+	}
+	if !gotIOSBasic {
+		t.Fatal("timed out waiting for req.SSH collector basic frame")
+	}
+	if srv.connCount.Load() != 2 {
+		t.Fatalf("expected req.SSH collector to reuse existing bulk connection (total 2), got %d", srv.connCount.Load())
+	}
+}
+
+func TestExecScriptOpenChannelErrorDoesNotInvalidateLivePooledClient(t *testing.T) {
+	router := newMemRouter()
+	srv := newInProcMockSSHServer(t, "ops", "secret", router)
+	router.register("10.30.0.22:22", srv.serveConn)
+
+	prevHook := tcpDialHook
+	tcpDialHook = func(ctx context.Context, addr string, _ time.Duration) (net.Conn, error) {
+		return router.dial(ctx, addr)
+	}
+	defer func() { tcpDialHook = prevHook }()
+
+	mgr := &BridgeManager{}
+	if err := mgr.Init(t.TempDir()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer mgr.sshPool().Close()
+
+	promptSID := "openchan-1"
+	stopApprover := startPromptAutoApprover(mgr, promptSID)
+	defer stopApprover()
+
+	connReq := sshcore.ConnectionRequest{
+		ServerID:       "srv-openchan",
+		Host:           "10.30.0.22",
+		Port:           22,
+		Username:       "ops",
+		AuthMethod:     "password",
+		Password:       "secret",
+		TimeoutSeconds: 10,
+	}
+
+	// 1. Warm the bulk pooled connection and hold a sibling ref to observe liveness directly.
+	warmReq, _ := json.Marshal(map[string]any{
+		"connection":      connReq,
+		"script":          "echo warm",
+		"promptSessionId": promptSID,
+	})
+	var warmResp ExecScriptResponse
+	if err := json.Unmarshal([]byte(mgr.ExecScript(string(warmReq))), &warmResp); err != nil || !warmResp.OK {
+		t.Fatalf("warm ExecScript failed: err=%v resp=%+v", err, warmResp)
+	}
+	bulkPC, ok := mgr.sshPool().ActiveClient("srv-openchan")
+	if !ok {
+		t.Fatal("expected active bulk pooled client")
+	}
+	defer bulkPC.Release()
+
+	// 2. Reject session channel opens with ssh.ResourceShortage (MaxSessions) and ssh.Prohibited.
+	for _, reason := range []ssh.RejectionReason{ssh.ResourceShortage, ssh.Prohibited} {
+		srv.rejectReason.Store(uint32(reason))
+		srv.rejectSessions.Store(true)
+
+		var rejResp ExecScriptResponse
+		_ = json.Unmarshal([]byte(mgr.ExecScript(string(warmReq))), &rejResp)
+		if rejResp.OK || rejResp.Error == "" {
+			t.Fatalf("expected ExecScript rejection for reason=%v, got %+v", reason, rejResp)
+		}
+		if !bulkPC.IsAlive() {
+			t.Fatalf("ExecScript invalidated live pooled *ssh.Client on OpenChannelError reason=%v", reason)
+		}
+		if mgr.sshPool().ActiveCount() != 1 {
+			t.Fatalf("expected pooled client kept in pool (ActiveCount=1), got %d", mgr.sshPool().ActiveCount())
+		}
+	}
+
+	// 3. Clearing rejection lets the next ExecScript succeed on the SAME underlying TCP connection.
+	srv.rejectSessions.Store(false)
+	var afterResp ExecScriptResponse
+	if err := json.Unmarshal([]byte(mgr.ExecScript(string(warmReq))), &afterResp); err != nil || !afterResp.OK {
+		t.Fatalf("ExecScript after transient MaxSessions failed: err=%v resp=%+v", err, afterResp)
+	}
+	if srv.connCount.Load() != 1 {
+		t.Fatalf("expected same SSH connection reused after OpenChannelError (connCount=1), got %d", srv.connCount.Load())
+	}
+
+	// 4. Verify shouldInvalidateOnSessionError classifier for genuine transport failures vs OpenChannelError.
+	if shouldInvalidateOnSessionError(bulkPC, &ssh.OpenChannelError{Reason: ssh.ResourceShortage, Message: "eof in message"}) {
+		t.Fatal("OpenChannelError must never trigger invalidation regardless of Message text")
+	}
+	for _, deadErr := range []error{
+		io.EOF,
+		io.ErrUnexpectedEOF,
+		io.ErrClosedPipe,
+		net.ErrClosed,
+		&net.OpError{Op: "write", Net: "tcp", Err: errors.New("broken pipe")},
+		errors.New("ssh: disconnect, reason 11: bye"),
+	} {
+		if !shouldInvalidateOnSessionError(bulkPC, deadErr) {
+			t.Fatalf("expected genuine transport error %v to trigger invalidation", deadErr)
+		}
+	}
+
+	// 5. Genuine server-side transport close MUST evict the dead connection so the next ExecScript redials cleanly.
+	srv.connMu.Lock()
+	sc := srv.lastConn
+	srv.connMu.Unlock()
+	if sc != nil {
+		_ = sc.Close()
+	}
+	select {
+	case <-bulkPC.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected dead pooled client to be evicted on transport close")
+	}
+	if bulkPC.IsAlive() {
+		t.Fatal("expected IsAlive()==false after transport close")
+	}
+	var redialResp ExecScriptResponse
+	if err := json.Unmarshal([]byte(mgr.ExecScript(string(warmReq))), &redialResp); err != nil || !redialResp.OK {
+		t.Fatalf("ExecScript failed to redial after dead transport eviction: err=%v resp=%+v", err, redialResp)
+	}
+	if srv.connCount.Load() != 2 {
+		t.Fatalf("expected fresh redial (connCount=2) after genuine transport close, got %d", srv.connCount.Load())
 	}
 }
 

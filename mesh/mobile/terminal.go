@@ -1,7 +1,6 @@
 package mobile
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"sync"
@@ -11,7 +10,106 @@ import (
 	"sshmon/mesh/proto"
 )
 
-const maxPendingTerminalBytes = 2 * 1024 * 1024
+const (
+	initialTerminalRingCap  = 32 * 1024
+	maxPendingTerminalBytes = 2 * 1024 * 1024
+)
+
+// terminalRingBuffer is a lazily grown, strictly bounded FIFO circular byte buffer
+// providing O(1) read/write without bytes.Buffer memmove compaction under streaming output.
+type terminalRingBuffer struct {
+	buf   []byte
+	head  int
+	count int
+}
+
+func (r *terminalRingBuffer) len() int {
+	return r.count
+}
+
+func (r *terminalRingBuffer) write(p []byte, maxCap int) int {
+	if len(p) == 0 || maxCap <= 0 {
+		return 0
+	}
+	avail := maxCap - r.count
+	if avail <= 0 {
+		return 0
+	}
+	toWrite := len(p)
+	if toWrite > avail {
+		toWrite = avail
+	}
+	needed := r.count + toWrite
+	if needed > len(r.buf) {
+		newCap := len(r.buf)
+		if newCap == 0 {
+			newCap = initialTerminalRingCap
+			if newCap > maxCap {
+				newCap = maxCap
+			}
+		}
+		for newCap < needed && newCap < maxCap {
+			newCap *= 2
+		}
+		if newCap > maxCap {
+			newCap = maxCap
+		}
+		next := make([]byte, newCap)
+		if r.count > 0 {
+			first := len(r.buf) - r.head
+			if first > r.count {
+				first = r.count
+			}
+			copy(next, r.buf[r.head:r.head+first])
+			if r.count > first {
+				copy(next[first:], r.buf[:r.count-first])
+			}
+		}
+		r.buf = next
+		r.head = 0
+	}
+	tail := r.head + r.count
+	if tail >= len(r.buf) {
+		tail -= len(r.buf)
+	}
+	first := len(r.buf) - tail
+	if first > toWrite {
+		first = toWrite
+	}
+	copy(r.buf[tail:], p[:first])
+	if toWrite > first {
+		copy(r.buf[0:], p[first:toWrite])
+	}
+	r.count += toWrite
+	return toWrite
+}
+
+func (r *terminalRingBuffer) read(dst []byte) int {
+	if r.count == 0 || len(dst) == 0 {
+		return 0
+	}
+	n := r.count
+	if n > len(dst) {
+		n = len(dst)
+	}
+	first := len(r.buf) - r.head
+	if first > n {
+		first = n
+	}
+	copy(dst, r.buf[r.head:r.head+first])
+	if n > first {
+		copy(dst[first:], r.buf[:n-first])
+	}
+	r.head += n
+	if r.head >= len(r.buf) {
+		r.head -= len(r.buf)
+	}
+	r.count -= n
+	if r.count == 0 {
+		r.head = 0
+	}
+	return n
+}
 
 // TerminalSession unifies an interactive PTY shell over either SSH (Direct / Jump / Mesh SUBNET_TCP / HOST_SSH)
 // or zero-sshd Mesh PEER_PTY.
@@ -21,20 +119,31 @@ type TerminalSession struct {
 	closeFn  func() error
 	detachFn func() error
 
-	mu            sync.Mutex
-	cond          *sync.Cond
-	buf           bytes.Buffer
-	linkType      proto.LinkType
-	onLinkChange  func(proto.LinkType)
-	ptySessionID  string
-	resumed       bool
-	receivedBytes atomic.Uint64
-	wakeSeq       uint64
-	closed        bool
-	exited        bool
-	exitCode      int
-	streamErr     error
-	closeOnce     sync.Once
+	pushMu sync.Mutex // serializes chunked PushOutput across concurrent stdout/stderr pumps (never touches Write/Resize)
+
+	mu                sync.Mutex
+	ring              terminalRingBuffer
+	maxPendingBytes   int // defaults to maxPendingTerminalBytes when <= 0
+	readerWaiters     int
+	writerWaiting     bool
+	readSig           chan struct{}
+	spaceSig          chan struct{}
+	closedCh          chan struct{}
+	exitedCh          chan struct{}
+	readTimer         *time.Timer
+	linkType          proto.LinkType
+	onLinkChange      func(proto.LinkType)
+	lastControlDenied *proto.PTYControlPayload
+	onControlDenied   func(proto.PTYControlPayload)
+	ptySessionID      string
+	resumed           bool
+	receivedBytes     atomic.Uint64
+	wakeSeq           uint64
+	closed            atomic.Bool
+	exited            atomic.Bool
+	exitCode          int
+	streamErr         error
+	closeOnce         sync.Once
 }
 
 func NewTerminalSession(
@@ -42,13 +151,61 @@ func NewTerminalSession(
 	resizeFn func(cols, rows int) error,
 	closeFn func() error,
 ) *TerminalSession {
-	ts := &TerminalSession{
-		writeFn:  writeFn,
-		resizeFn: resizeFn,
-		closeFn:  closeFn,
+	return &TerminalSession{
+		writeFn:         writeFn,
+		resizeFn:        resizeFn,
+		closeFn:         closeFn,
+		maxPendingBytes: maxPendingTerminalBytes,
+		readSig:         make(chan struct{}, 1),
+		spaceSig:        make(chan struct{}, 1),
+		closedCh:        make(chan struct{}),
+		exitedCh:        make(chan struct{}),
 	}
-	ts.cond = sync.NewCond(&ts.mu)
-	return ts
+}
+
+func (ts *TerminalSession) effectiveMaxPendingLocked() int {
+	if ts.maxPendingBytes > 0 {
+		return ts.maxPendingBytes
+	}
+	return maxPendingTerminalBytes
+}
+
+func (ts *TerminalSession) signalReadLocked() {
+	if ts.readerWaiters > 0 {
+		select {
+		case ts.readSig <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (ts *TerminalSession) signalSpaceLocked() {
+	if ts.writerWaiting {
+		ts.writerWaiting = false
+		select {
+		case ts.spaceSig <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (ts *TerminalSession) borrowReadTimerLocked(d time.Duration) *time.Timer {
+	if t := ts.readTimer; t != nil {
+		ts.readTimer = nil
+		t.Reset(d)
+		return t
+	}
+	return time.NewTimer(d)
+}
+
+func (ts *TerminalSession) returnReadTimerLocked(t *time.Timer) {
+	if t == nil {
+		return
+	}
+	t.Stop()
+	if !ts.closed.Load() && ts.readTimer == nil {
+		ts.readTimer = t
+	}
 }
 
 // LinkType returns the exact active Mesh LinkType ("direct" or "relay") carrying this terminal,
@@ -78,6 +235,49 @@ func (ts *TerminalSession) SetOnLinkChange(fn func(proto.LinkType)) proto.LinkTy
 	ts.mu.Lock()
 	ts.onLinkChange = fn
 	cur := ts.linkType
+	ts.mu.Unlock()
+	return cur
+}
+
+// NotifyControlDenied records the latest remote PTY control_denied payload and invokes any registered listener.
+func (ts *TerminalSession) NotifyControlDenied(ctrl proto.PTYControlPayload) {
+	cp := ctrl
+	ts.mu.Lock()
+	ts.lastControlDenied = &cp
+	cb := ts.onControlDenied
+	ts.mu.Unlock()
+	if cb != nil {
+		cb(cp)
+	}
+}
+
+// ClearControlDenied clears any previously recorded control_denied state (e.g. after control recovery or reattach).
+func (ts *TerminalSession) ClearControlDenied() {
+	ts.mu.Lock()
+	ts.lastControlDenied = nil
+	ts.mu.Unlock()
+}
+
+// LastControlDenied returns the most recent active control_denied payload, if any.
+func (ts *TerminalSession) LastControlDenied() (proto.PTYControlPayload, bool) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if ts.lastControlDenied == nil {
+		return proto.PTYControlPayload{}, false
+	}
+	return *ts.lastControlDenied, true
+}
+
+// SetOnControlDenied registers a listener invoked when the remote peer rejects PTY input/close with control_denied,
+// returning a copy of any already-active control_denied payload atomically.
+func (ts *TerminalSession) SetOnControlDenied(fn func(proto.PTYControlPayload)) *proto.PTYControlPayload {
+	ts.mu.Lock()
+	ts.onControlDenied = fn
+	var cur *proto.PTYControlPayload
+	if ts.lastControlDenied != nil {
+		cp := *ts.lastControlDenied
+		cur = &cp
+	}
 	ts.mu.Unlock()
 	return cur
 }
@@ -121,39 +321,66 @@ func (ts *TerminalSession) SetDetachFunc(fn func() error) {
 func (ts *TerminalSession) Wake() {
 	ts.mu.Lock()
 	ts.wakeSeq++
-	ts.cond.Broadcast()
+	ts.signalReadLocked()
 	ts.mu.Unlock()
 }
 
-// PushOutput appends remote PTY bytes and wakes any waiting reader immediately.
+// PushOutput appends remote PTY bytes in strict FIFO order without dropping bytes and wakes any
+// waiting reader immediately. When the bounded 2 MiB ring buffer is full, PushOutput applies
+// backpressure until ReadChunk drains space or the session closes.
 func (ts *TerminalSession) PushOutput(data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
-	ts.mu.Lock()
-	defer ts.mu.Unlock()
-	for !ts.closed && ts.buf.Len() >= maxPendingTerminalBytes {
-		ts.cond.Wait()
-	}
-	if ts.closed {
+	if ts.closed.Load() {
 		return io.ErrClosedPipe
 	}
-	_, _ = ts.buf.Write(data)
-	ts.cond.Broadcast()
+	// Hold pushMu across any multi-chunk backpressure wait so concurrent stdout/stderr writers
+	// never interleave mid-UTF-8 rune or mid-VT escape sequence.
+	ts.pushMu.Lock()
+	defer ts.pushMu.Unlock()
+
+	rem := data
+	for len(rem) > 0 {
+		ts.mu.Lock()
+		if ts.closed.Load() {
+			ts.mu.Unlock()
+			return io.ErrClosedPipe
+		}
+		maxCap := ts.effectiveMaxPendingLocked()
+		n := ts.ring.write(rem, maxCap)
+		if n > 0 {
+			rem = rem[n:]
+			ts.signalReadLocked()
+			if len(rem) == 0 {
+				ts.mu.Unlock()
+				return nil
+			}
+		}
+		ts.writerWaiting = true
+		ts.mu.Unlock()
+
+		select {
+		case <-ts.spaceSig:
+		case <-ts.closedCh:
+			return io.ErrClosedPipe
+		}
+	}
 	return nil
 }
 
 // Finish marks the remote shell as exited (or failed) and wakes readers.
 func (ts *TerminalSession) Finish(exitCode int, err error) {
 	ts.mu.Lock()
-	if !ts.exited {
-		ts.exited = true
+	if !ts.exited.Load() {
+		ts.exited.Store(true)
 		ts.exitCode = exitCode
 		if err != nil && !errors.Is(err, io.EOF) {
 			ts.streamErr = err
 		}
+		close(ts.exitedCh)
 	}
-	ts.cond.Broadcast()
+	ts.signalReadLocked()
 	ts.mu.Unlock()
 }
 
@@ -170,8 +397,13 @@ func (ts *TerminalSession) ReadChunk(maxBytes int, timeout time.Duration) (data 
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 
+	var timer *time.Timer
+	defer func() {
+		ts.returnReadTimerLocked(timer)
+	}()
+
 	startWake := ts.wakeSeq
-	for ts.buf.Len() == 0 && !ts.exited && !ts.closed && ts.wakeSeq == startWake {
+	for ts.ring.len() == 0 && !ts.exited.Load() && !ts.closed.Load() && ts.wakeSeq == startWake {
 		if timeout <= 0 {
 			return nil, false, 0, nil
 		}
@@ -179,33 +411,52 @@ func (ts *TerminalSession) ReadChunk(maxBytes int, timeout time.Duration) (data 
 		if rem <= 0 {
 			return nil, false, 0, nil
 		}
-		timer := time.AfterFunc(rem, func() {
-			ts.mu.Lock()
-			ts.cond.Broadcast()
-			ts.mu.Unlock()
-		})
-		ts.cond.Wait()
-		timer.Stop()
-		if ts.buf.Len() == 0 && !ts.exited && !ts.closed && time.Now().After(deadline) {
+		if timer == nil {
+			timer = ts.borrowReadTimerLocked(rem)
+		} else {
+			timer.Reset(rem)
+		}
+		ts.readerWaiters++
+		ts.mu.Unlock()
+
+		timedOut := false
+		select {
+		case <-ts.readSig:
+		case <-ts.exitedCh:
+		case <-ts.closedCh:
+		case <-timer.C:
+			timedOut = true
+		}
+
+		ts.mu.Lock()
+		ts.readerWaiters--
+		if ts.ring.len() == 0 && !ts.exited.Load() && !ts.closed.Load() && ts.wakeSeq == startWake && (timedOut || time.Now().After(deadline)) {
 			return nil, false, 0, nil
 		}
 	}
 
-	if ts.buf.Len() > 0 {
-		n := ts.buf.Len()
+	if ts.ring.len() > 0 {
+		n := ts.ring.len()
 		if n > maxBytes {
 			n = maxBytes
 		}
 		out := make([]byte, n)
-		_, _ = ts.buf.Read(out)
-		ts.cond.Broadcast()
+		ts.ring.read(out)
+		ts.signalSpaceLocked()
+		if ts.ring.len() > 0 {
+			ts.signalReadLocked()
+		}
 		return out, false, 0, nil
 	}
 
-	if ts.closed && !ts.exited {
+	if ts.wakeSeq != startWake {
+		ts.signalReadLocked()
+	}
+
+	if ts.closed.Load() && !ts.exited.Load() {
 		return nil, true, ts.exitCode, io.EOF
 	}
-	if !ts.exited && !ts.closed {
+	if !ts.exited.Load() && !ts.closed.Load() {
 		return nil, false, 0, nil
 	}
 	return nil, true, ts.exitCode, ts.streamErr
@@ -215,10 +466,7 @@ func (ts *TerminalSession) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	ts.mu.Lock()
-	closed := ts.closed || ts.exited
-	ts.mu.Unlock()
-	if closed {
+	if ts.closed.Load() || ts.exited.Load() {
 		return 0, io.ErrClosedPipe
 	}
 	return ts.writeFn(p)
@@ -228,10 +476,7 @@ func (ts *TerminalSession) Resize(cols, rows int) error {
 	if cols <= 0 || rows <= 0 {
 		return errors.New("invalid terminal dimensions")
 	}
-	ts.mu.Lock()
-	closed := ts.closed || ts.exited
-	ts.mu.Unlock()
-	if closed {
+	if ts.closed.Load() || ts.exited.Load() {
 		return io.ErrClosedPipe
 	}
 	if ts.resizeFn == nil {
@@ -244,8 +489,12 @@ func (ts *TerminalSession) Close() error {
 	var err error
 	ts.closeOnce.Do(func() {
 		ts.mu.Lock()
-		ts.closed = true
-		ts.cond.Broadcast()
+		ts.closed.Store(true)
+		if ts.readTimer != nil {
+			ts.readTimer.Stop()
+			ts.readTimer = nil
+		}
+		close(ts.closedCh)
 		ts.mu.Unlock()
 		if ts.closeFn != nil {
 			err = ts.closeFn()
@@ -261,10 +510,14 @@ func (ts *TerminalSession) Detach() error {
 	var err error
 	ts.closeOnce.Do(func() {
 		ts.mu.Lock()
-		ts.closed = true
+		ts.closed.Store(true)
 		fn := ts.detachFn
 		fallback := ts.closeFn
-		ts.cond.Broadcast()
+		if ts.readTimer != nil {
+			ts.readTimer.Stop()
+			ts.readTimer = nil
+		}
+		close(ts.closedCh)
 		ts.mu.Unlock()
 		if fn != nil {
 			err = fn()

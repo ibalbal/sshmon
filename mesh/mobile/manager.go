@@ -89,7 +89,7 @@ type TerminalOpenRequest struct {
 }
 
 type TerminalMetaEvent struct {
-	State         string         `json:"state"` // "connected", "link_changed", "prompt", "exited", "error"
+	State         string         `json:"state"` // "connected", "link_changed", "control_denied", "prompt", "exited", "error"
 	LinkType      proto.LinkType `json:"linkType,omitempty"`
 	PTYSessionID  string         `json:"ptySessionId,omitempty"`
 	Resumed       bool           `json:"resumed,omitempty"`
@@ -359,7 +359,7 @@ func (m *BridgeManager) buildMobileSSHCoreDialOpts(
 	}
 
 	directDial := func(dctx context.Context, addr string) (net.Conn, error) {
-		return dialTCP(dctx, addr, timeout)
+		return dialTCPForLane(dctx, addr, timeout, connReq.PoolLane)
 	}
 	bypassDial := netd.DialDirectBypassTUN
 	if tcpDialHook != nil {
@@ -1114,6 +1114,9 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 	var err error
 	if req.Connection != nil {
 		connReq := *req.Connection
+		if strings.TrimSpace(connReq.PoolLane) == "" {
+			connReq.PoolLane = sshcore.PoolLaneBulk
+		}
 		if req.TimeoutSeconds > 0 && connReq.TimeoutSeconds <= 0 {
 			connReq.TimeoutSeconds = req.TimeoutSeconds
 		}
@@ -1143,6 +1146,9 @@ func (m *BridgeManager) runCollector(cs *collectorSession, req CollectorStartReq
 			return
 		}
 		sshCfg := req.SSH
+		if strings.TrimSpace(sshCfg.PoolLane) == "" {
+			sshCfg.PoolLane = sshcore.PoolLaneBulk
+		}
 		if sshCfg.Transport == "" {
 			sshCfg.Transport = req.Transport
 		}
@@ -1242,6 +1248,50 @@ func marshalExecScriptResp(resp ExecScriptResponse) string {
 	return string(raw)
 }
 
+// shouldInvalidateOnSessionError returns true only when a NewSession error reflects a dead,
+// EOF, or closed underlying SSH transport. Server channel-open rejections (*ssh.OpenChannelError,
+// such as MaxSessions / ResourceShortage / Prohibited) prove the mux is alive and must never
+// evict the shared *ssh.Client and drop sibling live sessions.
+func shouldInvalidateOnSessionError(pc *sshcore.PooledClient, err error) bool {
+	if err == nil || pc == nil {
+		return false
+	}
+	var openErr *ssh.OpenChannelError
+	if errors.As(err, &openErr) {
+		return false
+	}
+	if !pc.IsAlive() {
+		return true
+	}
+	if errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, io.ErrClosedPipe) ||
+		errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, tok := range []string{
+		"eof",
+		"closed network connection",
+		"broken pipe",
+		"connection reset",
+		"connection aborted",
+		"ssh: disconnect",
+		"mux closed",
+		"client closed",
+		"unexpected packet in response to channel open",
+	} {
+		if strings.Contains(msg, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // ExecScript executes a bounded one-shot script over `LC_ALL=C sh -s` reusing the pooled *ssh.Client.
 func (m *BridgeManager) ExecScript(reqJSON string) string {
 	var req execScriptRequest
@@ -1296,6 +1346,10 @@ func (m *BridgeManager) ExecScript(reqJSON string) string {
 		})
 	}
 
+	if strings.TrimSpace(connReq.PoolLane) == "" {
+		connReq.PoolLane = sshcore.PoolLaneBulk
+	}
+
 	timeoutSec := req.TimeoutSeconds
 	if timeoutSec <= 0 {
 		timeoutSec = 120
@@ -1328,7 +1382,9 @@ func (m *BridgeManager) ExecScript(reqJSON string) string {
 
 	sess, err := pc.Client().NewSession()
 	if err != nil {
-		pc.Invalidate()
+		if shouldInvalidateOnSessionError(pc, err) {
+			pc.Invalidate()
+		}
 		return marshalExecScriptResp(ExecScriptResponse{
 			OK:       false,
 			ExitCode: 255,
@@ -1725,6 +1781,24 @@ func (m *BridgeManager) runTerminal(th *terminalHandle, req TerminalOpenRequest)
 		Resumed:       ts.Resumed(),
 		ReceivedBytes: ts.ReceivedBytes(),
 	})
+	if initialDenied := ts.SetOnControlDenied(func(ctrl proto.PTYControlPayload) {
+		th.pushMeta(TerminalMetaEvent{
+			State:         "control_denied",
+			PTYSessionID:  ts.PTYSessionID(),
+			Resumed:       ts.Resumed(),
+			ReceivedBytes: ts.ReceivedBytes(),
+			Error:         formatPTYControlDeniedError(ctrl),
+		})
+		ts.Wake()
+	}); initialDenied != nil {
+		th.metaQueue = append(th.metaQueue, TerminalMetaEvent{
+			State:         "control_denied",
+			PTYSessionID:  ts.PTYSessionID(),
+			Resumed:       ts.Resumed(),
+			ReceivedBytes: ts.ReceivedBytes(),
+			Error:         formatPTYControlDeniedError(*initialDenied),
+		})
+	}
 	th.cond.Broadcast()
 	th.mu.Unlock()
 

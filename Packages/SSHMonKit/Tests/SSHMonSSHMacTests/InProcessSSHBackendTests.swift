@@ -230,6 +230,13 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertTrue(mock.stoppedCollectorHandles.contains(101))
         XCTAssertEqual(mock.collectorDetailEvents.map(\.1), [false, true])
 
+        // Verify monitor collector explicitly requests bulk pool lane and avoids tight idle polling.
+        let startReqData = try XCTUnwrap(mock.startCollectorRequests.first?.data(using: .utf8))
+        let startReqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: startReqData) as? [String: Any])
+        let connObj = try XCTUnwrap(startReqObj["connection"] as? [String: Any])
+        XCTAssertEqual(connObj["poolLane"] as? String, "bulk")
+        XCTAssertEqual(mock.pollCollectorTimeouts.first, 1_500)
+
         // Also verify SSHCoordinator.monitorPeerSelfInProcess
         mock.enqueueCollectorPoll(#"{"state":"streaming","lines":[\#(Self.jsonQuote(basicFrame))]}"#)
         mock.enqueueCollectorPoll(#"{"state":"stopped"}"#)
@@ -422,6 +429,8 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
     private var promptResponses: [String: [String: Any]] = [:]
     private var collectorPolls: [String] = []
     private var terminalEvents: [InProcessTerminalReadEvent] = []
+    private var _startCollectorRequests: [String] = []
+    private var _pollCollectorTimeouts: [Int32] = []
     private var _stoppedCollectorHandles: [Int64] = []
     private var _collectorDetailEvents: [(Int64, Bool)] = []
     private var _writtenTerminalBytes: [UInt8] = []
@@ -436,6 +445,8 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
         set { lock.withLock { _enableMockPrompts = newValue } }
     }
 
+    var startCollectorRequests: [String] { lock.withLock { _startCollectorRequests } }
+    var pollCollectorTimeouts: [Int32] { lock.withLock { _pollCollectorTimeouts } }
     var stoppedCollectorHandles: [Int64] { lock.withLock { _stoppedCollectorHandles } }
     var collectorDetailEvents: [(Int64, Bool)] { lock.withLock { _collectorDetailEvents } }
     var writtenTerminalBytes: [UInt8] { lock.withLock { _writtenTerminalBytes } }
@@ -506,6 +517,7 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
     func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
 
     func startCollector(requestJSON: String) -> Int64 {
+        lock.withLock { _startCollectorRequests.append(requestJSON) }
         let handle: Int64 = 101
         if let hook = onCollectorStarted {
             DispatchQueue.global().asyncAfter(deadline: .now() + 0.02) { hook(handle) }
@@ -514,6 +526,7 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
     }
 
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String {
+        lock.withLock { _pollCollectorTimeouts.append(timeoutMs) }
         let next = lock.withLock { () -> String? in
             guard !collectorPolls.isEmpty else { return nil }
             return collectorPolls.removeFirst()

@@ -79,11 +79,29 @@ type HostSSHDialerFunc func(ctx context.Context, peerNodeID string) (net.Conn, e
 var tcpDialHook func(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error)
 
 func dialTCP(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
+	return dialTCPForLane(ctx, addr, timeout, sshcore.PoolLaneInteractive)
+}
+
+func dialTCPForLane(ctx context.Context, addr string, timeout time.Duration, poolLane string) (net.Conn, error) {
 	if tcpDialHook != nil {
 		return tcpDialHook(ctx, addr, timeout)
 	}
-	dialer := net.Dialer{Timeout: timeout}
-	return dialer.DialContext(ctx, "tcp", addr)
+	dialer := net.Dialer{
+		Timeout:   timeout,
+		KeepAlive: 15 * time.Second,
+	}
+	interactive := sshcore.NormalizePoolLane(poolLane) == sshcore.PoolLaneInteractive
+	if interactive {
+		dialer.Control = sshcore.InteractiveTCPSocketControl
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if interactive {
+		sshcore.ApplyInteractiveTCPSocketOptions(conn)
+	}
+	return conn, nil
 }
 
 type SSHClientSession struct {
@@ -339,7 +357,7 @@ func ConnectSSHWithPoolDialers(
 
 	opts := sshcore.DialOptions{
 		DirectDial: func(dctx context.Context, addr string) (net.Conn, error) {
-			return dialTCP(dctx, addr, timeout)
+			return dialTCPForLane(dctx, addr, timeout, req.PoolLane)
 		},
 		CustomHostKeyCallback: func(_ context.Context, isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey, _ *sshcore.PromptBroker, _ string) error {
 			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normalizePort(port)))

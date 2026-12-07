@@ -1078,31 +1078,124 @@ func isFatalInProcessPTYError(err error) bool {
 	return false
 }
 
+const (
+	defaultPeerPTYReattachWait = 2 * time.Second
+	defaultPeerPTYWriteTimeout = 3 * time.Second
+	peerPTYControlDeniedRepeat = 2 * time.Second
+)
+
+type peerPTYTransientError struct {
+	msg string
+	err error
+}
+
+func (e *peerPTYTransientError) Error() string   { return e.msg }
+func (e *peerPTYTransientError) Unwrap() error   { return e.err }
+func (e *peerPTYTransientError) Timeout() bool   { return true }
+func (e *peerPTYTransientError) Temporary() bool { return true }
+
+// ErrPeerPTYReattachTimeout is returned by Write when an in-process PEER_PTY stream remains
+// reattaching/migrating past the bounded interactive wait budget.
+var ErrPeerPTYReattachTimeout error = &peerPTYTransientError{
+	msg: "peer PTY is reconnecting; write timed out",
+	err: context.DeadlineExceeded,
+}
+
+// deadlinePTYWriter applies a bounded write deadline strictly while PTYFrameWriter holds its
+// mutex, preventing stalled QUIC stream windows from pinning outbound writers indefinitely and
+// avoiding deadline-clear races during graceful Close/Detach.
+type deadlinePTYWriter struct {
+	stream    peerPTYStream
+	timeoutNs *atomic.Int64
+	closing   atomic.Bool
+}
+
+func (w *deadlinePTYWriter) markClosing() {
+	w.closing.Store(true)
+}
+
+func (w *deadlinePTYWriter) Write(p []byte) (int, error) {
+	timeout := defaultPeerPTYWriteTimeout
+	if w.timeoutNs != nil {
+		if ns := w.timeoutNs.Load(); ns > 0 {
+			timeout = time.Duration(ns)
+		}
+	}
+	isClosing := w.closing.Load()
+	if isClosing {
+		timeout = 250 * time.Millisecond
+	}
+	_ = w.stream.SetWriteDeadline(time.Now().Add(timeout))
+	n, err := w.stream.Write(p)
+	if err != nil {
+		if n > 0 && n < len(p) {
+			// A partial frame write desynchronizes length-prefixed PTY framing; abort this
+			// stream leg so runStreamLoop reattaches cleanly at the exact ReceivedBytes offset.
+			w.stream.CancelRead(0)
+			_ = w.stream.Close()
+		}
+		return n, err
+	}
+	if !isClosing && !w.closing.Load() {
+		_ = w.stream.SetWriteDeadline(time.Time{})
+	}
+	return n, nil
+}
+
+func formatPTYControlDeniedError(ctrl proto.PTYControlPayload) string {
+	reason := strings.TrimSpace(ctrl.Reason)
+	holder := strings.TrimSpace(ctrl.ControllerDeviceName)
+	if holder == "" {
+		holder = strings.TrimSpace(ctrl.ControllerNodeID)
+	}
+	if holder != "" && reason != "" {
+		return fmt.Sprintf("control denied (%s): %s", holder, reason)
+	}
+	if holder != "" {
+		return fmt.Sprintf("control denied: write control held by %s", holder)
+	}
+	if reason != "" {
+		return fmt.Sprintf("control denied: %s", reason)
+	}
+	return "control denied: attachment does not hold write control"
+}
+
 type inProcessPeerPTYCoordinator struct {
 	ctx                context.Context
 	engine             *MeshMobileEngine
 	peerID             string
 	sessionID          string
 	clientInstanceID   string
+	attachMode         string
 	term               string
 	initialOffset      uint64
 	openStreamFn       func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error)
 	activeLinkFn       func() proto.LinkType
 	subscribeUpgradeFn func(proto.LinkType, string) (<-chan struct{}, func())
 
-	mu            sync.Mutex
-	cond          *sync.Cond
-	curStream     peerPTYStream
-	curFW         *netd.PTYFrameWriter
-	curLink       proto.LinkType
-	curRemoteAddr string
-	curCols       uint16
-	curRows       uint16
-	gen           uint64
-	reattaching   bool
-	closed        bool
-	exited        bool
-	closedCh      chan struct{}
+	reattachWaitNs atomic.Int64
+	writeTimeoutNs atomic.Int64
+
+	mu                sync.Mutex
+	curStream         peerPTYStream
+	curDW             *deadlinePTYWriter
+	curFW             *netd.PTYFrameWriter
+	curLink           proto.LinkType
+	curRemoteAddr     string
+	curCols           uint16
+	curRows           uint16
+	gen               uint64
+	reattaching       bool
+	reattachDone      chan struct{}
+	closed            bool
+	exited            bool
+	closedCh          chan struct{}
+	claimedControlGen uint64
+	hasLastDenied     bool
+	lastDeniedGen     uint64
+	lastDeniedCtrlID  uint64
+	lastDeniedReason  string
+	lastDeniedAt      time.Time
 }
 
 func newInProcessPeerPTYCoordinator(
@@ -1116,6 +1209,9 @@ func newInProcessPeerPTYCoordinator(
 	openStreamFn func(context.Context, proto.StreamOpenRequest) (peerPTYStream, proto.StreamOpenResponse, error),
 	activeLinkFn func() proto.LinkType,
 ) *inProcessPeerPTYCoordinator {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	c := &inProcessPeerPTYCoordinator{
 		ctx:              ctx,
 		engine:           engine,
@@ -1123,18 +1219,105 @@ func newInProcessPeerPTYCoordinator(
 		sessionID:        sessionID,
 		clientInstanceID: newInProcessClientInstanceID(),
 		term:             term,
-		openStreamFn: openStreamFn,
-		activeLinkFn: activeLinkFn,
-		curStream:    initialStream,
-		curFW:        netd.NewPTYFrameWriter(initialStream),
-		curLink:      initialLink,
-		curCols:      cols,
-		curRows:      rows,
-		gen:          1,
-		closedCh:     make(chan struct{}),
+		openStreamFn:     openStreamFn,
+		activeLinkFn:     activeLinkFn,
+		curStream:        initialStream,
+		curLink:          initialLink,
+		curCols:          cols,
+		curRows:          rows,
+		gen:              1,
+		closedCh:         make(chan struct{}),
 	}
-	c.cond = sync.NewCond(&c.mu)
+	if initialStream != nil {
+		c.curDW, c.curFW = c.wrapStreamWriter(initialStream)
+	}
 	return c
+}
+
+func (c *inProcessPeerPTYCoordinator) wrapStreamWriter(s peerPTYStream) (*deadlinePTYWriter, *netd.PTYFrameWriter) {
+	dw := &deadlinePTYWriter{
+		stream:    s,
+		timeoutNs: &c.writeTimeoutNs,
+	}
+	return dw, netd.NewPTYFrameWriter(dw)
+}
+
+func (c *inProcessPeerPTYCoordinator) effectiveReattachWait() time.Duration {
+	if ns := c.reattachWaitNs.Load(); ns > 0 {
+		return time.Duration(ns)
+	}
+	return defaultPeerPTYReattachWait
+}
+
+func (c *inProcessPeerPTYCoordinator) clearReattachLocked() {
+	if c.reattaching {
+		c.reattaching = false
+		if c.reattachDone != nil {
+			close(c.reattachDone)
+			c.reattachDone = nil
+		}
+	}
+}
+
+func (c *inProcessPeerPTYCoordinator) clearControlDeniedLocked() {
+	c.claimedControlGen = 0
+	c.hasLastDenied = false
+	c.lastDeniedGen = 0
+	c.lastDeniedCtrlID = 0
+	c.lastDeniedReason = ""
+	c.lastDeniedAt = time.Time{}
+}
+
+func (c *inProcessPeerPTYCoordinator) handleControlDenied(ts *TerminalSession, ctrl proto.PTYControlPayload) {
+	now := time.Now()
+	var (
+		notify      bool
+		shouldClaim bool
+		claimFW     *netd.PTYFrameWriter
+		cols, rows  uint16
+	)
+	c.mu.Lock()
+	gen := c.gen
+	sameAsLast := c.hasLastDenied &&
+		c.lastDeniedGen == gen &&
+		c.lastDeniedCtrlID == ctrl.ControllerID &&
+		c.lastDeniedReason == ctrl.Reason &&
+		now.Sub(c.lastDeniedAt) < peerPTYControlDeniedRepeat
+	if !sameAsLast {
+		c.hasLastDenied = true
+		c.lastDeniedGen = gen
+		c.lastDeniedCtrlID = ctrl.ControllerID
+		c.lastDeniedReason = ctrl.Reason
+		c.lastDeniedAt = now
+		notify = true
+	}
+	// Only auto-claim when no other attachment actively holds write control and this
+	// coordinator was not opened in read-only observe mode.
+	if !c.closed && !c.exited && !c.reattaching &&
+		c.attachMode != proto.PTYAttachObserve &&
+		ctrl.ControllerID == 0 &&
+		c.curFW != nil &&
+		c.claimedControlGen != gen {
+		c.claimedControlGen = gen
+		shouldClaim = true
+		claimFW = c.curFW
+		cols = c.curCols
+		rows = c.curRows
+	}
+	c.mu.Unlock()
+
+	if notify && ts != nil {
+		ts.NotifyControlDenied(ctrl)
+	}
+	if shouldClaim && claimFW != nil {
+		go func() {
+			_ = claimFW.WriteControl(proto.PTYControlPayload{
+				Action: proto.PTYControlClaimControl,
+				Cols:   cols,
+				Rows:   rows,
+			})
+		}()
+	}
 }
 
 func (c *inProcessPeerPTYCoordinator) currentAttachment() (peerPTYStream, *netd.PTYFrameWriter, proto.LinkType, string) {
@@ -1157,8 +1340,9 @@ func (c *inProcessPeerPTYCoordinator) isClosed() bool {
 
 func (c *inProcessPeerPTYCoordinator) beginReattach() {
 	c.mu.Lock()
-	if !c.closed && !c.exited {
+	if !c.closed && !c.exited && !c.reattaching {
 		c.reattaching = true
+		c.reattachDone = make(chan struct{})
 	}
 	c.mu.Unlock()
 }
@@ -1171,22 +1355,21 @@ func (c *inProcessPeerPTYCoordinator) completeReattach(
 ) {
 	c.mu.Lock()
 	if c.closed || c.exited {
-		c.reattaching = false
-		c.cond.Broadcast()
+		c.clearReattachLocked()
 		c.mu.Unlock()
 		next.CancelRead(0)
 		_ = next.Close()
 		return
 	}
 	c.curStream = next
-	c.curFW = netd.NewPTYFrameWriter(next)
+	c.curDW, c.curFW = c.wrapStreamWriter(next)
 	c.curLink = linkType
 	c.curRemoteAddr = remoteAddr
 	c.gen++
-	c.reattaching = false
+	c.clearControlDeniedLocked()
+	c.clearReattachLocked()
 	cols, rows := c.curCols, c.curRows
 	fw := c.curFW
-	c.cond.Broadcast()
 	c.mu.Unlock()
 
 	// Server-side attach() already triggers SIGWINCH via RefreshSize(sentCols, sentRows) on resume;
@@ -1198,17 +1381,15 @@ func (c *inProcessPeerPTYCoordinator) completeReattach(
 
 func (c *inProcessPeerPTYCoordinator) failReattach() {
 	c.mu.Lock()
-	c.reattaching = false
 	c.exited = true
-	c.cond.Broadcast()
+	c.clearReattachLocked()
 	c.mu.Unlock()
 }
 
 func (c *inProcessPeerPTYCoordinator) markExited() {
 	c.mu.Lock()
 	c.exited = true
-	c.reattaching = false
-	c.cond.Broadcast()
+	c.clearReattachLocked()
 	c.mu.Unlock()
 }
 
@@ -1216,10 +1397,44 @@ func (c *inProcessPeerPTYCoordinator) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	deadline := time.Now().Add(c.effectiveReattachWait())
+	var waitTimer *time.Timer
+	defer func() {
+		if waitTimer != nil {
+			waitTimer.Stop()
+		}
+	}()
+
 	for attempt := 0; attempt < 3; attempt++ {
 		c.mu.Lock()
 		for c.reattaching && !c.closed && !c.exited {
-			c.cond.Wait()
+			waitCh := c.reattachDone
+			c.mu.Unlock()
+
+			rem := time.Until(deadline)
+			if rem <= 0 {
+				return 0, ErrPeerPTYReattachTimeout
+			}
+			if waitTimer == nil {
+				waitTimer = time.NewTimer(rem)
+			} else {
+				waitTimer.Reset(rem)
+			}
+			timedOut := false
+			select {
+			case <-waitCh:
+			case <-c.closedCh:
+				return 0, io.ErrClosedPipe
+			case <-c.ctx.Done():
+				return 0, io.ErrClosedPipe
+			case <-waitTimer.C:
+				timedOut = true
+			}
+			c.mu.Lock()
+			if timedOut && c.reattaching && !c.closed && !c.exited {
+				c.mu.Unlock()
+				return 0, ErrPeerPTYReattachTimeout
+			}
 		}
 		if c.closed || c.exited || c.curFW == nil {
 			c.mu.Unlock()
@@ -1282,20 +1497,25 @@ func (c *inProcessPeerPTYCoordinator) Close() error {
 		return nil
 	}
 	c.closed = true
-	c.reattaching = false
+	c.clearReattachLocked()
 	s := c.curStream
+	dw := c.curDW
 	fw := c.curFW
 	alreadyExited := c.exited
 	close(c.closedCh)
-	c.cond.Broadcast()
 	c.mu.Unlock()
 
 	if s == nil {
 		return nil
 	}
+	if dw != nil {
+		dw.markClosing()
+	}
 	if !alreadyExited && fw != nil && c.sessionID != "" {
 		_ = s.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 		_ = fw.WriteClose()
+	} else {
+		_ = s.SetWriteDeadline(time.Now())
 	}
 	s.CancelRead(0)
 	return s.Close()
@@ -1312,20 +1532,25 @@ func (c *inProcessPeerPTYCoordinator) Detach() error {
 		return nil
 	}
 	c.closed = true
-	c.reattaching = false
+	c.clearReattachLocked()
 	alreadyExited := c.exited
 	s := c.curStream
+	dw := c.curDW
 	fw := c.curFW
 	close(c.closedCh)
-	c.cond.Broadcast()
 	c.mu.Unlock()
 
 	if s == nil {
 		return nil
 	}
+	if dw != nil {
+		dw.markClosing()
+	}
 	if !alreadyExited && fw != nil && c.sessionID != "" {
 		_ = s.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
 		_ = fw.WriteDetach()
+	} else {
+		_ = s.SetWriteDeadline(time.Now())
 	}
 	s.CancelRead(0)
 	return s.Close()
@@ -1505,13 +1730,25 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 				}
 			case proto.PTYFrameControl:
 				var ctrl proto.PTYControlPayload
-				if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlOverflowReset {
-					if ctrl.BaseOffset > receivedBytes {
-						receivedBytes = ctrl.BaseOffset
-						ts.SetReceivedBytes(receivedBytes)
-					}
-					if ctrl.RecoveryBytes > 0 {
-						pendingRecoverySkip = ctrl.RecoveryBytes
+				if json.Unmarshal(payload, &ctrl) == nil {
+					switch ctrl.Action {
+					case proto.PTYControlOverflowReset:
+						if ctrl.BaseOffset > receivedBytes {
+							receivedBytes = ctrl.BaseOffset
+							ts.SetReceivedBytes(receivedBytes)
+						}
+						if ctrl.RecoveryBytes > 0 {
+							pendingRecoverySkip = ctrl.RecoveryBytes
+						}
+					case proto.PTYControlDenied:
+						c.handleControlDenied(ts, ctrl)
+					case proto.PTYControlPresenceUpdate:
+						if ctrl.YourRole == proto.PTYRoleController || ctrl.WriteMode == proto.PTYWriteModeShared {
+							c.mu.Lock()
+							c.clearControlDeniedLocked()
+							c.mu.Unlock()
+							ts.ClearControlDenied()
+						}
 					}
 				}
 			case proto.PTYFramePong:
@@ -1636,6 +1873,7 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 				nextRemoteAddr = ra.RemoteAddr()
 			}
 			c.completeReattach(nextStream, nextResp.LinkType, nextRemoteAddr, sentCols, sentRows)
+			ts.ClearControlDenied()
 			ts.SetLinkType(nextResp.LinkType)
 			reattached = true
 			break

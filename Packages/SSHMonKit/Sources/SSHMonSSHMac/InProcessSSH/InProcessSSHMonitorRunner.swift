@@ -136,6 +136,7 @@ public final class InProcessSSHMonitorRunner: SSHCancelable, @unchecked Sendable
         }
 
         var decoder = LinuxFrameDecoder()
+        let jsonDecoder = JSONDecoder()
         let timeoutPolicy = SSHTimeoutPolicy(seconds: timeoutSec)
         let authDeadline = Date().addingTimeInterval(timeoutPolicy.authenticationDeadline)
         var streamError: String?
@@ -145,9 +146,11 @@ public final class InProcessSSHMonitorRunner: SSHCancelable, @unchecked Sendable
                 cancel(reason: bridgeReason)
                 break
             }
-            let rawJSON = backend.pollCollector(handle: handle, timeoutMs: 350)
+            // PollCollector wakes at 0ms on SM2 frames, prompts, errors, and stopCollector;
+            // using a 1500ms wait avoids redundant idle CGO/JSON wakeups between 1s/5s frames.
+            let rawJSON = backend.pollCollector(handle: handle, timeoutMs: 1_500)
             guard !hasStopReason() else { break }
-            if let poll = try? JSONDecoder().decode(InProcessCollectorPollResponse.self, from: Data(rawJSON.utf8)) {
+            if let poll = try? jsonDecoder.decode(InProcessCollectorPollResponse.self, from: Data(rawJSON.utf8)) {
                 if let prompt = poll.prompt { dispatchInlinePrompt(prompt) }
                 if let lines = poll.lines, !lines.isEmpty {
                     do {
@@ -185,18 +188,22 @@ public final class InProcessSSHMonitorRunner: SSHCancelable, @unchecked Sendable
             let knownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
             SSHKnownHostsStore.ensurePrepared(at: knownHosts)
             promptBridge?.start()
+            var bulkConfiguration = configuration
+            if bulkConfiguration.poolLane == nil {
+                bulkConfiguration.poolLane = "bulk"
+            }
             let req = InProcessCollectorStartRequest(
-                transport: InProcessWireHelper.transportMode(for: configuration),
-                connection: NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore),
-                peerNodeId: configuration.peerNodeID,
+                transport: InProcessWireHelper.transportMode(for: bulkConfiguration),
+                connection: NativeSSHConnectionPayload.from(configuration: bulkConfiguration, credentialStore: credentialStore),
+                peerNodeId: bulkConfiguration.peerNodeID,
                 isPeerSelfHost: false,
                 basicScript: RemoteCollectorScript.basic,
                 slowScript: RemoteCollectorScript.slow,
                 detailInitiallyActive: initialDetail,
                 promptSessionId: promptBridge?.sessionID,
-                timeoutSeconds: configuration.connectionTimeoutSeconds
+                timeoutSeconds: bulkConfiguration.connectionTimeoutSeconds
             )
-            return (try InProcessWireHelper.encodeJSON(req), configuration.connectionTimeoutSeconds)
+            return (try InProcessWireHelper.encodeJSON(req), bulkConfiguration.connectionTimeoutSeconds)
         case .peerSelf(let peerNodeID, let timeoutSeconds):
             let req = InProcessCollectorStartRequest(
                 transport: "mesh_peer",

@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -709,5 +712,416 @@ func TestMobileHibernateWakeNetworkChangedAndLazyRelayDial(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(listRaw), &listEnv); err != nil || !listEnv.OK || len(listEnv.Forwards) != 0 {
 		t.Fatalf("listMeshForwards failed: err=%v resp=%s", err, listRaw)
+	}
+}
+
+type deadlineFakePeerPTYStream struct {
+	mu            sync.Mutex
+	writeDeadline time.Time
+	deadlineCh    chan struct{}
+	stallWrites   bool
+	partialBytes  int
+	closed        bool
+	canceled      bool
+	written       bytes.Buffer
+	readDone      chan struct{}
+}
+
+func newDeadlineFakePeerPTYStream(stall bool) *deadlineFakePeerPTYStream {
+	return &deadlineFakePeerPTYStream{
+		deadlineCh:  make(chan struct{}),
+		stallWrites: stall,
+		readDone:    make(chan struct{}),
+	}
+}
+
+func (s *deadlineFakePeerPTYStream) Read(_ []byte) (int, error) {
+	<-s.readDone
+	return 0, io.EOF
+}
+
+func (s *deadlineFakePeerPTYStream) Write(p []byte) (int, error) {
+	for {
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			return 0, io.ErrClosedPipe
+		}
+		if !s.stallWrites {
+			s.written.Write(p)
+			s.mu.Unlock()
+			return len(p), nil
+		}
+		dl := s.writeDeadline
+		ch := s.deadlineCh
+		partial := s.partialBytes
+		s.mu.Unlock()
+
+		var timerC <-chan time.Time
+		var timer *time.Timer
+		if !dl.IsZero() {
+			rem := time.Until(dl)
+			if rem <= 0 {
+				if partial > 0 && partial < len(p) {
+					return partial, os.ErrDeadlineExceeded
+				}
+				return 0, os.ErrDeadlineExceeded
+			}
+			timer = time.NewTimer(rem)
+			timerC = timer.C
+		}
+		select {
+		case <-ch:
+			if timer != nil {
+				timer.Stop()
+			}
+		case <-timerC:
+			if partial > 0 && partial < len(p) {
+				return partial, os.ErrDeadlineExceeded
+			}
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+}
+
+func (s *deadlineFakePeerPTYStream) wakeLocked() {
+	close(s.deadlineCh)
+	s.deadlineCh = make(chan struct{})
+}
+
+func (s *deadlineFakePeerPTYStream) SetWriteDeadline(t time.Time) error {
+	s.mu.Lock()
+	s.writeDeadline = t
+	s.wakeLocked()
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *deadlineFakePeerPTYStream) setStall(stall bool) {
+	s.mu.Lock()
+	s.stallWrites = stall
+	s.wakeLocked()
+	s.mu.Unlock()
+}
+
+func (s *deadlineFakePeerPTYStream) CancelRead(_ quic.StreamErrorCode) {
+	s.mu.Lock()
+	if !s.canceled {
+		s.canceled = true
+		close(s.readDone)
+	}
+	s.mu.Unlock()
+}
+
+func (s *deadlineFakePeerPTYStream) Close() error {
+	s.mu.Lock()
+	if !s.closed {
+		s.closed = true
+		s.wakeLocked()
+	}
+	if !s.canceled {
+		s.canceled = true
+		close(s.readDone)
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func TestInProcessPeerPTYWriteBoundedReattachTimeoutAndConcurrentClose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	st := newDeadlineFakePeerPTYStream(false)
+	coord := newInProcessPeerPTYCoordinator(
+		ctx,
+		&MeshMobileEngine{},
+		"node-peer-timeout",
+		"mpty-timeout-001",
+		80,
+		24,
+		"xterm-256color",
+		st,
+		proto.LinkDirect,
+		nil,
+		nil,
+	)
+	coord.reattachWaitNs.Store(int64(60 * time.Millisecond))
+
+	// Enter reattach (calling twice verifies idempotency of reattachDone channel).
+	coord.beginReattach()
+	coord.beginReattach()
+
+	t0 := time.Now()
+	n, err := coord.Write([]byte("ls\n"))
+	elapsed := time.Since(t0)
+	if n != 0 || !errors.Is(err, ErrPeerPTYReattachTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected ErrPeerPTYReattachTimeout, got n=%d err=%v", n, err)
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("expected net.Error with Timeout()=true, got %T (%v)", err, err)
+	}
+	if elapsed > 600*time.Millisecond {
+		t.Fatalf("Write waited far beyond bounded reattach deadline: %v", elapsed)
+	}
+
+	// Concurrent writers waiting on reattach must unblock immediately on Close() with zero panic/race.
+	coord.reattachWaitNs.Store(int64(5 * time.Second))
+	const numWriters = 4
+	errCh := make(chan error, numWriters)
+	for i := 0; i < numWriters; i++ {
+		go func() {
+			_, werr := coord.Write([]byte("a"))
+			errCh <- werr
+		}()
+	}
+	time.Sleep(20 * time.Millisecond)
+	closeStart := time.Now()
+	_ = coord.Close()
+	for i := 0; i < numWriters; i++ {
+		select {
+		case werr := <-errCh:
+			if !errors.Is(werr, io.ErrClosedPipe) {
+				t.Fatalf("expected io.ErrClosedPipe after Close, got %v", werr)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("writer hung waiting on reattach after Close()")
+		}
+	}
+	if time.Since(closeStart) > 500*time.Millisecond {
+		t.Fatalf("Close took too long to wake waiting writers: %v", time.Since(closeStart))
+	}
+}
+
+func TestInProcessPeerPTYWriteBoundedStreamDeadlineAndPartialFrameClose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// 1. Stalled QUIC stream write (n=0) times out promptly and releases pw.mu for later writes.
+	st := newDeadlineFakePeerPTYStream(true)
+	coord := newInProcessPeerPTYCoordinator(
+		ctx,
+		&MeshMobileEngine{},
+		"node-peer-stall",
+		"mpty-stall-001",
+		80,
+		24,
+		"xterm-256color",
+		st,
+		proto.LinkDirect,
+		nil,
+		nil,
+	)
+	coord.writeTimeoutNs.Store(int64(60 * time.Millisecond))
+
+	t0 := time.Now()
+	if _, err := coord.Write([]byte("blocked")); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected os.ErrDeadlineExceeded on stalled stream, got %v", err)
+	}
+	if time.Since(t0) > 600*time.Millisecond {
+		t.Fatalf("stalled stream write did not honor bounded write deadline: %v", time.Since(t0))
+	}
+
+	st.setStall(false)
+	if n, err := coord.Write([]byte("ok")); err != nil || n != 2 {
+		t.Fatalf("expected write to succeed once stream unstalled, got n=%d err=%v", n, err)
+	}
+	_ = coord.Close()
+
+	// 2. Partial frame write timeout aborts the stream leg so length-prefixed framing cannot corrupt.
+	partialStream := newDeadlineFakePeerPTYStream(true)
+	partialStream.partialBytes = 3
+	coord2 := newInProcessPeerPTYCoordinator(
+		ctx,
+		&MeshMobileEngine{},
+		"node-peer-partial",
+		"mpty-partial-001",
+		80,
+		24,
+		"xterm-256color",
+		partialStream,
+		proto.LinkDirect,
+		nil,
+		nil,
+	)
+	coord2.writeTimeoutNs.Store(int64(40 * time.Millisecond))
+	if _, err := coord2.Write([]byte("hello-partial")); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected os.ErrDeadlineExceeded on partial write, got %v", err)
+	}
+	partialStream.mu.Lock()
+	wasClosed := partialStream.closed && partialStream.canceled
+	partialStream.mu.Unlock()
+	if !wasClosed {
+		t.Fatal("expected partial frame write error to cancel and close stream leg")
+	}
+	_ = coord2.Close()
+}
+
+func TestInProcessPeerPTYControlDeniedSurfacingAndSafeRecovery(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Case 1: Active remote controller (ControllerID != 0) -> surface control_denied via meta event,
+	// rate-limit identical repeats, clear on presence_update controller grant, NEVER auto-claim.
+	s1 := newFakePeerPTYStream()
+	var claimed1 atomic.Int32
+	go func() {
+		for {
+			ft, payload, err := netd.ReadPTYFrame(s1.clientToServerR)
+			if err != nil {
+				return
+			}
+			if ft == proto.PTYFrameControl {
+				var ctrl proto.PTYControlPayload
+				if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlClaimControl {
+					claimed1.Add(1)
+				}
+			}
+		}
+	}()
+
+	coord1 := newInProcessPeerPTYCoordinator(ctx, &MeshMobileEngine{}, "peer-1", "mpty-cd-1", 100, 30, "xterm-256color", s1, proto.LinkDirect, nil, nil)
+	ts1 := NewTerminalSession(coord1.Write, coord1.Resize, coord1.Close)
+	bm := &BridgeManager{}
+	th := &terminalHandle{ctx: ctx, cancel: cancel, termSess: ts1}
+	th.cond = sync.NewCond(&th.mu)
+	ts1.SetOnControlDenied(func(ctrl proto.PTYControlPayload) {
+		th.pushMeta(TerminalMetaEvent{
+			State: "control_denied",
+			Error: formatPTYControlDeniedError(ctrl),
+		})
+		ts1.Wake()
+	})
+	handle := bm.nextID.Add(1)
+	bm.terminals.Store(handle, th)
+	coord1.start(ts1)
+	defer bm.CloseTerminal(handle)
+
+	srvFW1 := netd.NewPTYFrameWriter(s1.serverToClientW)
+	deniedPayload := proto.PTYControlPayload{
+		Action:               proto.PTYControlDenied,
+		ControllerID:         42,
+		ControllerDeviceName: "iPhone 16",
+		Reason:               "session write control is held by another attachment",
+		YourRole:             proto.PTYRoleObserver,
+	}
+	// Send twice rapidly -> second identical denial must be rate-limited.
+	if err := srvFW1.WriteControl(deniedPayload); err != nil {
+		t.Fatalf("WriteControl denied #1: %v", err)
+	}
+	if err := srvFW1.WriteControl(deniedPayload); err != nil {
+		t.Fatalf("WriteControl denied #2: %v", err)
+	}
+
+	kind, _, metaJSON := bm.ReadTerminal(handle, 1000)
+	if kind != 2 {
+		t.Fatalf("expected control_denied meta event (kind=2), got kind=%d", kind)
+	}
+	var ev TerminalMetaEvent
+	if err := json.Unmarshal([]byte(metaJSON), &ev); err != nil {
+		t.Fatalf("unmarshal meta: %v", err)
+	}
+	if ev.State != "control_denied" || !strings.Contains(ev.Error, "iPhone 16") {
+		t.Fatalf("unexpected control_denied event: %+v", ev)
+	}
+	if kDup, _, _ := bm.ReadTerminal(handle, 50); kDup != 0 {
+		t.Fatalf("expected duplicate identical control_denied to be rate-limited, got kind=%d", kDup)
+	}
+	if last, ok := ts1.LastControlDenied(); !ok || last.ControllerID != 42 {
+		t.Fatalf("expected LastControlDenied controllerID=42, got ok=%v payload=%+v", ok, last)
+	}
+	if claimed1.Load() != 0 {
+		t.Fatalf("must NOT auto-claim control when another attachment holds it (claims=%d)", claimed1.Load())
+	}
+
+	// Presence update promoting this client to controller clears LastControlDenied.
+	if err := srvFW1.WriteControl(proto.PTYControlPayload{
+		Action:   proto.PTYControlPresenceUpdate,
+		YourRole: proto.PTYRoleController,
+	}); err != nil {
+		t.Fatalf("WriteControl presence_update: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := ts1.LastControlDenied(); !ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, ok := ts1.LastControlDenied(); ok {
+		t.Fatal("expected LastControlDenied cleared after presence_update controller promotion")
+	}
+
+	// Case 2: No active controller (ControllerID == 0) on interactive attachment -> sends single claim_control.
+	s2 := newFakePeerPTYStream()
+	claimCh := make(chan proto.PTYControlPayload, 4)
+	go func() {
+		for {
+			ft, payload, err := netd.ReadPTYFrame(s2.clientToServerR)
+			if err != nil {
+				return
+			}
+			if ft == proto.PTYFrameControl {
+				var ctrl proto.PTYControlPayload
+				if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlClaimControl {
+					claimCh <- ctrl
+				}
+			}
+		}
+	}()
+	coord2 := newInProcessPeerPTYCoordinator(ctx, &MeshMobileEngine{}, "peer-2", "mpty-cd-2", 120, 40, "xterm-256color", s2, proto.LinkDirect, nil, nil)
+	ts2 := NewTerminalSession(coord2.Write, coord2.Resize, coord2.Close)
+	coord2.start(ts2)
+	defer ts2.Close()
+
+	srvFW2 := netd.NewPTYFrameWriter(s2.serverToClientW)
+	orphanDenied := proto.PTYControlPayload{
+		Action:       proto.PTYControlDenied,
+		ControllerID: 0,
+		Reason:       "attachment is in observer mode; send claim_control to write",
+		YourRole:     proto.PTYRoleObserver,
+	}
+	_ = srvFW2.WriteControl(orphanDenied)
+	_ = srvFW2.WriteControl(orphanDenied)
+	select {
+	case claim := <-claimCh:
+		if claim.Cols != 120 || claim.Rows != 40 {
+			t.Fatalf("unexpected claim_control dims: %+v", claim)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected interactive attachment to auto-send claim_control when ControllerID==0")
+	}
+	time.Sleep(40 * time.Millisecond)
+	if len(claimCh) != 0 {
+		t.Fatalf("expected at most one auto-claim per attachment gen, got extra %d", len(claimCh))
+	}
+
+	// Case 3: Read-only observe mode must NEVER auto-claim even when ControllerID == 0.
+	s3 := newFakePeerPTYStream()
+	var claimed3 atomic.Int32
+	go func() {
+		for {
+			ft, payload, err := netd.ReadPTYFrame(s3.clientToServerR)
+			if err != nil {
+				return
+			}
+			if ft == proto.PTYFrameControl {
+				var ctrl proto.PTYControlPayload
+				if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlClaimControl {
+					claimed3.Add(1)
+				}
+			}
+		}
+	}()
+	coord3 := newInProcessPeerPTYCoordinator(ctx, &MeshMobileEngine{}, "peer-3", "mpty-cd-3", 80, 24, "xterm-256color", s3, proto.LinkDirect, nil, nil)
+	coord3.attachMode = proto.PTYAttachObserve
+	ts3 := NewTerminalSession(coord3.Write, coord3.Resize, coord3.Close)
+	coord3.start(ts3)
+	defer ts3.Close()
+
+	_ = netd.NewPTYFrameWriter(s3.serverToClientW).WriteControl(orphanDenied)
+	time.Sleep(60 * time.Millisecond)
+	if claimed3.Load() != 0 {
+		t.Fatalf("read-only observer must NEVER send claim_control, got %d", claimed3.Load())
 	}
 }

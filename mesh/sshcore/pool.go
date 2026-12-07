@@ -34,9 +34,9 @@ var closedSignalChan = func() chan struct{} {
 // during initial reads without consuming bytes from ssh.NewClientConn.
 type bannerSniffConn struct {
 	net.Conn
+	done        atomic.Bool
 	mu          sync.Mutex
 	buf         []byte
-	done        bool
 	version     string
 	clearOnLine bool
 }
@@ -50,19 +50,20 @@ func newBannerSniffConn(c net.Conn, clearDeadlineOnBanner bool) *bannerSniffConn
 
 func (b *bannerSniffConn) Read(p []byte) (int, error) {
 	n, err := b.Conn.Read(p)
-	if n > 0 {
+	if n > 0 && !b.done.Load() {
 		b.mu.Lock()
-		if !b.done {
+		if !b.done.Load() {
 			for i := 0; i < n; i++ {
 				ch := p[i]
 				if ch == '\n' {
 					line := strings.TrimSpace(string(b.buf))
 					if strings.HasPrefix(line, "SSH-") {
 						b.version = line
-						b.done = true
+						b.buf = nil
 						if b.clearOnLine {
 							_ = b.Conn.SetDeadline(time.Time{})
 						}
+						b.done.Store(true)
 						break
 					}
 					b.buf = b.buf[:0]
@@ -154,6 +155,20 @@ func dialTransportWithControlSocket(
 	meshControlSocket string,
 	opts DialOptions,
 ) (net.Conn, error) {
+	return dialTransportForLane(ctx, addr, timeout, bypassTUN, peerNodeID, peerRoute, meshControlSocket, PoolLaneInteractive, opts)
+}
+
+func dialTransportForLane(
+	ctx context.Context,
+	addr string,
+	timeout time.Duration,
+	bypassTUN bool,
+	peerNodeID string,
+	peerRoute string,
+	meshControlSocket string,
+	poolLane string,
+	opts DialOptions,
+) (net.Conn, error) {
 	peerID := strings.TrimSpace(peerNodeID)
 	controlSock := strings.TrimSpace(meshControlSocket)
 	if IsHostSSHRoute(peerRoute) {
@@ -179,17 +194,32 @@ func dialTransportWithControlSocket(
 		}
 		return nil, errors.New("mesh subnet dialer is not configured")
 	}
+	interactive := NormalizePoolLane(poolLane) == PoolLaneInteractive
+	var (
+		conn net.Conn
+		err  error
+	)
 	if bypassTUN && opts.BypassTUNDial != nil {
-		return opts.BypassTUNDial(ctx, addr)
+		conn, err = opts.BypassTUNDial(ctx, addr)
+	} else if opts.DirectDial != nil {
+		conn, err = opts.DirectDial(ctx, addr)
+	} else {
+		dialer := &net.Dialer{
+			Timeout:   timeout,
+			KeepAlive: 15 * time.Second,
+		}
+		if interactive {
+			dialer.Control = InteractiveTCPSocketControl
+		}
+		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
-	if opts.DirectDial != nil {
-		return opts.DirectDial(ctx, addr)
+	if err != nil {
+		return nil, err
 	}
-	dialer := &net.Dialer{
-		Timeout:   timeout,
-		KeepAlive: 15 * time.Second,
+	if interactive {
+		ApplyInteractiveTCPSocketOptions(conn)
 	}
-	return dialer.DialContext(ctx, "tcp", addr)
+	return conn, nil
 }
 
 func handshakeSSH(
@@ -231,6 +261,10 @@ func handshakeSSH(
 			ch <- hsResult{err: err}
 			return
 		}
+		sniffer.mu.Lock()
+		sniffer.buf = nil
+		sniffer.done.Store(true)
+		sniffer.mu.Unlock()
 		_ = rawConn.SetDeadline(time.Time{})
 		ch <- hsResult{client: ssh.NewClient(cc, chans, reqs)}
 	}()
@@ -405,7 +439,7 @@ func dialSSHClientWithPool(
 		}
 	} else {
 		dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
-		rawConn, err = dialTransportWithControlSocket(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
+		rawConn, err = dialTransportForLane(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, req.PoolLane, opts)
 		cancelDial()
 		if err != nil {
 			if isHostSSH {
