@@ -93,9 +93,9 @@ struct StructuredTranscriptDrawerView: View {
             .accessibilityLabel(Text(verbatim: "打开团队治理与审计哈希链"))
 
             Button {
-                let text = store.sanitizedCopyTextForVisible()
-                guard !text.isEmpty else { return }
-                EcosystemPalette.copyRedactedToPasteboard(text)
+                let blocks = store.sanitizedCopyBlocksForVisible()
+                guard !blocks.isEmpty else { return }
+                EcosystemPalette.copyRedactedBlocksToPasteboard(blocks)
                 copiedAll = true
                 Task { @MainActor in
                     try? await Task.sleep(for: .seconds(1.5))
@@ -163,7 +163,7 @@ struct StructuredTranscriptDrawerView: View {
                                 Capsule()
                                     .fill(SettingsPalette.segmentThumb)
                                     .overlay { Capsule().strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.6) }
-                                    .matchedGeometryEffect(id: "transcriptFilterThumb", in: filterThumbNamespace)
+                                    .modifier(EcosystemMatchedGeometryModifier(id: "transcriptFilterThumb", namespace: filterThumbNamespace, reduceMotion: reduceMotion))
                             }
                         }
                     }

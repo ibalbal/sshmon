@@ -9,8 +9,13 @@ struct ShareCollabPolicyCardView: View {
     @Bindable var store: EcosystemWorkbenchStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var trimmedShareId: String {
+        store.selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private var activePolicy: ShareCollabPolicy {
-        store.collabPolicy ?? ShareCollabPolicy(shareId: store.selectedShareId, mode: .readonlySpectate)
+        store.activeCollabPolicyForSelectedShare
+            ?? ShareCollabPolicy(shareId: trimmedShareId, mode: .readonlySpectate)
     }
 
     var body: some View {
@@ -32,6 +37,7 @@ struct ShareCollabPolicyCardView: View {
             HStack(spacing: 8) {
                 TextField("输入或选择共享 ID（如 share-demo-staging）", text: $store.selectedShareId)
                     .textFieldStyle(.plain).font(.system(size: 11.5, design: .monospaced))
+                    .disabled(store.isSavingCollab)
                     .padding(.horizontal, 9).padding(.vertical, 6)
                     .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75) }
@@ -40,7 +46,7 @@ struct ShareCollabPolicyCardView: View {
                     Task { @MainActor in await store.loadShareCollab(shareId: store.selectedShareId) }
                 }
                 .buttonStyle(.bordered).controlSize(.small)
-                .disabled(store.selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(store.isSavingCollab || trimmedShareId.isEmpty)
             }
 
             if !store.availableShareIds.isEmpty {
@@ -58,6 +64,7 @@ struct ShareCollabPolicyCardView: View {
                                     .background(selected ? MonitorColor.mint.opacity(0.14) : SettingsPalette.subtleFill, in: Capsule())
                             }
                             .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 24))
+                            .disabled(store.isSavingCollab)
                         }
                     }
                 }
@@ -139,6 +146,7 @@ struct ShareCollabPolicyCardView: View {
             }
         }
         .buttonStyle(WorkbenchPressableStyle(cornerRadius: 10))
+        .disabled(store.isSavingCollab || trimmedShareId.isEmpty)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -155,7 +163,7 @@ struct ShareCollabPolicyCardView: View {
                 tint: MonitorColor.mint,
                 badge: isCollab ? "可选开放" : "只读模式已禁用",
                 isOn: Binding(get: { policy.effectiveAllowsTierA }, set: { store.setCollabTierA($0) }),
-                disabled: !isCollab
+                disabled: !isCollab || store.isSavingCollab
             )
             SettingsPalette.divider.frame(height: 0.5)
 
@@ -165,7 +173,7 @@ struct ShareCollabPolicyCardView: View {
                 tint: MonitorColor.copper,
                 badge: isCollab ? "可选开放" : "只读模式已禁用",
                 isOn: Binding(get: { policy.effectiveAllowsTierB }, set: { store.setCollabTierB($0) }),
-                disabled: !isCollab
+                disabled: !isCollab || store.isSavingCollab
             )
             SettingsPalette.divider.frame(height: 0.5)
 

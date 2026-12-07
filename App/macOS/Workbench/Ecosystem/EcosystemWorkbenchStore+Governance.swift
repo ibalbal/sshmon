@@ -28,13 +28,24 @@ extension EcosystemWorkbenchStore {
         TeamRole.allCases.filter { myRole.canGrant($0) }.sorted(by: >)
     }
 
+    func syncInviteRoleSelection() {
+        if !myRole.canGrant(inviteRoleInput) {
+            inviteRoleInput = grantableRoles.last ?? .viewer
+        }
+    }
+
     var availableAuditActions: [String] {
         Array(Set(auditEntries.map(\.action))).sorted()
     }
 
+    static func normalizedActorFilter(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+    }
+
     var filteredAuditEntries: [TeamAuditEntry] {
         let act = auditActionFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let usr = auditActorFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let usr = Self.normalizedActorFilter(auditActorFilter).lowercased()
         return auditEntries.filter { entry in
             (act.isEmpty || entry.action.lowercased().contains(act))
                 && (usr.isEmpty || entry.actorUsername.lowercased().contains(usr) || entry.actorUserId.lowercased().contains(usr))
@@ -48,34 +59,19 @@ extension EcosystemWorkbenchStore {
         if let server = serverAuditVerification, !server.valid {
             return .broken(seq: max(1, server.firstBrokenSeq), detail: server.error ?? "服务端哈希链校验失败")
         }
-        if let local = localAuditVerification {
-            if let server = serverAuditVerification,
-               server.teamId != local.teamId || server.headSeq != local.headSeq || server.headHash != local.headHash {
+        if let local = localAuditVerification, let server = serverAuditVerification {
+            if server.teamId != local.teamId || server.headSeq != local.headSeq || server.headHash != local.headHash {
                 return .broken(seq: max(1, min(local.headSeq, server.headSeq) + 1), detail: "本地与服务端链头哈希不一致")
             }
             return .verified(count: local.checkedCount, headHash: local.headHash)
+        }
+        if let local = localAuditVerification {
+            return .localOnlyVerified(count: local.checkedCount, headHash: local.headHash)
         }
         if let server = serverAuditVerification {
             return .serverOnlyVerified(count: server.checkedCount, headHash: server.headHash)
         }
         return .unverified
-    }
-
-    /// Fail-closed collaborative share PTY input gate (invariant N8): never delegates raw PTY input.
-    static func canSendPTYInput(for policy: ShareCollabPolicy?) -> Bool {
-        guard let policy else { return false }
-        return policy.effectiveAllowsPTYInput
-    }
-
-    /// Fail-closed collaborative share approval gate (invariant N8): unknown/unloaded or
-    /// `readonly_spectate` blocks all tiers; Tier C is ALWAYS `false`.
-    static func canApprove(for policy: ShareCollabPolicy?, tier: WorkbenchRiskTier) -> Bool {
-        guard let policy, policy.mode == .collabApprove else { return false }
-        switch tier {
-        case .tierA: return policy.effectiveAllowsTierA
-        case .tierB: return policy.effectiveAllowsTierB
-        case .tierC: return false
-        }
     }
 
     func clearTeamScopedState() {
@@ -101,6 +97,7 @@ extension EcosystemWorkbenchStore {
         verifyGen &+= 1
         let gen = teamGen
         isLoadingTeam = true
+        isLoadingAudit = false
         isVerifyingAudit = false
         governanceError = nil
         teamLicenseRequired = false
@@ -122,12 +119,24 @@ extension EcosystemWorkbenchStore {
                 loadedTeams.contains(where: { $0.id == existing }) ? existing : nil
             } ?? loadedTeams.first?.id
             if let targetTeamID {
+                if targetTeamID != selectedTeamId {
+                    memberMutGen &+= 1
+                    isMutatingMember = false
+                    clearTeamScopedState()
+                    selectedTeamId = targetTeamID
+                    syncInviteRoleSelection()
+                }
                 await loadTeamScopedData(teamId: targetTeamID, expectedTeamGen: gen)
             } else {
+                memberMutGen &+= 1
+                isMutatingMember = false
+                selectedTeamId = nil
                 clearTeamScopedState()
+                syncInviteRoleSelection()
             }
-            if !selectedShareId.isEmpty {
-                await loadShareCollab(shareId: selectedShareId)
+            let sid = selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sid.isEmpty {
+                await loadShareCollab(shareId: sid)
             }
         } catch {
             guard gen == teamGen, !Task.isCancelled else { return }
@@ -138,6 +147,7 @@ extension EcosystemWorkbenchStore {
     func selectTeam(_ teamId: String) async {
         clearTeamScopedState()
         selectedTeamId = teamId
+        syncInviteRoleSelection()
         teamGen &+= 1
         auditGen &+= 1
         verifyGen &+= 1
@@ -157,17 +167,20 @@ extension EcosystemWorkbenchStore {
         do {
             let loadedMembers = try await backend.listTeamMembers(teamId)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
-            let auditResp = try await backend.listTeamAudit(teamId, nil, nil, 0, EcosystemGovernancePath.maxAuditLimit)
+            let serverCheck = try? await backend.verifyTeamAudit(teamId)
+            guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
+            let pinnedBefore: Int64 = if let s = serverCheck, s.valid, s.headSeq > 0, s.headSeq < Int64.max {
+                s.headSeq + 1
+            } else {
+                0
+            }
+            let auditResp = try await backend.listTeamAudit(teamId, nil, nil, pinnedBefore, EcosystemGovernancePath.maxAuditLimit)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
             let loadedConnectors = try await backend.listTeamConnectors(teamId)
             guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
-            let serverCheck = try? await backend.verifyTeamAudit(teamId)
-            guard expectedTeamGen == teamGen, !Task.isCancelled else { return }
 
             selectedTeamId = teamId
-            if !myRole.canGrant(inviteRoleInput) {
-                inviteRoleInput = grantableRoles.last ?? .viewer
-            }
+            syncInviteRoleSelection()
             members = loadedMembers
             auditEntries = auditResp.entries.sorted { $0.seq > $1.seq }
             auditNextBeforeSeq = auditResp.nextBeforeSeq
@@ -277,7 +290,7 @@ extension EcosystemWorkbenchStore {
         auditGen &+= 1
         let gen = auditGen
         let act = auditActionFilter.trimmingCharacters(in: .whitespacesAndNewlines)
-        let usr = auditActorFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usr = Self.normalizedActorFilter(auditActorFilter)
         isLoadingAudit = true
         governanceError = nil
         defer { if gen == auditGen { isLoadingAudit = false } }
@@ -294,7 +307,9 @@ extension EcosystemWorkbenchStore {
         }
     }
 
-    /// Runs independent local SHA-256 verification across the unfiltered team chain alongside server `/audit/verify`.
+    /// Runs independent local SHA-256 verification alongside server `/audit/verify`.
+    /// Pins `beforeSeq = server.headSeq + 1` when server verification succeeds so concurrent appends
+    /// never cause false chain-head mismatches; retains local-only verdict if `/audit/verify` fails.
     func verifyAuditChain() async {
         guard let teamId = selectedTeamId, !isVerifyingAudit else { return }
         verifyGen &+= 1
@@ -302,10 +317,33 @@ extension EcosystemWorkbenchStore {
         let tGen = teamGen
         isVerifyingAudit = true
         governanceError = nil
+        governanceNotice = nil
         defer { if vGen == verifyGen { isVerifyingAudit = false } }
+
+        var serverResult: AuditChainVerification?
+        var serverError: Error?
+        do {
+            serverResult = try await backend.verifyTeamAudit(teamId)
+        } catch {
+            serverError = error
+        }
+        guard vGen == verifyGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return }
+        serverAuditVerification = serverResult
+
+        if let s = serverResult, !s.valid {
+            localAuditVerification = nil
+            governanceError = "服务端审计哈希链校验异常（#\(max(1, s.firstBrokenSeq))）。"
+            return
+        }
+        if let s = serverResult, s.headSeq == 0, s.checkedCount == 0 {
+            localAuditVerification = AuditChainLocalVerifier.verify(teamId: teamId, entries: [])
+            governanceNotice = "本地 + 服务端双校验通过：当前团队暂无审计记录（0 条）。"
+            return
+        }
+
         do {
             var allEntries: [TeamAuditEntry] = []
-            var cursor: Int64 = 0
+            var cursor: Int64 = if let s = serverResult, s.headSeq > 0, s.headSeq < Int64.max { s.headSeq + 1 } else { 0 }
             var isCompleteChain = false
             for _ in 0..<10 {
                 let page = try await backend.listTeamAudit(teamId, nil, nil, cursor, EcosystemGovernancePath.maxAuditLimit)
@@ -318,132 +356,26 @@ extension EcosystemWorkbenchStore {
                 if cursor > 0 && page.nextBeforeSeq >= cursor { break }
                 cursor = page.nextBeforeSeq
             }
-            let localResult: AuditChainVerification? = isCompleteChain
+            localAuditVerification = isCompleteChain
                 ? AuditChainLocalVerifier.verify(teamId: teamId, entries: allEntries)
                 : nil
-            localAuditVerification = localResult
-
-            do {
-                let serverResult = try await backend.verifyTeamAudit(teamId)
-                guard vGen == verifyGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return }
-                serverAuditVerification = serverResult
-            } catch {
-                guard vGen == verifyGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return }
-                serverAuditVerification = nil
-                applyGovernanceError(error)
-                return
-            }
 
             switch dualAuditStatus {
             case let .verified(count, _):
                 governanceNotice = "本地 + 服务端双校验通过：共验证 \(count) 条 SHA-256 哈希链记录。"
+            case let .localOnlyVerified(count, _):
+                governanceNotice = "仅本地 SHA-256 校验通过（\(count) 条）；服务端校验未完成。"
+                if let serverError { applyGovernanceError(serverError) }
             case let .serverOnlyVerified(count, _):
                 governanceNotice = "服务端全链校验通过（\(count) 条）；链长超过本地 2,000 条分页上限，已跳过本地全量重算。"
             case let .broken(seq, _):
                 governanceError = "审计哈希链校验异常（#\(seq)）。"
             case .unverified:
-                break
+                if let serverError { applyGovernanceError(serverError) }
             }
         } catch {
             guard vGen == verifyGen, tGen == teamGen, selectedTeamId == teamId, !Task.isCancelled else { return }
             applyGovernanceError(error)
-        }
-    }
-
-    // MARK: - Share Collab Policy (N8 Tier C Hard Guard)
-
-    func loadShareCollab(shareId: String) async {
-        collabGen &+= 1
-        let cGen = collabGen
-        let trimmed = shareId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { collabPolicy = nil; return }
-        selectedShareId = trimmed
-        do {
-            let loaded = try await backend.getShareCollab(trimmed)
-            guard cGen == collabGen, selectedShareId == trimmed, !Task.isCancelled else { return }
-            collabPolicy = ShareCollabPolicy(
-                shareId: loaded.shareId,
-                mode: loaded.mode,
-                allowApprovalTierA: loaded.effectiveAllowsTierA,
-                allowApprovalTierB: loaded.effectiveAllowsTierB,
-                allowApprovalTierC: false,
-                updatedAtUnixMs: loaded.updatedAtUnixMs
-            )
-        } catch {
-            guard cGen == collabGen, selectedShareId == trimmed, !Task.isCancelled else { return }
-            applyGovernanceError(error)
-        }
-    }
-
-    func setCollabMode(_ mode: ShareCollabMode) {
-        collabGen &+= 1
-        let sid = selectedShareId.isEmpty ? (collabPolicy?.shareId ?? "") : selectedShareId
-        let current = collabPolicy ?? ShareCollabPolicy(shareId: sid)
-        collabPolicy = ShareCollabPolicy(
-            shareId: sid,
-            mode: mode,
-            allowApprovalTierA: mode == .collabApprove && current.allowApprovalTierA,
-            allowApprovalTierB: mode == .collabApprove && current.allowApprovalTierB,
-            allowApprovalTierC: false,
-            updatedAtUnixMs: current.updatedAtUnixMs
-        )
-    }
-
-    func setCollabTierA(_ allow: Bool) {
-        guard let current = collabPolicy, current.mode == .collabApprove else { return }
-        collabGen &+= 1
-        collabPolicy = ShareCollabPolicy(
-            shareId: current.shareId, mode: .collabApprove,
-            allowApprovalTierA: allow, allowApprovalTierB: current.allowApprovalTierB,
-            allowApprovalTierC: false, updatedAtUnixMs: current.updatedAtUnixMs
-        )
-    }
-
-    func setCollabTierB(_ allow: Bool) {
-        guard let current = collabPolicy, current.mode == .collabApprove else { return }
-        collabGen &+= 1
-        collabPolicy = ShareCollabPolicy(
-            shareId: current.shareId, mode: .collabApprove,
-            allowApprovalTierA: current.allowApprovalTierA, allowApprovalTierB: allow,
-            allowApprovalTierC: false, updatedAtUnixMs: current.updatedAtUnixMs
-        )
-    }
-
-    @discardableResult
-    func saveCollabPolicy() async -> Bool {
-        guard !isSavingCollab else { return false }
-        let sid = selectedShareId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let draft = collabPolicy ?? (sid.isEmpty ? nil : ShareCollabPolicy(shareId: sid)) else {
-            governanceError = "请先选择或输入共享会话 ID。"
-            return false
-        }
-        let validated: ShareCollabPolicy
-        do {
-            validated = try draft.validated()
-        } catch {
-            governanceError = error.localizedDescription
-            return false
-        }
-        collabGen &+= 1
-        let cGen = collabGen
-        isSavingCollab = true
-        governanceError = nil
-        defer { if cGen == collabGen { isSavingCollab = false } }
-        do {
-            let saved = try await backend.putShareCollab(validated, selectedTeamId)
-            guard cGen == collabGen, !Task.isCancelled else { return false }
-            collabPolicy = ShareCollabPolicy(
-                shareId: saved.shareId, mode: saved.mode,
-                allowApprovalTierA: saved.effectiveAllowsTierA,
-                allowApprovalTierB: saved.effectiveAllowsTierB,
-                allowApprovalTierC: false, updatedAtUnixMs: saved.updatedAtUnixMs
-            )
-            governanceNotice = "已保存共享协作策略（\(saved.mode == .readonlySpectate ? "只读围观" : "协作审批 · Tier C 永久锁定")）。"
-            return true
-        } catch {
-            guard cGen == collabGen, !Task.isCancelled else { return false }
-            applyGovernanceError(error)
-            return false
         }
     }
 

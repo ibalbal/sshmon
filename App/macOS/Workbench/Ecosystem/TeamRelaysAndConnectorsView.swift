@@ -58,7 +58,8 @@ struct TeamRelaysAndConnectorsView: View {
         } else {
             MonitorColor.mint
         }
-        let ratio = min(1.0, max(0.06, Double(relay.rttMsHint) / maxRTT))
+        let rawRatio = maxRTT > 0 ? Double(relay.rttMsHint) / maxRTT : 0.06
+        let ratio = rawRatio.isFinite ? min(1.0, max(0.06, rawRatio)) : 0.06
 
         return HStack(spacing: 12) {
             Text(verbatim: "#\(rank)")

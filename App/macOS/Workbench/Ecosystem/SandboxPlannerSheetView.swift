@@ -218,7 +218,7 @@ struct SandboxPlannerSheetView: View {
                         .background {
                             if active {
                                 Capsule().fill(SettingsPalette.segmentThumb)
-                                    .matchedGeometryEffect(id: "netModeThumb", in: netModeNamespace)
+                                    .modifier(EcosystemMatchedGeometryModifier(id: "netModeThumb", namespace: netModeNamespace, reduceMotion: reduceMotion))
                             }
                         }
                 }

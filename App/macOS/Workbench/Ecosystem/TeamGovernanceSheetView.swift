@@ -107,7 +107,7 @@ struct TeamGovernanceSheetView: View {
                     .background {
                         if active {
                             Capsule().fill(SettingsPalette.segmentThumb)
-                                .matchedGeometryEffect(id: "govSectionThumb", in: sectionNamespace)
+                                .modifier(EcosystemMatchedGeometryModifier(id: "govSectionThumb", namespace: sectionNamespace, reduceMotion: reduceMotion))
                         }
                     }
                 }

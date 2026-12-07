@@ -22,6 +22,9 @@ struct TeamAuditSectionView: View {
 
             auditList
         }
+        .onChange(of: store.selectedTeamId) { _, _ in
+            copiedHeadHash = false
+        }
     }
 
     private var verificationCard: some View {
@@ -31,6 +34,8 @@ struct TeamAuditSectionView: View {
             ("待校验", "shield.lefthalf.filled", MonitorColor.secondary, MonitorColor.text)
         case let .verified(count, _):
             ("已验证 \(count) 条", "checkmark.seal.fill", MonitorColor.mint, SettingsPalette.onAccent)
+        case let .localOnlyVerified(count, _):
+            ("仅本地已验证 \(count) 条", "checkmark.shield", MonitorColor.copper, SettingsPalette.onCopper)
         case let .serverOnlyVerified(count, _):
             ("服务端已验证 \(count) 条", "checkmark.shield.fill", MonitorColor.blue, SettingsPalette.onBlue)
         case let .broken(seq, _):

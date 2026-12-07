@@ -11,6 +11,7 @@ enum EcosystemError: Error, LocalizedError, Equatable, Sendable {
     case forbidden(String)
     case notFound(String)
     case conflict(String)
+    case gone(String)
     case invalidPathSegment(String)
     case invalidServerURL
     case httpError(statusCode: Int, message: String)
@@ -36,10 +37,12 @@ enum EcosystemError: Error, LocalizedError, Equatable, Sendable {
             return message.isEmpty ? "目标资源不存在或当前服务端尚未启用该接口（404）。" : message
         case let .conflict(message):
             return message.isEmpty ? "资源状态发生冲突，请刷新后重试（409）。" : message
+        case let .gone(message):
+            return message.isEmpty ? "该共享会话已撤销或已过期（410）。" : message
         case let .invalidPathSegment(field):
             return "路径标识 \(field) 为空或包含非法字符 / 遍历片段。"
         case .invalidServerURL:
-            return "组网服务端 URL 无效或未使用安全的 HTTPS / 回环地址。"
+            return "组网服务端 URL 无效或未使用安全的 HTTPS / 本机回环地址。"
         case let .httpError(statusCode, message):
             return message.isEmpty ? "服务端返回异常状态（HTTP \(statusCode)）。" : "HTTP \(statusCode)：\(message)"
         }
@@ -54,14 +57,45 @@ enum EcosystemError: Error, LocalizedError, Equatable, Sendable {
         case 403: return .forbidden(safe)
         case 404: return .notFound(safe)
         case 409: return .conflict(safe)
+        case 410: return .gone(safe.isEmpty ? "该共享会话已撤销或已过期（410）。" : safe)
         default: return .httpError(statusCode: code, message: safe)
         }
     }
 }
 
-/// Strict RFC 3986 path encoder for M5 governance REST endpoints (`/api/v1/teams/...`, `/api/v1/shares/...`).
+/// Strict RFC 3986 path encoder & transport security validator for M5 governance REST endpoints.
 enum EcosystemGovernancePath {
     static let maxAuditLimit = 200
+
+    /// Allows `https://` everywhere and `http://` strictly for loopback (`localhost`, `127.0.0.1`, `::1`).
+    /// Explicitly rejects cleartext `http://*.local`, LAN/public IPs, userinfo, query, and fragments.
+    static func validateSecureServerURL(_ raw: String) -> String? {
+        guard let validated = MeshShareLinkParser.validateServerURL(raw),
+              let components = URLComponents(string: validated),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(),
+              !host.isEmpty,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil else {
+            return nil
+        }
+        if scheme == "https" { return validated }
+        if scheme == "http" {
+            let unbracketed = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            return (unbracketed == "localhost" || unbracketed == "127.0.0.1" || unbracketed == "::1") ? validated : nil
+        }
+        return nil
+    }
+
+    static func isValidBearerToken(_ token: String) -> Bool {
+        guard !token.isEmpty, token.utf8.count <= 8_192 else { return false }
+        return token.unicodeScalars.allSatisfy { scalar in
+            let v = scalar.value
+            return v > 0x20 && v != 0x7F && !(0x80...0x9F).contains(v) && v != 0x2028 && v != 0x2029
+        }
+    }
 
     static func encodeSegment(_ raw: String, field: String) throws -> String {
         do {
@@ -72,10 +106,8 @@ enum EcosystemGovernancePath {
     }
 
     static func makeURL(baseURL: String, path: String, queryItems: [URLQueryItem] = []) throws -> URL {
-        guard let validated = MeshShareLinkParser.validateServerURL(baseURL),
-              var components = URLComponents(string: validated),
-              components.query == nil,
-              components.fragment == nil else {
+        guard let validated = validateSecureServerURL(baseURL),
+              var components = URLComponents(string: validated) else {
             throw EcosystemError.invalidServerURL
         }
         let basePath = components.percentEncodedPath.hasSuffix("/")
@@ -154,12 +186,13 @@ private final class EcosystemNoRedirectDelegate: NSObject, URLSessionTaskDelegat
 }
 
 /// Ephemeral, non-caching HTTP client for AirTTY M5 team governance endpoints.
-/// Reads daemon `session.json` on demand via `O_NOFOLLOW` and never caches raw bearer tokens or secrets.
+/// Reads daemon `session.json` on demand via `O_NOFOLLOW`, fails closed on empty/insecure `serverUrl`
+/// or malformed tokens, enforces bounded streaming reads (`<= 4 MiB`), and never caches bearer tokens.
 struct EcosystemGovernanceHTTPClient: Sendable {
     typealias SessionProvider = @Sendable () -> (serverURL: String, bearerToken: String)?
     typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    private static let maxResponseBytes = 4 * 1024 * 1024
+    static let maxResponseBytes = 4 * 1024 * 1024
     private static let sessionDelegate = EcosystemNoRedirectDelegate()
     private static let ephemeralSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -177,16 +210,15 @@ struct EcosystemGovernanceHTTPClient: Sendable {
 
     init(
         sessionProvider: @escaping SessionProvider,
-        dataLoader: @escaping DataLoader = { try await EcosystemGovernanceHTTPClient.ephemeralSession.data(for: $0) }
+        dataLoader: @escaping DataLoader = { try await EcosystemGovernanceHTTPClient.loadBoundedData(for: $0) }
     ) {
         self.sessionProvider = sessionProvider
         self.dataLoader = dataLoader
     }
 
-    static func fromDaemonState(
-        stateDirectory: URL?,
-        fallbackServerURL: @escaping @Sendable () -> String
-    ) -> EcosystemGovernanceHTTPClient {
+    /// Reads `session.json` via `O_NOFOLLOW | O_RDONLY | O_CLOEXEC` with a 64 KiB cap.
+    /// Fails closed (`nil`) if `serverUrl` is absent/insecure or `accessToken` contains control chars.
+    static func fromDaemonState(stateDirectory: URL?) -> EcosystemGovernanceHTTPClient {
         EcosystemGovernanceHTTPClient {
             guard let dir = stateDirectory else { return nil }
             let fileURL = dir.appendingPathComponent("session.json")
@@ -196,14 +228,17 @@ struct EcosystemGovernanceHTTPClient: Sendable {
             ),
             let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             (obj["loggedIn"] as? Bool) == true,
-            let token = (obj["accessToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !token.isEmpty else {
+            let rawToken = obj["accessToken"] as? String else {
                 return nil
             }
-            let rawServer = (obj["serverUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let candidate = rawServer.isEmpty ? fallbackServerURL() : rawServer
-            guard let valid = MeshShareLinkParser.validateServerURL(candidate) else { return nil }
-            return (valid, token)
+            let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard EcosystemGovernancePath.isValidBearerToken(token),
+                  let rawServer = (obj["serverUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawServer.isEmpty,
+                  let validServer = EcosystemGovernancePath.validateSecureServerURL(rawServer) else {
+                return nil
+            }
+            return (validServer, token)
         }
     }
 
@@ -212,10 +247,27 @@ struct EcosystemGovernanceHTTPClient: Sendable {
         urlBuilder: (String) throws -> URL,
         body: (any Encodable)? = nil
     ) async throws -> Response {
-        guard let session = sessionProvider() else {
-            throw EcosystemError.notAuthenticated("尚未检测到已登录的 AirTTY 组网会话，请先在「组网与协作」中登录。")
+        let data = try await execute(method: method, urlBuilder: urlBuilder, body: body)
+        return try JSONDecoder().decode(Response.self, from: data)
+    }
+
+    func sendNoContent(method: String, urlBuilder: (String) throws -> URL) async throws {
+        _ = try await execute(method: method, urlBuilder: urlBuilder, body: nil)
+    }
+
+    private func execute(
+        method: String,
+        urlBuilder: (String) throws -> URL,
+        body: (any Encodable)?
+    ) async throws -> Data {
+        guard let session = sessionProvider(),
+              EcosystemGovernancePath.isValidBearerToken(session.bearerToken) else {
+            throw EcosystemError.notAuthenticated("尚未检测到有效的 AirTTY 组网会话，请先在「组网与协作」中登录。")
         }
-        var request = URLRequest(url: try urlBuilder(session.serverURL))
+        guard let validServer = EcosystemGovernancePath.validateSecureServerURL(session.serverURL) else {
+            throw EcosystemError.invalidServerURL
+        }
+        var request = URLRequest(url: try urlBuilder(validServer))
         request.httpMethod = method
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.setValue("Bearer \(session.bearerToken)", forHTTPHeaderField: "Authorization")
@@ -234,28 +286,27 @@ struct EcosystemGovernanceHTTPClient: Sendable {
         guard (200...299).contains(http.statusCode) else {
             throw EcosystemError.mapHTTPStatus(http.statusCode, rawMessage: Self.extractErrorMessage(from: data))
         }
-        return try JSONDecoder().decode(Response.self, from: data)
+        return data
     }
 
-    func sendNoContent(method: String, urlBuilder: (String) throws -> URL) async throws {
-        guard let session = sessionProvider() else {
-            throw EcosystemError.notAuthenticated("尚未检测到已登录的 AirTTY 组网会话，请先在「组网与协作」中登录。")
+    private static func loadBoundedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await ephemeralSession.bytes(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if response.expectedContentLength > Int64(maxResponseBytes) {
+            throw EcosystemError.httpError(statusCode: statusCode, message: "服务端响应体积超出安全上限。")
         }
-        var request = URLRequest(url: try urlBuilder(session.serverURL))
-        request.httpMethod = method
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        request.setValue("Bearer \(session.bearerToken)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await dataLoader(request)
-        guard let http = response as? HTTPURLResponse else {
-            throw EcosystemError.httpError(statusCode: 0, message: "无效的 HTTP 响应。")
+        var data = Data()
+        if response.expectedContentLength > 0 {
+            data.reserveCapacity(min(Int(response.expectedContentLength), maxResponseBytes))
         }
-        guard data.count <= Self.maxResponseBytes else {
-            throw EcosystemError.httpError(statusCode: http.statusCode, message: "服务端响应体积超出安全上限。")
+        var iterator = bytes.makeAsyncIterator()
+        while let byte = try await iterator.next() {
+            if data.count >= maxResponseBytes {
+                throw EcosystemError.httpError(statusCode: statusCode, message: "服务端响应体积超出安全上限。")
+            }
+            data.append(byte)
         }
-        guard (200...299).contains(http.statusCode) else {
-            throw EcosystemError.mapHTTPStatus(http.statusCode, rawMessage: Self.extractErrorMessage(from: data))
-        }
+        return (data, response)
     }
 
     private static func extractErrorMessage(from data: Data) -> String {

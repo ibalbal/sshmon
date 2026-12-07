@@ -161,13 +161,17 @@ struct EcosystemBackend: EcosystemBackendProviding, Sendable {
                 )
             },
             removeTeamMember: { _, _ in },
-            listTeamAudit: { tid, action, actor, _, _ in
+            listTeamAudit: { tid, action, actor, beforeSeq, limit in
                 let all = EcosystemDemoFixtures.makeAuditEntries(teamId: tid, nowMs: nowProvider())
                 let filtered = all.filter { entry in
                     (action?.isEmpty ?? true || entry.action == action)
                         && (actor?.isEmpty ?? true || entry.actorUsername == actor || entry.actorUserId == actor)
-                }
-                return TeamAuditResponse(entries: filtered.sorted { $0.seq > $1.seq }, nextBeforeSeq: 0)
+                        && (beforeSeq <= 0 || entry.seq < beforeSeq)
+                }.sorted { $0.seq > $1.seq }
+                let bounded = min(max(1, limit), EcosystemGovernancePath.maxAuditLimit)
+                let page = Array(filtered.prefix(bounded))
+                let next = filtered.count > bounded ? (page.last?.seq ?? 0) : 0
+                return TeamAuditResponse(entries: page, nextBeforeSeq: next)
             },
             verifyTeamAudit: { tid in
                 AuditChainLocalVerifier.verify(

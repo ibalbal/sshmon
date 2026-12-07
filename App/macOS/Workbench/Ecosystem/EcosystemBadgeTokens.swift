@@ -145,12 +145,48 @@ enum EcosystemPalette {
         return "\(hash.prefix(8))…\(hash.suffix(6))"
     }
 
-    /// Defense-in-depth clipboard copy: always sanitizes & redacts before writing to NSPasteboard.
+    static let maxMultiEntryCopyBytes = 256 * 1_024
+
+    /// Defense-in-depth clipboard copy for a single string: always sanitizes & redacts first.
     static func copyRedactedToPasteboard(_ raw: String) {
         let safe = StructuredTranscriptSanitizer.sanitize(raw, preserveNewlines: true)
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(safe, forType: .string)
+    }
+
+    /// Formats multi-entry transcript text by sanitizing each block independently (avoiding the
+    /// single-entry 4 KiB truncation cap) and clamping the joined export safely to `maxTotalBytes`.
+    static func formatRedactedBlocks(_ blocks: [String], maxTotalBytes: Int = maxMultiEntryCopyBytes) -> String {
+        let cleaned = blocks
+            .map { StructuredTranscriptSanitizer.sanitize($0, preserveNewlines: true) }
+            .filter { !$0.isEmpty }
+        let joined = cleaned.joined(separator: "\n\n")
+        return StructuredTranscriptSanitizer.clampUTF8(joined, maxBytes: maxTotalBytes)
+    }
+
+    static func copyRedactedBlocksToPasteboard(_ blocks: [String], maxTotalBytes: Int = maxMultiEntryCopyBytes) {
+        let payload = formatRedactedBlocks(blocks, maxTotalBytes: maxTotalBytes)
+        guard !payload.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(payload, forType: .string)
+    }
+}
+
+/// Applies `matchedGeometryEffect` strictly when `accessibilityReduceMotion == false`.
+struct EcosystemMatchedGeometryModifier: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    let reduceMotion: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceMotion {
+            content
+        } else {
+            content.matchedGeometryEffect(id: id, in: namespace)
+        }
     }
 }
 

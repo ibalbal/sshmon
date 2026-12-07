@@ -57,6 +57,7 @@ enum TeamGovernanceSection: String, CaseIterable, Identifiable, Equatable, Senda
 enum DualAuditChainStatus: Equatable, Sendable {
     case unverified
     case verified(count: Int, headHash: String)
+    case localOnlyVerified(count: Int, headHash: String)
     case serverOnlyVerified(count: Int, headHash: String)
     case broken(seq: Int64, detail: String)
 }
@@ -76,6 +77,7 @@ final class EcosystemWorkbenchStore {
     @ObservationIgnored var verifyGen: UInt64 = 0
     @ObservationIgnored var memberMutGen: UInt64 = 0
     @ObservationIgnored var collabGen: UInt64 = 0
+    @ObservationIgnored var collabSaveGen: UInt64 = 0
     @ObservationIgnored private(set) var currentAccountKey: String = ""
 
     // Sheet presentation
@@ -210,8 +212,12 @@ final class EcosystemWorkbenchStore {
         return "\(header)\n\(StructuredTranscriptSanitizer.sanitize(clean.bodyRedacted, preserveNewlines: true))"
     }
 
+    func sanitizedCopyBlocksForVisible() -> [String] {
+        filteredTranscriptEntries.map { sanitizedCopyText(for: $0) }
+    }
+
     func sanitizedCopyTextForVisible() -> String {
-        filteredTranscriptEntries.map { sanitizedCopyText(for: $0) }.joined(separator: "\n\n")
+        sanitizedCopyBlocksForVisible().joined(separator: "\n\n")
     }
 
     func refreshTranscript(sessionId: String, limit: Int = EcosystemControlPath.defaultTranscriptLimit) async {
@@ -346,14 +352,26 @@ final class EcosystemWorkbenchStore {
     // MARK: - Account Switch Hygiene
 
     func syncAccountContext(accountKey: String, shareIds: [String]) {
-        if !isDemo {
-            availableShareIds = shareIds
-            if selectedShareId.isEmpty || (!shareIds.isEmpty && !shareIds.contains(selectedShareId)) {
-                selectedShareId = shareIds.first ?? ""
+        guard !isDemo else { return }
+        if currentAccountKey != accountKey {
+            resetForAccountSwitch(accountKey: accountKey)
+        }
+        let previousShareId = selectedShareId
+        let wasInCatalog = availableShareIds.contains(previousShareId)
+        availableShareIds = shareIds
+        if selectedShareId.isEmpty || (wasInCatalog && !shareIds.contains(selectedShareId)) {
+            selectedShareId = shareIds.first ?? ""
+        } else if !shareIds.isEmpty && !shareIds.contains(selectedShareId), collabPolicy?.shareId != selectedShareId {
+            selectedShareId = shareIds.first ?? ""
+        }
+        if selectedShareId != previousShareId {
+            collabGen &+= 1
+            collabSaveGen &+= 1
+            isSavingCollab = false
+            if collabPolicy?.shareId != selectedShareId {
+                collabPolicy = nil
             }
         }
-        guard !isDemo, currentAccountKey != accountKey else { return }
-        resetForAccountSwitch(accountKey: accountKey)
     }
 
     func resetForAccountSwitch(accountKey: String) {
@@ -363,10 +381,13 @@ final class EcosystemWorkbenchStore {
         verifyGen &+= 1
         memberMutGen &+= 1
         collabGen &+= 1
+        collabSaveGen &+= 1
         teams = []
         selectedTeamId = nil
         clearTeamScopedState()
         relays = []
+        availableShareIds = []
+        selectedShareId = ""
         collabPolicy = nil
         inviteUsernameInput = ""
         auditActionFilter = ""

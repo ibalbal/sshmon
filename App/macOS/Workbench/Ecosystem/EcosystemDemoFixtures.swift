@@ -334,14 +334,14 @@ enum EcosystemDemoFixtures {
             [
                 AuditSpec(id: "aud-st-1", actorId: "usr-kai", actorName: "kai", action: "team.created", targetType: "team", targetId: teamId, summary: "Created team Staging Release Ops (staging-ops)", offsetMs: 1_200_000),
                 AuditSpec(id: "aud-st-2", actorId: "usr-kai", actorName: "kai", action: "member.added", targetType: "member", targetId: "m-st-2", summary: "Added @lin with role admin", offsetMs: 900_000),
-                AuditSpec(id: "aud-st-3", actorId: "usr-lin", actorName: "lin", action: "share.collab.updated", targetType: "share", targetId: "share-demo-staging", summary: "Set mode=collab_approve tierA=true tierB=true tierC=false (N8 locked)", offsetMs: 240_000),
+                AuditSpec(id: "aud-st-3", actorId: "usr-lin", actorName: "lin", action: "share.collab_updated", targetType: "share", targetId: "share-demo-staging", summary: "Set mode=collab_approve tierA=true tierB=true tierC=false (N8 locked)", offsetMs: 240_000),
             ]
         } else {
             [
                 AuditSpec(id: "aud-cr-1", actorId: "usr-lin", actorName: "lin", action: "team.created", targetType: "team", targetId: coreTeamID, summary: "Created team AirTTY Core Infra (airtty-core)", offsetMs: 3_600_000),
                 AuditSpec(id: "aud-cr-2", actorId: "usr-lin", actorName: "lin", action: "member.added", targetType: "member", targetId: "m-cr-2", summary: "Added @chen with role admin", offsetMs: 2_800_000),
                 AuditSpec(id: "aud-cr-3", actorId: "usr-chen", actorName: "chen", action: "member.added", targetType: "member", targetId: "m-cr-3", summary: "Added @sora with role operator (sessions only, no gate approval)", offsetMs: 1_900_000),
-                AuditSpec(id: "aud-cr-4", actorId: "usr-lin", actorName: "lin", action: "connector.secret.rotated", targetType: "connector", targetId: "slack", summary: "Rotated encrypted Slack webhook signing secret (read-only triage)", offsetMs: 950_000),
+                AuditSpec(id: "aud-cr-4", actorId: "usr-lin", actorName: "lin", action: "connector.secret_updated", targetType: "connector", targetId: "slack", summary: "Rotated encrypted Slack webhook signing secret (read-only triage)", offsetMs: 950_000),
                 AuditSpec(id: "aud-cr-5", actorId: "usr-hana", actorName: "hana", action: "approval.tier_b.granted", targetType: "session", targetId: "sess-prod-01", summary: "Approved Tier B Edit on relay_regions.go <redacted>", offsetMs: 180_000),
             ]
         }

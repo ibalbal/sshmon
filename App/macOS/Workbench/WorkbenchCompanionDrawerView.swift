@@ -140,7 +140,7 @@ struct WorkbenchCompanionDrawerView: View {
                         if active {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .fill(SettingsPalette.segmentThumb)
-                                .matchedGeometryEffect(id: "companionTabThumb", in: tabThumbNamespace)
+                                .modifier(EcosystemMatchedGeometryModifier(id: "companionTabThumb", namespace: tabThumbNamespace, reduceMotion: reduceMotion))
                         }
                     }
                 }

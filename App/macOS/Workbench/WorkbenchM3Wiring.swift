@@ -222,11 +222,8 @@ extension AppModel {
     var workbenchEcosystemStore: EcosystemWorkbenchStore {
         let wb = workbenchState
         if let existing = wb.ecosystemStore { return existing }
-        let fallbackServer = meshController.serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedFallback = fallbackServer.isEmpty ? MeshDaemonController.defaultServerURL : fallbackServer
         let govHTTP = EcosystemGovernanceHTTPClient.fromDaemonState(
-            stateDirectory: isDemo ? nil : meshController.stateDirectory,
-            fallbackServerURL: { resolvedFallback }
+            stateDirectory: isDemo ? nil : meshController.stateDirectory
         )
         let backend: EcosystemBackend
         #if SSHMON_MAS
