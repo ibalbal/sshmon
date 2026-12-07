@@ -1,0 +1,514 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"sshmon/mesh/agent"
+	"sshmon/mesh/proto"
+)
+
+const (
+	defaultTokenEnv   = "AIRTTY_HOOK_TOKEN"
+	defaultTimeout    = 5 * time.Minute
+	maxStdinBytes     = 256 * 1024
+	maxResponseBytes  = 256 * 1024
+	exitCodeAllow     = 0
+	exitCodeEventErr  = 1
+	exitCodeDenyBlock = 2
+)
+
+type bridgeDeps struct {
+	stdin  io.Reader
+	stdout io.Writer
+	stderr io.Writer
+	getenv func(string) string
+	client *http.Client
+	now    func() time.Time
+}
+
+type bridgeDecisionOutput struct {
+	Decision     string               `json:"decision"`
+	Allow        bool                 `json:"allow"`
+	ApprovalID   string               `json:"approvalId,omitempty"`
+	Status       proto.ApprovalStatus `json:"status,omitempty"`
+	Source       proto.DecisionSource `json:"source"`
+	PolicyTier   proto.PolicyTier     `json:"policyTier,omitempty"`
+	PolicyRuleID string               `json:"policyRuleId,omitempty"`
+	Reason       string               `json:"reason,omitempty"`
+}
+
+type approvalStdinPayload struct {
+	ApprovalID    string `json:"approvalId"`
+	WorkspaceID   string `json:"workspaceId"`
+	WorkspaceRoot string `json:"workspaceRoot"`
+	NodeID        string `json:"nodeId"`
+	ToolName      string `json:"toolName"`
+	ActionKind    string `json:"actionKind"`
+	Command       string `json:"command"`
+	TargetPath    string `json:"targetPath"`
+	TimeoutSec    int    `json:"timeoutSec"`
+	TimeoutMs     int64  `json:"timeoutMs"`
+}
+
+type eventStdinPayload struct {
+	EventID          string                `json:"eventId"`
+	WorkspaceID      string                `json:"workspaceId"`
+	NodeID           string                `json:"nodeId"`
+	Seq              int64                 `json:"seq"`
+	Source           proto.IntegrationTier `json:"source"`
+	TurnState        proto.TurnState       `json:"turnState"`
+	Summary          string                `json:"summary"`
+	SummaryRedacted  string                `json:"summaryRedacted"`
+	OccurredAtUnixMs int64                 `json:"occurredAtUnixMs"`
+}
+
+// newLoopbackTransport constructs an http.Transport dedicated to talking to
+// the local AirTTY broker on 127.0.0.1 / ::1.
+//
+// N10 HARD INVARIANT: Proxy is explicitly nil (never http.ProxyFromEnvironment)
+// so loopback approval callbacks are never hijacked by host proxies, while
+// leaving HTTP_PROXY / HTTPS_PROXY environment variables strictly untouched.
+func newLoopbackTransport() *http.Transport {
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	return &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		ForceAttemptHTTP2:     false,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       30 * time.Second,
+		ResponseHeaderTimeout: 0, // governed per-request by context timeout
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+}
+
+func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: newLoopbackTransport(),
+		Timeout:   timeout,
+	}
+}
+
+func main() {
+	code := run(context.Background(), os.Args[1:], bridgeDeps{
+		stdin:  os.Stdin,
+		stdout: os.Stdout,
+		stderr: os.Stderr,
+		getenv: os.Getenv,
+		now:    time.Now,
+	})
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, deps bridgeDeps) int {
+	if deps.stdin == nil {
+		deps.stdin = bytes.NewReader(nil)
+	}
+	if deps.stdout == nil {
+		deps.stdout = io.Discard
+	}
+	if deps.stderr == nil {
+		deps.stderr = io.Discard
+	}
+	if deps.getenv == nil {
+		deps.getenv = os.Getenv
+	}
+	if deps.now == nil {
+		deps.now = time.Now
+	}
+
+	fs := flag.NewFlagSet("airtty-hook-bridge", flag.ContinueOnError)
+	fs.SetOutput(deps.stderr)
+
+	var (
+		endpoint      string
+		tokenEnv      string
+		sessionID     string
+		workspaceID   string
+		workspaceRoot string
+		cliName       string
+		eventName     string
+		timeout       time.Duration
+	)
+	fs.StringVar(&endpoint, "endpoint", "", "loopback AirTTY broker base URL (e.g. http://127.0.0.1:41900)")
+	fs.StringVar(&tokenEnv, "token-env", defaultTokenEnv, "environment variable containing bearer hook token")
+	fs.StringVar(&sessionID, "session-id", "", "AirTTY session identifier (defaults to AIRTTY_SESSION_ID)")
+	fs.StringVar(&workspaceID, "workspace-id", "", "optional AirTTY workspace identifier (defaults to AIRTTY_WORKSPACE_ID)")
+	fs.StringVar(&workspaceRoot, "workspace-root", "", "optional workspace root path (defaults to AIRTTY_WORKSPACE_ROOT)")
+	fs.StringVar(&cliName, "cli", "other", "agent kind (claude|codex|gemini|agy|opencode|other)")
+	fs.StringVar(&eventName, "event", "", "canonical protocol event kind (e.g. approval.requested, turn.completed)")
+	fs.DurationVar(&timeout, "timeout", defaultTimeout, "request timeout (e.g. 5m, 30s)")
+
+	if err := fs.Parse(args); err != nil {
+		if isBlockingEventName(eventName) {
+			return writeFailClosedDeny(deps, "", fmt.Sprintf("flag parse error: %v", err))
+		}
+		return exitCodeEventErr
+	}
+
+	kind := proto.AgentEventKind(strings.TrimSpace(eventName))
+	blocking := kind == proto.EventApprovalRequested
+	fail := func(msg string) int {
+		if blocking {
+			return writeFailClosedDeny(deps, "", msg)
+		}
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", msg)
+		return exitCodeEventErr
+	}
+
+	if !kind.Valid() {
+		return fail(fmt.Sprintf("invalid or missing --event %q", eventName))
+	}
+	baseURL, err := validateLoopbackEndpoint(endpoint)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if timeout <= 0 {
+		return fail(fmt.Sprintf("timeout must be positive, got %s", timeout))
+	}
+	if strings.TrimSpace(sessionID) == "" {
+		sessionID = strings.TrimSpace(deps.getenv("AIRTTY_SESSION_ID"))
+	}
+	if sessionID == "" {
+		return fail("--session-id is required")
+	}
+	if strings.TrimSpace(workspaceID) == "" {
+		workspaceID = strings.TrimSpace(deps.getenv("AIRTTY_WORKSPACE_ID"))
+	}
+	if strings.TrimSpace(workspaceRoot) == "" {
+		workspaceRoot = strings.TrimSpace(deps.getenv("AIRTTY_WORKSPACE_ROOT"))
+	}
+	agentKind := proto.AgentKind(strings.ToLower(strings.TrimSpace(cliName)))
+	if !agentKind.Valid() || (blocking && agentKind == proto.AgentKindNone) {
+		return fail(fmt.Sprintf("invalid --cli %q", cliName))
+	}
+	if strings.TrimSpace(tokenEnv) == "" {
+		tokenEnv = defaultTokenEnv
+	}
+	token := strings.TrimSpace(deps.getenv(tokenEnv))
+	if token == "" {
+		return fail(fmt.Sprintf("bearer token env %q is empty", tokenEnv))
+	}
+
+	rawStdin, err := readBounded(deps.stdin, maxStdinBytes)
+	if err != nil {
+		return fail(fmt.Sprintf("read stdin: %v", err))
+	}
+
+	client := deps.client
+	if client == nil {
+		client = newLoopbackHTTPClient(timeout)
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if blocking {
+		return handleBlockingApproval(reqCtx, client, baseURL, token, sessionID, workspaceID, workspaceRoot, agentKind, timeout, rawStdin, deps)
+	}
+	return handleEvent(reqCtx, client, baseURL, token, sessionID, workspaceID, agentKind, kind, rawStdin, deps)
+}
+
+func handleBlockingApproval(
+	ctx context.Context,
+	client *http.Client,
+	baseURL, token, sessionID, workspaceID, workspaceRoot string,
+	agentKind proto.AgentKind,
+	timeout time.Duration,
+	rawStdin []byte,
+	deps bridgeDeps,
+) int {
+	trimmed := bytes.TrimSpace(rawStdin)
+	if len(trimmed) == 0 {
+		return writeFailClosedDeny(deps, "", "empty approval payload on stdin")
+	}
+	var payload approvalStdinPayload
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return writeFailClosedDeny(deps, "", fmt.Sprintf("malformed approval payload: %v", err))
+	}
+	if strings.TrimSpace(payload.ToolName) == "" {
+		return writeFailClosedDeny(deps, payload.ApprovalID, "missing toolName in approval payload")
+	}
+	if payload.WorkspaceID == "" {
+		payload.WorkspaceID = workspaceID
+	}
+	if payload.WorkspaceRoot == "" {
+		payload.WorkspaceRoot = workspaceRoot
+	}
+	timeoutMs := payload.TimeoutMs
+	timeoutSec := payload.TimeoutSec
+	if timeoutMs <= 0 && timeoutSec <= 0 {
+		timeoutMs = timeout.Milliseconds()
+	}
+
+	waitReq := agent.ApprovalWaitRequest{
+		ApprovalID:    strings.TrimSpace(payload.ApprovalID),
+		SessionID:     sessionID,
+		WorkspaceID:   strings.TrimSpace(payload.WorkspaceID),
+		WorkspaceRoot: strings.TrimSpace(payload.WorkspaceRoot),
+		NodeID:        strings.TrimSpace(payload.NodeID),
+		AgentKind:     agentKind,
+		Source:        proto.IntegrationAdapterL1,
+		ToolName:      strings.TrimSpace(payload.ToolName),
+		ActionKind:    strings.TrimSpace(payload.ActionKind),
+		Command:       payload.Command,
+		TargetPath:    payload.TargetPath,
+		TimeoutSec:    timeoutSec,
+		TimeoutMs:     timeoutMs,
+	}
+
+	status, respBody, err := postJSON(ctx, client, baseURL+"/v1/approvals/wait", token, waitReq)
+	if err != nil {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("broker request failed: %v", err))
+	}
+	if status < 200 || status >= 300 {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("broker returned HTTP %d", status))
+	}
+
+	var waitResp agent.ApprovalWaitResponse
+	if err := json.Unmarshal(respBody, &waitResp); err != nil {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("malformed broker response: %v", err))
+	}
+	if err := waitResp.Decision.Validate(); err != nil {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("invalid broker decision: %v", err))
+	}
+
+	if waitResp.Decision.Allow &&
+		(waitResp.Envelope.Status == proto.ApprovalApproved || waitResp.Envelope.Status == proto.ApprovalAutoApproved) {
+		out := bridgeDecisionOutput{
+			Decision:     "allow",
+			Allow:        true,
+			ApprovalID:   waitResp.Envelope.ApprovalID,
+			Status:       waitResp.Envelope.Status,
+			Source:       waitResp.Decision.Source,
+			PolicyTier:   waitResp.Envelope.PolicyTier,
+			PolicyRuleID: waitResp.Envelope.PolicyRuleID,
+			Reason:       waitResp.Decision.Reason,
+		}
+		writeSingleLineJSON(deps.stdout, out)
+		return exitCodeAllow
+	}
+
+	out := bridgeDecisionOutput{
+		Decision:     "deny",
+		Allow:        false,
+		ApprovalID:   waitResp.Envelope.ApprovalID,
+		Status:       waitResp.Envelope.Status,
+		Source:       waitResp.Decision.Source,
+		PolicyTier:   waitResp.Envelope.PolicyTier,
+		PolicyRuleID: waitResp.Envelope.PolicyRuleID,
+		Reason:       firstNonEmpty(waitResp.Decision.Reason, "denied by policy or user"),
+	}
+	writeSingleLineJSON(deps.stdout, out)
+	return exitCodeDenyBlock
+}
+
+func handleEvent(
+	ctx context.Context,
+	client *http.Client,
+	baseURL, token, sessionID, workspaceID string,
+	agentKind proto.AgentKind,
+	kind proto.AgentEventKind,
+	rawStdin []byte,
+	deps bridgeDeps,
+) int {
+	var payload eventStdinPayload
+	if trimmed := bytes.TrimSpace(rawStdin); len(trimmed) > 0 {
+		if err := json.Unmarshal(trimmed, &payload); err != nil {
+			fmt.Fprintf(deps.stderr, "airtty-hook-bridge: malformed event payload: %v\n", err)
+			return exitCodeEventErr
+		}
+	}
+	if payload.EventID == "" {
+		payload.EventID = newEventID(deps.now())
+	}
+	if payload.WorkspaceID == "" {
+		payload.WorkspaceID = workspaceID
+	}
+	if payload.Source == "" {
+		payload.Source = proto.IntegrationAdapterL1
+	}
+	if payload.TurnState == "" {
+		payload.TurnState = defaultTurnStateForEvent(kind)
+	}
+	if payload.OccurredAtUnixMs <= 0 {
+		payload.OccurredAtUnixMs = deps.now().UnixMilli()
+	}
+	rawSummary := payload.SummaryRedacted
+	if rawSummary == "" {
+		rawSummary = payload.Summary
+	}
+
+	ev := proto.AgentEvent{
+		EventID:          strings.TrimSpace(payload.EventID),
+		SessionID:        sessionID,
+		WorkspaceID:      strings.TrimSpace(payload.WorkspaceID),
+		NodeID:           strings.TrimSpace(payload.NodeID),
+		Seq:              payload.Seq,
+		Kind:             kind,
+		AgentKind:        agentKind,
+		Source:           payload.Source,
+		TurnState:        payload.TurnState,
+		SummaryRedacted:  proto.RedactPreview(rawSummary, proto.DefaultMaxSummaryRunes),
+		OccurredAtUnixMs: payload.OccurredAtUnixMs,
+	}
+	if err := ev.Validate(); err != nil {
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: invalid event: %v\n", err)
+		return exitCodeEventErr
+	}
+
+	status, respBody, err := postJSON(ctx, client, baseURL+"/v1/events", token, ev)
+	if err != nil {
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: broker event post failed: %v\n", err)
+		return exitCodeEventErr
+	}
+	if status < 200 || status >= 300 {
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: broker returned HTTP %d\n", status)
+		return exitCodeEventErr
+	}
+	var ack agent.EventIngestResponse
+	if err := json.Unmarshal(respBody, &ack); err != nil {
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: malformed broker event ack: %v\n", err)
+		return exitCodeEventErr
+	}
+	writeSingleLineJSON(deps.stdout, ack)
+	return exitCodeAllow
+}
+
+func postJSON(ctx context.Context, client *http.Client, targetURL, token string, body any) (int, []byte, error) {
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(encoded))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Authorization", "Bearer "+token)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	respBytes, err := readBounded(resp.Body, maxResponseBytes)
+	if err != nil {
+		return resp.StatusCode, nil, err
+	}
+	return resp.StatusCode, respBytes, nil
+}
+
+func validateLoopbackEndpoint(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("--endpoint is required")
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", fmt.Errorf("invalid --endpoint %q: %w", raw, err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("--endpoint scheme must be http or https, got %q", u.Scheme)
+	}
+	host := u.Hostname()
+	if host == "" {
+		return "", errors.New("--endpoint host is required")
+	}
+	if !strings.EqualFold(host, "localhost") {
+		addr, parseErr := netip.ParseAddr(host)
+		if parseErr != nil || !addr.Unmap().IsLoopback() {
+			return "", fmt.Errorf("--endpoint must target loopback (127.0.0.1, ::1, or localhost), got %q", host)
+		}
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("payload exceeds %d byte limit", limit)
+	}
+	return data, nil
+}
+
+func writeFailClosedDeny(deps bridgeDeps, approvalID, reason string) int {
+	fmt.Fprintf(deps.stderr, "airtty-hook-bridge: fail-closed deny: %s\n", reason)
+	out := bridgeDecisionOutput{
+		Decision:   "deny",
+		Allow:      false,
+		ApprovalID: approvalID,
+		Status:     proto.ApprovalDenied,
+		Source:     proto.DecisionTimeoutDeny,
+		Reason:     proto.RedactPreview(reason, proto.DefaultMaxSummaryRunes),
+	}
+	writeSingleLineJSON(deps.stdout, out)
+	return exitCodeDenyBlock
+}
+
+func writeSingleLineJSON(w io.Writer, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_, _ = w.Write(append(data, '\n'))
+}
+
+func defaultTurnStateForEvent(kind proto.AgentEventKind) proto.TurnState {
+	switch kind {
+	case proto.EventSessionStarted:
+		return proto.TurnStateIdle
+	case proto.EventTurnWorking:
+		return proto.TurnStateThinking
+	case proto.EventApprovalRequested:
+		return proto.TurnStateWaitingApproval
+	case proto.EventApprovalResolved:
+		return proto.TurnStateThinking
+	case proto.EventTurnCompleted:
+		return proto.TurnStateTurnDone
+	case proto.EventTurnFailed:
+		return proto.TurnStateError
+	default:
+		return proto.TurnStateNone
+	}
+}
+
+func isBlockingEventName(name string) bool {
+	return proto.AgentEventKind(strings.TrimSpace(name)) == proto.EventApprovalRequested
+}
+
+func newEventID(now time.Time) string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return "hb-" + hex.EncodeToString(buf[:])
+	}
+	return fmt.Sprintf("hb-%d", now.UnixNano())
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
