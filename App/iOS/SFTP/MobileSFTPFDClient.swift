@@ -106,8 +106,12 @@ public final class MobileSFTPFDClient: @unchecked Sendable {
 
     public init(socketFD: Int32) throws {
         guard socketFD >= 0 else { throw SFTPError.disconnected }
+        _ = Darwin.fcntl(socketFD, F_SETFD, FD_CLOEXEC)
         var one: Int32 = 1
-        _ = Darwin.setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        guard Darwin.setsockopt(socketFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            _ = Darwin.close(socketFD)
+            throw SFTPError.disconnected
+        }
         self.socketState = SocketState(fd: socketFD)
         self.ioQueue = DispatchQueue(
             label: "com.sshmon.ios.sftp.io.\(socketFD).\(UUID().uuidString.prefix(6))",

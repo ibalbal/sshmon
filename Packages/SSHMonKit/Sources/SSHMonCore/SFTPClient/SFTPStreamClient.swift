@@ -91,13 +91,30 @@ public final class SFTPStreamClient: @unchecked Sendable {
         guard socketFD >= 0 else {
             throw SFTPError.localFileError("Invalid SFTP socket file descriptor (\(socketFD)).")
         }
+        _ = fcntl(socketFD, F_SETFD, FD_CLOEXEC)
+        guard Self.configureSocketNoSigPipe(fd: socketFD) else {
+            let err = errno
+            Darwin.close(socketFD)
+            if err == EINVAL || err == EPIPE || err == ECONNRESET || err == ENOTCONN {
+                throw SFTPError.disconnected
+            }
+            throw SFTPError.localFileError("Failed to enable SO_NOSIGPIPE on SFTP socket (errno \(err)).")
+        }
         let writeFD = Darwin.dup(socketFD)
         guard writeFD >= 0 else {
             Darwin.close(socketFD)
             throw SFTPError.localFileError("Failed to duplicate SFTP socket file descriptor.")
         }
-        Self.configureNoSigPipe(fd: socketFD)
-        Self.configureNoSigPipe(fd: writeFD)
+        _ = fcntl(writeFD, F_SETFD, FD_CLOEXEC)
+        guard Self.configureSocketNoSigPipe(fd: writeFD) else {
+            let err = errno
+            Darwin.close(writeFD)
+            Darwin.close(socketFD)
+            if err == EINVAL || err == EPIPE || err == ECONNRESET || err == ENOTCONN {
+                throw SFTPError.disconnected
+            }
+            throw SFTPError.localFileError("Failed to enable SO_NOSIGPIPE on duplicated SFTP socket (errno \(err)).")
+        }
         let writeHandle = FileHandle(fileDescriptor: writeFD, closeOnDealloc: true)
         let readHandle = FileHandle(fileDescriptor: socketFD, closeOnDealloc: true)
         self.init(
@@ -121,8 +138,13 @@ public final class SFTPStreamClient: @unchecked Sendable {
         self.errorHandle = errorHandle
         self.livenessCheck = livenessCheck
         self.onCloseCallback = onClose
-        Self.configureNoSigPipe(fd: writeHandle.fileDescriptor)
-        Self.configureNoSigPipe(fd: readHandle.fileDescriptor)
+        guard Self.configureHandleNoSigPipe(fd: writeHandle.fileDescriptor) else {
+            // Never write onto a descriptor whose SIGPIPE suppression failed (e.g. Darwin EINVAL on dead AF_UNIX socket).
+            self.closed = true
+            self.writeClosed = true
+            self.readerLoopExited = true
+            return
+        }
         startReaderLoop()
     }
 
@@ -141,11 +163,24 @@ public final class SFTPStreamClient: @unchecked Sendable {
         }
     }
 
-    private static func configureNoSigPipe(fd: Int32) {
-        guard fd >= 0 else { return }
-        _ = fcntl(fd, F_SETNOSIGPIPE, 1)
+    private static func configureSocketNoSigPipe(fd: Int32) -> Bool {
+        guard fd >= 0 else { return false }
         var noSigPipe: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+        return setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0
+    }
+
+    private static func configureHandleNoSigPipe(fd: Int32) -> Bool {
+        guard fd >= 0 else { return false }
+        var st = Darwin.stat()
+        guard Darwin.fstat(fd, &st) == 0 else { return false }
+        let fileType = st.st_mode & S_IFMT
+        if fileType == S_IFSOCK {
+            return configureSocketNoSigPipe(fd: fd)
+        }
+        if fileType == S_IFIFO {
+            return fcntl(fd, F_SETNOSIGPIPE, 1) == 0
+        }
+        return true
     }
 
     public var isConnected: Bool {

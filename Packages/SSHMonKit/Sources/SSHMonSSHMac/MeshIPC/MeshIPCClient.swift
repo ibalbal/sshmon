@@ -318,8 +318,9 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
                 }
             }
             if connectStatus != 0 {
-                cancelBox.closeIfNeeded()
                 let err = errno
+                cancelBox.closeIfNeeded()
+                if cancelBox.wasCancelled { throw CancellationError() }
                 if err == EACCES || err == EPERM { throw MeshIPCError.socketPermissionDenied }
                 if err == ETIMEDOUT { throw MeshIPCError.timedOut }
                 throw MeshIPCError.daemonUnavailable
@@ -354,7 +355,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
             wireRequest.append(bodyData)
         }
         if cancelBox.wasCancelled { throw CancellationError() }
-        try sendAll(wireRequest, to: fd)
+        try sendAll(wireRequest, to: fd, cancelBox: cancelBox)
 
         var rawResponse = Data()
         var chunk = [UInt8](repeating: 0, count: 16_384)
@@ -368,8 +369,9 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
             }
             if count == 0 { break }
             if count < 0 {
+                let err = errno
                 if cancelBox.wasCancelled { throw CancellationError() }
-                if errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT {
+                if err == EAGAIN || err == EWOULDBLOCK || err == ETIMEDOUT {
                     throw MeshIPCError.timedOut
                 }
                 throw MeshIPCError.daemonUnavailable
@@ -412,7 +414,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         }
     }
 
-    private static func sendAll(_ data: Data, to fd: Int32) throws {
+    private static func sendAll(_ data: Data, to fd: Int32, cancelBox: SocketCancelBox) throws {
         try data.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             var offset = 0
@@ -420,7 +422,9 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
                 let n = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, 0)
                 if n < 0 && errno == EINTR { continue }
                 if n <= 0 {
-                    if errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT {
+                    let err = errno
+                    if cancelBox.wasCancelled { throw CancellationError() }
+                    if err == EAGAIN || err == EWOULDBLOCK || err == ETIMEDOUT {
                         throw MeshIPCError.timedOut
                     }
                     throw MeshIPCError.daemonUnavailable

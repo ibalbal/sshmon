@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonCore
 
 /// Pure value-type state machine modeling foreground shell/CLI/TUI activity with
 /// multi-signal fusion (OSC 133, OSC 9;4, OSC 0/1/2 titles, live viewport probe, output bursts)
@@ -14,10 +15,10 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
 
     static let postExplicitIdleGraceDuration: Duration = .milliseconds(650)
     static let postExplicitIdleScreenBusyGraceDuration: Duration = .milliseconds(300)
-    static let trailingProbeSettleDuration: Duration = .milliseconds(250)
-    static let interactiveIdleConfirmDwell: Duration = .milliseconds(1_200)
-    static let interactiveQuietSettleDwell: Duration = .milliseconds(3_500)
-    static let shellQuietSettleDwell: Duration = .milliseconds(1_200)
+    static let trailingProbeSettleDuration: Duration = TerminalActivityHysteresis.trailingProbeSettleDuration
+    static let interactiveIdleConfirmDwell: Duration = TerminalActivityHysteresis.defaultIdleConfirmDwell
+    static let interactiveQuietSettleDwell: Duration = TerminalActivityHysteresis.defaultQuietSettleDwell
+    static let shellQuietSettleDwell: Duration = TerminalActivityHysteresis.defaultShellQuietSettleDwell
     static let standardTypingEchoWindow: Duration = .milliseconds(420)
     static let interactiveTypingEchoWindow: Duration = .milliseconds(750)
     static let interactiveIdleComposerEchoWindow: Duration = .milliseconds(1_200)

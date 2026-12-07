@@ -54,12 +54,12 @@ public final class MobileTerminalSessionController: Identifiable {
     public private(set) var isSuspendedDetachedPTY: Bool = false
 
     // MARK: - AI CLI Activity, Search, Snapshot & Drawer Triggers
-    public internal(set) var aiActivityState: MobileTerminalActivityState = .idle
+    public internal(set) var aiActivityState: TerminalViewportActivityState = .idle
     public internal(set) var detectedLocalhostPort: Int?
     public var isSearchBarVisible: Bool = false
     public var isShowingSnapshotSheet: Bool = false
     public var isShowingSnippetsSheet: Bool = false
-    public var pendingParameterSnippet: MobileSnippetEntry?
+    public var pendingParameterSnippet: TerminalSnippet?
     public var isShowingSFTPSheet: Bool = false
     public var requestedSFTPInitialPath: String?
     public var isShowingPortForwardSheet: Bool = false
@@ -68,7 +68,8 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored private var hostTrustRejected = false
     @ObservationIgnored private var interactivePromptRejected = false
     @ObservationIgnored private var lastModalDismissedAt: Date?
-    @ObservationIgnored var lastViewportProbeUptime: TimeInterval = 0
+    @ObservationIgnored var viewportHysteresis = TerminalActivityHysteresis()
+    @ObservationIgnored var viewportSettleTask: Task<Void, Never>?
 
     @ObservationIgnored public var onFontSizePersisted: (@MainActor (CGFloat) -> Void)?
     @ObservationIgnored public var onShortcutAction: (@MainActor (MobileTerminalShortcutAction) -> Void)?
@@ -136,21 +137,6 @@ public final class MobileTerminalSessionController: Identifiable {
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
         syncToolbarSnippets()
-    }
-
-    public func syncToolbarSnippets() {
-        guard let bar = terminalView.accessoryToolbar else { return }
-        bar.customSnippets = MobileSnippetVault.shared.toolbarItems
-        bar.onSelectCustomSnippet = { [weak self] item in
-            guard let self else { return }
-            let entry = MobileSnippetVault.shared.snippets.first(where: { $0.id.uuidString == item.id })
-            if let entry, entry.requiresVariableInput {
-                self.pendingParameterSnippet = entry
-                self.isShowingSnippetsSheet = true
-            } else {
-                self.sendCommandText(item.command, executeImmediately: entry?.autoExecute ?? true)
-            }
-        }
     }
 
     public func sendCommandText(_ text: String, executeImmediately: Bool) {
@@ -461,6 +447,8 @@ public final class MobileTerminalSessionController: Identifiable {
             }
         }
         stopPromptPolling()
+        viewportSettleTask?.cancel()
+        viewportSettleTask = nil
         inputDispatcher?.invalidate()
         inputDispatcher = nil
         readerTask?.cancel()

@@ -202,7 +202,7 @@ public enum MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Trackpad scrub expected 3 horizontal steps, got \(delta)")
             }
 
-            let snippet = MobileSnippetEntry(
+            let snippet = TerminalSnippet(
                 title: "Logs",
                 commandTemplate: "docker logs --tail {{lines:50}} {{svc}}",
                 autoExecute: false

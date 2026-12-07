@@ -137,17 +137,25 @@ public struct TerminalSnippet: Identifiable, Codable, Equatable, Hashable, Senda
     }
 
     private static func parseVariableToken(_ rawToken: String) -> TerminalSnippetVariable? {
-        let parts = rawToken.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        let rawName = parts.first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let separatorIndex = rawToken.firstIndex(where: { $0 == ":" || $0 == "=" })
+        let rawName: String
+        let defaultVal: String
+        if let separatorIndex {
+            rawName = String(rawToken[..<separatorIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let afterSeparator = rawToken.index(after: separatorIndex)
+            defaultVal = String(rawToken[afterSeparator...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            rawName = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            defaultVal = ""
+        }
         guard isValidVariableName(rawName) else { return nil }
-        let defaultVal = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespaces) : ""
         return TerminalSnippetVariable(name: rawName, defaultValue: defaultVal)
     }
 
     private static func isValidVariableName(_ candidate: String) -> Bool {
         guard !candidate.isEmpty, candidate.count <= 48 else { return false }
         return candidate.unicodeScalars.allSatisfy { scalar in
-            CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-"
+            CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-" || scalar == "."
         }
     }
 }

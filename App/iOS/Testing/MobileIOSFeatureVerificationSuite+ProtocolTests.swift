@@ -42,11 +42,10 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Expected new ptySessionID to reset/adopt receivedBytes=128, got \(sess.receivedBytes)")
             }
 
-            let approvalProbe = MobileAICLIActivityDetector.analyzeViewport(
+            guard let approvalProbe = TerminalScreenActivityProbe.analyzeViewport(
                 text: "Vite ready at http://localhost:5173/\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
-            )
-            guard approvalProbe.activity.isWaitingApproval, approvalProbe.detectedLocalhostPort == 5173 else {
-                throw TestFailure("AI approval / localhost port detection failed: \(approvalProbe)")
+            ), approvalProbe.activity.isWaitingApproval, approvalProbe.detectedLocalhostPort == 5173 else {
+                throw TestFailure("AI approval / localhost port detection failed")
             }
 
             let idlePolicy = MobileMeshHibernationPolicy(

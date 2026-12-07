@@ -370,7 +370,6 @@ public final class MobileLifecycleCoordinator {
         switch featured.aiActivityState {
         case .aiWaitingApproval(let prompt): statusText = "待确认：\(prompt)"
         case .aiWorking(let summary): statusText = summary
-        case .runningCommand: statusText = "命令执行中 · \(featured.subtitle)"
         case .idle: statusText = "在线就绪 · \(featured.subtitle)"
         }
 

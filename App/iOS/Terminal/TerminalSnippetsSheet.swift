@@ -1,3 +1,4 @@
+import SSHMonCore
 import SwiftUI
 import UIKit
 
@@ -5,8 +6,8 @@ import UIKit
 struct TerminalSnippetsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    @Bindable var vault: MobileSnippetVault = .shared
-    var initialParameterEntry: MobileSnippetEntry?
+    @Bindable var vault: TerminalSnippetStore = .shared
+    var initialParameterEntry: TerminalSnippet?
     let onRunCommand: (String, Bool) -> Void
 
     @State private var searchQuery: String = ""
@@ -16,17 +17,11 @@ struct TerminalSnippetsSheet: View {
     @State private var newCategory: String = "常用运维"
     @State private var newAutoExecute: Bool = true
 
-    @State private var activeParamEntry: MobileSnippetEntry?
+    @State private var activeParamEntry: TerminalSnippet?
     @State private var paramValues: [String: String] = [:]
 
-    private var filteredSnippets: [MobileSnippetEntry] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return vault.snippets }
-        return vault.snippets.filter {
-            $0.title.localizedCaseInsensitiveContains(q)
-                || $0.commandTemplate.localizedCaseInsensitiveContains(q)
-                || $0.category.localizedCaseInsensitiveContains(q)
-        }
+    private var filteredSnippets: [TerminalSnippet] {
+        vault.snippets(matching: searchQuery)
     }
 
     var body: some View {
@@ -106,7 +101,7 @@ struct TerminalSnippetsSheet: View {
     }
 
     @ViewBuilder
-    private func parameterFillSection(for entry: MobileSnippetEntry) -> some View {
+    private func parameterFillSection(for entry: TerminalSnippet) -> some View {
         Section("填写模板参数 · \(entry.title)") {
             ForEach(entry.variables) { variable in
                 HStack {
@@ -182,7 +177,7 @@ struct TerminalSnippetsSheet: View {
         }
     }
 
-    private func selectSnippet(_ snippet: MobileSnippetEntry) {
+    private func selectSnippet(_ snippet: TerminalSnippet) {
         if snippet.requiresVariableInput {
             prepareParameterInputs(for: snippet)
         } else {
@@ -191,7 +186,7 @@ struct TerminalSnippetsSheet: View {
         }
     }
 
-    private func prepareParameterInputs(for snippet: MobileSnippetEntry) {
+    private func prepareParameterInputs(for snippet: TerminalSnippet) {
         var initial: [String: String] = [:]
         for v in snippet.variables {
             initial[v.name] = v.defaultValue

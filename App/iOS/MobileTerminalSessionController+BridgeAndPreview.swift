@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import SSHMonCore
 import SwiftTerm
 import UIKit
 
@@ -144,38 +145,140 @@ final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @un
     }
 }
 
-extension MobileTerminalSessionController {
-    func evaluateViewportActivityThrottled() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now - lastViewportProbeUptime >= 0.25 else { return }
-        lastViewportProbeUptime = now
+extension TerminalSnippet {
+    var asToolbarItem: MobileTerminalSnippetItem {
+        MobileTerminalSnippetItem(id: id.uuidString, title: title, command: commandTemplate, category: category)
+    }
+}
 
-        let prevActivity = aiActivityState
-        let result = MobileAICLIActivityDetector.analyzeViewport(text: terminalView.visibleScreenText())
-        if detectedLocalhostPort != result.detectedLocalhostPort {
-            detectedLocalhostPort = result.detectedLocalhostPort
+extension TerminalSnippetStore {
+    var toolbarItems: [MobileTerminalSnippetItem] {
+        snippets.map(\.asToolbarItem)
+    }
+}
+
+extension MobileTerminalSessionController {
+    public func syncToolbarSnippets() {
+        guard let bar = terminalView.accessoryToolbar else { return }
+        bar.customSnippets = TerminalSnippetStore.shared.toolbarItems
+        bar.onSelectCustomSnippet = { [weak self] item in
+            guard let self else { return }
+            let entry = TerminalSnippetStore.shared.snippets.first(where: { $0.id.uuidString == item.id })
+            if let entry, entry.requiresVariableInput {
+                self.pendingParameterSnippet = entry
+                self.isShowingSnippetsSheet = true
+            } else {
+                self.sendCommandText(item.command, executeImmediately: entry?.autoExecute ?? true)
+            }
         }
-        guard result.activity != prevActivity else { return }
-        aiActivityState = result.activity
+    }
+
+    func evaluateViewportActivityThrottled(force: Bool = false) {
+        let now = ContinuousClock.now
+        if !force, viewportHysteresis.shouldThrottle(now: now, minInterval: .milliseconds(250)) {
+            return
+        }
+        guard let snapshot = captureViewportSnapshot() else { return }
+        guard let analysis = TerminalScreenActivityProbe.analyze(snapshot) else { return }
+        if detectedLocalhostPort != analysis.detectedLocalhostPort {
+            detectedLocalhostPort = analysis.detectedLocalhostPort
+        }
+        let update = viewportHysteresis.ingest(analysis, now: now)
+        applyViewportHysteresisUpdate(update)
+    }
+
+    private func captureViewportSnapshot() -> TerminalScreenSnapshot? {
+        guard let term = terminalView.terminal, !term.isSynchronizedOutputActive else { return nil }
+        let rows = term.rows
+        guard rows > 0 else { return nil }
+
+        let limit = TerminalScreenActivityProbe.defaultViewportTailRows
+        var collected: [(row: Int, text: String)] = []
+        collected.reserveCapacity(limit)
+        for row in stride(from: rows - 1, through: 0, by: -1) {
+            guard let line = term.getActiveLine(row: row), line.getTrimmedLength() > 0 else {
+                continue
+            }
+            let text = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                collected.append((row, text))
+                if collected.count >= limit { break }
+            }
+        }
+        collected.reverse()
+
+        let isAlt = term.isCurrentBufferAlternate
+        let hasKitty = !term.keyboardEnhancementFlags.isEmpty
+        let isMouseActive = term.mouseMode != .off
+        let isHidden = term.isCursorHidden
+        let tuiModesOff = !isAlt && !hasKitty && !isHidden && !isMouseActive
+        let looksShellReturn = tuiModesOff
+            && (collected.last.map { TerminalScreenActivityProbe.isShellPromptReturnLine($0.text) } ?? false)
+        let cursorRow = term.buffer.y
+
+        return TerminalScreenSnapshot(
+            bottomLines: collected.map(\.text),
+            cursorLineIndex: collected.firstIndex(where: { $0.row == cursorRow }),
+            cursorColumn: max(0, term.buffer.x),
+            isCursorHidden: isHidden,
+            isAlternateScreen: isAlt,
+            hasKittyKeyboardFlags: hasKitty,
+            isMouseModeActive: isMouseActive,
+            looksLikeIdleShellPromptAtCursor: looksShellReturn,
+            looksLikeShellPromptReturnAtCursor: looksShellReturn,
+            isSynchronizedOutputActive: false
+        )
+    }
+
+    private func applyViewportHysteresisUpdate(_ update: TerminalActivityHysteresis.Update) {
+        if let deadline = update.nextSettleDeadline {
+            scheduleViewportSettle(until: deadline)
+        } else {
+            viewportSettleTask?.cancel()
+            viewportSettleTask = nil
+        }
+
+        guard update.state != aiActivityState else { return }
+        aiActivityState = update.state
         onPhaseOrActivityChanged?()
 
-        switch (prevActivity, result.activity) {
-        case (_, .aiWaitingApproval(let prompt)):
+        if update.enteredWaitingApproval, case .aiWaitingApproval(let prompt) = update.state {
             MobileLifecycleCoordinator.shared.notifySessionEventIfNeeded(
                 session: self,
                 title: "AI 待拍板 · \(title)",
                 body: prompt,
                 isApprovalRequired: true
             )
-        case (.aiWorking, .idle):
+        } else if update.completedTurnAfterBusy, case .idle = update.state {
             MobileLifecycleCoordinator.shared.notifySessionEventIfNeeded(
                 session: self,
                 title: "AI 任务已完成 · \(title)",
                 body: "终端已回到交互就绪状态",
                 isApprovalRequired: false
             )
-        default:
-            break
+        }
+    }
+
+    private func scheduleViewportSettle(until deadline: ContinuousClock.Instant) {
+        viewportSettleTask?.cancel()
+        viewportSettleTask = Task { @MainActor [weak self] in
+            let now = ContinuousClock.now
+            if now < deadline {
+                do { try await Task.sleep(for: deadline - now) } catch { return }
+            }
+            guard !Task.isCancelled, let self else { return }
+            if let term = self.terminalView.terminal, term.isSynchronizedOutputActive {
+                self.scheduleViewportSettle(until: ContinuousClock.now + .milliseconds(150))
+                return
+            }
+            if let snapshot = self.captureViewportSnapshot(),
+               let analysis = TerminalScreenActivityProbe.analyze(snapshot) {
+                let update = self.viewportHysteresis.ingest(analysis, now: .now)
+                self.applyViewportHysteresisUpdate(update)
+            } else {
+                let update = self.viewportHysteresis.settleIfDue(now: .now)
+                self.applyViewportHysteresisUpdate(update)
+            }
         }
     }
 }

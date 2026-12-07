@@ -187,8 +187,8 @@ public final class SSHEphemeralAgentServer: @unchecked Sendable {
                 }
                 _ = fcntl(clientFD, F_SETFD, FD_CLOEXEC)
                 var one: Int32 = 1
-                _ = setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                guard Self.verifySameUIDPeer(fd: clientFD) else {
+                guard setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size)) == 0,
+                      Self.verifySameUIDPeer(fd: clientFD) else {
                     _ = Darwin.close(clientFD)
                     continue
                 }

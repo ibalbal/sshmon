@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonCore
 
 extension TerminalActivityStateMachine {
     // MARK: - Protocol, Screen Probe & Output Burst Signal Fusion

@@ -1,16 +1,19 @@
-# SSH Mon Mesh Shared Contract (Single Source of Truth)
+# SSH Mon / AirTTY Mesh Shared Contract (Single Source of Truth)
 
-All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MUST adhere strictly to these routes, JSON keys, and wire frames. Shared Go structs live in `mesh/proto`.
+> **Architecture & Roadmap**: See [`../docs/AIRTTY-MASTER-PLAN.md`](../docs/AIRTTY-MASTER-PLAN.md) (authoritative v4.1 reboot baseline, `D1–D5 + N1–N11`). Brand identifiers are centralized in `mesh/proto/brand.go` (`BrandDisplayName = "AirTTY"`, `ShareCodePrefix = "AT-"`, `BrandURLScheme = "airtty"`, `MeshALPN = "airtty-mesh/1"`, `BonjourServiceType = "_airtty-mesh._udp"`, `DefaultIOSBundleID = "com.airtty.ios"`), while legacy Go module/config env prefixes remain `sshmon` / `SSHMON_*` during M0.
+
+All workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Packages/SSHMonKit/Sources/SSHMon*`, `App/*`, `windows/`) MUST adhere strictly to these routes, JSON keys, and wire frames. Shared Go structs and constants live in `mesh/proto`.
 
 ---
 
 ## 1. Go Environment & Build Cache Convention
-- Module root: `/Users/y/data/ios/sshmon/mesh` (`module sshmon/mesh`)
-- Always run Go commands with workspace-local cache so sandboxed builds succeed without network:
+- Module root: `<repo>/mesh` (`module sshmon/mesh`, Go `1.24`, `quic-go v0.50.0`, pure-Go SQLite via `github.com/ncruces/go-sqlite3` + `gormlite` / `wazero` with no CGO `mattn/go-sqlite3` driver)
+- Always run Go commands with workspace-local cache so sandboxed/offline builds succeed without network:
   ```sh
-  GOPATH="/Users/y/data/ios/sshmon/.build/gopath" \
-  GOMODCACHE="/Users/y/data/ios/sshmon/.build/gopath/pkg/mod" \
-  GOCACHE="/Users/y/data/ios/sshmon/.build/gocache" \
+  ROOT="$(git rev-parse --show-toplevel)"
+  GOPATH="$ROOT/.build/gopath" \
+  GOMODCACHE="$ROOT/.build/gopath/pkg/mod" \
+  GOCACHE="$ROOT/.build/gocache" \
   go test ./...
   ```
 
@@ -44,10 +47,17 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 
 ### 2.4 Share Codes & Grants Endpoints (Available to any logged-in user)
 - `GET /api/v1/shares` -> resp `{"created": []proto.ShareCodeInfo, "grantsGiven": []proto.ShareGrantInfo, "grantsReceived": []proto.ShareGrantInfo}`
-- `POST /api/v1/shares` -> req `proto.CreateShareRequest` -> resp `proto.ShareCodeInfo` (generates code `SM-XXXX-XXXX` and `shareUrl: "sshmon://share/SM-XXXX-XXXX?server=<url>"`)
-- `POST /api/v1/shares/:id/revoke` -> resp `{"ok": true}` (revokes code AND cascades revocation to grants or blocks new sessions; broadcasts `grant_revoked` over WSS!)
-- `POST /api/v1/shares/redeem` -> req `proto.RedeemShareRequest` -> resp `proto.ShareGrantInfo` (transactional check: not revoked, not expired, `maxUses == 0 || usedCount < maxUses`, owner != grantee; increments `usedCount`, creates/updates grant, returns signed `grantTicket`)
-- `POST /api/v1/grants/:id/revoke` -> resp `{"ok": true}` (accessible by node owner OR grantee to remove/revoke; broadcasts `grant_revoked` over WSS!)
+- `POST /api/v1/shares` -> req `proto.CreateShareRequest` -> resp `proto.ShareCodeInfo` (generates code `AT-XXXX-XXXX` via `proto.ShareCodePrefix` and `shareUrl: "airtty://share/AT-XXXX-XXXX?server=<url>"` via `proto.BrandURLScheme`)
+- `POST /api/v1/shares/:id/revoke` -> resp `{"ok": true}` (revokes code AND cascades revocation to grants or blocks new sessions; broadcasts `grant_revoked` over WSS with `shareRevoked: true` and `revokedExpiresAt`, and surfaces in subsequent `peers_snapshot` `revokedShares` / `revokedGrants`!)
+- `POST /api/v1/shares/redeem` -> req `proto.RedeemShareRequest` -> resp `proto.ShareGrantInfo` (transactional check: not revoked, not expired, `maxUses == 0 || usedCount < maxUses`, owner != grantee; increments `usedCount`, looks up active `revoked_at IS NULL` grant or creates a fresh grant ID after prior revocation, returns signed finite-TTL `grantTicket`)
+- `POST /api/v1/grants/:id/revoke` -> resp `{"ok": true}` (accessible by node owner OR grantee to remove/revoke; broadcasts `grant_revoked` over WSS with `shareRevoked: false` so co-grantees on multi-use share codes are NOT blacklisted, and surfaces in subsequent `peers_snapshot` `revokedGrants`!)
+
+#### `GrantTicket` Finite TTL & Offline Verification (M0 Security Baseline)
+- Signed offline `proto.GrantTicketPayload` MUST carry a finite positive Unix-second expiry (`exp > 0`). Non-expiring (`exp == 0`) tickets are rejected.
+- Server issuance TTL (`Config.GrantTicketTTL`): defaults to **`12h`** (`proto.DefaultGrantTicketTTL`), hard-capped at **`24h`** (`proto.MaxGrantTicketTTL`), positive sub-second values floored to **`1s`**, and further bounded by any earlier `grant.ExpiresAt`.
+- Verification (`proto.VerifyGrantTicket`): rejects missing/non-positive expiry (`ExpiresAt <= 0`) and expired tickets (`now.Unix() >= ExpiresAt`).
+- Proactive online refresh: `netd` checks `proto.GrantTicketNeedsRefresh` with **`2h`** lead time (`proto.GrantTicketRefreshLeadTime`) using singleflight + per-peer cooldown (`5m` unextendable / `30s` error), failing closed if refresh removes the peer instead of reusing a stale ticket.
+- Revocation retention horizon (`proto.RevocationExpiryUnix`): `revokedAt + MaxGrantTicketTTL + GrantTicketRevocationSkew` (`24h + 1h = 25h`), capped earlier by `grantExpiresAt + 1h` when present. Live/local revocations default to `RevocationExpiryUnix(now, nil)` (`now + 25h`).
 
 ### 2.5 Admin-Only Endpoints (`role == "admin"`)
 - `GET /api/v1/admin/stats` -> resp `proto.DashboardStats`
@@ -64,10 +74,12 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 
 ### 2.6 Signaling WebSocket (`GET /ws/signal?token=<accessToken>&nodeId=<nodeID>`)
 - Exchanges JSON `proto.SignalEnvelope`.
-- On connect: marks node `Online = true`, sends `peers_snapshot` to connecting node, broadcasts `peer_update` to authorized peers, and registers node online state in `AlertEngine`.
+- On connect: marks node `Online = true`, sends `peers_snapshot` to connecting node (including `revokedGrants: []proto.RevocationRecord` and `revokedShares: []proto.RevocationRecord`, each `{"id": "...", "expiresAt": <unixSec, omitempty>}`, SQL-filtered for non-expired `(expires_at IS NULL OR expires_at >= now - 1h)` before `LIMIT 1024` within the `25h` revocation window so nodes offline during live `grant_revoked` broadcasts reconcile cleanly), broadcasts `peer_update` to authorized peers, and registers node online state in `AlertEngine`.
+- On `grant_revoked`: delivers real-time revocation (`grantId`, `shareId`, `shareRevoked`, `revokedExpiresAt`); receiving `netd` only blacklists `shareId` when `shareRevoked == true` or `grantId == ""`, defaults expiry to `now + 25h`, and atomically persists it to `<stateDir>/revocations.json` (`0600`).
+- On `policy_updated`: remote policy push MAY tighten permissions (e.g. disable `AllowHostPTY`), but `netd` strictly refuses remote escalation of privileged fields (`AllowHostPTY`, `AllowHostSSH`, `HostSSHPort`, `ActAsConnector`, `SubnetPolicy`).
 - On `hello`: updates node's `natType`, `endpoints`, `lanSubnets`, broadcasts `peer_update`.
 - On `punch_request` (`toNodeId`): verifies caller is authorized to reach `toNodeId` (same owner OR active non-expired grant), then sends `punch_start` simultaneously to BOTH `fromNodeId` and `toNodeId` with each other's latest `endpoints` and `natType`!
-- On `metrics` (`metrics: proto.NodeMetricsPayload`): when node `AllowHostMetrics` is true, updates the in-memory `SnapshotPool` (zero DB disk writes!) and evaluates `AlertEngine` rules; server dynamically sends `{"type": "metrics_rate", "intervalSeconds": 3|15}` when mobile/watch viewer activity changes.
+- On `metrics` (`metrics: proto.NodeMetricsPayload`): when node `AllowHostMetrics` is true, updates the in-memory `SnapshotPool` (zero DB disk writes!) and evaluates `AlertEngine` rules; server dynamically sends `{"type": "metrics_rate", "intervalSeconds": 3|15}` when mobile viewer activity changes.
 
 ### 2.7 Dual-Port STUN (`UDP :3478` and `:3479`, configurable)
 - Responds to RFC 5389 Binding Request (`0x0001`, magic cookie `0x2112A442`) with Binding Success Response (`0x0101`) containing `XOR-MAPPED-ADDRESS` (`0x0020`).
@@ -77,7 +89,8 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 - Relay forwards opaque encrypted UDP/QUIC datagrams between `selfNodeID` and `peerNodeID` ONLY if authorized (same owner or active grant), enforcing per-user `relayKbpsCap` token bucket rate limit and counting `RelayBytesForwarded` for `DashboardStats`!
 - Server NEVER decrypts inner QUIC/mTLS traffic.
 
-### 2.9 Multi-Host In-Memory Snapshot Pool, Watch Token & 7x24 Alerts / Official APNs
+### 2.9 Multi-Host In-Memory Snapshot Pool, Scoped Read Token & 7x24 Alerts / Official APNs
+*(Note: native Apple Watch targets are retired; `/v1/snapshots` and `/api/v1/watch/snapshots` remain active for iOS/macOS snapshot consumers.)*
 - `POST /api/v1/snapshots/report` (Bearer JWT) -> req `proto.SnapshotReportRequest` (`{"sourceNodeId": "...", "hosts": [...]}`) -> updates sharded in-memory `SnapshotPool` (30-point `cpuHistory`/`memoryHistory` ring buffer per `hostID`, zero DB writes) & feeds `AlertEngine` -> resp `proto.SnapshotReportResponse` (`{"ok": true, "nextIntervalSeconds": 15|3}`).
 - `POST /api/v1/watch/token` (Bearer JWT) -> creates/rotates read-only scoped token `smw_<48hex>` (stored SHA-256 hashed in `WatchTokenModel`) -> resp `proto.WatchTokenResponse` (`{"token": "smw_...", "createdAt": "..."}`).
 - `DELETE /api/v1/watch/token` (Bearer JWT) -> revokes watch token -> resp `{"ok": true}`.
@@ -90,23 +103,29 @@ All 4 workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Sources/SSHMon*`) MU
 
 ---
 
-## 3. Local Daemon IPC & CLI Contract (`mesh/netd` <-> `Sources/SSHMon*`)
+## 3. Local Daemon IPC & CLI Contract (`mesh/netd` <-> `Packages/SSHMonKit/Sources/SSHMon*`)
 
-### 3.1 Binary Location & Lifecycle
+### 3.1 Binary Location, State Directory & Lifecycle
 - Binary name: `sshmon-netd`
 - Packaged in macOS app at: `SSH Mon.app/Contents/Helpers/sshmon-netd` (alongside `SSHMonAskpass`), fallback dev path `.build/mesh/sshmon-netd` or `build/SSH Mon.app/Contents/Helpers/sshmon-netd`.
-- Started by `SSHMonApp` with:
+- Started by `SSHMonApp` (macOS Direct track; MAS & iOS run `SandboxInProcess: true` with `AllowHostPTY` hard-disabled) with:
   ```sh
   sshmon-netd daemon --state-dir "~/Library/Application Support/SSHMon/mesh" --control-socket "/tmp/sm-mesh-<uid>/control.sock"
   ```
   (Directory created with `0700`, socket `0600`).
+- Persisted state files under `<stateDir>` (`0600`, atomic temp+rename writes):
+  - `identity.json`: Ed25519 keypair, deterministic `nodeId`, signed `NodeSelfPolicy`.
+  - `revocations.json`: versioned, expiry-pruned revocation cache (`grants` and `shares` maps, bounded to 4096 entries/map evicting legacy `expiresAt <= 0` entries before active finite entries) merged from live `grant_revoked` frames, local revocations, and `peers_snapshot` `RevocationRecord` arrays. Reloaded on startup so offline LAN (`SMLD`) direct peers cannot replay revoked `GrantTicket`s across daemon restarts.
+  - `device_machine_id` (optional, symlink-rejected): raw hardware/Keychain UUID override on mobile.
 
 ### 3.2 Local HTTP-over-Unix-Socket Control API (`http://unix/...`)
 - `GET /v1/status` -> `proto.DaemonStatus`
 - `POST /v1/auth/login` -> req `{"serverUrl": "...", "username": "...", "password": "...", "deviceName": "..."}` -> resp `proto.DaemonStatus`
 - `POST /v1/auth/register` -> req `{"serverUrl": "...", "username": "...", "password": "...", "deviceName": "..."}` -> resp `proto.DaemonStatus`
 - `POST /v1/auth/logout` -> resp `proto.DaemonStatus`
-- `PUT /v1/self-policy` -> req `proto.NodeSelfPolicy` (`allowHostMetrics`, `allowHostPTY`, `allowHostSSH`, `hostSSHPort`, `actAsConnector`, `subnetPolicy`) -> resp `proto.DaemonStatus`
+- `PUT /v1/self-policy` -> req `proto.NodeSelfPolicy` (`allowHostMetrics`, `allowHostPTY`, `allowHostSSH`, `hostSSHPort`, `actAsConnector`, `subnetPolicy`, `allowLocalForwards`, `localForwardPorts`) -> resp `proto.DaemonStatus`:
+  - **`AllowHostPTY` kill-switch**: setting `allowHostPTY: false` immediately terminates all active inbound host PTY streams (`terminateAllHostPTYStreams`), closes all managed PTY sessions (`ptyManager.CloseAll()`), and terminates resumable `PEER_SFTP` streams (`resumableManager.TerminateByKind(proto.StreamPeerSFTP)`). In `SandboxInProcess` mode (MAS / iOS), `allowHostPTY` is forced `false`.
+  - Setting `allowHostSSH: false` / disabling connector / restricting `localForwardPorts` similarly tears down active sessions for those stream kinds before persisting `identity.json`.
 - `GET /v1/host-ssh/probe?port=22` -> probes loopback `127.0.0.1:<port>` (fallback `[::1]:<port>`), validates `SSH-2.0-` banner -> resp `{"reachable": bool, "port": int, "banner": string, "error": string}` (rejects any `host` param or out-of-range `port` with HTTP 400)
 - `POST /v1/shares` -> req `proto.CreateShareRequest` -> resp `proto.ShareCodeInfo`
 - `POST /v1/shares/revoke` -> req `{"shareId": "..."}` -> resp `{"ok": true}`

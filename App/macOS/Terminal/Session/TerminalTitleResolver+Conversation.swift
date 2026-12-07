@@ -3,48 +3,7 @@ import SSHMonCore
 
 extension TerminalTitleResolver {
     static func looksLikeTUIStatusOrChrome(_ raw: String) -> Bool {
-        let boxChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━═╌╍┄┅┈┉▀▄█░▒▓").union(.whitespacesAndNewlines)
-        let stripped = cleanLabel(SSHOutputSanitizer.clean(raw)).trimmingCharacters(in: boxChars)
-        guard !stripped.isEmpty else { return true }
-        let lower = stripped.lowercased()
-        if let first = stripped.unicodeScalars.first {
-            let v = first.value
-            // Playback/mode glyphs (`⏵`, `⏸`, `▶`, `▪`, `•`, `·`, `⠋`..`⣿`)
-            if v == 0x23F5 || v == 0x23F8 || v == 0x25B6 || v == 0x25AA || v == 0x2022 || v == 0x00B7
-                || (0x2800...0x28FF).contains(v) {
-                return true
-            }
-        }
-        let chromeMarkers = [
-            "bypass permissions",
-            "shift+tab",
-            "for shortcuts",
-            "esc to ",
-            "ctrl+",
-            "cmd+",
-            "opt+",
-            "context left",
-            "auto-compact",
-            "accept edits",
-            "plan mode",
-            "thinking off",
-            "thinking on",
-            "claude opus",
-            "claude sonnet",
-            "claude haiku",
-            "type your message",
-            "ask anything",
-            "press enter to",
-            "tab to cycle",
-            "to toggle"
-        ]
-        if chromeMarkers.contains(where: { lower.contains($0) }) {
-            return true
-        }
-        if lower.hasPrefix("try \"") || lower.hasPrefix("try '") || lower.hasPrefix("tip:") || lower.hasPrefix("? for ") {
-            return true
-        }
-        return false
+        TerminalScreenActivityProbe.looksLikeTUIStatusOrChrome(raw)
     }
 
     static func isGenericInteractiveCLITitle(_ raw: String) -> Bool {
@@ -59,6 +18,7 @@ extension TerminalTitleResolver {
             "claude", "claude code", "anthropic claude",
             "codex", "openai codex", "codex cli",
             "gemini", "gemini cli", "google gemini",
+            "agy", "antigravity", "antigravity cli",
             "aider", "opencode", "oc", "qwen", "qwen code",
             "cursor", "cursor-agent", "goose", "amp", "cline", "droid",
             "ai", "ai 终端", "ai 新会话",
@@ -76,6 +36,7 @@ extension TerminalTitleResolver {
             "claude (", "claude code (", "claude code - ", "claude code — ",
             "codex (", "codex - ", "codex — ",
             "gemini (", "gemini - ", "gemini — ", "gemini cli (",
+            "agy (", "agy - ", "agy — ", "antigravity (", "antigravity - ", "antigravity — ",
             "opencode (", "opencode - ", "opencode — "
         ]
         if genericPrefixes.contains(where: { lower.hasPrefix($0) }) {
@@ -291,6 +252,11 @@ extension TerminalTitleResolver {
             return !lowerArgs.contains("-p")
                 && !lowerArgs.contains("--prompt")
                 && !lowerArgs.contains(where: { $0.hasPrefix("--prompt=") })
+        case "agy", "antigravity":
+            return !lowerArgs.contains("-p")
+                && !lowerArgs.contains("--prompt")
+                && !lowerArgs.contains(where: { $0.hasPrefix("--prompt=") })
+                && lowerArgs.first != "acp"
         case "codex":
             return !lowerArgs.contains("exec")
                 && !lowerArgs.contains("-q")

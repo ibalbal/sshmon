@@ -47,10 +47,12 @@ enum SSHLocalWire {
         return try JSONDecoder().decode(type, from: readExact(Int(length), from: descriptor))
     }
 
-    static func configure(_ descriptor: Int32) {
-        var yes: Int32 = 1
-        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+    static func configure(_ descriptor: Int32) throws {
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        var yes: Int32 = 1
+        guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+            throw SSHError.ipcFailure
+        }
         var timeout = timeval(tv_sec: 130, tv_usec: 0)
         _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         _ = setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -149,8 +151,8 @@ final class SSHAskpassServer: @unchecked Sendable {
         try SSHLocalResources.createAuthenticationDirectory(at: directory)
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { try? FileManager.default.removeItem(at: directory); throw SSHError.ipcFailure }
-        SSHLocalWire.configure(fd)
         do {
+            try SSHLocalWire.configure(fd)
             var value = try SSHLocalWire.address(socketPath)
             let status = withUnsafePointer(to: &value) {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -180,7 +182,12 @@ final class SSHAskpassServer: @unchecked Sendable {
             while true {
                 let client = Darwin.accept(descriptor, nil, nil)
                 if client < 0 { if errno == EINTR { continue }; break }
-                SSHLocalWire.configure(client)
+                do {
+                    try SSHLocalWire.configure(client)
+                } catch {
+                    Darwin.close(client)
+                    continue
+                }
                 lock.lock()
                 if acceptingStopped { lock.unlock(); Darwin.close(client); break }
                 clients.insert(client)
@@ -262,7 +269,7 @@ public enum SSHAskpassClient {
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw SSHError.ipcFailure }
         defer { Darwin.close(descriptor) }
-        SSHLocalWire.configure(descriptor)
+        try SSHLocalWire.configure(descriptor)
         try SSHLocalWire.connect(descriptor, path: socketPath)
         let peer = try SSHLocalWire.peer(descriptor)
         guard peer.uid == getuid(), peer.pid == expectedServerPID else { throw SSHError.ipcFailure }

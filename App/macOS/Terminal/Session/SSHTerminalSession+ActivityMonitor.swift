@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 extension SSHTerminalSession {
