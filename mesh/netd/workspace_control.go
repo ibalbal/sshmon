@@ -676,9 +676,14 @@ func (d *Daemon) handleControlWorktreesTrustConfig(w http.ResponseWriter, r *htt
 		})
 		return
 	}
-	expectedHash, err := validateControlParam(req.ExpectedSHA256, "expectedSha256", 128, false)
+	expectedHash, err := validateControlParam(req.ExpectedSHA256, "expectedSha256", 64, true)
 	if err != nil {
 		writeWorkspaceControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	normExpected := strings.ToLower(expectedHash)
+	if !isHex64(normExpected) {
+		writeWorkspaceControlError(w, http.StatusBadRequest, errors.New("expectedSha256 must be a 64-character hex SHA-256 digest"))
 		return
 	}
 	_, raw, exists, err := loadOptionalRepoConfig(repoRoot)
@@ -691,12 +696,9 @@ func (d *Daemon) handleControlWorktreesTrustConfig(w http.ResponseWriter, r *htt
 		return
 	}
 	actualHash := worktree.ComputeConfigSHA256(raw)
-	if expectedHash != "" {
-		normExpected := strings.ToLower(expectedHash)
-		if len(normExpected) != len(actualHash) || subtle.ConstantTimeCompare([]byte(normExpected), []byte(actualHash)) != 1 {
-			writeWorkspaceControlError(w, http.StatusConflict, worktree.ErrConfigChanged)
-			return
-		}
+	if len(normExpected) != len(actualHash) || subtle.ConstantTimeCompare([]byte(normExpected), []byte(actualHash)) != 1 {
+		writeWorkspaceControlError(w, http.StatusConflict, worktree.ErrConfigChanged)
+		return
 	}
 	entry, err := rt.trustStore.Trust(repoRoot, raw)
 	if err != nil {
@@ -708,6 +710,19 @@ func (d *Daemon) handleControlWorktreesTrustConfig(w http.ResponseWriter, r *htt
 		RepoRoot: repoRoot,
 		Entry:    &entry,
 	})
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Autopilot Control Handlers ---
@@ -1018,7 +1033,14 @@ func (d *Daemon) handleControlDiffPatch(w http.ResponseWriter, r *http.Request) 
 	writeControlJSON(w, http.StatusOK, patch)
 }
 
+// handleControlDiffComments serves GET/POST /v1/diff/comments against the daemon-owned
+// diff_comments.json inside StateDir (no host subprocesses or arbitrary filesystem paths,
+// so SandboxInProcess may store review notes safely just like approval resolutions).
 func (d *Daemon) handleControlDiffComments(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeWorkspaceControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
 	rt, err := d.ensureWorkspaceControl()
 	if err != nil {
 		writeWorkspaceControlError(w, http.StatusServiceUnavailable, err)

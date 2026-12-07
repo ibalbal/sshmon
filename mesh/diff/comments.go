@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -437,27 +438,17 @@ func (s *CommentStore) loadLocked() (commentStoreFile, error) {
 	if err := verifyNonSymlinkParent(s.path, false); err != nil {
 		return empty, err
 	}
-	info, err := os.Lstat(s.path)
+	f, info, err := openRegularNoFollow(s.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return empty, nil
 		}
 		return empty, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return empty, fmt.Errorf("%w: %s", ErrSymlinkForbidden, filepath.Base(s.path))
-	}
-	if !info.Mode().IsRegular() {
-		return empty, fmt.Errorf("%w: store target is not a regular file", ErrInvalidComment)
-	}
+	defer f.Close()
 	if info.Size() > MaxStoreFileBytes {
 		return empty, fmt.Errorf("%w: store file exceeds %d bytes", ErrStoreLimitReached, MaxStoreFileBytes)
 	}
-	f, err := os.Open(s.path)
-	if err != nil {
-		return empty, err
-	}
-	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, MaxStoreFileBytes+1))
 	if err != nil {
 		return empty, err
@@ -510,7 +501,71 @@ func (s *CommentStore) saveLocked(doc commentStoreFile) error {
 		return err
 	}
 	encoded = append(encoded, '\n')
+	if len(encoded) > MaxStoreFileBytes {
+		return fmt.Errorf("%w: encoded store exceeds %d bytes", ErrStoreLimitReached, MaxStoreFileBytes)
+	}
 	return writeAtomicFile0600(s.path, encoded)
+}
+
+func isAllowedDarwinSystemSymlink(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	cleaned := filepath.Clean(p)
+	var wantTarget string
+	switch cleaned {
+	case "/var":
+		wantTarget = "private/var"
+	case "/tmp":
+		wantTarget = "private/tmp"
+	case "/etc":
+		wantTarget = "private/etc"
+	default:
+		return false
+	}
+	target, err := os.Readlink(cleaned)
+	if err != nil {
+		return false
+	}
+	return target == wantTarget || target == "/"+wantTarget
+}
+
+func verifyNoSymlinkAncestors(dir string) error {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidPath, err)
+	}
+	cleaned := filepath.Clean(absDir)
+	var chain []string
+	for cur := cleaned; ; {
+		chain = append(chain, cur)
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		cur = parent
+	}
+	// Walk from filesystem root downward, verifying every existing directory segment.
+	for i := len(chain) - 1; i >= 0; i-- {
+		seg := chain[i]
+		info, lerr := os.Lstat(seg)
+		if lerr != nil {
+			if errors.Is(lerr, os.ErrNotExist) {
+				break
+			}
+			return lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if isAllowedDarwinSystemSymlink(seg) {
+				continue
+			}
+			return fmt.Errorf("%w: ancestor directory is a symlink", ErrSymlinkForbidden)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%w: parent path is not a directory", ErrInvalidPath)
+		}
+	}
+	return nil
 }
 
 func verifyNonSymlinkParent(filePath string, create bool) error {
@@ -521,27 +576,8 @@ func verifyNonSymlinkParent(filePath string, create bool) error {
 	if dir == "" || dir == "." {
 		return nil
 	}
-	// Check dir itself, or if not yet created, its nearest existing ancestor.
-	probe := dir
-	for {
-		info, err := os.Lstat(probe)
-		if err == nil {
-			if info.Mode()&os.ModeSymlink != 0 {
-				return fmt.Errorf("%w: parent directory is a symlink", ErrSymlinkForbidden)
-			}
-			if !info.IsDir() {
-				return fmt.Errorf("%w: parent path is not a directory", ErrInvalidPath)
-			}
-			break
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		parent := filepath.Dir(probe)
-		if parent == probe {
-			break
-		}
-		probe = parent
+	if err := verifyNoSymlinkAncestors(dir); err != nil {
+		return err
 	}
 	if create {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
@@ -549,15 +585,8 @@ func verifyNonSymlinkParent(filePath string, create bool) error {
 				return mkErr
 			}
 		}
-		info, err := os.Lstat(dir)
-		if err != nil {
+		if err := verifyNoSymlinkAncestors(dir); err != nil {
 			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: parent directory is a symlink", ErrSymlinkForbidden)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%w: parent path is not a directory", ErrInvalidPath)
 		}
 	}
 	return nil

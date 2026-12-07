@@ -120,6 +120,21 @@ func TestWorkspaceControlWorktreesLifecycleAndConfigTrust(t *testing.T) {
 		t.Fatalf("unexpected check-config response: %+v", chk)
 	}
 
+	// Missing or malformed expectedSha256 when revoke=false -> 400 Bad Request (#190 #8).
+	rec = doControlJSON(t, handler, "ctrl-tok-wt", http.MethodPost, "/v1/worktrees/trust-config", map[string]any{
+		"repoRoot": repo,
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when expectedSha256 is omitted, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = doControlJSON(t, handler, "ctrl-tok-wt", http.MethodPost, "/v1/worktrees/trust-config", map[string]any{
+		"repoRoot":       repo,
+		"expectedSha256": "not-a-valid-sha256",
+	})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when expectedSha256 is not 64 hex chars, got %d: %s", rec.Code, rec.Body.String())
+	}
+
 	// Wrong expectedSha256 -> 409 Conflict.
 	rec = doControlJSON(t, handler, "ctrl-tok-wt", http.MethodPost, "/v1/worktrees/trust-config", map[string]any{
 		"repoRoot":       repo,
@@ -347,5 +362,12 @@ func TestWorkspaceControlAutopilotAndDiffRoutes(t *testing.T) {
 	rec = doControlJSON(t, handler, "", http.MethodGet, "/v1/diff/comments?ws=bad%0aws", nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on control char in ws, got %d", rec.Code)
+	}
+
+	// Unsupported HTTP method returns 405 before checking StateDir.
+	dNoState := &Daemon{}
+	rec = doControlJSON(t, dNoState.ControlHandler(), "", http.MethodDelete, "/v1/diff/comments?ws=ws-alpha", nil)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for DELETE /v1/diff/comments, got %d", rec.Code)
 	}
 }

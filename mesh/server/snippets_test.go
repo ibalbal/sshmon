@@ -128,13 +128,50 @@ func TestSnippetSyncIsolationAndWireSchema(t *testing.T) {
 		t.Fatalf("cross-account snippet leak in Alice GET: %s", string(rawBody))
 	}
 
-	// Incremental `?sinceUnixMs=1500` returns only alice-only-2 (updatedAtUnixMs=2500).
+	// Incremental `?sinceUnixMs=` filters by server_modified_unix_ms so offline/clock-skewed
+	// client edits uploaded after a peer's last poll are never skipped (#190 #7b).
+	pollCursor := aliceSync.ServerTimeUnixMs
+	var emptyDelta SnippetSyncResponse
+	if code := e.doJSON(http.MethodGet, fmt.Sprintf("/api/v1/snippets?sinceUnixMs=%d", pollCursor), aliceTok, nil, &emptyDelta); code != http.StatusOK {
+		t.Fatalf("empty delta GET status %d", code)
+	}
+	if len(emptyDelta.Items) != 0 || len(emptyDelta.Tombstones) != 0 {
+		t.Fatalf("expected empty delta at pollCursor, got items=%+v tombs=%+v", emptyDelta.Items, emptyDelta.Tombstones)
+	}
+
+	laterNow := fixedNow.Add(10 * time.Second)
+	e.srv.SetClockForTest(func() time.Time { return laterNow })
+	var offlineSync SnippetSyncResponse
+	if code := e.doJSON(http.MethodPut, "/api/v1/snippets/sync", aliceTok, SnippetSyncRequest{
+		Items: []SnippetSyncItem{{
+			ID:              "alice-offline-skew",
+			Title:           "Offline Edit",
+			CommandTemplate: "echo offline",
+			Category:        "Ops",
+			Tags:            []string{"a<b>c&d"},
+			AutoExecute:     true,
+			ServerScopeIDs:  []string{},
+			Version:         1,
+			CreatedAtUnixMs: 500,
+			UpdatedAtUnixMs: 500, // older client timestamp than pollCursor!
+		}},
+	}, &offlineSync); code != http.StatusOK {
+		t.Fatalf("offline skew sync status %d", code)
+	}
 	var delta SnippetSyncResponse
-	if code := e.doJSON(http.MethodGet, "/api/v1/snippets?sinceUnixMs=1500", aliceTok, nil, &delta); code != http.StatusOK {
+	if code := e.doJSON(http.MethodGet, fmt.Sprintf("/api/v1/snippets?sinceUnixMs=%d", pollCursor), aliceTok, nil, &delta); code != http.StatusOK {
 		t.Fatalf("delta GET status %d", code)
 	}
-	if len(delta.Items) != 1 || delta.Items[0].ID != "alice-only-2" {
-		t.Fatalf("expected only alice-only-2 in delta, got %+v", delta.Items)
+	if len(delta.Items) != 1 || delta.Items[0].ID != "alice-offline-skew" || delta.Items[0].Tags[0] != "a<b>c&d" {
+		t.Fatalf("expected alice-offline-skew in server-cursor delta, got %+v", delta.Items)
+	}
+	// Verify tags_json stored without HTML-escaping (\u003c expansion avoided, #190 #7c).
+	var storedRow UserSnippetModel
+	if err := e.srv.db.Where("snippet_id = ?", "alice-offline-skew").First(&storedRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if storedRow.TagsJSON != `["a<b>c&d"]` {
+		t.Fatalf("expected unescaped tags_json, got %s", storedRow.TagsJSON)
 	}
 
 	// Invalid sinceUnixMs rejected.
@@ -304,8 +341,8 @@ func TestSnippetSyncCapsValidationAndDeleteCascade(t *testing.T) {
 		t.Fatalf("error response leaked snippet content: %s", string(errBody))
 	}
 
-	// 3. Control chars in ID rejected.
-	for _, badID := range []string{"bad\nid", "bad\x00id", "bad id", ""} {
+	// 3. Control chars (including C1 0x80..0x9F) in ID and oversized tag (>256B) rejected.
+	for _, badID := range []string{"bad\nid", "bad\x00id", "bad id", "", "bad\u0085id", "bad\u009bid"} {
 		code := e.doJSON(http.MethodPut, "/api/v1/snippets/sync", bobTok, SnippetSyncRequest{
 			Items: []SnippetSyncItem{{ID: badID, Title: "x", CommandTemplate: "ls", UpdatedAtUnixMs: 1}},
 		}, nil)
@@ -313,6 +350,30 @@ func TestSnippetSyncCapsValidationAndDeleteCascade(t *testing.T) {
 			t.Fatalf("expected 400 for bad id %q, got %d", badID, code)
 		}
 	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/snippets/sync", bobTok, SnippetSyncRequest{
+		Items: []SnippetSyncItem{{
+			ID:              "long-tag",
+			Title:           "x",
+			CommandTemplate: "ls",
+			Tags:            []string{strings.Repeat("t", MaxSnippetTagBytes+1)},
+			UpdatedAtUnixMs: 1,
+		}},
+	}, nil); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for tag > %d bytes, got %d", MaxSnippetTagBytes, code)
+	}
+	// Intra-batch live + tombstone with equal timestamp resolves deterministically to tombstone.
+	var intraResp SnippetSyncResponse
+	if code := e.doJSON(http.MethodPut, "/api/v1/snippets/sync", bobTok, SnippetSyncRequest{
+		Items:      []SnippetSyncItem{{ID: "intra-1", Title: "live", CommandTemplate: "ls", Version: 5, UpdatedAtUnixMs: 100}},
+		Tombstones: []SnippetSyncTombstone{{ID: "intra-1", Version: 1, DeletedAtUnixMs: 100}},
+	}, &intraResp); code != http.StatusOK {
+		t.Fatalf("intra-batch sync failed: %d", code)
+	}
+	if len(intraResp.Items) != 0 || len(intraResp.Tombstones) != 1 {
+		t.Fatalf("expected intra-batch tombstone win on equal timestamp, got %+v", intraResp)
+	}
+	// Delete intra-1 before exact 2000-row quota test.
+	e.srv.db.Where("user_id = ? AND snippet_id = ?", bobID, "intra-1").Delete(&UserSnippetModel{})
 
 	// 4. Total per-user cap (2000): fill 2000 rows in 4 batches of 500 -> OK; 2001st -> 413; update existing -> 200.
 	for batch := 0; batch < 4; batch++ {

@@ -263,6 +263,9 @@ func ValidateRelPath(raw string) (string, error) {
 	if strings.ContainsRune(trimmed, '\\') {
 		return "", fmt.Errorf("%w: backslash is forbidden", ErrInvalidPath)
 	}
+	if strings.ContainsRune(trimmed, ':') {
+		return "", fmt.Errorf("%w: ':' pathspec magic is forbidden", ErrInvalidPath)
+	}
 	if strings.HasPrefix(trimmed, "/") || filepath.IsAbs(trimmed) {
 		return "", fmt.Errorf("%w: absolute path is forbidden", ErrInvalidPath)
 	}
@@ -405,7 +408,7 @@ func (r *Runner) Summary(ctx context.Context, repoPath, baseRef string, staged b
 func (r *Runner) computeSummary(ctx context.Context, repoRoot, baseRef string, staged bool) (DiffSummary, error) {
 	branch := r.currentBranch(ctx, repoRoot)
 
-	baseArgs := []string{"diff", "--no-ext-diff", "--no-color", "-M", "-z"}
+	baseArgs := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "-z"}
 	if staged {
 		baseArgs = append(baseArgs, "--cached")
 	}
@@ -543,7 +546,7 @@ func (r *Runner) Patch(ctx context.Context, repoPath, baseRef, relPath string, s
 	go func() {
 		runCtx, cancel := context.WithTimeout(context.Background(), r.gitTimeout)
 		defer cancel()
-		args := []string{"diff", "--no-ext-diff", "--no-color", "-M"}
+		args := []string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "-M"}
 		if staged {
 			args = append(args, "--cached")
 		}
@@ -653,6 +656,9 @@ func ensurePathWithinRepo(repoRoot, cleanRel string) error {
 			if !isWithinRoot(evalRoot, resolved) {
 				return fmt.Errorf("%w: symlink escapes repository root", ErrPathEscape)
 			}
+			if hasGitMetadataSegment(evalRoot, resolved) {
+				return fmt.Errorf("%w: symlink resolves into .git metadata", ErrPathEscape)
+			}
 		}
 	}
 
@@ -661,8 +667,24 @@ func ensurePathWithinRepo(repoRoot, cleanRel string) error {
 		if rerr != nil || !isWithinRoot(evalRoot, resolved) {
 			return fmt.Errorf("%w: resolved path escapes repository root", ErrPathEscape)
 		}
+		if hasGitMetadataSegment(evalRoot, resolved) {
+			return fmt.Errorf("%w: resolved path enters .git metadata", ErrPathEscape)
+		}
 	}
 	return nil
+}
+
+func hasGitMetadataSegment(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return true
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.EqualFold(seg, ".git") {
+			return true
+		}
+	}
+	return false
 }
 
 func isWithinRoot(root, candidate string) bool {
@@ -818,8 +840,8 @@ func runGitBounded(ctx context.Context, dir string, maxBytes int, args ...string
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	fullArgs := make([]string, 0, len(args)+2)
-	fullArgs = append(fullArgs, "-c", "core.quotepath=false")
+	fullArgs := make([]string, 0, len(args)+5)
+	fullArgs = append(fullArgs, "--literal-pathspecs", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false")
 	fullArgs = append(fullArgs, args...)
 
 	cmd := exec.CommandContext(cmdCtx, "git", fullArgs...)
@@ -850,10 +872,9 @@ func runGitBounded(ctx context.Context, dir string, maxBytes int, args ...string
 
 	waitErr := cmd.Wait()
 	if truncated {
-		// Avoid splitting a multi-byte UTF-8 rune on truncation boundary.
-		for len(data) > 0 && !utf8.Valid(data) {
-			data = data[:len(data)-1]
-		}
+		// Trim only an incomplete trailing multi-byte UTF-8 sequence in O(1)
+		// without rescanning the full buffer or discarding valid non-UTF-8 bytes.
+		data = trimIncompleteTrailingUTF8(data)
 		return data, true, nil
 	}
 	if readErr != nil {
@@ -870,19 +891,57 @@ func runGitBounded(ctx context.Context, dir string, maxBytes int, args ...string
 	return data, false, nil
 }
 
+func trimIncompleteTrailingUTF8(data []byte) []byte {
+	n := len(data)
+	if n == 0 {
+		return data
+	}
+	limit := n - utf8.UTFMax
+	if limit < 0 {
+		limit = 0
+	}
+	i := n - 1
+	for i > limit && !utf8.RuneStart(data[i]) {
+		i--
+	}
+	if utf8.RuneStart(data[i]) && !utf8.FullRune(data[i:]) {
+		return data[:i]
+	}
+	return data
+}
+
 func sanitizedGitEnv() []string {
 	base := os.Environ()
-	out := make([]string, 0, len(base)+1)
+	out := make([]string, 0, len(base)+2)
 	for _, kv := range base {
-		upper := strings.ToUpper(kv)
-		if strings.HasPrefix(upper, "GIT_EXTERNAL_DIFF=") ||
-			strings.HasPrefix(upper, "GIT_DIFF_OPTS=") ||
-			strings.HasPrefix(upper, "GIT_PAGER=") {
+		eq := strings.IndexByte(kv, '=')
+		if eq <= 0 {
+			continue
+		}
+		key := strings.ToUpper(kv[:eq])
+		if strings.HasPrefix(key, "GIT_CONFIG") {
+			continue
+		}
+		switch key {
+		case "GIT_EXTERNAL_DIFF",
+			"GIT_DIFF_OPTS",
+			"GIT_PAGER",
+			"GIT_DIR",
+			"GIT_WORK_TREE",
+			"GIT_INDEX_FILE",
+			"GIT_COMMON_DIR",
+			"GIT_OBJECT_DIRECTORY",
+			"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+			"GIT_EXEC_PATH",
+			"GIT_TEMPLATE_DIR",
+			"GIT_TERMINAL_PROMPT",
+			"GIT_OPTIONAL_LOCKS",
+			"PAGER":
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "GIT_TERMINAL_PROMPT=0")
+	out = append(out, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	return out
 }
 

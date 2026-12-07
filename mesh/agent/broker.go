@@ -90,6 +90,8 @@ type ApprovalWaitRequest struct {
 	ActionKind     string                `json:"actionKind,omitempty"`
 	Command        string                `json:"command,omitempty"`
 	TargetPath     string                `json:"targetPath,omitempty"`
+	MinPolicyTier  proto.PolicyTier      `json:"minPolicyTier,omitempty"`
+	MinRiskLevel   proto.RiskLevel       `json:"minRiskLevel,omitempty"`
 	TimeoutSec     int                   `json:"timeoutSec,omitempty"`
 	TimeoutMs      int64                 `json:"timeoutMs,omitempty"`
 	WorkspaceRules *WorkspacePolicyRules `json:"-"`
@@ -479,6 +481,12 @@ func (b *Broker) WaitApproval(ctx context.Context, req ApprovalWaitRequest) (App
 	if !src.Valid() {
 		return ApprovalWaitResponse{}, fmt.Errorf("%w: invalid source %q", ErrInvalidRequest, src)
 	}
+	if req.MinPolicyTier != "" && !req.MinPolicyTier.Valid() {
+		return ApprovalWaitResponse{}, fmt.Errorf("%w: invalid minPolicyTier %q", ErrInvalidRequest, req.MinPolicyTier)
+	}
+	if req.MinRiskLevel != "" && !req.MinRiskLevel.Valid() {
+		return ApprovalWaitResponse{}, fmt.Errorf("%w: invalid minRiskLevel %q", ErrInvalidRequest, req.MinRiskLevel)
+	}
 	nodeID := strings.TrimSpace(req.NodeID)
 	if nodeID == "" {
 		nodeID = b.defaultNodeID
@@ -503,6 +511,22 @@ func (b *Broker) WaitApproval(ctx context.Context, req ApprovalWaitRequest) (App
 		req.WorkspaceRoot,
 		rules,
 	)
+	// Strictly monotonic upward floor supplied by a local adapter that evaluated
+	// the full unredacted vendor payload before sending a redacted preview.
+	// Unprivileged callers can only tighten (never weaken) policy verdict.
+	if req.MinPolicyTier != "" && brokerPolicyTierRank(req.MinPolicyTier) > brokerPolicyTierRank(verdict.Tier) {
+		verdict.Tier = req.MinPolicyTier
+		if verdict.AllowAuto || verdict.RuleID == "" {
+			verdict.RuleID = "adapter.min_policy_tier"
+			verdict.Reason = "escalated by adapter full-payload classification"
+		}
+	}
+	if req.MinPolicyTier == proto.PolicyTierBAsk || req.MinPolicyTier == proto.PolicyTierCEscalate {
+		verdict.AllowAuto = false
+	}
+	if req.MinRiskLevel != "" && brokerRiskLevelRank(req.MinRiskLevel) > brokerRiskLevelRank(verdict.RiskLevel) {
+		verdict.RiskLevel = req.MinRiskLevel
+	}
 
 	nowMs := b.now().UnixMilli()
 	env := proto.ApprovalEnvelope{
@@ -1052,4 +1076,32 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func brokerPolicyTierRank(tier proto.PolicyTier) int {
+	switch tier {
+	case proto.PolicyTierAAuto:
+		return 1
+	case proto.PolicyTierBAsk:
+		return 2
+	case proto.PolicyTierCEscalate:
+		return 3
+	default:
+		return 3
+	}
+}
+
+func brokerRiskLevelRank(level proto.RiskLevel) int {
+	switch level {
+	case proto.RiskLow:
+		return 1
+	case proto.RiskMedium:
+		return 2
+	case proto.RiskHigh:
+		return 3
+	case proto.RiskCritical:
+		return 4
+	default:
+		return 4
+	}
 }

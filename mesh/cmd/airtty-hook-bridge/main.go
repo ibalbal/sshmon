@@ -205,9 +205,10 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 	rawEventArg := extractRawFlagArg(args, "event")
 	rawAdapterArg := extractRawFlagArg(args, "adapter")
 	if err := fs.Parse(args); err != nil {
-		if shouldFailClosedForEvent(firstNonEmpty(eventName, rawEventArg)) {
+		rawEv := firstNonEmpty(eventName, rawEventArg)
+		if shouldFailClosedForEvent(rawEv) {
 			adp := lookupOptionalBridgeAdapter(deps.registry, firstNonEmpty(adapterName, rawAdapterArg))
-			return writeFailClosedForAdapter(deps, adp, nil, "", "", fmt.Sprintf("flag parse error: %v", err))
+			return writeFailClosedForAdapter(deps, adp, nil, "", rawEv, "", fmt.Sprintf("flag parse error: %v", err))
 		}
 		return exitCodeEventErr
 	}
@@ -219,7 +220,7 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 	fail := func(msg string) int {
 		safe := sanitizeBridgeMessage(msg, token)
 		if failClosed {
-			return writeFailClosedForAdapter(deps, activeAdapter, nil, "", token, safe)
+			return writeFailClosedForAdapter(deps, activeAdapter, nil, "", eventName, token, safe)
 		}
 		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", safe)
 		return exitCodeEventErr
@@ -374,7 +375,7 @@ func handleBlockingApproval(
 
 	status, respBody, err := postJSON(ctx, client, baseURL+"/v1/approvals/wait", token, waitReq)
 	if err != nil {
-		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("broker request failed: %v", err))
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, sanitizeBridgeMessage(fmt.Sprintf("broker request failed: %v", err), token))
 	}
 	if status < 200 || status >= 300 {
 		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("broker returned HTTP %d", status))
@@ -483,7 +484,7 @@ func handleEvent(
 
 	status, respBody, err := postJSON(ctx, client, baseURL+"/v1/events", token, ev)
 	if err != nil {
-		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: broker event post failed: %v\n", err)
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", sanitizeBridgeMessage(fmt.Sprintf("broker event post failed: %v", err), token))
 		return exitCodeEventErr
 	}
 	if status < 200 || status >= 300 {
@@ -571,14 +572,15 @@ func readBounded(r io.Reader, limit int64) ([]byte, error) {
 }
 
 func writeFailClosedDeny(deps bridgeDeps, approvalID, reason string) int {
-	fmt.Fprintf(deps.stderr, "airtty-hook-bridge: fail-closed deny: %s\n", reason)
+	safeReason := sanitizeBridgeMessage(reason, "")
+	fmt.Fprintf(deps.stderr, "airtty-hook-bridge: fail-closed deny: %s\n", safeReason)
 	out := bridgeDecisionOutput{
 		Decision:   "deny",
 		Allow:      false,
 		ApprovalID: approvalID,
 		Status:     proto.ApprovalDenied,
 		Source:     proto.DecisionTimeoutDeny,
-		Reason:     proto.RedactPreview(reason, proto.DefaultMaxSummaryRunes),
+		Reason:     safeReason,
 	}
 	writeSingleLineJSON(deps.stdout, out)
 	return exitCodeDenyBlock

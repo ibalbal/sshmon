@@ -150,9 +150,10 @@ func handleAdapterDispatch(
 	rawStdin []byte,
 	deps bridgeDeps,
 ) int {
+	hookHint := firstNonEmpty(peekHookEventName(rawStdin), strings.TrimSpace(eventName))
 	inboundKind, blocking, err := parseAdapterEvent(eventName, rawStdin)
 	if err != nil {
-		return writeFailClosedForAdapter(deps, adp, nil, "", token, err.Error())
+		return writeFailClosedForAdapter(deps, adp, nil, "", hookHint, token, err.Error())
 	}
 
 	ev, err := adp.TranslateInbound(rawStdin, inboundKind)
@@ -162,7 +163,7 @@ func handleAdapterDispatch(
 			msg = fmt.Sprintf("adapter translate inbound failed: %v", err)
 		}
 		if blocking {
-			return writeFailClosedForAdapter(deps, adp, nil, "", token, msg)
+			return writeFailClosedForAdapter(deps, adp, nil, "", hookHint, token, msg)
 		}
 		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", sanitizeBridgeMessage(msg, token))
 		return exitCodeEventErr
@@ -173,7 +174,7 @@ func handleAdapterDispatch(
 	if effectiveSessionID == "" {
 		msg := "missing session identifier from --session-id and payload"
 		if blocking || ev.Kind == proto.EventApprovalRequested {
-			return writeFailClosedForAdapter(deps, adp, ev.Approval, "", token, msg)
+			return writeFailClosedForAdapter(deps, adp, ev.Approval, "", hookHint, token, msg)
 		}
 		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", sanitizeBridgeMessage(msg, token))
 		return exitCodeEventErr
@@ -195,10 +196,10 @@ func handleAdapterDispatch(
 
 	if blocking || ev.Kind == proto.EventApprovalRequested {
 		if ev.Approval == nil {
-			return writeFailClosedForAdapter(deps, adp, nil, "", token, "blocking approval event missing approval envelope")
+			return writeFailClosedForAdapter(deps, adp, nil, "", hookHint, token, "blocking approval event missing approval envelope")
 		}
 		return handleAdapterBlockingApproval(
-			ctx, client, adp, baseURL, token, effectiveSessionID, vendorSessionID, workspaceID, workspaceRoot, timeout, ev, deps,
+			ctx, client, adp, baseURL, token, effectiveSessionID, vendorSessionID, workspaceID, workspaceRoot, hookHint, timeout, ev, deps,
 		)
 	}
 
@@ -230,12 +231,26 @@ func handleAdapterBlockingApproval(
 	ctx context.Context,
 	client *http.Client,
 	adp agent.AgentAdapter,
-	baseURL, token, effectiveSessionID, vendorSessionID, workspaceID, workspaceRoot string,
+	baseURL, token, effectiveSessionID, vendorSessionID, workspaceID, workspaceRoot, hookHint string,
 	timeout time.Duration,
 	ev *proto.AgentEvent,
 	deps bridgeDeps,
 ) int {
 	origEnv := *ev.Approval
+
+	// Clamp wait timeout to the adapter's cached approval TTL so default 5m / 595s
+	// waits never exceed adapter replyCache expiresAtUnixMs due to T1 > T0 skew.
+	effectiveTimeoutMs := timeout.Milliseconds()
+	if origEnv.ExpiresAtUnixMs > 0 {
+		remainingMs := origEnv.ExpiresAtUnixMs - deps.now().UnixMilli()
+		if remainingMs <= 0 {
+			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "approval expired before broker wait; denied fail-closed")
+		}
+		if remainingMs < effectiveTimeoutMs {
+			effectiveTimeoutMs = remainingMs
+		}
+	}
+
 	waitReq := agent.ApprovalWaitRequest{
 		ApprovalID:    strings.TrimSpace(origEnv.ApprovalID),
 		SessionID:     effectiveSessionID,
@@ -248,7 +263,9 @@ func handleAdapterBlockingApproval(
 		ActionKind:    strings.TrimSpace(origEnv.ActionKind),
 		Command:       origEnv.CommandPreviewRedacted,
 		TargetPath:    origEnv.TargetPath,
-		TimeoutMs:     timeout.Milliseconds(),
+		MinPolicyTier: origEnv.PolicyTier,
+		MinRiskLevel:  origEnv.RiskLevel,
+		TimeoutMs:     effectiveTimeoutMs,
 	}
 
 	status, respBody, err := postJSON(ctx, client, baseURL+"/v1/approvals/wait", token, waitReq)
@@ -257,31 +274,32 @@ func handleAdapterBlockingApproval(
 		if errors.Is(err, context.DeadlineExceeded) {
 			reason = "approval timed out waiting for broker; denied fail-closed"
 		}
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, reason)
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, reason)
 	}
 	if status < 200 || status >= 300 {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, fmt.Sprintf("broker returned HTTP %d", status))
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, fmt.Sprintf("broker returned HTTP %d", status))
 	}
 
 	var waitResp agent.ApprovalWaitResponse
 	if err := json.Unmarshal(respBody, &waitResp); err != nil {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, fmt.Sprintf("malformed broker response: %v", err))
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, fmt.Sprintf("malformed broker response: %v", err))
 	}
 	if err := waitResp.Envelope.Validate(); err != nil {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, fmt.Sprintf("invalid broker envelope: %v", err))
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, fmt.Sprintf("invalid broker envelope: %v", err))
 	}
 	if err := waitResp.Decision.Validate(); err != nil {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, fmt.Sprintf("invalid broker decision: %v", err))
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, fmt.Sprintf("invalid broker decision: %v", err))
 	}
 	if waitResp.Decision.ApprovalID != waitResp.Envelope.ApprovalID {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, "broker response approvalId mismatch between envelope and decision")
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "broker response approvalId mismatch between envelope and decision")
 	}
 	if origEnv.ApprovalID != "" && waitResp.Envelope.ApprovalID != origEnv.ApprovalID {
-		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, "broker response approvalId does not match requested approvalId")
+		return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "broker response approvalId does not match requested approvalId")
 	}
 
 	// Preserve the vendor session ID expected by the adapter's replyCache,
-	// and never allow a broker policy tier weaker than the adapter's full-input verdict.
+	// never allow a broker policy tier weaker than the adapter's full-input verdict,
+	// and monotonically tighten ExpiresAtUnixMs to the adapter's cached deadline.
 	envForAdapter := waitResp.Envelope
 	if vendorSessionID != "" {
 		envForAdapter.SessionID = vendorSessionID
@@ -289,15 +307,23 @@ func handleAdapterBlockingApproval(
 	if policyTierRank(origEnv.PolicyTier) > policyTierRank(envForAdapter.PolicyTier) {
 		envForAdapter.PolicyTier = origEnv.PolicyTier
 	}
+	if origEnv.ExpiresAtUnixMs > 0 && envForAdapter.ExpiresAtUnixMs > origEnv.ExpiresAtUnixMs {
+		if origEnv.ExpiresAtUnixMs <= envForAdapter.CreatedAtUnixMs {
+			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "approval deadline elapsed before broker envelope creation; denied fail-closed")
+		}
+		envForAdapter.ExpiresAtUnixMs = origEnv.ExpiresAtUnixMs
+	}
 
 	decision := waitResp.Decision
 	if decision.Allow {
 		if envForAdapter.Status != proto.ApprovalApproved && envForAdapter.Status != proto.ApprovalAutoApproved {
-			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, "non-approved broker envelope status cannot allow")
+			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "non-approved broker envelope status cannot allow")
 		}
-		isAuto := decision.Source == proto.DecisionAutoPolicy || envForAdapter.Status == proto.ApprovalAutoApproved
-		if isAuto && (origEnv.PolicyTier == proto.PolicyTierCEscalate || envForAdapter.PolicyTier == proto.PolicyTierCEscalate) {
-			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, "auto_policy cannot approve tier_c_escalate action; denied fail-closed")
+		isAuto := decision.Source == proto.DecisionAutoPolicy ||
+			envForAdapter.Status == proto.ApprovalAutoApproved ||
+			envForAdapter.DecisionSource == proto.DecisionAutoPolicy
+		if isAuto && (policyTierRank(origEnv.PolicyTier) > policyTierRank(proto.PolicyTierAAuto) || envForAdapter.PolicyTier != proto.PolicyTierAAuto) {
+			return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, "auto_policy cannot approve adapter-escalated action; denied fail-closed")
 		}
 	}
 
@@ -305,6 +331,9 @@ func handleAdapterBlockingApproval(
 	if len(bytes.TrimSpace(body)) > 0 {
 		if err != nil {
 			fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", sanitizeBridgeMessage(fmt.Sprintf("adapter translate decision fail-closed: %v", err), token))
+		} else if !decision.Allow || adapterExit != exitCodeAllow {
+			denyMsg := firstNonEmpty(decision.Reason, "denied by AirTTY policy or user")
+			fmt.Fprintf(deps.stderr, "airtty-hook-bridge: denied: %s\n", sanitizeBridgeMessage(denyMsg, token))
 		}
 		writeRawSingleLineJSON(deps.stdout, body)
 		if err == nil && decision.Allow && adapterExit == exitCodeAllow {
@@ -313,7 +342,7 @@ func handleAdapterBlockingApproval(
 		return exitCodeDenyBlock
 	}
 
-	return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, token, fmt.Sprintf("adapter returned empty decision payload: %v", err))
+	return writeFailClosedForAdapter(deps, adp, &origEnv, origEnv.ApprovalID, hookHint, token, fmt.Sprintf("adapter returned empty decision payload: %v", err))
 }
 
 func policyTierRank(tier proto.PolicyTier) int {
@@ -334,14 +363,29 @@ func writeFailClosedForAdapter(
 	adp agent.AgentAdapter,
 	origEnv *proto.ApprovalEnvelope,
 	approvalID string,
+	hookHint string,
 	token string,
 	reason string,
 ) int {
 	safeReason := sanitizeBridgeMessage(reason, token)
+	if safeReason == "" {
+		safeReason = "Denied fail-closed by AirTTY."
+	}
 	if adp == nil {
 		return writeFailClosedDeny(deps, approvalID, safeReason)
 	}
 	fmt.Fprintf(deps.stderr, "airtty-hook-bridge: fail-closed deny: %s\n", safeReason)
+
+	// When TranslateInbound has not run yet (origEnv == nil), adapters lack a
+	// cached hookEventName and fall back to their default hook shape. Emit the
+	// exact hook-specific fail-closed deny schema for Codex PermissionRequest
+	// and Claude PreToolUse when indicated by --event or peeked stdin JSON.
+	if origEnv == nil {
+		if synthetic := syntheticPreTranslationDenyJSON(adp.Manifest().CanonicalAgentKind(), hookHint, safeReason); len(synthetic) > 0 {
+			writeRawSingleLineJSON(deps.stdout, synthetic)
+			return exitCodeDenyBlock
+		}
+	}
 
 	nowMs := deps.now().UnixMilli()
 	if nowMs <= 0 {
@@ -380,6 +424,65 @@ func writeFailClosedForAdapter(
 		return exitCodeDenyBlock
 	}
 	return writeFailClosedDeny(deps, approvalID, safeReason)
+}
+
+func syntheticPreTranslationDenyJSON(kind proto.AgentKind, hookHint, reason string) []byte {
+	hint := strings.TrimSpace(hookHint)
+	switch {
+	case kind == proto.AgentKindCodex && hint == "PermissionRequest":
+		// Codex PermissionRequest deny strictly omits interrupt/updatedInput/updatedPermissions.
+		raw, err := json.Marshal(struct {
+			HookSpecificOutput struct {
+				HookEventName string `json:"hookEventName"`
+				Decision      struct {
+					Behavior string `json:"behavior"`
+					Message  string `json:"message"`
+				} `json:"decision"`
+			} `json:"hookSpecificOutput"`
+		}{
+			HookSpecificOutput: struct {
+				HookEventName string `json:"hookEventName"`
+				Decision      struct {
+					Behavior string `json:"behavior"`
+					Message  string `json:"message"`
+				} `json:"decision"`
+			}{
+				HookEventName: "PermissionRequest",
+				Decision: struct {
+					Behavior string `json:"behavior"`
+					Message  string `json:"message"`
+				}{
+					Behavior: "deny",
+					Message:  reason,
+				},
+			},
+		})
+		if err == nil {
+			return raw
+		}
+	case kind == proto.AgentKindClaude && hint == "PreToolUse":
+		raw, err := json.Marshal(struct {
+			HookSpecificOutput struct {
+				HookEventName            string `json:"hookEventName"`
+				PermissionDecision       string `json:"permissionDecision"`
+				PermissionDecisionReason string `json:"permissionDecisionReason"`
+			} `json:"hookSpecificOutput"`
+		}{
+			HookSpecificOutput: struct {
+				HookEventName            string `json:"hookEventName"`
+				PermissionDecision       string `json:"permissionDecision"`
+				PermissionDecisionReason string `json:"permissionDecisionReason"`
+			}{
+				HookEventName:            "PreToolUse",
+				PermissionDecision:       "deny",
+				PermissionDecisionReason: reason,
+			},
+		})
+		if err == nil {
+			return raw
+		}
+	}
+	return nil
 }
 
 func writeRawSingleLineJSON(w io.Writer, raw []byte) {

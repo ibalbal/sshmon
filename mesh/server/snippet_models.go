@@ -27,6 +27,10 @@ const (
 	MaxSnippetCategoryBytes = 255
 	// MaxSnippetTags caps number of tags per snippet.
 	MaxSnippetTags = 64
+	// MaxSnippetTagBytes caps byte length of a single snippet tag.
+	MaxSnippetTagBytes = 256
+	// MaxSnippetEncodedListBytes caps JSON-encoded tags_json and server_scope_ids_json columns.
+	MaxSnippetEncodedListBytes = 65535
 	// MaxSnippetServerScopeIDs caps number of scoped server IDs per snippet.
 	MaxSnippetServerScopeIDs = 128
 	// MaxSnippetSyncBodyBytes bounds the HTTP request payload for PUT /api/v1/snippets/sync (4 MiB).
@@ -38,21 +42,21 @@ const (
 // When DeletedAtUnixMs is non-nil, content fields are cleared so deleted data is not retained.
 type UserSnippetModel struct {
 	ID                   string `gorm:"column:id;primaryKey;type:varchar(64)"`
-	UserID               string `gorm:"column:user_id;type:varchar(64);not null;uniqueIndex:idx_user_snippets_user_snippet,priority:1;index:idx_user_snippets_user_updated,priority:1"`
+	UserID               string `gorm:"column:user_id;type:varchar(64);not null;uniqueIndex:idx_user_snippets_user_snippet,priority:1;index:idx_user_snippets_user_updated,priority:1;index:idx_user_snippets_user_server_mod,priority:1"`
 	SnippetID            string `gorm:"column:snippet_id;type:varchar(128);not null;uniqueIndex:idx_user_snippets_user_snippet,priority:2"`
 	Title                string `gorm:"column:title;type:varchar(512);not null;default:''"`
-	CommandTemplate      string `gorm:"column:command_template;type:text;not null"`
+	CommandTemplate      string `gorm:"column:command_template;type:mediumtext;not null"`
 	Category             string `gorm:"column:category;type:varchar(255);not null;default:''"`
-	TagsJSON             string `gorm:"column:tags_json;type:text;not null"`
+	TagsJSON             string `gorm:"column:tags_json;type:mediumtext;not null"`
 	AutoExecute          bool   `gorm:"column:auto_execute;not null;default:true"`
-	ServerScopeIDsJSON   string `gorm:"column:server_scope_ids_json;type:text;not null"`
+	ServerScopeIDsJSON   string `gorm:"column:server_scope_ids_json;type:mediumtext;not null"`
 	IsBuiltIn            bool   `gorm:"column:is_built_in;not null;default:false"`
 	Version              int64  `gorm:"column:version;not null;default:0"`
 	CreatedAtUnixMs      int64  `gorm:"column:created_at_unix_ms;not null;default:0"`
 	UpdatedAtUnixMs      int64  `gorm:"column:updated_at_unix_ms;not null;default:0;index:idx_user_snippets_user_updated,priority:2"`
 	DeletedAtUnixMs      *int64 `gorm:"column:deleted_at_unix_ms;index"`
 	CanonicalHash        string `gorm:"column:canonical_hash;type:varchar(64);not null;default:''"`
-	ServerModifiedUnixMs int64  `gorm:"column:server_modified_unix_ms;not null;default:0"`
+	ServerModifiedUnixMs int64  `gorm:"column:server_modified_unix_ms;not null;default:0;index:idx_user_snippets_user_server_mod,priority:2"`
 }
 
 func (UserSnippetModel) TableName() string { return "user_snippets" }
@@ -185,7 +189,7 @@ func hasSnippetControlChars(s string, allowMultiline bool) bool {
 		return true
 	}
 	for _, r := range s {
-		if r == 0 || r == 0x7f {
+		if r == 0 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
 			return true
 		}
 		if r < 0x20 {
@@ -250,6 +254,9 @@ func validateSnippetItem(in SnippetSyncItem) (SnippetSyncItem, string, error) {
 	for i, tag := range in.Tags {
 		if hasSnippetControlChars(tag, false) {
 			return SnippetSyncItem{}, "", errors.New("snippet tag contains invalid control characters")
+		}
+		if len(tag) > MaxSnippetTagBytes {
+			return SnippetSyncItem{}, "", fmt.Errorf("snippet tag exceeds %d bytes", MaxSnippetTagBytes)
 		}
 		contentBytes += len(tag)
 		tags[i] = tag

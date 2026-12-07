@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func decodeSnippetSyncBody(w http.ResponseWriter, r *http.Request, dst *SnippetSyncRequest) (int, error) {
@@ -39,10 +41,9 @@ func decodeSnippetSyncBody(w http.ResponseWriter, r *http.Request, dst *SnippetS
 func queryUserSnippets(db *gorm.DB, userID string, sinceUnixMs int64) ([]SnippetSyncItem, []SnippetSyncTombstone, error) {
 	q := db.Where("user_id = ?", userID)
 	if sinceUnixMs > 0 {
-		q = q.Where(
-			"(deleted_at_unix_ms IS NULL AND updated_at_unix_ms > ?) OR (deleted_at_unix_ms IS NOT NULL AND deleted_at_unix_ms > ?)",
-			sinceUnixMs, sinceUnixMs,
-		)
+		// Filter by server-assigned commit timestamp so offline or clock-skewed
+		// client edits uploaded after a peer's last poll are never skipped.
+		q = q.Where("server_modified_unix_ms > ?", sinceUnixMs)
 	}
 	var rows []UserSnippetModel
 	if err := q.Order("snippet_id ASC").Find(&rows).Error; err != nil {
@@ -161,8 +162,27 @@ func (s *Server) handleSyncSnippets(w http.ResponseWriter, r *http.Request, user
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if len(sortedIDs) > 0 {
+			isNonSQLite := tx.Dialector != nil && tx.Dialector.Name() != "sqlite"
+			if isNonSQLite {
+				// Lock the owning user row first (consistent users -> user_snippets order)
+				// so concurrent per-user syncs cannot bypass the 2000-row quota under REPEATABLE READ.
+				var ownerLock struct{ ID string }
+				if err := tx.Model(&UserModel{}).
+					Select("id").
+					Clauses(clause.Locking{Strength: "UPDATE"}).
+					Where("id = ?", user.ID).
+					First(&ownerLock).Error; err != nil {
+					return err
+				}
+			}
+			existingQuery := tx.Where("user_id = ? AND snippet_id IN ?", user.ID, sortedIDs).Order("snippet_id ASC")
+			if isNonSQLite {
+				// Serialize concurrent per-user LWW updates on MySQL/InnoDB in deterministic
+				// snippet_id order to prevent lost updates, zombie resurrection, and deadlocks.
+				existingQuery = existingQuery.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
 			var existingRows []UserSnippetModel
-			if err := tx.Where("user_id = ? AND snippet_id IN ?", user.ID, sortedIDs).Find(&existingRows).Error; err != nil {
+			if err := existingQuery.Find(&existingRows).Error; err != nil {
 				return err
 			}
 			existingByID := make(map[string]*UserSnippetModel, len(existingRows))
@@ -211,7 +231,23 @@ func (s *Server) handleSyncSnippets(w http.ResponseWriter, r *http.Request, user
 					if merr != nil {
 						return merr
 					}
-					if err := tx.Save(&row).Error; err != nil {
+					if err := tx.Model(&UserSnippetModel{}).
+						Where("id = ? AND user_id = ?", existing.ID, user.ID).
+						Updates(map[string]any{
+							"title":                   row.Title,
+							"command_template":        row.CommandTemplate,
+							"category":                row.Category,
+							"tags_json":               row.TagsJSON,
+							"auto_execute":            row.AutoExecute,
+							"server_scope_ids_json":   row.ServerScopeIDsJSON,
+							"is_built_in":             row.IsBuiltIn,
+							"version":                 row.Version,
+							"created_at_unix_ms":      row.CreatedAtUnixMs,
+							"updated_at_unix_ms":      row.UpdatedAtUnixMs,
+							"deleted_at_unix_ms":      row.DeletedAtUnixMs,
+							"canonical_hash":          row.CanonicalHash,
+							"server_modified_unix_ms": row.ServerModifiedUnixMs,
+						}).Error; err != nil {
 						return err
 					}
 					accepted++
@@ -231,7 +267,7 @@ func (s *Server) handleSyncSnippets(w http.ResponseWriter, r *http.Request, user
 			writeError(w, statusErr.code, statusErr.message)
 			return
 		}
-		if isUniqueConstraintError(err) {
+		if isUniqueConstraintError(err) || isDeadlockOrLockConflictError(err) {
 			writeError(w, http.StatusConflict, "concurrent snippet sync conflict; retry")
 			return
 		}
@@ -270,13 +306,25 @@ func buildSnippetModel(rowID, userID string, cand snippetCandidate, serverModMs 
 			ServerModifiedUnixMs: serverModMs,
 		}, nil
 	}
-	tagsBytes, err := json.Marshal(cand.item.Tags)
+	tagsStr, err := marshalJSONNoEscapeHTML(cand.item.Tags)
 	if err != nil {
 		return UserSnippetModel{}, err
 	}
-	scopesBytes, err := json.Marshal(cand.item.ServerScopeIDs)
+	if len(tagsStr) > MaxSnippetEncodedListBytes {
+		return UserSnippetModel{}, &httpStatusError{
+			code:    http.StatusBadRequest,
+			message: "encoded snippet tags exceed storage limit",
+		}
+	}
+	scopesStr, err := marshalJSONNoEscapeHTML(cand.item.ServerScopeIDs)
 	if err != nil {
 		return UserSnippetModel{}, err
+	}
+	if len(scopesStr) > MaxSnippetEncodedListBytes {
+		return UserSnippetModel{}, &httpStatusError{
+			code:    http.StatusBadRequest,
+			message: "encoded snippet serverScopeIds exceed storage limit",
+		}
 	}
 	return UserSnippetModel{
 		ID:                   rowID,
@@ -285,9 +333,9 @@ func buildSnippetModel(rowID, userID string, cand snippetCandidate, serverModMs 
 		Title:                cand.item.Title,
 		CommandTemplate:      cand.item.CommandTemplate,
 		Category:             cand.item.Category,
-		TagsJSON:             string(tagsBytes),
+		TagsJSON:             tagsStr,
 		AutoExecute:          cand.item.AutoExecute,
-		ServerScopeIDsJSON:   string(scopesBytes),
+		ServerScopeIDsJSON:   scopesStr,
 		IsBuiltIn:            cand.item.IsBuiltIn,
 		Version:              cand.item.Version,
 		CreatedAtUnixMs:      cand.item.CreatedAtUnixMs,
@@ -296,4 +344,24 @@ func buildSnippetModel(rowID, userID string, cand snippetCandidate, serverModMs 
 		CanonicalHash:        cand.hash,
 		ServerModifiedUnixMs: serverModMs,
 	}, nil
+}
+
+func marshalJSONNoEscapeHTML(v any) (string, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(buf.String(), "\n"), nil
+}
+
+func isDeadlockOrLockConflictError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "deadlock") ||
+		strings.Contains(msg, "lock wait timeout") ||
+		strings.Contains(msg, "database is locked")
 }

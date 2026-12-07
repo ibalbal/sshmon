@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -457,5 +458,170 @@ func TestCommentStoreCRUDAtomicModeAndSecurity(t *testing.T) {
 	raced, err := store.List("ws-race")
 	if err != nil || len(raced) != 6 {
 		t.Fatalf("expected 6 concurrent comments, got %d (err=%v)", len(raced), err)
+	}
+}
+
+func TestReview190UTF8TrimGitEnvPathspecAndCommentStoreGuards(t *testing.T) {
+	// #3: O(1) trailing UTF-8 trim preserves non-UTF-8 Latin-1 bytes inside truncated diffs.
+	latin := append([]byte("diff header "), 0xe9)
+	latin = append(latin, bytes.Repeat([]byte("a"), 2000)...)
+	if got := trimIncompleteTrailingUTF8(latin); len(got) != len(latin) {
+		t.Fatalf("latin-1 byte near start wiped buffer: got %d want %d", len(got), len(latin))
+	}
+	// Truncated 3-byte CJK '中' (E4 B8 AD) -> E4 B8 trimmed cleanly.
+	cjk := []byte("ok\xe4\xb8")
+	if got := string(trimIncompleteTrailingUTF8(cjk)); got != "ok" {
+		t.Fatalf("expected incomplete 3-byte UTF-8 trimmed to 'ok', got %q", got)
+	}
+	// Truncated 4-byte emoji (F0 9F 98 80) -> F0 9F 98 trimmed cleanly.
+	emoji := []byte("ok\xf0\x9f\x98")
+	if got := string(trimIncompleteTrailingUTF8(emoji)); got != "ok" {
+		t.Fatalf("expected incomplete 4-byte UTF-8 trimmed to 'ok', got %q", got)
+	}
+	// Complete multi-byte rune preserved.
+	full := []byte("ok中😀")
+	if got := string(trimIncompleteTrailingUTF8(full)); got != "ok中😀" {
+		t.Fatalf("complete UTF-8 altered: got %q", got)
+	}
+
+	// Initialize real git repo BEFORE poisoning process GIT_* env vars so gitRun
+	// can commit cleanly, then verify Runner's sanitizedGitEnv() isolates git calls.
+	repo := initTestRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "latin.txt"), append([]byte{0xe9, '\n'}, bytes.Repeat([]byte("line\n"), 400)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, repo, "add", "latin.txt")
+
+	// #4: sanitizedGitEnv strips dangerous GIT_* + PAGER and sets GIT_TERMINAL_PROMPT=0 once.
+	t.Setenv("GIT_DIR", "/tmp/hijack")
+	t.Setenv("GIT_WORK_TREE", "/tmp/hijack-wt")
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'core.fsmonitor=evil'")
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_INDEX_FILE", "/tmp/idx")
+	t.Setenv("GIT_TERMINAL_PROMPT", "1")
+	t.Setenv("PAGER", "evil-pager")
+	envList := sanitizedGitEnv()
+	promptCount := 0
+	for _, kv := range envList {
+		if strings.HasPrefix(kv, "GIT_DIR=") ||
+			strings.HasPrefix(kv, "GIT_WORK_TREE=") ||
+			strings.HasPrefix(kv, "GIT_CONFIG") ||
+			strings.HasPrefix(kv, "GIT_INDEX_FILE=") ||
+			strings.HasPrefix(kv, "PAGER=") {
+			t.Fatalf("sanitizedGitEnv failed to strip %q", kv)
+		}
+		if kv == "GIT_TERMINAL_PROMPT=1" {
+			t.Fatal("sanitizedGitEnv kept GIT_TERMINAL_PROMPT=1")
+		}
+		if kv == "GIT_TERMINAL_PROMPT=0" {
+			promptCount++
+		}
+	}
+	if promptCount != 1 {
+		t.Fatalf("expected exactly 1 GIT_TERMINAL_PROMPT=0, got %d", promptCount)
+	}
+
+	// Runner Summary & Patch must still succeed while GIT_DIR / GIT_CONFIG_COUNT poison os.Environ!
+	runner := NewRunner(WithMinInterval(0))
+	if sum, serr := runner.Summary(context.Background(), repo, "", true); serr != nil || len(sum.Files) != 1 {
+		t.Fatalf("Summary failed under poisoned GIT_* env: sum=%+v err=%v", sum, serr)
+	}
+	p, err := runner.Patch(context.Background(), repo, "", "latin.txt", true, 512)
+	if err != nil {
+		t.Fatalf("latin.txt bounded Patch failed: %v", err)
+	}
+	if !p.Truncated || p.Bytes < 450 {
+		t.Fatalf("expected truncated non-UTF-8 patch preserving ~512 bytes, got truncated=%v bytes=%d", p.Truncated, p.Bytes)
+	}
+
+	// #4: ':' pathspec magic rejected.
+	for _, magic := range []string{":/", ":(glob)**", ":(top)hello.txt", "a:b.txt"} {
+		if _, err := runner.Patch(context.Background(), repo, "", magic, false, 0); !errors.Is(err, ErrInvalidPath) {
+			t.Errorf("Patch(%q) expected ErrInvalidPath, got %v", magic, err)
+		}
+	}
+
+	// Polish (f): symlink resolving into .git metadata inside repoRoot rejected.
+	gitCfgLink := filepath.Join(repo, "sneaky_cfg")
+	if err := os.Symlink(filepath.Join(repo, ".git", "config"), gitCfgLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Patch(context.Background(), repo, "", "sneaky_cfg", false, 0); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf("expected ErrPathEscape for symlink into .git/config, got %v", err)
+	}
+
+	// #5: intermediate symlink ancestor WITH EXISTING subdir rejected by CommentStore.
+	base := t.TempDir()
+	outside := t.TempDir()
+	existingSub := filepath.Join(outside, "existing_sub")
+	if err := os.MkdirAll(existingSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(base, "symdir")
+	if err := os.Symlink(outside, sym); err != nil {
+		t.Fatal(err)
+	}
+	storeViaSym := NewCommentStore(filepath.Join(sym, "existing_sub", "comments.json"))
+	if _, err := storeViaSym.Add(DiffComment{
+		WorkspaceID: "ws-1",
+		FilePath:    "a.go",
+		Side:        SideNew,
+		StartLine:   1,
+		Body:        "blocked",
+	}); !errors.Is(err, ErrSymlinkForbidden) {
+		t.Fatalf("expected ErrSymlinkForbidden for existing subdir under symlink ancestor, got %v", err)
+	}
+
+	// #5: symlink leaf file rejected on read via O_NOFOLLOW.
+	realFile := filepath.Join(outside, "real.json")
+	if err := os.WriteFile(realFile, []byte(`{"version":1,"workspaces":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leafLink := filepath.Join(base, "leaf_link.json")
+	if err := os.Symlink(realFile, leafLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCommentStore(leafLink).List("ws-1"); !errors.Is(err, ErrSymlinkForbidden) {
+		t.Fatalf("expected ErrSymlinkForbidden for symlink leaf file, got %v", err)
+	}
+
+	// #5: saveLocked refuses writing > MaxStoreFileBytes without bricking existing file.
+	capPath := filepath.Join(base, "cap.json")
+	capStore := NewCommentStore(capPath)
+	if _, err := capStore.Add(DiffComment{
+		WorkspaceID: "ws-cap",
+		FilePath:    "a.go",
+		Side:        SideNew,
+		StartLine:   1,
+		Body:        "small seed",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bigDoc := commentStoreFile{
+		Version: commentStoreVersion,
+		Workspaces: map[string][]DiffComment{
+			"ws-cap": {{
+				ID:          "huge",
+				WorkspaceID: "ws-cap",
+				FilePath:    "a.go",
+				Side:        SideNew,
+				StartLine:   1,
+				EndLine:     1,
+				Body:        strings.Repeat("x", MaxStoreFileBytes+16),
+				Status:      StatusOpen,
+				Replies:     []DiffReply{},
+			}},
+		},
+	}
+	capStore.mu.Lock()
+	saveErr := capStore.saveLocked(bigDoc)
+	capStore.mu.Unlock()
+	if !errors.Is(saveErr, ErrStoreLimitReached) {
+		t.Fatalf("expected ErrStoreLimitReached when saving > MaxStoreFileBytes, got %v", saveErr)
+	}
+	// Existing seed file remains readable (not self-bricked).
+	list, err := capStore.List("ws-cap")
+	if err != nil || len(list) != 1 || list[0].Body != "small seed" {
+		t.Fatalf("existing store corrupted after oversized save rejection: list=%+v err=%v", list, err)
 	}
 }

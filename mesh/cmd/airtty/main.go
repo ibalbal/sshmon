@@ -470,7 +470,7 @@ func runPolicy(_ context.Context, args []string, g globalOpts, deps cliDeps) int
 		fs.BoolVar(&failOnEscalate, "fail-on-escalate", false, "exit with code 3 when verdict is tier_c_escalate")
 
 		pos, err := parseSubFlags("policy check", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"tool": true, "path": true, "ws": true, "repo": true, "preset": true,
 		})
 		if err != nil {
@@ -532,7 +532,7 @@ func runPolicy(_ context.Context, args []string, g globalOpts, deps cliDeps) int
 		fs.StringVar(&repoFlag, "repo", "", "repository root containing optional airtty.yaml")
 		fs.StringVar(&wsID, "ws", "", "optional workspace id")
 		if _, err := parseSubFlags("policy list", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"repo": true, "ws": true,
 		}); err != nil {
 			return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -608,7 +608,7 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 		fs.BoolVar(&yes, "yes", false, "pre-approve generated plan")
 
 		pos, err := parseSubFlags("autopilot plan", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"repo": true, "trust-file": true, "agent": true, "run-id": true, "max-retries": true, "max-minutes": true,
 		})
 		if err != nil {
@@ -713,7 +713,7 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 		var filePath string
 		fs.StringVar(&filePath, "file", "", "path to RunPlan JSON file (or '-' for stdin)")
 		pos, err := parseSubFlags("autopilot validate", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"file": true,
 		})
 		if err != nil {
@@ -809,7 +809,7 @@ func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps
 		var repoFlag string
 		fs.StringVar(&repoFlag, "repo", "", "repository root")
 		if _, err := parseSubFlags("ws list", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"repo": true,
 		}); err != nil {
 			return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -855,7 +855,7 @@ func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps
 		fs.StringVar(&trustFile, "trust-file", "", "path to trust store JSON file")
 		fs.BoolVar(&requireTrusted, "require-trusted", false, "exit with code 3 when airtty.yaml is untrusted or changed")
 		if _, err := parseSubFlags("ws check-config", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"repo": true, "trust-file": true,
 		}); err != nil {
 			return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -906,7 +906,7 @@ func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps
 		fs.StringVar(&trustFile, "trust-file", "", "path to trust store JSON file")
 		fs.BoolVar(&revoke, "revoke", false, "revoke trust for this repository")
 		if _, err := parseSubFlags("ws trust", subArgs, fs, map[string]bool{
-			"on": true, "control-url": true, "control-sock": true, "control-token": true,
+			"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 			"repo": true, "trust-file": true,
 		}); err != nil {
 			return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -1026,7 +1026,7 @@ func runNode(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 	fs := flag.NewFlagSet("node list", flag.ContinueOnError)
 	bindCommonFlags(fs, &g)
 	if _, err := parseSubFlags("node list", args[1:], fs, map[string]bool{
-		"on": true, "control-url": true, "control-sock": true, "control-token": true,
+		"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 	}); err != nil {
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
 	}
@@ -1110,7 +1110,7 @@ func runTerm(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 	var wsID string
 	fs.StringVar(&wsID, "ws", "", "filter by workspace id")
 	if _, err := parseSubFlags("term list", args[1:], fs, map[string]bool{
-		"on": true, "control-url": true, "control-sock": true, "control-token": true,
+		"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 		"ws": true,
 	}); err != nil {
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -1161,7 +1161,7 @@ func runSFTP(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 	fs := flag.NewFlagSet("sftp status", flag.ContinueOnError)
 	bindCommonFlags(fs, &g)
 	if _, err := parseSubFlags("sftp status", args[1:], fs, map[string]bool{
-		"on": true, "control-url": true, "control-sock": true, "control-token": true,
+		"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 	}); err != nil {
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
 	}
@@ -1205,7 +1205,7 @@ func runSkills(args []string, g globalOpts, deps cliDeps) int {
 	var full bool
 	fs.BoolVar(&full, "full", false, "include expanded flags and examples")
 	pos, err := parseSubFlags("skills get", args[1:], fs, map[string]bool{
-		"on": true, "control-url": true, "control-sock": true, "control-token": true,
+		"on": true, "control-url": true, "control-sock": true, "control-socket": true, "control-token": true,
 	})
 	if err != nil {
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())

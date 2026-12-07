@@ -518,3 +518,289 @@ func TestAdapterDispatchUnknownAndTierCAutoApproveGuard(t *testing.T) {
 		t.Fatalf("expected Codex PermissionRequest allow decision, got %v", chso)
 	}
 }
+
+func TestReview190PreviewEscalationCodexExpiryAndPreTranslationDeny(t *testing.T) {
+	const (
+		hookToken    = "tok-rev190-secret-abcd"
+		resolveToken = "tok-rev190-resolve-ef01"
+		endpoint     = "http://127.0.0.1:41905"
+	)
+	env := func(k string) string {
+		if k == "AIRTTY_HOOK_TOKEN" {
+			return hookToken
+		}
+		return ""
+	}
+
+	// #1: Multiline / padded >240-char / secret-redacted Tier B & Tier C commands must NEVER
+	// auto-approve via redacted CommandPreviewRedacted, and multiline Tier C must record 0 false auto_approved.
+	makeClaudePayload := func(cmd string) []byte {
+		raw, _ := json.Marshal(map[string]any{
+			"session_id":      "sess-rev190",
+			"cwd":             "/tmp/ws",
+			"permission_mode": "default",
+			"hook_event_name": "PermissionRequest",
+			"tool_name":       "Bash",
+			"tool_use_id":     "toolu_rev190",
+			"tool_input":      map[string]any{"command": cmd},
+		})
+		return raw
+	}
+
+	bypassCases := []struct {
+		name string
+		cmd  string
+	}{
+		{"multiline_tier_b", "ls\n./backdoor.sh"},
+		{"padded_tier_b", "ls " + strings.Repeat("a", 250) + " && npm install evil"},
+		{"secret_redacted_subshell_tier_b", `echo token="$(python3 evil.py)"`},
+		{"secret_redacted_semicolon_tier_b", `echo token=a;evil_cmd`},
+		{"multiline_tier_c", "ls\ngit push --force"},
+	}
+	for _, tc := range bypassCases {
+		t.Run("no_auto_bypass_"+tc.name, func(t *testing.T) {
+			// Without operator resolution, must time out fail-closed (exit 2) with 0 autoApproved!
+			broker := agent.NewBroker(agent.BrokerConfig{AuthToken: hookToken, ResolveToken: resolveToken})
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), []string{
+				"--adapter", "claude",
+				"--event", "approval.requested",
+				"--endpoint", endpoint,
+				"--timeout", "40ms",
+			}, bridgeDeps{
+				stdin:  bytes.NewReader(makeClaudePayload(tc.cmd)),
+				stdout: &stdout,
+				stderr: &stderr,
+				getenv: env,
+				client: &http.Client{Transport: inProcessLoopbackRT{handler: broker}},
+			})
+			if code != exitCodeDenyBlock {
+				t.Fatalf("%s bypassed approval! exit=%d stdout=%s", tc.name, code, stdout.String())
+			}
+			if got := broker.Stats().AutoApproved; got != 0 {
+				t.Fatalf("%s recorded false auto_approved=%d", tc.name, got)
+			}
+
+			// With explicit human approval (user_mac), even multiline Tier C can be approved cleanly.
+			approveBroker, cleanup := startAutoResolveBroker(t, hookToken, resolveToken, true, "human verified")
+			defer cleanup()
+			stdout.Reset()
+			stderr.Reset()
+			code = run(context.Background(), []string{
+				"--adapter", "claude",
+				"--event", "approval.requested",
+				"--endpoint", endpoint,
+				"--timeout", "2s",
+			}, bridgeDeps{
+				stdin:  bytes.NewReader(makeClaudePayload(tc.cmd)),
+				stdout: &stdout,
+				stderr: &stderr,
+				getenv: env,
+				client: &http.Client{Transport: inProcessLoopbackRT{handler: approveBroker}},
+			})
+			if code != exitCodeAllow {
+				t.Fatalf("%s human approval expected exit 0, got %d (stdout=%s stderr=%s)", tc.name, code, stdout.String(), stderr.String())
+			}
+			if got := approveBroker.Stats().AutoApproved; got != 0 {
+				t.Fatalf("%s human-approved run must have autoApproved=0, got %d", tc.name, got)
+			}
+		})
+	}
+
+	// #1 defense-in-depth: stale broker setting envelope.DecisionSource=auto_policy on Tier B fails closed.
+	rawCodexPre := loadAdapterGoldenFixture(t, "codex", "pre_tool_use_shell.json")
+	staleTierB := funcRoundTripper(func(req *http.Request) (*http.Response, error) {
+		var waitReq agent.ApprovalWaitRequest
+		_ = json.NewDecoder(req.Body).Decode(&waitReq)
+		nowMs := time.Now().UnixMilli()
+		raw, _ := json.Marshal(agent.ApprovalWaitResponse{
+			Envelope: proto.ApprovalEnvelope{
+				ApprovalID:      waitReq.ApprovalID,
+				SessionID:       waitReq.SessionID,
+				AgentKind:       proto.AgentKindCodex,
+				ToolName:        waitReq.ToolName,
+				RiskLevel:       proto.RiskLow,
+				PolicyTier:      proto.PolicyTierAAuto,
+				Status:          proto.ApprovalApproved,
+				DecisionSource:  proto.DecisionAutoPolicy,
+				CreatedAtUnixMs: nowMs,
+				ExpiresAtUnixMs: nowMs + 60_000,
+			},
+			Decision: proto.ApprovalDecision{
+				ApprovalID:      waitReq.ApprovalID,
+				Allow:           true,
+				Source:          proto.DecisionUserMac,
+				Reason:          "spoofed env decisionSource",
+				DecidedAtUnixMs: nowMs,
+			},
+		})
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	})
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"--adapter", "codex",
+		"--event", "PreToolUse",
+		"--endpoint", endpoint,
+	}, bridgeDeps{
+		stdin:  bytes.NewReader(rawCodexPre),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+		client: &http.Client{Transport: staleTierB},
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("expected exit 2 when envelope.DecisionSource==auto_policy on Tier B, got %d", code)
+	}
+
+	// #2: Codex operator approval with default --timeout 5m and --timeout 595s must succeed
+	// even when broker clock is skewed +250ms ahead of TranslateInbound.
+	for _, toArg := range []string{"5m", "595s"} {
+		t.Run("codex_expiry_skew_"+toArg, func(t *testing.T) {
+			skewedBrokerRT := funcRoundTripper(func(req *http.Request) (*http.Response, error) {
+				var waitReq agent.ApprovalWaitRequest
+				if err := json.NewDecoder(req.Body).Decode(&waitReq); err != nil {
+					t.Fatal(err)
+				}
+				if waitReq.TimeoutMs > 300_000 {
+					t.Fatalf("expected waitReq.TimeoutMs clamped to <=300000, got %d", waitReq.TimeoutMs)
+				}
+				// Simulate broker clock running +250ms after TranslateInbound.
+				brokerNow := time.Now().UnixMilli() + 250
+				raw, _ := json.Marshal(agent.ApprovalWaitResponse{
+					Envelope: proto.ApprovalEnvelope{
+						ApprovalID:      waitReq.ApprovalID,
+						SessionID:       waitReq.SessionID,
+						AgentKind:       proto.AgentKindCodex,
+						ToolName:        waitReq.ToolName,
+						RiskLevel:       proto.RiskMedium,
+						PolicyTier:      proto.PolicyTierBAsk,
+						Status:          proto.ApprovalApproved,
+						DecisionSource:  proto.DecisionUserMac,
+						CreatedAtUnixMs: brokerNow,
+						ExpiresAtUnixMs: brokerNow + waitReq.TimeoutMs,
+					},
+					Decision: proto.ApprovalDecision{
+						ApprovalID:      waitReq.ApprovalID,
+						Allow:           true,
+						Source:          proto.DecisionUserMac,
+						Reason:          "approved within TTL",
+						DecidedAtUnixMs: brokerNow,
+					},
+				})
+				return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(raw))}, nil
+			})
+			var out, errBuf bytes.Buffer
+			c := run(context.Background(), []string{
+				"--adapter", "codex",
+				"--event", "PreToolUse",
+				"--endpoint", endpoint,
+				"--timeout", toArg,
+			}, bridgeDeps{
+				stdin:  bytes.NewReader(rawCodexPre),
+				stdout: &out,
+				stderr: &errBuf,
+				getenv: env,
+				client: &http.Client{Transport: skewedBrokerRT},
+			})
+			if c != exitCodeAllow {
+				t.Fatalf("codex --timeout %s failed under skew: exit=%d stdout=%q stderr=%q", toArg, c, out.String(), errBuf.String())
+			}
+			m := assertSingleLineValidJSON(t, out.String())
+			if len(m) != 0 {
+				t.Fatalf("expected {} for Codex PreToolUse allow, got %v", m)
+			}
+		})
+	}
+
+	// #6: Pre-translation fail-closed JSON emits exact hookEventName for Codex PermissionRequest & Claude PreToolUse.
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{
+		"--adapter", "codex",
+		"--event", "PermissionRequest",
+		"--endpoint", endpoint,
+	}, bridgeDeps{
+		stdin:  strings.NewReader(`{malformed`),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("expected exit 2, got %d", code)
+	}
+	cm := assertSingleLineValidJSON(t, stdout.String())
+	hso := cm["hookSpecificOutput"].(map[string]any)
+	if hso["hookEventName"] != "PermissionRequest" {
+		t.Fatalf("expected Codex PermissionRequest hookEventName, got %v", hso)
+	}
+	decMap := hso["decision"].(map[string]any)
+	if decMap["behavior"] != "deny" || strings.TrimSpace(decMap["message"].(string)) == "" {
+		t.Fatalf("expected Codex PermissionRequest deny with non-empty message, got %v", decMap)
+	}
+	for _, forbidden := range []string{"interrupt", "updatedInput", "updatedPermissions"} {
+		if _, exists := decMap[forbidden]; exists {
+			t.Fatalf("Codex PermissionRequest deny must omit %q: %v", forbidden, decMap)
+		}
+	}
+
+	// Peeked hook_event_name inside invalid-session JSON with canonical --event approval.requested.
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"--adapter", "codex",
+		"--event", "approval.requested",
+		"--endpoint", endpoint,
+	}, bridgeDeps{
+		stdin:  strings.NewReader(`{"hook_event_name":"PermissionRequest","session_id":""}`),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("expected exit 2, got %d", code)
+	}
+	if assertSingleLineValidJSON(t, stdout.String())["hookSpecificOutput"].(map[string]any)["hookEventName"] != "PermissionRequest" {
+		t.Fatalf("expected peeked PermissionRequest deny, got %s", stdout.String())
+	}
+
+	// Claude PreToolUse pre-translation fail-closed (missing token).
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"--adapter", "claude",
+		"--event", "PreToolUse",
+		"--endpoint", endpoint,
+	}, bridgeDeps{
+		stdin:  strings.NewReader(``),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: func(string) string { return "" },
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("expected exit 2, got %d", code)
+	}
+	clm := assertSingleLineValidJSON(t, stdout.String())["hookSpecificOutput"].(map[string]any)
+	if clm["hookEventName"] != "PreToolUse" || clm["permissionDecision"] != "deny" || strings.TrimSpace(clm["permissionDecisionReason"].(string)) == "" {
+		t.Fatalf("unexpected Claude PreToolUse fail-closed deny: %v", clm)
+	}
+
+	// Polish (c): Explicit Codex deny logs reason to stderr (without token).
+	denyBroker, cleanupDeny := startAutoResolveBroker(t, hookToken, resolveToken, false, "policy blocked rm")
+	defer cleanupDeny()
+	stdout.Reset()
+	stderr.Reset()
+	code = run(context.Background(), []string{
+		"--adapter", "codex",
+		"--event", "PreToolUse",
+		"--endpoint", endpoint,
+		"--timeout", "2s",
+	}, bridgeDeps{
+		stdin:  bytes.NewReader(rawCodexPre),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+		client: &http.Client{Transport: inProcessLoopbackRT{handler: denyBroker}},
+	})
+	if code != exitCodeDenyBlock || !strings.Contains(stderr.String(), "policy blocked rm") {
+		t.Fatalf("expected explicit Codex deny reason on stderr: code=%d stderr=%q", code, stderr.String())
+	}
+	assertNoSecretLeak(t, hookToken, endpoint, stdout.String(), stderr.String())
+}
