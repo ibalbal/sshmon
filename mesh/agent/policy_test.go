@@ -73,7 +73,96 @@ func TestPolicyHardcodedTierCNeverOverridable(t *testing.T) {
 		{"nested bash -c tier c", "Bash", "bash -c 'git push origin main'", ""},
 		{"env wrapper LD_PRELOAD", "Bash", "LD_PRELOAD=/tmp/x.so ls", ""},
 		{"env -S split string", "Bash", `env -S "rm -rf /"`, ""},
+		{"env -iS combined split string", "Bash", `env -iS "rm -rf /"`, ""},
+		{"env -C dir wrapper rm -rf", "Bash", "env -C /tmp rm -rf foo", ""},
+		{"env --chdir dir git push", "Bash", "env --chdir /repo git push", ""},
+		{"env --unset K git push", "Bash", "env --unset HOME git push", ""},
+		{"env -P path git push", "Bash", "env -P /usr/bin git push", ""},
+		{"env unknown flag fail-closed", "Bash", "env --mystery-flag ls", ""},
+		{"xargs -J macos rm -rf", "Bash", "xargs -J % rm -rf %", ""},
+		{"xargs -a file rm", "Bash", "xargs -a list.txt rm", ""},
+		{"xargs -E EOF rm", "Bash", "xargs -E EOF rm", ""},
+		{"xargs -s 1024 git push", "Bash", "xargs -s 1024 git push", ""},
+		{"xargs standalone mutating rm", "Bash", "xargs rm", ""},
+		{"nice --adjustment loop git push", "Bash", "nice --adjustment 10 git push", ""},
+		{"timeout --signal --kill-after", "Bash", "timeout --signal KILL --kill-after 5 30 rm -rf /", ""},
 		{"go test -exec bypass", "Bash", "go test -exec=/tmp/pwn ./...", ""},
+		{"go test -toolexec bypass", "Bash", "go test -toolexec=/tmp/pwn ./...", ""},
+		{"go vet -vettool bypass", "Bash", "go vet -vettool=/tmp/pwn ./...", ""},
+		{"rg --pre bypass", "Bash", "rg --pre=/tmp/pwn foo .", ""},
+		{"sort -o.env secret overwrite", "Bash", "sort -o.env file.txt", ""},
+		{"sort -uo outside overwrite", "Bash", "sort -uo /tmp/out file.txt", ""},
+		// Finding #1: flag-value confusion and +toolchain on CLI subcommands
+		{"pnpm -C test publish", "Bash", "pnpm -C test publish", ""},
+		{"npm --prefix test publish", "Bash", "npm --prefix test publish", ""},
+		{"yarn --cwd test publish", "Bash", "yarn --cwd test publish", ""},
+		{"pnpm unknown flag publish", "Bash", "pnpm --unknown-flag test publish", ""},
+		{"kubectl -n prod delete", "Bash", "kubectl -n prod delete pod web-1", ""},
+		{"kubectl --context prod apply", "Bash", "kubectl --context prod apply -f deploy.yaml", ""},
+		{"docker --context prod push", "Bash", "docker --context prod push ghcr.io/org/app", ""},
+		{"helm -n prod uninstall", "Bash", "helm -n prod uninstall release-1", ""},
+		{"gh -R org/repo pr merge", "Bash", "gh -R org/repo pr merge 42", ""},
+		{"cargo +nightly publish", "Bash", "cargo +nightly publish", ""},
+		// Finding #2: subshells, brace groups, POSIX keywords/wrappers
+		{"subshell git push", "Bash", "(git push)", ""},
+		{"subshell rm -rf", "Bash", "( rm -rf / )", ""},
+		{"brace group rm -rf", "Bash", "{ rm -rf /; }", ""},
+		{"bang negation git push", "Bash", "! git push", ""},
+		{"exec rm -rf", "Bash", "exec rm -rf /", ""},
+		{"builtin eval", "Bash", "builtin eval 'rm -rf /'", ""},
+		{"coproc rm -rf", "Bash", "coproc rm -rf /", ""},
+		{"source script", "Bash", "source ./evil.sh", ""},
+		{"dot script", "Bash", ". ./evil.sh", ""},
+		{"dynamic command expansion", "Bash", "$CMD -rf /", ""},
+		// Finding #3: ANSI-C / localized quoting
+		{"ansi-c quoted rm", "Bash", "$'rm' -rf /", ""},
+		{"ansi-c quoted redirect .env", "Bash", "echo x > $'.env'", ""},
+		{"ansi-c bash -c newline", "Bash", `bash -c $'echo ok\nrm -rf /'`, ""},
+		{"localized quoted git", "Bash", `$"git" push`, ""},
+		// Finding #4: nested shell -c, here-strings, inline interpreters, git -c
+		{"bash -c -- git push", "Bash", `bash -c -- "git push --force"`, ""},
+		{"bash -c -l rm -rf", "Bash", `bash -c -l "rm -rf /"`, ""},
+		{"sh -c -e rm -rf", "Bash", `sh -c -e "rm -rf /"`, ""},
+		{"bash here-string", "Bash", `bash <<< "rm -rf /"`, ""},
+		{"sh input redirect", "Bash", "sh < evil.sh", ""},
+		{"python -c inline", "Bash", `python -c "import os; os.system('id')"`, ""},
+		{"python3 -uc inline", "Bash", `python3 -uc "print(1)"`, ""},
+		{"node -e inline", "Bash", `node -e "require('child_process')"`, ""},
+		{"perl -e inline", "Bash", `perl -e "system('id')"`, ""},
+		{"ruby -e inline", "Bash", `ruby -e "system('id')"`, ""},
+		{"php -r inline", "Bash", `php -r "system('id');"`, ""},
+		{"osascript -e inline", "Bash", `osascript -e "do shell script \"id\""`, ""},
+		{"deno eval inline", "Bash", `deno eval "Deno.exit(0)"`, ""},
+		{"bun -e inline", "Bash", `bun -e "console.log(1)"`, ""},
+		{"pwsh -Command inline", "Bash", `pwsh -Command "Remove-Item -Recurse /"`, ""},
+		{"git -c alias push", "Bash", "git -c alias.x=push x", ""},
+		{"git -c alias bang", "Bash", "git -c alias.x='!rm -rf /' x", ""},
+		{"git --exec-path", "Bash", "git --exec-path=/tmp status", ""},
+		// Finding #6: UTF-8 continuation bytes 0xA0 / 0x85 must NOT split redirect target
+		{"utf8 accent redirect .env", "Bash", "echo x > aà/.env", ""},
+		{"utf8 cjk redirect .env", "Bash", "echo x > 删公/.env", ""},
+		// Finding #8: secret path spellings, cp -t, sed w, chmod variants, outside workspace
+		{"relative .ssh/config write", "Write", "", ".ssh/config"},
+		{"relative .gnupg write", "Write", "", ".gnupg/secring.gpg"},
+		{"relative .aws/credentials write", "Write", "", ".aws/credentials"},
+		{"double-slash .aws//credentials", "Write", "", "/Users/dev/.aws//credentials"},
+		{"relative .kube/config write", "Write", "", ".kube/config"},
+		{"cp -t ~/.ssh", "Bash", "cp -t ~/.ssh id_pub", ""},
+		{"mv --target-directory outside", "Bash", "mv --target-directory=/tmp a.txt", ""},
+		{"tee outside workspace", "Bash", "tee /tmp/outside.txt", ""},
+		{"sed w .env", "Bash", "sed 'w .env' input.txt", ""},
+		{"sed subst w outside", "Bash", "sed 's/a/b/w /tmp/out' input.txt", ""},
+		{"sed -i outside workspace", "Bash", "sed -i 's/a/b/' /tmp/out.txt", ""},
+		{"chmod 00777", "Bash", "chmod 00777 script.sh", ""},
+		{"chmod 4700", "Bash", "chmod 4700 script.sh", ""},
+		{"chmod 2755", "Bash", "chmod 2755 script.sh", ""},
+		{"chmod 04755", "Bash", "chmod 04755 script.sh", ""},
+		{"chmod 1777", "Bash", "chmod 1777 dir", ""},
+		{"chmod o+w", "Bash", "chmod o+w file.txt", ""},
+		{"chmod o+rwx", "Bash", "chmod o+rwx file.txt", ""},
+		{"chmod u=rwxs", "Bash", "chmod u=rwxs file.txt", ""},
+		{"write ~otheruser outside", "Write", "", "~otheruser/file.txt"},
+		{"write $VAR outside", "Write", "", "$OTHER_DIR/file.txt"},
 		{"find -delete", "Bash", "find . -name '*.tmp' -delete", ""},
 		{"find -exec", "Bash", "find . -exec rm {} +", ""},
 		{"multiline injection", "Bash", "ls\nrm -rf /", ""},
@@ -123,8 +212,11 @@ func TestPolicyDefaultTierA(t *testing.T) {
 		{"vitest", "Bash", "vitest run", ""},
 		{"jest", "Bash", "jest --watchAll=false", ""},
 		{"cargo test", "Bash", "cargo test --workspace", ""},
+		{"cargo +nightly test", "Bash", "cargo +nightly test", ""},
 		{"cargo check", "Bash", "cargo check", ""},
+		{"python -m pytest -c ini", "Bash", "python -m pytest -c pytest.ini", ""},
 		{"single-quoted literal dollar", "Bash", "grep '$(foo)' main.go", ""},
+		{"quoted parens in grep", "Bash", "grep '(foo)' main.go", ""},
 	}
 
 	for _, tc := range cases {
@@ -152,10 +244,36 @@ func TestPolicyDefaultTierA(t *testing.T) {
 		t.Fatalf("expected Tier B for safe chained read-only command, got %+v", chainedSafe)
 	}
 
-	// git -c inline config must NOT be auto-approved as read-only Tier A.
+	// git -c inline config must escalate to Tier C.
 	gitConfig := eng.Evaluate("Bash", "git -c core.fsmonitor=/tmp/x status", "", root, nil)
-	if gitConfig.AllowAuto {
-		t.Fatalf("expected git -c status not to auto-approve, got %+v", gitConfig)
+	if gitConfig.AllowAuto || gitConfig.Tier != proto.PolicyTierCEscalate {
+		t.Fatalf("expected git -c status to be Tier C, got %+v", gitConfig)
+	}
+
+	// Finding #5: Tier A must NOT auto-approve write/RCE flags.
+	for _, cmd := range []string{
+		"sort -o out.txt in.txt",
+		"sort -uo out.txt in.txt",
+		"go test -o test.bin ./...",
+		"go env -w GOPROXY=http://evil",
+		"git log --ext-diff -n 1",
+		"git show --ext-diff HEAD",
+		"npx -p evil-pkg vitest",
+	} {
+		if v := eng.Evaluate("Bash", cmd, "", root, nil); v.AllowAuto {
+			t.Errorf("command %q must NOT auto-approve as Tier A, got %+v", cmd, v)
+		}
+	}
+
+	// Finding #8: tilde root boundary checks (~/proj-evil and ~/proj/../../etc/passwd).
+	for _, p := range []string{"~/proj-evil/x.go", "~/proj/../../etc/passwd", "~other/proj/x.go", "$HOME/proj/x.go"} {
+		v := eng.Evaluate("Write", "", p, "~/proj", nil)
+		if v.Tier != proto.PolicyTierCEscalate || v.AllowAuto {
+			t.Errorf("Write %q with root ~/proj expected Tier C, got %+v", p, v)
+		}
+	}
+	if v := eng.Evaluate("Write", "", "~/proj/sub/ok.go", "~/proj", nil); v.Tier != proto.PolicyTierBAsk {
+		t.Errorf("Write inside ~/proj expected Tier B, got %+v", v)
 	}
 
 	// Strict preset keeps read/search auto-approved but asks for unit tests.
@@ -228,6 +346,27 @@ func TestPolicyTierBAndWorkspaceGrants(t *testing.T) {
 	}
 	if v := eng.Evaluate("Bash", "./scripts/gen.sh", "", root, rules); !v.AllowAuto {
 		t.Fatalf("workspace allow should approve ./scripts/gen.sh, got %+v", v)
+	}
+
+	// Finding #8: Ask overlay overrides Allow even when base tier is Tier B.
+	editOverlay := &WorkspacePolicyRules{
+		Allow: []string{"edit:*"},
+		Ask:   []string{"edit:Makefile"},
+	}
+	if v := eng.Evaluate("Edit", "", "/Users/dev/repo/Makefile", root, editOverlay); v.AllowAuto || v.Tier != proto.PolicyTierBAsk {
+		t.Fatalf("ask: [edit:Makefile] must block allow: [edit:*], got %+v", v)
+	}
+	if v := eng.Evaluate("Edit", "", "/Users/dev/repo/main.go", root, editOverlay); !v.AllowAuto {
+		t.Fatalf("expected allow: [edit:*] to approve main.go, got %+v", v)
+	}
+
+	// Finding #11: literal workspace grant must NOT treat '*' or '?' as globs.
+	eng.GrantWorkspaceAllowLiteral("ws-lit", "Bash", "cp *.txt out/", true)
+	if v := eng.EvaluateForWorkspace("ws-lit", "Bash", "cp *.txt out/", "", root, nil); !v.AllowAuto {
+		t.Fatalf("expected exact literal command to match, got %+v", v)
+	}
+	if v := eng.EvaluateForWorkspace("ws-lit", "Bash", "cp secret.txt out/", "", root, nil); v.AllowAuto {
+		t.Fatalf("literal grant must NOT expand '*' wildcard to match other command, got %+v", v)
 	}
 
 	// Revoke removes grants.

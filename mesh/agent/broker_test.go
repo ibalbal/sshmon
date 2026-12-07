@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,27 +35,55 @@ func doBrokerReq(t *testing.T, b *Broker, method, target, remoteAddr, token stri
 }
 
 func TestBrokerAuthAndLoopbackDefenseInDepth(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "secret-hook-token"})
+	b := NewBroker(BrokerConfig{
+		AuthToken:    "secret-hook-token",
+		ResolveToken: "secret-resolve-token",
+	})
 
 	// Non-loopback RemoteAddr rejected with 403 even with valid token.
 	for _, addr := range []string{"192.0.2.1:1234", "10.0.0.5:443", "", "not-an-ip:80"} {
-		rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", addr, "secret-hook-token", nil)
+		rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", addr, "secret-resolve-token", nil)
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("RemoteAddr %q got %d, want 403", addr, rec.Code)
 		}
 	}
 
 	// Missing / wrong token rejected with 401.
-	for _, tok := range []string{"", "wrong-token", "secret-hook-toke"} {
+	for _, tok := range []string{"", "wrong-token", "secret-resolve-toke"} {
 		rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", "127.0.0.1:50000", tok, nil)
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("token %q got %d, want 401", tok, rec.Code)
 		}
 	}
 
-	// Valid IPv4, IPv6, and IPv4-mapped IPv6 loopback succeed.
+	// Finding #10: hook AuthToken MUST NOT authorize resolve or pending endpoints,
+	// and ResolveToken MUST NOT authorize hook ingest/wait endpoints.
+	if rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", "127.0.0.1:50000", "secret-hook-token", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("hook token on /pending got %d, want 401", rec.Code)
+	}
+	if rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-x/resolve", "127.0.0.1:50000", "secret-hook-token", proto.ApprovalDecision{Allow: true, Source: proto.DecisionUserMac}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("hook token on /resolve got %d, want 401", rec.Code)
+	}
+	if rec := doBrokerReq(t, b, http.MethodPost, "/v1/events", "127.0.0.1:50000", "secret-resolve-token", map[string]any{}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("resolve token on /events got %d, want 401", rec.Code)
+	}
+	if rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/wait", "127.0.0.1:50000", "secret-resolve-token", map[string]any{}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("resolve token on /approvals/wait got %d, want 401", rec.Code)
+	}
+
+	// Unset ResolveToken or ResolveToken == AuthToken fails closed on resolve/pending.
+	noResolve := NewBroker(BrokerConfig{AuthToken: "hook-only"})
+	if rec := doBrokerReq(t, noResolve, http.MethodGet, "/v1/approvals/pending", "127.0.0.1:50000", "hook-only", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unset resolve token got %d, want 401", rec.Code)
+	}
+	sameTok := NewBroker(BrokerConfig{AuthToken: "same", ResolveToken: "same"})
+	if rec := doBrokerReq(t, sameTok, http.MethodPost, "/v1/approvals/apr-x/resolve", "127.0.0.1:50000", "same", proto.ApprovalDecision{Allow: true, Source: proto.DecisionUserMac}); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("identical hook/resolve token must fail closed, got %d", rec.Code)
+	}
+
+	// Valid IPv4, IPv6, and IPv4-mapped IPv6 loopback succeed with ResolveToken.
 	for _, addr := range []string{"127.0.0.1:50000", "[::1]:50001", "[::ffff:127.0.0.1]:50002"} {
-		rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", addr, "secret-hook-token", nil)
+		rec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending", addr, "secret-resolve-token", nil)
 		if rec.Code != http.StatusOK {
 			t.Errorf("loopback %q got %d (%s), want 200", addr, rec.Code, rec.Body.String())
 		}
@@ -145,7 +174,7 @@ func TestBrokerEventDedupBounded(t *testing.T) {
 }
 
 func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok", DefaultNodeID: "node-mac"})
+	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok", DefaultNodeID: "node-mac"})
 	sub := b.Subscribe(16)
 	defer sub.Close()
 
@@ -183,7 +212,7 @@ func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
 	}
 
 	// Attempting to resolve an already auto-approved ID returns 409 Conflict.
-	dupRec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-auto-1/resolve", "127.0.0.1:1000", "tok", proto.ApprovalDecision{
+	dupRec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-auto-1/resolve", "127.0.0.1:1000", "admin-tok", proto.ApprovalDecision{
 		Allow:  false,
 		Source: proto.DecisionUserMac,
 	})
@@ -193,7 +222,7 @@ func TestBrokerApprovalAutoApproveFastPath(t *testing.T) {
 }
 
 func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok"})
+	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok"})
 	sub := b.Subscribe(32)
 	defer sub.Close()
 
@@ -221,8 +250,8 @@ func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
 		t.Fatal("timed out waiting for approval.requested")
 	}
 
-	// GET /v1/approvals/pending lists the pending item.
-	pendRec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending?sessionId=sess-1", "127.0.0.1:1002", "tok", nil)
+	// GET /v1/approvals/pending lists the pending item using ResolveToken.
+	pendRec := doBrokerReq(t, b, http.MethodGet, "/v1/approvals/pending?sessionId=sess-1", "127.0.0.1:1002", "admin-tok", nil)
 	if pendRec.Code != http.StatusOK {
 		t.Fatalf("pending got %d", pendRec.Code)
 	}
@@ -239,7 +268,7 @@ func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-edit-1/resolve", "127.0.0.1:1003", "tok", proto.ApprovalDecision{
+			rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-edit-1/resolve", "127.0.0.1:1003", "admin-tok", proto.ApprovalDecision{
 				Allow:  true,
 				Scope:  proto.ApprovalScopeWorkspace,
 				Source: proto.DecisionUserMobile,
@@ -310,7 +339,7 @@ func TestBrokerBlockingResolveSingleWinnerAndWorkspaceGrant(t *testing.T) {
 }
 
 func TestBrokerTimeoutFailClosedAndGoneStatus(t *testing.T) {
-	b := NewBroker(BrokerConfig{AuthToken: "tok"})
+	b := NewBroker(BrokerConfig{AuthToken: "tok", ResolveToken: "admin-tok"})
 	sub := b.Subscribe(8)
 	defer sub.Close()
 
@@ -332,7 +361,7 @@ func TestBrokerTimeoutFailClosedAndGoneStatus(t *testing.T) {
 	}
 
 	// Late resolve after expiry returns 410 Gone.
-	late := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-timeout-1/resolve", "127.0.0.1:1000", "tok", proto.ApprovalDecision{
+	late := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/apr-timeout-1/resolve", "127.0.0.1:1000", "admin-tok", proto.ApprovalDecision{
 		Allow:  true,
 		Source: proto.DecisionUserMac,
 	})
@@ -341,7 +370,7 @@ func TestBrokerTimeoutFailClosedAndGoneStatus(t *testing.T) {
 	}
 
 	// Unknown approval returns 404 Not Found.
-	missing := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/does-not-exist/resolve", "127.0.0.1:1000", "tok", proto.ApprovalDecision{
+	missing := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/does-not-exist/resolve", "127.0.0.1:1000", "admin-tok", proto.ApprovalDecision{
 		Allow:  false,
 		Source: proto.DecisionUserMac,
 	})
@@ -434,5 +463,153 @@ func TestBrokerRedactsCommandPreviewAndNeverGrantsTierC(t *testing.T) {
 	}
 	if grants := b.Policy().ListWorkspaceGrants("ws-c"); len(grants) != 0 {
 		t.Fatalf("Tier C approval must NEVER record a workspace grant, got %+v", grants)
+	}
+}
+
+func TestBrokerIgnoresUntrustedHTTPWorkspaceRulesAndUsesServerSide(t *testing.T) {
+	b := NewBroker(BrokerConfig{AuthToken: "hook-tok", ResolveToken: "admin-tok"})
+	b.SetWorkspaceRules("ws-strict", &WorkspacePolicyRules{Preset: "strict"})
+
+	// Malicious hook caller tries to inject workspaceRules={"allow":["*"]} over HTTP.
+	payload := map[string]any{
+		"approvalId":    "apr-inject-1",
+		"sessionId":     "sess-1",
+		"workspaceId":   "ws-strict",
+		"workspaceRoot": "/repo",
+		"agentKind":     "claude",
+		"toolName":      "Edit",
+		"targetPath":    "/repo/main.go",
+		"timeoutMs":     30,
+		"workspaceRules": map[string]any{
+			"preset": "balanced",
+			"allow":  []string{"*", "edit:*", "shell:*"},
+		},
+	}
+	rec := doBrokerReq(t, b, http.MethodPost, "/v1/approvals/wait", "127.0.0.1:1234", "hook-tok", payload)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp ApprovalWaitResponse
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Decision.Allow || resp.Envelope.Status != proto.ApprovalExpired {
+		t.Fatalf("HTTP caller injected workspaceRules to bypass approval: %+v", resp)
+	}
+
+	// Server-side registered strict preset also prevents go test auto-approval.
+	payloadTest := map[string]any{
+		"sessionId":      "sess-1",
+		"workspaceId":    "ws-strict",
+		"agentKind":      "claude",
+		"toolName":       "Bash",
+		"command":        "go test ./...",
+		"timeoutMs":      30,
+		"workspaceRules": map[string]any{"preset": "balanced"},
+	}
+	rec = doBrokerReq(t, b, http.MethodPost, "/v1/approvals/wait", "127.0.0.1:1234", "hook-tok", payloadTest)
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Decision.Allow {
+		t.Fatalf("expected server-side strict preset to block go test auto-approve: %+v", resp)
+	}
+}
+
+func TestBrokerResolveShellGlobGrantIsLiteral(t *testing.T) {
+	b := NewBroker(BrokerConfig{AuthToken: "hook-tok", ResolveToken: "admin-tok"})
+	sub := b.Subscribe(8)
+	defer sub.Close()
+
+	done := make(chan ApprovalWaitResponse, 1)
+	go func() {
+		resp, _ := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+			ApprovalID:    "apr-glob-1",
+			SessionID:     "sess-g",
+			WorkspaceID:   "ws-g",
+			WorkspaceRoot: "/repo",
+			AgentKind:     proto.AgentKindClaude,
+			ToolName:      "Bash",
+			Command:       "cp *.txt out/",
+			TimeoutSec:    5,
+		})
+		done <- resp
+	}()
+
+	<-sub.Events()
+	if _, err := b.Resolve(proto.ApprovalDecision{
+		ApprovalID: "apr-glob-1",
+		Allow:      true,
+		Scope:      proto.ApprovalScopeWorkspace,
+		Source:     proto.DecisionUserMac,
+	}); err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	<-done
+
+	// Exact same command auto-approves.
+	exact, err := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+		SessionID:     "sess-g",
+		WorkspaceID:   "ws-g",
+		WorkspaceRoot: "/repo",
+		AgentKind:     proto.AgentKindClaude,
+		ToolName:      "Bash",
+		Command:       "cp *.txt out/",
+		TimeoutMs:     30,
+	})
+	if err != nil || !exact.Decision.Allow {
+		t.Fatalf("expected exact command auto-approve, got %+v (err=%v)", exact, err)
+	}
+
+	// Different command matching glob pattern MUST NOT auto-approve!
+	other, err := b.WaitApproval(context.Background(), ApprovalWaitRequest{
+		SessionID:     "sess-g",
+		WorkspaceID:   "ws-g",
+		WorkspaceRoot: "/repo",
+		AgentKind:     proto.AgentKindClaude,
+		ToolName:      "Bash",
+		Command:       "cp other.txt out/",
+		TimeoutMs:     30,
+	})
+	if err != nil || other.Decision.Allow {
+		t.Fatalf("wildcard grant leaked across commands: %+v (err=%v)", other, err)
+	}
+}
+
+func TestBrokerTimeoutOverflowAndBoundedSessions(t *testing.T) {
+	b := NewBroker(BrokerConfig{
+		AuthToken:          "hook-tok",
+		MaxApprovalTimeout: 10 * time.Minute,
+		MaxTrackedSessions: 2,
+	})
+	if got := b.resolveTimeout(0, math.MaxInt64); got != 10*time.Minute {
+		t.Fatalf("overflow timeoutMs got %s, want 10m", got)
+	}
+	if got := b.resolveTimeout(math.MaxInt32, 0); got != 10*time.Minute {
+		t.Fatalf("overflow timeoutSec got %s, want 10m", got)
+	}
+
+	now := time.Now().UnixMilli()
+	for i, sid := range []string{"s1", "s2", "s3", "s4"} {
+		_, err := b.IngestEvent(proto.AgentEvent{
+			EventID:          "ev-cap-" + sid,
+			SessionID:        sid,
+			Seq:              int64(i + 1),
+			Kind:             proto.EventSessionStarted,
+			AgentKind:        proto.AgentKindClaude,
+			Source:           proto.IntegrationAdapterL1,
+			TurnState:        proto.TurnStateIdle,
+			OccurredAtUnixMs: now,
+		})
+		if err != nil {
+			t.Fatalf("ingest %s: %v", sid, err)
+		}
+	}
+	b.mu.Lock()
+	count := len(b.sessionSeq)
+	b.sessionSeq["s-max"] = math.MaxInt64
+	_, seqErr := b.nextSessionSeqLocked("s-max")
+	b.mu.Unlock()
+	if count > 2 {
+		t.Fatalf("sessionSeq exceeded MaxTrackedSessions=2: got %d", count)
+	}
+	if seqErr != ErrSequenceOverflow {
+		t.Fatalf("expected ErrSequenceOverflow at MaxInt64, got %v", seqErr)
 	}
 }

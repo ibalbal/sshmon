@@ -359,10 +359,22 @@ func TestRedactPreview(t *testing.T) {
 			mustHave: []string{"password=[REDACTED]", "api_key=[REDACTED]", "token:[REDACTED]"},
 		},
 		{
-			name:     "url userinfo credentials",
-			input:    "git clone https://alice:supersecret@github.com/org/repo.git",
-			mustNot:  []string{"supersecret", "alice:supersecret"},
-			mustHave: []string{"https://[REDACTED]@github.com/org/repo.git"},
+			name:     "prefixed env secret keys",
+			input:    `AIRTTY_HOOK_TOKEN=hookTok99 GITHUB_TOKEN=ghTok88 DB_PASSWORD="p@ss word" AWS_SECRET_ACCESS_KEY=myAwsSecretValue123 X-API-KEY: hdrVal`,
+			mustNot:  []string{"hookTok99", "ghTok88", "p@ss word", "myAwsSecretValue123", "hdrVal"},
+			mustHave: []string{"AIRTTY_HOOK_TOKEN=[REDACTED]", "GITHUB_TOKEN=[REDACTED]", "DB_PASSWORD=[REDACTED]", "AWS_SECRET_ACCESS_KEY=[REDACTED]", "X-API-KEY: [REDACTED]"},
+		},
+		{
+			name:     "url userinfo credentials and token-only url",
+			input:    "git clone https://alice:supersecret@github.com/org/repo.git && curl https://patTokenSecret99@api.example.com/v1",
+			mustNot:  []string{"supersecret", "alice:supersecret", "patTokenSecret99"},
+			mustHave: []string{"https://[REDACTED]@github.com/org/repo.git", "https://[REDACTED]@api.example.com/v1"},
+		},
+		{
+			name:     "slash-bearing aws secret access key",
+			input:    "key wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY end",
+			mustNot:  []string{"wJalrXUtnFEMI", "bPxRfiCYEXAMPLEKEY"},
+			mustHave: []string{"key [REDACTED] end"},
 		},
 		{
 			name:     "jwt and pem block",

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/netip"
@@ -26,6 +27,7 @@ const (
 	defaultBrokerMaxTimeout      = 10 * time.Minute
 	defaultBrokerMaxEventDedup   = 4096
 	defaultBrokerMaxResolved     = 2048
+	defaultBrokerMaxSessions     = 4096
 	defaultBrokerMaxBodyBytes    = 256 * 1024
 	defaultBrokerSubBuffer       = 64
 )
@@ -37,17 +39,29 @@ var (
 	ErrApprovalExpired         = errors.New("approval expired")
 	ErrApprovalDuplicateID     = errors.New("approval id already exists")
 	ErrInvalidRequest          = errors.New("invalid request")
+	ErrSequenceOverflow        = errors.New("session sequence overflow")
 )
 
 // BrokerConfig configures a loopback Approval & Event Broker.
+//
+// Security separation:
+//   - AuthToken authorizes unprivileged session hook callbacks
+//     (POST /v1/events and POST /v1/approvals/wait).
+//   - ResolveToken authorizes privileged operator/control endpoints
+//     (POST /v1/approvals/{id}/resolve and GET /v1/approvals/pending).
+//     If ResolveToken is unset, resolve/pending HTTP endpoints fail closed (401).
+//     If ResolveToken matches AuthToken, callers should configure distinct tokens;
+//     the broker rejects identical tokens on resolve/pending fail-closed as well.
 type BrokerConfig struct {
 	AuthToken              string
+	ResolveToken           string
 	Policy                 *PolicyEngine
 	DefaultNodeID          string
 	DefaultApprovalTimeout time.Duration
 	MaxApprovalTimeout     time.Duration
 	MaxEventDedup          int
 	MaxResolvedHistory     int
+	MaxTrackedSessions     int
 	MaxRequestBodyBytes    int64
 	SubscriberBuffer       int
 	Now                    func() time.Time
@@ -61,6 +75,9 @@ type EventIngestResponse struct {
 }
 
 // ApprovalWaitRequest is accepted by POST /v1/approvals/wait.
+// WorkspaceRules is tagged json:"-" so untrusted HTTP hook callers can never
+// inject or weaken workspace policy rules over the wire; configure rules
+// server-side via Broker.SetWorkspaceRules.
 type ApprovalWaitRequest struct {
 	ApprovalID     string                `json:"approvalId,omitempty"`
 	SessionID      string                `json:"sessionId"`
@@ -75,7 +92,7 @@ type ApprovalWaitRequest struct {
 	TargetPath     string                `json:"targetPath,omitempty"`
 	TimeoutSec     int                   `json:"timeoutSec,omitempty"`
 	TimeoutMs      int64                 `json:"timeoutMs,omitempty"`
-	WorkspaceRules *WorkspacePolicyRules `json:"workspaceRules,omitempty"`
+	WorkspaceRules *WorkspacePolicyRules `json:"-"`
 }
 
 // ApprovalWaitResponse is returned by POST /v1/approvals/wait once resolved,
@@ -104,6 +121,35 @@ type BrokerStats struct {
 type sessionSeqKey struct {
 	sessionID string
 	seq       int64
+}
+
+// boundedRing is a fixed-capacity circular FIFO queue that overwrites slots in
+// place so evicted entries are immediately releasable by GC.
+type boundedRing[T comparable] struct {
+	buf   []T
+	head  int
+	count int
+}
+
+func newBoundedRing[T comparable](capacity int) boundedRing[T] {
+	if capacity <= 0 {
+		capacity = 1
+	}
+	return boundedRing[T]{buf: make([]T, capacity)}
+}
+
+func (r *boundedRing[T]) push(val T) (evicted T, didEvict bool) {
+	if r.count == len(r.buf) {
+		evicted = r.buf[r.head]
+		didEvict = true
+		r.buf[r.head] = val
+		r.head = (r.head + 1) % len(r.buf)
+		return evicted, true
+	}
+	idx := (r.head + r.count) % len(r.buf)
+	r.buf[idx] = val
+	r.count++
+	return evicted, false
 }
 
 type pendingApproval struct {
@@ -146,32 +192,33 @@ func (s *Subscription) Close() {
 // Broker is a thread-safe loopback approval & event broker implementing http.Handler.
 // Lock hierarchy: mu -> subMu (never reverse). subMu only performs non-blocking channel ops.
 type Broker struct {
-	authToken          []byte
-	policy             *PolicyEngine
-	defaultNodeID      string
-	defaultTimeout     time.Duration
-	maxTimeout         time.Duration
-	maxEventDedup      int
-	maxResolvedHistory int
-	maxBodyBytes       int64
-	subscriberBuffer   int
-	now                func() time.Time
-	mux                *http.ServeMux
+	authToken        []byte
+	resolveToken     []byte
+	policy           *PolicyEngine
+	defaultNodeID    string
+	defaultTimeout   time.Duration
+	maxTimeout       time.Duration
+	maxBodyBytes     int64
+	subscriberBuffer int
+	now              func() time.Time
+	mux              *http.ServeMux
 
-	mu            sync.Mutex
-	pending       map[string]*pendingApproval
-	resolved      map[string]proto.ApprovalStatus
-	resolvedOrder []string
-	eventIDSet    map[string]struct{}
-	eventIDOrder  []string
-	seqSet        map[sessionSeqKey]struct{}
-	seqOrder      []sessionSeqKey
-	sessionSeq    map[string]int64
-	autoApproved  uint64
-	approved      uint64
-	denied        uint64
-	expired       uint64
-	idCounter     atomic.Uint64
+	mu             sync.Mutex
+	pending        map[string]*pendingApproval
+	resolved       map[string]proto.ApprovalStatus
+	resolvedRing   boundedRing[string]
+	eventIDSet     map[string]struct{}
+	eventIDRing    boundedRing[string]
+	seqSet         map[sessionSeqKey]struct{}
+	seqRing        boundedRing[sessionSeqKey]
+	sessionSeq     map[string]int64
+	sessionSeqRing boundedRing[string]
+	workspaceRules map[string]*WorkspacePolicyRules
+	autoApproved   uint64
+	approved       uint64
+	denied         uint64
+	expired        uint64
+	idCounter      atomic.Uint64
 
 	subMu        sync.RWMutex
 	nextSubID    uint64
@@ -204,6 +251,10 @@ func NewBroker(cfg BrokerConfig) *Broker {
 	if maxRes <= 0 {
 		maxRes = defaultBrokerMaxResolved
 	}
+	maxSess := cfg.MaxTrackedSessions
+	if maxSess <= 0 {
+		maxSess = defaultBrokerMaxSessions
+	}
 	maxBody := cfg.MaxRequestBodyBytes
 	if maxBody <= 0 {
 		maxBody = defaultBrokerMaxBodyBytes
@@ -217,49 +268,67 @@ func NewBroker(cfg BrokerConfig) *Broker {
 		nowFn = time.Now
 	}
 
+	hookTok := []byte(cfg.AuthToken)
+	resTok := []byte(cfg.ResolveToken)
+	// Defense-in-depth: refuse identical hook & resolve tokens so an agent holding
+	// AIRTTY_HOOK_TOKEN can never self-approve via misconfiguration.
+	if len(hookTok) > 0 && len(resTok) == len(hookTok) && subtle.ConstantTimeCompare(hookTok, resTok) == 1 {
+		resTok = nil
+	}
+
 	b := &Broker{
-		authToken:          []byte(cfg.AuthToken),
-		policy:             pol,
-		defaultNodeID:      strings.TrimSpace(cfg.DefaultNodeID),
-		defaultTimeout:     defTO,
-		maxTimeout:         maxTO,
-		maxEventDedup:      maxDedup,
-		maxResolvedHistory: maxRes,
-		maxBodyBytes:       maxBody,
-		subscriberBuffer:   subBuf,
-		now:                nowFn,
-		pending:            make(map[string]*pendingApproval),
-		resolved:           make(map[string]proto.ApprovalStatus),
-		eventIDSet:         make(map[string]struct{}),
-		seqSet:             make(map[sessionSeqKey]struct{}),
-		sessionSeq:         make(map[string]int64),
-		subscribers:        make(map[uint64]*Subscription),
+		authToken:        hookTok,
+		resolveToken:     resTok,
+		policy:           pol,
+		defaultNodeID:    strings.TrimSpace(cfg.DefaultNodeID),
+		defaultTimeout:   defTO,
+		maxTimeout:       maxTO,
+		maxBodyBytes:     maxBody,
+		subscriberBuffer: subBuf,
+		now:              nowFn,
+		pending:          make(map[string]*pendingApproval),
+		resolved:         make(map[string]proto.ApprovalStatus),
+		resolvedRing:     newBoundedRing[string](maxRes),
+		eventIDSet:       make(map[string]struct{}),
+		eventIDRing:      newBoundedRing[string](maxDedup),
+		seqSet:           make(map[sessionSeqKey]struct{}),
+		seqRing:          newBoundedRing[sessionSeqKey](maxDedup),
+		sessionSeq:       make(map[string]int64),
+		sessionSeqRing:   newBoundedRing[string](maxSess),
+		workspaceRules:   make(map[string]*WorkspacePolicyRules),
+		subscribers:      make(map[uint64]*Subscription),
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /v1/events", b.handlePostEvent)
-	mux.HandleFunc("POST /v1/approvals/wait", b.handleWaitApproval)
-	mux.HandleFunc("POST /v1/approvals/{id}/resolve", b.handleResolveApproval)
-	mux.HandleFunc("GET /v1/approvals/pending", b.handleListPending)
+	mux.HandleFunc("POST /v1/events", b.requireToken(b.authToken, b.handlePostEvent))
+	mux.HandleFunc("POST /v1/approvals/wait", b.requireToken(b.authToken, b.handleWaitApproval))
+	mux.HandleFunc("POST /v1/approvals/{id}/resolve", b.requireToken(b.resolveToken, b.handleResolveApproval))
+	mux.HandleFunc("GET /v1/approvals/pending", b.requireToken(b.resolveToken, b.handleListPending))
 	b.mux = mux
 	return b
 }
 
-// Handler returns the http.Handler wrapped with loopback and Bearer token guards.
+func (b *Broker) requireToken(expected []byte, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !authorizeBearerToken(r.Header.Get("Authorization"), expected) {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="airtty-broker"`)
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// Handler returns the http.Handler wrapped with loopback and scoped Bearer token guards.
 func (b *Broker) Handler() http.Handler {
 	return b
 }
 
-// ServeHTTP enforces loopback RemoteAddr and constant-time Bearer token auth
-// before routing to broker endpoints.
+// ServeHTTP enforces loopback RemoteAddr defense-in-depth before dispatching to
+// token-scoped route handlers.
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !isLoopbackRemoteAddr(r.RemoteAddr) {
 		writeJSONError(w, http.StatusForbidden, "forbidden: loopback client required")
-		return
-	}
-	if !b.authorizeBearer(r.Header.Get("Authorization")) {
-		w.Header().Set("WWW-Authenticate", `Bearer realm="airtty-broker"`)
-		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
 	b.mux.ServeHTTP(w, r)
@@ -268,6 +337,33 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Policy returns the underlying PolicyEngine used by the Broker.
 func (b *Broker) Policy() *PolicyEngine {
 	return b.policy
+}
+
+// SetWorkspaceRules registers or clears trusted server-side WorkspacePolicyRules
+// for workspaceID. HTTP hook callers cannot modify these rules.
+func (b *Broker) SetWorkspaceRules(workspaceID string, rules *WorkspacePolicyRules) {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rules == nil {
+		delete(b.workspaceRules, ws)
+		return
+	}
+	b.workspaceRules[ws] = rules.Clone()
+}
+
+// WorkspaceRules returns a defensive copy of the registered rules for workspaceID.
+func (b *Broker) WorkspaceRules(workspaceID string) *WorkspacePolicyRules {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.workspaceRules[ws].Clone()
 }
 
 // Subscribe registers a non-blocking event subscriber. If bufferSize <= 0, the
@@ -353,9 +449,7 @@ func (b *Broker) IngestEvent(ev proto.AgentEvent) (bool, error) {
 			return true, nil
 		}
 		b.recordSeqDedupLocked(sk)
-		if ev.Seq > b.sessionSeq[ev.SessionID] {
-			b.sessionSeq[ev.SessionID] = ev.Seq
-		}
+		b.observeSessionSeqLocked(ev.SessionID, ev.Seq)
 	}
 	b.recordEventIDDedupLocked(ev.EventID)
 	b.publish(ev)
@@ -393,22 +487,28 @@ func (b *Broker) WaitApproval(ctx context.Context, req ApprovalWaitRequest) (App
 	if approvalID == "" {
 		approvalID = b.newID("apr")
 	}
+	wsID := strings.TrimSpace(req.WorkspaceID)
 	timeout := b.resolveTimeout(req.TimeoutSec, req.TimeoutMs)
 
+	rules := req.WorkspaceRules
+	if rules == nil && wsID != "" {
+		rules = b.WorkspaceRules(wsID)
+	}
+
 	verdict := b.policy.EvaluateForWorkspace(
-		req.WorkspaceID,
+		wsID,
 		toolName,
 		req.Command,
 		req.TargetPath,
 		req.WorkspaceRoot,
-		req.WorkspaceRules,
+		rules,
 	)
 
 	nowMs := b.now().UnixMilli()
 	env := proto.ApprovalEnvelope{
 		ApprovalID:             approvalID,
 		SessionID:              sessionID,
-		WorkspaceID:            strings.TrimSpace(req.WorkspaceID),
+		WorkspaceID:            wsID,
 		NodeID:                 nodeID,
 		AgentKind:              req.AgentKind,
 		ToolName:               toolName,
@@ -436,9 +536,12 @@ func (b *Broker) WaitApproval(ctx context.Context, req ApprovalWaitRequest) (App
 		return ApprovalWaitResponse{}, ErrApprovalDuplicateID
 	}
 
-	// Emit canonical approval.requested audit event.
-	reqEv := b.buildApprovalEventLocked(proto.EventApprovalRequested, src, proto.TurnStateWaitingApproval, env, nowMs,
+	reqEv, err := b.buildApprovalEventLocked(proto.EventApprovalRequested, src, proto.TurnStateWaitingApproval, env, nowMs,
 		fmt.Sprintf("%s %s", env.ToolName, env.CommandPreviewRedacted))
+	if err != nil {
+		b.mu.Unlock()
+		return ApprovalWaitResponse{}, err
+	}
 	b.publish(reqEv)
 
 	// Fast path: Tier A / workspace-rule auto-approval (no blocking).
@@ -456,9 +559,10 @@ func (b *Broker) WaitApproval(ctx context.Context, req ApprovalWaitRequest) (App
 		}
 		b.recordResolvedLocked(approvalID, proto.ApprovalAutoApproved)
 		b.autoApproved++
-		resEv := b.buildApprovalEventLocked(proto.EventApprovalResolved, src, proto.TurnStateToolRunning, resolvedEnv, nowMs,
-			fmt.Sprintf("auto-approved (%s)", verdict.RuleID))
-		b.publish(resEv)
+		if resEv, seqErr := b.buildApprovalEventLocked(proto.EventApprovalResolved, src, proto.TurnStateToolRunning, resolvedEnv, nowMs,
+			fmt.Sprintf("auto-approved (%s)", verdict.RuleID)); seqErr == nil {
+			b.publish(resEv)
+		}
 		b.mu.Unlock()
 		return ApprovalWaitResponse{
 			Envelope: resolvedEnv,
@@ -564,21 +668,25 @@ func (b *Broker) Resolve(decision proto.ApprovalDecision) (proto.ApprovalEnvelop
 	b.recordResolvedLocked(decision.ApprovalID, status)
 
 	// Record scoped in-memory workspace grant only for Tier B approvals (never Tier C).
+	// Use strictly literal matching so glob metacharacters ('*', '?') in approved
+	// shell commands or tool names never widen into arbitrary wildcards.
 	if decision.Allow &&
 		decision.EffectiveScope() == proto.ApprovalScopeWorkspace &&
 		entry.envelope.WorkspaceID != "" &&
 		entry.envelope.PolicyTier == proto.PolicyTierBAsk {
 		cat := classifyToolCategory(entry.envelope.ToolName, entry.rawCommand)
-		cmdPat := ""
-		if cat == catShell {
-			cmdPat = entry.rawCommand
+		matchCmd := cat == catShell
+		cmdLiteral := ""
+		if matchCmd {
+			cmdLiteral = entry.rawCommand
 		}
-		b.policy.GrantWorkspaceAllow(entry.envelope.WorkspaceID, entry.envelope.ToolName, cmdPat)
+		b.policy.GrantWorkspaceAllowLiteral(entry.envelope.WorkspaceID, entry.envelope.ToolName, cmdLiteral, matchCmd)
 	}
 
-	resEv := b.buildApprovalEventLocked(proto.EventApprovalResolved, entry.source, nextTurn, entry.envelope, nowMs,
-		fmt.Sprintf("%s by %s", summary, decision.Source))
-	b.publish(resEv)
+	if resEv, err := b.buildApprovalEventLocked(proto.EventApprovalResolved, entry.source, nextTurn, entry.envelope, nowMs,
+		fmt.Sprintf("%s by %s", summary, decision.Source)); err == nil {
+		b.publish(resEv)
+	}
 	close(entry.done)
 
 	return entry.envelope, nil
@@ -588,7 +696,6 @@ func (b *Broker) expirePending(entry *pendingApproval, reason string) (proto.App
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if entry.resolved {
-		// Another goroutine won the single-winner race just before timer/cancel fired.
 		return entry.envelope, entry.decision
 	}
 	nowMs := b.now().UnixMilli()
@@ -616,8 +723,9 @@ func (b *Broker) finishExpiredLocked(entry *pendingApproval, nowMs int64, reason
 	b.recordResolvedLocked(entry.envelope.ApprovalID, proto.ApprovalExpired)
 	b.expired++
 
-	resEv := b.buildApprovalEventLocked(proto.EventApprovalResolved, entry.source, proto.TurnStateThinking, entry.envelope, nowMs, reason)
-	b.publish(resEv)
+	if resEv, err := b.buildApprovalEventLocked(proto.EventApprovalResolved, entry.source, proto.TurnStateThinking, entry.envelope, nowMs, reason); err == nil {
+		b.publish(resEv)
+	}
 	close(entry.done)
 }
 
@@ -680,11 +788,16 @@ func (b *Broker) handleWaitApproval(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Never trust caller-supplied workspace rules over HTTP hook endpoints.
+	req.WorkspaceRules = nil
+
 	resp, err := b.WaitApproval(r.Context(), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrApprovalDuplicateID):
 			writeJSONError(w, http.StatusConflict, err.Error())
+		case errors.Is(err, ErrSequenceOverflow):
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
 		default:
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 		}
@@ -746,7 +859,6 @@ func (b *Broker) decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any)
 	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("invalid json payload: %w", err)
 	}
-	// Reject trailing garbage after the first JSON value.
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
 		return errors.New("unexpected trailing data in json body")
@@ -756,8 +868,8 @@ func (b *Broker) decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any)
 
 // --- Internal helpers ---
 
-func (b *Broker) authorizeBearer(header string) bool {
-	if len(b.authToken) == 0 {
+func authorizeBearerToken(header string, expected []byte) bool {
+	if len(expected) == 0 {
 		return false
 	}
 	h := strings.TrimSpace(header)
@@ -766,10 +878,10 @@ func (b *Broker) authorizeBearer(header string) bool {
 		return false
 	}
 	provided := []byte(strings.TrimSpace(h[len(prefix):]))
-	if len(provided) != len(b.authToken) {
+	if len(provided) != len(expected) {
 		return false
 	}
-	return subtle.ConstantTimeCompare(provided, b.authToken) == 1
+	return subtle.ConstantTimeCompare(provided, expected) == 1
 }
 
 func isLoopbackRemoteAddr(remoteAddr string) bool {
@@ -790,23 +902,67 @@ func isLoopbackRemoteAddr(remoteAddr string) bool {
 	return addr.Unmap().IsLoopback()
 }
 
+// resolveTimeout clamps requested timeouts BEFORE multiplying into time.Duration
+// to prevent signed int64 overflow wrap-around.
 func (b *Broker) resolveTimeout(timeoutSec int, timeoutMs int64) time.Duration {
-	var d time.Duration
 	switch {
 	case timeoutMs > 0:
-		d = time.Duration(timeoutMs) * time.Millisecond
+		maxMs := b.maxTimeout.Milliseconds()
+		if maxMs <= 0 {
+			maxMs = 1
+		}
+		if timeoutMs >= maxMs {
+			return b.maxTimeout
+		}
+		return time.Duration(timeoutMs) * time.Millisecond
 	case timeoutSec > 0:
-		d = time.Duration(timeoutSec) * time.Second
+		maxSec := int64(b.maxTimeout / time.Second)
+		if maxSec <= 0 {
+			return b.maxTimeout
+		}
+		if int64(timeoutSec) >= maxSec {
+			return b.maxTimeout
+		}
+		return time.Duration(timeoutSec) * time.Second
 	default:
-		d = b.defaultTimeout
+		if b.defaultTimeout > b.maxTimeout {
+			return b.maxTimeout
+		}
+		if b.defaultTimeout < time.Millisecond {
+			return time.Millisecond
+		}
+		return b.defaultTimeout
 	}
-	if d > b.maxTimeout {
-		return b.maxTimeout
+}
+
+func (b *Broker) observeSessionSeqLocked(sessionID string, seq int64) {
+	if cur, exists := b.sessionSeq[sessionID]; exists {
+		if seq > cur {
+			b.sessionSeq[sessionID] = seq
+		}
+		return
 	}
-	if d < time.Millisecond {
-		return time.Millisecond
+	if evicted, didEvict := b.sessionSeqRing.push(sessionID); didEvict {
+		delete(b.sessionSeq, evicted)
 	}
-	return d
+	b.sessionSeq[sessionID] = seq
+}
+
+func (b *Broker) nextSessionSeqLocked(sessionID string) (int64, error) {
+	cur, exists := b.sessionSeq[sessionID]
+	if !exists {
+		if evicted, didEvict := b.sessionSeqRing.push(sessionID); didEvict {
+			delete(b.sessionSeq, evicted)
+		}
+		b.sessionSeq[sessionID] = 1
+		return 1, nil
+	}
+	if cur == math.MaxInt64 {
+		return 0, ErrSequenceOverflow
+	}
+	next := cur + 1
+	b.sessionSeq[sessionID] = next
+	return next, nil
 }
 
 func (b *Broker) buildApprovalEventLocked(
@@ -816,9 +972,11 @@ func (b *Broker) buildApprovalEventLocked(
 	env proto.ApprovalEnvelope,
 	nowMs int64,
 	summary string,
-) proto.AgentEvent {
-	b.sessionSeq[env.SessionID]++
-	seq := b.sessionSeq[env.SessionID]
+) (proto.AgentEvent, error) {
+	seq, err := b.nextSessionSeqLocked(env.SessionID)
+	if err != nil {
+		return proto.AgentEvent{}, err
+	}
 	evID := b.newID("evt")
 	b.recordEventIDDedupLocked(evID)
 	b.recordSeqDedupLocked(sessionSeqKey{sessionID: env.SessionID, seq: seq})
@@ -836,33 +994,27 @@ func (b *Broker) buildApprovalEventLocked(
 		SummaryRedacted:  proto.RedactPreview(summary, proto.DefaultMaxSummaryRunes),
 		OccurredAtUnixMs: nowMs,
 		Approval:         &envCopy,
-	}
+	}, nil
 }
 
 func (b *Broker) recordEventIDDedupLocked(id string) {
 	if _, exists := b.eventIDSet[id]; exists {
 		return
 	}
-	if len(b.eventIDOrder) >= b.maxEventDedup {
-		evict := b.eventIDOrder[0]
-		b.eventIDOrder = b.eventIDOrder[1:]
-		delete(b.eventIDSet, evict)
+	if evicted, didEvict := b.eventIDRing.push(id); didEvict {
+		delete(b.eventIDSet, evicted)
 	}
 	b.eventIDSet[id] = struct{}{}
-	b.eventIDOrder = append(b.eventIDOrder, id)
 }
 
 func (b *Broker) recordSeqDedupLocked(k sessionSeqKey) {
 	if _, exists := b.seqSet[k]; exists {
 		return
 	}
-	if len(b.seqOrder) >= b.maxEventDedup {
-		evict := b.seqOrder[0]
-		b.seqOrder = b.seqOrder[1:]
-		delete(b.seqSet, evict)
+	if evicted, didEvict := b.seqRing.push(k); didEvict {
+		delete(b.seqSet, evicted)
 	}
 	b.seqSet[k] = struct{}{}
-	b.seqOrder = append(b.seqOrder, k)
 }
 
 func (b *Broker) recordResolvedLocked(id string, status proto.ApprovalStatus) {
@@ -870,13 +1022,10 @@ func (b *Broker) recordResolvedLocked(id string, status proto.ApprovalStatus) {
 		b.resolved[id] = status
 		return
 	}
-	if len(b.resolvedOrder) >= b.maxResolvedHistory {
-		evict := b.resolvedOrder[0]
-		b.resolvedOrder = b.resolvedOrder[1:]
-		delete(b.resolved, evict)
+	if evicted, didEvict := b.resolvedRing.push(id); didEvict {
+		delete(b.resolved, evicted)
 	}
 	b.resolved[id] = status
-	b.resolvedOrder = append(b.resolvedOrder, id)
 }
 
 func (b *Broker) newID(prefix string) string {

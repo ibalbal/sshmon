@@ -638,10 +638,10 @@ var (
 	pemBlockRegex   = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	pemHeaderRegex  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[^\s]*`)
 	bearerAuthRegex = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{4,}`)
-	urlCredsRegex   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^\s/@:]+:[^\s/@]+)@`)
+	urlCredsRegex   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)([^\s/@]+)@`)
 	jwtRegex        = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b`)
 	keyPrefixRegex  = regexp.MustCompile(`\b(?:sk-(?:proj-|live-|test-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{10,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`)
-	kvSecretRegex   = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|auth[_-]?token)(\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s;,&|)]+)`)
+	kvSecretRegex   = regexp.MustCompile(`(?i)\b((?:[A-Za-z0-9_-]*[_-])?(?:password|passwd|pwd|secret[_-]?access[_-]?key|secret|token|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|private[_-]?key|auth[_-]?token|session[_-]?key|signing[_-]?key))(\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s;,&|)]+)`)
 	opaqueWordRegex = regexp.MustCompile(`[A-Za-z0-9_+/=-]{32,}`)
 )
 
@@ -701,8 +701,9 @@ func looksLikeSecretToken(tok string) bool {
 	if strings.Contains(tok, "[REDACTED]") {
 		return false
 	}
-	// Preserve ordinary absolute/relative paths like /Users/foo/bar/baz_qux_file.
-	if strings.Count(tok, "/") >= 2 && !strings.HasSuffix(tok, "=") && !strings.Contains(tok, "+") {
+	// Preserve ordinary absolute filesystem paths (e.g. /Users/foo/bar/file)
+	// unless a token looks like a slash-bearing base64/AWS secret key.
+	if looksLikeFilesystemPath(tok) {
 		return false
 	}
 
@@ -757,6 +758,42 @@ func looksLikeSecretToken(tok string) bool {
 		return true
 	}
 	return false
+}
+
+// looksLikeFilesystemPath distinguishes ordinary file paths such as
+// /Users/alice/workspace/airtty/mesh/proto/agent_protocol from slash-bearing
+// base64/AWS secret keys such as wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY.
+func looksLikeFilesystemPath(tok string) bool {
+	if strings.HasSuffix(tok, "=") || strings.Contains(tok, "+") {
+		return false
+	}
+	slashCount := strings.Count(tok, "/")
+	if slashCount < 2 {
+		return false
+	}
+	// If any segment mixes uppercase, lowercase, and digits with substantial length
+	// (characteristic of base64/AWS secret keys), do not treat as a safe path.
+	for _, seg := range strings.Split(tok, "/") {
+		if len(seg) < 8 {
+			continue
+		}
+		var lo, up, dig bool
+		for i := 0; i < len(seg); i++ {
+			c := seg[i]
+			switch {
+			case c >= 'a' && c <= 'z':
+				lo = true
+			case c >= 'A' && c <= 'Z':
+				up = true
+			case c >= '0' && c <= '9':
+				dig = true
+			}
+		}
+		if lo && up && dig {
+			return false
+		}
+	}
+	return strings.HasPrefix(tok, "/") || slashCount >= 3
 }
 
 func clampBytesUTF8(s string, maxBytes int) string {

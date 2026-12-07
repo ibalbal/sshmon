@@ -2,7 +2,9 @@ package agent
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode"
@@ -29,6 +31,24 @@ type WorkspacePolicyRules struct {
 	AlwaysEscalate []string `json:"alwaysEscalate,omitempty"`
 }
 
+// Clone returns a deep copy of r (or nil when r == nil).
+func (r *WorkspacePolicyRules) Clone() *WorkspacePolicyRules {
+	if r == nil {
+		return nil
+	}
+	cp := &WorkspacePolicyRules{Preset: r.Preset}
+	if len(r.Allow) > 0 {
+		cp.Allow = append([]string(nil), r.Allow...)
+	}
+	if len(r.Ask) > 0 {
+		cp.Ask = append([]string(nil), r.Ask...)
+	}
+	if len(r.AlwaysEscalate) > 0 {
+		cp.AlwaysEscalate = append([]string(nil), r.AlwaysEscalate...)
+	}
+	return cp
+}
+
 // WorkspaceGrant is an in-memory per-workspace "always allow" grant recorded
 // when a user approves a Tier B action with scope=workspace. Grants never
 // override hardcoded Tier C rules or AlwaysEscalate rules.
@@ -37,6 +57,9 @@ type WorkspaceGrant struct {
 	WorkspaceID    string `json:"workspaceId"`
 	ToolPattern    string `json:"toolPattern"`
 	CommandPattern string `json:"commandPattern,omitempty"`
+	LiteralTool    bool   `json:"literalTool,omitempty"`
+	LiteralCommand bool   `json:"literalCommand,omitempty"`
+	MatchCommand   bool   `json:"matchCommand,omitempty"`
 }
 
 // PolicyEngine implements the tiered auto-approval strategy (Master Plan N8).
@@ -54,23 +77,48 @@ func NewPolicyEngine() *PolicyEngine {
 }
 
 // GrantWorkspaceAllow records an in-memory per-workspace "always allow" grant
-// for a tool and optional command wildcard pattern. Duplicate grants are merged.
+// using wildcard patterns for tool and optional command. Duplicate grants are merged.
 // Hardcoded Tier C checks still block matching high-risk commands.
 func (e *PolicyEngine) GrantWorkspaceAllow(workspaceID, toolPattern, commandPattern string) WorkspaceGrant {
-	ws := strings.TrimSpace(workspaceID)
 	tp := strings.TrimSpace(toolPattern)
 	cp := strings.TrimSpace(commandPattern)
-	if ws == "" || (tp == "" && cp == "") {
+	if tp == "" && cp == "" {
 		return WorkspaceGrant{}
 	}
 	if tp == "" {
 		tp = "*"
 	}
+	return e.insertGrant(workspaceID, tp, cp, false, false, cp != "")
+}
 
+// GrantWorkspaceAllowLiteral records a runtime workspace grant that matches
+// toolName (case-insensitive) and, when matchCommand is true, exactCommand
+// strictly as literal strings (never expanding '*' or '?' glob metacharacters).
+func (e *PolicyEngine) GrantWorkspaceAllowLiteral(workspaceID, toolName, exactCommand string, matchCommand bool) WorkspaceGrant {
+	tp := strings.TrimSpace(toolName)
+	cp := strings.TrimSpace(exactCommand)
+	if tp == "" {
+		return WorkspaceGrant{}
+	}
+	if matchCommand && cp == "" {
+		return WorkspaceGrant{}
+	}
+	return e.insertGrant(workspaceID, tp, cp, true, matchCommand, matchCommand)
+}
+
+func (e *PolicyEngine) insertGrant(workspaceID, tp, cp string, litTool, litCmd, matchCmd bool) WorkspaceGrant {
+	ws := strings.TrimSpace(workspaceID)
+	if ws == "" {
+		return WorkspaceGrant{}
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, existing := range e.grants[ws] {
-		if strings.EqualFold(existing.ToolPattern, tp) && existing.CommandPattern == cp {
+		if strings.EqualFold(existing.ToolPattern, tp) &&
+			existing.CommandPattern == cp &&
+			existing.LiteralTool == litTool &&
+			existing.LiteralCommand == litCmd &&
+			existing.MatchCommand == matchCmd {
 			return existing
 		}
 	}
@@ -80,6 +128,9 @@ func (e *PolicyEngine) GrantWorkspaceAllow(workspaceID, toolPattern, commandPatt
 		WorkspaceID:    ws,
 		ToolPattern:    tp,
 		CommandPattern: cp,
+		LiteralTool:    litTool,
+		LiteralCommand: litCmd,
+		MatchCommand:   matchCmd,
 	}
 	e.grants[ws] = append(e.grants[ws], g)
 	return g
@@ -118,12 +169,12 @@ func (e *PolicyEngine) Evaluate(toolName, command, targetPath, workspaceRoot str
 	return e.EvaluateForWorkspace("", toolName, command, targetPath, workspaceRoot, workspaceRules)
 }
 
-// EvaluateForWorkspace classifies an action using:
+// EvaluateForWorkspace classifies an action using strict precedence:
 //  1. Hardcoded Tier C rules (NEVER overridable)
-//  2. Workspace AlwaysEscalate overlay (can only escalate to Tier C)
-//  3. Workspace Ask overlay (can downgrade Tier A -> Tier B)
+//  2. Workspace AlwaysEscalate overlay (additive Tier C)
+//  3. Workspace Ask overlay (forces Tier B even against default Tier A, Allow rules, or grants)
 //  4. Default Tier A / Tier B classification
-//  5. Workspace Allow rules & in-memory workspace grants (only for Tier B)
+//  5. Workspace Allow rules & in-memory workspace grants (only promote Tier B)
 func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targetPath, workspaceRoot string, workspaceRules *WorkspacePolicyRules) PolicyVerdict {
 	tool := strings.TrimSpace(toolName)
 	cmd := strings.TrimSpace(command)
@@ -140,7 +191,7 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 	// Step 2: Workspace AlwaysEscalate overlay (additive Tier C).
 	if workspaceRules != nil {
 		for i, pat := range workspaceRules.AlwaysEscalate {
-			if matchPolicyPattern(pat, category, tool, cmd, target) {
+			if matchPolicyPattern(pat, category, tool, cmd, target, root) {
 				return PolicyVerdict{
 					Tier:      proto.PolicyTierCEscalate,
 					RiskLevel: proto.RiskHigh,
@@ -152,14 +203,11 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 		}
 	}
 
-	// Step 3: Base classification (Tier A or Tier B).
-	strict := workspaceRules != nil && strings.EqualFold(strings.TrimSpace(workspaceRules.Preset), "strict")
-	base := classifyDefaultTier(category, tool, cmd, target, root, strict)
-
-	// Step 4: Workspace Ask overlay (forces Tier A down to Tier B).
-	if workspaceRules != nil && base.AllowAuto {
+	// Step 3: Workspace Ask overlay (unconditionally blocks auto-approval from
+	// both default Tier A and workspace Allow/grants).
+	if workspaceRules != nil {
 		for i, pat := range workspaceRules.Ask {
-			if matchPolicyPattern(pat, category, tool, cmd, target) {
+			if matchPolicyPattern(pat, category, tool, cmd, target, root) {
 				return PolicyVerdict{
 					Tier:      proto.PolicyTierBAsk,
 					RiskLevel: proto.RiskMedium,
@@ -171,6 +219,9 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 		}
 	}
 
+	// Step 4: Base classification (Tier A or Tier B).
+	strict := workspaceRules != nil && strings.EqualFold(strings.TrimSpace(workspaceRules.Preset), "strict")
+	base := classifyDefaultTier(category, tool, cmd, target, root, strict)
 	if base.AllowAuto {
 		return base
 	}
@@ -179,7 +230,7 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 	if base.Tier == proto.PolicyTierBAsk {
 		if workspaceRules != nil {
 			for i, pat := range workspaceRules.Allow {
-				if matchPolicyPattern(pat, category, tool, cmd, target) {
+				if matchPolicyPattern(pat, category, tool, cmd, target, root) {
 					return PolicyVerdict{
 						Tier:      proto.PolicyTierAAuto,
 						RiskLevel: proto.RiskLow,
@@ -210,11 +261,21 @@ func (e *PolicyEngine) matchWorkspaceGrant(workspaceID, tool, cmd string) (Works
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	for _, g := range e.grants[strings.TrimSpace(workspaceID)] {
-		if !wildcardMatchFold(g.ToolPattern, tool) {
+		if g.LiteralTool {
+			if !strings.EqualFold(g.ToolPattern, tool) {
+				continue
+			}
+		} else if !wildcardMatchFold(g.ToolPattern, tool) {
 			continue
 		}
-		if g.CommandPattern != "" && !wildcardMatch(g.CommandPattern, cmd) {
-			continue
+		if g.MatchCommand || g.CommandPattern != "" {
+			if g.LiteralCommand {
+				if cmd != g.CommandPattern {
+					continue
+				}
+			} else if !wildcardMatch(g.CommandPattern, cmd) {
+				continue
+			}
 		}
 		return g, true
 	}
@@ -268,7 +329,6 @@ func tierC(risk proto.RiskLevel, ruleID, reason string) (PolicyVerdict, bool) {
 }
 
 func checkHardcodedTierC(cat toolCategory, cmd, targetPath, workspaceRoot string) (PolicyVerdict, bool) {
-	// File-modifying tools targeting sensitive secret/key paths or escaping workspace.
 	if cat == catEdit && targetPath != "" {
 		if isSecretPath(targetPath) {
 			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("write to sensitive secret/key path %q requires explicit approval", targetPath))
@@ -277,15 +337,9 @@ func checkHardcodedTierC(cat toolCategory, cmd, targetPath, workspaceRoot string
 			return tierC(proto.RiskHigh, "builtin.tier_c.write_outside_workspace", fmt.Sprintf("write outside workspace root %q requires explicit approval", workspaceRoot))
 		}
 	}
-
-	if cat != catShell && cmd == "" {
-		return PolicyVerdict{}, false
-	}
 	if cmd == "" {
 		return PolicyVerdict{}, false
 	}
-
-	// Non-shell tool carrying target path checks already ran; inspect shell syntax.
 	return checkShellTierC(cmd, targetPath, workspaceRoot, 0)
 }
 
@@ -303,6 +357,12 @@ func checkShellTierC(cmd, targetPath, workspaceRoot string, depth int) (PolicyVe
 	}
 	if parsed.hasCmdSubst {
 		return tierC(proto.RiskCritical, "builtin.tier_c.command_substitution", "shell command substitution (`...`, $(...), <(...)) requires manual approval")
+	}
+	if parsed.hasUnsafeQuoting {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "ANSI-C or localized quoting ($'...' / $\"...\") requires manual approval")
+	}
+	if parsed.hasSubshell {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "subshell grouping (...) requires manual approval")
 	}
 	if len(parsed.segments) == 0 {
 		return PolicyVerdict{}, false
@@ -322,7 +382,7 @@ func checkShellTierC(cmd, targetPath, workspaceRoot string, depth int) (PolicyVe
 
 	// Inspect every sub-command segment for hardcoded Tier C hazards.
 	for _, seg := range parsed.segments {
-		if v, blocked := checkSegmentRedirectionsTierC(seg.redirectTargets, workspaceRoot); blocked {
+		if v, blocked := checkWriteTargetsTierC("shell redirection", seg.redirectTargets, workspaceRoot); blocked {
 			return v, true
 		}
 		if v, blocked := checkSegmentTierC(seg, targetPath, workspaceRoot, depth); blocked {
@@ -331,10 +391,10 @@ func checkShellTierC(cmd, targetPath, workspaceRoot string, depth int) (PolicyVe
 	}
 
 	// Chaining rule (hardcoded Tier C): any ; / && / || / | / & where ANY
-	// sub-command is non-Tier-A (or carries output redirection) escalates to Tier C.
+	// sub-command is non-Tier-A (or carries output redirection / here-doc) escalates to Tier C.
 	if len(parsed.operators) > 0 {
 		for _, seg := range parsed.segments {
-			if len(seg.redirectTargets) > 0 || !isSegmentDefaultTierA(seg, workspaceRoot, false) {
+			if len(seg.redirectTargets) > 0 || seg.hasHereDoc || !isSegmentDefaultTierA(seg, workspaceRoot, false) {
 				return tierC(proto.RiskHigh, "builtin.tier_c.shell_chaining", "chained shell command contains a non-Tier-A sub-command or redirection")
 			}
 		}
@@ -343,17 +403,17 @@ func checkShellTierC(cmd, targetPath, workspaceRoot string, depth int) (PolicyVe
 	return PolicyVerdict{}, false
 }
 
-func checkSegmentRedirectionsTierC(targets []string, workspaceRoot string) (PolicyVerdict, bool) {
+func checkWriteTargetsTierC(op string, targets []string, workspaceRoot string) (PolicyVerdict, bool) {
 	for _, t := range targets {
 		clean := strings.TrimSpace(t)
 		if clean == "" || clean == "/dev/null" {
 			continue
 		}
 		if isSecretPath(clean) {
-			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("shell redirection writes to sensitive path %q", clean))
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("%s writes to sensitive path %q", op, clean))
 		}
 		if workspaceRoot != "" && isOutsideWorkspace(clean, workspaceRoot) {
-			return tierC(proto.RiskHigh, "builtin.tier_c.write_outside_workspace", fmt.Sprintf("shell redirection writes outside workspace to %q", clean))
+			return tierC(proto.RiskHigh, "builtin.tier_c.write_outside_workspace", fmt.Sprintf("%s writes outside workspace to %q", op, clean))
 		}
 	}
 	return PolicyVerdict{}, false
@@ -388,16 +448,39 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 			return tierC(proto.RiskCritical, "builtin.tier_c.env_injection", fmt.Sprintf("setting dangerous environment variable %q requires manual approval", k))
 		}
 	}
+	if len(u.wrapperWriteTargets) > 0 {
+		if v, blocked := checkWriteTargetsTierC("wrapper output", u.wrapperWriteTargets, workspaceRoot); blocked {
+			return v, true
+		}
+	}
 	if u.sawPrivilege {
 		return tierC(proto.RiskCritical, "builtin.tier_c.privilege_escalation", "privilege escalation command requires explicit approval")
 	}
 	if u.sawEnvSplit {
-		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "env -S/--split-string bypasses direct argument parsing and requires explicit approval")
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "env -S/--split-string bypasses argument parsing and requires explicit approval")
 	}
+	if u.sawSource {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_eval", "shell source/dot executes arbitrary commands in the current shell")
+	}
+	if u.sawCompound {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", fmt.Sprintf("compound shell construct %q requires explicit approval", u.compoundToken))
+	}
+	if u.sawUnknownWrapperFlag {
+		return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", fmt.Sprintf("unrecognized wrapper flag %q cannot be safely classified", u.unknownFlag))
+	}
+	if u.cmdHasUnquotedDollar {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "dynamic command expansion via '$' requires explicit approval")
+	}
+
 	cmd := strings.ToLower(filepath.Base(u.cmd))
 	args := u.args
 
-	// Privilege escalation.
+	// Brace group or ungrouped block token at command position.
+	if u.cmd == "{" || u.cmd == "}" || strings.HasPrefix(u.cmd, "{") || strings.HasSuffix(u.cmd, "}") {
+		return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", "brace group requires explicit approval")
+	}
+
+	// Privilege escalation & eval.
 	switch cmd {
 	case "sudo", "su", "doas", "pkexec", "runuser":
 		return tierC(proto.RiskCritical, "builtin.tier_c.privilege_escalation", fmt.Sprintf("privilege escalation via %s requires explicit approval", cmd))
@@ -405,13 +488,24 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 		return tierC(proto.RiskCritical, "builtin.tier_c.shell_eval", "shell eval requires explicit approval")
 	}
 
-	// Nested shell invocation via -c: inspect inner payload recursively.
+	// POSIX shells: -c inline command string or stdin/here-string script execution.
 	if isPosixShell(cmd) {
-		if script, ok := extractDashCArg(args); ok {
-			if v, blocked := checkShellTierC(script, targetPath, workspaceRoot, depth+1); blocked {
-				return v, true
-			}
+		if seg.hasInputRedir || seg.hasHereDoc {
+			return tierC(proto.RiskCritical, "builtin.tier_c.shell_injection", fmt.Sprintf("%s with redirected/here-string script input requires explicit approval", cmd))
 		}
+		if script, sawC := extractDashCArg(args); sawC {
+			if script != "" {
+				if v, blocked := checkShellTierC(script, targetPath, workspaceRoot, depth+1); blocked {
+					return v, true
+				}
+			}
+			return tierC(proto.RiskHigh, "builtin.tier_c.inline_script", fmt.Sprintf("inline shell evaluation (%s -c) requires explicit approval", cmd))
+		}
+	}
+
+	// Other script interpreters: inline evaluation flags or redirected/here-string script input.
+	if isInlineInterpreterTierC(cmd, args, seg.hasInputRedir || seg.hasHereDoc) {
+		return tierC(proto.RiskHigh, "builtin.tier_c.inline_script", fmt.Sprintf("inline script interpreter (%s) requires explicit approval", cmd))
 	}
 
 	// Destructive filesystem / system commands.
@@ -457,103 +551,163 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 				return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", fmt.Sprintf("find %s executes arbitrary commands", a))
 			}
 		}
-	case "go":
-		if len(args) > 0 && args[0] == "test" {
-			for _, a := range args[1:] {
-				if a == "-exec" || strings.HasPrefix(a, "-exec=") {
-					return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "go test -exec runs an arbitrary wrapper binary")
-				}
+	case "rg":
+		if hasShortOrLongFlag(args, 0, "--pre") {
+			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "rg --pre executes an arbitrary preprocessor command")
+		}
+	case "sort":
+		if outPaths := extractFlagValues(args, 'o', "--output"); len(outPaths) > 0 {
+			if v, blocked := checkWriteTargetsTierC("sort -o", outPaths, workspaceRoot); blocked {
+				return v, true
 			}
 		}
+	case "go":
+		if v, blocked := checkGoTierC(args, workspaceRoot); blocked {
+			return v, true
+		}
 	case "git":
-		if v, blocked := checkGitTierC(args); blocked {
+		if v, blocked := checkGitTierC(args, workspaceRoot); blocked {
 			return v, true
 		}
 	case "npm", "pnpm", "yarn", "bun":
-		sub := firstSubcommand(args)
-		if sub == "publish" || sub == "unpublish" {
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s %s requires explicit approval", cmd, sub))
+		spec := pkgManagerFlagSpec(cmd)
+		if matchSubcommandOrFallback(args, spec, 1, "publish", "unpublish") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s publish/unpublish requires explicit approval", cmd))
 		}
 	case "cargo":
-		sub := firstSubcommand(args)
-		if sub == "publish" || sub == "yank" {
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("cargo %s requires explicit approval", sub))
+		if matchSubcommandOrFallback(args, cargoFlagSpec, 1, "publish", "yank") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "cargo publish/yank requires explicit approval")
 		}
 	case "twine":
-		if firstSubcommand(args) == "upload" {
+		if matchSubcommandOrFallback(args, genericPkgFlagSpec, 1, "upload") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "twine upload requires explicit approval")
 		}
 	case "poetry", "uv", "flit":
-		if firstSubcommand(args) == "publish" {
+		if matchSubcommandOrFallback(args, pythonPkgFlagSpec, 1, "publish") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s publish requires explicit approval", cmd))
 		}
 	case "gem":
-		if firstSubcommand(args) == "push" {
+		if matchSubcommandOrFallback(args, genericPkgFlagSpec, 1, "push") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "gem push requires explicit approval")
 		}
 	case "docker", "podman":
-		sub := firstSubcommand(args)
-		if sub == "push" {
+		if matchSubcommandOrFallback(args, dockerFlagSpec, 1, "push") {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s push requires explicit approval", cmd))
 		}
 	case "kubectl":
-		sub := firstSubcommand(args)
-		switch sub {
-		case "apply", "delete", "replace", "patch", "drain", "cordon":
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("kubectl %s requires explicit approval", sub))
+		if matchSubcommandOrFallback(args, kubectlFlagSpec, 1, "apply", "delete", "replace", "patch", "drain", "cordon") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "kubectl mutating/deploy operation requires explicit approval")
 		}
 	case "helm":
-		sub := firstSubcommand(args)
-		switch sub {
-		case "install", "upgrade", "uninstall", "delete", "rollback":
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("helm %s requires explicit approval", sub))
+		if matchSubcommandOrFallback(args, helmFlagSpec, 1, "install", "upgrade", "uninstall", "delete", "rollback") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "helm deploy/mutating operation requires explicit approval")
 		}
 	case "terraform", "tofu":
-		sub := firstSubcommand(args)
-		if sub == "apply" || sub == "destroy" {
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s %s requires explicit approval", cmd, sub))
+		if matchSubcommandOrFallback(args, terraformFlagSpec, 1, "apply", "destroy") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("%s apply/destroy requires explicit approval", cmd))
 		}
 	case "pulumi":
-		sub := firstSubcommand(args)
-		if sub == "up" || sub == "destroy" {
-			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", fmt.Sprintf("pulumi %s requires explicit approval", sub))
+		if matchSubcommandOrFallback(args, pulumiFlagSpec, 1, "up", "destroy") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "pulumi up/destroy requires explicit approval")
 		}
 	case "gh":
-		subs := firstTwoSubcommands(args)
-		if len(subs) >= 2 && subs[0] == "pr" && subs[1] == "merge" {
+		subs, unknown := parseCLISubcommands(args, ghFlagSpec, 2)
+		if (len(subs) >= 2 && subs[0] == "pr" && subs[1] == "merge") ||
+			(unknown && containsOrderedSubcommands(args, "pr", "merge")) {
 			return tierC(proto.RiskHigh, "builtin.tier_c.publish_or_deploy", "gh pr merge requires explicit approval")
 		}
-		if len(subs) >= 1 && subs[0] == "release" {
+		if (len(subs) >= 1 && subs[0] == "release") ||
+			(unknown && containsAnyTokenFold(args, "release")) {
 			return tierC(proto.RiskCritical, "builtin.tier_c.publish_or_deploy", "gh release requires explicit approval")
 		}
-	case "tee", "cp", "mv", "install", "touch", "truncate", "ln":
-		pos := positionalArgs(args)
-		if len(pos) > 0 {
-			dests := pos
-			if (cmd == "cp" || cmd == "mv" || cmd == "ln" || cmd == "install") && len(pos) >= 2 {
-				dests = pos[len(pos)-1:]
+	case "tee", "touch", "truncate":
+		if v, blocked := checkWriteTargetsTierC(cmd, positionalArgs(args), workspaceRoot); blocked {
+			return v, true
+		}
+	case "cp", "mv", "install", "ln":
+		dests := extractCopyMoveDestinations(args)
+		if v, blocked := checkWriteTargetsTierC(cmd, dests, workspaceRoot); blocked {
+			return v, true
+		}
+	case "sed":
+		if targets := extractSedWriteTargets(args); len(targets) > 0 {
+			if v, blocked := checkWriteTargetsTierC("sed write", targets, workspaceRoot); blocked {
+				return v, true
 			}
-			for _, d := range dests {
-				if isSecretPath(d) {
-					return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("%s targeting sensitive path %q requires explicit approval", cmd, d))
+		}
+		if hasSedInPlace(args) {
+			files := extractSedInputFiles(args)
+			if v, blocked := checkWriteTargetsTierC("sed -i", files, workspaceRoot); blocked {
+				return v, true
+			}
+		}
+	case "security":
+		subs, unknown := parseCLISubcommands(args, genericPkgFlagSpec, 1)
+		sub := ""
+		if len(subs) > 0 {
+			sub = subs[0]
+		}
+		if unknown || strings.Contains(sub, "keychain") || strings.HasPrefix(sub, "add-") || strings.HasPrefix(sub, "delete-") || strings.HasPrefix(sub, "set-") || sub == "export" {
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("keychain operation security %s requires explicit approval", sub))
+		}
+	case "awk", "gawk", "mawk", "nawk":
+		for _, a := range args {
+			low := strings.ToLower(a)
+			if strings.Contains(low, "system(") || strings.Contains(low, "getline") {
+				return tierC(proto.RiskHigh, "builtin.tier_c.inline_script", "awk system()/getline command execution requires explicit approval")
+			}
+		}
+	}
+
+	// Standalone xargs with any mutating command or shell/interpreter operates on
+	// arbitrary stdin paths and must always require manual Tier C approval.
+	if u.sawXargs && (cmd == "" || isMutatingShellCmd(cmd) || isShellOrInterpreter(cmd) || cmd == "git" || cmd == "docker" || cmd == "kubectl" || cmd == "kill" || cmd == "pkill") {
+		return tierC(proto.RiskHigh, "builtin.tier_c.xargs_mutating", fmt.Sprintf("xargs %s operates on dynamic stdin arguments and requires explicit approval", cmd))
+	}
+
+	if u.sawExec {
+		return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "shell exec replaces the process image and requires explicit approval")
+	}
+
+	if targetPath != "" && isMutatingShellCmd(cmd) {
+		if isSecretPath(targetPath) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("command writes sensitive path %q", targetPath))
+		}
+		if workspaceRoot != "" && isOutsideWorkspace(targetPath, workspaceRoot) {
+			return tierC(proto.RiskHigh, "builtin.tier_c.write_outside_workspace", fmt.Sprintf("command writes outside workspace to %q", targetPath))
+		}
+	}
+
+	return PolicyVerdict{}, false
+}
+
+func checkGoTierC(args []string, workspaceRoot string) (PolicyVerdict, bool) {
+	subs, _ := parseCLISubcommands(args, goFlagSpec, 1)
+	if len(subs) == 0 {
+		return PolicyVerdict{}, false
+	}
+	sub := subs[0]
+	for _, a := range args[1:] {
+		if a == "--" {
+			break
+		}
+		if a == "-exec" || strings.HasPrefix(a, "-exec=") ||
+			a == "-toolexec" || strings.HasPrefix(a, "-toolexec=") {
+			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", fmt.Sprintf("go %s %s runs an arbitrary wrapper binary", sub, strings.SplitN(a, "=", 2)[0]))
+		}
+		if sub == "vet" && (a == "-vettool" || strings.HasPrefix(a, "-vettool=")) {
+			return tierC(proto.RiskHigh, "builtin.tier_c.shell_injection", "go vet -vettool runs an arbitrary analyzer binary")
+		}
+	}
+	if sub == "test" || sub == "build" {
+		for _, flagName := range []string{"-o", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-coverprofile", "-outputdir"} {
+			if vals := extractLongSingleDashValues(args[1:], flagName); len(vals) > 0 {
+				if v, blocked := checkWriteTargetsTierC("go "+sub+" "+flagName, vals, workspaceRoot); blocked {
+					return v, true
 				}
 			}
 		}
-	case "sed":
-		if hasSedInPlace(args) && anySecretArg(args) {
-			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", "in-place sed edit of sensitive path requires explicit approval")
-		}
-	case "security":
-		sub := strings.ToLower(firstSubcommand(args))
-		if strings.Contains(sub, "keychain") || strings.HasPrefix(sub, "add-") || strings.HasPrefix(sub, "delete-") || strings.HasPrefix(sub, "set-") || sub == "export" {
-			return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("keychain operation security %s requires explicit approval", sub))
-		}
 	}
-
-	if targetPath != "" && isMutatingShellCmd(cmd) && isSecretPath(targetPath) {
-		return tierC(proto.RiskCritical, "builtin.tier_c.secret_path_write", fmt.Sprintf("command writes sensitive path %q", targetPath))
-	}
-
 	return PolicyVerdict{}, false
 }
 
@@ -619,13 +773,9 @@ func checkRmTierC(cmd string, args []string, workspaceRoot string) (PolicyVerdic
 	return PolicyVerdict{}, false
 }
 
-func checkGitTierC(args []string) (PolicyVerdict, bool) {
+func checkGitTierC(args []string, workspaceRoot string) (PolicyVerdict, bool) {
 	sub, rest, hasInlineConfig := parseGitSubcommand(args)
-	if hasInlineConfig && (sub == "push") {
-		return tierC(proto.RiskCritical, "builtin.tier_c.git_push", "git push requires explicit approval")
-	}
-	switch sub {
-	case "push":
+	if sub == "push" {
 		risk := proto.RiskHigh
 		for _, a := range rest {
 			if a == "-f" || a == "--force" || strings.HasPrefix(a, "--force-with-lease") || strings.HasPrefix(a, "--force-if-includes") || a == "--mirror" || a == "--delete" || a == "-d" || strings.HasPrefix(a, "+") {
@@ -634,6 +784,30 @@ func checkGitTierC(args []string) (PolicyVerdict, bool) {
 			}
 		}
 		return tierC(risk, "builtin.tier_c.git_push", "git push requires explicit approval")
+	}
+	// Inline config (-c alias.x='!cmd', --config-env, --exec-path) can invoke arbitrary
+	// commands or alias 'push', so it is always Tier C regardless of subcommand.
+	if hasInlineConfig {
+		return tierC(proto.RiskCritical, "builtin.tier_c.git_config_injection", "git inline config/exec-path override (-c/--config-env/--exec-path) requires explicit approval")
+	}
+	for _, a := range rest {
+		if a == "--" {
+			break
+		}
+		if a == "--upload-pack" || strings.HasPrefix(a, "--upload-pack=") ||
+			a == "--receive-pack" || strings.HasPrefix(a, "--receive-pack=") ||
+			a == "-u" && (sub == "clone" || sub == "fetch") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.git_config_injection", "git custom pack executable requires explicit approval")
+		}
+	}
+	if sub == "diff" || sub == "log" || sub == "show" || sub == "format-patch" {
+		if outs := extractFlagValues(rest, 0, "--output"); len(outs) > 0 {
+			if v, blocked := checkWriteTargetsTierC("git "+sub+" --output", outs, workspaceRoot); blocked {
+				return v, true
+			}
+		}
+	}
+	switch sub {
 	case "reset":
 		for _, a := range rest {
 			if a == "--hard" {
@@ -707,8 +881,6 @@ func classifyDefaultTier(cat toolCategory, tool, cmd, targetPath, workspaceRoot 
 				Reason:    "shell command requires confirmation",
 			}
 		}
-		// Any shell chaining (where all sub-commands are Tier A) or output redirection
-		// stays Tier B rather than silent Tier A auto-approve.
 		if len(parsed.operators) > 0 {
 			return PolicyVerdict{
 				Tier:      proto.PolicyTierBAsk,
@@ -719,13 +891,13 @@ func classifyDefaultTier(cat toolCategory, tool, cmd, targetPath, workspaceRoot 
 			}
 		}
 		seg := parsed.segments[0]
-		if len(seg.redirectTargets) > 0 {
+		if len(seg.redirectTargets) > 0 || seg.hasHereDoc {
 			return PolicyVerdict{
 				Tier:      proto.PolicyTierBAsk,
 				RiskLevel: proto.RiskMedium,
 				RuleID:    "builtin.tier_b.shell_redirect",
 				AllowAuto: false,
-				Reason:    "shell output redirection requires confirmation",
+				Reason:    "shell redirection/here-doc requires confirmation",
 			}
 		}
 		if ruleID, ok := matchSegmentTierARule(seg, workspaceRoot, strict); ok {
@@ -755,11 +927,13 @@ func isSegmentDefaultTierA(seg shellSegment, workspaceRoot string, strict bool) 
 }
 
 func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, bool) {
-	if len(seg.tokens) == 0 || len(seg.redirectTargets) > 0 {
+	if len(seg.tokens) == 0 || len(seg.redirectTargets) > 0 || seg.hasHereDoc {
 		return "", false
 	}
 	u := unwrapSegment(seg.tokens)
-	if u.sawXargs || u.sawPrivilege || u.cmd == "" {
+	if u.sawXargs || u.sawPrivilege || u.sawExec || u.sawSource || u.sawCompound ||
+		u.sawEnvSplit || u.sawUnknownWrapperFlag || u.cmdHasUnquotedDollar ||
+		len(u.wrapperWriteTargets) > 0 || u.cmd == "" {
 		return "", false
 	}
 	cmd := strings.ToLower(filepath.Base(u.cmd))
@@ -771,11 +945,13 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 		"whoami", "uname", "date", "echo", "printf", "rg", "grep", "egrep", "fgrep", "ag",
 		"fd", "tree", "du", "df", "diff", "cmp", "sort", "uniq", "cut", "tr", "realpath",
 		"dirname", "basename", "readlink", "jq", "bat":
-		if anySecretArg(args) {
+		if anySecretArg(args) || anySecretArg(seg.inputRedirTargets) {
 			return "", false
 		}
-		// sort -o writes a file.
-		if cmd == "sort" && hasFlag(args, "-o", "--output") {
+		if cmd == "sort" && hasShortOrLongFlag(args, 'o', "--output") {
+			return "", false
+		}
+		if cmd == "rg" && hasShortOrLongFlag(args, 0, "--pre") {
 			return "", false
 		}
 		return "builtin.tier_a.shell_readonly", true
@@ -796,11 +972,15 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 			return "", false
 		}
 		switch sub {
-		case "status", "log", "show", "rev-parse", "describe", "ls-files", "blame", "shortlog":
+		case "status", "rev-parse", "describe", "ls-files", "blame", "shortlog":
 			return "builtin.tier_a.git_readonly", true
-		case "diff":
+		case "diff", "log", "show":
 			for _, a := range rest {
-				if a == "--output" || strings.HasPrefix(a, "--output=") || a == "--ext-diff" {
+				if a == "--" {
+					break
+				}
+				if a == "--output" || strings.HasPrefix(a, "--output=") ||
+					a == "--ext-diff" || a == "--textconv" {
 					return "", false
 				}
 			}
@@ -820,19 +1000,41 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 	// Safe formatters, linters, typecheckers, and unit-test runners.
 	switch cmd {
 	case "go":
-		sub := firstSubcommand(args)
-		if sub == "test" {
-			for _, a := range args {
-				if a == "-exec" || strings.HasPrefix(a, "-exec=") {
+		subs, unknown := parseCLISubcommands(args, goFlagSpec, 1)
+		if unknown || len(subs) == 0 {
+			return "", false
+		}
+		sub := subs[0]
+		rest := args[1:]
+		switch sub {
+		case "test":
+			if hasAnySingleDashFlag(rest, "-exec", "-toolexec", "-o", "-c", "-cpuprofile", "-memprofile", "-blockprofile", "-mutexprofile", "-trace", "-coverprofile", "-outputdir") {
+				return "", false
+			}
+			return "builtin.tier_a.unit_test", true
+		case "vet":
+			if hasAnySingleDashFlag(rest, "-vettool", "-toolexec") {
+				return "", false
+			}
+			return "builtin.tier_a.lint_or_check", true
+		case "version":
+			return "builtin.tier_a.lint_or_check", true
+		case "env":
+			if hasAnySingleDashFlag(rest, "-w", "-u") {
+				return "", false
+			}
+			for _, a := range rest {
+				if strings.ContainsRune(a, '=') {
 					return "", false
 				}
 			}
-			return "builtin.tier_a.unit_test", true
-		}
-		if sub == "vet" || sub == "version" || sub == "env" || sub == "list" {
 			return "builtin.tier_a.lint_or_check", true
-		}
-		if sub == "fmt" {
+		case "list":
+			if hasAnySingleDashFlag(rest, "-toolexec", "-export", "-overlay") {
+				return "", false
+			}
+			return "builtin.tier_a.lint_or_check", true
+		case "fmt":
 			return "builtin.tier_a.formatter", true
 		}
 	case "gofmt", "goimports", "prettier", "black", "swiftformat":
@@ -843,12 +1045,13 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 	case "eslint", "swiftlint", "mypy", "pyright", "flake8", "golangci-lint", "tsc", "shellcheck":
 		return "builtin.tier_a.lint_or_check", true
 	case "ruff":
-		sub := firstSubcommand(args)
-		if sub == "check" || sub == "format" {
+		subs, unknown := parseCLISubcommands(args, ruffFlagSpec, 1)
+		if !unknown && len(subs) > 0 && (subs[0] == "check" || subs[0] == "format") {
 			return "builtin.tier_a.lint_or_check", true
 		}
 	case "swift":
-		if firstSubcommand(args) == "test" {
+		subs, unknown := parseCLISubcommands(args, swiftFlagSpec, 1)
+		if !unknown && len(subs) > 0 && subs[0] == "test" {
 			return "builtin.tier_a.unit_test", true
 		}
 	case "pytest", "vitest", "jest":
@@ -863,7 +1066,11 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 			}
 		}
 	case "cargo":
-		switch firstSubcommand(args) {
+		subs, unknown := parseCLISubcommands(args, cargoFlagSpec, 1)
+		if unknown || len(subs) == 0 {
+			return "", false
+		}
+		switch subs[0] {
 		case "test":
 			return "builtin.tier_a.unit_test", true
 		case "check", "clippy":
@@ -872,14 +1079,25 @@ func matchSegmentTierARule(seg shellSegment, _ string, strict bool) (string, boo
 			return "builtin.tier_a.formatter", true
 		}
 	case "npm", "pnpm", "yarn", "bun":
-		switch firstSubcommand(args) {
+		subs, unknown := parseCLISubcommands(args, pkgManagerFlagSpec(cmd), 1)
+		if unknown || len(subs) == 0 {
+			return "", false
+		}
+		switch subs[0] {
 		case "test", "vitest", "jest":
 			return "builtin.tier_a.unit_test", true
 		case "lint", "typecheck":
 			return "builtin.tier_a.lint_or_check", true
 		}
 	case "npx":
-		switch firstSubcommand(args) {
+		if hasShortOrLongFlag(args, 'p', "--package") || hasShortOrLongFlag(args, 'c', "--call") {
+			return "", false
+		}
+		subs, unknown := parseCLISubcommands(args, npxFlagSpec, 1)
+		if unknown || len(subs) == 0 {
+			return "", false
+		}
+		switch subs[0] {
 		case "vitest", "jest":
 			return "builtin.tier_a.unit_test", true
 		case "eslint", "tsc":
@@ -908,14 +1126,25 @@ func classifyShellTierB(seg shellSegment) PolicyVerdict {
 			}
 		}
 	case "npm", "pnpm", "yarn", "bun", "pip", "pip3", "uv", "poetry", "cargo", "brew":
-		sub := firstSubcommand(u.args)
-		if sub == "install" || sub == "i" || sub == "add" || sub == "ci" || sub == "update" || sub == "upgrade" {
-			return PolicyVerdict{
-				Tier:      proto.PolicyTierBAsk,
-				RiskLevel: proto.RiskMedium,
-				RuleID:    "builtin.tier_b.dep_install",
-				AllowAuto: false,
-				Reason:    fmt.Sprintf("dependency install (%s %s) requires scoped approval", cmd, sub),
+		spec := genericPkgFlagSpec
+		if cmd == "cargo" {
+			spec = cargoFlagSpec
+		} else if cmd == "npm" || cmd == "pnpm" || cmd == "yarn" || cmd == "bun" {
+			spec = pkgManagerFlagSpec(cmd)
+		} else if cmd == "uv" || cmd == "poetry" {
+			spec = pythonPkgFlagSpec
+		}
+		subs, _ := parseCLISubcommands(u.args, spec, 1)
+		if len(subs) > 0 {
+			switch subs[0] {
+			case "install", "i", "add", "ci", "update", "upgrade":
+				return PolicyVerdict{
+					Tier:      proto.PolicyTierBAsk,
+					RiskLevel: proto.RiskMedium,
+					RuleID:    "builtin.tier_b.dep_install",
+					AllowAuto: false,
+					Reason:    fmt.Sprintf("dependency install (%s %s) requires scoped approval", cmd, subs[0]),
+				}
 			}
 		}
 	case "rm":
@@ -936,17 +1165,341 @@ func classifyShellTierB(seg shellSegment) PolicyVerdict {
 	}
 }
 
-// --- Shell tokenization & parsing (quote-aware, no external deps) ---
+// --- Option-value-aware CLI subcommand parsing ---
+
+type cliFlagSpec struct {
+	valueFlags      map[string]bool // e.g. "-C", "--prefix", "-n", "--namespace"
+	boolFlags       map[string]bool // e.g. "-q", "--quiet"
+	allowPlusPrefix bool            // cargo +toolchain
+}
+
+var (
+	goFlagSpec = cliFlagSpec{}
+
+	npmFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-C": true, "--prefix": true, "--userconfig": true, "--cache": true,
+			"--registry": true, "-w": true, "--workspace": true, "--loglevel": true,
+			"--script-shell": true, "--color": true, "--location": true,
+		},
+		boolFlags: map[string]bool{
+			"-s": true, "--silent": true, "-q": true, "--quiet": true, "-g": true,
+			"--global": true, "--workspaces": true, "-ws": true, "--json": true,
+			"--offline": true, "--prefer-offline": true, "--verbose": true, "-d": true,
+		},
+	}
+
+	pnpmFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-C": true, "--dir": true, "-F": true, "--filter": true, "--filter-prod": true,
+			"--config": true, "--loglevel": true, "--reporter": true, "--color": true,
+			"--store-dir": true, "--virtual-store-dir": true, "--workspace-concurrency": true,
+		},
+		boolFlags: map[string]bool{
+			"-r": true, "--recursive": true, "-w": true, "--workspace-root": true,
+			"-s": true, "--silent": true, "-g": true, "--global": true,
+			"--stream": true, "--offline": true, "--prefer-offline": true,
+			"--aggregate-output": true, "--parallel": true,
+		},
+	}
+
+	yarnFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"--cwd": true, "--cache-folder": true, "--modules-folder": true,
+			"--registry": true, "--network-timeout": true, "--network-concurrency": true,
+			"--use-yarnrc": true, "--preferred-cache-folder": true,
+		},
+		boolFlags: map[string]bool{
+			"-s": true, "--silent": true, "--verbose": true, "--json": true,
+			"--offline": true, "--prefer-offline": true, "--non-interactive": true,
+			"--no-progress": true, "--frozen-lockfile": true, "--immutable": true,
+		},
+	}
+
+	bunFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"--cwd": true, "-c": true, "--config": true, "--env-file": true,
+			"--filter": true, "-F": true, "--preload": true, "-r": true,
+			"--conditions": true, "--main-fields": true, "--define": true,
+		},
+		boolFlags: map[string]bool{
+			"--silent": true, "--bun": true, "-b": true, "--smol": true,
+			"--no-env-file": true, "--watch": true, "--hot": true,
+		},
+	}
+
+	npxFlagSpec = cliFlagSpec{
+		boolFlags: map[string]bool{
+			"-y": true, "--yes": true, "--no": true, "--no-install": true,
+			"-q": true, "--quiet": true, "--offline": true, "--prefer-offline": true,
+		},
+	}
+
+	cargoFlagSpec = cliFlagSpec{
+		allowPlusPrefix: true,
+		valueFlags: map[string]bool{
+			"-C": true, "--config": true, "--color": true, "-Z": true,
+			"--explain": true, "--manifest-path": true, "--target-dir": true,
+			"-j": true, "--jobs": true,
+		},
+		boolFlags: map[string]bool{
+			"-v": true, "-vv": true, "--verbose": true, "-q": true, "--quiet": true,
+			"--frozen": true, "--locked": true, "--offline": true,
+		},
+	}
+
+	kubectlFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-n": true, "--namespace": true, "--context": true, "--cluster": true,
+			"--user": true, "--kubeconfig": true, "-s": true, "--server": true,
+			"--token": true, "--as": true, "--as-group": true, "--as-uid": true,
+			"--cache-dir": true, "--certificate-authority": true, "--client-certificate": true,
+			"--client-key": true, "--request-timeout": true, "--tls-server-name": true,
+			"-v": true, "--v": true, "--vmodule": true, "--profile": true,
+			"--profile-output": true, "--log-dir": true,
+		},
+		boolFlags: map[string]bool{
+			"--insecure-skip-tls-verify": true, "--disable-compression": true,
+			"--match-server-version": true, "--warnings-as-errors": true,
+		},
+	}
+
+	helmFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-n": true, "--namespace": true, "--kube-context": true, "--kubeconfig": true,
+			"--kube-apiserver": true, "--kube-as-user": true, "--kube-as-group": true,
+			"--kube-ca-file": true, "--kube-token": true, "--kube-tls-server-name": true,
+			"--burst-limit": true, "--qps": true, "--registry-config": true,
+			"--repository-cache": true, "--repository-config": true,
+		},
+		boolFlags: map[string]bool{
+			"--debug": true, "--kube-insecure-skip-tls-verify": true,
+		},
+	}
+
+	dockerFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-c": true, "--context": true, "-H": true, "--host": true,
+			"--config": true, "-l": true, "--log-level": true,
+			"--tlscacert": true, "--tlscert": true, "--tlskey": true,
+			"--url": true, "--connection": true, "--identity": true,
+			"--root": true, "--runroot": true, "--runtime": true,
+			"--storage-driver": true, "--storage-opt": true, "--tmpdir": true,
+		},
+		boolFlags: map[string]bool{
+			"-D": true, "--debug": true, "--tls": true, "--tlsverify": true,
+			"--remote": true, "--syslog": true,
+		},
+	}
+
+	terraformFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{"-chdir": true},
+		boolFlags:  map[string]bool{"-help": true, "-version": true},
+	}
+
+	pulumiFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-C": true, "--cwd": true, "--color": true, "--profiling": true,
+			"--tracing": true, "-s": true, "--stack": true, "--config-file": true,
+			"-v": true, "--verbose": true,
+		},
+		boolFlags: map[string]bool{
+			"--emoji": true, "--logflow": true, "--logtostderr": true,
+			"--non-interactive": true, "--disable-integrity-checking": true,
+		},
+	}
+
+	ghFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-R": true, "--repo": true, "--hostname": true,
+		},
+		boolFlags: map[string]bool{
+			"--help": true, "-h": true, "--version": true,
+		},
+	}
+
+	pythonPkgFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"-C": true, "--directory": true, "--project": true, "--config-file": true,
+			"--cache-dir": true, "--python": true, "--color": true,
+		},
+		boolFlags: map[string]bool{
+			"-q": true, "--quiet": true, "-v": true, "-vv": true, "-vvv": true,
+			"--verbose": true, "--no-cache": true, "-n": true, "--offline": true,
+			"--no-config": true, "--no-interaction": true, "--ansi": true, "--no-ansi": true,
+		},
+	}
+
+	swiftFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{
+			"--package-path": true, "--scratch-path": true, "--build-path": true,
+			"--cache-path": true, "--config-path": true, "--security-path": true,
+			"--toolchain": true, "--sdk": true, "--triple": true, "-C": true,
+		},
+		boolFlags: map[string]bool{"-v": true, "--verbose": true, "-q": true, "--quiet": true},
+	}
+
+	ruffFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{"--config": true},
+		boolFlags: map[string]bool{
+			"-v": true, "--verbose": true, "-q": true, "--quiet": true,
+			"-s": true, "--silent": true, "--isolated": true, "--no-cache": true,
+		},
+	}
+
+	genericPkgFlagSpec = cliFlagSpec{
+		valueFlags: map[string]bool{"-C": true, "--config-file": true, "--directory": true},
+		boolFlags:  map[string]bool{"-q": true, "--quiet": true, "-v": true, "--verbose": true},
+	}
+)
+
+func pkgManagerFlagSpec(cmd string) cliFlagSpec {
+	switch cmd {
+	case "npm":
+		return npmFlagSpec
+	case "pnpm":
+		return pnpmFlagSpec
+	case "yarn":
+		return yarnFlagSpec
+	case "bun":
+		return bunFlagSpec
+	default:
+		return genericPkgFlagSpec
+	}
+}
+
+func parseCLISubcommands(args []string, spec cliFlagSpec, max int) (subs []string, hasUnknownPreFlag bool) {
+	for i := 0; i < len(args) && len(subs) < max; i++ {
+		a := args[i]
+		if a == "--" {
+			for j := i + 1; j < len(args) && len(subs) < max; j++ {
+				subs = append(subs, strings.ToLower(args[j]))
+			}
+			return subs, hasUnknownPreFlag
+		}
+		if len(subs) == 0 && spec.allowPlusPrefix && strings.HasPrefix(a, "+") && len(a) > 1 {
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			if eq := strings.IndexByte(a, '='); eq > 0 {
+				name := a[:eq]
+				if !spec.valueFlags[name] && !spec.boolFlags[name] {
+					hasUnknownPreFlag = true
+				}
+				continue
+			}
+			if spec.valueFlags[a] {
+				i++ // consume option value
+				continue
+			}
+			if spec.boolFlags[a] {
+				continue
+			}
+			hasUnknownPreFlag = true
+			continue
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			if eq := strings.IndexByte(a, '='); eq > 0 {
+				name := a[:eq]
+				if !spec.valueFlags[name] && !spec.boolFlags[name] {
+					hasUnknownPreFlag = true
+				}
+				continue
+			}
+			if spec.valueFlags[a] {
+				i++ // consume option value
+				continue
+			}
+			if spec.boolFlags[a] {
+				continue
+			}
+			// Attached short flag value like -nprod or -Cdir.
+			if len(a) > 2 && spec.valueFlags[a[:2]] {
+				continue
+			}
+			hasUnknownPreFlag = true
+			continue
+		}
+		subs = append(subs, strings.ToLower(a))
+	}
+	return subs, hasUnknownPreFlag
+}
+
+func matchSubcommandOrFallback(args []string, spec cliFlagSpec, max int, targets ...string) bool {
+	subs, unknown := parseCLISubcommands(args, spec, max)
+	if len(subs) > 0 {
+		for _, t := range targets {
+			if subs[0] == t {
+				return true
+			}
+		}
+	}
+	if unknown {
+		return containsAnyTokenFold(args, targets...)
+	}
+	return false
+}
+
+func containsAnyTokenFold(args []string, targets ...string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		low := strings.ToLower(a)
+		for _, t := range targets {
+			if low == t {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsOrderedSubcommands(args []string, first, second string) bool {
+	seenFirst := false
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		low := strings.ToLower(a)
+		if !seenFirst {
+			if low == first {
+				seenFirst = true
+			}
+			continue
+		}
+		if low == second {
+			return true
+		}
+	}
+	return false
+}
+
+// --- Shell tokenization & parsing (quote-aware, ASCII-whitespace safe) ---
+
+type shellToken struct {
+	value             string
+	hasUnquotedDollar bool
+}
 
 type shellSegment struct {
-	tokens          []string
-	redirectTargets []string
+	tokens            []shellToken
+	redirectTargets   []string
+	inputRedirTargets []string
+	hasInputRedir     bool
+	hasHereDoc        bool
 }
 
 type parsedShell struct {
-	segments    []shellSegment
-	operators   []string
-	hasCmdSubst bool
+	segments         []shellSegment
+	operators        []string
+	hasCmdSubst      bool
+	hasUnsafeQuoting bool
+	hasSubshell      bool
+}
+
+func isASCIIShellSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 func parseShellCommand(src string) (parsedShell, error) {
@@ -954,27 +1507,47 @@ func parseShellCommand(src string) (parsedShell, error) {
 	var cur shellSegment
 	var tok strings.Builder
 	inTok := false
+	tokUnquotedDollar := false
 	inSingle := false
 	inDouble := false
-	expectRedirTarget := false
+	const (
+		redirNone = iota
+		redirOut
+		redirIn
+		redirHere
+	)
+	expectRedir := redirNone
 
 	flushToken := func() {
 		if !inTok {
 			return
 		}
 		word := tok.String()
+		hasDollar := tokUnquotedDollar
 		tok.Reset()
 		inTok = false
-		if expectRedirTarget {
+		tokUnquotedDollar = false
+		switch expectRedir {
+		case redirOut:
 			cur.redirectTargets = append(cur.redirectTargets, word)
-			expectRedirTarget = false
+			expectRedir = redirNone
+			return
+		case redirIn:
+			cur.inputRedirTargets = append(cur.inputRedirTargets, word)
+			cur.hasInputRedir = true
+			expectRedir = redirNone
+			return
+		case redirHere:
+			cur.hasHereDoc = true
+			cur.hasInputRedir = true
+			expectRedir = redirNone
 			return
 		}
-		cur.tokens = append(cur.tokens, word)
+		cur.tokens = append(cur.tokens, shellToken{value: word, hasUnquotedDollar: hasDollar})
 	}
 	flushSegment := func(op string) {
 		flushToken()
-		if len(cur.tokens) > 0 || len(cur.redirectTargets) > 0 {
+		if len(cur.tokens) > 0 || len(cur.redirectTargets) > 0 || cur.hasInputRedir || cur.hasHereDoc {
 			out.segments = append(out.segments, cur)
 			cur = shellSegment{}
 		}
@@ -1009,12 +1582,15 @@ func parseShellCommand(src string) (parsedShell, error) {
 			if c == '`' || (c == '$' && i+1 < n && src[i+1] == '(') {
 				out.hasCmdSubst = true
 			}
+			if c == '$' {
+				tokUnquotedDollar = true
+			}
 			tok.WriteByte(c)
 			inTok = true
 			continue
 		}
 
-		// Unquoted state.
+		// Unquoted state (strictly ASCII byte checks; never pass raw bytes to unicode.IsSpace!).
 		if c == '\\' {
 			if i+1 >= n {
 				return parsedShell{}, fmt.Errorf("dangling escape at end of command")
@@ -1023,6 +1599,10 @@ func parseShellCommand(src string) (parsedShell, error) {
 			tok.WriteByte(src[i])
 			inTok = true
 			continue
+		}
+		if c == '$' && i+1 < n && (src[i+1] == '\'' || src[i+1] == '"') {
+			out.hasUnsafeQuoting = true
+			return out, nil
 		}
 		if c == '\'' {
 			inSingle = true
@@ -1046,12 +1626,22 @@ func parseShellCommand(src string) (parsedShell, error) {
 			inTok = true
 			continue
 		}
-		if unicode.IsSpace(rune(c)) {
+		if c == '(' || c == ')' {
+			out.hasSubshell = true
+			return out, nil
+		}
+		if c == '$' {
+			tokUnquotedDollar = true
+			tok.WriteByte(c)
+			inTok = true
+			continue
+		}
+		if isASCIIShellSpace(c) {
 			flushToken()
 			continue
 		}
 		if c == ';' {
-			if expectRedirTarget {
+			if expectRedir != redirNone {
 				return parsedShell{}, fmt.Errorf("missing redirection target before ';'")
 			}
 			flushSegment(";")
@@ -1059,7 +1649,7 @@ func parseShellCommand(src string) (parsedShell, error) {
 		}
 		if c == '&' {
 			if i+1 < n && src[i+1] == '&' {
-				if expectRedirTarget {
+				if expectRedir != redirNone {
 					return parsedShell{}, fmt.Errorf("missing redirection target before '&&'")
 				}
 				flushSegment("&&")
@@ -1072,17 +1662,17 @@ func parseShellCommand(src string) (parsedShell, error) {
 				if i+1 < n && src[i+1] == '>' {
 					i++
 				}
-				expectRedirTarget = true
+				expectRedir = redirOut
 				continue
 			}
-			if expectRedirTarget {
+			if expectRedir != redirNone {
 				return parsedShell{}, fmt.Errorf("missing redirection target before '&'")
 			}
 			flushSegment("&")
 			continue
 		}
 		if c == '|' {
-			if expectRedirTarget {
+			if expectRedir != redirNone {
 				return parsedShell{}, fmt.Errorf("missing redirection target before '|'")
 			}
 			if i+1 < n && src[i+1] == '|' {
@@ -1099,20 +1689,20 @@ func parseShellCommand(src string) (parsedShell, error) {
 			continue
 		}
 		if c == '>' {
-			// Check for pure fd prefix token like "1" or "2" attached to ">".
 			if inTok && isAllDigits(tok.String()) {
 				tok.Reset()
 				inTok = false
+				tokUnquotedDollar = false
 			} else {
 				flushToken()
 			}
-			// Ignore pure fd duplication like 2>&1 (does not write a file).
+			// Ignore pure fd duplication like 2>&1 or 2>&- (does not write a file).
 			if i+1 < n && src[i+1] == '&' {
 				j := i + 2
 				for j < n && src[j] >= '0' && src[j] <= '9' {
 					j++
 				}
-				if j > i+2 && (j == n || unicode.IsSpace(rune(src[j])) || src[j] == ';' || src[j] == '|' || src[j] == '&') {
+				if j > i+2 && (j == n || isASCIIShellSpace(src[j]) || src[j] == ';' || src[j] == '|' || src[j] == '&') {
 					i = j - 1
 					continue
 				}
@@ -1124,13 +1714,44 @@ func parseShellCommand(src string) (parsedShell, error) {
 			if i+1 < n && (src[i+1] == '>' || src[i+1] == '|') {
 				i++
 			}
-			expectRedirTarget = true
+			expectRedir = redirOut
 			continue
 		}
-		if c == '<' && i+1 < n && src[i+1] == '>' {
-			flushToken()
-			i++
-			expectRedirTarget = true
+		if c == '<' {
+			if inTok && isAllDigits(tok.String()) {
+				tok.Reset()
+				inTok = false
+				tokUnquotedDollar = false
+			} else {
+				flushToken()
+			}
+			if i+1 < n && src[i+1] == '>' {
+				i++
+				expectRedir = redirOut
+				continue
+			}
+			if i+2 < n && src[i+1] == '<' && src[i+2] == '<' {
+				i += 2
+				expectRedir = redirHere
+				continue
+			}
+			if i+1 < n && src[i+1] == '<' {
+				i++
+				if i+1 < n && src[i+1] == '-' {
+					i++
+				}
+				expectRedir = redirHere
+				continue
+			}
+			if i+1 < n && src[i+1] == '&' {
+				j := i + 2
+				for j < n && (src[j] >= '0' && src[j] <= '9' || src[j] == '-') {
+					j++
+				}
+				i = j - 1
+				continue
+			}
+			expectRedir = redirIn
 			continue
 		}
 		tok.WriteByte(c)
@@ -1141,65 +1762,284 @@ func parseShellCommand(src string) (parsedShell, error) {
 		return parsedShell{}, fmt.Errorf("unterminated quote")
 	}
 	flushToken()
-	if expectRedirTarget {
+	if expectRedir != redirNone {
 		return parsedShell{}, fmt.Errorf("missing redirection target")
 	}
-	if len(cur.tokens) > 0 || len(cur.redirectTargets) > 0 {
+	if len(cur.tokens) > 0 || len(cur.redirectTargets) > 0 || cur.hasInputRedir || cur.hasHereDoc {
 		out.segments = append(out.segments, cur)
 	}
 	return out, nil
 }
 
 type unwrappedCmd struct {
-	envKeys      []string
-	cmd          string
-	args         []string
-	sawPrivilege bool
-	sawXargs     bool
-	sawEnvSplit  bool
+	envKeys               []string
+	wrapperWriteTargets   []string
+	cmd                   string
+	cmdHasUnquotedDollar  bool
+	args                  []string
+	sawPrivilege          bool
+	sawXargs              bool
+	sawEnvSplit           bool
+	sawExec               bool
+	sawSource             bool
+	sawCompound           bool
+	compoundToken         string
+	sawUnknownWrapperFlag bool
+	unknownFlag           string
 }
 
-func unwrapSegment(tokens []string) unwrappedCmd {
+var (
+	envValueFlags = map[string]bool{
+		"-u": true, "--unset": true, "-C": true, "--chdir": true, "-P": true,
+		"-a": true, "--argv0": true, "--default-signal": true,
+		"--ignore-signal": true, "--block-signal": true,
+	}
+	envBoolFlags = map[string]bool{
+		"-i": true, "--ignore-environment": true, "-0": true, "--null": true,
+		"-v": true, "--debug": true,
+	}
+	xargsValueFlags = map[string]bool{
+		"-a": true, "--arg-file": true, "-d": true, "--delimiter": true,
+		"-E": true, "--eof": true, "-I": true, "--replace": true,
+		"-J": true, "-L": true, "--max-lines": true, "-n": true, "--max-args": true,
+		"-P": true, "--max-procs": true, "-R": true, "-S": true,
+		"-s": true, "--max-chars": true, "--process-slot-var": true,
+		"-e": true, "-l": true,
+	}
+	xargsBoolFlags = map[string]bool{
+		"-0": true, "--null": true, "-o": true, "--open-tty": true,
+		"-p": true, "--interactive": true, "-r": true, "--no-run-if-empty": true,
+		"-t": true, "--verbose": true, "-x": true, "--exit": true,
+		"--show-limits": true, "-i": true,
+	}
+	compoundKeywords = map[string]bool{
+		"coproc": true, "if": true, "then": true, "else": true, "elif": true, "fi": true,
+		"while": true, "until": true, "for": true, "select": true, "case": true,
+		"do": true, "done": true, "function": true, "{": true, "}": true,
+	}
+)
+
+func tokenValues(toks []shellToken) []string {
+	out := make([]string, len(toks))
+	for i, t := range toks {
+		out[i] = t.value
+	}
+	return out
+}
+
+func unwrapSegment(tokens []shellToken) unwrappedCmd {
 	var res unwrappedCmd
 	i := 0
 	for i < len(tokens) {
-		t := tokens[i]
+		t := tokens[i].value
 		if key, ok := parseEnvAssignment(t); ok {
 			res.envKeys = append(res.envKeys, key)
 			i++
 			continue
 		}
+		if t == "!" {
+			i++
+			continue
+		}
+		if t == "." || t == "source" {
+			res.sawSource = true
+			res.cmd = t
+			res.args = tokenValues(tokens[i+1:])
+			return res
+		}
+		if compoundKeywords[t] {
+			res.sawCompound = true
+			res.compoundToken = t
+			res.cmd = t
+			res.args = tokenValues(tokens[i+1:])
+			return res
+		}
+
 		base := strings.ToLower(filepath.Base(t))
 		switch base {
-		case "command", "nohup", "time":
+		case "builtin":
 			i++
-			for i < len(tokens) && strings.HasPrefix(tokens[i], "-") && tokens[i] != "--" {
+			if i < len(tokens) && tokens[i].value == "--" {
 				i++
 			}
-			if i < len(tokens) && tokens[i] == "--" {
+			continue
+		case "command":
+			i++
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				if v == "-p" || v == "-v" || v == "-V" || isShortClusterOnly(v, "pvV") {
+					i++
+					continue
+				}
+				res.sawUnknownWrapperFlag = true
+				res.unknownFlag = v
+				return res
+			}
+			continue
+		case "nohup":
+			i++
+			if i < len(tokens) && tokens[i].value == "--" {
 				i++
+			}
+			continue
+		case "exec":
+			res.sawExec = true
+			i++
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				if v == "-a" && i+1 < len(tokens) {
+					i += 2
+					continue
+				}
+				if isShortClusterOnly(v, "cl") {
+					i++
+					continue
+				}
+				res.sawUnknownWrapperFlag = true
+				res.unknownFlag = v
+				return res
+			}
+			continue
+		case "time":
+			i++
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				switch {
+				case v == "-o" || v == "--output":
+					if i+1 < len(tokens) {
+						res.wrapperWriteTargets = append(res.wrapperWriteTargets, tokens[i+1].value)
+						i += 2
+						continue
+					}
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				case strings.HasPrefix(v, "--output="):
+					res.wrapperWriteTargets = append(res.wrapperWriteTargets, strings.TrimPrefix(v, "--output="))
+					i++
+					continue
+				case v == "-f" || v == "--format":
+					if i+1 < len(tokens) {
+						i += 2
+						continue
+					}
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				case strings.HasPrefix(v, "--format="):
+					i++
+					continue
+				case v == "--portability" || v == "--verbose" || v == "--append" || v == "--quiet" || isShortClusterOnly(v, "plhvaq"):
+					i++
+					continue
+				default:
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				}
 			}
 			continue
 		case "env":
 			i++
 			for i < len(tokens) {
-				if tokens[i] == "--" {
+				v := tokens[i].value
+				if v == "--" {
 					i++
 					break
 				}
-				if strings.HasPrefix(tokens[i], "-") {
-					if tokens[i] == "-S" || strings.HasPrefix(tokens[i], "-S") || tokens[i] == "--split-string" || strings.HasPrefix(tokens[i], "--split-string=") {
-						res.sawEnvSplit = true
-						return res
-					}
-					if tokens[i] == "-u" && i+1 < len(tokens) {
-						i += 2
-						continue
-					}
+				if v == "-" {
 					i++
 					continue
 				}
-				if key, ok := parseEnvAssignment(tokens[i]); ok {
+				if strings.HasPrefix(v, "--") {
+					name := v
+					hasEq := false
+					if eq := strings.IndexByte(v, '='); eq > 0 {
+						name = v[:eq]
+						hasEq = true
+					}
+					if name == "--split-string" {
+						res.sawEnvSplit = true
+						return res
+					}
+					if envValueFlags[name] {
+						if hasEq {
+							i++
+						} else if i+1 < len(tokens) {
+							i += 2
+						} else {
+							res.sawUnknownWrapperFlag = true
+							res.unknownFlag = v
+							return res
+						}
+						continue
+					}
+					if envBoolFlags[name] && !hasEq {
+						i++
+						continue
+					}
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				}
+				if strings.HasPrefix(v, "-") {
+					// Scan every char in short flag cluster so -iS, -vS, -Sfoo are caught.
+					consumed := false
+					for k := 1; k < len(v); k++ {
+						ch := v[k]
+						if ch == 'S' {
+							res.sawEnvSplit = true
+							return res
+						}
+						sf := "-" + string(ch)
+						if envValueFlags[sf] {
+							if k == len(v)-1 {
+								if i+1 >= len(tokens) {
+									res.sawUnknownWrapperFlag = true
+									res.unknownFlag = v
+									return res
+								}
+								i += 2
+							} else {
+								// Remaining bytes of cluster are the attached argument.
+								i++
+							}
+							consumed = true
+							break
+						}
+						if !envBoolFlags[sf] {
+							res.sawUnknownWrapperFlag = true
+							res.unknownFlag = v
+							return res
+						}
+					}
+					if !consumed {
+						i++
+					}
+					continue
+				}
+				if key, ok := parseEnvAssignment(v); ok {
 					res.envKeys = append(res.envKeys, key)
 					i++
 					continue
@@ -1209,22 +2049,66 @@ func unwrapSegment(tokens []string) unwrappedCmd {
 			continue
 		case "nice":
 			i++
-			if i < len(tokens) && (tokens[i] == "-n" || strings.HasPrefix(tokens[i], "-")) {
-				if tokens[i] == "-n" && i+1 < len(tokens) {
-					i += 2
-				} else {
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
 					i++
+					break
+				}
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				switch {
+				case v == "-n" || v == "--adjustment":
+					if i+1 >= len(tokens) {
+						res.sawUnknownWrapperFlag = true
+						res.unknownFlag = v
+						return res
+					}
+					i += 2
+				case strings.HasPrefix(v, "--adjustment="):
+					i++
+				case strings.HasPrefix(v, "-n") && len(v) > 2:
+					i++
+				case isAllDigits(strings.TrimPrefix(strings.TrimPrefix(v, "-"), "-")):
+					i++
+				default:
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
 				}
 			}
 			continue
 		case "timeout":
 			i++
-			for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
-				if (tokens[i] == "-k" || tokens[i] == "-s") && i+1 < len(tokens) {
-					i += 2
-					continue
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
+					i++
+					break
 				}
-				i++
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				switch {
+				case v == "-k" || v == "--kill-after" || v == "-s" || v == "--signal":
+					if i+1 >= len(tokens) {
+						res.sawUnknownWrapperFlag = true
+						res.unknownFlag = v
+						return res
+					}
+					i += 2
+				case strings.HasPrefix(v, "--kill-after=") || strings.HasPrefix(v, "--signal="):
+					i++
+				case (strings.HasPrefix(v, "-k") || strings.HasPrefix(v, "-s")) && len(v) > 2:
+					i++
+				case v == "--preserve-status" || v == "--foreground" || v == "-v" || v == "--verbose":
+					i++
+				default:
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				}
 			}
 			if i < len(tokens) {
 				i++ // skip duration argument
@@ -1233,25 +2117,108 @@ func unwrapSegment(tokens []string) unwrappedCmd {
 		case "xargs":
 			res.sawXargs = true
 			i++
-			for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
-				if (tokens[i] == "-I" || tokens[i] == "-n" || tokens[i] == "-P" || tokens[i] == "-L" || tokens[i] == "-d") && i+1 < len(tokens) {
+			for i < len(tokens) {
+				v := tokens[i].value
+				if v == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(v, "-") || v == "-" {
+					break
+				}
+				if strings.HasPrefix(v, "--") {
+					name := v
+					hasEq := false
+					if eq := strings.IndexByte(v, '='); eq > 0 {
+						name = v[:eq]
+						hasEq = true
+					}
+					if xargsValueFlags[name] {
+						if hasEq {
+							i++
+						} else if i+1 < len(tokens) {
+							i += 2
+						} else {
+							res.sawUnknownWrapperFlag = true
+							res.unknownFlag = v
+							return res
+						}
+						continue
+					}
+					if xargsBoolFlags[name] && !hasEq {
+						i++
+						continue
+					}
+					res.sawUnknownWrapperFlag = true
+					res.unknownFlag = v
+					return res
+				}
+				if xargsValueFlags[v] {
+					if i+1 >= len(tokens) {
+						res.sawUnknownWrapperFlag = true
+						res.unknownFlag = v
+						return res
+					}
 					i += 2
 					continue
 				}
-				i++
+				if len(v) > 2 && xargsValueFlags[v[:2]] {
+					i++
+					continue
+				}
+				// Short bool cluster (possibly ending in a value flag like -0n 1).
+				consumed := false
+				for k := 1; k < len(v); k++ {
+					sf := "-" + string(v[k])
+					if xargsValueFlags[sf] {
+						if k == len(v)-1 {
+							if i+1 >= len(tokens) {
+								res.sawUnknownWrapperFlag = true
+								res.unknownFlag = v
+								return res
+							}
+							i += 2
+						} else {
+							i++
+						}
+						consumed = true
+						break
+					}
+					if !xargsBoolFlags[sf] {
+						res.sawUnknownWrapperFlag = true
+						res.unknownFlag = v
+						return res
+					}
+				}
+				if !consumed {
+					i++
+				}
 			}
 			continue
 		case "sudo", "doas", "pkexec":
 			res.sawPrivilege = true
 			res.cmd = t
-			res.args = tokens[i+1:]
+			res.args = tokenValues(tokens[i+1:])
 			return res
 		}
 		res.cmd = t
-		res.args = tokens[i+1:]
+		res.cmdHasUnquotedDollar = tokens[i].hasUnquotedDollar
+		res.args = tokenValues(tokens[i+1:])
 		return res
 	}
 	return res
+}
+
+func isShortClusterOnly(tok, allowed string) bool {
+	if !strings.HasPrefix(tok, "-") || strings.HasPrefix(tok, "--") || len(tok) < 2 {
+		return false
+	}
+	for i := 1; i < len(tok); i++ {
+		if !strings.ContainsRune(allowed, rune(tok[i])) {
+			return false
+		}
+	}
+	return true
 }
 
 func parseEnvAssignment(tok string) (string, bool) {
@@ -1283,15 +2250,17 @@ func parseGitSubcommand(args []string) (sub string, rest []string, hasInlineConf
 			hasInlineConfig = true
 			continue
 		}
-		if a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--super-prefix" || a == "--exec-path" {
-			if a == "--exec-path" {
-				hasInlineConfig = true
-			}
+		if a == "--exec-path" {
+			hasInlineConfig = true
 			i++
 			continue
 		}
 		if strings.HasPrefix(a, "--exec-path=") || strings.HasPrefix(a, "--config-env=") {
 			hasInlineConfig = true
+			continue
+		}
+		if a == "-C" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" || a == "--super-prefix" || a == "--list-cmds" {
+			i++
 			continue
 		}
 		if strings.HasPrefix(a, "-") {
@@ -1343,34 +2312,228 @@ func isPosixShell(cmd string) bool {
 	}
 }
 
+func isPythonBinary(base string) bool {
+	if base == "python" || base == "python2" || base == "python3" {
+		return true
+	}
+	if !strings.HasPrefix(base, "python") {
+		return false
+	}
+	suffix := base[len("python"):]
+	for i := 0; i < len(suffix); i++ {
+		if !(suffix[i] >= '0' && suffix[i] <= '9' || suffix[i] == '.') {
+			return false
+		}
+	}
+	return len(suffix) > 0
+}
+
 func isShellOrInterpreter(cmd string) bool {
 	b := strings.ToLower(filepath.Base(cmd))
-	if isPosixShell(b) {
+	if isPosixShell(b) || isPythonBinary(b) {
 		return true
 	}
 	switch b {
-	case "python", "python3", "perl", "ruby", "node", "deno", "bun", "php", "pwsh", "osascript", "sudo", "su", "doas":
+	case "perl", "ruby", "node", "deno", "bun", "php", "pwsh", "powershell", "osascript", "lua", "luajit", "sudo", "su", "doas":
 		return true
 	default:
 		return false
 	}
+}
+
+func isInlineInterpreterTierC(cmd string, args []string, hasRedirectedScript bool) bool {
+	if isPythonBinary(cmd) {
+		return hasRedirectedScript || hasPythonDashC(args)
+	}
+	switch cmd {
+	case "node", "bun":
+		return hasRedirectedScript || hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-r": true, "--require": true, "--import": true, "--env-file": true, "--conditions": true, "-C": true, "--cwd": true, "--config": true}, 'e', "--eval") ||
+			hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-r": true, "--require": true, "--import": true, "--env-file": true, "--conditions": true, "-C": true, "--cwd": true, "--config": true}, 'p', "--print")
+	case "perl":
+		return hasRedirectedScript || hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-I": true, "-M": true, "-m": true, "-x": true}, 'e', "") ||
+			hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-I": true, "-M": true, "-m": true, "-x": true}, 'E', "")
+	case "ruby", "osascript", "lua", "luajit":
+		return hasRedirectedScript || hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-I": true, "-r": true, "-C": true, "-l": true}, 'e', "")
+	case "php":
+		return hasRedirectedScript || hasShortOrLongFlagBeforeOperand(args, map[string]bool{"-d": true, "-c": true, "-f": true}, 'r', "")
+	case "deno":
+		if hasRedirectedScript {
+			return true
+		}
+		subs, unknown := parseCLISubcommands(args, genericPkgFlagSpec, 1)
+		return (len(subs) > 0 && subs[0] == "eval") || (unknown && containsAnyTokenFold(args, "eval"))
+	case "pwsh", "powershell":
+		if hasRedirectedScript {
+			return true
+		}
+		for _, a := range args {
+			if a == "--" {
+				break
+			}
+			if !strings.HasPrefix(a, "-") {
+				break
+			}
+			low := strings.ToLower(a)
+			switch low {
+			case "-c", "-command", "-e", "-ec", "-enc", "-encodedcommand":
+				return true
+			}
+			if strings.HasPrefix(low, "-command:") || strings.HasPrefix(low, "-encodedcommand:") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasPythonDashC(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") {
+			return false
+		}
+		if a == "-W" || a == "-X" || a == "--check-hash-based-pycs" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, "--") {
+			continue
+		}
+		for k := 1; k < len(a); k++ {
+			switch a[k] {
+			case 'c':
+				return true
+			case 'm':
+				// -m terminates Python option parsing; trailing args belong to the module.
+				return false
+			case 'W', 'X':
+				if k == len(a)-1 {
+					i++
+				}
+				k = len(a) // rest of token is attached value
+			}
+		}
+	}
+	return false
+}
+
+func hasShortOrLongFlagBeforeOperand(args []string, valueFlags map[string]bool, short byte, long string) bool {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") {
+			return false
+		}
+		if long != "" && (a == long || strings.HasPrefix(a, long+"=")) {
+			return true
+		}
+		if strings.HasPrefix(a, "--") {
+			if !strings.ContainsRune(a, '=') && valueFlags[a] {
+				i++
+			}
+			continue
+		}
+		for k := 1; k < len(a); k++ {
+			if short != 0 && a[k] == short {
+				return true
+			}
+			sf := "-" + string(a[k])
+			if valueFlags[sf] {
+				if k == len(a)-1 {
+					i++
+				}
+				break
+			}
+		}
+	}
+	return false
 }
 
 func isMutatingShellCmd(cmd string) bool {
 	switch strings.ToLower(filepath.Base(cmd)) {
-	case "rm", "mv", "cp", "tee", "touch", "truncate", "chmod", "chown", "chgrp", "install", "ln", "dd", "sed", "patch":
+	case "rm", "rmdir", "unlink", "shred", "srm", "mv", "cp", "tee", "touch", "truncate", "chmod", "chown", "chgrp", "install", "ln", "dd", "sed", "patch":
 		return true
 	default:
 		return false
 	}
 }
 
+// isDangerousChmod detects setuid/setgid, sticky+world-writable, and world-writable
+// octal modes (including arbitrary leading zeroes like 00777, 04755, 4700, 2755, 1777)
+// as well as equivalent symbolic clauses (o+w, o+rwx, a+rwx, u=rwxs, +s, +w).
 func isDangerousChmod(args []string) bool {
 	for _, a := range args {
-		low := strings.ToLower(a)
-		if low == "777" || low == "0777" || low == "a+rwx" || low == "ugo+rwx" || low == "a=rwx" || low == "ugo=rwx" ||
-			strings.Contains(low, "+s") || low == "4777" || low == "2777" || low == "4755" || low == "6755" {
-			return true
+		if a == "--" {
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			continue
+		}
+		if isOctalString(a) && len(a) >= 3 {
+			v, err := strconv.ParseUint(a, 8, 32)
+			if err != nil {
+				continue
+			}
+			// Any setuid (04000), setgid (02000), or world-write (00002) bit is dangerous.
+			if v&0o6000 != 0 || v&0o0002 != 0 {
+				return true
+			}
+			continue
+		}
+		for _, clause := range strings.Split(strings.ToLower(a), ",") {
+			if isDangerousSymbolicChmodClause(clause) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isOctalString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '7' {
+			return false
+		}
+	}
+	return true
+}
+
+func isDangerousSymbolicChmodClause(clause string) bool {
+	if clause == "" {
+		return false
+	}
+	opIdx := strings.IndexAny(clause, "+-=")
+	if opIdx < 0 {
+		return false
+	}
+	who := clause[:opIdx]
+	for i := 0; i < len(who); i++ {
+		if who[i] != 'u' && who[i] != 'g' && who[i] != 'o' && who[i] != 'a' {
+			return false
+		}
+	}
+	affectsOther := who == "" || strings.ContainsAny(who, "oa")
+	rest := clause[opIdx:]
+	for len(rest) > 0 {
+		op := rest[0]
+		rest = rest[1:]
+		nextOp := strings.IndexAny(rest, "+-=")
+		perms := rest
+		if nextOp >= 0 {
+			perms = rest[:nextOp]
+			rest = rest[nextOp:]
+		} else {
+			rest = ""
+		}
+		if op == '+' || op == '=' {
+			if strings.ContainsRune(perms, 's') {
+				return true
+			}
+			if affectsOther && strings.ContainsRune(perms, 'w') {
+				return true
+			}
 		}
 	}
 	return false
@@ -1378,6 +2541,9 @@ func isDangerousChmod(args []string) bool {
 
 func hasSedInPlace(args []string) bool {
 	for _, a := range args {
+		if a == "--" {
+			return false
+		}
 		if a == "-i" || a == "--in-place" || strings.HasPrefix(a, "-i") || strings.HasPrefix(a, "--in-place=") {
 			return true
 		}
@@ -1385,43 +2551,233 @@ func hasSedInPlace(args []string) bool {
 	return false
 }
 
-func extractDashCArg(args []string) (string, bool) {
+// extractSedWriteTargets extracts destination paths written via sed 'w file'
+// or 's/.../.../w file' commands.
+func extractSedWriteTargets(args []string) []string {
+	var scripts []string
+	hasExplicitScript := false
+	endOfFlags := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a == "--" {
-			return "", false
+		if !endOfFlags && a == "--" {
+			endOfFlags = true
+			continue
 		}
-		if a == "-c" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'c')) {
+		if !endOfFlags && (a == "-e" || a == "--expression") {
+			hasExplicitScript = true
 			if i+1 < len(args) {
-				return args[i+1], true
+				scripts = append(scripts, args[i+1])
+				i++
 			}
-			return "", false
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "--expression=") {
+			hasExplicitScript = true
+			scripts = append(scripts, strings.TrimPrefix(a, "--expression="))
+			continue
+		}
+		if !endOfFlags && (a == "-f" || a == "--file") {
+			hasExplicitScript = true
+			i++
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !hasExplicitScript {
+			scripts = append(scripts, a)
+			hasExplicitScript = true
 		}
 	}
-	return "", false
+
+	var targets []string
+	for _, sc := range scripts {
+		for _, stmt := range strings.Split(sc, ";") {
+			s := strings.TrimSpace(stmt)
+			// Strip leading address prefix (digits, $, commas, spaces, /regex/).
+			s = stripSedAddressPrefix(s)
+			if len(s) >= 2 && (s[0] == 'w' || s[0] == 'W') && (s[1] == ' ' || s[1] == '\t') {
+				if t := strings.TrimSpace(s[2:]); t != "" {
+					targets = append(targets, t)
+				}
+				continue
+			}
+			// Match substitution flag: s<delim>...<delim>...<delim>[flags]w <file>.
+			if len(s) >= 4 && s[0] == 's' {
+				if t := extractSedSubstWriteTarget(s); t != "" {
+					targets = append(targets, t)
+				}
+			}
+		}
+	}
+	return targets
 }
 
-func firstSubcommand(args []string) string {
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			return strings.ToLower(a)
+func stripSedAddressPrefix(s string) string {
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if (c >= '0' && c <= '9') || c == '$' || c == ',' || c == '!' || c == ' ' || c == '\t' {
+			i++
+			continue
+		}
+		if c == '/' {
+			i++
+			for i < len(s) {
+				if s[i] == '\\' && i+1 < len(s) {
+					i += 2
+					continue
+				}
+				if s[i] == '/' {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		}
+		break
+	}
+	return s[i:]
+}
+
+func extractSedSubstWriteTarget(s string) string {
+	delim := s[1]
+	seen := 0
+	for i := 2; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			continue
+		}
+		if s[i] == delim {
+			seen++
+			if seen == 2 {
+				flags := s[i+1:]
+				if idx := strings.IndexByte(flags, 'w'); idx >= 0 {
+					return strings.TrimSpace(flags[idx+1:])
+				}
+				return ""
+			}
 		}
 	}
 	return ""
 }
 
-func firstTwoSubcommands(args []string) []string {
-	var out []string
-	for _, a := range args {
-		if strings.HasPrefix(a, "-") {
+func extractSedInputFiles(args []string) []string {
+	var files []string
+	hasExplicitScript := false
+	endOfFlags := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !endOfFlags && a == "--" {
+			endOfFlags = true
 			continue
 		}
-		out = append(out, strings.ToLower(a))
-		if len(out) == 2 {
-			break
+		if !endOfFlags && (a == "-e" || a == "--expression" || a == "-f" || a == "--file") {
+			hasExplicitScript = true
+			i++
+			continue
 		}
+		if !endOfFlags && (strings.HasPrefix(a, "--expression=") || strings.HasPrefix(a, "--file=")) {
+			hasExplicitScript = true
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "-") {
+			continue
+		}
+		if !hasExplicitScript {
+			// Skip inline script; also note BSD `sed -i '' 's/a/b/' file`.
+			if a == "" {
+				continue
+			}
+			hasExplicitScript = true
+			continue
+		}
+		files = append(files, a)
 	}
-	return out
+	return files
+}
+
+func extractCopyMoveDestinations(args []string) []string {
+	var dests []string
+	var pos []string
+	endOfFlags := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !endOfFlags && a == "--" {
+			endOfFlags = true
+			continue
+		}
+		if !endOfFlags && (a == "-t" || a == "--target-directory") {
+			if i+1 < len(args) {
+				dests = append(dests, args[i+1])
+				i++
+			}
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "--target-directory=") {
+			dests = append(dests, strings.TrimPrefix(a, "--target-directory="))
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "-t") && len(a) > 2 {
+			dests = append(dests, a[2:])
+			continue
+		}
+		if !endOfFlags && (a == "-S" || a == "--suffix" || a == "-m" || a == "--mode" || a == "-o" || a == "--owner" || a == "-g" || a == "--group") {
+			i++
+			continue
+		}
+		if !endOfFlags && strings.HasPrefix(a, "-") && len(a) > 1 {
+			continue
+		}
+		pos = append(pos, a)
+	}
+	if len(dests) == 0 && len(pos) > 0 {
+		dests = append(dests, pos[len(pos)-1])
+	}
+	return dests
+}
+
+// extractDashCArg parses POSIX shell option clusters accurately so invocations
+// such as `bash -c -- "cmd"`, `bash -c -l "cmd"`, `sh -c -e "cmd"`, and
+// `sh -o errexit -c "cmd"` return the actual first command_string operand.
+func extractDashCArg(args []string) (string, bool) {
+	sawC := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			if sawC && i+1 < len(args) {
+				return args[i+1], true
+			}
+			return "", sawC
+		}
+		if strings.HasPrefix(a, "--") {
+			// GNU bash long option (--login, --norc, --rcfile <f>, --init-file <f>).
+			if a == "--rcfile" || a == "--init-file" || a == "--o" {
+				i++
+			}
+			continue
+		}
+		if (strings.HasPrefix(a, "-") || strings.HasPrefix(a, "+")) && len(a) > 1 {
+			if a == "-o" || a == "+o" {
+				i++
+				continue
+			}
+			if a[0] == '-' && strings.ContainsRune(a[1:], 'c') {
+				sawC = true
+			}
+			if strings.ContainsRune(a[1:], 'o') && a[len(a)-1] == 'o' {
+				i++
+			}
+			continue
+		}
+		// First non-option operand.
+		if sawC {
+			return a, true
+		}
+		return "", false
+	}
+	return "", sawC
 }
 
 func positionalArgs(args []string) []string {
@@ -1440,16 +2796,95 @@ func positionalArgs(args []string) []string {
 	return out
 }
 
-func hasFlag(args []string, short, long string) bool {
+// hasShortOrLongFlag detects exact long flags (--flag / --flag=val) and short
+// flags including combined/attached forms (-o, -ofile, -uo, -uofile).
+func hasShortOrLongFlag(args []string, short byte, long string) bool {
 	for _, a := range args {
 		if a == "--" {
 			return false
 		}
-		if a == short || a == long || (long != "" && strings.HasPrefix(a, long+"=")) {
+		if long != "" && (a == long || strings.HasPrefix(a, long+"=")) {
 			return true
+		}
+		if short != 0 && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1 {
+			if strings.IndexByte(a[1:], short) >= 0 {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+func extractFlagValues(args []string, short byte, long string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if long != "" {
+			if a == long && i+1 < len(args) {
+				out = append(out, args[i+1])
+				i++
+				continue
+			}
+			if strings.HasPrefix(a, long+"=") {
+				out = append(out, strings.TrimPrefix(a, long+"="))
+				continue
+			}
+		}
+		if short != 0 && strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 1 {
+			if idx := strings.IndexByte(a[1:], short); idx >= 0 {
+				rest := a[1+idx+1:]
+				if rest != "" {
+					out = append(out, rest)
+				} else if i+1 < len(args) {
+					out = append(out, args[i+1])
+					i++
+				}
+			}
+		}
+	}
+	return out
+}
+
+func hasAnySingleDashFlag(args []string, flags ...string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		for _, f := range flags {
+			if a == f || strings.HasPrefix(a, f+"=") || a == "-"+f || strings.HasPrefix(a, "-"+f+"=") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func extractLongSingleDashValues(args []string, flag string) []string {
+	var out []string
+	dbl := "-" + flag
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if (a == flag || a == dbl) && i+1 < len(args) {
+			out = append(out, args[i+1])
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, flag+"=") {
+			out = append(out, strings.TrimPrefix(a, flag+"="))
+			continue
+		}
+		if strings.HasPrefix(a, dbl+"=") {
+			out = append(out, strings.TrimPrefix(a, dbl+"="))
+			continue
+		}
+	}
+	return out
 }
 
 func isAllDigits(s string) bool {
@@ -1473,38 +2908,39 @@ func anySecretArg(args []string) bool {
 	return false
 }
 
-// isSecretPath detects well-known credential, SSH, TLS key, .env, and keychain paths.
+// isSecretPath detects well-known credential, SSH, TLS key, .env, and keychain
+// paths across absolute, tilde, relative, and repeated-slash spellings.
 func isSecretPath(raw string) bool {
 	p := strings.TrimSpace(raw)
 	if p == "" {
 		return false
 	}
-	// Normalize backslashes and double slashes for consistent segment matching.
 	norm := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
-	norm = strings.TrimRight(norm, "/")
-	if norm == "" {
+	norm = path.Clean(norm)
+	if norm == "" || norm == "." || norm == "/" {
 		return false
 	}
 
-	if norm == "~/.ssh" || strings.HasPrefix(norm, "~/.ssh/") ||
-		strings.Contains(norm, "/.ssh/") || strings.HasSuffix(norm, "/.ssh") || norm == ".ssh" {
-		return true
-	}
-	if strings.Contains(norm, "/.gnupg/") || strings.HasSuffix(norm, "/.gnupg") || norm == "~/.gnupg" {
-		return true
-	}
-	if strings.HasSuffix(norm, "/.aws/credentials") || norm == "~/.aws/credentials" ||
-		strings.HasSuffix(norm, "/.kube/config") || norm == "~/.kube/config" {
-		return true
-	}
-	if strings.Contains(norm, "/keychains/") || strings.Contains(norm, "keychain") {
-		base := norm[strings.LastIndexByte(norm, '/')+1:]
-		if strings.Contains(norm, "/keychains/") || strings.HasSuffix(base, ".keychain") || strings.HasSuffix(base, ".keychain-db") || base == "keychain" {
+	parts := strings.Split(norm, "/")
+	for i, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || strings.HasPrefix(seg, "~") {
+			continue
+		}
+		if seg == ".ssh" || seg == ".gnupg" || seg == "keychains" {
 			return true
+		}
+		if i+1 < len(parts) {
+			next := parts[i+1]
+			if (seg == ".aws" && next == "credentials") || (seg == ".kube" && next == "config") {
+				return true
+			}
 		}
 	}
 
-	base := norm[strings.LastIndexByte(norm, '/')+1:]
+	base := parts[len(parts)-1]
+	if base == "keychain" || strings.HasSuffix(base, ".keychain") || strings.HasSuffix(base, ".keychain-db") {
+		return true
+	}
 	if base == ".env" || strings.HasPrefix(base, ".env.") {
 		switch base {
 		case ".env.example", ".env.sample", ".env.template", ".env.dist":
@@ -1541,13 +2977,33 @@ func isOutsideWorkspace(targetPath, workspaceRoot string) bool {
 	if target == "" || root == "" {
 		return false
 	}
-	// Unexpanded home or environment root variables cannot safely resolve inside workspace.
-	if target == "~" || strings.HasPrefix(target, "~/") || strings.HasPrefix(target, "$HOME") || strings.HasPrefix(target, "${HOME}") {
-		if strings.HasPrefix(root, "~/") && strings.HasPrefix(target, root) {
-			return false
-		}
+	// Any unexpanded environment variable path prefix ($VAR, ${VAR}) fails closed.
+	if strings.HasPrefix(target, "$") {
 		return true
 	}
+	// Handle tilde paths (~, ~/..., ~otheruser/...).
+	if strings.HasPrefix(target, "~") {
+		if (target == "~" || strings.HasPrefix(target, "~/")) &&
+			(root == "~" || strings.HasPrefix(root, "~/")) {
+			const synthHome = "/__airtty_home__"
+			cleanRoot := path.Clean(synthHome + strings.TrimPrefix(strings.ReplaceAll(root, "\\", "/"), "~"))
+			cleanTarget := path.Clean(synthHome + strings.TrimPrefix(strings.ReplaceAll(target, "\\", "/"), "~"))
+			return !pathWithinRoot(cleanTarget, cleanRoot)
+		}
+		// ~otheruser/... or mismatched home vs absolute workspaceRoot -> fail closed.
+		return true
+	}
+	if strings.HasPrefix(root, "~") {
+		// Absolute target against tilde root cannot be proven inside root without host lookup.
+		if filepath.IsAbs(target) {
+			return true
+		}
+		const synthHome = "/__airtty_home__"
+		cleanRoot := path.Clean(synthHome + strings.TrimPrefix(strings.ReplaceAll(root, "\\", "/"), "~"))
+		cleanTarget := path.Clean(cleanRoot + "/" + strings.ReplaceAll(target, "\\", "/"))
+		return !pathWithinRoot(cleanTarget, cleanRoot)
+	}
+
 	cleanRoot := filepath.Clean(root)
 	var cleanTarget string
 	if filepath.IsAbs(target) {
@@ -1562,23 +3018,55 @@ func isOutsideWorkspace(targetPath, workspaceRoot string) bool {
 	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func pathWithinRoot(cleanTarget, cleanRoot string) bool {
+	if cleanTarget == cleanRoot {
+		return true
+	}
+	if cleanRoot == "/" {
+		return strings.HasPrefix(cleanTarget, "/")
+	}
+	return strings.HasPrefix(cleanTarget, cleanRoot+"/")
+}
+
 // matchPolicyPattern matches workspace patterns such as "read:*", "search:*",
-// "shell:go test *", "git:push*", "edit:secrets/**", "tool:Edit", or bare names.
-func matchPolicyPattern(pattern string, cat toolCategory, tool, cmd, target string) bool {
+// "shell:go test *", "git:push*", "edit:Makefile", "edit:secrets/**", "tool:Edit".
+func matchPolicyPattern(pattern string, cat toolCategory, tool, cmd, target, workspaceRoot string) bool {
 	p := strings.TrimSpace(pattern)
 	if p == "" {
 		return false
 	}
+	matchTarget := func(body string) bool {
+		if body == "*" || body == "**" {
+			return true
+		}
+		if target == "" {
+			return false
+		}
+		if wildcardMatch(body, target) {
+			return true
+		}
+		if workspaceRoot != "" {
+			cleanRoot := filepath.Clean(workspaceRoot)
+			cleanTarget := filepath.Clean(target)
+			if rel, err := filepath.Rel(cleanRoot, cleanTarget); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				if wildcardMatch(body, filepath.ToSlash(rel)) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
 	if idx := strings.IndexByte(p, ':'); idx > 0 {
 		prefix := strings.ToLower(strings.TrimSpace(p[:idx]))
 		body := strings.TrimSpace(p[idx+1:])
 		switch prefix {
 		case "read":
-			return cat == catRead && (body == "*" || wildcardMatch(body, target) || wildcardMatchFold(body, tool))
+			return cat == catRead && (matchTarget(body) || wildcardMatchFold(body, tool))
 		case "search":
-			return cat == catSearch && (body == "*" || wildcardMatch(body, target) || wildcardMatchFold(body, tool))
+			return cat == catSearch && (matchTarget(body) || wildcardMatchFold(body, tool))
 		case "edit":
-			return cat == catEdit && (body == "*" || body == "**" || wildcardMatch(body, target))
+			return cat == catEdit && matchTarget(body)
 		case "shell":
 			return cat == catShell && wildcardMatch(body, cmd)
 		case "git":

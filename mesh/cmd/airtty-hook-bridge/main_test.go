@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -291,5 +293,120 @@ func TestHookBridgeNonBlockingEventIngestAndRedaction(t *testing.T) {
 	ev := <-sub.Events()
 	if ev.Kind != proto.EventTurnCompleted || ev.TurnState != proto.TurnStateTurnDone || strings.Contains(ev.SummaryRedacted, "supersecret123") {
 		t.Fatalf("unexpected emitted event: %+v", ev)
+	}
+}
+
+type redirectRoundTripper struct {
+	calls int
+}
+
+func (r *redirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.calls++
+	hdr := make(http.Header)
+	hdr.Set("Location", "http://169.254.169.254/latest/meta-data/")
+	return &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     hdr,
+		Request:    req,
+		Body:       io.NopCloser(strings.NewReader("")),
+	}, nil
+}
+
+func TestHookBridgeHardeningFinding13(t *testing.T) {
+	env := func(k string) string {
+		if k == "AIRTTY_HOOK_TOKEN" {
+			return "tok"
+		}
+		return ""
+	}
+
+	// Unknown flag appearing BEFORE --event approval.requested must still exit 2 + deny JSON.
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"--bad-flag", "--event", "approval.requested"}, bridgeDeps{
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("bad flag before --event approval.requested got exit %d, want 2", code)
+	}
+	var out bridgeDecisionOutput
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &out); err != nil || out.Allow || out.Decision != "deny" {
+		t.Fatalf("expected deny JSON, got %q (err=%v)", stdout.String(), err)
+	}
+
+	// Unknown/ambiguous --event fails closed (exit 2).
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"--endpoint", "http://127.0.0.1:41900",
+		"--session-id", "s1",
+		"--cli", "claude",
+		"--event", "approval.typo",
+	}, bridgeDeps{stdout: &stdout, stderr: &stderr, getenv: env})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("unknown --event got exit %d, want 2", code)
+	}
+
+	// Endpoint with userinfo, query, or fragment is rejected.
+	for _, badEP := range []string{
+		"http://user:pass@127.0.0.1:41900",
+		"http://127.0.0.1:41900?foo=bar",
+		"http://127.0.0.1:41900#frag",
+	} {
+		if _, err := validateLoopbackEndpoint(badEP); err == nil {
+			t.Errorf("expected validateLoopbackEndpoint to reject %q", badEP)
+		}
+	}
+
+	// 3xx redirects are NOT followed (CheckRedirect returns http.ErrUseLastResponse).
+	rt := &redirectRoundTripper{}
+	client := newLoopbackHTTPClient(2 * time.Second)
+	client.Transport = rt
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"--endpoint", "http://127.0.0.1:41900",
+		"--session-id", "s1",
+		"--cli", "claude",
+		"--event", "approval.requested",
+	}, bridgeDeps{
+		stdin:  strings.NewReader(`{"toolName":"Bash","command":"ls"}`),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+		client: client,
+	})
+	if code != exitCodeDenyBlock || rt.calls != 1 {
+		t.Fatalf("redirect must fail closed without following: code=%d calls=%d", code, rt.calls)
+	}
+
+	// DialContext blocks hostname resolving to non-loopback IP (DNS rebinding guard).
+	dialFn := loopbackOnlyDialContext(&net.Dialer{}, func(context.Context, string, string) ([]netip.Addr, error) {
+		return []netip.Addr{netip.MustParseAddr("169.254.169.254")}, nil
+	})
+	if _, err := dialFn(context.Background(), "tcp", "localhost:41900"); err == nil || !strings.Contains(err.Error(), "non-loopback") {
+		t.Fatalf("expected non-loopback dial rejection, got %v", err)
+	}
+
+	// Mismatched approvalId or invalid envelope in broker response fails closed.
+	mismatched := &http.Client{Transport: rawRoundTripper{
+		status: 200,
+		body: `{"envelope":{"approvalId":"apr-other","sessionId":"s1","agentKind":"claude","toolName":"Bash","riskLevel":"low","policyTier":"tier_a_auto","status":"auto_approved","decisionSource":"auto_policy","createdAtUnixMs":1,"expiresAtUnixMs":2},` +
+			`"decision":{"approvalId":"apr-other","allow":true,"source":"auto_policy","decidedAtUnixMs":1}}`,
+	}}
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"--endpoint", "http://127.0.0.1:41900",
+		"--session-id", "s1",
+		"--cli", "claude",
+		"--event", "approval.requested",
+	}, bridgeDeps{
+		stdin:  strings.NewReader(`{"approvalId":"apr-expected","toolName":"Bash","command":"ls"}`),
+		stdout: &stdout,
+		stderr: &stderr,
+		getenv: env,
+		client: mismatched,
+	})
+	if code != exitCodeDenyBlock {
+		t.Fatalf("mismatched approvalId got exit %d, want 2", code)
 	}
 }

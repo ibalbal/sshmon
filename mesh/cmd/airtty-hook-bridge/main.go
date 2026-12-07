@@ -83,6 +83,8 @@ type eventStdinPayload struct {
 // N10 HARD INVARIANT: Proxy is explicitly nil (never http.ProxyFromEnvironment)
 // so loopback approval callbacks are never hijacked by host proxies, while
 // leaving HTTP_PROXY / HTTPS_PROXY environment variables strictly untouched.
+// DialContext also verifies every resolved IP is strictly loopback (prevents
+// DNS or /etc/hosts rebinding of "localhost" to a non-loopback address).
 func newLoopbackTransport() *http.Transport {
 	dialer := &net.Dialer{
 		Timeout:   5 * time.Second,
@@ -90,7 +92,7 @@ func newLoopbackTransport() *http.Transport {
 	}
 	return &http.Transport{
 		Proxy:                 nil,
-		DialContext:           dialer.DialContext,
+		DialContext:           loopbackOnlyDialContext(dialer, net.DefaultResolver.LookupNetIP),
 		ForceAttemptHTTP2:     false,
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
@@ -99,10 +101,51 @@ func newLoopbackTransport() *http.Transport {
 	}
 }
 
+type ipLookupFunc func(ctx context.Context, network, host string) ([]netip.Addr, error)
+
+func loopbackOnlyDialContext(dialer *net.Dialer, lookup ipLookupFunc) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return nil, fmt.Errorf("invalid dial address %q: %w", address, err)
+		}
+		if addr, parseErr := netip.ParseAddr(host); parseErr == nil {
+			if !addr.Unmap().IsLoopback() {
+				return nil, fmt.Errorf("refusing non-loopback dial target %q", host)
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(addr.String(), port))
+		}
+		ips, err := lookup(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve loopback host %q: %w", host, err)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("no IP addresses resolved for %q", host)
+		}
+		var lastErr error
+		for _, ip := range ips {
+			if !ip.Unmap().IsLoopback() {
+				return nil, fmt.Errorf("host %q resolved to non-loopback address %s", host, ip)
+			}
+		}
+		for _, ip := range ips {
+			conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if dialErr == nil {
+				return conn, nil
+			}
+			lastErr = dialErr
+		}
+		return nil, lastErr
+	}
+}
+
 func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: newLoopbackTransport(),
 		Timeout:   timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 }
 
@@ -156,8 +199,9 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 	fs.StringVar(&eventName, "event", "", "canonical protocol event kind (e.g. approval.requested, turn.completed)")
 	fs.DurationVar(&timeout, "timeout", defaultTimeout, "request timeout (e.g. 5m, 30s)")
 
+	rawEventArg := extractRawEventArg(args)
 	if err := fs.Parse(args); err != nil {
-		if isBlockingEventName(eventName) {
+		if shouldFailClosedForEvent(firstNonEmpty(eventName, rawEventArg)) {
 			return writeFailClosedDeny(deps, "", fmt.Sprintf("flag parse error: %v", err))
 		}
 		return exitCodeEventErr
@@ -165,8 +209,9 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 
 	kind := proto.AgentEventKind(strings.TrimSpace(eventName))
 	blocking := kind == proto.EventApprovalRequested
+	failClosed := shouldFailClosedForEvent(eventName)
 	fail := func(msg string) int {
-		if blocking {
+		if failClosed {
 			return writeFailClosedDeny(deps, "", msg)
 		}
 		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", msg)
@@ -286,8 +331,17 @@ func handleBlockingApproval(
 	if err := json.Unmarshal(respBody, &waitResp); err != nil {
 		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("malformed broker response: %v", err))
 	}
+	if err := waitResp.Envelope.Validate(); err != nil {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("invalid broker envelope: %v", err))
+	}
 	if err := waitResp.Decision.Validate(); err != nil {
 		return writeFailClosedDeny(deps, waitReq.ApprovalID, fmt.Sprintf("invalid broker decision: %v", err))
+	}
+	if waitResp.Decision.ApprovalID != waitResp.Envelope.ApprovalID {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, "broker response approvalId mismatch between envelope and decision")
+	}
+	if waitReq.ApprovalID != "" && waitResp.Envelope.ApprovalID != waitReq.ApprovalID {
+		return writeFailClosedDeny(deps, waitReq.ApprovalID, "broker response approvalId does not match requested approvalId")
 	}
 
 	if waitResp.Decision.Allow &&
@@ -429,6 +483,12 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("--endpoint scheme must be http or https, got %q", u.Scheme)
 	}
+	if u.User != nil {
+		return "", errors.New("--endpoint must not contain userinfo credentials")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("--endpoint must not contain query or fragment components")
+	}
 	host := u.Hostname()
 	if host == "" {
 		return "", errors.New("--endpoint host is required")
@@ -494,8 +554,44 @@ func defaultTurnStateForEvent(kind proto.AgentEventKind) proto.TurnState {
 	}
 }
 
-func isBlockingEventName(name string) bool {
-	return proto.AgentEventKind(strings.TrimSpace(name)) == proto.EventApprovalRequested
+// shouldFailClosedForEvent returns true for approval.requested AND for missing,
+// ambiguous, or unknown event names so flag parse errors or typos fail closed
+// with exit 2 + deny JSON. Only explicitly recognized non-blocking canonical
+// events return exit 1 on failure.
+func shouldFailClosedForEvent(name string) bool {
+	kind := proto.AgentEventKind(strings.TrimSpace(name))
+	switch kind {
+	case proto.EventSessionStarted,
+		proto.EventTurnWorking,
+		proto.EventApprovalResolved,
+		proto.EventTurnCompleted,
+		proto.EventTurnFailed:
+		return false
+	default:
+		return true
+	}
+}
+
+func extractRawEventArg(args []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if a == "--event" || a == "-event" {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		if strings.HasPrefix(a, "--event=") {
+			return strings.TrimPrefix(a, "--event=")
+		}
+		if strings.HasPrefix(a, "-event=") {
+			return strings.TrimPrefix(a, "-event=")
+		}
+	}
+	return ""
 }
 
 func newEventID(now time.Time) string {
