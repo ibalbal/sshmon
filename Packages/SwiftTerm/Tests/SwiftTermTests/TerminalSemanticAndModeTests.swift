@@ -265,5 +265,18 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         XCTAssertFalse(terminal.isGraphemeClusterModeEnabled)
         XCTAssertEqual(terminal.buffer.x, 4, "With DECSET 2027 disabled, 👩 + ZWJ + 💻 occupies legacy wcwidth 2 + 2 = 4 cells")
     }
+
+    func testExtractFirstOutputLineRespectsMidRowOSC133ColumnAnchors() throws {
+        let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 240))
+        // Mid-row OSC 133;C and 133;D on a single row (without 133;B command marker).
+        view.feed(text: "\u{1b}]133;A\u{07}prefix> \u{1b}]133;C\u{07}inline-only\u{1b}]133;D;0\u{07} trailing-after-d\r\n")
+        // Mid-row OSC 133;C spanning multiple rows.
+        view.feed(text: "\u{1b}]133;A\u{07}hdr: \u{1b}]133;C\u{07}first-row-slice\r\nsecond-row-ignored\r\nthird-row-ignored\u{1b}]133;D;0\u{07}\r\n")
+
+        let blocks = view.semanticCommandBlocks
+        XCTAssertGreaterThanOrEqual(blocks.count, 2)
+        XCTAssertEqual(view.extractFirstOutputLine(for: blocks[0]), "inline-only")
+        XCTAssertEqual(view.extractFirstOutputLine(for: blocks[1]), "first-row-slice")
+    }
 }
 #endif

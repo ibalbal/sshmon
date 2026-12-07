@@ -141,14 +141,9 @@ extension SSHShellView {
         if !rawCommand.isEmpty {
             commandTitle = String(cleanLabel(rawCommand).prefix(72))
         } else {
-            // Read only the first row of the command block instead of materializing all output rows.
-            let firstLine: String
-            if let outRange = covering.outputRowRange,
-               let line = term.getScrollInvariantLine(row: outRange.lowerBound + term.buffer.linesTop) {
-                firstLine = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true)
-            } else {
-                firstLine = ""
-            }
+            // Read only the first output row (respecting exact OSC 133;C/D column anchors)
+            // instead of materializing all output rows of the block.
+            let firstLine = extractFirstOutputLine(for: covering)
             let extracted = TerminalTitleResolver.extractCommandAfterPrompt(fromEchoedRow: firstLine) ?? firstLine
             let cleaned = cleanLabel(extracted).trimmingCharacters(in: .whitespacesAndNewlines)
             commandTitle = cleaned.isEmpty ? "命令输出" : String(cleaned.prefix(72))

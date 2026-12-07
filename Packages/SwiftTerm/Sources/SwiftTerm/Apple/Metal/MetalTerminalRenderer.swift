@@ -114,6 +114,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     private let frameSemaphore = DispatchSemaphore(value: 3)
     private var lastPresentedDrawableSize: CGSize = .zero
     private var lastPresentedVSyncTimestamp: CFTimeInterval = 0
+    private var isDrawingFrame = false
+    private var isInActiveVSyncDraw = false
     let stateLock = NSLock()
     var pendingRedraw = false
     var surfaceNeedsRecovery = false
@@ -122,6 +124,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     private var displayLinkStorage: AnyObject?
     var onDidPresentDrawableForTesting: ((CAMetalDrawable) -> Void)?
     var redrawRequestCountForTesting = 0
+    var reentrantDeferCountForTesting = 0
 
     @available(macOS 14.0, *)
     var displayLinkDriverForTesting: MetalDisplayLinkDriver? {
@@ -200,6 +203,11 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     /// MetalKit reset `_currentDrawable` cleanly (preventing drawable reuse corruption).
     func drawNowOnActiveVSync(vsyncTimestamp: CFTimeInterval? = nil) {
         guard let view else { return }
+        if isDrawingFrame || isInActiveVSyncDraw {
+            reentrantDeferCountForTesting += 1
+            requestVSyncFrame()
+            return
+        }
         if terminalView?.isInteractiveLiveResizeActive == true {
             if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
                 driver.pause()
@@ -227,6 +235,8 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
         syncDrawableSizeIfNeeded(in: view)
         redrawRequestCountForTesting += 1
+        isInActiveVSyncDraw = true
+        defer { isInActiveVSyncDraw = false }
         // Must go through `MTKView.draw()` so MetalKit resets `_currentDrawable` after `draw(in:)`.
         view.draw()
     }
@@ -336,6 +346,13 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     }
 
     func draw(in view: MTKView) {
+        if isDrawingFrame {
+            reentrantDeferCountForTesting += 1
+            requestVSyncFrame()
+            return
+        }
+        isDrawingFrame = true
+        defer { isDrawingFrame = false }
         renderFrame(into: nil, in: view)
     }
 

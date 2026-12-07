@@ -1,8 +1,73 @@
 import AppKit
 import Foundation
+import ObjectiveC
 import SwiftTerm
 
+private nonisolated(unsafe) var trailingScreenProbeControllerKey: UInt8 = 0
+
+/// Single coalesced trailing-edge screen probe scheduled when `tuiModesOffInInteractiveCLI`
+/// throttles a chunk inside the 100ms probe window, guaranteeing prompt-return detection
+/// completes in <= 100-120ms even while `streamQuietTask` is mid-dwell (Phase 2 = 3.5s)
+/// without bumping `lastOutputActivityAt` on ignored keystroke echoes.
+@MainActor
+private final class TrailingScreenProbeController {
+    private weak var session: SSHTerminalSession?
+    private nonisolated(unsafe) var pendingWorkItem: DispatchWorkItem?
+
+    init(session: SSHTerminalSession) {
+        self.session = session
+    }
+
+    deinit {
+        pendingWorkItem?.cancel()
+    }
+
+    func cancel() {
+        pendingWorkItem?.cancel()
+        pendingWorkItem = nil
+    }
+
+    func scheduleIfNeeded(afterNs delayNs: UInt64) {
+        guard pendingWorkItem == nil else { return }
+        let deadline = DispatchTime(uptimeNanoseconds: DispatchTime.now().uptimeNanoseconds &+ max(1_000_000, delayNs))
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.handleTimerFired()
+            }
+        }
+        pendingWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: deadline, execute: item)
+    }
+
+    private func handleTimerFired() {
+        pendingWorkItem = nil
+        guard let session,
+              !session.terminal.isAlternateScreen,
+              session.foregroundMode == .interactiveCLI else {
+            return
+        }
+        let probe = session.refreshScreenActivitySignal(force: true)
+        if probe.changed || probe.explicitIdleAfterBusy {
+            session.reconcileActivityTransition(explicitIdleAfterBusy: probe.explicitIdleAfterBusy)
+        }
+        _ = session.resetToShellIfPromptReturnedOnScreen()
+    }
+}
+
 extension SSHTerminalSession {
+    private var trailingScreenProbeController: TrailingScreenProbeController {
+        if let existing = objc_getAssociatedObject(terminal, &trailingScreenProbeControllerKey) as? TrailingScreenProbeController {
+            return existing
+        }
+        let created = TrailingScreenProbeController(session: self)
+        objc_setAssociatedObject(terminal, &trailingScreenProbeControllerKey, created, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        return created
+    }
+
+    private func cancelTrailingScreenProbe() {
+        (objc_getAssociatedObject(terminal, &trailingScreenProbeControllerKey) as? TrailingScreenProbeController)?.cancel()
+    }
+
     // MARK: - Activity State Machine & Prompt Coordination
 
     func publishResolvedActivityState() {
@@ -42,6 +107,7 @@ extension SSHTerminalSession {
         busyTitleLeaseToken = UUID(); busyTitleLeaseTask?.cancel(); busyTitleLeaseTask = nil
         progressTimeoutToken = UUID(); progressTimeoutTask?.cancel(); progressTimeoutTask = nil
         streamQuietToken = UUID(); streamQuietTask?.cancel(); streamQuietTask = nil
+        cancelTrailingScreenProbe()
         lastScreenProbeAt = nil
     }
 
@@ -149,6 +215,7 @@ extension SSHTerminalSession {
             hasKittyFlags: hasKittyFlags,
             isMultiplexerCommand: isMultiplexer
         ) else { return }
+        cancelTrailingScreenProbe()
         lastScreenProbeAt = nil
         refreshStickyCommandBanner()
         if !alternateScreen {
@@ -201,13 +268,28 @@ extension SSHTerminalSession {
             && term.mouseMode == .off
             && activityMachine.screenSignal != .shellPromptReturn
         let probeInterval: Duration = tuiModesOffInInteractiveCLI ? .milliseconds(100) : .milliseconds(150)
-        let wasProbeThrottled = tuiModesOffInInteractiveCLI
-            && (lastScreenProbeAt.map { now - $0 < probeInterval } ?? false)
+        let remainingThrottleNs: UInt64?
+        if tuiModesOffInInteractiveCLI, let last = lastScreenProbeAt, now - last < probeInterval {
+            let remaining = probeInterval - (now - last)
+            let comps = remaining.components
+            remainingThrottleNs = max(
+                UInt64(1_000_000),
+                UInt64(max(0, comps.seconds)) * 1_000_000_000
+                    + UInt64(max(0, comps.attoseconds) / 1_000_000_000)
+            )
+        } else {
+            remainingThrottleNs = nil
+        }
         let screenUpdate = refreshScreenActivitySignal(
             force: false,
             minInterval: probeInterval,
             now: now
         )
+        if let delayNs = remainingThrottleNs {
+            trailingScreenProbeController.scheduleIfNeeded(afterNs: delayNs)
+        } else {
+            cancelTrailingScreenProbe()
+        }
         let burst = activityMachine.evaluateOutputBurst(
             byteCount: byteCount,
             alternateScreen: alternateScreen,
@@ -229,16 +311,15 @@ extension SSHTerminalSession {
             || activityMachine.screenSignal == .shellPromptReturn
             || screenUpdate.changed
             || recentlySubmittedCommand
-            || wasProbeThrottled
         if burst.ignoredKeystrokeEcho {
             guard mustMonitorEvenIfEcho else { return }
-            if screenUpdate.changed || activityMachine.screenSignal == .shellPromptReturn || wasProbeThrottled {
+            if screenUpdate.changed || activityMachine.screenSignal == .shellPromptReturn {
                 activityMachine.lastOutputActivityAt = now
             }
             ensureStreamQuietMonitorRunning()
             return
         }
-        guard burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring || wasProbeThrottled else {
+        guard burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring else {
             return
         }
         ensureStreamQuietMonitorRunning()

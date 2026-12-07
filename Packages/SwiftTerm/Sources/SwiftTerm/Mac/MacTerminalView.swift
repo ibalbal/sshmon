@@ -3206,6 +3206,30 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
         terminal.extractCommandOutput(for: block, includeCommand: includeCommand)
     }
 
+    /// Extracts only the first output row of `block` respecting exact `outputStartCol` and
+    /// `outputEndColExclusive` anchors without materializing the remaining output rows.
+    public func extractFirstOutputLine(for block: SemanticCommandBlock) -> String {
+        guard let outRange = block.outputRowRange else { return "" }
+        let targetBuffer = terminal.isDisplayBufferAlternate ? terminal.normalBuffer : terminal.displayBuffer
+        guard outRange.lowerBound >= 0, outRange.lowerBound < targetBuffer.lines.count else { return "" }
+        let line = targetBuffer.lines[outRange.lowerBound]
+        let startCol = max(0, block.outputStartCol ?? 0)
+        guard startCol < line.count else { return "" }
+        let endCol: Int
+        if outRange.lowerBound == outRange.upperBound, let exclusive = block.outputEndColExclusive {
+            endCol = max(startCol, min(exclusive, line.count))
+        } else {
+            endCol = -1
+        }
+        return line.translateToString(
+            trimRight: true,
+            startCol: startCol,
+            endCol: endCol,
+            skipNullCellsFollowingWide: true,
+            characterProvider: { self.terminal.getCharacter(for: $0) }
+        )
+    }
+
     public func extractLastCommandOutput(includeCommand: Bool = false) -> String? {
         guard let block = terminal.lastCompletedCommandBlock ?? terminal.activeRunningCommandBlock else {
             return nil

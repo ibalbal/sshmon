@@ -359,15 +359,16 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         let burstDelayNs = view.displayScheduler.lastScheduledDeadlineNsForTesting - beforeBurst
         XCTAssertGreaterThanOrEqual(burstDelayNs, 6_000_000, "High-rate streaming burst should keep coalescing window")
 
-        var presentedDrawables: [ObjectIdentifier] = []
+        var presentedDrawableIDs: [Int] = []
         renderer.onDidPresentDrawableForTesting = { drawable in
-            presentedDrawables.append(ObjectIdentifier(drawable as AnyObject))
+            presentedDrawableIDs.append(drawable.drawableID)
         }
 
         // Trigger 3 consecutive deferred scheduler ticks (simulating burst/erase coalescing).
         // Each TerminalVSyncDisplayLinkProxy tick must present synchronously via MTKView.draw()
         // on that SAME tick without re-arming MetalDisplayLinkDriver for a second VSync hop,
-        // and must rotate CAMetalDrawable across ticks (preserving commit 13f846b).
+        // and must acquire a fresh CAMetalDrawable (`drawableID` strictly advances; avoids malloc ABA
+        // on unretained ObjC wrapper addresses) across ticks (preserving commit 13f846b).
         for step in 0..<3 {
             view.displayScheduler.cancelPendingWork(clearEraseGuard: true)
             driver.pause()
@@ -396,13 +397,13 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
             )
         }
 
-        XCTAssertEqual(presentedDrawables.count, 3)
-        if presentedDrawables.count >= 2 {
-            for i in 1..<presentedDrawables.count {
-                XCTAssertNotEqual(
-                    presentedDrawables[i - 1],
-                    presentedDrawables[i],
-                    "Single-VSync scheduler Metal frames must rotate CAMetalDrawable cleanly"
+        XCTAssertEqual(presentedDrawableIDs.count, 3)
+        if presentedDrawableIDs.count >= 2 {
+            for i in 1..<presentedDrawableIDs.count {
+                XCTAssertGreaterThan(
+                    presentedDrawableIDs[i],
+                    presentedDrawableIDs[i - 1],
+                    "Single-VSync scheduler Metal frames must acquire fresh CAMetalDrawable instances (drawableIDs=\(presentedDrawableIDs))"
                 )
             }
         }
@@ -530,6 +531,59 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
             MetalColorSpace.linearColorCacheCountForTesting,
             MetalColorSpace.maxLinearColorCacheEntries
         )
+    }
+
+    func testMetalDrawNowOnActiveVSyncDefersReentrantDrawsInsteadOfRecursing() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let mtkView = try XCTUnwrap(view.metalView)
+
+        view.feed(text: "reentrancy-test-line\r\n")
+        view.updateDisplay()
+
+        var presentedCount = 0
+        var injectedReentrancy = false
+        let redrawsBefore = renderer.redrawRequestCountForTesting
+        renderer.onDidPresentDrawableForTesting = { _ in
+            presentedCount += 1
+            guard !injectedReentrancy else { return }
+            injectedReentrancy = true
+            // Re-enter with nil timestamp, distinct timestamp, and direct draw(in:).
+            renderer.drawNowOnActiveVSync(vsyncTimestamp: nil)
+            renderer.drawNowOnActiveVSync(vsyncTimestamp: 999.0)
+            renderer.draw(in: mtkView)
+        }
+
+        renderer.drawNowOnActiveVSync(vsyncTimestamp: 500.0)
+
+        XCTAssertEqual(presentedCount, 1, "Re-entrant calls during an active draw must never present synchronously")
+        XCTAssertEqual(renderer.reentrantDeferCountForTesting, 3, "All 3 re-entrant draw attempts must be deferred")
+        // 1 outer drawNowOnActiveVSync + 3 deferred requestVSyncFrame calls.
+        XCTAssertEqual(renderer.redrawRequestCountForTesting, redrawsBefore + 4)
+
+        // Subsequent non-reentrant draw after unwinding must succeed normally (flag reset via defer).
+        renderer.drawNowOnActiveVSync(vsyncTimestamp: 501.0)
+        XCTAssertEqual(presentedCount, 2)
+        XCTAssertEqual(renderer.reentrantDeferCountForTesting, 3)
     }
 }
 #endif
