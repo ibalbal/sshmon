@@ -1,116 +1,167 @@
 import AppKit
-import SwiftUI
 import SSHMonCore
+import SSHMonShared
+import SwiftUI
 
 struct SettingsView: View {
+    private enum ActiveSheet: String, Identifiable {
+        case account, serverEditor, sshConfigImport
+        var id: String { rawValue }
+    }
+
+    private enum PendingConfirmation {
+        case delete(ServerDefinition), forgetCredentials(ServerDefinition), resetHostTrust(ServerDefinition)
+
+        var title: String {
+            switch self {
+            case .delete(let s): "删除服务器「\(cleanLabel(s.displayName))」？"
+            case .forgetCredentials: "清除此连接保存的凭据？"
+            case .resetHostTrust: "清除旧主机指纹并重新核对？"
+            }
+        }
+
+        var actionTitle: LocalizedStringKey {
+            switch self {
+            case .delete: "删除"
+            case .forgetCredentials: "清除"
+            case .resetHostTrust: "清除旧指纹"
+            }
+        }
+
+        var message: LocalizedStringKey {
+            switch self {
+            case .delete: "将断开当前会话，并永久移除该服务器配置、钥匙串凭据与本地脱敏监控快照。"
+            case .forgetCredentials: "将断开此连接并删除 App 为它保存的钥匙串凭据。下次连接需要重新认证。"
+            case .resetHostTrust: "仅在你确认服务器已重装系统或正常更换了 SSH 主机密钥时执行。清除后下次连接会弹出新 SHA256 指纹供你核对确认。"
+            }
+        }
+    }
+
     @Bindable var model: AppModel
-    @State private var confirmForgetCredentials = false
-    @State private var confirmResetHostTrust = false
-    @State private var pendingForgetServer: ServerDefinition?
-    @State private var pendingTrustResetServer: ServerDefinition?
-    @State private var pendingDeleteServer: ServerDefinition?
-    @State private var editorPresented: Bool
-    @State private var sshConfigImportPresented = false
-    @State private var accountSheetPresented = false
+    var onWindowTitleChange: (String) -> Void = { _ in }
+
+    @State private var pendingConfirmation: PendingConfirmation?
+    @State private var activeSheet: ActiveSheet?
+    @State private var lastPresentedSheet: ActiveSheet?
+    @State private var didDismissAfterSave = false
     @State private var creationPresented = false
     @State private var connectionSubTab: ConnectionSubTab = .auth
-    @State private var addServerResetRevision = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: AppModel) {
+    init(model: AppModel, onWindowTitleChange: @escaping (String) -> Void = { _ in }) {
         self.model = model
-        let shouldOpenInitially = (
-            model.settingsRoute == .connection
-            && model.selectedServer == nil
-            && (!model.servers.isEmpty || model.pendingPeerNodeIDForNewServer != nil)
-        ) || model.settingsRoute == .hostPanel
-        _editorPresented = State(initialValue: shouldOpenInitially)
+        self.onWindowTitleChange = onWindowTitleChange
+        let initial: ActiveSheet? = model.meshController.isAccountSheetPresented
+            ? .account
+            : (Self.shouldOpenServerEditor(for: model) ? .serverEditor : nil)
+        _activeSheet = State(initialValue: initial)
+        _lastPresentedSheet = State(initialValue: initial)
+    }
+
+    /// Evaluates explicit intent to present `ServerEditorSheet` without `!servers.isEmpty` heuristics.
+    static func shouldOpenServerEditor(for model: AppModel) -> Bool {
+        if model.settingsRoute == .hostPanel { return true }
+        guard model.settingsRoute == .connection,
+              !model.settingsPresentation.suppressAutoEditorAfterDelete else { return false }
+        return model.settingsPresentation.presentAddServer || model.pendingPeerNodeIDForNewServer != nil
+    }
+
+    /// Dynamic macOS Settings window title matching the currently active pane (`settings.md › Desktop`).
+    static func windowTitle(for route: SettingsRoute, globalPage: GlobalSettingsPage) -> String {
+        let lang = AppLanguageStore.shared
+        let pane: String
+        switch route {
+        case .connection, .hostPanel: pane = lang.tr("服务器")
+        case .identities: pane = lang.tr("身份凭证")
+        case .channels: pane = lang.tr("跳板通道")
+        case .mesh: pane = lang.tr("组网与协作")
+        case .global:
+            switch globalPage {
+            case .panels, .strip: pane = lang.tr("工作区与外观")
+            case .monitoring: pane = lang.tr("告警与历史")
+            case .system: pane = lang.tr("通用与跨端")
+            }
+        }
+        return "\(pane) — \(BrandConstants.displayName)"
     }
 
     private var onlineCount: Int { ServerFleetStatus.onlineCount(in: model) }
     private var attentionCount: Int { ServerFleetStatus.attentionCount(in: model) }
-    private var isAccountModalVisible: Bool {
-        accountSheetPresented || model.meshController.isAccountSheetPresented
+    private var currentWindowTitle: String { Self.windowTitle(for: model.settingsRoute, globalPage: model.globalSettingsPage) }
+    private var accountSheetWidth: CGFloat {
+        (!model.meshController.status.loggedIn && model.meshController.isTOTPModalPresented) ? 436 : 460
     }
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                SettingsSidebarView(
-                    model: model,
-                    onlineCount: onlineCount,
-                    attentionCount: attentionCount,
-                    onSelectFleet: {
-                        connectionSubTab = .auth
-                        editorPresented = false
-                        if let targetID = model.selectedID ?? model.servers.first?.id {
-                            model.selectServer(targetID)
-                        } else {
-                            model.settingsRoute = .connection
-                        }
-                    },
-                    onSelectRoute: { route in
-                        editorPresented = false
-                        model.settingsRoute = route
-                    },
-                    onSelectGlobalPage: { page in
-                        editorPresented = false
-                        model.showGlobalSettings(page: page)
-                    },
-                    onOpenAccount: {
-                        accountSheetPresented = true
-                        model.meshController.presentAccountSheet()
-                    }
-                )
-                .disabled(creationPresented)
-                .accessibilityHidden(creationPresented)
-                Rectangle().fill(SettingsPalette.divider).frame(width: 1)
-                Group {
-                    if model.settingsRoute == .identities {
-                        SSHIdentitiesView(model: model)
-                    } else if model.settingsRoute == .mesh {
-                        MeshNetworkView(model: model, mesh: model.meshController)
-                    } else if model.settingsRoute == .channels {
-                        SSHJumpChannelsView(model: model)
-                    } else if model.settingsRoute == .global {
-                        GlobalSettingsView(model: model)
-                    } else {
-                        fleetWorkspaceStage
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(SettingsPalette.canvas)
-            }
+        HStack(spacing: 0) {
+            SettingsSidebarView(
+                model: model,
+                onlineCount: onlineCount,
+                attentionCount: attentionCount,
+                onSelectFleet: {
+                    connectionSubTab = .auth
+                    dismissForNavigation()
+                    if let targetID = model.selectedID ?? model.servers.first?.id { model.selectServer(targetID) }
+                    else { model.settingsRoute = .connection }
+                    model.persistLastSettingsPane()
+                },
+                onSelectRoute: { route in dismissForNavigation(); model.settingsRoute = route; model.persistLastSettingsPane() },
+                onSelectGlobalPage: { page in dismissForNavigation(); model.showGlobalSettings(page: page); model.persistLastSettingsPane() },
+                onOpenAccount: { model.meshController.presentAccountSheet(); activeSheet = .account }
+            )
+            .disabled(creationPresented)
+            .accessibilityHidden(creationPresented)
 
-            if isAccountModalVisible {
-                SidebarAccountModalSheet(
-                    model: model,
-                    mesh: model.meshController,
-                    onClose: {
-                        accountSheetPresented = false
-                        model.meshController.dismissAccountSheet()
-                    }
-                )
-                .transition(.opacity)
-            }
+            Rectangle().fill(AirTTYPalette.Border.divider).frame(width: 1)
+
+            detailStage
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(AirTTYPalette.Surface.canvas)
         }
         .onPreferenceChange(SettingsCreationPresentedKey.self) { creationPresented = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isAccountModalVisible)
         .frame(minWidth: 780, minHeight: 560)
-        .foregroundStyle(MonitorColor.text)
-        .tint(MonitorColor.mint)
+        .foregroundStyle(AirTTYPalette.Ink.primary)
+        .tint(AirTTYPalette.Signal.mint)
         .preferredColorScheme(model.appAppearance.colorScheme)
+        .navigationTitle(currentWindowTitle)
+        .sheet(item: $activeSheet, onDismiss: handleSheetDismiss) { sheet in
+            sheetContent(for: sheet)
+                .foregroundStyle(AirTTYPalette.Ink.primary)
+                .tint(AirTTYPalette.Signal.mint)
+                .preferredColorScheme(model.appAppearance.colorScheme)
+                .withAppLanguageEnvironment()
+        }
         .onAppear {
-            if model.pendingPeerNodeIDForNewServer != nil || model.settingsRoute == .hostPanel || (model.selectedID == nil && !model.servers.isEmpty) {
-                editorPresented = true
+            if model.meshController.isAccountSheetPresented {
+                activeSheet = .account
+            } else if Self.shouldOpenServerEditor(for: model) {
+                activeSheet = .serverEditor
             }
         }
-        .onChange(of: model.selectedID) { _, newID in
-            if newID == nil {
-                // Only auto-open the Add Server sheet when triggered intentionally on a
-                // non-empty fleet (e.g. StatusBar/Dock "Add Server") or via peer pairing —
-                // never after deleting the last server when `model.servers` becomes empty.
-                editorPresented = !model.servers.isEmpty || model.pendingPeerNodeIDForNewServer != nil
+        .onChange(of: activeSheet) { _, next in if let next { lastPresentedSheet = next } }
+        .onChange(of: currentWindowTitle, initial: true) { _, title in onWindowTitleChange(title) }
+        .onChange(of: model.meshController.isAccountSheetPresented, initial: true) { _, presented in
+            if presented { activeSheet = .account }
+            else if activeSheet == .account { activeSheet = nil }
+        }
+        .onChange(of: model.settingsPresentation.addServerRequestRevision) { _, _ in
+            guard model.settingsPresentation.presentAddServer else { return }
+            connectionSubTab = .auth
+            activeSheet = .serverEditor
+        }
+        .onChange(of: model.selectedID) { oldID, newID in
+            guard newID == nil else { return }
+            if model.settingsPresentation.suppressAutoEditorAfterDelete {
+                // Deleting the last server lands calmly on the empty fleet state.
+                model.settingsPresentation.suppressAutoEditorAfterDelete = false
+                model.settingsPresentation.presentAddServer = false
+                if activeSheet == .serverEditor { activeSheet = nil }
+                return
+            }
+            if oldID != nil || model.settingsPresentation.presentAddServer || model.pendingPeerNodeIDForNewServer != nil {
+                connectionSubTab = .auth
+                model.settingsPresentation.presentAddServer = true
+                model.settingsPresentation.addServerRequestRevision &+= 1
+                activeSheet = .serverEditor
             }
         }
         .onChange(of: model.settingsResourceTarget, initial: true) { _, target in
@@ -121,135 +172,161 @@ struct SettingsView: View {
             openServerEditor(id)
         }
         .onChange(of: model.pendingPeerNodeIDForNewServer) { _, peerID in
-            if peerID != nil {
-                connectionSubTab = .auth
-                editorPresented = true
-            }
+            guard peerID != nil else { return }
+            connectionSubTab = .auth
+            model.settingsPresentation.suppressAutoEditorAfterDelete = false
+            model.settingsPresentation.presentAddServer = true
+            model.settingsPresentation.addServerRequestRevision &+= 1
+            activeSheet = .serverEditor
         }
         .onChange(of: model.settingsRoute) { _, newRoute in
+            model.persistLastSettingsPane()
             if newRoute == .hostPanel {
-                editorPresented = true
-            } else if newRoute != .connection {
-                editorPresented = false
+                activeSheet = .serverEditor
+            } else if newRoute != .connection, activeSheet != .account {
+                model.settingsPresentation.presentAddServer = false
+                activeSheet = nil
             }
         }
-        .alert("删除服务器「\(cleanLabel(pendingDeleteServer?.displayName ?? ""))」？", isPresented: Binding(
-            get: { pendingDeleteServer != nil },
-            set: { if !$0 { pendingDeleteServer = nil } }
-        )) {
-            Button("取消", role: .cancel) { pendingDeleteServer = nil }
-            Button("删除", role: .destructive) {
-                guard let target = pendingDeleteServer else { return }
-                pendingDeleteServer = nil
-                editorPresented = false
-                model.delete(server: target)
-            }
-        } message: {
-            Text("将断开当前会话，并永久移除该服务器配置、钥匙串凭据与本地脱敏监控快照。")
+        .onChange(of: model.globalSettingsPage) { _, _ in
+            if model.settingsRoute == .global { model.persistLastSettingsPane() }
         }
-        .alert("清除此连接保存的凭据？", isPresented: $confirmForgetCredentials) {
-            Button("取消", role: .cancel) { pendingForgetServer = nil }
-            Button("清除", role: .destructive) {
-                if let target = pendingForgetServer ?? model.selectedServer {
-                    pendingForgetServer = nil
-                    model.forgetCredentials?(target)
-                }
-            }
-        } message: {
-            Text("将断开此连接并删除 App 为它保存的钥匙串凭据。下次连接需要重新认证。")
-        }
-        .alert("清除旧主机指纹并重新核对？", isPresented: $confirmResetHostTrust) {
-            Button("取消", role: .cancel) { pendingTrustResetServer = nil }
-            Button("清除旧指纹", role: .destructive) {
-                if let target = pendingTrustResetServer ?? model.selectedServer {
-                    pendingTrustResetServer = nil
-                    model.resetHostTrust(for: target)
-                }
-            }
-        } message: {
-            Text("仅在你确认服务器已重装系统或正常更换了 SSH 主机密钥时执行。清除后下次连接会弹出新 SHA256 指纹供你核对确认。")
+        .alert(
+            pendingConfirmation?.title ?? "",
+            isPresented: confirmationBinding(enabled: activeSheet != .serverEditor),
+            presenting: pendingConfirmation
+        ) { confirmationActions(for: $0) } message: { Text($0.message) }
+    }
+
+    @ViewBuilder
+    private var detailStage: some View {
+        switch model.settingsRoute {
+        case .identities: SSHIdentitiesView(model: model)
+        case .mesh: MeshNetworkView(model: model, mesh: model.meshController)
+        case .channels: SSHJumpChannelsView(model: model)
+        case .global: GlobalSettingsView(model: model)
+        case .connection, .hostPanel:
+            ServerFleetWorkspaceView(
+                model: model, onAddServer: addServer,
+                onImportSSHConfig: { activeSheet = .sshConfigImport },
+                onEditServer: openServerEditor,
+                onReviewHostKey: { id in connectionSubTab = .auth; openServerEditor(id) },
+                onRequestResetTrust: { s in model.selectServer(s.id); pendingConfirmation = .resetHostTrust(s) },
+                onRequestForgetCredentials: { s in model.selectServer(s.id); pendingConfirmation = .forgetCredentials(s) },
+                onRequestDeleteServer: { pendingConfirmation = .delete($0) }
+            )
         }
     }
 
-    private var fleetWorkspaceStage: some View {
-        ZStack {
-            ServerFleetWorkspaceView(
+    @ViewBuilder
+    private func sheetContent(for sheet: ActiveSheet) -> some View {
+        switch sheet {
+        case .account:
+            SidebarAccountModalSheet(
                 model: model,
-                onAddServer: addServer,
-                onImportSSHConfig: { sshConfigImportPresented = true },
-                onEditServer: openServerEditor,
-                onReviewHostKey: { id in
-                    connectionSubTab = .auth
-                    openServerEditor(id)
-                },
-                onRequestResetTrust: { server in
-                    model.selectServer(server.id)
-                    pendingTrustResetServer = server
-                    confirmResetHostTrust = true
-                },
-                onRequestForgetCredentials: { server in
-                    model.selectServer(server.id)
-                    pendingForgetServer = server
-                    confirmForgetCredentials = true
-                },
-                onRequestDeleteServer: { server in
-                    pendingDeleteServer = server
-                }
+                mesh: model.meshController,
+                onClose: { model.meshController.dismissAccountSheet(); activeSheet = nil }
             )
-            .disabled(editorPresented || sshConfigImportPresented)
-            .accessibilityHidden(editorPresented || sshConfigImportPresented)
+            .frame(width: accountSheetWidth)
+            .fixedSize(horizontal: true, vertical: true)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .presentationBackground(.clear)
 
-            if editorPresented {
-                ServerEditorSheet(
-                    model: model,
-                    connectionSubTab: $connectionSubTab,
-                    addServerResetRevision: addServerResetRevision,
-                    onClose: closeServerEditor,
-                    onSaved: { editorPresented = false },
-                    onRequestResetTrust: { server in
-                        pendingTrustResetServer = server
-                        confirmResetHostTrust = true
-                    },
-                    onRequestForgetCredentials: { server in
-                        pendingForgetServer = server
-                        confirmForgetCredentials = true
-                    },
-                    onRequestDeleteServer: { server in
-                        pendingDeleteServer = server
-                    }
-                )
-                .transition(.opacity)
-            }
+        case .serverEditor:
+            ServerEditorSheet(
+                model: model,
+                connectionSubTab: $connectionSubTab,
+                addServerResetRevision: model.settingsPresentation.addServerRequestRevision,
+                embeddedInSystemSheet: true,
+                onClose: closeServerEditor,
+                onSaved: {
+                    didDismissAfterSave = true
+                    model.settingsPresentation.presentAddServer = false
+                    activeSheet = nil
+                },
+                onRequestResetTrust: { pendingConfirmation = .resetHostTrust($0) },
+                onRequestForgetCredentials: { pendingConfirmation = .forgetCredentials($0) },
+                onRequestDeleteServer: { pendingConfirmation = .delete($0) }
+            )
+            .presentationBackground(.clear)
+            .alert(
+                pendingConfirmation?.title ?? "",
+                isPresented: confirmationBinding(enabled: true),
+                presenting: pendingConfirmation
+            ) { confirmationActions(for: $0) } message: { Text($0.message) }
 
-            if sshConfigImportPresented {
-                SSHConfigImportSheet(
-                    model: model,
-                    onClose: { sshConfigImportPresented = false }
-                )
-                .transition(.opacity)
+        case .sshConfigImport:
+            SSHConfigImportSheet(model: model, onClose: { activeSheet = nil })
+                .frame(width: 560)
+                .fixedSize(horizontal: true, vertical: true)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .presentationBackground(.clear)
+        }
+    }
+
+    private func confirmationBinding(enabled: Bool) -> Binding<Bool> {
+        Binding(
+            get: { enabled && pendingConfirmation != nil },
+            set: { if !$0 { pendingConfirmation = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private func confirmationActions(for item: PendingConfirmation) -> some View {
+        Button("取消", role: .cancel) { pendingConfirmation = nil }
+        Button(item.actionTitle, role: .destructive) {
+            pendingConfirmation = nil
+            switch item {
+            case .delete(let target):
+                model.settingsPresentation.presentAddServer = false
+                if model.servers.count <= 1 { model.settingsPresentation.suppressAutoEditorAfterDelete = true }
+                activeSheet = nil
+                model.delete(server: target)
+            case .forgetCredentials(let target):
+                model.forgetCredentials?(target)
+            case .resetHostTrust(let target):
+                model.resetHostTrust(for: target)
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: editorPresented)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: sshConfigImportPresented)
+    }
+
+    private func handleSheetDismiss() {
+        let dismissed = lastPresentedSheet
+        lastPresentedSheet = nil
+        if dismissed == .account, model.meshController.isAccountSheetPresented {
+            model.meshController.dismissAccountSheet()
+        } else if dismissed == .serverEditor {
+            let saved = didDismissAfterSave
+            didDismissAfterSave = false
+            model.settingsPresentation.presentAddServer = false
+            if !saved, !model.isUpdatingServers, model.selectedID == nil, let first = model.servers.first?.id {
+                model.selectServer(first)
+            }
+        }
+    }
+
+    private func dismissForNavigation() {
+        model.settingsPresentation.presentAddServer = false
+        activeSheet = nil
     }
 
     private func openServerEditor(_ id: UUID) {
+        model.settingsPresentation.presentAddServer = false
+        model.settingsPresentation.suppressAutoEditorAfterDelete = false
         model.selectServer(id)
-        editorPresented = true
+        activeSheet = .serverEditor
     }
 
     private func closeServerEditor() {
-        editorPresented = false
-        if model.selectedID == nil, let first = model.servers.first?.id {
-            model.selectServer(first)
-            editorPresented = false
-        }
+        didDismissAfterSave = false
+        model.settingsPresentation.presentAddServer = false
+        activeSheet = nil
+        if model.selectedID == nil, let first = model.servers.first?.id { model.selectServer(first) }
     }
 
     private func addServer() {
         connectionSubTab = .auth
-        model.selectServer(nil)
-        addServerResetRevision &+= 1
-        editorPresented = true
+        model.requestAddServerSheet()
+        activeSheet = .serverEditor
     }
 }

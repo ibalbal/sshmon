@@ -1,8 +1,152 @@
 import Foundation
+import Observation
 import SSHMonCore
 import SSHMonSSHMac
 
+@MainActor
+@Observable
+final class SettingsPresentationState {
+    /// Explicit boolean intent to open `ServerEditorSheet` for creating a host (independent of `servers.isEmpty`).
+    var presentAddServer = false
+    /// Monotonic trigger incremented on every add-server request, even when `selectedID` is already `nil`.
+    var addServerRequestRevision = 0
+    /// Guards the `selectedID -> nil` transition caused by deleting the last server so the fleet stays on its empty state.
+    var suppressAutoEditorAfterDelete = false
+    /// Tracks whether the most recently viewed Settings pane has already been restored for this `AppModel`.
+    var didRestoreLastPane = false
+}
+
+@MainActor
+private enum AppModelSettingsPresentationStorage {
+    static let states = NSMapTable<AppModel, SettingsPresentationState>.weakToStrongObjects()
+
+    static func state(for model: AppModel) -> SettingsPresentationState {
+        if let existing = states.object(forKey: model) {
+            return existing
+        }
+        let created = SettingsPresentationState()
+        states.setObject(created, forKey: model)
+        return created
+    }
+}
+
+private struct ActiveTunnelForwardSignature: Equatable {
+    let kind: SSHPortForwardKind
+    let bindHost: String
+    let bindPort: Int
+    let targetHost: String
+    let targetPort: Int
+    let bindSocketPath: String
+    let targetSocketPath: String
+
+    init(_ rule: SSHPortForwardRule) {
+        self.kind = rule.kind
+        self.bindHost = rule.bindHost
+        self.bindPort = rule.bindPort
+        self.targetHost = rule.targetHost
+        self.targetPort = rule.targetPort
+        self.bindSocketPath = rule.bindSocketPath
+        self.targetSocketPath = rule.targetSocketPath
+    }
+}
+
 extension AppModel {
+    static let lastSettingsRouteDefaultsKey = "settings.last-route.v1"
+    static let lastGlobalSettingsPageDefaultsKey = "settings.last-global-page.v1"
+
+    var settingsPresentation: SettingsPresentationState {
+        AppModelSettingsPresentationStorage.state(for: self)
+    }
+
+    /// Explicitly requests presenting the Add Server sheet in Settings, whether `servers` is empty or populated.
+    func requestAddServerSheet() {
+        pendingPeerNodeIDForNewServer = nil
+        selectedID = nil
+        settingsRoute = .connection
+        let presentation = settingsPresentation
+        presentation.suppressAutoEditorAfterDelete = false
+        presentation.presentAddServer = true
+        presentation.addServerRequestRevision &+= 1
+    }
+
+    /// Saves the currently viewed Settings pane for restoration on next launch (`settings.md › Desktop`).
+    func persistLastSettingsPane() {
+        guard !isDemo else { return }
+        let routeKey: String
+        switch settingsRoute {
+        case .connection, .hostPanel:
+            routeKey = "connection"
+        case .identities:
+            routeKey = "identities"
+        case .channels:
+            routeKey = "channels"
+        case .mesh:
+            routeKey = "mesh"
+        case .global:
+            routeKey = "global"
+        }
+        defaults.set(routeKey, forKey: Self.lastSettingsRouteDefaultsKey)
+        if settingsRoute == .global {
+            defaults.set(globalSettingsPage.rawValue, forKey: Self.lastGlobalSettingsPageDefaultsKey)
+        }
+    }
+
+    /// Restores the last viewed Settings pane once per session without clobbering explicit deep links or add-server intent.
+    func restoreLastSettingsPaneIfNeeded() {
+        guard !isDemo, !settingsPresentation.didRestoreLastPane else { return }
+        settingsPresentation.didRestoreLastPane = true
+        guard !settingsPresentation.presentAddServer,
+              pendingPeerNodeIDForNewServer == nil,
+              settingsResourceTarget == nil else {
+            return
+        }
+        let savedRoute = defaults.string(forKey: Self.lastSettingsRouteDefaultsKey)
+        let savedGlobalPage = defaults.string(forKey: Self.lastGlobalSettingsPageDefaultsKey)
+            .flatMap(GlobalSettingsPage.init(rawValue:))
+
+        if settingsRoute == .connection, selectedID != nil, let savedRoute {
+            switch savedRoute {
+            case "connection":
+                settingsRoute = .connection
+            case "identities":
+                settingsRoute = .identities
+            case "channels":
+                settingsRoute = .channels
+            case "mesh":
+                settingsRoute = .mesh
+            case "global":
+                if let savedGlobalPage {
+                    globalSettingsPage = savedGlobalPage
+                }
+                settingsRoute = .global
+            default:
+                break
+            }
+        } else if settingsRoute == .global, globalSettingsPage == .panels, let savedGlobalPage {
+            globalSettingsPage = savedGlobalPage
+        }
+    }
+
+    /// Returns `true` only when connection-defining transport/auth/route/tunnel fields changed.
+    /// Editing display metadata (`name`, disabled forward rules or labels, panel preferences, or future fields
+    /// such as `group`, `notes`, and `spriteID`) returns `false` so live SSH/SFTP sessions stay alive.
+    static func connectionParametersChanged(from previous: ServerDefinition, to updated: ServerDefinition) -> Bool {
+        if !previous.hasSameAuthenticationTarget(as: updated) {
+            return true
+        }
+        if previous.sshEngineMode != updated.sshEngineMode
+            || previous.tunBypassPolicy != updated.tunBypassPolicy
+            || previous.privateKeyBookmarkBase64 != updated.privateKeyBookmarkBase64
+            || previous.certificateBookmarkBase64 != updated.certificateBookmarkBase64
+            || previous.persistentSessionMode != updated.persistentSessionMode
+            || previous.persistentSessionName != updated.persistentSessionName {
+            return true
+        }
+        let previousTunnels = previous.portForwards.filter(\.enabled).map(ActiveTunnelForwardSignature.init)
+        let updatedTunnels = updated.portForwards.filter(\.enabled).map(ActiveTunnelForwardSignature.init)
+        return previousTunnels != updatedTunnels
+    }
+
     // MARK: - Server, Credential & Jump Channel Management
 
     func startSelected() {
@@ -39,7 +183,14 @@ extension AppModel {
         if let id = selectedID { stop(id) }
     }
 
-    func save(server: ServerDefinition, connect: Bool = false, password: PasswordSubmission? = nil, reveal: Bool = true) {
+    func save(
+        server: ServerDefinition,
+        connect: Bool = false,
+        password: PasswordSubmission? = nil,
+        reveal: Bool = false,
+        openTerminal: Bool = false
+    ) {
+        _ = reveal // Saving a host never resurrects the retired floating edge DockPanel (`strip.visible.v1`).
         guard !isUpdatingServers, !isShuttingDown else { return }
         if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
             return
@@ -48,30 +199,47 @@ extension AppModel {
             clearPeerDismissedFromAutoSync(peerID)
         }
         pendingPeerNodeIDForNewServer = nil
+        settingsPresentation.presentAddServer = false
+        settingsPresentation.suppressAutoEditorAfterDelete = false
+        let previous = states[server.id]?.server
+        let requiresSessionReset = previous.map {
+            Self.connectionParametersChanged(from: $0, to: server) || password != nil
+        } ?? false
         isUpdatingServers = true
         Task {
-            discardTerminal(for: server.id)
-            if let existing = connections[server.id] { await existing.shutdown() }
-            guard !isShuttingDown else { isUpdatingServers = false; return }
-            if let previous = states[server.id]?.server, !previous.hasSameAuthenticationTarget(as: server) {
-                pendingPasswords.discard(for: server.id)
-                pendingPasswordsRevision &+= 1
+            if requiresSessionReset {
+                discardTerminal(for: server.id)
+                if let existing = connections[server.id] { await existing.shutdown() }
+                guard !isShuttingDown else { isUpdatingServers = false; return }
+                if let previous, !previous.hasSameAuthenticationTarget(as: server) {
+                    pendingPasswords.discard(for: server.id)
+                    pendingPasswordsRevision &+= 1
+                }
             }
             if let password {
                 pendingPasswords.set(password, for: server.id)
                 pendingPasswordsRevision &+= 1
             }
-            if let state = states[server.id] { state.updateServer(server) }
-            else { createSession(server) }
-            services.resetHost(hostID: server.id, name: server.name)
+            if let state = states[server.id] {
+                if requiresSessionReset {
+                    state.updateServer(server)
+                    services.resetHost(hostID: server.id, name: server.name)
+                } else {
+                    state.server = server
+                    notifyLowFrequencyStateChanged()
+                }
+            } else {
+                createSession(server)
+                services.resetHost(hostID: server.id, name: server.name)
+            }
             if let index = servers.firstIndex(where: { $0.id == server.id }) { servers[index] = server }
             else { servers.append(server) }
             selectedID = server.id
             persist()
             isUpdatingServers = false
             meshController.notifyServerStateChanged()
-            if reveal { showSidebarHandle(focus: server.id) }
-            if connect { start(server.id) }
+            if connect { start(server.id, reveal: false) }
+            if openTerminal { _ = openPrimaryWorkbenchWindow(selecting: server.id, focus: true) }
         }
     }
 
@@ -80,6 +248,7 @@ extension AppModel {
         if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID {
             markPeerDismissedFromAutoSync(peerID)
         }
+        settingsPresentation.presentAddServer = false
         pendingPasswords.discard(for: server.id)
         pendingPasswordsRevision &+= 1
         isUpdatingServers = true
@@ -91,6 +260,7 @@ extension AppModel {
                 credentialMessage = result.message
                 guard result.success else {
                     states[server.id]?.isShuttingDown = isShuttingDown
+                    settingsPresentation.suppressAutoEditorAfterDelete = false
                     isUpdatingServers = false
                     return
                 }
@@ -98,6 +268,7 @@ extension AppModel {
             guard await services.removeHost(hostID: server.id) else {
                 states[server.id]?.isShuttingDown = isShuttingDown
                 credentialMessage = "凭据已清理，但脱敏快照清理失败；已保留服务器，请检查本地目录权限后重试。"
+                settingsPresentation.suppressAutoEditorAfterDelete = false
                 isUpdatingServers = false
                 return
             }
@@ -121,7 +292,12 @@ extension AppModel {
             if !isDemo {
                 defaults.set(restoreHostIDs.map(\.uuidString).sorted(), forKey: "monitoring.restore-hosts.v1")
             }
-            if selectedID == server.id { selectedID = servers.first?.id }
+            if selectedID == server.id {
+                if servers.isEmpty {
+                    settingsPresentation.suppressAutoEditorAfterDelete = true
+                }
+                selectedID = servers.first?.id
+            }
             panelPreferences.remove(hostID: server.id)
             panelPreferencesRevision &+= 1
             if !isDemo {

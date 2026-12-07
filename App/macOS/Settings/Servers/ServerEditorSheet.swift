@@ -11,12 +11,14 @@ struct ServerEditorSheet: View {
     var model: AppModel
     @Binding var connectionSubTab: ConnectionSubTab
     let addServerResetRevision: Int
+    var embeddedInSystemSheet: Bool = true
     let onClose: () -> Void
     let onSaved: () -> Void
     let onRequestResetTrust: (ServerDefinition) -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var draft: ServerDefinition
     @State private var password = ""
     @State private var passphrase = ""
@@ -35,13 +37,16 @@ struct ServerEditorSheet: View {
 
     init(
         model: AppModel, connectionSubTab: Binding<ConnectionSubTab>, addServerResetRevision: Int,
+        embeddedInSystemSheet: Bool = true,
         onClose: @escaping () -> Void, onSaved: @escaping () -> Void,
         onRequestResetTrust: @escaping (ServerDefinition) -> Void,
         onRequestForgetCredentials: @escaping (ServerDefinition) -> Void,
         onRequestDeleteServer: @escaping (ServerDefinition) -> Void
     ) {
         self.model = model; self._connectionSubTab = connectionSubTab
-        self.addServerResetRevision = addServerResetRevision; self.onClose = onClose; self.onSaved = onSaved
+        self.addServerResetRevision = addServerResetRevision
+        self.embeddedInSystemSheet = embeddedInSystemSheet
+        self.onClose = onClose; self.onSaved = onSaved
         self.onRequestResetTrust = onRequestResetTrust
         self.onRequestForgetCredentials = onRequestForgetCredentials
         self.onRequestDeleteServer = onRequestDeleteServer
@@ -104,49 +109,42 @@ struct ServerEditorSheet: View {
     }
 
     var body: some View {
-        SettingsModalSheet(
-            title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
-            creationIcon: editingExisting ? nil : "server.rack",
-            creationStep: editingExisting ? nil : creationStep,
-            onClose: { clearSecrets(); onClose() }
-        ) {
-            if editingExisting {
-                Text(isSelectedServerOnline ? "运行中" : (model.connecting ? "连接中" : "未连接"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(MonitorColor.secondary)
-            }
-        } content: {
-            if editingExisting {
-                ServerEditorInspectorPage(
-                    model: model, tab: inspectorTabBinding, draft: preparedDraft,
-                    busy: busy, hasTypedPassword: !password.isEmpty, onRequestResetTrust: onRequestResetTrust,
-                    onRequestForgetCredentials: onRequestForgetCredentials, onRequestDeleteServer: onRequestDeleteServer
-                ) { connectionTabContent }
+        // Swap inline instead of stacking a second native macOS `.sheet` (`sheets.md › Best practices`).
+        Group {
+            if let item = nestedJumpSheet {
+                SSHJumpChannelEditorSheet(
+                    model: model, initialChannel: item.channel, embeddedInSystemSheet: embeddedInSystemSheet,
+                    onClose: { nestedJumpSheet = nil }, onSaved: { nestedJumpSheet = nil },
+                    onSavedChannel: applySavedJumpChannel
+                )
             } else {
-                SettingsCreationProgress(first: "连接目标", second: "认证与保存", step: creationStep)
-                connectionTabContent
-            }
-        } footer: {
-            footerBar
-        }
-        .sheet(item: $nestedJumpSheet) { item in
-            SSHJumpChannelEditorSheet(
-                model: model, initialChannel: item.channel, embeddedInSystemSheet: true,
-                onClose: { nestedJumpSheet = nil }, onSaved: { nestedJumpSheet = nil },
-                onSavedChannel: { saved in
-                    pendingSavedJumpChannel = saved
-                    if draft.usesPeerHostSSH && draft.host == ServerDefinition.hostSSHPlaceholderHost {
-                        draft.host = ""
+                SettingsModalSheet(
+                    title: editingExisting ? cleanLabel(model.selectedServer?.displayName ?? draft.displayName) : "添加服务器",
+                    creationIcon: editingExisting ? nil : "server.rack",
+                    creationStep: editingExisting ? nil : creationStep,
+                    embeddedInSystemSheet: embeddedInSystemSheet,
+                    onClose: { clearSecrets(); onClose() }
+                ) {
+                    if editingExisting {
+                        Text(isSelectedServerOnline ? "运行中" : (model.connecting ? "连接中" : "未连接"))
+                            .font(.system(size: 11.5)).foregroundStyle(MonitorColor.secondary)
                     }
-                    draft.jumpChannelID = saved.id
-                    draft.peerNodeID = nil
-                    draft.isPeerSelfHost = false
-                    draft.peerRouteMode = .subnet
-                    draft.usesSSHConfig = false
-                    nestedJumpSheet = nil
-                }
-            )
+                } content: {
+                    if editingExisting {
+                        ServerEditorInspectorPage(
+                            model: model, tab: inspectorTabBinding, draft: preparedDraft,
+                            busy: busy, hasTypedPassword: !password.isEmpty, onRequestResetTrust: onRequestResetTrust,
+                            onRequestForgetCredentials: onRequestForgetCredentials, onRequestDeleteServer: onRequestDeleteServer
+                        ) { connectionTabContent }
+                    } else {
+                        SettingsCreationProgress(first: "连接目标", second: "认证与保存", step: creationStep)
+                        connectionTabContent
+                    }
+                } footer: { footerBar }
+            }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: nestedJumpSheet?.id)
+        .interactiveDismissDisabled(nestedJumpSheet != nil || busy)
         .onAppear { loadDraft() }
         .onDisappear { clearSecrets() }
         .onChange(of: model.selectedID) { _, _ in loadDraft() }
@@ -236,12 +234,12 @@ struct ServerEditorSheet: View {
 
     private var footerBar: some View {
         ServerEditorFooterBar(
-            model: model, editingExisting: editingExisting, isSelectedServerOnline: isSelectedServerOnline,
-            isDraftDirty: isDraftDirty, busy: busy, validation: validation, saveFeedback: saveFeedback,
-            creationStep: creationStep, canContinue: isPeerSelf || !preparedDraft.host.isEmpty,
+            model: model, editingExisting: editingExisting, isDraftDirty: isDraftDirty, busy: busy,
+            validation: validation, saveFeedback: saveFeedback, creationStep: creationStep,
+            canContinue: isPeerSelf || !preparedDraft.host.isEmpty,
             onCancel: { clearSecrets(); onClose() },
             onStepChange: { step in if step == .setup { validation = nil; creationStep = .setup } else { advanceCreation() } },
-            onSaveOnly: { save(connect: false) }, onSaveAndConnect: { save(connect: true) }
+            onSaveOnly: { save(openTerminal: false) }, onSaveAndOpenTerminal: { save(openTerminal: true) }
         )
     }
 
@@ -253,8 +251,14 @@ struct ServerEditorSheet: View {
         validation = nil; invalidInput = nil; creationStep = .finish
     }
 
-    private func openJumpEditor(_ channel: SSHJumpChannel) {
-        nestedJumpSheet = NestedJumpSheetItem(channel: channel)
+    private func openJumpEditor(_ channel: SSHJumpChannel) { nestedJumpSheet = NestedJumpSheetItem(channel: channel) }
+
+    private func applySavedJumpChannel(_ saved: SSHJumpChannel) {
+        pendingSavedJumpChannel = saved
+        if draft.usesPeerHostSSH && draft.host == ServerDefinition.hostSSHPlaceholderHost { draft.host = "" }
+        draft.jumpChannelID = saved.id; draft.peerNodeID = nil
+        draft.isPeerSelfHost = false; draft.peerRouteMode = .subnet; draft.usesSSHConfig = false
+        nestedJumpSheet = nil
     }
 
     private func loadDraft() {
@@ -273,7 +277,7 @@ struct ServerEditorSheet: View {
         if model.settingsRoute == .hostPanel { model.settingsRoute = .connection }
     }
 
-    private func save(connect: Bool) {
+    private func save(openTerminal: Bool) {
         validation = nil; invalidInput = nil; invalidSelectorField = nil
         if !isPeerSelf,
            let syncErr = IdentityCredentialSelectorSection.validateManualSync(
@@ -340,7 +344,7 @@ struct ServerEditorSheet: View {
         clearSecrets()
         saveFeedback = .saving(server.id)
         model.applyRestoreAtLaunchPreference(hostID: server.id, enabled: restoreAtLaunch)
-        model.save(server: server, connect: connect, password: submission)
+        model.save(server: server, connect: openTerminal, password: submission, reveal: false, openTerminal: openTerminal)
         onSaved()
     }
 }

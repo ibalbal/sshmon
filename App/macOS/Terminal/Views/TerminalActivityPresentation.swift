@@ -2,12 +2,12 @@ import Foundation
 import SwiftUI
 
 /// Single semantic presentation vocabulary shared by `TerminalBottomStatusBar`, `TerminalTabChip`, and Monitor surfaces.
-/// All surfaces project from the exact same `SSHTerminalSession.TabActivityState` single source of truth.
+/// Maps directly to adaptive WCAG AA signals in `AirTTYPalette.Signal` / `MonitorColor`.
 enum TerminalActivityPalette {
-    static let warmAmber = Color(red: 0.98, green: 0.62, blue: 0.22)
-    static let skyBlue = Color(red: 0.33, green: 0.68, blue: 0.98)
-    static let coralRed = Color(red: 0.95, green: 0.37, blue: 0.37)
-    static let broadcastAmber = Color(red: 0.98, green: 0.54, blue: 0.18)
+    static var warmAmber: Color { MonitorColor.copper }
+    static var skyBlue: Color { MonitorColor.blue }
+    static var coralRed: Color { MonitorColor.coral }
+    static var broadcastAmber: Color { MonitorColor.copper }
     static var tuiBlue: Color { MonitorColor.blue }
 }
 

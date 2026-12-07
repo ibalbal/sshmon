@@ -293,22 +293,54 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc func openSettings() {
         guard let model else { return }
+        model.restoreLastSettingsPaneIfNeeded()
+        if model.settingsRoute == .connection, model.selectedID == nil {
+            model.requestAddServerSheet()
+        }
+        let currentTitle = SettingsView.windowTitle(
+            for: model.settingsRoute,
+            globalPage: model.globalSettingsPage
+        )
         if settingsWindow == nil {
-            let root = SettingsView(model: model)
+            let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
+            let initialSize = NSSize(width: 860, height: min(680, max(580, availableHeight - 80)))
+            let root = SettingsView(
+                model: model,
+                onWindowTitleChange: { [weak self] title in
+                    guard let window = self?.settingsWindow, window.title != title else { return }
+                    window.title = title
+                }
+            )
                 .ignoresSafeArea(.container, edges: .top)
                 .withAppLanguageEnvironment()
-            let hosting = NSHostingController(rootView: root)
+            let container = NSView(frame: NSRect(origin: .zero, size: initialSize))
+            container.autoresizesSubviews = true
+            container.autoresizingMask = [.width, .height]
+            let hosting = NSHostingView(rootView: root)
             hosting.safeAreaRegions = []
-            let window = NSWindow(contentViewController: hosting)
-            window.title = "SSH Mon"
-            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            hosting.sizingOptions = []
+            hosting.frame = container.bounds
+            hosting.autoresizingMask = [.width, .height]
+            container.addSubview(hosting)
+            let controller = NSViewController()
+            controller.view = container
+            let window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: initialSize),
+                styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.contentViewController = controller
+            window.title = currentTitle
+            window.collectionBehavior.insert(.fullScreenNone)
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.titlebarSeparatorStyle = .none
             window.isMovableByWindowBackground = false
+            window.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.appearance = model.appAppearance.nativeAppearance
-            let availableHeight = NSScreen.main?.visibleFrame.height ?? 860
-            window.setContentSize(NSSize(width: 860, height: min(680, max(580, availableHeight - 80))))
+            window.setContentSize(initialSize)
             window.contentMinSize = NSSize(width: 780, height: 560)
             window.isReleasedWhenClosed = false
             window.delegate = self
@@ -318,6 +350,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if model.settingsRoute == .mesh {
             model.meshController.setSettingsVisible(true)
         }
+        settingsWindow?.title = currentTitle
+        settingsWindow?.standardWindowButton(.miniaturizeButton)?.isEnabled = false
+        settingsWindow?.standardWindowButton(.zoomButton)?.isEnabled = false
         settingsWindow?.appearance = model.appAppearance.nativeAppearance
         if settingsWindow?.isMiniaturized == true { settingsWindow?.deminiaturize(nil) }
         reconcileActivationPolicy(activateIfRegular: true)
