@@ -111,30 +111,6 @@ func (c *replyCache) putIfAbsent(key replyKey, val replyContext) bool {
 	return true
 }
 
-// peek returns a copy of an active unexpired entry without consuming it.
-func (c *replyCache) peek(key replyKey) (replyContext, bool) {
-	if key.sessionID == "" || key.approvalID == "" {
-		return replyContext{}, false
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	now := c.now()
-	c.evictExpiredLocked(now)
-
-	el, ok := c.entries[key]
-	if !ok {
-		return replyContext{}, false
-	}
-	item := el.Value.(*cacheItem)
-	if !now.Before(item.expiresAt) {
-		c.removeElementLocked(el)
-		return replyContext{}, false
-	}
-	return item.value, true
-}
-
 // takeIfMatch consumes and returns the entry for key if it exists, is unexpired,
 // and match(entry) returns true. On match failure the entry is left intact and
 // (entryCopy, true, true) is returned so mismatched calls cannot wipe legitimate

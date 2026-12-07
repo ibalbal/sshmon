@@ -116,6 +116,12 @@ const (
 	// so observational events never stall the agent loop.
 	DefaultObserverHookTimeoutSec = 10
 
+	// BeforeToolTimeoutHeadroomSec reserves strict headroom between
+	// airtty-hook-bridge's `--timeout` and Gemini CLI's fail-open hook `timeout`
+	// (ms) so the bridge always exits fail-closed (code 2 + deny JSON) before
+	// Gemini CLI's parent JS timer fires and resolves `output: undefined` (allow).
+	BeforeToolTimeoutHeadroomSec = 5
+
 	// Official Gemini CLI hook command exit codes.
 	ExitAllowOrJSON = 0
 	ExitBlockDeny   = 2
@@ -340,10 +346,7 @@ func ValidateLaunchArgsWithOptions(args []string, opts LaunchArgsOptions) error 
 			continue
 		}
 		low := strings.ToLower(trimmed)
-		if low == FlagYolo || strings.HasPrefix(low, FlagYolo+"=") {
-			if low == FlagYolo+"=false" || low == FlagYolo+"=0" {
-				continue
-			}
+		if isYoloFlag(low) {
 			if !opts.AllowYoloWithBeforeToolGate {
 				return fmt.Errorf("%w: %q rejected without explicit AllowYoloWithBeforeToolGate opt-in (consider --policy or --acp)", ErrInvalidLaunchArgs, trimmed)
 			}
@@ -361,12 +364,11 @@ func ValidateLaunchArgsWithOptions(args []string, opts LaunchArgsOptions) error 
 			}
 			continue
 		}
-		if low == FlagApprovalMode {
+		if isApprovalModeFlag(low) {
 			expectApprovalModeValue = true
 			continue
 		}
-		if strings.HasPrefix(low, FlagApprovalMode+"=") {
-			val := strings.TrimSpace(low[len(FlagApprovalMode)+1:])
+		if val, ok := extractApprovalModeEqValue(low); ok {
 			if val == "yolo" && !opts.AllowYoloWithBeforeToolGate {
 				return fmt.Errorf("%w: %q rejected without explicit AllowYoloWithBeforeToolGate opt-in (consider --policy or --acp)", ErrInvalidLaunchArgs, trimmed)
 			}
@@ -545,13 +547,15 @@ func (a *Adapter) prepareSession(spec agent.SessionLaunchSpec, allowYoloEnv bool
 
 	approvalTimeoutSec := a.effectiveApprovalTimeoutSec(spec.ApprovalTimeoutSec)
 	approvalTimeoutMs := a.manifest.FormatTimeout(approvalTimeoutSec)
+	approvalBridgeTimeout := beforeToolBridgeTimeoutArg(approvalTimeoutSec)
 	eventTimeoutSec := DefaultObserverHookTimeoutSec
 	if approvalTimeoutSec < eventTimeoutSec {
 		eventTimeoutSec = approvalTimeoutSec
 	}
 	eventTimeoutMs := a.manifest.FormatTimeout(eventTimeoutSec)
+	eventBridgeTimeout := fmt.Sprintf("%ds", eventTimeoutSec)
 
-	settingsDoc := buildGeminiSettings(tier, baseURL, bridgePath, approvalTimeoutSec, approvalTimeoutMs, eventTimeoutSec, eventTimeoutMs)
+	settingsDoc := buildGeminiSettings(tier, baseURL, bridgePath, approvalBridgeTimeout, approvalTimeoutMs, eventBridgeTimeout, eventTimeoutMs)
 	encoded, err := json.MarshalIndent(settingsDoc, "", "  ")
 	if err != nil {
 		return agent.SessionLaunchPatch{}, fmt.Errorf("gemini adapter: encode settings json: %w", err)
@@ -624,24 +628,36 @@ type geminiHookHandler struct {
 	Description string `json:"description,omitempty"`
 }
 
+func beforeToolBridgeTimeoutArg(approvalTimeoutSec int) string {
+	if approvalTimeoutSec > BeforeToolTimeoutHeadroomSec {
+		return fmt.Sprintf("%ds", approvalTimeoutSec-BeforeToolTimeoutHeadroomSec)
+	}
+	if approvalTimeoutSec > 1 {
+		return fmt.Sprintf("%ds", approvalTimeoutSec-1)
+	}
+	// approvalTimeoutSec <= 1 (1000ms CLI hook timeout): reserve 500ms headroom
+	// for shell/bridge startup and fail-closed exit 2 output flushing.
+	return "500ms"
+}
+
 func buildGeminiSettings(
 	tier proto.IntegrationTier,
 	baseURL, bridgePath string,
-	approvalTimeoutSec, approvalTimeoutMs int,
-	eventTimeoutSec, eventTimeoutMs int,
+	approvalBridgeTimeout string, approvalTimeoutMs int,
+	eventBridgeTimeout string, eventTimeoutMs int,
 ) geminiSettingsFile {
-	makeHandler := func(name, description string, canonicalEvent proto.AgentEventKind, timeoutSec, timeoutMs int) geminiHookHandler {
+	makeHandler := func(name, description string, canonicalEvent proto.AgentEventKind, bridgeTimeoutArg string, timeoutMs int) geminiHookHandler {
 		// Never embed literal AIRTTY_HOOK_TOKEN or `$AIRTTY_HOOK_TOKEN` in the
 		// command string: Gemini expands `$VAR` on settings load, whereas
 		// `--token-env AIRTTY_HOOK_TOKEN` instructs airtty-hook-bridge to read
 		// the token directly from its process environment at runtime.
 		cmd := fmt.Sprintf(
-			"%s --cli gemini --event %s --endpoint %s --token-env %s --timeout %ds",
+			"%s --cli gemini --event %s --endpoint %s --token-env %s --timeout %s",
 			shellQuote(bridgePath),
 			string(canonicalEvent),
 			shellQuote(baseURL),
 			EnvHookToken,
-			timeoutSec,
+			bridgeTimeoutArg,
 		)
 		return geminiHookHandler{
 			Name:        name,
@@ -661,7 +677,7 @@ func buildGeminiSettings(
 						"airtty-session-start",
 						"AirTTY session start observer",
 						proto.EventSessionStarted,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -675,7 +691,7 @@ func buildGeminiSettings(
 						"airtty-session-end",
 						"AirTTY session end observer",
 						proto.EventTurnCompleted,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -688,7 +704,7 @@ func buildGeminiSettings(
 						"airtty-before-agent",
 						"AirTTY turn start observer",
 						proto.EventTurnWorking,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -701,7 +717,7 @@ func buildGeminiSettings(
 						"airtty-after-agent",
 						"AirTTY turn completion observer",
 						proto.EventTurnCompleted,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -715,7 +731,7 @@ func buildGeminiSettings(
 						"airtty-after-tool",
 						"AirTTY post-tool observer",
 						proto.EventTurnWorking,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -729,7 +745,7 @@ func buildGeminiSettings(
 						"airtty-notification",
 						"AirTTY system notification observer (e.g. ToolPermission)",
 						proto.EventTurnWorking,
-						eventTimeoutSec,
+						eventBridgeTimeout,
 						eventTimeoutMs,
 					),
 				},
@@ -747,7 +763,7 @@ func buildGeminiSettings(
 						"airtty-before-tool",
 						"AirTTY blocking remote approval gate (timeout in ms; runs before Policy Engine)",
 						proto.EventApprovalRequested,
-						approvalTimeoutSec,
+						approvalBridgeTimeout,
 						approvalTimeoutMs,
 					),
 				},
@@ -1116,23 +1132,24 @@ func (a *Adapter) populateApprovalEvent(ev *proto.AgentEvent, payload geminiInbo
 func (a *Adapter) evaluateToolPolicy(tf parsedToolFields, workspaceRoot string) agent.PolicyVerdict {
 	policyTool := policyToolAlias(tf.toolName)
 	candidates := tf.policyPaths
-	if len(candidates) == 0 {
-		return a.policy.EvaluateForWorkspace("", policyTool, tf.rawCmd, tf.targetPath, workspaceRoot, nil)
-	}
 	var strictest agent.PolicyVerdict
-	for i, p := range candidates {
-		v := a.policy.EvaluateForWorkspace("", policyTool, tf.rawCmd, p, workspaceRoot, nil)
-		if i == 0 || isStricterVerdict(v, strictest) {
-			strictest = v
+	if len(candidates) == 0 {
+		strictest = a.policy.EvaluateForWorkspace("", policyTool, tf.rawCmd, tf.targetPath, workspaceRoot, nil)
+	} else {
+		for i, p := range candidates {
+			v := a.policy.EvaluateForWorkspace("", policyTool, tf.rawCmd, p, workspaceRoot, nil)
+			if i == 0 || isStricterVerdict(v, strictest) {
+				strictest = v
+			}
 		}
 	}
-	if tf.policyPathsTruncated && strictest.Tier == proto.PolicyTierAAuto {
+	if tf.policyPathsUnverified && strictest.Tier == proto.PolicyTierAAuto {
 		return agent.PolicyVerdict{
 			Tier:      proto.PolicyTierBAsk,
 			RiskLevel: proto.RiskMedium,
-			RuleID:    "gemini.multifile_limit_ask",
+			RuleID:    "gemini.unverified_read_targets_ask",
 			AllowAuto: false,
-			Reason:    "multi-file read exceeded candidate inspection limit; requires confirmation",
+			Reason:    "read target list was truncated or malformed; requires confirmation",
 		}
 	}
 	return strictest
@@ -1272,32 +1289,49 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 			envelope.Status != proto.ApprovalAutoApproved {
 			return mustMarshalDeny("terminal non-approved envelope cannot allow; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: cannot allow envelope in status %q", ErrInvalidDecision, envelope.Status)
 		}
-		effectiveTier := envelope.PolicyTier
-		effectiveExpiresAt := envelope.ExpiresAtUnixMs
-		if peeked, ok := a.replyCache.peek(key); ok {
-			if tierRank(peeked.policyTier) > tierRank(effectiveTier) {
-				effectiveTier = peeked.policyTier
-			}
-			if peeked.expiresAtUnixMs > 0 && peeked.expiresAtUnixMs < effectiveExpiresAt {
-				effectiveExpiresAt = peeked.expiresAtUnixMs
-			}
-		}
-		if effectiveTier == proto.PolicyTierCEscalate &&
+		if envelope.PolicyTier == proto.PolicyTierCEscalate &&
 			(decision.Source == proto.DecisionAutoPolicy || envelope.Status == proto.ApprovalAutoApproved) {
 			return mustMarshalDeny("tier_c_escalate action cannot be auto-approved; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: auto_policy cannot allow tier_c_escalate approval", ErrInvalidDecision)
 		}
 		nowMs := a.now().UnixMilli()
-		if (envelope.Status == proto.ApprovalPending && nowMs >= effectiveExpiresAt) ||
-			decision.DecidedAtUnixMs >= effectiveExpiresAt {
+		if (envelope.Status == proto.ApprovalPending && nowMs >= envelope.ExpiresAtUnixMs) ||
+			decision.DecidedAtUnixMs >= envelope.ExpiresAtUnixMs {
 			return mustMarshalDeny("approval expired; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: approval %q expired before allow decision", ErrInvalidDecision, envelope.ApprovalID)
 		}
 	}
 
-	replyCtx, found, mismatch := a.replyCache.takeIfMatch(key, func(rc replyContext) bool {
-		return rc.sessionID == envelope.SessionID && canonicalToolEqual(rc.toolName, normalizedTool)
+	// Evaluate session/tool parity plus cached policyTier (Tier C) and cached
+	// expiry atomically inside takeIfMatch under replyCache.mu so concurrent
+	// key rotation or validation mismatches never consume a legitimate entry.
+	var rejectReason string
+	var rejectErr error
+	_, found, mismatch := a.replyCache.takeIfMatch(key, func(rc replyContext) bool {
+		if rc.sessionID != envelope.SessionID || !canonicalToolEqual(rc.toolName, normalizedTool) {
+			rejectReason = "approval toolName mismatch; denied fail-closed"
+			rejectErr = fmt.Errorf("%w: envelope toolName %q does not match cached %q", ErrInvalidDecision, normalizedTool, rc.toolName)
+			return false
+		}
+		if decision.Allow {
+			if rc.policyTier == proto.PolicyTierCEscalate &&
+				(decision.Source == proto.DecisionAutoPolicy || envelope.Status == proto.ApprovalAutoApproved) {
+				rejectReason = "tier_c_escalate action cannot be auto-approved; denied fail-closed"
+				rejectErr = fmt.Errorf("%w: auto_policy cannot allow tier_c_escalate approval", ErrInvalidDecision)
+				return false
+			}
+			if rc.expiresAtUnixMs > 0 {
+				nowMs := a.now().UnixMilli()
+				if (envelope.Status == proto.ApprovalPending && nowMs >= rc.expiresAtUnixMs) ||
+					decision.DecidedAtUnixMs >= rc.expiresAtUnixMs {
+					rejectReason = "approval expired; denied fail-closed"
+					rejectErr = fmt.Errorf("%w: approval %q expired before allow decision", ErrInvalidDecision, envelope.ApprovalID)
+					return false
+				}
+			}
+		}
+		return true
 	})
 	if mismatch {
-		return mustMarshalDeny("approval toolName mismatch; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: envelope toolName %q does not match cached %q", ErrInvalidDecision, normalizedTool, replyCtx.toolName)
+		return mustMarshalDeny(rejectReason), ExitBlockDeny, rejectErr
 	}
 
 	reason := proto.RedactPreview(strings.TrimSpace(decision.Reason), proto.DefaultMaxSummaryRunes)
@@ -1318,17 +1352,6 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 	}
 
 	if decision.Allow {
-		// Re-check cached Tier C / expiry in case an entry rotated concurrently.
-		if replyCtx.policyTier == proto.PolicyTierCEscalate &&
-			(decision.Source == proto.DecisionAutoPolicy || envelope.Status == proto.ApprovalAutoApproved) {
-			return mustMarshalDeny("tier_c_escalate action cannot be auto-approved; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: auto_policy cannot allow tier_c_escalate approval", ErrInvalidDecision)
-		}
-		nowMs := a.now().UnixMilli()
-		if replyCtx.expiresAtUnixMs > 0 &&
-			((envelope.Status == proto.ApprovalPending && nowMs >= replyCtx.expiresAtUnixMs) ||
-				decision.DecidedAtUnixMs >= replyCtx.expiresAtUnixMs) {
-			return mustMarshalDeny("approval expired; denied fail-closed"), ExitBlockDeny, fmt.Errorf("%w: approval %q expired before allow decision", ErrInvalidDecision, envelope.ApprovalID)
-		}
 		body, err := json.Marshal(geminiHookResponse{
 			Decision: DecisionAllow,
 			Reason:   reason,
@@ -1416,12 +1439,12 @@ func resolveHookEventName(rawName string, kind agent.InboundKind) (string, error
 }
 
 type parsedToolFields struct {
-	toolName             string
-	rawCmd               string
-	preview              string
-	targetPath           string
-	policyPaths          []string
-	policyPathsTruncated bool
+	toolName              string
+	rawCmd                string
+	preview               string
+	targetPath            string
+	policyPaths           []string
+	policyPathsUnverified bool
 }
 
 func parseToolFields(payload geminiInboundPayload) (parsedToolFields, error) {
@@ -1460,16 +1483,17 @@ func parseToolFields(payload geminiInboundPayload) (parsedToolFields, error) {
 	reason := strings.TrimSpace(extractJSONString(rawMap, "reason"))
 	nameVal := strings.TrimSpace(extractJSONString(rawMap, "name"))
 	uriVal := strings.TrimSpace(extractJSONString(rawMap, "uri"))
-	includePaths, includeTruncated := extractJSONStringSlice(rawMap, "include", maxMultiFileCandidates)
-	if len(includePaths) == 0 && !includeTruncated {
-		includePaths, includeTruncated = extractJSONStringSlice(rawMap, "paths", maxMultiFileCandidates)
-	}
+	includePaths, includeUnsafe := extractJSONStringSlice(rawMap, "include", maxMultiFileCandidates)
+	legacyPaths, legacyUnsafe := extractJSONStringSlice(rawMap, "paths", maxMultiFileCandidates)
+	allIncludePaths := append(includePaths, legacyPaths...)
+	multiFileUnsafe := includeUnsafe || legacyUnsafe
 
 	targetPath := firstNonEmpty(filePath, planPath, pathVal, dirPath)
 	var policyPaths []string
 	if targetPath != "" {
 		policyPaths = append(policyPaths, targetPath)
 	}
+	policyPathsUnverified := false
 
 	var rawCmd, preview string
 	switch toolName {
@@ -1482,15 +1506,16 @@ func parseToolFields(payload geminiInboundPayload) (parsedToolFields, error) {
 	case "read_file":
 		preview = targetPath
 	case "read_many_files":
-		if len(includePaths) > 0 {
+		policyPathsUnverified = multiFileUnsafe
+		if len(allIncludePaths) > 0 {
 			if targetPath == "" {
-				targetPath = includePaths[0]
+				targetPath = allIncludePaths[0]
 			}
-			policyPaths = append(policyPaths, includePaths...)
-			if len(includePaths) == 1 {
-				preview = includePaths[0]
+			policyPaths = append(policyPaths, allIncludePaths...)
+			if len(allIncludePaths) == 1 {
+				preview = allIncludePaths[0]
 			} else {
-				preview = fmt.Sprintf("%s (+%d more)", includePaths[0], len(includePaths)-1)
+				preview = fmt.Sprintf("%s (+%d more)", allIncludePaths[0], len(allIncludePaths)-1)
 			}
 		} else {
 			preview = targetPath
@@ -1518,10 +1543,10 @@ func parseToolFields(payload geminiInboundPayload) (parsedToolFields, error) {
 		preview = nameVal
 	case "read_mcp_resource":
 		if uriVal != "" {
-			if u, parseErr := url.Parse(uriVal); parseErr == nil && strings.EqualFold(u.Scheme, "file") && u.Path != "" {
-				policyPaths = append(policyPaths, u.Path)
-			} else {
-				policyPaths = append(policyPaths, uriVal)
+			cands, uriUnsafe := extractResourceURICandidates(uriVal)
+			policyPaths = append(policyPaths, cands...)
+			if uriUnsafe {
+				policyPathsUnverified = true
 			}
 		}
 		preview = firstNonEmpty(uriVal, targetPath)
@@ -1533,12 +1558,12 @@ func parseToolFields(payload geminiInboundPayload) (parsedToolFields, error) {
 	}
 
 	return parsedToolFields{
-		toolName:             toolName,
-		rawCmd:               rawCmd,
-		preview:              preview,
-		targetPath:           targetPath,
-		policyPaths:          policyPaths,
-		policyPathsTruncated: toolName == "read_many_files" && includeTruncated,
+		toolName:              toolName,
+		rawCmd:                rawCmd,
+		preview:               preview,
+		targetPath:            targetPath,
+		policyPaths:           policyPaths,
+		policyPathsUnverified: policyPathsUnverified,
 	}, nil
 }
 
@@ -1616,7 +1641,53 @@ func extractJSONString(m map[string]json.RawMessage, key string) string {
 	return s
 }
 
-func extractJSONStringSlice(m map[string]json.RawMessage, key string, limit int) ([]string, bool) {
+// extractResourceURICandidates unpacks hierarchical, opaque (`file:.env`,
+// `file:.ssh/id_rsa`), host-bearing (`file://.env`, `file://.ssh/id_rsa`), and
+// percent-encoded (`file:%2eenv`) `file:` URIs for PolicyEngine secret-path
+// checks. Malformed URIs or invalid percent escapes return unverified=true so
+// callers fail safe to tier_b_ask.
+func extractResourceURICandidates(rawURI string) (candidates []string, unverified bool) {
+	u, err := url.Parse(rawURI)
+	if err != nil {
+		return []string{rawURI}, true
+	}
+	if !strings.EqualFold(u.Scheme, "file") {
+		return []string{rawURI}, false
+	}
+	addUnescaped := func(raw string) {
+		if raw == "" {
+			return
+		}
+		decoded, unescErr := url.PathUnescape(raw)
+		if unescErr != nil {
+			unverified = true
+			candidates = append(candidates, raw)
+			return
+		}
+		if decoded != "" {
+			candidates = append(candidates, decoded)
+		}
+	}
+	if u.Path != "" {
+		candidates = append(candidates, u.Path)
+		if u.Host != "" && !strings.EqualFold(u.Host, "localhost") {
+			candidates = append(candidates, u.Host+u.Path)
+		}
+	}
+	if u.Opaque != "" {
+		addUnescaped(u.Opaque)
+	}
+	if u.Path == "" && u.Opaque == "" && u.Host != "" {
+		addUnescaped(u.Host)
+	}
+	if len(candidates) == 0 {
+		candidates = append(candidates, rawURI)
+		unverified = true
+	}
+	return candidates, unverified
+}
+
+func extractJSONStringSlice(m map[string]json.RawMessage, key string, limit int) (vals []string, unsafe bool) {
 	if len(m) == 0 {
 		return nil, false
 	}
@@ -1625,32 +1696,48 @@ func extractJSONStringSlice(m map[string]json.RawMessage, key string, limit int)
 		return nil, false
 	}
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, false
+	}
+	if trimmed[0] != '[' {
+		// Present with a non-array type (e.g. string ".env" or object/number):
+		// still extract string for secret-path checking and flag unsafe so
+		// read_many_files fails safe to tier_b_ask instead of tier_a_auto.
+		if trimmed[0] == '"' {
+			var s string
+			if err := json.Unmarshal(trimmed, &s); err == nil {
+				if s = strings.TrimSpace(s); s != "" {
+					return []string{s}, true
+				}
+			}
+		}
+		return nil, true
 	}
 	var items []json.RawMessage
 	if err := json.Unmarshal(trimmed, &items); err != nil {
-		return nil, false
+		return nil, true
 	}
-	truncated := false
 	if limit > 0 && len(items) > limit {
 		items = items[:limit]
-		truncated = true
+		unsafe = true
 	}
 	out := make([]string, 0, len(items))
 	for _, it := range items {
 		it = bytes.TrimSpace(it)
 		if len(it) == 0 || it[0] != '"' {
+			unsafe = true
 			continue
 		}
 		var s string
-		if err := json.Unmarshal(it, &s); err == nil {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
+		if err := json.Unmarshal(it, &s); err != nil {
+			unsafe = true
+			continue
+		}
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
 		}
 	}
-	return out, truncated
+	return out, unsafe
 }
 
 func normalizeToolName(raw string) (string, error) {
@@ -1918,29 +2005,60 @@ func isReservedAirTTYEnvKey(k string) bool {
 	}
 }
 
+// isYoloFlag matches lowercased `--yolo` and any `--yolo=<val>` form except
+// explicit false (`false` / `0`), trimming surrounding quotes around `<val>`.
+func isYoloFlag(low string) bool {
+	if low == FlagYolo {
+		return true
+	}
+	if strings.HasPrefix(low, FlagYolo+"=") {
+		val := strings.Trim(strings.TrimSpace(low[len(FlagYolo)+1:]), `"'`)
+		return val != "false" && val != "0"
+	}
+	return false
+}
+
+// isApprovalModeFlag matches lowercased `--approval-mode` plus yargs camelCase
+// (`--approvalMode`) and snake_case (`--approval_mode`) expansions accepted by
+// `gemini-cli 0.68.0`.
+func isApprovalModeFlag(low string) bool {
+	return low == FlagApprovalMode || low == "--approvalmode" || low == "--approval_mode"
+}
+
+func extractApprovalModeEqValue(low string) (string, bool) {
+	for _, prefix := range []string{FlagApprovalMode + "=", "--approvalmode=", "--approval_mode="} {
+		if strings.HasPrefix(low, prefix) {
+			val := strings.Trim(strings.TrimSpace(low[len(prefix):]), `"'`)
+			return val, true
+		}
+	}
+	return "", false
+}
+
 func isUnsafeYoloEnv(key, val string) bool {
 	upperKey := strings.ToUpper(strings.TrimSpace(key))
 	lowVal := strings.ToLower(strings.TrimSpace(val))
+	unquotedLow := strings.Trim(lowVal, `"'`)
 	switch upperKey {
 	case "GEMINI_YOLO", "GEMINI_CLI_YOLO":
-		return lowVal != "" && lowVal != "0" && lowVal != "false" && lowVal != "no"
+		return unquotedLow != "" && unquotedLow != "0" && unquotedLow != "false" && unquotedLow != "no"
 	case "GEMINI_APPROVAL_MODE", "GEMINI_CLI_APPROVAL_MODE":
-		return lowVal == "yolo"
+		return unquotedLow == "yolo"
 	}
 	isGeminiKey := strings.HasPrefix(upperKey, "GEMINI_")
 	fields := strings.Fields(lowVal)
 	for i, tok := range fields {
 		clean := strings.Trim(tok, `"'`)
-		if clean == FlagYolo || (strings.HasPrefix(clean, FlagYolo+"=") && clean != FlagYolo+"=false" && clean != FlagYolo+"=0") {
+		if isYoloFlag(clean) {
 			return true
 		}
 		if isGeminiKey && (clean == FlagYoloShort || isBundledShortFlagWithY(clean)) {
 			return true
 		}
-		if clean == FlagApprovalMode+"=yolo" {
+		if modeVal, ok := extractApprovalModeEqValue(clean); ok && modeVal == "yolo" {
 			return true
 		}
-		if clean == FlagApprovalMode && i+1 < len(fields) && strings.Trim(fields[i+1], `"'`) == "yolo" {
+		if isApprovalModeFlag(clean) && i+1 < len(fields) && strings.Trim(fields[i+1], `"'`) == "yolo" {
 			return true
 		}
 	}

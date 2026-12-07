@@ -479,11 +479,12 @@ func TestPrepareSessionTimeoutsQuotingAndTiers(t *testing.T) {
 		t.Errorf("default BeforeTool timeout = %d, want 300000 ms", btDef.Timeout)
 	}
 	if !strings.HasPrefix(btDef.Command, "'airtty-hook-bridge' --cli gemini --event approval.requested ") ||
-		!strings.Contains(btDef.Command, "--timeout 300s") {
-		t.Errorf("unexpected default bridge command: %q", btDef.Command)
+		!strings.Contains(btDef.Command, "--timeout 295s") {
+		t.Errorf("unexpected default bridge command (expected 5s headroom below 300000ms): %q", btDef.Command)
 	}
 
-	// Small ApprovalTimeoutSec == 5 -> 5000 ms for both BeforeTool and observers.
+	// Small ApprovalTimeoutSec == 5 -> 5000 ms for both BeforeTool and observers,
+	// with strict bridge headroom (--timeout 4s < 5000ms).
 	sSmall := baseSpec()
 	sSmall.ApprovalTimeoutSec = 5
 	pSmall, err := a.PrepareSession(sSmall)
@@ -497,8 +498,57 @@ func TestPrepareSessionTimeoutsQuotingAndTiers(t *testing.T) {
 	if docSmall.Hooks["BeforeTool"][0].Hooks[0].Timeout != 5000 {
 		t.Errorf("5s BeforeTool timeout = %d, want 5000 ms", docSmall.Hooks["BeforeTool"][0].Hooks[0].Timeout)
 	}
+	if !strings.HasSuffix(docSmall.Hooks["BeforeTool"][0].Hooks[0].Command, "--timeout 4s") {
+		t.Errorf("5s BeforeTool command missing strict headroom: %q", docSmall.Hooks["BeforeTool"][0].Hooks[0].Command)
+	}
 	if docSmall.Hooks["AfterTool"][0].Hooks[0].Timeout != 5000 {
 		t.Errorf("5s AfterTool timeout = %d, want 5000 ms", docSmall.Hooks["AfterTool"][0].Hooks[0].Timeout)
+	}
+
+	// Verify strict BeforeTool bridge timeout headroom across all boundary values
+	// against gemini-cli's fail-open parent JS setTimeout.
+	headroomCases := []struct {
+		reqSec   int
+		wantMs   int
+		wantFlag string
+	}{
+		{reqSec: 1, wantMs: 1000, wantFlag: "500ms"},
+		{reqSec: 2, wantMs: 2000, wantFlag: "1s"},
+		{reqSec: 5, wantMs: 5000, wantFlag: "4s"},
+		{reqSec: 6, wantMs: 6000, wantFlag: "1s"},
+		{reqSec: 60, wantMs: 60000, wantFlag: "55s"},
+		{reqSec: 0, wantMs: 300000, wantFlag: "295s"},
+		{reqSec: 600, wantMs: 600000, wantFlag: "595s"},
+		{reqSec: 999, wantMs: 600000, wantFlag: "595s"},
+	}
+	for _, hc := range headroomCases {
+		sc := baseSpec()
+		sc.ApprovalTimeoutSec = hc.reqSec
+		pc, err := a.PrepareSession(sc)
+		if err != nil {
+			t.Fatalf("PrepareSession(reqSec=%d): %v", hc.reqSec, err)
+		}
+		raw, _ := os.ReadFile(pc.Env[EnvSystemSettingsPath])
+		_ = pc.SafeCleanup()
+		var doc geminiSettingsFile
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("unmarshal reqSec=%d: %v", hc.reqSec, err)
+		}
+		h := doc.Hooks["BeforeTool"][0].Hooks[0]
+		if h.Timeout != hc.wantMs {
+			t.Errorf("reqSec=%d timeoutMs = %d, want %d", hc.reqSec, h.Timeout, hc.wantMs)
+		}
+		if !strings.HasSuffix(h.Command, "--timeout "+hc.wantFlag) {
+			t.Errorf("reqSec=%d command = %q, want suffix --timeout %s", hc.reqSec, h.Command, hc.wantFlag)
+		}
+		bridgeDur, err := time.ParseDuration(hc.wantFlag)
+		if err != nil {
+			t.Fatalf("ParseDuration(%q): %v", hc.wantFlag, err)
+		}
+		cliDur := time.Duration(h.Timeout) * time.Millisecond
+		if bridgeDur >= cliDur {
+			t.Errorf("reqSec=%d bridge timeout %s must be strictly < CLI timeout %s", hc.reqSec, bridgeDur, cliDur)
+		}
 	}
 
 	// POSIX quote escaping with spaces & single quote + IPv6 loopback + over-ceiling clamp.
@@ -515,7 +565,7 @@ func TestPrepareSessionTimeoutsQuotingAndTiers(t *testing.T) {
 	var docQuote geminiSettingsFile
 	_ = json.Unmarshal(rawQuote, &docQuote)
 	btQuote := docQuote.Hooks["BeforeTool"][0].Hooks[0]
-	wantPrefix := `'/opt/Air TTY/o'\''tool/airtty-hook-bridge' --cli gemini --event approval.requested --endpoint 'http://[::1]:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 600s`
+	wantPrefix := `'/opt/Air TTY/o'\''tool/airtty-hook-bridge' --cli gemini --event approval.requested --endpoint 'http://[::1]:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 595s`
 	if btQuote.Command != wantPrefix {
 		t.Errorf("quoted command =\n  %s\nwant\n  %s", btQuote.Command, wantPrefix)
 	}
@@ -898,6 +948,15 @@ func TestYoloValidationAndExplicitOptIn(t *testing.T) {
 		{"--approval-mode", "YOLO"},
 		{"--approval-mode=yolo"},
 		{"--approval-mode=YOLO"},
+		{"--approvalMode=yolo"},
+		{"--approvalMode", "yolo"},
+		{"--approvalmode=YOLO"},
+		{"--approval_mode=yolo"},
+		{"--approval_mode", "yolo"},
+		{"--approval-mode='yolo'"},
+		{"--approval-mode=\"yolo\""},
+		{"--yolo='true'"},
+		{"--yolo=\"1\""},
 		{"--model", "gemini-2.5-pro\x00"},
 	}
 	for _, args := range rejectedArgs {
@@ -913,11 +972,15 @@ func TestYoloValidationAndExplicitOptIn(t *testing.T) {
 		{},
 		{"--approval-mode", "default"},
 		{"--approval-mode=auto_edit"},
+		{"--approvalMode=default"},
+		{"--approvalMode", "auto_edit"},
+		{"--approval_mode=plan"},
 		{"--approval-mode", "plan"},
 		{"--policy", "/etc/airtty/policy.toml", "--admin-policy", "/etc/airtty/admin.toml"},
 		{"--acp"},
 		{"-o", "stream-json", "-p", "explain tests"},
 		{"--yolo=false"},
+		{"--yolo='false'"},
 		{"--yolo=0"},
 		{"--model", "my-gemini-model"},
 		{"-myolo"},
@@ -955,6 +1018,17 @@ func TestYoloValidationAndExplicitOptIn(t *testing.T) {
 		{"GEMINI_FLAGS": "--yolo=false --yolo"},
 		{"GEMINI_FLAGS": "--approval-mode   yolo"},
 		{"GEMINI_FLAGS": "--approval-mode=yolo"},
+		{"GEMINI_FLAGS": "--approval-mode='yolo'"},
+		{"GEMINI_FLAGS": `--approval-mode="yolo"`},
+		{"GEMINI_FLAGS": "--approvalMode=yolo"},
+		{"GEMINI_FLAGS": "--approvalMode yolo"},
+		{"GEMINI_FLAGS": "--approvalMode='yolo'"},
+		{"GEMINI_FLAGS": "--approval_mode=yolo"},
+		{"GEMINI_FLAGS": `--approval_mode="yolo"`},
+		{"GEMINI_FLAGS": "--approval_mode 'yolo'"},
+		{"GEMINI_FLAGS": "--yolo='true'"},
+		{"GEMINI_APPROVAL_MODE": "'yolo'"},
+		{"GEMINI_YOLO": "'true'"},
 		{"GEMINI_ARGS": "-y"},
 		{"GEMINI_ARGS": "-sy"},
 	} {
@@ -1421,10 +1495,119 @@ func TestPolicyEnginePrecedenceMatrix(t *testing.T) {
 			wantMinRsk: proto.RiskCritical,
 		},
 		{
+			name:       "read_mcp_resource clean file:// README is tier_a_auto",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file:///Users/dev/workspace/airtty/README.md"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierAAuto,
+			wantMinRsk: proto.RiskLow,
+		},
+		{
 			name:       "read_mcp_resource file:// .env promoted to tier_b_ask",
 			toolName:   "read_mcp_resource",
 			toolInput:  `{"uri":"file:///Users/dev/workspace/airtty/.env"}`,
 			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource opaque file:.env promoted to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file:.env"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource opaque file:.ssh/id_rsa promoted to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file:.ssh/id_rsa"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource percent-encoded opaque file:%2eenv promoted to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file:%2eenv"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource host-bearing file://.env promoted to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file://.env"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource host-bearing file://.ssh/id_rsa promoted to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file://.ssh/id_rsa"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_mcp_resource invalid percent escape fails safe to tier_b_ask",
+			toolName:   "read_mcp_resource",
+			toolInput:  `{"uri":"file:%zz"}`,
+			wantTool:   "read_mcp_resource",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "gemini.unverified_read_targets_ask",
+		},
+		{
+			name:       "read_many_files non-array string include .env promoted to tier_b_ask",
+			toolName:   "read_many_files",
+			toolInput:  `{"include":".env"}`,
+			wantTool:   "read_many_files",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "builtin.tier_b.secret_path_read",
+		},
+		{
+			name:       "read_many_files non-array numeric include fails safe to tier_b_ask",
+			toolName:   "read_many_files",
+			toolInput:  `{"include":42}`,
+			wantTool:   "read_many_files",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "gemini.unverified_read_targets_ask",
+		},
+		{
+			name:       "read_many_files array with non-string element fails safe to tier_b_ask",
+			toolName:   "read_many_files",
+			toolInput:  `{"include":["README.md",123]}`,
+			wantTool:   "read_many_files",
+			wantAction: "read",
+			wantTier:   proto.PolicyTierBAsk,
+			wantMinRsk: proto.RiskMedium,
+			wantRule:   "gemini.unverified_read_targets_ask",
+		},
+		{
+			name:       "read_many_files dual include and paths inspects both",
+			toolName:   "read_many_files",
+			toolInput:  `{"include":["README.md"],"paths":[".env"]}`,
+			wantTool:   "read_many_files",
 			wantAction: "read",
 			wantTier:   proto.PolicyTierBAsk,
 			wantMinRsk: proto.RiskMedium,

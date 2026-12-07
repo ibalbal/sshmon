@@ -48,7 +48,7 @@
           {
             "name": "airtty-before-tool",
             "type": "command",
-            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 600s",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 595s",
             "timeout": 600000,
             "description": "AirTTY blocking remote approval gate (timeout in ms; runs before Policy Engine)"
           }
