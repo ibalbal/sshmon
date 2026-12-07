@@ -5,12 +5,25 @@ import SwiftUI
 /// - Tier B (`AI_APPROVAL`): inline `[拒绝]`, `[允许本次]`, and `[回复]`.
 /// - Tier C (`AI_APPROVAL_HIGH_RISK`): ONLY `[拒绝]` and `[查看全文确认]` (no inline approve!).
 struct CockpitApprovalCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     let item: CockpitApprovalItem
     let isSubmitting: Bool
     let onDeny: () -> Void
     let onApproveOnce: () -> Void
     let onQuickReply: () -> Void
     let onOpenDetail: () -> Void
+
+    @State private var approveHaptic = 0
+    @State private var denyHaptic = 0
+    @State private var replyHaptic = 0
+
+    private let outerRadius: CGFloat = 20
+    private let cardPadding: CGFloat = 12
+
+    private var innerRadius: CGFloat {
+        CGFloat(AirTTYDesignTokens.concentricInnerRadius(outer: outerRadius, padding: cardPadding, minimum: 8))
+    }
 
     private var accentColor: Color {
         item.isHighRisk ? MobilePalette.coral : MobilePalette.amber
@@ -68,28 +81,39 @@ struct CockpitApprovalCard: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("查看审批命令全文")
 
             actionRow
         }
-        .padding(14)
-        .serverCard(border: item.isHighRisk ? MobilePalette.coral.opacity(0.32) : MobilePalette.attentionBorder)
+        .padding(cardPadding)
+        .serverCard(
+            cornerRadius: outerRadius,
+            border: item.isHighRisk ? MobilePalette.coral.opacity(0.32) : MobilePalette.attentionBorder
+        )
         .opacity(isSubmitting ? 0.65 : 1.0)
         .disabled(isSubmitting)
+        .sensoryFeedback(.success, trigger: approveHaptic)
+        .sensoryFeedback(.warning, trigger: denyHaptic)
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: replyHaptic)
     }
 
     @ViewBuilder
     private var actionRow: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
         if item.isHighRisk {
-            HStack(spacing: 8) {
-                Button(role: .destructive, action: onDeny) {
+            layout {
+                Button(role: .destructive) {
+                    denyHaptic += 1
+                    onDeny()
+                } label: {
                     Text("拒绝")
                         .font(MobileType.footnoteBold)
-                        .frame(minWidth: 72, minHeight: 40)
-                        .background(MobilePalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(minWidth: 74, maxWidth: stacked ? .infinity : nil, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                         .foregroundStyle(MobilePalette.coral)
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -101,42 +125,51 @@ struct CockpitApprovalCard: View {
                         Text("查看全文确认")
                             .font(MobileType.footnoteBold)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .background(MobilePalette.coral, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                    .background(MobilePalette.destructiveFill, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                    .foregroundStyle(MobilePalette.destructiveForeground)
                 }
                 .buttonStyle(PressableButtonStyle())
             }
         } else {
-            HStack(spacing: 8) {
-                Button(role: .destructive, action: onDeny) {
+            layout {
+                Button(role: .destructive) {
+                    denyHaptic += 1
+                    onDeny()
+                } label: {
                     Text("拒绝")
                         .font(MobileType.footnoteBold)
-                        .frame(minWidth: 62, minHeight: 40)
-                        .background(MobilePalette.coral.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(minWidth: 64, maxWidth: stacked ? .infinity : nil, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                         .foregroundStyle(MobilePalette.coral)
                 }
                 .buttonStyle(PressableButtonStyle())
 
-                Button(action: onApproveOnce) {
+                Button {
+                    approveHaptic += 1
+                    onApproveOnce()
+                } label: {
                     HStack(spacing: 5) {
                         if isSubmitting {
-                            ProgressView().controlSize(.mini).tint(.white)
+                            ProgressView().controlSize(.mini).tint(MobilePalette.ctaForeground)
                         }
                         Text("允许本次")
                             .font(MobileType.footnoteBold)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                    .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                     .foregroundStyle(MobilePalette.ctaForeground)
                 }
                 .buttonStyle(PressableButtonStyle())
 
-                Button(action: onQuickReply) {
+                Button {
+                    replyHaptic += 1
+                    onQuickReply()
+                } label: {
                     Text("回复")
                         .font(MobileType.footnoteStrong)
-                        .frame(minWidth: 56, minHeight: 40)
-                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(minWidth: 58, maxWidth: stacked ? .infinity : nil, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                         .foregroundStyle(MobilePalette.text)
                 }
                 .buttonStyle(PressableButtonStyle())

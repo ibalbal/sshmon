@@ -14,6 +14,8 @@ struct TerminalSplitDiffCompanionPane: View {
     @State private var clipboardPatch: String?
     @State private var clipboardRejected = false
     @State private var clipboardOwner: UUID?
+    @State private var sendSuccessHaptic = 0
+    @State private var sendErrorHaptic = 0
 
     private var bindingIdentity: MobileDiffTerminalBridge.BindingIdentity {
         let fallback = "session:\(session.id.uuidString):\(session.ptySessionID)"
@@ -53,6 +55,8 @@ struct TerminalSplitDiffCompanionPane: View {
         }
         .background(MobilePalette.background)
         .task(id: bindingIdentity) { await rebind(identity: bindingIdentity) }
+        .sensoryFeedback(.success, trigger: sendSuccessHaptic)
+        .sensoryFeedback(.error, trigger: sendErrorHaptic)
     }
 
     private var header: some View {
@@ -67,6 +71,7 @@ struct TerminalSplitDiffCompanionPane: View {
                 if let summary = matchingSummary {
                     Text(verbatim: "\(summary.branch) · \(summary.diffStatText)")
                         .font(MobileType.monoMicro)
+                        .monospacedDigit()
                         .foregroundStyle(MobilePalette.secondary)
                         .lineLimit(1)
                 }
@@ -75,14 +80,24 @@ struct TerminalSplitDiffCompanionPane: View {
             AgentQuotaPill(snapshot: cockpitStore?.quotaSnapshot(for: session) ?? matchingSummary?.quota)
             if let reviewStore, reviewStore.workspaceID == bindingIdentity.workspaceID {
                 Button {
-                    Task { await reviewStore.sendOpenNotesToAgent() }
+                    Task {
+                        await reviewStore.sendOpenNotesToAgent()
+                        if case .sent = reviewStore.lastDeliveryOutcome {
+                            sendSuccessHaptic += 1
+                        } else if case .failed = reviewStore.lastDeliveryOutcome {
+                            sendErrorHaptic += 1
+                        }
+                    }
                 } label: {
                     Label("发送给当前终端 (\(reviewStore.openCount))", systemImage: "paperplane.fill")
                         .font(MobileType.captionStrong)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
+                        .monospacedDigit()
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
                         .background(MobilePalette.ctaFill, in: Capsule())
                         .foregroundStyle(MobilePalette.ctaForeground)
+                        .frame(minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableButtonStyle())
                 .disabled(!canSend)

@@ -24,6 +24,13 @@ public enum MobileMotion {
         }
     }
 
+    public static var cardTransition: AnyTransition {
+        .asymmetric(
+            insertion: .move(edge: .top).combined(with: .opacity),
+            removal: .scale(scale: 0.96).combined(with: .opacity)
+        )
+    }
+
     public static func resolved(
         _ animation: Animation?,
         reduceMotion: Bool,
@@ -34,6 +41,15 @@ public enum MobileMotion {
             return animation
         }
         return fallbackToFade ? reducedFade : nil
+    }
+
+    public static func withMotionAwareAnimation<Result>(
+        _ animation: Animation? = springSnappy,
+        reduceMotion: Bool,
+        fallbackToFade: Bool = true,
+        _ body: () throws -> Result
+    ) rethrows -> Result {
+        try withAnimation(resolved(animation, reduceMotion: reduceMotion, fallbackToFade: fallbackToFade), body)
     }
 }
 
@@ -72,47 +88,94 @@ public struct BentoCardPressStyle: ButtonStyle {
 }
 
 /// Strictly for the navigation & control chrome layer per Apple iOS 26/27 Liquid Glass HIG.
-/// Never apply to scrollable content cards or list cells.
+/// Preserves structural identity via `@ViewBuilder` (zero `AnyView`) with `accessibilityReduceTransparency`
+/// and `colorSchemeContrast` opaque elevated fallbacks. Never apply to scrollable content cards or list cells.
 private struct LiquidGlassChromeModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     let shape: S
     let tint: Color?
     let interactive: Bool
 
+    private var strokeWidth: CGFloat {
+        colorSchemeContrast == .increased ? 1.25 : 0.75
+    }
+
+    @available(iOS 26.0, *)
+    private var resolvedGlass: Glass {
+        var glass: Glass = .regular
+        if let tint {
+            glass = glass.tint(tint)
+        }
+        if interactive {
+            glass = glass.interactive()
+        }
+        return glass
+    }
+
+    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            var glass: Glass = .regular
-            if let tint {
-                glass = glass.tint(tint)
-            }
-            if interactive {
-                glass = glass.interactive()
-            }
-            return AnyView(content.glassEffect(glass, in: shape))
-        } else {
-            return AnyView(
-                content
-                    .background {
-                        ZStack {
-                            shape.fill(.ultraThinMaterial)
-                            if let tint {
-                                shape.fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
-                            }
+        if reduceTransparency {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(MobilePalette.surface)
+                        if let tint {
+                            shape.fill(tint.opacity(colorScheme == .dark ? 0.14 : 0.08))
                         }
                     }
-                    .overlay {
+                }
+                .overlay {
+                    shape.strokeBorder(MobilePalette.strongLine, lineWidth: max(1.0, strokeWidth))
+                }
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.07),
+                    radius: 8,
+                    x: 0,
+                    y: 3
+                )
+        } else if #available(iOS 26.0, *) {
+            content
+                .glassEffect(resolvedGlass, in: shape)
+                .overlay {
+                    if colorSchemeContrast == .increased {
+                        shape.strokeBorder(MobilePalette.strongLine, lineWidth: strokeWidth)
+                    } else {
                         shape.strokeBorder(
-                            colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08),
-                            lineWidth: 0.75
+                            LinearGradient(
+                                colors: [MobilePalette.cardHighlight, Color.clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.5
                         )
                     }
-                    .shadow(
-                        color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.08),
-                        radius: 12,
-                        x: 0,
-                        y: 4
+                }
+        } else {
+            content
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        if let tint {
+                            shape.fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
+                        }
+                    }
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        colorSchemeContrast == .increased
+                            ? MobilePalette.strongLine
+                            : (colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.08)),
+                        lineWidth: strokeWidth
                     )
-            )
+                }
+                .shadow(
+                    color: Color.black.opacity(colorScheme == .dark ? 0.32 : 0.08),
+                    radius: 12,
+                    x: 0,
+                    y: 4
+                )
         }
     }
 }

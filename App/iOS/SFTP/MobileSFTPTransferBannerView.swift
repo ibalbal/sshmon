@@ -3,12 +3,16 @@ import SwiftUI
 /// Compact collapsible banner surfacing up to 2 concurrent SFTP background transfers,
 /// FIFO pending queue items, per-item cancel/retry controls, and clear-completed.
 struct MobileSFTPTransferBannerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let queue: MobileSFTPTransferQueue
     var onOpenCompletedDownload: ((UUID) -> Void)?
     var hasLocalDownload: ((UUID) -> Bool)?
     var onClearCompleted: (() -> Void)?
 
     @State private var isExpanded: Bool = true
+    @State private var warningHaptic: Int = 0
+    @State private var selectHaptic: Int = 0
 
     private var visibleItems: [MobileSFTPTransferItem] {
         let ordered = queue.items.sorted { lhs, rhs in
@@ -42,6 +46,8 @@ struct MobileSFTPTransferBannerView: View {
         .overlay(alignment: .bottom) {
             Rectangle().fill(MobilePalette.line).frame(height: 0.5)
         }
+        .sensoryFeedback(.warning, trigger: warningHaptic)
+        .sensoryFeedback(.selection, trigger: selectHaptic)
     }
 
     private var headerRow: some View {
@@ -57,6 +63,7 @@ struct MobileSFTPTransferBannerView: View {
 
             summaryText
                 .font(MobileType.captionStrong)
+                .monospacedDigit()
                 .foregroundStyle(MobilePalette.text)
                 .lineLimit(1)
 
@@ -66,22 +73,28 @@ struct MobileSFTPTransferBannerView: View {
                 Button("清除已完成") {
                     queue.clearCompleted()
                     onClearCompleted?()
+                    selectHaptic += 1
                 }
                 .font(MobileType.micro)
                 .foregroundStyle(MobilePalette.accentText)
+                .frame(minHeight: MobileMetrics.minTapSize)
+                .contentShape(Rectangle())
                 .buttonStyle(.plain)
             }
 
             if queue.items.count > 2 {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    MobileMotion.withMotionAwareAnimation(.snappy(duration: 0.22), reduceMotion: reduceMotion) {
                         isExpanded.toggle()
                     }
+                    selectHaptic += 1
                 } label: {
-                    Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
                         .foregroundStyle(MobilePalette.secondary)
-                        .frame(width: 24, height: 20)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(isExpanded ? "收起传输队列" : "展开传输队列")
@@ -155,10 +168,12 @@ struct MobileSFTPTransferBannerView: View {
                 let pct = Int((item.fraction * 100).rounded())
                 Text("\(formatBytes(item.bytesTransferred))/\(formatBytes(total)) · \(pct)%")
                     .font(MobileType.monoMicro)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
             } else {
                 Text(formatBytes(item.bytesTransferred))
                     .font(MobileType.monoMicro)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
             }
         case .completed:
@@ -182,37 +197,46 @@ struct MobileSFTPTransferBannerView: View {
         case .queued, .running:
             Button {
                 queue.cancel(id: item.id)
+                warningHaptic += 1
             } label: {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 15))
+                    .font(.system(size: 16))
                     .foregroundStyle(MobilePalette.coral)
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("取消传输")
         case .failed, .cancelled:
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 Button {
                     queue.retry(id: item.id)
+                    selectHaptic += 1
                 } label: {
                     Image(systemName: "arrow.clockwise.circle.fill")
-                        .font(.system(size: 15))
+                        .font(.system(size: 16))
                         .foregroundStyle(MobilePalette.accentText)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("重试传输")
 
                 Button {
                     queue.remove(id: item.id)
+                    warningHaptic += 1
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MobilePalette.muted)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("移除记录")
             }
         case .completed:
-            HStack(spacing: 8) {
+            HStack(spacing: 0) {
                 if item.direction == .download,
                    hasLocalDownload?(item.id) == true,
                    let onOpen = onOpenCompletedDownload {
@@ -221,15 +245,20 @@ struct MobileSFTPTransferBannerView: View {
                     }
                     .font(MobileType.micro)
                     .foregroundStyle(MobilePalette.accentText)
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
                     .buttonStyle(.plain)
                 }
                 Button {
                     queue.remove(id: item.id)
                     onClearCompleted?()
+                    warningHaptic += 1
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MobilePalette.muted)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("移除记录")

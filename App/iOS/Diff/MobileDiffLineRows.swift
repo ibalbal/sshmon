@@ -20,23 +20,28 @@ struct MobileDiffUnifiedLineRow: View {
     let rendered: AttributedString
     let commentCount: Int
     let onComment: (MobileDiffCommentTarget) -> Void
+    @State private var commentTapHaptic = 0
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             Button {
-                if let target = MobileDiffLineStyle.target(for: line, filePath: filePath) { onComment(target) }
+                if let target = MobileDiffLineStyle.target(for: line, filePath: filePath) {
+                    commentTapHaptic += 1
+                    onComment(target)
+                }
             } label: {
                 HStack(spacing: 2) {
                     MobileDiffLineStyle.number(line.oldLineNumber)
                     MobileDiffLineStyle.number(line.newLineNumber)
                     MobileDiffCommentGutterBadge(count: commentCount)
                 }
-                .frame(width: 84, alignment: .leading)
+                .frame(minWidth: 84, maxWidth: 84, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(line.kind == .meta)
             .accessibilityLabel(Text("为此行添加批注"))
+            .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: commentTapHaptic)
 
             Text(MobileDiffLineStyle.marker(line.kind))
                 .font(MobileType.monoCaption)
@@ -51,6 +56,16 @@ struct MobileDiffUnifiedLineRow: View {
         .padding(.vertical, 1.5)
         .padding(.trailing, 6)
         .background(MobileDiffLineStyle.background(line.kind))
+        .contextMenu {
+            if let target = MobileDiffLineStyle.target(for: line, filePath: filePath) {
+                Button {
+                    commentTapHaptic += 1
+                    onComment(target)
+                } label: {
+                    Label("添加批注", systemImage: "plus.bubble")
+                }
+            }
+        }
     }
 }
 
@@ -86,7 +101,7 @@ struct MobileDiffSplitLineRow: View {
                         MobileDiffLineStyle.number(side == .old ? line.oldLineNumber : line.newLineNumber)
                         MobileDiffCommentGutterBadge(count: commentCount(line, side))
                     }
-                    .frame(width: 52, alignment: .leading)
+                    .frame(minWidth: 52, maxWidth: 52, minHeight: 28, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -95,6 +110,13 @@ struct MobileDiffSplitLineRow: View {
                     .font(MobileType.monoCaption)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .contextMenu {
+                        if let target = MobileDiffLineStyle.target(for: line, filePath: filePath, preferredSide: side) {
+                            Button { onComment(target) } label: {
+                                Label("添加批注", systemImage: "plus.bubble")
+                            }
+                        }
+                    }
             } else {
                 Color.clear.frame(maxWidth: .infinity, minHeight: 14)
             }

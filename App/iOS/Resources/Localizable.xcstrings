@@ -113,6 +113,38 @@
         }
       }
     },
+    "%lld 工作树" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld worktrees"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 工作树"
+          }
+        }
+      }
+    },
+    "%lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld items"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 条"
+          }
+        }
+      }
+    },
     "%lld 条回复" : {
       "localizations" : {
         "en" : {
@@ -125,6 +157,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 条回复"
+          }
+        }
+      }
+    },
+    "%lld 条建议 · 需 Ed25519 审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld suggestions · Ed25519 required"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 条建议 · 需 Ed25519 审批"
           }
         }
       }
@@ -241,6 +289,54 @@
         }
       }
     },
+    "%lld/%lld 已通过" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld passed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld 已通过"
+          }
+        }
+      }
+    },
+    "%lld/%lld 轮 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld rounds · %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld 轮 · %3$@"
+          }
+        }
+      }
+    },
+    "--gpu" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--gpu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "--gpu"
+          }
+        }
+      }
+    },
     ".. (返回上级目录)" : {
       "localizations" : {
         "en" : {
@@ -317,6 +413,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "8 位应急恢复码"
+          }
+        }
+      }
+    },
+    "AI · 只读受限巡检" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI · Read-Only Triage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI · 只读受限巡检"
+          }
+        }
+      }
+    },
+    "AIOps 只读巡检 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only AIOps Triage · %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AIOps 只读巡检 · %lld"
+          }
+        }
+      }
+    },
+    "AIOps 诊断报告" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AIOps Diagnostic"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AIOps 诊断报告"
           }
         }
       }
@@ -481,6 +625,22 @@
         }
       }
     },
+    "CPU 余量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU Headroom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU 余量"
+          }
+        }
+      }
+    },
     "CPU 告警水位" : {
       "localizations" : {
         "en" : {
@@ -493,6 +653,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CPU 告警水位"
+          }
+        }
+      }
+    },
+    "CPU 负载已饱和 (≥98%)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU saturated (≥98%)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU 负载已饱和 (≥98%)"
+          }
+        }
+      }
+    },
+    "DAG 编排进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DAG Orchestration"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DAG 编排进度"
+          }
+        }
+      }
+    },
+    "DAG 运行中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DAG Running"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DAG 运行中"
           }
         }
       }
@@ -545,6 +753,22 @@
         }
       }
     },
+    "Ed25519 签名并粘贴至 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign with Ed25519 & Paste to %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ed25519 签名并粘贴至 %@"
+          }
+        }
+      }
+    },
     "Ed25519 设备签名 · 域 airtty-approval-v1" : {
       "localizations" : {
         "en" : {
@@ -557,6 +781,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ed25519 设备签名 · 域 airtty-approval-v1"
+          }
+        }
+      }
+    },
+    "GPU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU"
+          }
+        }
+      }
+    },
+    "GPU 余量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU Headroom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU 余量"
           }
         }
       }
@@ -977,6 +1233,38 @@
         }
       }
     },
+    "W%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W%lld"
+          }
+        }
+      }
+    },
+    "Worktree 血缘链" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worktree Lineage"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Worktree 血缘链"
+          }
+        }
+      }
+    },
     "[需在 App 内查看]" : {
       "localizations" : {
         "en" : {
@@ -989,6 +1277,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "[需在 App 内查看]"
+          }
+        }
+      }
+    },
+    "airtty-gate-v1 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "airtty-gate-v1 · %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "airtty-gate-v1 · %@"
           }
         }
       }
@@ -1117,6 +1421,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载并分享 / 存入文件"
+          }
+        }
+      }
+    },
+    "不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Never executes silently: after signing, the command is sent via bracketed paste without pressing Enter.\n\n$ %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不会静默执行：签名通过后仅以括号粘贴写入终端缓冲区，不自动回车。\n\n$ %@"
           }
         }
       }
@@ -1441,6 +1761,38 @@
         }
       }
     },
+    "任务已持续运行超过 30 分钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Task has been running for over 30 minutes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务已持续运行超过 30 分钟"
+          }
+        }
+      }
+    },
+    "任务要求 GPU，该节点无可用 GPU" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GPU required, none available on node"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任务要求 GPU，该节点无可用 GPU"
+          }
+        }
+      }
+    },
     "会话与工作区 · %lld" : {
       "localizations" : {
         "en" : {
@@ -1517,6 +1869,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "传输记录 %lld"
+          }
+        }
+      }
+    },
+    "低电量且任务已持续超过 30 分钟" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Low battery and task running over 30 minutes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "低电量且任务已持续超过 30 分钟"
           }
         }
       }
@@ -1921,6 +2289,22 @@
         }
       }
     },
+    "关键日志证据（已脱敏）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Key Evidence Logs (Redacted)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关键日志证据（已脱敏）"
+          }
+        }
+      }
+    },
     "关闭" : {
       "localizations" : {
         "en" : {
@@ -1937,6 +2321,22 @@
         }
       }
     },
+    "关闭 GPU 优先调度评分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disable GPU-priority dispatch scoring"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "关闭 GPU 优先调度评分"
+          }
+        }
+      }
+    },
     "内存" : {
       "localizations" : {
         "en" : {
@@ -1949,6 +2349,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内存"
+          }
+        }
+      }
+    },
+    "内存余量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memory Headroom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内存余量"
           }
         }
       }
@@ -2013,6 +2429,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "写下需要 Agent 修改的地方…"
+          }
+        }
+      }
+    },
+    "决策门 · 人工确认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decision Gate · Approval"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "决策门 · 人工确认"
+          }
+        }
+      }
+    },
+    "决策门凭证（nonce）尚未同步完成，请下拉刷新后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decision gate nonce has not synced yet. Pull to refresh and retry."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "决策门凭证（nonce）尚未同步完成，请下拉刷新后重试。"
+          }
+        }
+      }
+    },
+    "决策门提交失败（HTTP %lld）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to submit decision gate (HTTP %lld)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "决策门提交失败（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "准备中" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pending"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备中"
           }
         }
       }
@@ -2321,6 +2801,22 @@
         }
       }
     },
+    "加权分项明细（满分 100）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weighted Breakdown (out of 100)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加权分项明细（满分 100）"
+          }
+        }
+      }
+    },
     "匹配节点（%lld）" : {
       "localizations" : {
         "en" : {
@@ -2465,6 +2961,22 @@
         }
       }
     },
+    "变更命令" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mutating Command"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "变更命令"
+          }
+        }
+      }
+    },
     "变更摘要 (Diff)" : {
       "localizations" : {
         "en" : {
@@ -2509,6 +3021,102 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只读"
+          }
+        }
+      }
+    },
+    "只读 Bot 严禁静默变更；每条建议命令均强制 Ed25519 签名。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only bots never mutate silently; every suggested command requires an Ed25519 signature."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读 Bot 严禁静默变更；每条建议命令均强制 Ed25519 签名。"
+          }
+        }
+      }
+    },
+    "只读受限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读受限"
+          }
+        }
+      }
+    },
+    "只读白名单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only Allowlist"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读白名单"
+          }
+        }
+      }
+    },
+    "可参与跨机自动调度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eligible for cross-node dispatch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可参与跨机自动调度"
+          }
+        }
+      }
+    },
+    "可用内存低于 512 MiB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free memory below 512 MiB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用内存低于 512 MiB"
+          }
+        }
+      }
+    },
+    "可用磁盘低于 2 GiB" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free disk below 2 GiB"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可用磁盘低于 2 GiB"
           }
         }
       }
@@ -2817,6 +3425,22 @@
         }
       }
     },
+    "处理决策门" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Gate"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "处理决策门"
+          }
+        }
+      }
+    },
     "备注 / 拒绝理由（可选）" : {
       "localizations" : {
         "en" : {
@@ -3005,6 +3629,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "子任务完成"
+          }
+        }
+      }
+    },
+    "安全策略拒绝：缺少 Ed25519 审批标记。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blocked by security policy: missing Ed25519 approval flag."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安全策略拒绝：缺少 Ed25519 审批标记。"
           }
         }
       }
@@ -3649,6 +4289,38 @@
         }
       }
     },
+    "已签名并粘贴到终端（未自动回车，请核对后执行）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signed and pasted to terminal without Enter. Review before running."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已签名并粘贴到终端（未自动回车，请核对后执行）。"
+          }
+        }
+      }
+    },
+    "已签名拒绝该决策门。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decision gate signed and rejected."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已签名拒绝该决策门。"
+          }
+        }
+      }
+    },
     "已签名拒绝该请求。" : {
       "localizations" : {
         "en" : {
@@ -3661,6 +4333,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已签名拒绝该请求。"
+          }
+        }
+      }
+    },
+    "已签名放行该决策门。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decision gate signed and approved."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已签名放行该决策门。"
           }
         }
       }
@@ -3713,6 +4401,22 @@
         }
       }
     },
+    "已跳过" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skipped"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已跳过"
+          }
+        }
+      }
+    },
     "已跳过 %lld 超长行着色" : {
       "localizations" : {
         "en" : {
@@ -3741,6 +4445,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已过期"
+          }
+        }
+      }
+    },
+    "已通过" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已通过"
           }
         }
       }
@@ -3789,6 +4509,86 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "并排"
+          }
+        }
+      }
+    },
+    "建议修复命令" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suggested Remediation"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议修复命令"
+          }
+        }
+      }
+    },
+    "建议热交接至 @%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Handoff suggested to @%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议热交接至 @%@"
+          }
+        }
+      }
+    },
+    "建议：休眠空闲 Worktree 释放内存或热交接至空闲节点（非破坏性）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recommended: sleep idle worktrees or hand off to a cooler node (non-destructive)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议：休眠空闲 Worktree 释放内存或热交接至空闲节点（非破坏性）。"
+          }
+        }
+      }
+    },
+    "建议：暂停下一波 DAG 派发，待内存/磁盘水位恢复后再继续。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recommended: pause the next DAG wave until memory/disk headroom recovers."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建议：暂停下一波 DAG 派发，待内存/磁盘水位恢复后再继续。"
+          }
+        }
+      }
+    },
+    "开启 GPU 优先调度评分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable GPU-priority dispatch scoring"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启 GPU 优先调度评分"
           }
         }
       }
@@ -3969,6 +4769,38 @@
         }
       }
     },
+    "待介入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needs Attention"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待介入"
+          }
+        }
+      }
+    },
+    "待决策门" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting Gate"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待决策门"
+          }
+        }
+      }
+    },
     "待发送" : {
       "localizations" : {
         "en" : {
@@ -4077,6 +4909,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "待开启"
+          }
+        }
+      }
+    },
+    "待拍板决策门 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pending Decision Gates · %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待拍板决策门 · %lld"
           }
         }
       }
@@ -4225,6 +5073,22 @@
         }
       }
     },
+    "打开 @%@ 续跑" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue on @%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开 @%@ 续跑"
+          }
+        }
+      }
+    },
     "打开 SFTP 文件浏览" : {
       "localizations" : {
         "en" : {
@@ -4253,6 +5117,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开终端"
+          }
+        }
+      }
+    },
+    "执行失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "执行失败"
           }
         }
       }
@@ -4349,6 +5229,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拒绝"
+          }
+        }
+      }
+    },
+    "持续 30s 严重资源受压" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Critical sustained pressure (≥30s)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "持续 30s 严重资源受压"
+          }
+        }
+      }
+    },
+    "持续 30s 资源受压提醒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sustained resource pressure (≥30s)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "持续 30s 资源受压提醒"
+          }
+        }
+      }
+    },
+    "按波次清单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nodes by Wave"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按波次清单"
           }
         }
       }
@@ -4737,6 +5665,22 @@
         }
       }
     },
+    "无效的决策门 ID。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid decision gate ID."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的决策门 ID。"
+          }
+        }
+      }
+    },
     "无效的审批 ID。" : {
       "localizations" : {
         "en" : {
@@ -4893,6 +5837,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示隐藏文件 (.*)"
+          }
+        }
+      }
+    },
+    "暂不" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Now"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂不"
           }
         }
       }
@@ -5297,6 +6257,22 @@
         }
       }
     },
+    "未检测到 identity.json" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "identity.json not found"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到 identity.json"
+          }
+        }
+      }
+    },
     "未检测到已注册节点密钥 (identity.json)" : {
       "localizations" : {
         "en" : {
@@ -5309,6 +6285,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未检测到已注册节点密钥 (identity.json)"
+          }
+        }
+      }
+    },
+    "未检测到支持括号粘贴的已连接终端，请先打开目标节点终端。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No connected terminal with bracketed paste enabled. Open the target node terminal first."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到支持括号粘贴的已连接终端，请先打开目标节点终端。"
           }
         }
       }
@@ -5389,6 +6381,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未读系统告警 · %lld"
+          }
+        }
+      }
+    },
+    "未通过硬门控 · 暂停自动派发" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ineligible (hard gate) · Auto-dispatch paused"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未通过硬门控 · 暂停自动派发"
           }
         }
       }
@@ -5505,6 +6513,38 @@
         }
       }
     },
+    "权重模式：GPU 优先 (--gpu)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weighting: GPU Priority (--gpu)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权重模式：GPU 优先 (--gpu)"
+          }
+        }
+      }
+    },
+    "权重模式：均衡调度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weighting: Balanced"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权重模式：均衡调度"
+          }
+        }
+      }
+    },
     "来自 @%@" : {
       "localizations" : {
         "en" : {
@@ -5537,6 +6577,22 @@
         }
       }
     },
+    "查看决策门" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Decision Gate"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看决策门"
+          }
+        }
+      }
+    },
     "查看审批命令全文" : {
       "localizations" : {
         "en" : {
@@ -5565,6 +6621,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看摘要"
+          }
+        }
+      }
+    },
+    "查看诊断报告" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Diagnostic Report"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看诊断报告"
           }
         }
       }
@@ -5693,6 +6765,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在移除节点…"
+          }
+        }
+      }
+    },
+    "正在等待服务端同步决策门凭证（nonce），同步后才可签名。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for server gate nonce sync before signing."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待服务端同步决策门凭证（nonce），同步后才可签名。"
           }
         }
       }
@@ -5837,6 +6925,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "永久删除 %@"
+          }
+        }
+      }
+    },
+    "波次拓扑 · %lld 波" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wave Topology · %lld waves"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "波次拓扑 · %lld 波"
           }
         }
       }
@@ -6017,6 +7121,22 @@
         }
       }
     },
+    "添加批注" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Comment"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加批注"
+          }
+        }
+      }
+    },
     "添加行批注" : {
       "localizations" : {
         "en" : {
@@ -6097,6 +7217,22 @@
         }
       }
     },
+    "演示密钥自动生成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demo key auto-generated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示密钥自动生成"
+          }
+        }
+      }
+    },
     "演示预览模式" : {
       "localizations" : {
         "en" : {
@@ -6161,6 +7297,22 @@
         }
       }
     },
+    "热交接至 @%@（%lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Handoff to @%1$@ (%2$lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "热交接至 @%1$@（%2$lld）"
+          }
+        }
+      }
+    },
     "版本" : {
       "localizations" : {
         "en" : {
@@ -6173,6 +7325,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "版本"
+          }
+        }
+      }
+    },
+    "现象摘要" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symptom Summary"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "现象摘要"
           }
         }
       }
@@ -6205,6 +7373,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "用户名"
+          }
+        }
+      }
+    },
+    "电量低于 20% 且未接电源" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Battery below 20% (unplugged)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电量低于 20% 且未接电源"
+          }
+        }
+      }
+    },
+    "疑似根因" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suspected Root Cause"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "疑似根因"
           }
         }
       }
@@ -6433,6 +7633,22 @@
         }
       }
     },
+    "硬门控拦截项" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hard-Gate Rejections"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "硬门控拦截项"
+          }
+        }
+      }
+    },
     "确认交付" : {
       "localizations" : {
         "en" : {
@@ -6477,6 +7693,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "确认删除此主机？"
+          }
+        }
+      }
+    },
+    "确认删除此批注？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete this comment?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "确认删除此批注？"
           }
         }
       }
@@ -6573,6 +7805,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "磁盘"
+          }
+        }
+      }
+    },
+    "磁盘余量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disk Headroom"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘余量"
           }
         }
       }
@@ -6801,6 +8049,54 @@
         }
       }
     },
+    "第 %lld 次尝试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attempt %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 次尝试"
+          }
+        }
+      }
+    },
+    "等待上游" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting Upstream"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待上游"
+          }
+        }
+      }
+    },
+    "等待决策门" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for Gate"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待决策门"
+          }
+        }
+      }
+    },
     "等待数据" : {
       "localizations" : {
         "en" : {
@@ -6893,6 +8189,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "签名允许"
+          }
+        }
+      }
+    },
+    "签名放行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign & Approve"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "签名放行"
           }
         }
       }
@@ -7249,6 +8561,22 @@
         }
       }
     },
+    "编排完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编排完成"
+          }
+        }
+      }
+    },
     "编辑" : {
       "localizations" : {
         "en" : {
@@ -7309,6 +8637,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "编辑跳板通道"
+          }
+        }
+      }
+    },
+    "网络延迟 RTT" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Network Latency (RTT)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "网络延迟 RTT"
+          }
+        }
+      }
+    },
+    "置信 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%% conf."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置信 %lld%%"
+          }
+        }
+      }
+    },
+    "置信度 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confidence %lld%%"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "置信度 %lld%%"
           }
         }
       }
@@ -7569,6 +8945,22 @@
         }
       }
     },
+    "节点离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node offline"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点离线"
+          }
+        }
+      }
+    },
     "节点离线告警" : {
       "localizations" : {
         "en" : {
@@ -7581,6 +8973,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "节点离线告警"
+          }
+        }
+      }
+    },
+    "节点调度评分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Node Dispatch Score"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "节点调度评分"
           }
         }
       }
@@ -7761,6 +9169,38 @@
         }
       }
     },
+    "该决策门已在其他设备处理，已自动清理。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This decision gate was resolved on another device and removed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该决策门已在其他设备处理，已自动清理。"
+          }
+        }
+      }
+    },
+    "该决策门已超时过期，已自动清理。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This decision gate expired and was removed."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该决策门已超时过期，已自动清理。"
+          }
+        }
+      }
+    },
     "该审批已在其他设备处理，已自动清理。" : {
       "localizations" : {
         "en" : {
@@ -7905,6 +9345,54 @@
         }
       }
     },
+    "调度评分 %lld 分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch score %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调度评分 %lld 分"
+          }
+        }
+      }
+    },
+    "调度评分 %lld 分，持续受压告警" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch score %lld, sustained pressure warning"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调度评分 %lld 分，持续受压告警"
+          }
+        }
+      }
+    },
+    "调度评分不可用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispatch score unavailable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "调度评分不可用"
+          }
+        }
+      }
+    },
     "账号凭据" : {
       "localizations" : {
         "en" : {
@@ -7933,6 +9421,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "账号登录"
+          }
+        }
+      }
+    },
+    "跨机 DAG 编排 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-Node DAG Runs · %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨机 DAG 编排 · %lld"
           }
         }
       }
@@ -7997,6 +9501,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳板通道"
+          }
+        }
+      }
+    },
+    "轻点节点查看详情" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap a node for details"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轻点节点查看详情"
           }
         }
       }
@@ -8269,6 +9789,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "退出登录"
+          }
+        }
+      }
+    },
+    "送入审批详情核对" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in Approval Review"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "送入审批详情核对"
           }
         }
       }
@@ -8557,6 +10093,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏行号"
+          }
+        }
+      }
+    },
+    "需 Ed25519 审批并在终端执行" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ed25519 Approval & Run in Terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需 Ed25519 审批并在终端执行"
           }
         }
       }

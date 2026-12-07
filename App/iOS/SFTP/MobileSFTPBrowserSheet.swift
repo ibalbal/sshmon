@@ -45,6 +45,7 @@ struct MobileSFTPBrowserSheet: View {
     @State private var renamingEntry: SFTPDirectoryEntry?
     @State private var renameDraft: String = ""
     @State private var deletingEntry: SFTPDirectoryEntry?
+    @State private var copySuccessHaptic: Int = 0
     @State var meshDemandToken: UUID?
 
     private var hasPresentedModal: Bool {
@@ -62,7 +63,9 @@ struct MobileSFTPBrowserSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                breadcrumbBar
+                MobileSFTPBreadcrumbBar(currentPath: currentPath) { path in
+                    Task { await navigate(to: path) }
+                }
 
                 if !transferQueue.items.isEmpty {
                     MobileSFTPTransferBannerView(
@@ -169,6 +172,7 @@ struct MobileSFTPBrowserSheet: View {
                 guard !hasPresentedModal else { return }
                 teardownSession()
             }
+            .sensoryFeedback(.success, trigger: copySuccessHaptic)
         }
     }
 
@@ -215,38 +219,6 @@ struct MobileSFTPBrowserSheet: View {
         }
     }
 
-    private var breadcrumbBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                let crumbs = SFTPPath.breadcrumbs(for: currentPath)
-                ForEach(Array(crumbs.enumerated()), id: \.element.path) { idx, crumb in
-                    if idx > 0 {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(MobilePalette.muted)
-                    }
-                    Button {
-                        Task { await navigate(to: crumb.path) }
-                    } label: {
-                        Text(crumb.title)
-                            .font(idx == crumbs.count - 1 ? MobileType.monoCaptionStrong : MobileType.monoCaption)
-                            .foregroundStyle(idx == crumbs.count - 1 ? MobilePalette.text : MobilePalette.accentText)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 4)
-                            .background(MobilePalette.wellBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-        }
-        .background(MobilePalette.surface)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(MobilePalette.line).frame(height: 0.5)
-        }
-    }
-
     private var errorBanner: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MobilePalette.coral)
@@ -285,6 +257,7 @@ struct MobileSFTPBrowserSheet: View {
                         if let size = entry.size, !entry.navigatesAsDirectory {
                             Text(ByteCountFormatter.string(fromByteCount: Int64(min(size, UInt64(Int64.max))), countStyle: .file))
                                 .font(MobileType.monoMicro)
+                                .monospacedDigit()
                                 .foregroundStyle(MobilePalette.secondary)
                         }
                     }
@@ -306,7 +279,7 @@ struct MobileSFTPBrowserSheet: View {
             }
             Button {
                 UIPasteboard.general.string = entry.path
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                copySuccessHaptic += 1
             } label: { Label("复制完整路径", systemImage: "doc.on.doc") }
             Button {
                 renameDraft = entry.name

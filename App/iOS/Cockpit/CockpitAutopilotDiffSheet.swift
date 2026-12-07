@@ -55,6 +55,7 @@ struct CockpitAutopilotDiffSheet: View {
     let summary: CockpitAutopilotSummary
 
     @State private var reviewStore: MobileDiffReviewStore?
+    @State private var confirmHaptic = 0
 
     private var boundSession: MobileTerminalSessionController? {
         guard let sid = summary.sessionID, !sid.isEmpty else { return nil }
@@ -78,7 +79,7 @@ struct CockpitAutopilotDiffSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("钻终端") {
@@ -90,6 +91,8 @@ struct CockpitAutopilotDiffSheet: View {
             .safeAreaInset(edge: .bottom) { confirmBar }
             .task(id: summary.id) { await prepareStore() }
         }
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.success, trigger: confirmHaptic)
     }
 
     private var overview: some View {
@@ -109,6 +112,7 @@ struct CockpitAutopilotDiffSheet: View {
                 AgentQuotaPill(snapshot: summary.quota)
             }
             .font(MobileType.monoMicro)
+            .monospacedDigit()
             .foregroundStyle(MobilePalette.secondary)
         }
         .padding(.horizontal, 14)
@@ -147,6 +151,7 @@ struct CockpitAutopilotDiffSheet: View {
     private var confirmBar: some View {
         if summary.status != .delivered && summary.status != .running {
             Button {
+                confirmHaptic += 1
                 cockpitStore.confirmAutopilotDelivery(runID: summary.id)
                 dismiss()
             } label: {
@@ -154,11 +159,14 @@ struct CockpitAutopilotDiffSheet: View {
                     .font(MobileType.headline)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background(MobilePalette.pulse, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(MobilePalette.onPulse)
             }
-            .padding(.horizontal, MobileMetrics.horizontalPadding)
+            .buttonStyle(PressableButtonStyle())
+            .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
+            .liquidGlassChrome(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+            .padding(.horizontal, MobileMetrics.horizontalPadding)
+            .padding(.bottom, 6)
         }
     }
 

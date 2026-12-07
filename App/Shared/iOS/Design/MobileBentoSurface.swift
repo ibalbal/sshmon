@@ -3,6 +3,7 @@ import SwiftUI
 /// Pure Apple-native zero-border content card (solid graphite surface in Dark, crisp soft-shadow Porcelain in Light).
 public struct MobileBentoSurface<S: InsettableShape>: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     public var shape: S
     public var fillColor: Color
     public var borderColor: Color?
@@ -14,11 +15,23 @@ public struct MobileBentoSurface<S: InsettableShape>: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
+        let increased = colorSchemeContrast == .increased
         content
             .background(fillColor, in: shape)
             .overlay {
                 if let borderColor {
-                    shape.strokeBorder(borderColor, lineWidth: 0.75)
+                    shape.strokeBorder(borderColor, lineWidth: increased ? 1.25 : 0.75)
+                } else if increased {
+                    shape.strokeBorder(MobilePalette.strongLine, lineWidth: 1.0)
+                } else {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: [MobilePalette.cardHighlight, Color.clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 0.5
+                    )
                 }
             }
             .shadow(

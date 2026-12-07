@@ -39,6 +39,7 @@ private struct FleetListPreviewHost: View {
             .environment(model.fleetStore)
             .environment(model.terminalStore)
             .environment(model.alertStore)
+            .environment(model.orchestrationStore)
     }
 }
 

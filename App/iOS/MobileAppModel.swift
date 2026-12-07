@@ -29,17 +29,11 @@ public enum FleetFilterMode: String, CaseIterable, Identifiable {
 @Observable
 @MainActor
 public final class MobileAppModel {
-    public var selectedTab: MobileTab = .inbox {
-        didSet { updateFleetVisibility() }
-    }
-    public var dashboardPath: [UUID] = [] {
-        didSet { updateFleetVisibility() }
-    }
+    public var selectedTab: MobileTab = .inbox { didSet { updateFleetVisibility() } }
+    public var dashboardPath: [UUID] = [] { didSet { updateFleetVisibility() } }
     public var activeDeepLinkBanner: DeepLinkAlertPayload?
     public var appearanceMode: MobileAppearanceMode = .system {
-        didSet {
-            UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1")
-        }
+        didSet { UserDefaults.standard.set(appearanceMode.rawValue, forKey: "ios.appearance.mode.v1") }
     }
 
     public var isPresentingTerminal: Bool {
@@ -56,6 +50,7 @@ public final class MobileAppModel {
     public let terminalStore: TerminalStore
     public let alertStore: AlertStore
     public let cockpitStore: CockpitInboxStore
+    public let orchestrationStore: CockpitOrchestrationStore
     public let pushCoordinator = PushNotificationCoordinator.shared
 
     @ObservationIgnored private var isSceneActive: Bool = true
@@ -69,11 +64,13 @@ public final class MobileAppModel {
         let terminal = TerminalStore()
         let alerts = AlertStore()
         let cockpit = CockpitInboxStore()
+        let orchestration = CockpitOrchestrationStore()
         self.authStore = auth
         self.fleetStore = fleet
         self.terminalStore = terminal
         self.alertStore = alerts
         self.cockpitStore = cockpit
+        self.orchestrationStore = orchestration
 
         if let savedMode = UserDefaults.standard.string(forKey: "ios.appearance.mode.v1"),
            let mode = MobileAppearanceMode(rawValue: savedMode) {
@@ -103,12 +100,8 @@ public final class MobileAppModel {
     }
 
     private func bindCallbacks() {
-        fleetStore.onCatalogChanged = { [weak self] in
-            self?.publishWidgetCatalog()
-        }
-        fleetStore.onPollTick = { [weak self] in
-            await self?.refreshSnapshotsOnce()
-        }
+        fleetStore.onCatalogChanged = { [weak self] in self?.publishWidgetCatalog() }
+        fleetStore.onPollTick = { [weak self] in await self?.refreshSnapshotsOnce() }
         pushCoordinator.onDeviceTokenReady = { [weak self] hex in
             guard let self else { return }
             await self.authStore.uploadPushTokenIfLoggedIn(
@@ -169,6 +162,8 @@ public final class MobileAppModel {
         } else if fleetStore.cloudHosts.isEmpty && fleetStore.localServers.isEmpty {
             fleetStore.isDemoMode = true
             cockpitStore.loadDemoData()
+            orchestrationStore.loadDemoData()
+            recomputeOrchestrationScores()
         }
     }
 
@@ -180,6 +175,7 @@ public final class MobileAppModel {
             backgroundedAt = nil
             updateFleetVisibility()
             cockpitStore.pruneExpiredApprovals()
+            orchestrationStore.pruneExpiredGates()
             Task {
                 await pushCoordinator.refreshAuthorizationStatus()
                 await authStore.refreshTrustedHostKeys()
@@ -286,6 +282,7 @@ public final class MobileAppModel {
 
     public func refreshSnapshotsOnce() async {
         await fleetStore.refreshSnapshotsOnce(authStore: authStore, apiClient: apiClient)
+        recomputeOrchestrationScores()
     }
 
     public func refreshAlertsData() async {

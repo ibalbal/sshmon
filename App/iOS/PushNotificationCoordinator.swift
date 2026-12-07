@@ -11,9 +11,11 @@ public enum AirTTYNotificationCategory {
     public static let aiApprovalHighRisk = "AI_APPROVAL_HIGH_RISK"
     public static let autopilotSummary = "AUTOPILOT_SUMMARY"
     public static let aiApprovalDismiss = "AI_APPROVAL_DISMISS"
+    public static let decisionGate = "DECISION_GATE"
+    public static let aiopsTriage = "AIOPS_TRIAGE"
 }
 
-/// Canonical actionable notification button identifiers for the 3 AirTTY APNs categories.
+/// Canonical actionable notification button identifiers for AirTTY APNs categories.
 public enum AirTTYNotificationAction {
     public static let approveOnce = "APPROVE_ONCE"
     public static let deny = "DENY"
@@ -22,6 +24,8 @@ public enum AirTTYNotificationAction {
     public static let viewSummary = "VIEW_SUMMARY"
     public static let openSummaryAlias = "OPEN_SUMMARY"
     public static let openTerminal = "OPEN_TERMINAL"
+    public static let openGate = "OPEN_GATE"
+    public static let viewAIOps = "VIEW_AIOPS"
 }
 
 @MainActor
@@ -105,7 +109,11 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             intentIdentifiers: [],
             options: []
         )
-        return [tierB, tierCHighRisk, autopilotSummary]
+        let openGate = UNNotificationAction(identifier: AirTTYNotificationAction.openGate, title: String(localized: "查看决策门"), options: [.foreground])
+        let viewAIOps = UNNotificationAction(identifier: AirTTYNotificationAction.viewAIOps, title: String(localized: "查看诊断报告"), options: [.foreground])
+        let decisionGate = UNNotificationCategory(identifier: AirTTYNotificationCategory.decisionGate, actions: [openGate], intentIdentifiers: [], options: [.customDismissAction])
+        let aiopsTriage = UNNotificationCategory(identifier: AirTTYNotificationCategory.aiopsTriage, actions: [viewAIOps, openTerminal], intentIdentifiers: [], options: [])
+        return [tierB, tierCHighRisk, autopilotSummary, decisionGate, aiopsTriage]
     }
 
     public func registerNotificationCategories() {
@@ -179,6 +187,8 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
         }
 
         let approvalID = stringVal(["approvalID", "approvalId", "approval_id"])
+        let gateID = stringVal(["gateID", "gateId", "gate_id"])
+        let incidentID = stringVal(["cardID", "cardId", "card_id", "incidentID", "incidentId", "incident_id"])
         let runID = stringVal(["runID", "runId", "run_id"])
         let sessionID = stringVal(["sessionID", "sessionId", "session_id", "terminalSessionID"])
         let nodeID = stringVal(["nodeID", "nodeId", "node_id"])
@@ -230,12 +240,20 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             kind = reply.isEmpty ? .openApprovalDetail : .quickReply(reply)
         case AirTTYNotificationAction.openInApp:
             kind = approvalID != nil ? .openApprovalDetail : (sessionID != nil ? .openTerminal : nil)
+        case AirTTYNotificationAction.openGate:
+            kind = gateID != nil ? .openDecisionGate : nil
+        case AirTTYNotificationAction.viewAIOps:
+            kind = incidentID != nil ? .openAIOpsTriage : nil
         case AirTTYNotificationAction.viewSummary, AirTTYNotificationAction.openSummaryAlias:
             kind = .openAutopilotSummary
         case AirTTYNotificationAction.openTerminal:
             kind = .openTerminal
         default:
-            if approvalID != nil
+            if gateID != nil || effectiveCategory == AirTTYNotificationCategory.decisionGate {
+                kind = gateID != nil ? .openDecisionGate : nil
+            } else if incidentID != nil || effectiveCategory == AirTTYNotificationCategory.aiopsTriage {
+                kind = incidentID != nil ? .openAIOpsTriage : nil
+            } else if approvalID != nil
                 || effectiveCategory == AirTTYNotificationCategory.aiApproval
                 || effectiveCategory == AirTTYNotificationCategory.aiApprovalHighRisk {
                 kind = approvalID != nil ? .openApprovalDetail : (sessionID != nil ? .openTerminal : nil)
@@ -253,6 +271,8 @@ public final class PushNotificationCoordinator: NSObject, UIApplicationDelegate,
             kind: kind,
             category: effectiveCategory,
             approvalID: approvalID,
+            gateID: gateID,
+            incidentID: incidentID,
             runID: runID,
             sessionID: sessionID,
             nodeID: nodeID,

@@ -7,6 +7,7 @@ struct CockpitApprovalDetailSheet: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore: AuthStore?
     @Environment(CockpitInboxStore.self) private var cockpitStore
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.dismiss) private var dismiss
 
     let item: CockpitApprovalItem
@@ -14,6 +15,9 @@ struct CockpitApprovalDetailSheet: View {
     @State private var confirmedHighRisk = false
     @State private var allowWorkspaceScope = false
     @State private var noteText = ""
+    @State private var approveHaptic = 0
+    @State private var denyHaptic = 0
+    @State private var errorHaptic = 0
 
     private var isSubmitting: Bool {
         cockpitStore.submittingApprovalIDs.contains(item.id)
@@ -111,7 +115,7 @@ struct CockpitApprovalDetailSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭", role: .cancel) { dismiss() }
                 }
                 if !item.sessionID.isEmpty || !item.nodeID.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -124,6 +128,11 @@ struct CockpitApprovalDetailSheet: View {
                 }
             }
         }
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.success, trigger: approveHaptic)
+        .sensoryFeedback(.warning, trigger: denyHaptic)
+        .sensoryFeedback(.warning, trigger: confirmedHighRisk) { _, armed in armed }
+        .sensoryFeedback(.error, trigger: errorHaptic)
     }
 
     private var headerBanner: some View {
@@ -216,45 +225,51 @@ struct CockpitApprovalDetailSheet: View {
     }
 
     private var bottomButtons: some View {
-        HStack(spacing: 10) {
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout {
             Button(role: .destructive) {
                 Task {
                     let ok = await model.submitCockpitApprovalDecision(item, allow: false, requestedScope: .once, reason: noteText)
-                    if ok { dismiss() }
+                    if ok { denyHaptic += 1; dismiss() } else { errorHaptic += 1 }
                 }
             } label: {
                 Text("拒绝")
                     .font(MobileType.headline)
-                    .frame(minWidth: 92, minHeight: 46)
+                    .frame(minWidth: 92, maxWidth: stacked ? .infinity : nil, minHeight: 46)
                     .background(MobilePalette.coral.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(MobilePalette.coral)
             }
+            .buttonStyle(PressableButtonStyle())
             .disabled(isSubmitting)
 
             Button {
                 let requested: CanonicalApprovalScope = (!item.isHighRisk && allowWorkspaceScope) ? .workspace : .once
                 Task {
                     let ok = await model.submitCockpitApprovalDecision(item, allow: true, requestedScope: requested, reason: noteText)
-                    if ok { dismiss() }
+                    if ok { approveHaptic += 1; dismiss() } else { errorHaptic += 1 }
                 }
             } label: {
                 HStack(spacing: 6) {
-                    if isSubmitting { ProgressView().controlSize(.small).tint(.white) }
+                    if isSubmitting { ProgressView().controlSize(.small).tint(MobilePalette.ctaForeground) }
                     Text(item.isHighRisk ? "签名确认并允许本次" : "签名允许")
                         .font(MobileType.headline)
                 }
                 .frame(maxWidth: .infinity, minHeight: 46)
                 .background(
-                    canApprove ? (item.isHighRisk ? MobilePalette.coral : MobilePalette.ctaFill) : MobilePalette.muted.opacity(0.35),
+                    canApprove ? (item.isHighRisk ? MobilePalette.destructiveFill : MobilePalette.ctaFill) : MobilePalette.muted.opacity(0.35),
                     in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                 )
-                .foregroundStyle(Color.white)
+                .foregroundStyle(item.isHighRisk ? MobilePalette.destructiveForeground : MobilePalette.ctaForeground)
             }
+            .buttonStyle(PressableButtonStyle())
             .disabled(!canApprove)
         }
-        .padding(.horizontal, MobileMetrics.horizontalPadding)
+        .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(.ultraThinMaterial)
+        .liquidGlassChrome(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+        .padding(.horizontal, MobileMetrics.horizontalPadding)
+        .padding(.bottom, 6)
     }
 }
 
@@ -313,5 +328,6 @@ struct CockpitQuickReplySheet: View {
             }
         }
         .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
     }
 }

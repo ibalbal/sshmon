@@ -1,9 +1,11 @@
+import SSHMonCore
 import SwiftUI
 import SSHMonShared
 
 /// Hardware LED status indicator with subtle glow and one-shot transition pulse.
 struct HardwareLEDBadge: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var boxSize: CGFloat = 36
     let code: String
     let health: HostHealth
     var cutoutColor: Color = MobilePalette.surface
@@ -13,9 +15,11 @@ struct HardwareLEDBadge: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Text(code)
-                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .font(MobileType.monoMicro.bold())
+                .minimumScaleFactor(0.75)
+                .lineLimit(1)
                 .foregroundStyle(MobilePalette.wellInk)
-                .frame(width: 36, height: 36)
+                .frame(width: min(boxSize, 46), height: min(boxSize, 46))
                 .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             ZStack {
@@ -57,9 +61,11 @@ struct FleetHostRow: View {
     var capabilityBadge: LocalizedStringKey? = nil
     var nodeTier: FleetNodeConnectionTier? = nil
     var isThisMac: Bool = false
+    var dispatchScore: NodeScoreResult? = nil
     var now: Date = Date()
     var onOpenDetail: (() -> Void)? = nil
     var onQuickTerminal: (() -> Void)? = nil
+    var onInspectScore: (() -> Void)? = nil
 
     @State private var sshTapTrigger = 0
 
@@ -113,17 +119,17 @@ struct FleetHostRow: View {
                 rowMainContent
             }
 
+            if let dispatchScore {
+                FleetDispatchScorePill(result: dispatchScore, onTap: onInspectScore)
+            }
             if !isOfflineOrEmpty, let onQuickTerminal {
-                Button {
-                    sshTapTrigger += 1
-                    onQuickTerminal()
-                } label: {
+                Button { sshTapTrigger += 1; onQuickTerminal() } label: {
                     Text(">_")
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                        .font(MobileType.monoCaptionStrong)
                         .foregroundStyle(MobilePalette.wellInk)
-                        .frame(width: 30, height: 30)
+                        .frame(width: 32, height: 32)
                         .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .frame(minWidth: 38, minHeight: MobileMetrics.minTapSize)
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -155,10 +161,7 @@ struct FleetHostRow: View {
                                 }
                             }
                             if !subtitleLine.isEmpty {
-                                Text(subtitleLine)
-                                    .font(MobileType.monoCaption)
-                                    .foregroundStyle(MobilePalette.secondary)
-                                    .lineLimit(2)
+                                Text(subtitleLine).font(MobileType.monoCaption).monospacedDigit().foregroundStyle(MobilePalette.secondary).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 0)
@@ -193,11 +196,7 @@ struct FleetHostRow: View {
                         }
 
                         if !subtitleLine.isEmpty {
-                            Text(subtitleLine)
-                                .font(MobileType.monoCaption)
-                                .foregroundStyle(MobilePalette.secondary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
+                            Text(subtitleLine).font(MobileType.monoCaption).monospacedDigit().foregroundStyle(MobilePalette.secondary).lineLimit(1).truncationMode(.tail)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -258,7 +257,7 @@ struct FleetHostRow: View {
         let isOffline = health == .offline
         let label = isOffline ? Self.compactOfflineLabel(sampledAt: host.sampledAt, now: now) : "等待数据"
         return Text(label)
-            .font(MobileType.monoCaptionStrong)
+            .font(MobileType.monoCaptionStrong).monospacedDigit()
             .foregroundStyle(isOffline ? MobilePalette.coral : MobilePalette.muted)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)

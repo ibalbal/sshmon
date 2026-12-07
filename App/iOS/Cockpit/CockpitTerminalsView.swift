@@ -19,6 +19,9 @@ struct CockpitTerminalsView: View {
     @Environment(FleetStore.self) private var fleetStore
     @Environment(TerminalStore.self) private var terminalStore
     @Environment(CockpitInboxStore.self) private var cockpitStore
+    @Environment(CockpitOrchestrationStore.self) private var orchestrationStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var filterPillNS
 
     @State private var filter: CockpitTerminalFilter = .all
     @State private var showingNewConnectionSheet = false
@@ -85,8 +88,18 @@ struct CockpitTerminalsView: View {
             List {
                 Section {
                     filterPillBar
-                        .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                        .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
                         .listRowBackground(Color.clear)
+                }
+
+                if filter == .all, !orchestrationStore.dagRuns.isEmpty {
+                    Section("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)") {
+                        ForEach(orchestrationStore.dagRuns) { run in
+                            CockpitDAGProgressCard(run: run) { orchestrationStore.selectedDAGRun = run }
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                        }
+                    }
                 }
 
                 if !filteredSessions.isEmpty {
@@ -199,6 +212,12 @@ struct CockpitTerminalsView: View {
             .onAppear {
                 persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
             }
+            .refreshable {
+                persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
+                await model.refreshCockpitInbox()
+                await model.refreshSnapshotsOnce()
+            }
+            .sensoryFeedback(.selection, trigger: filter)
             .sheet(isPresented: $showingNewConnectionSheet, onDismiss: {
                 if pendingPresentAfterSheet {
                     pendingPresentAfterSheet = false
@@ -229,7 +248,9 @@ struct CockpitTerminalsView: View {
                 let isSelected = filter == item
                 let count = pillCount(for: item)
                 Button {
-                    filter = item
+                    MobileMotion.withMotionAwareAnimation(MobileMotion.springSnappy, reduceMotion: reduceMotion) {
+                        filter = item
+                    }
                 } label: {
                     HStack(spacing: 4) {
                         Text(item.rawValue)
@@ -241,11 +262,26 @@ struct CockpitTerminalsView: View {
                     }
                     .font(MobileType.captionStrong)
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(isSelected ? MobilePalette.ctaFill : MobilePalette.surface, in: Capsule())
+                    .frame(minHeight: 34)
+                    .background {
+                        if isSelected {
+                            if reduceMotion {
+                                Capsule().fill(MobilePalette.ctaFill)
+                            } else {
+                                Capsule()
+                                    .fill(MobilePalette.ctaFill)
+                                    .matchedGeometryEffect(id: "terminalFilterThumb", in: filterPillNS)
+                            }
+                        } else {
+                            Capsule().fill(MobilePalette.surface)
+                        }
+                    }
                     .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
+                    .frame(minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
             Spacer(minLength: 0)
         }
@@ -268,6 +304,7 @@ struct CockpitTerminalsView: View {
                     if let diffStat {
                         Text(diffStat)
                             .font(MobileType.monoMicro)
+                            .monospacedDigit()
                             .foregroundStyle(MobilePalette.accentText)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)

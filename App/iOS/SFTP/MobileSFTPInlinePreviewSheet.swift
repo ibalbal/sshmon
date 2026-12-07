@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct MobileSFTPInlinePreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let entry: SFTPDirectoryEntry
     let fetchPrefix: @Sendable () async throws -> (data: Data, totalSize: UInt64?, truncated: Bool)
@@ -34,6 +35,7 @@ struct MobileSFTPInlinePreviewSheet: View {
     @State private var filterMatchingOnly: Bool = false
     @State private var searchQuery: String = ""
     @State private var copyFeedback: CopyFeedback?
+    @State private var copySuccessHaptic: Int = 0
 
     private var language: MobileSFTPSyntaxHighlighter.Language { MobileSFTPSyntaxHighlighter.detect(fileName: entry.name) }
 
@@ -49,7 +51,7 @@ struct MobileSFTPInlinePreviewSheet: View {
                 .navigationTitle(entry.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { Button("关闭") { dismiss() } }
+                    ToolbarItem(placement: .topBarLeading) { Button("关闭", role: .cancel) { dismiss() } }
                     ToolbarItemGroup(placement: .topBarTrailing) { trailingToolbar }
                 }
                 .task { await loadPreview() }
@@ -57,6 +59,9 @@ struct MobileSFTPInlinePreviewSheet: View {
                 .onChange(of: colorScheme) { _, _ in scheduleHighlight() }
                 .onDisappear { highlightTask?.cancel(); highlightTask = nil }
         }
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.success, trigger: copySuccessHaptic)
+        .sensoryFeedback(.selection, trigger: filterMatchingOnly)
     }
 
     @ViewBuilder
@@ -74,7 +79,7 @@ struct MobileSFTPInlinePreviewSheet: View {
             .accessibilityLabel(showLineNumbers ? "隐藏行号" : "显示行号")
 
             Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
+                MobileMotion.withMotionAwareAnimation(.easeInOut(duration: 0.16), reduceMotion: reduceMotion) {
                     showSearchBar.toggle()
                     if !showSearchBar { searchQuery = ""; filterMatchingOnly = false }
                 }
@@ -144,10 +149,10 @@ struct MobileSFTPInlinePreviewSheet: View {
             Text(language.badgeTitle).font(MobileType.monoMicro).foregroundStyle(MobilePalette.accentText)
                 .padding(.horizontal, 6).padding(.vertical, 2).background(MobilePalette.accentSoft, in: Capsule())
             Text("只读").font(MobileType.micro).foregroundStyle(MobilePalette.secondary)
-            Text("\(lines) 行 · \(formatBytes(bytes))").font(MobileType.monoMicro).foregroundStyle(MobilePalette.secondary)
+            Text("\(lines) 行 · \(formatBytes(bytes))").font(MobileType.monoMicro).monospacedDigit().foregroundStyle(MobilePalette.secondary)
             Spacer(minLength: 4)
             if skipped > 0 {
-                Text("已跳过 \(skipped) 超长行着色").font(MobileType.micro).foregroundStyle(MobilePalette.amber).lineLimit(1)
+                Text("已跳过 \(skipped) 超长行着色").font(MobileType.micro).monospacedDigit().foregroundStyle(MobilePalette.amber).lineLimit(1)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 6).background(MobilePalette.surface)
@@ -159,9 +164,9 @@ struct MobileSFTPInlinePreviewSheet: View {
             Image(systemName: "info.circle.fill").foregroundStyle(MobilePalette.amber)
             let shown = formatBytes(UInt64(byteCount))
             if let totalBytes {
-                Text("文件过大，仅显示前 \(shown) / \(formatBytes(totalBytes))").font(MobileType.caption).foregroundStyle(MobilePalette.text).lineLimit(1)
+                Text("文件过大，仅显示前 \(shown) / \(formatBytes(totalBytes))").font(MobileType.caption).monospacedDigit().foregroundStyle(MobilePalette.text).lineLimit(1)
             } else {
-                Text("已截断，仅显示前 \(shown)").font(MobileType.caption).foregroundStyle(MobilePalette.text).lineLimit(1)
+                Text("已截断，仅显示前 \(shown)").font(MobileType.caption).monospacedDigit().foregroundStyle(MobilePalette.text).lineLimit(1)
             }
             Spacer(minLength: 4)
             Button("完整下载") { dismiss(); onDownloadForShare() }.font(MobileType.captionStrong).foregroundStyle(MobilePalette.accentText)
@@ -175,10 +180,18 @@ struct MobileSFTPInlinePreviewSheet: View {
             TextField("搜索文本…", text: $searchQuery)
                 .font(MobileType.footnoteMedium).textInputAutocapitalization(.never).autocorrectionDisabled()
             if let matchCount {
-                Text("\(matchCount) 行命中").font(MobileType.monoMicro).foregroundStyle(MobilePalette.secondary)
+                Text("\(matchCount) 行命中").font(MobileType.monoMicro).monospacedDigit().foregroundStyle(MobilePalette.secondary)
             }
-            Toggle(isOn: $filterMatchingOnly) { Image(systemName: "line.3.horizontal.decrease.circle").font(.system(size: 14)) }
-                .toggleStyle(.button).controlSize(.mini).accessibilityLabel("仅显示匹配行")
+            Toggle(isOn: $filterMatchingOnly) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 16))
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
+            }
+            .toggleStyle(.button)
+            .buttonStyle(.plain)
+            .foregroundStyle(filterMatchingOnly ? MobilePalette.accentText : MobilePalette.secondary)
+            .accessibilityLabel("仅显示匹配行")
         }
         .padding(.horizontal, 12).padding(.vertical, 6).background(MobilePalette.surface)
         .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.line).frame(height: 0.5) }
@@ -265,8 +278,11 @@ struct MobileSFTPInlinePreviewSheet: View {
             [[UTType.plainText.identifier: payload]],
             options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)]
         )
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        copySuccessHaptic += 1
         copyFeedback = redacted ? .redacted : .raw
+        AccessibilityNotification.Announcement(
+            redacted ? String(localized: "已脱敏复制") : String(localized: "已复制")
+        ).post()
         Task { try? await Task.sleep(for: .seconds(1.5)); copyFeedback = nil }
     }
 

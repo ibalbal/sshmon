@@ -49,13 +49,16 @@ struct AgentQuotaPill: View {
     private func pill(now: Date) -> some View {
         let nowMs = Int64((now.timeIntervalSince1970 * 1000).rounded())
         if let content = AgentQuotaPillFormatter.content(for: snapshot, nowUnixMs: nowMs) {
-            let tint = content.isLow ? MobilePalette.amber : MobilePalette.cyan
+            let isExhausted = snapshot?.remainingPercent == 0
+            let tint = isExhausted ? MobilePalette.coral : (content.isLow ? MobilePalette.amber : MobilePalette.cyan)
             HStack(spacing: 4) {
                 Image(systemName: "gauge.with.dots.needle.33percent")
-                    .font(.system(size: 9, weight: .semibold))
+                    .imageScale(.small)
                 Text(verbatim: content.primary)
+                    .monospacedDigit()
                 if let reset = content.resetLabel {
                     Text(verbatim: "· \(reset)")
+                        .monospacedDigit()
                         .foregroundStyle(MobilePalette.secondary)
                 }
             }

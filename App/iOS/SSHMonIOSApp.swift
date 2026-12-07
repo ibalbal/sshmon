@@ -128,6 +128,8 @@ struct SSHMonIOSApp: App {
                     readIDs: [AlertStore.demoHistoricalReadEventID]
                 )
                 demoModel.cockpitStore.loadDemoData()
+                demoModel.orchestrationStore.loadDemoData()
+                demoModel.orchestrationStore.recomputeNodeScores(hosts: demoModel.fleetStore.mergedHosts, localServers: demoModel.fleetStore.localServers, peers: demoModel.authStore.daemonStatus.peers, isDemoMode: true)
             }
             switch opts.screen {
             case "inbox", "alerts":
@@ -182,7 +184,8 @@ struct SSHMonIOSApp: App {
                 fleetStore: model.fleetStore,
                 terminalStore: model.terminalStore,
                 alertStore: model.alertStore,
-                cockpitStore: model.cockpitStore
+                cockpitStore: model.cockpitStore,
+                orchestrationStore: model.orchestrationStore
             )
             .onChange(of: scenePhase) { _, newPhase in
                 model.setSceneActive(newPhase == .active)
@@ -224,20 +227,18 @@ private struct RootTabShell: View {
     @Bindable var terminalStore: TerminalStore
     let alertStore: AlertStore
     @Bindable var cockpitStore: CockpitInboxStore
+    @Bindable var orchestrationStore: CockpitOrchestrationStore
     @Namespace private var terminalZoomNS
 
     private var inboxBadgeTotal: Int {
-        cockpitStore.inboxBadgeCount + alertStore.triggeredAlertCount
+        cockpitStore.inboxBadgeCount + orchestrationStore.inboxBadgeCount + alertStore.triggeredAlertCount
     }
 
     var body: some View {
         tabShellContent
-            .environment(model)
-            .environment(authStore)
-            .environment(fleetStore)
-            .environment(terminalStore)
-            .environment(alertStore)
-            .environment(cockpitStore)
+            .environment(model).environment(authStore).environment(fleetStore)
+            .environment(terminalStore).environment(alertStore)
+            .environment(cockpitStore).environment(orchestrationStore)
             .environment(\.terminalZoomNamespace, terminalZoomNS)
             .tint(MobilePalette.accentText)
             .preferredColorScheme(model.appearanceMode.colorScheme)
@@ -250,21 +251,38 @@ private struct RootTabShell: View {
                     .environment(authStore)
                     .environment(fleetStore)
                     .environment(cockpitStore)
+                    .environment(orchestrationStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
                     .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
             }
             .sheet(item: $cockpitStore.selectedApprovalForDetail) { item in
                 CockpitApprovalDetailSheet(item: item)
-                    .environment(model)
-                    .environment(authStore)
-                    .environment(cockpitStore)
+                    .environment(model).environment(authStore).environment(cockpitStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
             }
             .sheet(item: $cockpitStore.selectedAutopilotForDiff) { summary in
                 CockpitAutopilotDiffSheet(summary: summary)
-                    .environment(model)
-                    .environment(cockpitStore)
+                    .environment(model).environment(cockpitStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
+            .sheet(item: $orchestrationStore.selectedDAGRun) { run in
+                CockpitDAGProgressSheet(run: run)
+                    .environment(model).environment(orchestrationStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
+            .sheet(item: $orchestrationStore.selectedAIOpsCard) { card in
+                CockpitAIOpsDetailSheet(card: card)
+                    .environment(model).environment(authStore).environment(terminalStore)
+                    .environment(cockpitStore).environment(orchestrationStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
+            .sheet(item: $orchestrationStore.selectedScoreSheet) { selection in
+                FleetDispatchScoreSheet(
+                    selection: selection,
+                    recommendedHandoff: orchestrationStore.handoffSuggestion,
+                    onOpenHandoffTarget: { model.openTerminalFromIdentifier(sessionID: nil, nodeID: $0) }
+                )
+                .preferredColorScheme(model.appearanceMode.colorScheme)
             }
     }
 
@@ -295,6 +313,7 @@ private struct RootTabShell: View {
                     FleetSearchTabView()
                 }
             }
+            .tabViewStyle(.sidebarAdaptable)
             .tabBarMinimizeBehavior(.onScrollDown)
         } else {
             legacyTabView

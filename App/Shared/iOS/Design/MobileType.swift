@@ -54,5 +54,5 @@ public enum MobileType {
     public static let monoFootnoteStrong = Font.system(.footnote, design: .monospaced, weight: .semibold)
     public static let monoCaption = Font.system(.caption, design: .monospaced, weight: .medium)
     public static let monoCaptionStrong = Font.system(.caption, design: .monospaced, weight: .semibold)
-    public static let monoMicro = scaled(10, relativeTo: .caption2, weight: .medium, design: .monospaced)
+    public static let monoMicro = Font.system(.caption2, design: .monospaced, weight: .medium)
 }

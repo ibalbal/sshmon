@@ -19,6 +19,7 @@ struct MobileDiffInlineThreadCard: View {
                     if !comment.replies.isEmpty {
                         Text("\(comment.replies.count) 条回复")
                             .font(MobileType.caption)
+                            .monospacedDigit()
                             .foregroundStyle(MobilePalette.secondary)
                     }
                 }
@@ -69,6 +70,9 @@ struct MobileDiffCommentSheet: View {
     let target: MobileDiffCommentTarget
 
     @State private var draft: String = ""
+    @State private var pendingDeleteID: String?
+    @State private var submitHaptic = 0
+    @State private var deleteHaptic = 0
     @FocusState private var isEditorFocused: Bool
 
     private var existing: DiffReviewComment? {
@@ -95,7 +99,7 @@ struct MobileDiffCommentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button("关闭", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button { submit(resolve: false) } label: {
@@ -106,7 +110,25 @@ struct MobileDiffCommentSheet: View {
             }
             .disabled(!store.canEditComments)
             .onAppear { isEditorFocused = existing == nil }
+            .confirmationDialog(
+                "确认删除此批注？",
+                isPresented: Binding(get: { pendingDeleteID != nil }, set: { if !$0 { pendingDeleteID = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("删除批注", role: .destructive) {
+                    if let id = pendingDeleteID {
+                        store.delete(id: id)
+                        deleteHaptic += 1
+                        pendingDeleteID = nil
+                        dismiss()
+                    }
+                }
+                Button("取消", role: .cancel) { pendingDeleteID = nil }
+            }
         }
+        .presentationDragIndicator(.visible)
+        .sensoryFeedback(.success, trigger: submitHaptic)
+        .sensoryFeedback(.warning, trigger: deleteHaptic)
     }
 
     private var anchorCard: some View {
@@ -134,17 +156,20 @@ struct MobileDiffCommentSheet: View {
                 MobileDiffCommentStatusBadge(status: comment.status)
                 Spacer()
                 if comment.status == .resolved {
-                    Button("重新打开") { store.reopen(id: comment.id) }
+                    Button("重新打开") { store.reopen(id: comment.id); submitHaptic += 1 }
                         .font(MobileType.captionStrong)
+                        .frame(minHeight: MobileMetrics.minTapSize)
                 } else {
-                    Button("标记已解决") { store.resolve(id: comment.id) }
+                    Button("标记已解决") { store.resolve(id: comment.id); submitHaptic += 1 }
                         .font(MobileType.captionStrong)
+                        .frame(minHeight: MobileMetrics.minTapSize)
                 }
                 Button(role: .destructive) {
-                    store.delete(id: comment.id)
-                    dismiss()
+                    pendingDeleteID = comment.id
                 } label: {
                     Image(systemName: "trash")
+                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                        .contentShape(Rectangle())
                 }
                 .accessibilityLabel(Text("删除批注"))
             }
@@ -194,7 +219,10 @@ struct MobileDiffCommentSheet: View {
         let body = trimmedDraft
         guard !body.isEmpty else { return }
         if let existing {
-            if store.reply(to: existing.id, body: body, resolve: resolve) { draft = "" }
+            if store.reply(to: existing.id, body: body, resolve: resolve) {
+                submitHaptic += 1
+                draft = ""
+            }
         } else if store.addComment(
             filePath: target.filePath,
             side: target.side,
@@ -202,6 +230,7 @@ struct MobileDiffCommentSheet: View {
             anchorText: target.anchorText,
             body: body
         ) != nil {
+            submitHaptic += 1
             dismiss()
         }
     }

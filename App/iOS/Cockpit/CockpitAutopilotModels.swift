@@ -94,11 +94,15 @@ public struct CockpitNotificationRoute: Equatable, Sendable {
         case quickReply(String)
         case openAutopilotSummary
         case openTerminal
+        case openDecisionGate
+        case openAIOpsTriage
     }
 
     public var kind: Kind
     public var category: String
     public var approvalID: String?
+    public var gateID: String?
+    public var incidentID: String?
     public var runID: String?
     public var sessionID: String?
     public var nodeID: String?
@@ -120,6 +124,8 @@ public struct CockpitNotificationRoute: Equatable, Sendable {
         kind: Kind,
         category: String = "",
         approvalID: String? = nil,
+        gateID: String? = nil,
+        incidentID: String? = nil,
         runID: String? = nil,
         sessionID: String? = nil,
         nodeID: String? = nil,
@@ -133,6 +139,8 @@ public struct CockpitNotificationRoute: Equatable, Sendable {
         self.kind = kind
         self.category = category
         self.approvalID = approvalID
+        self.gateID = gateID
+        self.incidentID = incidentID
         self.runID = runID
         self.sessionID = sessionID
         self.nodeID = nodeID

@@ -1,3 +1,4 @@
+import SSHMonCore
 import SwiftUI
 
 /// Unified `AirTTY Autopilot` acceptance summary card displaying goal, subtask progress,
@@ -7,6 +8,15 @@ struct CockpitAutopilotCard: View {
     let onInspectDiff: () -> Void
     let onOpenTerminal: () -> Void
     let onConfirmDelivery: () -> Void
+
+    @State private var confirmHaptic = 0
+
+    private let outerRadius: CGFloat = 20
+    private let cardPadding: CGFloat = 12
+
+    private var innerRadius: CGFloat {
+        CGFloat(AirTTYDesignTokens.concentricInnerRadius(outer: outerRadius, padding: cardPadding, minimum: 8))
+    }
 
     private var statusMeta: (icon: String, label: String, color: Color) {
         switch summary.status {
@@ -68,6 +78,7 @@ struct CockpitAutopilotCard: View {
             if summary.autoApprovedCount > 0 {
                 Text("分级策略已自动放行 \(summary.autoApprovedCount) 项常规操作 · 变更 \(summary.filesChanged.count) 个文件")
                     .font(MobileType.caption)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
                     .lineLimit(1)
             }
@@ -76,8 +87,8 @@ struct CockpitAutopilotCard: View {
                 Button(action: onInspectDiff) {
                     Text("看Diff")
                         .font(MobileType.footnoteStrong)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                         .foregroundStyle(MobilePalette.text)
                 }
                 .buttonStyle(PressableButtonStyle())
@@ -85,19 +96,22 @@ struct CockpitAutopilotCard: View {
                 Button(action: onOpenTerminal) {
                     Text("钻终端")
                         .font(MobileType.footnoteStrong)
-                        .frame(maxWidth: .infinity, minHeight: 38)
-                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
                         .foregroundStyle(MobilePalette.text)
                 }
                 .buttonStyle(PressableButtonStyle())
 
                 if summary.status != .delivered {
-                    Button(action: onConfirmDelivery) {
+                    Button {
+                        confirmHaptic += 1
+                        onConfirmDelivery()
+                    } label: {
                         Text("确认交付")
                             .font(MobileType.footnoteBold)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(MobilePalette.pulse, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .foregroundStyle(Color.white)
+                            .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                            .background(MobilePalette.pulse, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                            .foregroundStyle(MobilePalette.onPulse)
                     }
                     .buttonStyle(PressableButtonStyle())
                     .disabled(summary.status == .running)
@@ -105,8 +119,12 @@ struct CockpitAutopilotCard: View {
                 }
             }
         }
-        .padding(14)
-        .serverCard(border: summary.status == .needsAttention ? MobilePalette.attentionBorder : nil)
+        .padding(cardPadding)
+        .serverCard(
+            cornerRadius: outerRadius,
+            border: summary.status == .needsAttention ? MobilePalette.attentionBorder : nil
+        )
+        .sensoryFeedback(.success, trigger: confirmHaptic)
     }
 
     private func metricPill(_ text: String, tint: Color) -> some View {

@@ -35,7 +35,7 @@ public enum MobilePalette {
     // MARK: - Adaptive Typography Ink (WCAG 2.1 AA verified >= 4.7:1 on all light & dark surfaces)
     public static let text = dynamic(light: hex(0x0E1116), dark: hex(0xF4F5F7))
     public static let secondary = dynamic(light: hex(0x555E6C), dark: hex(0x959CA8))
-    public static let muted = dynamic(light: hex(0x5F6877), dark: hex(0x808896))
+    public static let muted = dynamic(light: hex(0x5F6877), dark: hex(0x868F9E))
 
     // MARK: - Server Ops Accent & Hardware LED Semantic Tokens (Zero muddy card fills)
     public static let accent = dynamic(light: hex(0x2563EB), dark: hex(0x3B82F6))
@@ -51,6 +51,15 @@ public enum MobilePalette {
 
     public static let ctaFill = dynamic(light: hex(0x2563EB), dark: hex(0x2563EB))
     public static let ctaForeground = dynamic(light: hex(0xFFFFFF), dark: hex(0xFFFFFF))
+    /// Dark ink on `pulse` (`#34D399` dark = 10.30:1; `#15803D` light w/ white = 5.02:1).
+    public static let onPulse = dynamic(light: hex(0xFFFFFF), dark: hex(0x090A0D))
+    /// High-contrast opaque emerald CTA fill supporting white ink (5.02:1 in both appearances).
+    public static let successFill = dynamic(light: hex(0x15803D), dark: hex(0x15803D))
+    /// High-contrast opaque crimson CTA fill supporting white ink (5.64:1 in both appearances).
+    public static let destructiveFill = dynamic(light: hex(0xC82323), dark: hex(0xC82323))
+    public static let destructiveForeground = dynamic(light: hex(0xFFFFFF), dark: hex(0xFFFFFF))
+    /// Subtle top inner hairline highlight for elevated cards and sheets.
+    public static let cardHighlight = dynamic(light: hex(0xFFFFFF, alpha: 0.72), dark: hex(0xFFFFFF, alpha: 0.08))
 
     public static let attentionFill = dynamic(light: hex(0xA15C00, alpha: 0.08), dark: hex(0xF59E0B, alpha: 0.10))
     public static let attentionBorder = dynamic(light: hex(0xA15C00, alpha: 0.22), dark: hex(0xF59E0B, alpha: 0.26))
@@ -66,7 +75,7 @@ public enum MobilePalette {
     public static let wellBackground = elevated
     public static let wellInk = dynamic(light: hex(0x334155), dark: hex(0xD4D9E2))
     public static let badgeBlue = dynamic(light: hex(0x2563EB), dark: hex(0x3B82F6))
-    public static let badgePurple = dynamic(light: hex(0x4F46E5), dark: hex(0x6366F1))
+    public static let badgePurple = dynamic(light: hex(0x4F46E5), dark: hex(0x818CF8))
     public static let badgeGray = dynamic(light: hex(0x4B5563), dark: hex(0x4B5563))
     public static let badgeGreen = dynamic(light: hex(0x15803D), dark: hex(0x16A34A))
     public static let badgeRed = dynamic(light: hex(0xDC2626), dark: hex(0xEF4444))

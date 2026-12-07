@@ -47,6 +47,30 @@ public extension MobileAppModel {
             isDemoMode: fleetStore.isDemoMode,
             apiClient: apiClient
         )
+        await orchestrationStore.refreshPending(
+            authBundle: authStore.authBundle,
+            isDemoMode: fleetStore.isDemoMode,
+            apiClient: apiClient
+        )
+        recomputeOrchestrationScores()
+    }
+
+    func recomputeOrchestrationScores() {
+        let device = UIDevice.current
+        let wasMonitoring = device.isBatteryMonitoringEnabled
+        if !wasMonitoring { device.isBatteryMonitoringEnabled = true }
+        let level = device.batteryLevel
+        let batteryPct: Int? = (level >= 0 && level.isFinite) ? Int((level * 100.0).rounded()) : nil
+        let onAC = device.batteryState == .charging || device.batteryState == .full || device.batteryState == .unknown
+        if !wasMonitoring { device.isBatteryMonitoringEnabled = false }
+        orchestrationStore.recomputeNodeScores(
+            hosts: fleetStore.mergedHosts,
+            localServers: fleetStore.localServers,
+            peers: authStore.daemonStatus.peers,
+            isDemoMode: fleetStore.isDemoMode && authStore.authBundle == nil,
+            batteryPercent: batteryPct,
+            onACPower: onAC
+        )
     }
 
     func prepareCockpitAfterLogin() async {
@@ -54,6 +78,7 @@ public extension MobileAppModel {
             MobileSnippetSyncService.shared.activateAccount(MobileSnippetSyncService.accountKey(for: bundle))
         }
         cockpitStore.clearForLogout()
+        orchestrationStore.clearForLogout()
         await refreshCockpitInbox()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
     }
@@ -73,6 +98,25 @@ public extension MobileAppModel {
         PersistentPTYSessionStore.shared.clearAll()
         MobileSnippetSyncService.shared.clearForLogout()
         cockpitStore.clearForLogout()
+        orchestrationStore.clearForLogout()
+    }
+
+    @discardableResult
+    func submitDecisionGateDecision(
+        _ gate: DecisionGateRecord,
+        allow: Bool,
+        selectedOption: String = "",
+        reason: String? = nil
+    ) async -> Bool {
+        await orchestrationStore.submitGateDecision(
+            for: gate,
+            allow: allow,
+            selectedOption: selectedOption,
+            reason: reason,
+            authBundle: authStore.authBundle,
+            deviceNodeID: currentActorDeviceID,
+            apiClient: apiClient
+        )
     }
 
     @discardableResult
@@ -142,6 +186,28 @@ public extension MobileAppModel {
             }
         case .openTerminal:
             openTerminalFromIdentifier(sessionID: route.sessionID, nodeID: route.nodeID)
+        case .openDecisionGate:
+            selectedTab = .inbox
+            isPresentingTerminal = false
+            if let gid = route.gateID, MobileServerAPIClient.sanitizeGatePathID(gid) != nil {
+                orchestrationStore.presentGate(id: gid)
+            }
+            await refreshCockpitInbox()
+            if let gid = route.gateID, MobileServerAPIClient.sanitizeGatePathID(gid) != nil,
+               !orchestrationStore.pendingGates.contains(where: { $0.id == gid }),
+               authStore.authBundle != nil && orchestrationStore.lastError.isEmpty {
+                orchestrationStore.applyGateDecisionResult(.conflictAlreadyResolved, gateID: gid, allow: false)
+            }
+        case .openAIOpsTriage:
+            selectedTab = .inbox
+            isPresentingTerminal = false
+            if let cid = route.incidentID, MobileServerAPIClient.sanitizeGatePathID(cid) != nil {
+                orchestrationStore.presentAIOpsCard(id: cid)
+            }
+            await refreshCockpitInbox()
+            if let cid = route.incidentID, MobileServerAPIClient.sanitizeGatePathID(cid) != nil {
+                orchestrationStore.presentAIOpsCard(id: cid)
+            }
         }
     }
 
@@ -150,7 +216,7 @@ public extension MobileAppModel {
         guard url.scheme?.lowercased() == BrandConstants.urlScheme else { return (false, nil) }
         if let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath {
             let lower = rawPath.lowercased()
-            if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")
+            if lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00") || lower.contains("%2e")
                 || lower.contains("..") || lower.contains(";") || lower.contains("\\") {
                 return (false, nil)
             }
@@ -162,7 +228,10 @@ public extension MobileAppModel {
         guard let first = segments.first else { return (true, nil) }
         let trimmed = first.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.utf8.count <= maxBytes else { return (false, nil) }
-        let hasControl = trimmed.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+        let hasControl = trimmed.unicodeScalars.contains { s in
+            let v = s.value
+            return v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v) || v == 0x2028 || v == 0x2029
+        }
         let forbidden: [Character] = ["/", "\\", "%", "?", "#", ";"]
         guard !hasControl,
               trimmed != ".",
@@ -236,6 +305,26 @@ public extension MobileAppModel {
                 let uuid = UUID(uuidString: nid) ?? DeterministicNodeUUID.uuid(forNodeID: nid)
                 dashboardPath = [uuid]
             }
+            return true
+        case "gate":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 64)
+            guard parsed.valid, let gid = parsed.segment,
+                  MobileServerAPIClient.sanitizeGatePathID(gid) != nil else { return false }
+            selectedTab = .inbox
+            isPresentingTerminal = false
+            orchestrationStore.presentGate(id: gid)
+            let route = CockpitNotificationRoute(kind: .openDecisionGate, category: AirTTYNotificationCategory.decisionGate, gateID: gid)
+            Task { @MainActor [weak self] in await self?.handleCockpitNotificationRoute(route) }
+            return true
+        case "aiops":
+            let parsed = Self.extractSafeDeepLinkSegment(from: url, maxBytes: 64)
+            guard parsed.valid, let cid = parsed.segment,
+                  MobileServerAPIClient.sanitizeGatePathID(cid) != nil else { return false }
+            selectedTab = .inbox
+            isPresentingTerminal = false
+            orchestrationStore.presentAIOpsCard(id: cid)
+            let route = CockpitNotificationRoute(kind: .openAIOpsTriage, category: AirTTYNotificationCategory.aiopsTriage, incidentID: cid)
+            Task { @MainActor [weak self] in await self?.handleCockpitNotificationRoute(route) }
             return true
         default:
             return false

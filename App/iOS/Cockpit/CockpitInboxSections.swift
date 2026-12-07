@@ -9,6 +9,7 @@ struct CockpitAutopilotPromptBar: View {
     let onSubmit: () -> Void
 
     @FocusState private var isFocused: Bool
+    @State private var submitHaptic = 0
 
     private var canSend: Bool {
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isDispatching
@@ -28,6 +29,7 @@ struct CockpitAutopilotPromptBar: View {
                 .onSubmit {
                     guard canSend else { return }
                     isFocused = false
+                    submitHaptic += 1
                     onSubmit()
                 }
 
@@ -39,17 +41,20 @@ struct CockpitAutopilotPromptBar: View {
                     .foregroundStyle(MobilePalette.secondary)
                     .frame(width: 32, height: 32)
                     .background(MobilePalette.elevated, in: Circle())
+                    .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel("聚焦输入框以使用系统听写")
 
             Button {
                 isFocused = false
+                submitHaptic += 1
                 onSubmit()
             } label: {
                 Group {
                     if isDispatching {
-                        ProgressView().controlSize(.mini).tint(.white)
+                        ProgressView().controlSize(.mini).tint(MobilePalette.ctaForeground)
                     } else {
                         Image(systemName: "arrow.up")
                             .font(.system(size: 13, weight: .bold))
@@ -57,15 +62,20 @@ struct CockpitAutopilotPromptBar: View {
                 }
                 .frame(width: 32, height: 32)
                 .background(canSend ? MobilePalette.ctaFill : MobilePalette.muted.opacity(0.28), in: Circle())
-                .foregroundStyle(Color.white)
+                .foregroundStyle(MobilePalette.ctaForeground)
+                .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .disabled(!canSend)
             .accessibilityLabel("派发 Autopilot 目标")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .serverCard(cornerRadius: 16, border: isFocused ? MobilePalette.accent.opacity(0.45) : nil)
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .serverCard(cornerRadius: 18, border: isFocused ? MobilePalette.accent.opacity(0.50) : nil)
+        .motionAware(MobileMotion.springSnappy, value: isFocused)
+        .sensoryFeedback(.impact(weight: .medium), trigger: submitHaptic)
     }
 }
 
@@ -96,6 +106,7 @@ struct CockpitRecoverablePTYRow: View {
                         .lineLimit(1)
                     Text(subtitleText)
                         .font(MobileType.monoMicro)
+                        .monospacedDigit()
                         .foregroundStyle(MobilePalette.secondary)
                         .lineLimit(1)
                 }

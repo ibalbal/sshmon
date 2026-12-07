@@ -11,9 +11,15 @@ struct MobileDiffReviewView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var filePillNS
     @State private var renderer = MobileDiffSyntaxRenderer()
     @State private var composerTarget: MobileDiffCommentTarget?
-    @State private var didAutoSelectMode = false
+    @State private var userSelectedMode = false
+    @State private var isApplyingAutoMode = false
+    @State private var sendSuccessHaptic = 0
+    @State private var sendErrorHaptic = 0
 
     var body: some View {
         GeometryReader { proxy in
@@ -33,14 +39,31 @@ struct MobileDiffReviewView: View {
                 }
             }
             .onAppear { autoSelectMode(width: proxy.size.width) }
+            .onChange(of: horizontalSizeClass) { _, _ in autoSelectMode(width: proxy.size.width) }
+            .onChange(of: proxy.size.width) { _, newWidth in autoSelectMode(width: newWidth) }
         }
         .background(MobilePalette.background)
         .safeAreaInset(edge: .bottom) { sendBar }
         .sheet(item: $composerTarget) { target in
             MobileDiffCommentSheet(store: store, target: target)
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .onChange(of: colorScheme) { _, _ in renderer.removeAll() }
+        .onChange(of: store.renderMode) { _, _ in
+            if !isApplyingAutoMode { userSelectedMode = true }
+        }
+        .onChange(of: store.lastDeliveryOutcome) { _, outcome in
+            switch outcome {
+            case .sent: sendSuccessHaptic += 1
+            case .failed, .noTerminal: sendErrorHaptic += 1
+            case .idle, .noOpenNotes: break
+            }
+        }
+        .sensoryFeedback(.selection, trigger: store.selectedFileID)
+        .sensoryFeedback(.selection, trigger: store.renderMode)
+        .sensoryFeedback(.success, trigger: sendSuccessHaptic)
+        .sensoryFeedback(.error, trigger: sendErrorHaptic)
     }
 
     // MARK: - Header
@@ -68,6 +91,7 @@ struct MobileDiffReviewView: View {
             }
         }
         .font(MobileType.monoCaptionStrong)
+        .monospacedDigit()
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
     }
@@ -76,7 +100,9 @@ struct MobileDiffReviewView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 pill(title: String(localized: "全部文件"), stat: nil, isSelected: store.selectedFileID == nil) {
-                    store.selectedFileID = nil
+                    MobileMotion.withMotionAwareAnimation(MobileMotion.springSnappy, reduceMotion: reduceMotion) {
+                        store.selectedFileID = nil
+                    }
                 }
                 ForEach(store.document.files) { file in
                     pill(
@@ -84,12 +110,14 @@ struct MobileDiffReviewView: View {
                         stat: (file.additions, file.deletions),
                         isSelected: store.selectedFileID == file.id
                     ) {
-                        store.selectedFileID = store.selectedFileID == file.id ? nil : file.id
+                        MobileMotion.withMotionAwareAnimation(MobileMotion.springSnappy, reduceMotion: reduceMotion) {
+                            store.selectedFileID = store.selectedFileID == file.id ? nil : file.id
+                        }
                     }
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 8)
+            .padding(.bottom, 4)
         }
     }
 
@@ -98,17 +126,31 @@ struct MobileDiffReviewView: View {
             HStack(spacing: 4) {
                 Text(verbatim: title).lineLimit(1)
                 if let stat {
-                    Text(verbatim: "+\(stat.0)").foregroundStyle(MobilePalette.pulse)
-                    Text(verbatim: "-\(stat.1)").foregroundStyle(MobilePalette.coral)
+                    Text(verbatim: "+\(stat.0)")
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? MobilePalette.ctaForeground.opacity(0.95) : MobilePalette.pulse)
+                    Text(verbatim: "-\(stat.1)")
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? MobilePalette.ctaForeground.opacity(0.95) : MobilePalette.coral)
                 }
             }
             .font(MobileType.monoMicro)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
             .foregroundStyle(isSelected ? MobilePalette.ctaForeground : MobilePalette.text)
-            .background(isSelected ? MobilePalette.ctaFill : MobilePalette.elevated, in: Capsule())
+            .background {
+                if isSelected {
+                    Capsule().fill(MobilePalette.ctaFill)
+                        .matchedGeometryEffect(id: reduceMotion ? "static:\(title)" : "diffFilePillThumb", in: filePillNS)
+                } else {
+                    Capsule().fill(MobilePalette.elevated)
+                }
+            }
+            .frame(minHeight: MobileMetrics.minTapSize)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     // MARK: - Virtualized Body
@@ -140,12 +182,13 @@ struct MobileDiffReviewView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
-            Text(verbatim: "+\(file.additions)").foregroundStyle(MobilePalette.pulse).font(MobileType.monoMicro)
-            Text(verbatim: "-\(file.deletions)").foregroundStyle(MobilePalette.coral).font(MobileType.monoMicro)
+            Text(verbatim: "+\(file.additions)").foregroundStyle(MobilePalette.pulse).font(MobileType.monoMicro).monospacedDigit()
+            Text(verbatim: "-\(file.deletions)").foregroundStyle(MobilePalette.coral).font(MobileType.monoMicro).monospacedDigit()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial)
+        .background { if reduceTransparency { MobilePalette.surface } else { Rectangle().fill(.ultraThinMaterial) } }
+        .overlay(alignment: .bottom) { Rectangle().fill(MobilePalette.line).frame(height: 0.5) }
     }
 
     @ViewBuilder
@@ -264,7 +307,8 @@ struct MobileDiffReviewView: View {
             } label: {
                 Label("发送 \(store.openCount) 条批注给 Agent", systemImage: "paperplane.fill")
                     .font(MobileType.footnoteBold)
-                    .frame(maxWidth: .infinity, minHeight: 42)
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
                     .background(MobilePalette.ctaFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(MobilePalette.ctaForeground)
             }
@@ -272,7 +316,9 @@ struct MobileDiffReviewView: View {
             .disabled(store.deliverToAgent == nil || store.isDelivering || !store.canEditComments)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
-            .background(.ultraThinMaterial)
+            .liquidGlassChrome(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: false)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 6)
     }
 
     private func deliveryBanner(_ text: String, tint: Color) -> some View {
@@ -285,11 +331,14 @@ struct MobileDiffReviewView: View {
     }
 
     private func autoSelectMode(width: CGFloat) {
-        guard autoSelectsRenderMode, !didAutoSelectMode else { return }
-        didAutoSelectMode = true
-        store.renderMode = MobileDiffReviewStore.preferredRenderMode(
+        guard autoSelectsRenderMode, !userSelectedMode, width > 0 else { return }
+        let preferred = MobileDiffReviewStore.preferredRenderMode(
             isRegularWidth: horizontalSizeClass == .regular,
             availableWidth: width
         )
+        guard store.renderMode != preferred else { return }
+        isApplyingAutoMode = true
+        store.renderMode = preferred
+        isApplyingAutoMode = false
     }
 }

@@ -7,6 +7,7 @@ struct FleetDashboardView: View {
     @Environment(MobileAppModel.self) private var model
     @Environment(AuthStore.self) private var authStore
     @Environment(FleetStore.self) private var fleetStore
+    @Environment(CockpitOrchestrationStore.self) private var orchestrationStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @SceneStorage("ios.fleet.filter.v1") private var savedFilterRaw: String = FleetFilterMode.all.rawValue
@@ -21,6 +22,7 @@ struct FleetDashboardView: View {
     @State private var sharingText: ShareTextItem?
     @State private var refreshSuccessTrigger = 0
     @State private var refreshErrorTrigger = 0
+    @State private var copySuccessTrigger = 0
     @State private var lastAttentionMemberIDs: [UUID] = []
 
     private var totalHostsCount: Int {
@@ -98,10 +100,9 @@ struct FleetDashboardView: View {
                         .zoomTransitionDestination(sourceID: hostID, in: zoomNamespace)
                 }
                 .onAppear {
-                    if let restored = FleetFilterMode(rawValue: savedFilterRaw) {
-                        fleetStore.filterMode = restored
-                    }
+                    if let restored = FleetFilterMode(rawValue: savedFilterRaw) { fleetStore.filterMode = restored }
                     lastAttentionMemberIDs = attentionHosts.map(\.hostID)
+                    model.recomputeOrchestrationScores()
                 }
                 .onChange(of: attentionHosts.map(\.hostID)) { oldIDs, newIDs in
                     guard oldIDs != newIDs else { return }
@@ -129,6 +130,7 @@ struct FleetDashboardView: View {
                 .sheet(item: $sharingText) { item in
                     ActivityShareSheet(items: [item.text])
                         .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
                 }
                 .modifier(
                     FleetHostActionDialogs(
@@ -207,7 +209,7 @@ struct FleetDashboardView: View {
                     } header: {
                         HStack {
                             Text("需要关注 · \(attentionHosts.count)")
-                                .font(MobileType.footnoteStrong)
+                                .font(MobileType.footnoteStrong).monospacedDigit()
                                 .foregroundStyle(MobilePalette.amber)
                             Spacer()
                             Text("CPU / SSH")
@@ -224,11 +226,11 @@ struct FleetDashboardView: View {
                             hostRowCell(host)
                         }
                     } header: {
-                        HStack {
-                            Text(regularSectionTitle)
-                                .font(MobileType.footnoteStrong)
-                                .foregroundStyle(MobilePalette.secondary)
+                        @Bindable var bindableOrch = orchestrationStore
+                        HStack(spacing: 8) {
+                            Text(regularSectionTitle).font(MobileType.footnoteStrong).monospacedDigit().foregroundStyle(MobilePalette.secondary)
                             Spacer()
+                            FleetGPUScoringTogglePill(requireGpu: $bindableOrch.requireGpuScoring) { model.recomputeOrchestrationScores() }
                             FleetFilterPickerMenu(onSelect: selectFilter)
                         }
                         .textCase(nil)
@@ -254,7 +256,7 @@ struct FleetDashboardView: View {
                         }
                     } header: {
                         Text("组网本机 SSH 节点 · \(unmergedHostSSHPeers.count)")
-                            .font(MobileType.footnoteStrong)
+                            .font(MobileType.footnoteStrong).monospacedDigit()
                             .foregroundStyle(MobilePalette.secondary)
                             .textCase(nil)
                     }
@@ -284,6 +286,7 @@ struct FleetDashboardView: View {
         }
         .sensoryFeedback(.success, trigger: refreshSuccessTrigger)
         .sensoryFeedback(.error, trigger: refreshErrorTrigger)
+        .sensoryFeedback(.success, trigger: copySuccessTrigger)
     }
 
     private var regularSectionTitle: String {
@@ -312,18 +315,15 @@ struct FleetDashboardView: View {
         let baseEndpoint = conciseEndpoint(for: host)
         let endpoint = tierMeta.rttLabel.map { "\(baseEndpoint) · \($0)" } ?? baseEndpoint
 
+        let scoreResult = orchestrationStore.nodeScoresByHostID[host.hostID]
         return FleetHostRow(
-            host: host,
-            health: health,
-            endpointLabel: endpoint,
+            host: host, health: health, endpointLabel: endpoint,
             capabilityBadge: capabilityBadge(for: host, existingServer: existingServer),
-            nodeTier: tierMeta.tier,
-            isThisMac: tierMeta.isThisMac,
-            onOpenDetail: {
-                model.dashboardPath.append(host.hostID)
-            },
-            onQuickTerminal: {
-                openTerminalOrConfigure(host)
+            nodeTier: tierMeta.tier, isThisMac: tierMeta.isThisMac, dispatchScore: scoreResult,
+            onOpenDetail: { model.dashboardPath.append(host.hostID) },
+            onQuickTerminal: { openTerminalOrConfigure(host) },
+            onInspectScore: scoreResult.map { res in
+                { orchestrationStore.selectedScoreSheet = NodeScoreSheetSelection(hostID: host.hostID, hostName: host.name, result: res, requireGpu: orchestrationStore.requireGpuScoring) }
             }
         )
         .zoomTransitionSource(id: host.hostID, in: zoomNamespace)
@@ -397,10 +397,7 @@ struct FleetDashboardView: View {
     // MARK: - Actions
 
     private func openTerminalOrConfigure(_ host: HostSnapshot) {
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        if !model.openTerminalForHost(host.hostID) {
-            prefillConfigHost = host
-        }
+        if !model.openTerminalForHost(host.hostID) { prefillConfigHost = host }
     }
 
     private func copyHostAddress(_ host: HostSnapshot) {
@@ -411,6 +408,6 @@ struct FleetDashboardView: View {
             address = host.name
         }
         UIPasteboard.general.string = address
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        copySuccessTrigger += 1
     }
 }

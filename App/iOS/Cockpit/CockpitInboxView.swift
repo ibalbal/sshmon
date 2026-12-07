@@ -12,10 +12,13 @@ struct CockpitInboxView: View {
     @Environment(TerminalStore.self) private var terminalStore
     @Environment(AlertStore.self) private var alertStore
     @Environment(CockpitInboxStore.self) private var cockpitStore
+    @Environment(CockpitOrchestrationStore.self) private var orchestrationStore
 
     @State private var showingNewSessionSheet = false
     @State private var pendingPresentAfterSheet = false
     @State private var persistedRecords: [PersistentPTYSessionRecord] = []
+    @State private var refreshSuccessTrigger = 0
+    @State private var refreshErrorTrigger = 0
 
     private var recoverableRecords: [PersistentPTYSessionRecord] {
         let openPTYIDs = Set(terminalStore.sessions.map(\.ptySessionID).filter { !$0.isEmpty })
@@ -47,9 +50,30 @@ struct CockpitInboxView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if !cockpitStore.feedbackMessage.isEmpty {
                         statusBanner(cockpitStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
+                            .motionAwareTransition(MobileMotion.cardTransition)
+                    }
+                    if !orchestrationStore.feedbackMessage.isEmpty {
+                        statusBanner(orchestrationStore.feedbackMessage, tint: MobilePalette.pulse, icon: "checkmark.circle.fill")
+                            .motionAwareTransition(MobileMotion.cardTransition)
                     }
                     if !cockpitStore.lastError.isEmpty {
                         statusBanner(cockpitStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
+                            .motionAwareTransition(MobileMotion.cardTransition)
+                    }
+                    if !orchestrationStore.lastError.isEmpty {
+                        statusBanner(orchestrationStore.lastError, tint: MobilePalette.coral, icon: "exclamationmark.circle.fill")
+                            .motionAwareTransition(MobileMotion.cardTransition)
+                    }
+
+                    if let handoff = orchestrationStore.visibleHandoffSuggestion {
+                        CockpitHandoffBanner(
+                            suggestion: handoff,
+                            onDismiss: { orchestrationStore.dismissHandoffBanner() },
+                            onTriggerHandoff: {
+                                model.openTerminalFromIdentifier(sessionID: nil, nodeID: handoff.recommendedNodeId)
+                            }
+                        )
+                        .motionAwareTransition(MobileMotion.cardTransition)
                     }
 
                     CockpitAutopilotPromptBar(
@@ -59,8 +83,11 @@ struct CockpitInboxView: View {
                         onSubmit: triggerAutopilotDispatch
                     )
 
-                    if cockpitStore.pendingApprovals.isEmpty && cockpitStore.actionableSummaryCount == 0 {
+                    if cockpitStore.pendingApprovals.isEmpty
+                        && orchestrationStore.pendingGates.isEmpty
+                        && cockpitStore.actionableSummaryCount == 0 {
                         quietInboxCard
+                            .motionAwareTransition(.opacity)
                     }
 
                     if !cockpitStore.pendingApprovals.isEmpty {
@@ -68,7 +95,7 @@ struct CockpitInboxView: View {
                             "待拍板审批 · \(cockpitStore.pendingApprovals.count)",
                             tint: cockpitStore.highRiskPendingCount > 0 ? MobilePalette.coral : MobilePalette.amber
                         )
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
                             ForEach(cockpitStore.pendingApprovals) { item in
                                 CockpitApprovalCard(
                                     item: item,
@@ -82,13 +109,46 @@ struct CockpitInboxView: View {
                                     onQuickReply: { cockpitStore.quickReplyTarget = item },
                                     onOpenDetail: { cockpitStore.selectedApprovalForDetail = item }
                                 )
+                                .motionAwareTransition(MobileMotion.cardTransition)
+                            }
+                        }
+                    }
+
+                    if !orchestrationStore.pendingGates.isEmpty {
+                        sectionHeader(
+                            "待拍板决策门 · \(orchestrationStore.pendingGates.count)",
+                            tint: MobilePalette.amber
+                        )
+                        VStack(spacing: 12) {
+                            ForEach(orchestrationStore.pendingGates) { gate in
+                                CockpitDecisionGateCard(
+                                    gate: gate,
+                                    isSubmitting: orchestrationStore.submittingGateIDs.contains(gate.id),
+                                    isAuthenticated: authStore.authBundle != nil,
+                                    isHighlighted: orchestrationStore.highlightedGateID == gate.id
+                                ) { allow, option in
+                                    await model.submitDecisionGateDecision(gate, allow: allow, selectedOption: option)
+                                }
+                                .motionAwareTransition(MobileMotion.cardTransition)
+                            }
+                        }
+                    }
+
+                    if !orchestrationStore.dagRuns.isEmpty {
+                        sectionHeader("跨机 DAG 编排 · \(orchestrationStore.dagRuns.count)", tint: MobilePalette.accentText)
+                        VStack(spacing: 12) {
+                            ForEach(orchestrationStore.dagRuns) { run in
+                                CockpitDAGProgressCard(run: run) {
+                                    orchestrationStore.selectedDAGRun = run
+                                }
+                                .motionAwareTransition(MobileMotion.cardTransition)
                             }
                         }
                     }
 
                     if !cockpitStore.autopilotSummaries.isEmpty {
                         sectionHeader("Autopilot 验收摘要 · \(cockpitStore.autopilotSummaries.count)", tint: MobilePalette.pulse)
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
                             ForEach(cockpitStore.autopilotSummaries) { summary in
                                 CockpitAutopilotCard(
                                     summary: summary,
@@ -98,6 +158,19 @@ struct CockpitInboxView: View {
                                     },
                                     onConfirmDelivery: { cockpitStore.confirmAutopilotDelivery(runID: summary.id) }
                                 )
+                                .motionAwareTransition(MobileMotion.cardTransition)
+                            }
+                        }
+                    }
+
+                    if !orchestrationStore.aiopsCards.isEmpty {
+                        sectionHeader("AIOps 只读巡检 · \(orchestrationStore.aiopsCards.count)", tint: MobilePalette.cyan)
+                        VStack(spacing: 12) {
+                            ForEach(orchestrationStore.aiopsCards) { card in
+                                CockpitAIOpsCard(card: card) {
+                                    orchestrationStore.selectedAIOpsCard = card
+                                }
+                                .motionAwareTransition(MobileMotion.cardTransition)
                             }
                         }
                     }
@@ -121,6 +194,10 @@ struct CockpitInboxView: View {
                 .padding(.horizontal, MobileMetrics.horizontalPadding)
                 .padding(.top, 8)
                 .padding(.bottom, 32)
+                .motionAware(MobileMotion.springInteractive, value: cockpitStore.pendingApprovals.map(\.id))
+                .motionAware(MobileMotion.springInteractive, value: orchestrationStore.pendingGates.map(\.id))
+                .motionAware(MobileMotion.springInteractive, value: orchestrationStore.isHandoffBannerDismissed)
+                .motionAware(MobileMotion.springSnappy, value: cockpitStore.feedbackMessage + orchestrationStore.feedbackMessage + cockpitStore.lastError + orchestrationStore.lastError)
             }
             .background(MobilePalette.background.ignoresSafeArea())
             .navigationTitle("待处理")
@@ -141,9 +218,17 @@ struct CockpitInboxView: View {
                 await model.refreshCockpitInbox()
                 await model.refreshAlertsData()
                 await model.refreshSnapshotsOnce()
+                if cockpitStore.lastError.isEmpty && orchestrationStore.lastError.isEmpty {
+                    refreshSuccessTrigger += 1
+                } else {
+                    refreshErrorTrigger += 1
+                }
             }
+            .sensoryFeedback(.success, trigger: refreshSuccessTrigger)
+            .sensoryFeedback(.error, trigger: refreshErrorTrigger)
             .onAppear {
                 cockpitStore.pruneExpiredApprovals()
+                orchestrationStore.pruneExpiredGates()
                 persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
             }
             .sheet(isPresented: $showingNewSessionSheet, onDismiss: {
@@ -173,6 +258,7 @@ struct CockpitInboxView: View {
                     .foregroundStyle(MobilePalette.text)
                 Text("策略预设 \(cockpitStore.autoApprovalPreset.rawValue) · 已静默放行 \(cockpitStore.autoApprovedAuditCount) 项安全操作")
                     .font(MobileType.caption)
+                    .monospacedDigit()
                     .foregroundStyle(MobilePalette.secondary)
             }
             Spacer(minLength: 0)
@@ -200,6 +286,7 @@ struct CockpitInboxView: View {
                             .lineLimit(1)
                         Text(unreadTriggeredAlerts.isEmpty ? "当前无未读异常" : "共 \(unreadTriggeredAlerts.count) 条待查看告警")
                             .font(MobileType.caption)
+                            .monospacedDigit()
                             .foregroundStyle(MobilePalette.secondary)
                     }
                     Spacer()
@@ -211,13 +298,14 @@ struct CockpitInboxView: View {
                 .padding(.vertical, 11)
                 .serverCard()
             }
-            .buttonStyle(.plain)
+            .buttonStyle(BentoCardPressStyle())
         }
     }
 
-    private func sectionHeader(_ title: String, tint: Color) -> some View {
+    private func sectionHeader(_ title: LocalizedStringKey, tint: Color) -> some View {
         Text(title)
             .font(MobileType.footnoteStrong)
+            .monospacedDigit()
             .foregroundStyle(tint)
             .padding(.leading, 4)
     }

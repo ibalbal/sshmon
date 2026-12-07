@@ -126,10 +126,10 @@ struct FleetThisMacPill: View {
     var body: some View {
         Text("This Mac")
             .font(MobileType.monoMicro)
-            .foregroundStyle(MobilePalette.accentText)
+            .foregroundStyle(MobilePalette.badgePurple)
             .padding(.horizontal, 5.5)
             .padding(.vertical, 1.5)
-            .background(MobilePalette.accentSoft, in: Capsule())
+            .background(MobilePalette.badgePurple.opacity(0.14), in: Capsule())
             .lineLimit(1)
             .fixedSize()
     }
