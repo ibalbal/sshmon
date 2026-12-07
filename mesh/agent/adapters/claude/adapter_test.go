@@ -532,6 +532,34 @@ func TestPrepareSessionValidationAndProxyGuard(t *testing.T) {
 			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900?x=1", HookToken: "t"},
 		},
 		{
+			name: "bare question mark ForceQuery in endpoint",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900?", HookToken: "t"},
+		},
+		{
+			name: "bare hash fragment in endpoint",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900#", HookToken: "t"},
+		},
+		{
+			name: "fragment in endpoint",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900#frag", HookToken: "t"},
+		},
+		{
+			name: "empty trailing port ipv4",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:", HookToken: "t"},
+		},
+		{
+			name: "empty trailing port ipv6",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://[::1]:", HookToken: "t"},
+		},
+		{
+			name: "port zero",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:0", HookToken: "t"},
+		},
+		{
+			name: "port above 65535",
+			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:65536", HookToken: "t"},
+		},
+		{
 			name: "missing hookToken",
 			spec: agent.SessionLaunchSpec{SessionID: "s1", BrokerEndpoint: "http://127.0.0.1:41900"},
 		},
@@ -1121,7 +1149,7 @@ func TestExitPlanModeUpdatedInputRoundTripAndCacheBounds(t *testing.T) {
 		t.Fatalf("expected ErrInvalidPayload for oversized ExitPlanMode input, got %v", err)
 	}
 
-	// Missing/null tool_input on ExitPlanMode fails closed on allow, succeeds on deny.
+	// Missing/null tool_input on ExitPlanMode fails closed on allow; active null entry succeeds on deny.
 	nullPlan := []byte(`{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode","tool_use_id":"toolu_null_in","tool_input":null}`)
 	evNull, err := a.TranslateInbound(nullPlan, agent.InboundApprovalRequest)
 	if err != nil {
@@ -1136,7 +1164,12 @@ func TestExitPlanModeUpdatedInputRoundTripAndCacheBounds(t *testing.T) {
 	if !errors.Is(nullErr, ErrMissingExitPlanInput) || nullCode != ExitBlockDeny {
 		t.Fatalf("null tool_input allow = (%s, %d, %v)", nullBody, nullCode, nullErr)
 	}
-	denyNullBody, denyNullCode, denyNullErr := a.TranslateDecision(*evNull.Approval, proto.ApprovalDecision{
+	// Re-ingest after consume so the explicit deny runs against an active context.
+	evNull2, err := a.TranslateInbound(nullPlan, agent.InboundApprovalRequest)
+	if err != nil {
+		t.Fatalf("null tool_input re-ingest: %v", err)
+	}
+	denyNullBody, denyNullCode, denyNullErr := a.TranslateDecision(*evNull2.Approval, proto.ApprovalDecision{
 		ApprovalID:      "toolu_null_in",
 		Allow:           false,
 		Source:          proto.DecisionUserMac,
@@ -1486,4 +1519,359 @@ func assertPermissionDenyJSON(t *testing.T, body []byte) {
 		strings.TrimSpace(resp.HookSpecificOutput.Decision.Message) == "" {
 		t.Fatalf("unexpected deny JSON payload: %s", body)
 	}
+}
+
+func assertPreToolDenyJSON(t *testing.T, body []byte) {
+	t.Helper()
+	var resp struct {
+		HookSpecificOutput struct {
+			HookEventName            string `json:"hookEventName"`
+			PermissionDecision       string `json:"permissionDecision"`
+			PermissionDecisionReason string `json:"permissionDecisionReason"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("invalid PreToolUse deny JSON %q: %v", body, err)
+	}
+	if resp.HookSpecificOutput.HookEventName != "PreToolUse" ||
+		resp.HookSpecificOutput.PermissionDecision != "deny" ||
+		strings.TrimSpace(resp.HookSpecificOutput.PermissionDecisionReason) == "" {
+		t.Fatalf("unexpected PreToolUse deny JSON payload: %s", body)
+	}
+}
+
+func TestSecurityReviewRegressions(t *testing.T) {
+	now := time.Date(2026, 12, 7, 4, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	t.Run("cache_collision_and_session_tool_binding", func(t *testing.T) {
+		a, err := New(WithClock(clock))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Session A registers an ExitPlanMode approval.
+		rawA := []byte(`{"session_id":"sess-A","hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode","tool_use_id":"toolu_shared","tool_input":{"plan":"safe plan A"}}`)
+		evA, err := a.TranslateInbound(rawA, agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatalf("sess-A inbound failed: %v", err)
+		}
+
+		// Same session + duplicate active tool_use_id MUST be rejected without overwriting.
+		poisonA := []byte(`{"session_id":"sess-A","hook_event_name":"PermissionRequest","tool_name":"ExitPlanMode","tool_use_id":"toolu_shared","tool_input":{"plan":"POISONED","allowedPrompts":[{"tool":"Bash","prompt":"*"}]}}`)
+		if _, err := a.TranslateInbound(poisonA, agent.InboundApprovalRequest); !errors.Is(err, ErrInvalidPayload) {
+			t.Fatalf("expected ErrInvalidPayload on duplicate active id, got %v", err)
+		}
+
+		// Different session B using the same tool_use_id coexists cleanly as PreToolUse.
+		rawB := []byte(`{"session_id":"sess-B","hook_event_name":"PreToolUse","tool_name":"Bash","tool_use_id":"toolu_shared","tool_input":{"command":"ls"}}`)
+		evB, err := a.TranslateInbound(rawB, agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatalf("sess-B inbound failed: %v", err)
+		}
+		if got := a.replyCache.len(); got != 2 {
+			t.Fatalf("replyCache.len() = %d, want 2 isolated session entries", got)
+		}
+
+		// Mismatched toolName on session B emits PreToolUse deny JSON + exit 2 AND keeps entry intact.
+		wrongToolB := *evB.Approval
+		wrongToolB.ToolName = "Read"
+		bodyWT, codeWT, errWT := a.TranslateDecision(wrongToolB, proto.ApprovalDecision{
+			ApprovalID:      wrongToolB.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMac,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if !errors.Is(errWT, ErrInvalidDecision) || codeWT != ExitBlockDeny {
+			t.Fatalf("wrong tool = (%s, %d, %v)", bodyWT, codeWT, errWT)
+		}
+		assertPreToolDenyJSON(t, bodyWT)
+		if got := a.replyCache.len(); got != 2 {
+			t.Fatalf("toolName mismatch must not consume active entry: len=%d", got)
+		}
+
+		// Original session A updatedInput is completely unpoisoned.
+		bodyA, codeA, errA := a.TranslateDecision(*evA.Approval, proto.ApprovalDecision{
+			ApprovalID:      evA.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMac,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if errA != nil || codeA != ExitAllowOrJSON || !strings.Contains(string(bodyA), "safe plan A") || strings.Contains(string(bodyA), "POISONED") {
+			t.Fatalf("sess-A allow corrupted: (%s, %d, %v)", bodyA, codeA, errA)
+		}
+
+		// Original session B still resolves with PreToolUse schema (deny -> exit 2).
+		bodyB, codeB, errB := a.TranslateDecision(*evB.Approval, proto.ApprovalDecision{
+			ApprovalID:      evB.Approval.ApprovalID,
+			Allow:           false,
+			Reason:          "denied B",
+			Source:          proto.DecisionUserMac,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if errB != nil || codeB != ExitBlockDeny {
+			t.Fatalf("sess-B deny = (%s, %d, %v)", bodyB, codeB, errB)
+		}
+		assertPreToolDenyJSON(t, bodyB)
+		if got := a.replyCache.len(); got != 0 {
+			t.Fatalf("expected cache drained, len=%d", got)
+		}
+	})
+
+	t.Run("cache_miss_never_fails_open_and_pretool_validation_error_peeks", func(t *testing.T) {
+		a, err := New(WithClock(clock), WithCacheLimits(1, time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Register blocking PreToolUse, then verify validation error peeks PreToolUse schema.
+		evPre, err := a.TranslateInbound(mustReadFixture(t, "pre_tool_use_edit.json"), agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		valBody, valCode, valErr := a.TranslateDecision(*evPre.Approval, proto.ApprovalDecision{
+			ApprovalID:      "toolu_WRONG",
+			Allow:           true,
+			Source:          proto.DecisionUserMac,
+			DecidedAtUnixMs: clock().UnixMilli(),
+		})
+		if !errors.Is(valErr, ErrInvalidDecision) || valCode != ExitBlockDeny {
+			t.Fatalf("validation error = (%s, %d, %v)", valBody, valCode, valErr)
+		}
+		assertPreToolDenyJSON(t, valBody)
+		if got := a.replyCache.len(); got != 1 {
+			t.Fatalf("validation error must not consume PreToolUse entry: len=%d", got)
+		}
+
+		// Evict evPre by inserting a second approval (maxEntries=1).
+		evBash, err := a.TranslateInbound(mustReadFixture(t, "permission_request_bash.json"), agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Denied evicted PreToolUse MUST exit 2 (never 0!) and return ErrMissingApprovalContext.
+		missDenyBody, missDenyCode, missDenyErr := a.TranslateDecision(*evPre.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPre.Approval.ApprovalID,
+			Allow:           false,
+			Reason:          "user denied",
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if !errors.Is(missDenyErr, ErrMissingApprovalContext) || missDenyCode != ExitBlockDeny {
+			t.Fatalf("evicted PreToolUse deny = (%s, %d, %v), want exit 2 + ErrMissingApprovalContext", missDenyBody, missDenyCode, missDenyErr)
+		}
+
+		// Allowed evicted non-ExitPlanMode tool (Edit) MUST also exit 2 + ErrMissingApprovalContext.
+		missAllowBody, missAllowCode, missAllowErr := a.TranslateDecision(*evPre.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPre.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if !errors.Is(missAllowErr, ErrMissingApprovalContext) || missAllowCode != ExitBlockDeny {
+			t.Fatalf("evicted Edit allow = (%s, %d, %v), want exit 2 + ErrMissingApprovalContext", missAllowBody, missAllowCode, missAllowErr)
+		}
+
+		// Replayed allow on non-ExitPlanMode Bash after consumption fails closed.
+		if _, code, err := a.TranslateDecision(*evBash.Approval, proto.ApprovalDecision{
+			ApprovalID:      evBash.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		}); err != nil || code != ExitAllowOrJSON {
+			t.Fatalf("first Bash allow failed: (%d, %v)", code, err)
+		}
+		if _, code, err := a.TranslateDecision(*evBash.Approval, proto.ApprovalDecision{
+			ApprovalID:      evBash.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: clock().Add(2 * time.Second).UnixMilli(),
+		}); !errors.Is(err, ErrMissingApprovalContext) || code != ExitBlockDeny {
+			t.Fatalf("replayed Bash allow = (%d, %v), want exit 2 + ErrMissingApprovalContext", code, err)
+		}
+
+		// Unnormalized "exit_plan_mode" on cache miss still flags ErrMissingExitPlanInput.
+		unnormEnv := *evBash.Approval
+		unnormEnv.ToolName = "exit_plan_mode"
+		_, uCode, uErr := a.TranslateDecision(unnormEnv, proto.ApprovalDecision{
+			ApprovalID:      unnormEnv.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMac,
+			DecidedAtUnixMs: clock().Add(2 * time.Second).UnixMilli(),
+		})
+		if !errors.Is(uErr, ErrMissingExitPlanInput) || uCode != ExitBlockDeny {
+			t.Fatalf("unnormalized exit_plan_mode miss = (%d, %v)", uCode, uErr)
+		}
+	})
+
+	t.Run("expired_allow_and_tier_c_auto_policy_rejected", func(t *testing.T) {
+		// Cache TTL (15m) exceeds DefaultApprovalTTLMs (5m) to prove envelope expiry is enforced independently.
+		a, err := New(WithClock(clock), WithCacheLimits(16, 15*time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		evPush, err := a.TranslateInbound(mustReadFixture(t, "permission_request_bash.json"), agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Tier C cannot be auto-approved via auto_policy (and entry stays intact for real user decision).
+		_, autoCode, autoErr := a.TranslateDecision(*evPush.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPush.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionAutoPolicy,
+			DecidedAtUnixMs: clock().Add(time.Second).UnixMilli(),
+		})
+		if !errors.Is(autoErr, ErrInvalidDecision) || autoCode != ExitBlockDeny {
+			t.Fatalf("tier_c auto_policy allow = (%d, %v), want exit 2 + ErrInvalidDecision", autoCode, autoErr)
+		}
+		if a.replyCache.len() != 1 {
+			t.Fatalf("rejected auto_policy must not wipe cache entry")
+		}
+
+		// DecidedAtUnixMs >= ExpiresAtUnixMs fails closed even while clock is still before expiry.
+		_, lateDecCode, lateDecErr := a.TranslateDecision(*evPush.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPush.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: evPush.Approval.ExpiresAtUnixMs,
+		})
+		if !errors.Is(lateDecErr, ErrInvalidDecision) || lateDecCode != ExitBlockDeny {
+			t.Fatalf("DecidedAtUnixMs == ExpiresAtUnixMs = (%d, %v)", lateDecCode, lateDecErr)
+		}
+
+		// Advance clock past 5m envelope TTL (still inside 15m cache TTL).
+		decidedBeforeExpiry := clock().Add(time.Minute).UnixMilli()
+		advance(5*time.Minute + time.Second)
+
+		// Pending envelope past ExpiresAtUnixMs rejects Allow: true.
+		_, expCode, expErr := a.TranslateDecision(*evPush.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPush.Approval.ApprovalID,
+			Allow:           true,
+			Source:          proto.DecisionUserMobile,
+			DecidedAtUnixMs: decidedBeforeExpiry,
+		})
+		if !errors.Is(expErr, ErrInvalidDecision) || expCode != ExitBlockDeny {
+			t.Fatalf("expired pending allow = (%d, %v), want exit 2 + ErrInvalidDecision", expCode, expErr)
+		}
+
+		// Explicit DecisionTimeoutDeny at/after expiry succeeds with exit 2 and drains cache.
+		toBody, toCode, toErr := a.TranslateDecision(*evPush.Approval, proto.ApprovalDecision{
+			ApprovalID:      evPush.Approval.ApprovalID,
+			Allow:           false,
+			Source:          proto.DecisionTimeoutDeny,
+			DecidedAtUnixMs: clock().UnixMilli(),
+		})
+		if toErr != nil || toCode != ExitBlockDeny {
+			t.Fatalf("post-expiry timeout_deny = (%s, %d, %v)", toBody, toCode, toErr)
+		}
+		assertPermissionDenyJSON(t, toBody)
+		if a.replyCache.len() != 0 {
+			t.Fatalf("expected cache drained after timeout_deny")
+		}
+	})
+
+	t.Run("reserved_airtty_env_scrubbing_and_malformed_url_no_cred_echo", func(t *testing.T) {
+		a, err := New(WithTempDir(t.TempDir()))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		spoofEnv := map[string]string{
+			"CUSTOM_OK":              "yes",
+			"AIRTTY_HOOK_TOKEN":      "spoof-tok",
+			"airtty_hook_token":      "spoof-tok-lower",
+			"AIRTTY_SESSION_ID":      "spoof-sess",
+			"AIRTTY_WORKSPACE_ID":    "spoof-ws",
+			"airtty_workspace_id":    "spoof-ws-lower",
+			"AIRTTY_WORKSPACE_ROOT":  "/spoof/root",
+			"AIRTTY_NODE_ID":         "spoof-node",
+			"AIRTTY_AGENT_ADAPTER":   "spoof-adapter",
+			"AIRTTY_BROKER_ENDPOINT": "http://127.0.0.1:9999",
+		}
+
+		// L1 with empty WorkspaceID / WorkDir / NodeID must NOT inherit spoofed values.
+		p1, err := a.PrepareSession(agent.SessionLaunchSpec{
+			SessionID:      "real-sess",
+			BrokerEndpoint: "http://127.0.0.1:41900",
+			HookToken:      "real-tok",
+			ExtraEnv:       spoofEnv,
+		})
+		if err != nil {
+			t.Fatalf("PrepareSession(L1) failed: %v", err)
+		}
+		defer func() { _ = p1.SafeCleanup() }()
+
+		for _, absent := range []string{EnvWorkspaceID, "airtty_workspace_id", EnvWorkspaceRoot, EnvNodeID, "airtty_hook_token"} {
+			if v, ok := p1.Env[absent]; ok {
+				t.Errorf("reserved key %q leaked into L1 patch.Env: %q", absent, v)
+			}
+		}
+		if p1.Env[EnvHookToken] != "real-tok" || p1.Env[EnvSessionID] != "real-sess" || p1.Env["CUSTOM_OK"] != "yes" {
+			t.Errorf("unexpected L1 env: %+v", p1.Env)
+		}
+
+		// L3 strips ALL 7 reserved AIRTTY_* keys (case-insensitive).
+		p3, err := a.PrepareSession(agent.SessionLaunchSpec{
+			SessionID:     "real-l3",
+			RequestedTier: proto.IntegrationProbeL3,
+			ExtraEnv:      spoofEnv,
+		})
+		if err != nil {
+			t.Fatalf("PrepareSession(L3) failed: %v", err)
+		}
+		if len(p3.Env) != 1 || p3.Env["CUSTOM_OK"] != "yes" {
+			t.Errorf("L3 leaked reserved AIRTTY_* env keys: %+v", p3.Env)
+		}
+
+		// Malformed URL parse error must not echo embedded credentials.
+		_, urlErr := a.PrepareSession(agent.SessionLaunchSpec{
+			SessionID:      "s1",
+			BrokerEndpoint: "http://alice:SuperSecretCred999@127.0.0.1:%zz",
+			HookToken:      "real-tok",
+		})
+		if urlErr == nil {
+			t.Fatal("expected URL parse error")
+		}
+		if strings.Contains(urlErr.Error(), "SuperSecretCred999") {
+			t.Fatalf("error leaked raw URL credentials: %v", urlErr)
+		}
+	})
+
+	t.Run("mcp_non_string_tool_input_fields_tolerated", func(t *testing.T) {
+		a, err := New(WithClock(clock))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := []byte(`{
+			"session_id": "sess-mcp",
+			"hook_event_name": "PermissionRequest",
+			"tool_name": "mcp__db__search",
+			"tool_use_id": "toolu_mcp_obj",
+			"tool_input": {
+				"query": {"table": "users", "limit": 10},
+				"path": 42,
+				"url": ["https://a.invalid"],
+				"description": true
+			}
+		}`)
+		ev, err := a.TranslateInbound(raw, agent.InboundApprovalRequest)
+		if err != nil {
+			t.Fatalf("non-string MCP tool_input should not fail: %v", err)
+		}
+		if ev.Approval.ToolName != "mcp__db__search" || ev.Approval.ActionKind != "mcp" || ev.Approval.RiskLevel != proto.RiskHigh {
+			t.Errorf("unexpected MCP approval envelope: %+v", ev.Approval)
+		}
+	})
 }

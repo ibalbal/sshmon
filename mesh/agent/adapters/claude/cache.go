@@ -12,10 +12,19 @@ const (
 	defaultMaxInputBytes   = 256 * 1024
 )
 
+// replyKey scopes cached Claude-only approval context strictly to both the
+// session and approval identifiers so distinct sessions reusing a raw
+// tool_use_id can never read or overwrite each other's pending state.
+type replyKey struct {
+	sessionID  string
+	approvalID string
+}
+
 // replyContext stores Claude-Code-only state between TranslateInbound and
 // TranslateDecision so zero vendor fields ever leak into proto.AgentEvent
 // or proto.ApprovalEnvelope (Master Plan N7).
 type replyContext struct {
+	sessionID       string
 	hookEventName   string
 	toolName        string
 	updatedInput    []byte
@@ -31,21 +40,22 @@ func (c replyContext) clone() replyContext {
 }
 
 type cacheItem struct {
-	key       string
+	key       replyKey
 	value     replyContext
 	expiresAt time.Time
 }
 
 // replyCache is a bounded, thread-safe LRU cache with TTL eviction keyed by
-// canonical ApprovalID. Entries are consumed once on take() so memory is
-// reclaimed immediately after each approval decision.
+// (sessionID, approvalID). Active unexpired entries cannot be overwritten, and
+// matching entries are consumed once on takeIfMatch() so memory is reclaimed
+// immediately after each approval decision.
 type replyCache struct {
 	mu         sync.Mutex
 	maxEntries int
 	ttl        time.Duration
 	now        func() time.Time
-	entries    map[string]*list.Element
-	order      *list.List // front = most recently inserted/updated
+	entries    map[replyKey]*list.Element
+	order      *list.List // front = most recently inserted
 }
 
 func newReplyCache(maxEntries int, ttl time.Duration, now func() time.Time) *replyCache {
@@ -62,30 +72,32 @@ func newReplyCache(maxEntries int, ttl time.Duration, now func() time.Time) *rep
 		maxEntries: maxEntries,
 		ttl:        ttl,
 		now:        now,
-		entries:    make(map[string]*list.Element, min(maxEntries, 64)),
+		entries:    make(map[replyKey]*list.Element, min(maxEntries, 64)),
 		order:      list.New(),
 	}
 }
 
-func (c *replyCache) put(key string, val replyContext) {
-	if key == "" {
-		return
+// putIfAbsent stores val under key only if no unexpired entry already exists
+// for key. Returns false without modifying the cache on active collision.
+func (c *replyCache) putIfAbsent(key replyKey, val replyContext) bool {
+	if key.sessionID == "" || key.approvalID == "" {
+		return false
 	}
-	now := c.now()
-	exp := now.Add(c.ttl)
 	stored := val.clone()
+	stored.sessionID = key.sessionID
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	now := c.now()
 	c.evictExpiredLocked(now)
 
 	if el, ok := c.entries[key]; ok {
 		item := el.Value.(*cacheItem)
-		item.value = stored
-		item.expiresAt = exp
-		c.order.MoveToFront(el)
-		return
+		if now.Before(item.expiresAt) {
+			return false
+		}
+		c.removeElementLocked(el)
 	}
 
 	for len(c.entries) >= c.maxEntries {
@@ -99,21 +111,23 @@ func (c *replyCache) put(key string, val replyContext) {
 	item := &cacheItem{
 		key:       key,
 		value:     stored,
-		expiresAt: exp,
+		expiresAt: now.Add(c.ttl),
 	}
 	el := c.order.PushFront(item)
 	c.entries[key] = el
+	return true
 }
 
-func (c *replyCache) take(key string) (replyContext, bool) {
-	if key == "" {
+// peek returns a defensive copy of an active unexpired entry without consuming it.
+func (c *replyCache) peek(key replyKey) (replyContext, bool) {
+	if key.sessionID == "" || key.approvalID == "" {
 		return replyContext{}, false
 	}
-	now := c.now()
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	now := c.now()
 	c.evictExpiredLocked(now)
 
 	el, ok := c.entries[key]
@@ -121,22 +135,49 @@ func (c *replyCache) take(key string) (replyContext, bool) {
 		return replyContext{}, false
 	}
 	item := el.Value.(*cacheItem)
-	expired := !now.Before(item.expiresAt)
-	var out replyContext
-	if !expired {
-		out = item.value.clone()
-	}
-	c.removeElementLocked(el)
-	if expired {
+	if !now.Before(item.expiresAt) {
+		c.removeElementLocked(el)
 		return replyContext{}, false
 	}
-	return out, true
+	return item.value.clone(), true
+}
+
+// takeIfMatch consumes and returns the entry for key if it exists, is unexpired,
+// and match(entry) returns true. On match failure the entry is left intact and
+// (entryCopy, true, true) is returned so callers can emit hook-accurate fail-closed
+// responses without letting mismatched calls wipe legitimate pending state.
+func (c *replyCache) takeIfMatch(key replyKey, match func(replyContext) bool) (ctx replyContext, found bool, mismatch bool) {
+	if key.sessionID == "" || key.approvalID == "" {
+		return replyContext{}, false, false
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := c.now()
+	c.evictExpiredLocked(now)
+
+	el, ok := c.entries[key]
+	if !ok {
+		return replyContext{}, false, false
+	}
+	item := el.Value.(*cacheItem)
+	if !now.Before(item.expiresAt) {
+		c.removeElementLocked(el)
+		return replyContext{}, false, false
+	}
+	out := item.value.clone()
+	if match != nil && !match(out) {
+		return out, true, true
+	}
+	c.removeElementLocked(el)
+	return out, true, false
 }
 
 func (c *replyCache) len() int {
-	now := c.now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
 	c.evictExpiredLocked(now)
 	return len(c.entries)
 }
@@ -150,8 +191,8 @@ func (c *replyCache) evictExpiredLocked(now time.Time) {
 			el = prev
 			continue
 		}
-		// Items are moved to the front whenever inserted or updated, so if
-		// the clock is monotonic the back is always the earliest expiry.
+		// Timestamps are captured under c.mu, so monotonic clocks maintain
+		// non-decreasing expiry order from back (oldest) to front (newest).
 		break
 	}
 }

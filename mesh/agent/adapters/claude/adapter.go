@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -75,10 +76,11 @@ const (
 
 // Sentinel errors returned by Adapter validation and fail-closed decision paths.
 var (
-	ErrInvalidPayload       = errors.New("claude adapter: invalid hook payload")
-	ErrInvalidSessionSpec   = errors.New("claude adapter: invalid session launch spec")
-	ErrInvalidDecision      = errors.New("claude adapter: invalid approval decision")
-	ErrMissingExitPlanInput = errors.New("claude adapter: missing cached ExitPlanMode updatedInput")
+	ErrInvalidPayload         = errors.New("claude adapter: invalid hook payload")
+	ErrInvalidSessionSpec     = errors.New("claude adapter: invalid session launch spec")
+	ErrInvalidDecision        = errors.New("claude adapter: invalid approval decision")
+	ErrMissingApprovalContext = errors.New("claude adapter: missing or expired cached approval context")
+	ErrMissingExitPlanInput   = errors.New("claude adapter: missing cached ExitPlanMode updatedInput")
 )
 
 var _ agent.AgentAdapter = (*Adapter)(nil)
@@ -212,7 +214,10 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		return agent.SessionLaunchPatch{}, fmt.Errorf("%w: invalid requestedTier %q", ErrInvalidSessionSpec, tier)
 	}
 
-	// Copy caller ExtraEnv while strictly rejecting proxy mutation (N10) and NULs.
+	// Copy caller ExtraEnv while rejecting proxy mutation (N10), rejecting NULs,
+	// and stripping all reserved AIRTTY_* keys (case-insensitive) so caller
+	// extras can never spoof workspace/session/auth context (including when spec
+	// fields are empty or tier is L3).
 	env := make(map[string]string, len(spec.ExtraEnv)+7)
 	for k, v := range spec.ExtraEnv {
 		trimmedKey := strings.TrimSpace(k)
@@ -224,6 +229,9 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		}
 		if strings.ContainsRune(v, '\x00') {
 			return agent.SessionLaunchPatch{}, fmt.Errorf("%w: extra env %q contains NUL byte", ErrInvalidSessionSpec, k)
+		}
+		if isReservedAirTTYEnvKey(trimmedKey) {
+			continue
 		}
 		env[trimmedKey] = v
 	}
@@ -277,7 +285,7 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 	env[EnvAgentAdapter] = a.manifest.ID
 	env[EnvBrokerEndpoint] = baseURL
 	if ws := strings.TrimSpace(spec.WorkspaceID); ws != "" {
-		if strings.ContainsAny(ws, "\r\n\x00") {
+		if hasControlChar(ws) {
 			_ = removeIsolatedTempSettings(dirPath, filePath)
 			return agent.SessionLaunchPatch{}, fmt.Errorf("%w: workspaceId contains control characters", ErrInvalidSessionSpec)
 		}
@@ -291,7 +299,7 @@ func (a *Adapter) PrepareSession(spec agent.SessionLaunchSpec) (agent.SessionLau
 		env[EnvWorkspaceRoot] = wd
 	}
 	if node := strings.TrimSpace(spec.NodeID); node != "" {
-		if strings.ContainsAny(node, "\r\n\x00") {
+		if hasControlChar(node) {
 			_ = removeIsolatedTempSettings(dirPath, filePath)
 			return agent.SessionLaunchPatch{}, fmt.Errorf("%w: nodeId contains control characters", ErrInvalidSessionSpec)
 		}
@@ -481,26 +489,13 @@ type claudeInboundPayload struct {
 	Source               string          `json:"source"`
 }
 
-type claudeToolInputFields struct {
-	Command      string          `json:"command"`
-	Cmd          string          `json:"cmd"`
-	Description  string          `json:"description"`
-	FilePath     string          `json:"file_path"`
-	Path         string          `json:"path"`
-	NotebookPath string          `json:"notebook_path"`
-	Pattern      string          `json:"pattern"`
-	URL          string          `json:"url"`
-	Query        string          `json:"query"`
-	Plan         string          `json:"plan"`
-	Allowed      json.RawMessage `json:"allowedPrompts"`
-}
-
 // TranslateInbound parses an official Claude Code hook JSON payload and emits a
 // strictly canonical proto.AgentEvent (zero vendor-specific fields).
 //
-// For `ExitPlanMode` `PermissionRequest` hooks, the compacted `tool_input` JSON
-// object is retained strictly inside the adapter's bounded LRU+TTL reply cache
-// keyed by canonical ApprovalID so TranslateDecision can emit `updatedInput`.
+// For blocking approval hooks (`PermissionRequest` and blocking `PreToolUse`),
+// Claude-only reply context (including compacted `ExitPlanMode` `tool_input`)
+// is retained strictly inside the adapter's bounded LRU+TTL reply cache keyed
+// by (sessionID, approvalID) without overwriting active unexpired entries.
 func (a *Adapter) TranslateInbound(raw []byte, kind agent.InboundKind) (*proto.AgentEvent, error) {
 	if kind != "" && !kind.Valid() {
 		return nil, fmt.Errorf("%w: unknown inbound kind %q", ErrInvalidPayload, kind)
@@ -684,12 +679,21 @@ func (a *Adapter) populateApprovalEvent(ev *proto.AgentEvent, payload claudeInbo
 		ExpiresAtUnixMs:        nowMs + proto.DefaultApprovalTTLMs,
 	}
 
-	a.replyCache.put(approvalID, replyContext{
+	if err := ev.Validate(); err != nil {
+		return fmt.Errorf("%w: canonical validation failed: %v", ErrInvalidPayload, err)
+	}
+
+	key := replyKey{sessionID: ev.SessionID, approvalID: approvalID}
+	inserted := a.replyCache.putIfAbsent(key, replyContext{
+		sessionID:       ev.SessionID,
 		hookEventName:   hookEvent,
 		toolName:        toolName,
 		updatedInput:    cachedInput,
 		hasUpdatedInput: hasInput,
 	})
+	if !inserted {
+		return fmt.Errorf("%w: duplicate active approval id %q", ErrInvalidPayload, approvalID)
+	}
 	return nil
 }
 
@@ -741,49 +745,95 @@ type preToolUseOutput struct {
 	PermissionDecisionReason string `json:"permissionDecisionReason,omitempty"`
 }
 
+func (a *Adapter) peekHookEvent(sessionID, approvalID string) string {
+	key := replyKey{
+		sessionID:  strings.TrimSpace(sessionID),
+		approvalID: strings.TrimSpace(approvalID),
+	}
+	if rc, ok := a.replyCache.peek(key); ok && rc.hookEventName != "" {
+		return rc.hookEventName
+	}
+	return hookEventPermissionRequest
+}
+
+func denyJSONForHook(hookEvent, message string) []byte {
+	if hookEvent == hookEventPreToolUse {
+		return mustMarshalPreToolDeny(message)
+	}
+	return mustMarshalPermissionDeny(message)
+}
+
 // TranslateDecision translates a canonical ApprovalDecision into Claude Code's
 // official `hookSpecificOutput` JSON response and command-hook exit code:
 //
-//   - Valid `PermissionRequest` allow/deny (user or auto policy): exit `0` +
-//     `PermissionRequest` `hookSpecificOutput` JSON (including preserved
-//     `updatedInput` for `ExitPlanMode` allow).
+//   - Valid `PermissionRequest` allow/deny (matching cached session & tool):
+//     exit `0` + `PermissionRequest` `hookSpecificOutput` JSON (including
+//     preserved `updatedInput` for `ExitPlanMode` allow).
 //   - Timeout fail-closed deny (`DecisionTimeoutDeny`): exit `2` +
-//     `PermissionRequest` deny JSON (`err == nil`).
+//     hook-accurate deny JSON (`err == nil` when context was active).
 //   - `PreToolUse` allow: exit `0` + `PreToolUse` `permissionDecision: "allow"`.
 //   - `PreToolUse` deny: exit `2` + `PreToolUse` `permissionDecision: "deny"`.
-//   - Empty, malformed, mismatched, or missing-`ExitPlanMode`-input decisions:
-//     fail-closed with exit `2`, valid deny JSON body, and a non-nil error.
+//   - Empty, malformed, mismatched (`approvalId`/`sessionId`/`toolName`),
+//     expired allow, Tier C `auto_policy` allow, missing/evicted cache context,
+//     or missing `ExitPlanMode` `updatedInput`: fail-closed with exit `2`,
+//     hook-accurate deny JSON (peeking active cache without consuming on
+//     validation/mismatch errors), and a non-nil error.
 //
 // Note: HTTP hook responders always write `body` with HTTP 200 OK so Claude Code
-// applies the JSON decision rather than treating non-2xx as fail-open.
+// applies the JSON decision rather than treating non-2xx as fail-open; if
+// errors.Is(err, ErrMissingApprovalContext), a PreToolUse HTTP route should
+// synthesize a PreToolUse deny JSON payload.
 func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision proto.ApprovalDecision) ([]byte, int, error) {
+	hookHint := a.peekHookEvent(envelope.SessionID, envelope.ApprovalID)
+
 	if err := envelope.Validate(); err != nil {
 		msg := "invalid approval envelope; denied fail-closed"
-		return mustMarshalPermissionDeny(msg), ExitBlockDeny, fmt.Errorf("%w: envelope: %v", ErrInvalidDecision, err)
+		return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: envelope: %v", ErrInvalidDecision, err)
 	}
 	if envelope.AgentKind != proto.AgentKindClaude {
 		msg := "unexpected agent kind; denied fail-closed"
-		return mustMarshalPermissionDeny(msg), ExitBlockDeny, fmt.Errorf("%w: agentKind %q is not claude", ErrInvalidDecision, envelope.AgentKind)
+		return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: agentKind %q is not claude", ErrInvalidDecision, envelope.AgentKind)
+	}
+	normalizedTool, err := normalizeToolName(envelope.ToolName)
+	if err != nil {
+		msg := "invalid toolName; denied fail-closed"
+		return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: %v", ErrInvalidDecision, err)
 	}
 	if err := decision.Validate(); err != nil {
 		msg := "invalid approval decision; denied fail-closed"
-		return mustMarshalPermissionDeny(msg), ExitBlockDeny, fmt.Errorf("%w: %v", ErrInvalidDecision, err)
+		return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: %v", ErrInvalidDecision, err)
 	}
 	if decision.ApprovalID != envelope.ApprovalID {
 		msg := "approvalId mismatch; denied fail-closed"
-		return mustMarshalPermissionDeny(msg), ExitBlockDeny, fmt.Errorf("%w: decision approvalId %q != envelope %q", ErrInvalidDecision, decision.ApprovalID, envelope.ApprovalID)
+		return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: decision approvalId %q != envelope %q", ErrInvalidDecision, decision.ApprovalID, envelope.ApprovalID)
 	}
-	if decision.Allow && envelope.Status.IsTerminal() &&
-		envelope.Status != proto.ApprovalApproved &&
-		envelope.Status != proto.ApprovalAutoApproved {
-		msg := "terminal non-approved envelope cannot allow; denied fail-closed"
-		return mustMarshalPermissionDeny(msg), ExitBlockDeny, fmt.Errorf("%w: cannot allow envelope in status %q", ErrInvalidDecision, envelope.Status)
+	if decision.Allow {
+		if envelope.Status.IsTerminal() &&
+			envelope.Status != proto.ApprovalApproved &&
+			envelope.Status != proto.ApprovalAutoApproved {
+			msg := "terminal non-approved envelope cannot allow; denied fail-closed"
+			return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: cannot allow envelope in status %q", ErrInvalidDecision, envelope.Status)
+		}
+		if envelope.PolicyTier == proto.PolicyTierCEscalate &&
+			(decision.Source == proto.DecisionAutoPolicy || envelope.Status == proto.ApprovalAutoApproved) {
+			msg := "tier_c_escalate action cannot be auto-approved; denied fail-closed"
+			return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: auto_policy cannot allow tier_c_escalate approval", ErrInvalidDecision)
+		}
+		nowMs := a.now().UnixMilli()
+		if (envelope.Status == proto.ApprovalPending && nowMs >= envelope.ExpiresAtUnixMs) ||
+			decision.DecidedAtUnixMs >= envelope.ExpiresAtUnixMs {
+			msg := "approval expired; denied fail-closed"
+			return denyJSONForHook(hookHint, msg), ExitBlockDeny, fmt.Errorf("%w: approval %q expired before allow decision", ErrInvalidDecision, envelope.ApprovalID)
+		}
 	}
 
-	replyCtx, found := a.replyCache.take(envelope.ApprovalID)
-	hookEvent := hookEventPermissionRequest
-	if found && replyCtx.hookEventName != "" {
-		hookEvent = replyCtx.hookEventName
+	key := replyKey{sessionID: envelope.SessionID, approvalID: envelope.ApprovalID}
+	replyCtx, found, mismatch := a.replyCache.takeIfMatch(key, func(rc replyContext) bool {
+		return rc.sessionID == envelope.SessionID && canonicalToolEqual(rc.toolName, normalizedTool)
+	})
+	if mismatch {
+		msg := "approval toolName mismatch; denied fail-closed"
+		return denyJSONForHook(replyCtx.hookEventName, msg), ExitBlockDeny, fmt.Errorf("%w: envelope toolName %q does not match cached %q", ErrInvalidDecision, normalizedTool, replyCtx.toolName)
 	}
 
 	reason := proto.RedactPreview(strings.TrimSpace(decision.Reason), proto.DefaultMaxSummaryRunes)
@@ -793,6 +843,24 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 		} else {
 			reason = "Denied by AirTTY."
 		}
+	}
+
+	// Never fail open on cache miss (eviction, TTL expiry, or replay): command
+	// hooks always exit 2, and HTTP callers receive ErrMissingApprovalContext so
+	// route-specific PreToolUse handlers can synthesize exact deny JSON.
+	if !found {
+		if decision.Allow {
+			if isExitPlanMode(normalizedTool, "") {
+				return mustMarshalPermissionDeny("Missing cached ExitPlanMode input; denied fail-closed by AirTTY."), ExitBlockDeny, fmt.Errorf("%w: %w", ErrMissingExitPlanInput, ErrMissingApprovalContext)
+			}
+			return mustMarshalPermissionDeny("Missing or expired approval context; denied fail-closed by AirTTY."), ExitBlockDeny, ErrMissingApprovalContext
+		}
+		return mustMarshalPermissionDeny(reason), ExitBlockDeny, ErrMissingApprovalContext
+	}
+
+	hookEvent := replyCtx.hookEventName
+	if hookEvent == "" {
+		hookEvent = hookEventPermissionRequest
 	}
 
 	if hookEvent == hookEventPreToolUse {
@@ -812,12 +880,12 @@ func (a *Adapter) TranslateDecision(envelope proto.ApprovalEnvelope, decision pr
 		return mustMarshalPreToolDeny(reason), ExitBlockDeny, nil
 	}
 
-	// Default / PermissionRequest flow.
+	// PermissionRequest flow.
 	if decision.Allow {
 		decPayload := permissionRequestDecision{
 			Behavior: "allow",
 		}
-		if isExitPlanMode(envelope.ToolName, replyCtx.toolName) {
+		if isExitPlanMode(normalizedTool, replyCtx.toolName) {
 			if !replyCtx.hasUpdatedInput || len(replyCtx.updatedInput) == 0 {
 				return mustMarshalPermissionDeny("Missing cached ExitPlanMode input; denied fail-closed by AirTTY."), ExitBlockDeny, ErrMissingExitPlanInput
 			}
@@ -945,7 +1013,7 @@ func parseToolFields(payload claudeInboundPayload) (toolName, rawCmd, preview, t
 		return "", "", "", "", nil, err
 	}
 
-	var fields claudeToolInputFields
+	var rawMap map[string]json.RawMessage
 	rawInput := bytes.TrimSpace(payload.ToolInput)
 	if len(rawInput) > 0 && !bytes.Equal(rawInput, []byte("null")) {
 		if rawInput[0] != '{' {
@@ -956,43 +1024,73 @@ func parseToolFields(payload claudeInboundPayload) (toolName, rawCmd, preview, t
 			return "", "", "", "", nil, fmt.Errorf("%w: invalid tool_input json: %v", ErrInvalidPayload, err)
 		}
 		compactedInput = compactBuf.Bytes()
-		if err := json.Unmarshal(compactedInput, &fields); err != nil {
-			return "", "", "", "", nil, fmt.Errorf("%w: decode tool_input fields: %v", ErrInvalidPayload, err)
+		// Decode into a generic RawMessage map so non-string fields on MCP or
+		// third-party tools (e.g. object `query` or numeric `path`) never fail
+		// translation and falsely trip the L1 circuit breaker.
+		if err := json.Unmarshal(compactedInput, &rawMap); err != nil {
+			return "", "", "", "", nil, fmt.Errorf("%w: decode tool_input object: %v", ErrInvalidPayload, err)
 		}
 	}
 
+	command := extractJSONString(rawMap, "command")
+	cmd := extractJSONString(rawMap, "cmd")
+	description := extractJSONString(rawMap, "description")
+	filePath := extractJSONString(rawMap, "file_path")
+	pathVal := extractJSONString(rawMap, "path")
+	notebookPath := extractJSONString(rawMap, "notebook_path")
+	pattern := extractJSONString(rawMap, "pattern")
+	urlVal := extractJSONString(rawMap, "url")
+	query := extractJSONString(rawMap, "query")
+	plan := extractJSONString(rawMap, "plan")
+	allowed := rawMap["allowedPrompts"]
+
 	targetPath = firstNonEmpty(
-		strings.TrimSpace(fields.FilePath),
-		strings.TrimSpace(fields.NotebookPath),
-		strings.TrimSpace(fields.Path),
+		strings.TrimSpace(filePath),
+		strings.TrimSpace(notebookPath),
+		strings.TrimSpace(pathVal),
 	)
 
 	switch toolName {
 	case "Bash":
-		rawCmd = strings.TrimSpace(firstNonEmpty(fields.Command, fields.Cmd))
-		preview = firstNonEmpty(rawCmd, strings.TrimSpace(fields.Description))
+		rawCmd = strings.TrimSpace(firstNonEmpty(command, cmd))
+		preview = firstNonEmpty(rawCmd, strings.TrimSpace(description))
 	case "Edit", "MultiEdit", "Write", "Read", "NotebookEdit":
 		// Never copy raw old_string/new_string/content source code into previews (N7).
-		preview = firstNonEmpty(strings.TrimSpace(fields.Description), targetPath)
+		preview = firstNonEmpty(strings.TrimSpace(description), targetPath)
 	case "Glob", "Grep", "LS":
-		preview = joinNonEmpty(" in ", strings.TrimSpace(fields.Pattern), targetPath)
+		preview = joinNonEmpty(" in ", strings.TrimSpace(pattern), targetPath)
 	case "WebFetch":
-		preview = strings.TrimSpace(fields.URL)
+		preview = strings.TrimSpace(urlVal)
 	case "WebSearch":
-		preview = strings.TrimSpace(fields.Query)
+		preview = strings.TrimSpace(query)
 	case toolExitPlanMode:
-		preview = summarizePlanPreview(fields.Plan, fields.Allowed)
+		preview = summarizePlanPreview(plan, allowed)
 	default:
-		rawCmd = strings.TrimSpace(firstNonEmpty(fields.Command, fields.Cmd))
+		rawCmd = strings.TrimSpace(firstNonEmpty(command, cmd))
 		preview = firstNonEmpty(
 			rawCmd,
-			strings.TrimSpace(fields.URL),
-			strings.TrimSpace(fields.Query),
-			strings.TrimSpace(fields.Description),
+			strings.TrimSpace(urlVal),
+			strings.TrimSpace(query),
+			strings.TrimSpace(description),
 			targetPath,
 		)
 	}
 	return toolName, rawCmd, preview, targetPath, compactedInput, nil
+}
+
+func extractJSONString(m map[string]json.RawMessage, key string) string {
+	if len(m) == 0 {
+		return ""
+	}
+	raw, ok := m[key]
+	if !ok || len(raw) == 0 || raw[0] != '"' {
+		return ""
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return ""
+	}
+	return s
 }
 
 func summarizePlanPreview(plan string, allowedRaw json.RawMessage) string {
@@ -1054,9 +1152,23 @@ func normalizeToolName(raw string) (string, error) {
 	}
 }
 
+func canonicalToolEqual(a, b string) bool {
+	na, errA := normalizeToolName(a)
+	nb, errB := normalizeToolName(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.EqualFold(na, nb)
+}
+
 func isExitPlanMode(envelopeTool, cachedTool string) bool {
-	return strings.EqualFold(strings.TrimSpace(envelopeTool), toolExitPlanMode) ||
-		strings.EqualFold(strings.TrimSpace(cachedTool), toolExitPlanMode)
+	if n, err := normalizeToolName(envelopeTool); err == nil && strings.EqualFold(n, toolExitPlanMode) {
+		return true
+	}
+	if n, err := normalizeToolName(cachedTool); err == nil && strings.EqualFold(n, toolExitPlanMode) {
+		return true
+	}
+	return false
 }
 
 func applyManifestRiskDefaults(rules []agent.ManifestRiskRule, toolName string, verdict agent.PolicyVerdict) (actionKind string, risk proto.RiskLevel, tier proto.PolicyTier, ruleID string) {
@@ -1173,9 +1285,13 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	if hasControlOrWhitespace(s) {
 		return "", errors.New("brokerEndpoint must not contain whitespace or control characters")
 	}
+	if strings.ContainsAny(s, "?#") {
+		return "", errors.New("brokerEndpoint must not contain query or fragment components")
+	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "", fmt.Errorf("invalid brokerEndpoint %q: %w", raw, err)
+		// Do not echo raw input in case a malformed URL contains userinfo credentials.
+		return "", errors.New("invalid brokerEndpoint URL syntax")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("brokerEndpoint scheme must be http or https, got %q", u.Scheme)
@@ -1186,8 +1302,20 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	if u.User != nil {
 		return "", errors.New("brokerEndpoint must not contain userinfo credentials")
 	}
-	if u.RawQuery != "" || u.Fragment != "" {
+	if u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("brokerEndpoint must not contain query or fragment components")
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("brokerEndpoint port must not be empty")
+	}
+	if portStr := u.Port(); portStr != "" {
+		if !isASCIIUnsignedInt(portStr) {
+			return "", fmt.Errorf("brokerEndpoint port %q is invalid", portStr)
+		}
+		port, convErr := strconv.Atoi(portStr)
+		if convErr != nil || port < 1 || port > 65535 {
+			return "", fmt.Errorf("brokerEndpoint port %q must be between 1 and 65535", portStr)
+		}
 	}
 	host := u.Hostname()
 	if host == "" {
@@ -1202,9 +1330,36 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
+func isASCIIUnsignedInt(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func isProxyEnvKey(k string) bool {
 	switch strings.ToUpper(strings.TrimSpace(k)) {
 	case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+		return true
+	default:
+		return false
+	}
+}
+
+func isReservedAirTTYEnvKey(k string) bool {
+	switch strings.ToUpper(strings.TrimSpace(k)) {
+	case EnvHookToken,
+		EnvSessionID,
+		EnvWorkspaceID,
+		EnvWorkspaceRoot,
+		EnvNodeID,
+		EnvAgentAdapter,
+		EnvBrokerEndpoint:
 		return true
 	default:
 		return false
