@@ -264,4 +264,74 @@ extension MobileSFTPFDClient {
         }
         progress?(offset, totalBytes)
     }
+
+    /// Reads at most `maxBytes` of a remote file directly into memory (no temporary file created).
+    /// Reads up to `maxBytes + 1` bytes so truncation is detected accurately even when `stat` size is absent.
+    public func readPrefix(
+        remotePath: String,
+        maxBytes: Int = 256 * 1024,
+        expectedSize: UInt64? = nil
+    ) async throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
+        let limit = max(1, maxBytes)
+        return try await runOnIOQueue { cancelBox in
+            try self.readPrefixSync(
+                remotePath: remotePath,
+                maxBytes: limit,
+                expectedSize: expectedSize,
+                cancelBox: cancelBox
+            )
+        }
+    }
+
+    private func readPrefixSync(
+        remotePath: String,
+        maxBytes: Int,
+        expectedSize: UInt64?,
+        cancelBox: CancellationBox
+    ) throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
+        let totalSize: UInt64? = expectedSize ?? (try? statSync(remotePath, followSymlinks: true).size)
+        let rHandle = try openRemoteFile(path: remotePath, pflags: Self.pflagRead, attrs: SFTPFileAttributes())
+        defer { try? closeRemoteHandle(rHandle) }
+
+        let targetCap = maxBytes + 1
+        var buffer = Data()
+        buffer.reserveCapacity(min(targetCap, Int(min(totalSize ?? UInt64(targetCap), UInt64(targetCap)))))
+        var offset: UInt64 = 0
+        let chunkLimit = maxReadChunkBytes
+
+        while buffer.count < targetCap {
+            if cancelBox.isCancelled { throw CancellationError() }
+            let remaining = targetCap - buffer.count
+            let askLen = UInt32(min(chunkLimit, remaining))
+            let reqID = allocateID()
+            var rw = WireWriter()
+            rw.writeUInt32(reqID)
+            rw.writeData(rHandle)
+            rw.writeUInt64(offset)
+            rw.writeUInt32(askLen)
+            try sendPacket(type: .read, body: rw.data)
+
+            let (t, b) = try receivePacket()
+            if t == .status {
+                var sr = WireReader(b)
+                _ = try sr.readUInt32()
+                let code = try sr.readUInt32()
+                if code == SFTPError.statusEOF { break }
+                let msg = (try? sr.readString()) ?? ""
+                throw SFTPError.remoteStatus(code: code, message: msg)
+            }
+            guard t == .data else { throw SFTPError.protocolViolation("READ 响应异常") }
+            var dr = WireReader(b)
+            _ = try dr.readUInt32()
+            let chunk = try dr.readData()
+            if chunk.isEmpty { break }
+            buffer.append(chunk)
+            offset += UInt64(chunk.count)
+        }
+
+        let exceeded = buffer.count > maxBytes
+        let slice = exceeded ? Data(buffer.prefix(maxBytes)) : buffer
+        let isTruncated = exceeded || (totalSize.map { $0 > UInt64(slice.count) } ?? false)
+        return (slice, totalSize, isTruncated)
+    }
 }

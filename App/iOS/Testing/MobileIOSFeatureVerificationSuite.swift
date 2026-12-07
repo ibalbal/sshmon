@@ -299,6 +299,7 @@ public enum MobileIOSFeatureVerificationSuite {
 
         await runProtocolAndLifecycleChecks(check: check, checkAsync: checkAsync)
         await runCockpitChecks(check: check, checkAsync: checkAsync)
+        await runSFTPQueueAndPreviewChecks(check: check, checkAsync: checkAsync)
         return Report(passed: passed, failed: failures)
     }
 

@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 
 /// Native iOS SFTP File Browser & Transfer Sheet:
 /// - Connects over `SMMobile_OpenSFTPFD` (`MobileSFTPFDClient`) across Direct, Jump, and Mesh routes
-/// - Breadcrumb navigation, search, hidden files toggle, mkdir, rename, delete
-/// - QuickLook preview (`QLPreviewController`), iOS Files upload (`fileImporter`), and download/share
+/// - Bounded 2-way concurrent background transfer queue (`MobileSFTPTransferQueue`) never blocking upload
+/// - Inline read-only syntax preview (<= 256 KiB in-memory), QuickLook preview, upload, and export
 struct MobileSFTPBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -25,12 +25,14 @@ struct MobileSFTPBrowserSheet: View {
     @State private var searchQuery: String = ""
     @State private var showHiddenFiles: Bool = false
 
-    // Transfer progress state
-    @State var activeTransferLabel: String?
-    @State var transferFraction: Double = 0
-    @State var transferTask: Task<Void, Never>?
+    // 2-way concurrent background transfer queue
+    @State var transferQueue = MobileSFTPTransferQueue(maxConcurrent: 2)
+    @State var completedDownloads: [UUID: (url: URL, forQuickLook: Bool)] = [:]
+    @State var sessionPreviewDir: URL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("SSHMonSFTPPreview-\(UUID().uuidString)", isDirectory: true)
 
-    // QuickLook & Share & File Importer
+    // Inline Preview, QuickLook, Share & File Importer
+    @State var inlinePreviewEntry: SFTPDirectoryEntry?
     @State var quickLookURL: URL?
     @State var sharingFileURL: IdentifiableSFTPFileURL?
     @State private var isImportingFiles: Bool = false
@@ -41,15 +43,13 @@ struct MobileSFTPBrowserSheet: View {
     @State private var renamingEntry: SFTPDirectoryEntry?
     @State private var renameDraft: String = ""
     @State private var deletingEntry: SFTPDirectoryEntry?
-
     @State private var meshDemandToken: UUID?
 
     private var filteredEntries: [SFTPDirectoryEntry] {
         entries.filter { entry in
             if !showHiddenFiles && entry.isHidden { return false }
             let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { return true }
-            return entry.name.localizedCaseInsensitiveContains(q)
+            return q.isEmpty || entry.name.localizedCaseInsensitiveContains(q)
         }
     }
 
@@ -58,56 +58,20 @@ struct MobileSFTPBrowserSheet: View {
             VStack(spacing: 0) {
                 breadcrumbBar
 
-                if let transferLabel = activeTransferLabel {
-                    transferBanner(label: transferLabel)
+                if !transferQueue.items.isEmpty {
+                    MobileSFTPTransferBannerView(
+                        queue: transferQueue,
+                        onOpenCompletedDownload: { openCompletedDownload(id: $0) },
+                        hasLocalDownload: { completedDownloads[$0] != nil },
+                        onClearCompleted: { pruneCompletedDownloadURLs() }
+                    )
                 }
 
                 if !errorMessage.isEmpty {
                     errorBanner
                 }
 
-                Group {
-                    if isLoading && entries.isEmpty {
-                        VStack(spacing: 12) {
-                            ProgressView()
-                            Text("正在建立加密 SFTP 通道…")
-                                .font(MobileType.footnoteMedium)
-                                .foregroundStyle(MobilePalette.secondary)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if filteredEntries.isEmpty {
-                        ContentUnavailableView {
-                            Label(searchQuery.isEmpty ? "当前目录为空" : "无匹配文件", systemImage: "folder")
-                        } description: {
-                            Text(currentPath)
-                        }
-                    } else {
-                        List {
-                            if currentPath != "/" {
-                                Button {
-                                    Task { await navigate(to: SFTPPath.parent(of: currentPath)) }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "arrow.turn.left.up")
-                                            .foregroundStyle(MobilePalette.accentText)
-                                            .frame(width: 24)
-                                        Text(".. (返回上级目录)")
-                                            .font(MobileType.subheadlineStrong)
-                                            .foregroundStyle(MobilePalette.text)
-                                    }
-                                }
-                            }
-
-                            ForEach(filteredEntries) { entry in
-                                entryRow(entry)
-                            }
-                        }
-                        .listStyle(.plain)
-                        .refreshable {
-                            await reloadDirectory()
-                        }
-                    }
-                }
+                directoryContent
             }
             .searchable(text: $searchQuery, prompt: "筛选当前目录文件")
             .navigationTitle("SFTP · \(title)")
@@ -122,29 +86,20 @@ struct MobileSFTPBrowserSheet: View {
                     } label: {
                         Image(systemName: "square.and.arrow.up.on.square")
                     }
-                    .disabled(client == nil || activeTransferLabel != nil)
+                    .disabled(client == nil)
                     .accessibilityLabel("从系统文件上传")
 
                     Menu {
-                        Button {
-                            newFolderName = ""
-                            showingNewFolderAlert = true
-                        } label: {
+                        Button { newFolderName = ""; showingNewFolderAlert = true } label: {
                             Label("新建文件夹", systemImage: "folder.badge.plus")
                         }
-                        Button {
-                            showHiddenFiles.toggle()
-                        } label: {
+                        Button { showHiddenFiles.toggle() } label: {
                             Label(showHiddenFiles ? "隐藏点文件 (.*)" : "显示隐藏文件 (.*)", systemImage: "eye")
                         }
-                        Button {
-                            Task { await reloadDirectory() }
-                        } label: {
+                        Button { Task { await reloadDirectory() } } label: {
                             Label("刷新目录", systemImage: "arrow.clockwise")
                         }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
+                    } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
             .fileImporter(
@@ -156,6 +111,14 @@ struct MobileSFTPBrowserSheet: View {
                     uploadPickedFiles(urls)
                 }
             }
+            .sheet(item: $inlinePreviewEntry) { entry in
+                MobileSFTPInlinePreviewSheet(
+                    entry: entry,
+                    fetchPrefix: makePreviewFetcher(for: entry),
+                    onDownloadForQuickLook: { downloadEntry(entry, forQuickLook: true) },
+                    onDownloadForShare: { downloadEntry(entry, forQuickLook: false) }
+                )
+            }
             .quickLookPreview($quickLookURL)
             .sheet(item: $sharingFileURL) { item in
                 ActivityShareSheet(items: [item.url])
@@ -163,9 +126,7 @@ struct MobileSFTPBrowserSheet: View {
             .alert("新建远端文件夹", isPresented: $showingNewFolderAlert) {
                 TextField("文件夹名称", text: $newFolderName)
                 Button("取消", role: .cancel) {}
-                Button("创建") {
-                    Task { await createFolderNamed(newFolderName) }
-                }
+                Button("创建") { Task { await createFolderNamed(newFolderName) } }
             }
             .alert(
                 "重命名",
@@ -197,10 +158,10 @@ struct MobileSFTPBrowserSheet: View {
                 await connectAndOpenInitialDirectory()
             }
             .onDisappear {
-                transferTask?.cancel()
-                transferTask = nil
+                transferQueue.cancelAll()
                 client?.close()
                 client = nil
+                cleanupSessionPreviewDirectory()
                 if let token = meshDemandToken {
                     MobileLifecycleCoordinator.shared.releaseMeshDemand(token)
                     meshDemandToken = nil
@@ -210,6 +171,47 @@ struct MobileSFTPBrowserSheet: View {
     }
 
     // MARK: - Subviews
+
+    @ViewBuilder
+    private var directoryContent: some View {
+        if isLoading && entries.isEmpty {
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("正在建立加密 SFTP 通道…")
+                    .font(MobileType.footnoteMedium)
+                    .foregroundStyle(MobilePalette.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if filteredEntries.isEmpty {
+            ContentUnavailableView {
+                Label(searchQuery.isEmpty ? "当前目录为空" : "无匹配文件", systemImage: "folder")
+            } description: {
+                Text(currentPath)
+            }
+        } else {
+            List {
+                if currentPath != "/" {
+                    Button {
+                        Task { await navigate(to: SFTPPath.parent(of: currentPath)) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "arrow.turn.left.up")
+                                .foregroundStyle(MobilePalette.accentText)
+                                .frame(width: 24)
+                            Text(".. (返回上级目录)")
+                                .font(MobileType.subheadlineStrong)
+                                .foregroundStyle(MobilePalette.text)
+                        }
+                    }
+                }
+                ForEach(filteredEntries) { entry in
+                    entryRow(entry)
+                }
+            }
+            .listStyle(.plain)
+            .refreshable { await reloadDirectory() }
+        }
+    }
 
     private var breadcrumbBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -243,57 +245,23 @@ struct MobileSFTPBrowserSheet: View {
         }
     }
 
-    private func transferBanner(label: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                ProgressView()
-                    .scaleEffect(0.78)
-                Text(label)
-                    .font(MobileType.captionStrong)
-                    .foregroundStyle(MobilePalette.text)
-                    .lineLimit(1)
-                Spacer()
-                Text("\(Int((transferFraction * 100).rounded()))%")
-                    .font(MobileType.monoMicro)
-                    .foregroundStyle(MobilePalette.secondary)
-                Button("取消") {
-                    cancelActiveTransfer()
-                }
-                .font(MobileType.captionStrong)
-                .foregroundStyle(MobilePalette.coral)
-            }
-            ProgressView(value: transferFraction)
-                .tint(MobilePalette.pulse)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(MobilePalette.surface)
-    }
-
     private var errorBanner: some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(MobilePalette.coral)
-            Text(errorMessage)
-                .font(MobileType.caption)
-                .foregroundStyle(MobilePalette.text)
-                .lineLimit(2)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(MobilePalette.coral)
+            Text(errorMessage).font(MobileType.caption).foregroundStyle(MobilePalette.text).lineLimit(2)
             Spacer()
-            Button("重试") {
-                Task { await connectAndOpenInitialDirectory() }
-            }
-            .font(MobileType.captionStrong)
-            .foregroundStyle(MobilePalette.accentText)
+            Button("重试") { Task { await connectAndOpenInitialDirectory() } }
+                .font(MobileType.captionStrong).foregroundStyle(MobilePalette.accentText)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(MobilePalette.coral.opacity(0.12))
+        .padding(.horizontal, 14).padding(.vertical, 8).background(MobilePalette.coral.opacity(0.12))
     }
 
     private func entryRow(_ entry: SFTPDirectoryEntry) -> some View {
         Button {
             if entry.navigatesAsDirectory {
                 Task { await navigate(to: entry.path) }
+            } else if MobileSFTPSyntaxHighlighter.supportsInlinePreview(fileName: entry.name) {
+                inlinePreviewEntry = entry
             } else {
                 downloadEntry(entry, forQuickLook: true)
             }
@@ -303,7 +271,6 @@ struct MobileSFTPBrowserSheet: View {
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(entry.navigatesAsDirectory ? MobilePalette.accentText : MobilePalette.secondary)
                     .frame(width: 26)
-
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.name)
                         .font(MobileType.subheadlineStrong)
@@ -320,9 +287,7 @@ struct MobileSFTPBrowserSheet: View {
                         }
                     }
                 }
-
                 Spacer()
-
                 if entry.navigatesAsDirectory {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
@@ -333,57 +298,33 @@ struct MobileSFTPBrowserSheet: View {
         }
         .contextMenu {
             if !entry.navigatesAsDirectory {
-                Button {
-                    downloadEntry(entry, forQuickLook: true)
-                } label: {
-                    Label("QuickLook 预览", systemImage: "eye")
-                }
-                Button {
-                    downloadEntry(entry, forQuickLook: false)
-                } label: {
-                    Label("下载并分享 / 存入文件", systemImage: "square.and.arrow.down")
-                }
+                Button { inlinePreviewEntry = entry } label: { Label("快速预览", systemImage: "doc.text.magnifyingglass") }
+                Button { downloadEntry(entry, forQuickLook: true) } label: { Label("QuickLook 预览", systemImage: "eye") }
+                Button { downloadEntry(entry, forQuickLook: false) } label: { Label("下载并分享 / 存入文件", systemImage: "square.and.arrow.down") }
             }
             Button {
                 UIPasteboard.general.string = entry.path
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-            } label: {
-                Label("复制完整路径", systemImage: "doc.on.doc")
-            }
+            } label: { Label("复制完整路径", systemImage: "doc.on.doc") }
             Button {
                 renameDraft = entry.name
                 renamingEntry = entry
-            } label: {
-                Label("重命名", systemImage: "pencil")
-            }
+            } label: { Label("重命名", systemImage: "pencil") }
             Divider()
-            Button(role: .destructive) {
-                deletingEntry = entry
-            } label: {
-                Label("删除", systemImage: "trash")
-            }
+            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除", systemImage: "trash") }
         }
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) {
-                deletingEntry = entry
-            } label: {
-                Label("删除", systemImage: "trash")
-            }
+            Button(role: .destructive) { deletingEntry = entry } label: { Label("删除", systemImage: "trash") }
             if !entry.navigatesAsDirectory {
-                Button {
-                    downloadEntry(entry, forQuickLook: false)
-                } label: {
-                    Label("导出", systemImage: "square.and.arrow.up")
-                }
-                .tint(MobilePalette.accentText)
+                Button { downloadEntry(entry, forQuickLook: false) } label: { Label("导出", systemImage: "square.and.arrow.up") }
+                    .tint(MobilePalette.accentText)
             }
         }
     }
 
     private func iconForEntry(_ entry: SFTPDirectoryEntry) -> String {
         if entry.navigatesAsDirectory { return entry.kind == .symlink ? "folder.fill.badge.person.crop" : "folder.fill" }
-        let ext = (entry.name as NSString).pathExtension.lowercased()
-        switch ext {
+        switch (entry.name as NSString).pathExtension.lowercased() {
         case "log", "txt", "md", "json", "yaml", "yml", "toml", "conf", "ini": return "doc.text"
         case "swift", "go", "py", "js", "ts", "rs", "sh", "c", "cpp": return "chevron.left.forwardslash.chevron.right"
         case "png", "jpg", "jpeg", "webp", "gif", "svg": return "photo"

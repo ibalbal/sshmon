@@ -1,7 +1,9 @@
+import CryptoKit
+import Darwin
 import Foundation
 import SSHMonCore
 
-// MARK: - SFTP Directory & File Transfer Operations
+// MARK: - SFTP Directory, Inline Preview & Concurrent Transfer Operations
 
 extension MobileSFTPBrowserSheet {
     func connectAndOpenInitialDirectory() async {
@@ -91,107 +93,185 @@ extension MobileSFTPBrowserSheet {
         }
     }
 
-    func cancelActiveTransfer() {
-        transferTask?.cancel()
-        transferTask = nil
-        activeTransferLabel = nil
-        let targetDir = currentPath
-        client?.close()
-        client = nil
-        Task {
-            await reconnectDirectoryAfterCancel(targetPath: targetDir)
+    // MARK: - In-Memory Inline Preview (<= 256 KiB, Zero Temp Files)
+
+    func makePreviewFetcher(
+        for entry: SFTPDirectoryEntry
+    ) -> @Sendable () async throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
+        let routeTransport = transport
+        let routeSSH = sshConfig
+        let routePeerID = peerNodeID
+        let remotePath = entry.path
+        let expectedSize = entry.size
+        return {
+            try await Self.withDedicatedSFTPClient(
+                transport: routeTransport,
+                sshConfig: routeSSH,
+                peerNodeID: routePeerID
+            ) { worker in
+                try await worker.readPrefix(
+                    remotePath: remotePath,
+                    maxBytes: MobileSFTPSyntaxHighlighter.maxPreviewBytes,
+                    expectedSize: expectedSize
+                )
+            }
         }
     }
 
-    private func reconnectDirectoryAfterCancel(targetPath: String) async {
-        do {
+    // MARK: - 2-Way Concurrent Background Transfers
+
+    func downloadEntry(_ entry: SFTPDirectoryEntry, forQuickLook: Bool) {
+        guard client != nil else { return }
+        let routeTransport = transport
+        let routeSSH = sshConfig
+        let routePeerID = peerNodeID
+        let itemID = UUID()
+        let localURL = uniqueLocalDownloadURL(for: entry, transferID: itemID)
+        let remotePath = entry.path
+        let expectedSize = entry.size
+
+        transferQueue.enqueue(
+            id: itemID,
+            direction: .download,
+            fileName: entry.name,
+            remotePath: remotePath,
+            totalBytes: expectedSize,
+            onCompleted: {
+                self.completedDownloads[itemID] = (url: localURL, forQuickLook: forQuickLook)
+                if self.quickLookURL == nil && self.sharingFileURL == nil && self.inlinePreviewEntry == nil {
+                    self.presentLocalDownload(url: localURL, forQuickLook: forQuickLook)
+                }
+            },
+            operation: { reportProgress in
+                try await Self.withDedicatedSFTPClient(
+                    transport: routeTransport,
+                    sshConfig: routeSSH,
+                    peerNodeID: routePeerID
+                ) { worker in
+                    try await worker.downloadFile(
+                        remotePath: remotePath,
+                        expectedSize: expectedSize,
+                        localURL: localURL
+                    ) { done, total in
+                        reportProgress(done, total)
+                    }
+                }
+            }
+        )
+    }
+
+    func uploadPickedFiles(_ urls: [URL]) {
+        guard client != nil else { return }
+        let targetFolder = currentPath
+        let routeTransport = transport
+        let routeSSH = sshConfig
+        let routePeerID = peerNodeID
+
+        for url in urls {
+            let fileName = url.lastPathComponent
+            let remoteDest = SFTPPath.join(targetFolder, fileName)
+            let probed = url.startAccessingSecurityScopedResource()
+            let knownSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64)
+            if probed { url.stopAccessingSecurityScopedResource() }
+
+            transferQueue.enqueue(
+                direction: .upload,
+                fileName: fileName,
+                remotePath: remoteDest,
+                totalBytes: knownSize,
+                onCompleted: {
+                    if self.currentPath == targetFolder {
+                        Task { await self.reloadDirectory() }
+                    }
+                },
+                operation: { reportProgress in
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    try await Self.withDedicatedSFTPClient(
+                        transport: routeTransport,
+                        sshConfig: routeSSH,
+                        peerNodeID: routePeerID
+                    ) { worker in
+                        try await worker.uploadFile(localURL: url, remotePath: remoteDest) { done, total in
+                            reportProgress(done, total)
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    func openCompletedDownload(id: UUID) {
+        guard let record = completedDownloads[id] else { return }
+        presentLocalDownload(url: record.url, forQuickLook: record.forQuickLook)
+    }
+
+    func pruneCompletedDownloadURLs() {
+        let activeIDs = Set(transferQueue.items.map(\.id))
+        let stale = completedDownloads.keys.filter { !activeIDs.contains($0) }
+        for id in stale {
+            if let removed = completedDownloads.removeValue(forKey: id) {
+                let stillReferenced = completedDownloads.values.contains { $0.url == removed.url }
+                if !stillReferenced && quickLookURL != removed.url && sharingFileURL?.url != removed.url {
+                    try? FileManager.default.removeItem(at: removed.url.deletingLastPathComponent())
+                }
+            }
+        }
+    }
+
+    func cleanupSessionPreviewDirectory() {
+        completedDownloads.removeAll()
+        try? FileManager.default.removeItem(at: sessionPreviewDir)
+    }
+
+    private func presentLocalDownload(url: URL, forQuickLook: Bool) {
+        if forQuickLook {
+            quickLookURL = url
+        } else {
+            sharingFileURL = IdentifiableSFTPFileURL(url: url)
+        }
+    }
+
+    private func uniqueLocalDownloadURL(for entry: SFTPDirectoryEntry, transferID: UUID) -> URL {
+        let digest = SHA256.hash(data: Data(entry.path.utf8))
+        let tag = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        let slot = String(transferID.uuidString.prefix(8)).lowercased()
+        return sessionPreviewDir
+            .appendingPathComponent("\(tag)-\(slot)", isDirectory: true)
+            .appendingPathComponent(entry.name, isDirectory: false)
+    }
+
+    /// Opens an isolated `MobileSFTPFDClient` for one transfer or preview read so cancellation
+    /// tears down ONLY this socket without impacting sibling transfers or directory browsing.
+    private nonisolated static func withDedicatedSFTPClient<T: Sendable>(
+        transport: MobileChannelTransport,
+        sshConfig: MobileBridgeSSHConfig,
+        peerNodeID: String?,
+        body: @Sendable (MobileSFTPFDClient) async throws -> T
+    ) async throws -> T {
+        let box = MobileSFTPCancellableClientBox()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
             let fd = try await MobileBridgeClient.shared.openSFTPSocketFD(
                 transport: transport,
                 sshConfig: sshConfig,
                 peerNodeID: peerNodeID
             )
-            let sftp = try await MobileSFTPFDClient.connect(socketFD: fd)
-            self.client = sftp
-            self.entries = try await sftp.listDirectory(targetPath)
-        } catch {
-            // Leave `errorMessage` untouched unless user performs another explicit action
-        }
-    }
-
-    func downloadEntry(_ entry: SFTPDirectoryEntry, forQuickLook: Bool) {
-        guard let client else { return }
-        transferTask?.cancel()
-        transferFraction = 0
-        activeTransferLabel = "正在下载 \(entry.name)…"
-
-        transferTask = Task {
-            let tempDir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("SSHMonSFTPPreview", isDirectory: true)
-            let localURL = tempDir.appendingPathComponent(entry.name)
-            do {
-                try await client.downloadFile(
-                    remotePath: entry.path,
-                    expectedSize: entry.size,
-                    localURL: localURL
-                ) { done, total in
-                    let frac = (total ?? 0) > 0 ? Double(done) / Double(total!) : 0
-                    Task { @MainActor in
-                        self.transferFraction = min(1.0, max(0, frac))
-                    }
-                }
-                await MainActor.run {
-                    self.activeTransferLabel = nil
-                    if forQuickLook {
-                        self.quickLookURL = localURL
-                    } else {
-                        self.sharingFileURL = IdentifiableSFTPFileURL(url: localURL)
-                    }
-                }
-            } catch is CancellationError {
-                await MainActor.run { self.activeTransferLabel = nil }
-            } catch {
-                guard !Task.isCancelled else {
-                    await MainActor.run { self.activeTransferLabel = nil }
-                    return
-                }
-                await MainActor.run {
-                    self.activeTransferLabel = nil
-                    self.errorMessage = error.localizedDescription
-                }
+            if Task.isCancelled {
+                _ = Darwin.close(fd)
+                throw CancellationError()
             }
-        }
-    }
-
-    func uploadPickedFiles(_ urls: [URL]) {
-        guard let client else { return }
-        let targetFolder = currentPath
-        transferTask?.cancel()
-        transferTask = Task {
-            for url in urls {
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                let fileName = url.lastPathComponent
-                let remoteDest = SFTPPath.join(targetFolder, fileName)
-                await MainActor.run {
-                    self.transferFraction = 0
-                    self.activeTransferLabel = "正在上传 \(fileName)…"
-                }
-                do {
-                    try await client.uploadFile(localURL: url, remotePath: remoteDest) { done, total in
-                        let frac = total > 0 ? Double(done) / Double(total) : 1.0
-                        Task { @MainActor in
-                            self.transferFraction = min(1.0, max(0, frac))
-                        }
-                    }
-                } catch is CancellationError {
-                    break
-                } catch {
-                    await MainActor.run { self.errorMessage = error.localizedDescription }
-                    break
-                }
+            let worker = try await MobileSFTPFDClient.connect(socketFD: fd)
+            guard box.attach(worker) else {
+                throw CancellationError()
             }
-            await MainActor.run { self.activeTransferLabel = nil }
-            await reloadDirectory()
+            defer {
+                box.clear()
+                worker.close()
+            }
+            return try await body(worker)
+        } onCancel: {
+            box.cancelAndClose()
         }
     }
 }
