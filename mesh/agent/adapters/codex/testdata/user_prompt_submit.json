@@ -1,0 +1,10 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_10",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "prompt": "Fix deploy script using password=supersecretpass and rerun unit tests"
+}

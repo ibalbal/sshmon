@@ -1,0 +1,14 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_03",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.4",
+  "permission_mode": "acceptEdits",
+  "tool_name": "apply_patch",
+  "tool_use_id": "call_patch_001",
+  "tool_input": {
+    "input": "*** Begin Patch\n*** Update File: mesh/main.go\n@@\n-const rawSourceSecret = \"SUPER_PRIVATE_SOURCE_LINE_DO_NOT_LEAK\"\n+const rawSourceSecret = \"UPDATED_SOURCE_LINE_DO_NOT_LEAK\"\n*** Add File: mesh/helper.go\n+package main\n*** End Patch\n"
+  }
+}

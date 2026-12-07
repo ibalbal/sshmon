@@ -1,0 +1,13 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_06",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PermissionRequest",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "tool_name": "exec_command",
+  "tool_input": {
+    "cmd": "curl -sS -H 'Authorization: Bearer tok_super_secret_12345' https://example.com/status"
+  }
+}

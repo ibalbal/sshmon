@@ -1,0 +1,14 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_02",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_use_id": "call_bash_tier_c_001",
+  "tool_input": {
+    "command": "GITHUB_TOKEN=ghp_1234567890abcdef123456 git push --force origin main"
+  }
+}

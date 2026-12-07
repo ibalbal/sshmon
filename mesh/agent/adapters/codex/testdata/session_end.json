@@ -1,0 +1,7 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "SessionEnd",
+  "reason": "other"
+}

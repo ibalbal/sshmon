@@ -1,0 +1,11 @@
+{
+  "turn_id": "turn_bad_1",
+  "transcript_path": null,
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "tool_name": "exec_command",
+  "tool_use_id": "call_missing_session",
+  "tool_input": {"cmd": "ls"}
+}

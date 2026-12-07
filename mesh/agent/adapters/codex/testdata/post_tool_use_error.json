@@ -1,0 +1,18 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_09",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "tool_name": "exec_command",
+  "tool_use_id": "call_shell_002",
+  "tool_input": {
+    "cmd": "npm run build"
+  },
+  "tool_response": {
+    "exit_code": 1,
+    "stderr": "fatal: auth failed with token=sk-live-secret1234567890"
+  }
+}

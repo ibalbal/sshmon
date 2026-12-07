@@ -1,0 +1,72 @@
+{
+  "id": "codex",
+  "agentKind": "codex",
+  "displayName": "OpenAI Codex CLI",
+  "binaryName": "codex",
+  "minVersion": "0.169.0",
+  "probeArgs": ["--version"],
+  "versionRegex": "(?m)^[ \\t]*codex(?:-cli)?[ \\t]+v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)[ \\t]*\\r?$",
+  "transportMode": "command_shim",
+  "timeoutUnit": "s",
+  "defaultTimeoutSec": 600,
+  "timeoutCeilingSec": 600,
+  "isolationMethod": "cli_config_inline_hooks",
+  "capabilities": {
+    "blockingApproval": true,
+    "readOnlyEvents": true,
+    "supportsWorkspaceScope": true,
+    "supportsSessionResume": true,
+    "failModeOnTimeout": "fail_open"
+  },
+  "defaultRiskRules": [
+    {
+      "ruleId": "codex.read",
+      "toolPattern": "read_file|view_image|read_mcp_resource|list_mcp_resources|list_mcp_resource_templates|Read",
+      "actionKind": "read",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "codex.search",
+      "toolPattern": "grep_search|glob|list_dir|tool_search|Glob|Grep|LS",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "codex.edit",
+      "toolPattern": "apply_patch|edit_file|write_file|Edit|Write",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "codex.shell",
+      "toolPattern": "Bash|exec_command|shell|shell_command|local_shell|write_stdin",
+      "actionKind": "shell",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "codex.network",
+      "toolPattern": "web_search|web_fetch|network_access|WebSearch|WebFetch",
+      "actionKind": "network",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "codex.permissions",
+      "toolPattern": "request_permissions",
+      "actionKind": "permissions",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "codex.mcp",
+      "toolPattern": "mcp__*",
+      "actionKind": "mcp",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    }
+  ]
+}

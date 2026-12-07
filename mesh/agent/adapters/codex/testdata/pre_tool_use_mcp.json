@@ -1,0 +1,19 @@
+{
+  "session_id": "019d6a00-1111-7000-8000-000000000001",
+  "turn_id": "turn_05",
+  "transcript_path": "/tmp/codex-sessions/019d6a00.jsonl",
+  "cwd": "/workspace/airtty",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-5.4",
+  "permission_mode": "default",
+  "agent_id": "subagent-1",
+  "agent_type": "worker",
+  "tool_name": "mcp__github__create_issue",
+  "tool_use_id": "call_mcp_001",
+  "tool_input": {
+    "repo": "acme/airtty",
+    "query": {"labels": ["bug", "p1"], "priority": 1},
+    "path": 42,
+    "url": "https://api.github.com/repos/acme/airtty/issues"
+  }
+}
