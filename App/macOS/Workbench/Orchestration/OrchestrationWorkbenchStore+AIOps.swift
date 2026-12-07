@@ -4,6 +4,60 @@ import SSHMonSSHMac
 
 /// Hot Handoff preparation and fail-closed read-only AIOps triage operations for `OrchestrationWorkbenchStore`.
 extension OrchestrationWorkbenchStore {
+    static let handoffBranchPrefix = "airtty/handoff-"
+
+    /// Validates an optional user-supplied handoff branch name matching Go `mesh/dispatch/handoff.go`:
+    /// requires `"airtty/handoff-"` prefix with non-empty suffix and safe git ref syntax.
+    static func isValidHandoffBranch(_ raw: String) -> Bool {
+        guard raw == raw.trimmingCharacters(in: .whitespacesAndNewlines),
+              raw.hasPrefix(handoffBranchPrefix),
+              raw.count > handoffBranchPrefix.count,
+              raw.utf8.count <= 128 else {
+            return false
+        }
+        let suffix = String(raw.dropFirst(handoffBranchPrefix.count))
+        guard !suffix.hasPrefix("/"), !raw.hasSuffix("/"), !raw.hasSuffix("."),
+              !raw.hasSuffix(".lock"), !raw.contains(".."), !raw.contains("//"), !raw.contains("@{") else {
+            return false
+        }
+        for scalar in raw.unicodeScalars {
+            let v = scalar.value
+            if v <= 0x20 || v >= 0x7F { return false }
+            if "~^:?*[\\".unicodeScalars.contains(scalar) { return false }
+        }
+        return true
+    }
+
+    /// Strips full 7-bit/8-bit ANSI CSI/OSC/DCS/SOS/PM/APC sequences (incl. `ESC[200~`/`ESC[201~`)
+    /// via `DiffAgentNoteFormatter.sanitizeForTerminal`, then fails closed (`nil`) on any embedded
+    /// line break (`\r`/`\n`/`U+2028`/`U+2029`), C0/DEL/C1 control char, or Unicode bidi override/isolate.
+    static func sanitizeAIOpsFixCommand(_ raw: String) -> String? {
+        let stripped = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
+        for scalar in stripped.unicodeScalars {
+            if isForbiddenControlOrBidiScalar(scalar) {
+                return nil
+            }
+        }
+        let trimmed = stripped.trimmingCharacters(in: .whitespaces)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func isValidSigningToken(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw == raw.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
+        return !raw.unicodeScalars.contains(where: isForbiddenControlOrBidiScalar)
+    }
+
+    private static func isForbiddenControlOrBidiScalar(_ scalar: UnicodeScalar) -> Bool {
+        let v = scalar.value
+        if v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v) || v == 0x2028 || v == 0x2029 {
+            return true
+        }
+        if v == 0x061C || v == 0x200E || v == 0x200F || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) {
+            return true
+        }
+        return false
+    }
+
     @discardableResult
     func prepareHandoff(
         repoRoot: String,
@@ -16,15 +70,20 @@ extension OrchestrationWorkbenchStore {
             lastError = "Mac App Store 沙盒版不支持本地守护进程热交接打包。"
             return nil
         }
+        if let branch, !branch.isEmpty, !Self.isValidHandoffBranch(branch) {
+            lastError = "交接分支名无效：必须以 airtty/handoff- 开头且为安全 Git 引用。"
+            return nil
+        }
         guard !isPreparingHandoff else { return nil }
         isPreparingHandoff = true
         lastError = nil
         defer { isPreparingHandoff = false }
         let safeKeys = HandoffEnvHintAllowlist.filterSafeKeys(envHintKeys ?? Array(selectedEnvHintKeys))
+        let normalizedBranch = (branch?.isEmpty == false) ? branch : nil
         let request = M4HandoffWorktreeRequest(
             repoRoot: repoRoot,
             targetNode: targetNodeId,
-            branch: branch,
+            branch: normalizedBranch,
             summary: summary,
             envHintKeys: safeKeys,
             suspendLocal: suspendLocalOnHandoff,
@@ -44,16 +103,21 @@ extension OrchestrationWorkbenchStore {
     }
 
     func toggleBotAutoTrigger(botID: String, enabled: Bool) async {
-        guard let idx = bots.firstIndex(where: { $0.id == botID }) else { return }
         guard !isMASBuild else {
             lastError = "Mac App Store 沙盒版不支持修改守护进程 AIOps Bot。"
             return
         }
-        var updated = bots[idx]
+        guard !savingBotIDs.contains(botID),
+              var updated = bots.first(where: { $0.id == botID }) else { return }
         updated.autoTriggerEnabled = enabled
+        savingBotIDs.insert(botID)
+        defer { savingBotIDs.remove(botID) }
         do {
             let saved = try await backend.saveAIOpsBot(updated)
-            bots[idx] = saved
+            // Re-lookup by ID after await so concurrent refreshAll() mutations never cause OOB or overwrite.
+            if let freshIdx = bots.firstIndex(where: { $0.id == botID }) {
+                bots[freshIdx] = saved
+            }
             statusNotice = saved.autoTriggerEnabled
                 ? "已为「\(saved.name)」开启自动触发（仍受 30 分钟冷却与只读白名单约束）。"
                 : "已关闭「\(saved.name)」自动触发（仅允许手动排查）。"
@@ -62,8 +126,8 @@ extension OrchestrationWorkbenchStore {
         }
     }
 
-    /// Dual-gate manual read-only AIOps triage: requires `allowReadOnlyTriageAgent == true`
-    /// AND validates every single command through `AIOpsReadOnlyCommandValidator`.
+    /// Dual-gate manual read-only AIOps triage: requires `allowReadOnlyTriageAgent == true`,
+    /// non-empty `nodeId`, and validates every command through `AIOpsReadOnlyCommandValidator`.
     @discardableResult
     func triggerManualTriage(
         bot: AIOpsBotConfig?,
@@ -77,6 +141,11 @@ extension OrchestrationWorkbenchStore {
         }
         guard allowReadOnlyTriageAgent else {
             lastError = "403 已拒绝：目标节点未开启签名自策略 NodeSelfPolicy.AllowReadOnlyTriageAgent。"
+            return nil
+        }
+        let trimmedNodeID = nodeId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedNodeID.isEmpty, Self.isValidSigningToken(trimmedNodeID) else {
+            lastError = "请填写有效的目标节点 ID。"
             return nil
         }
         let targetCommands = commands ?? [manualCommandDraft]
@@ -98,7 +167,7 @@ extension OrchestrationWorkbenchStore {
         do {
             let req = M4TriggerAIOpsTriageRequest(
                 botId: bot?.id,
-                nodeId: nodeId,
+                nodeId: trimmedNodeID,
                 metricKind: metricKind,
                 manual: true,
                 commands: targetCommands,
@@ -116,6 +185,12 @@ extension OrchestrationWorkbenchStore {
         } catch let MeshIPCError.apiError(code, msg) where code == 403 {
             lastError = "403 权限锁拦截：\(msg)"
             return nil
+        } catch let MeshIPCError.apiError(code, msg) where code == 404 {
+            lastError = "404 未找到指定的 AIOps Bot：\(msg)"
+            return nil
+        } catch let MeshIPCError.apiError(code, msg) where code == 429 {
+            lastError = "429 巡检触发频率或每日预算已达上限：\(msg)"
+            return nil
         } catch {
             lastError = error.localizedDescription
             return nil
@@ -128,11 +203,17 @@ extension OrchestrationWorkbenchStore {
             lastError = "安全策略拦截：修复命令必须启用 Ed25519 审批。"
             return
         }
+        guard Self.isValidSigningToken(card.id), Self.isValidSigningToken(card.nodeId) else {
+            lastError = "安全策略拦截：诊断卡 ID 或节点 ID 包含非法控制字符。"
+            return
+        }
+        guard let sanitizedCmd = Self.sanitizeAIOpsFixCommand(suggestion.command) else {
+            lastError = "安全策略拦截：修复命令为空或包含换行、控制字符或双向覆盖字符。"
+            return
+        }
         let now = nowMs()
-        let sanitizedCmd = DiffAgentNoteFormatter.sanitizeForTerminal(suggestion.command, allowNewlines: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !sanitizedCmd.isEmpty else {
-            lastError = "修复命令为空或包含非法控制字符。"
+        guard now > 0 else {
+            lastError = "签名载荷校验失败：系统时间戳无效。"
             return
         }
         let payload = "airtty-aiops-fix-v1:\n\(card.id)\n\(card.nodeId)\n\(sanitizedCmd)\n\(now)"
@@ -141,30 +222,34 @@ extension OrchestrationWorkbenchStore {
             cardId: card.id,
             nodeId: card.nodeId,
             suggestion: suggestion,
+            sanitizedCommand: sanitizedCmd,
             canonicalPayload: payload,
             createdAtUnixMs: now
         )
     }
 
     /// Signs the staged fix command with Ed25519 and pastes it safely into the terminal (NO auto-run).
+    /// Accepts `explicitDraft` so SwiftUI `.alert(..., presenting:)` synchronous dismissal never drops the action.
     @discardableResult
-    func confirmAndPastePendingFix() async -> Bool {
-        guard var draft = pendingFixApproval, draft.suggestion.requiresEd25519Approval else { return false }
+    func confirmAndPastePendingFix(_ explicitDraft: PendingAIOpsFixApproval? = nil) async -> Bool {
+        guard !isConfirmingFixApproval else { return false }
+        guard var draft = explicitDraft ?? pendingFixApproval, draft.suggestion.requiresEd25519Approval else { return false }
         guard !isMASBuild else {
+            pendingFixApproval = nil
             lastError = "Mac App Store 沙盒版不支持远端签名审批。"
             return false
         }
-        let safeCommand = DiffAgentNoteFormatter.sanitizeForTerminal(draft.suggestion.command, allowNewlines: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safeCommand.isEmpty else {
+        guard let safeCommand = Self.sanitizeAIOpsFixCommand(draft.sanitizedCommand) else {
             pendingFixApproval = nil
-            lastError = "修复命令包含非法控制字符，已拦截。"
+            lastError = "修复命令包含非法换行、控制字符或双向覆盖字符，已拦截。"
             return false
         }
+        isConfirmingFixApproval = true
+        pendingFixApproval = nil
+        defer { isConfirmingFixApproval = false }
         do {
             let (_, signature) = try await backend.signPayload(Data(draft.canonicalPayload.utf8))
             draft.signature = signature
-            pendingFixApproval = nil
             let delivered = onPasteFixToTerminal?(safeCommand) ?? false
             if delivered {
                 pastedFixCommandsCount += 1

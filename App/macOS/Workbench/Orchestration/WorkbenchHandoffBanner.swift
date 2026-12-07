@@ -81,7 +81,7 @@ struct WorkbenchHandoffBanner: View {
     private func pressureRow(node: NodeScoreResult, warning: NodePressureWarning) -> some View {
         let isCritical = warning.level == NodePressureWarning.levelCritical
         let tint = isCritical ? MonitorColor.coral : MonitorColor.copper
-        let sleepRecommended = warning.recommendedAction == NodePressureWarning.actionSleepIdleWorktree
+        let sleepRecommended = WorkbenchDAGStatusPalette.isSleepIdleWorktreeAction(warning.recommendedAction)
 
         return HStack(spacing: 10) {
             Image(systemName: isCritical ? "exclamationmark.triangle.fill" : "gauge.high")
@@ -143,10 +143,11 @@ struct WorkbenchHandoffBanner: View {
     }
 
     private func scorePill(score: Double) -> some View {
-        let tint: Color = score >= 75 ? MonitorColor.mint : (score >= 45 ? MonitorColor.copper : MonitorColor.coral)
+        let safeScore = score.isFinite ? min(100, max(0, score)) : 0
+        let tint: Color = safeScore >= 75 ? MonitorColor.mint : (safeScore >= 45 ? MonitorColor.copper : MonitorColor.coral)
         return HStack(spacing: 3) {
             Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 10))
-            Text(verbatim: "\(Int(score.rounded()))")
+            Text(verbatim: "\(Int(safeScore.rounded()))")
                 .font(.system(size: 10.5, weight: .bold, design: .monospaced))
                 .monospacedDigit()
         }

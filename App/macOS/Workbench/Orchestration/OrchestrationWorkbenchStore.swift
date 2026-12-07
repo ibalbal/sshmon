@@ -10,6 +10,7 @@ import SSHMonSSHMac
 @Observable
 final class OrchestrationWorkbenchStore {
     static let entryPlacementDefaultsKey = "workbench.orchestration.entryPlacement.v1"
+    static let maxPersonaMarkdownBytes = 64 * 1024
     static let layoutConfig = DAGLayoutConfiguration(
         nodeWidth: 204, nodeHeight: 82, horizontalSpacing: 76, verticalSpacing: 26, canvasPadding: 32
     )
@@ -17,6 +18,8 @@ final class OrchestrationWorkbenchStore {
     private let defaults: UserDefaults?
     let nowMs: () -> Int64
     let backend: OrchestrationBackend
+    @ObservationIgnored private var refreshGeneration: UInt64 = 0
+    @ObservationIgnored private var scoreGeneration: UInt64 = 0
 
     // N4 Entrypoint & presentation state (defaults strictly to collapsed at sidebar bottom)
     var entryPlacement: OrchestrationEntryPlacement {
@@ -37,6 +40,8 @@ final class OrchestrationWorkbenchStore {
     var selectedNodeID: String?
     var showLineagePanel = true
     var resolvingGateIDs: Set<String> = []
+    var cancelingRunIDs: Set<String> = []
+    var savingBotIDs: Set<String> = []
 
     // Node dispatch scoring & 30s sustained pressure warnings
     var requireGpu = false
@@ -61,9 +66,20 @@ final class OrchestrationWorkbenchStore {
     var incidents: [AIOpsIncidentRecord] = []
     var selectedBotID: String?
     var manualCommandDraft = "df -h"
-    var soulMarkdown = OrchestrationDemoFixtures.defaultSoulMarkdown
-    var memoryMarkdown = OrchestrationDemoFixtures.defaultMemoryMarkdown
+    var soulMarkdown = OrchestrationDemoFixtures.defaultSoulMarkdown {
+        didSet {
+            let clamped = Self.clampUTF8(soulMarkdown, maxBytes: Self.maxPersonaMarkdownBytes)
+            if clamped != soulMarkdown { soulMarkdown = clamped }
+        }
+    }
+    var memoryMarkdown = OrchestrationDemoFixtures.defaultMemoryMarkdown {
+        didSet {
+            let clamped = Self.clampUTF8(memoryMarkdown, maxBytes: Self.maxPersonaMarkdownBytes)
+            if clamped != memoryMarkdown { memoryMarkdown = clamped }
+        }
+    }
     var isRunningTriage = false
+    var isConfirmingFixApproval = false
     var pendingFixApproval: PendingAIOpsFixApproval?
     var pastedFixCommandsCount = 0
 
@@ -224,24 +240,41 @@ final class OrchestrationWorkbenchStore {
             rankedScores = NodeDispatchScorer.rank(nodeInputs, requireGpu: requireGpu)
             return
         }
+        refreshGeneration &+= 1
+        let gen = refreshGeneration
+        let gpuSnapshot = requireGpu
+        let inputsSnapshot = nodeInputs
         isLoading = true
         lastError = nil
-        defer { isLoading = false; hasLoaded = true }
+        defer {
+            if gen == refreshGeneration {
+                isLoading = false
+                hasLoaded = true
+            }
+        }
         do {
             let fetchedRuns = try await backend.listRuns()
+            guard gen == refreshGeneration, !Task.isCancelled else { return }
+            let scores = try await backend.scoreNodes(gpuSnapshot, inputsSnapshot)
+            guard gen == refreshGeneration, !Task.isCancelled else { return }
+            let aiops = try await backend.listAIOpsBots()
+            guard gen == refreshGeneration, !Task.isCancelled else { return }
             runs = fetchedRuns
             if selectedRunID == nil || !fetchedRuns.contains(where: { $0.id == selectedRunID }) {
                 selectedRunID = fetchedRuns.first?.id
             }
-            rankedScores = try await backend.scoreNodes(requireGpu, nodeInputs)
-            let aiops = try await backend.listAIOpsBots()
+            if gpuSnapshot == requireGpu {
+                rankedScores = scores
+            }
             bots = aiops.bots
             incidents = aiops.incidents
             if selectedBotID == nil || !bots.contains(where: { $0.id == selectedBotID }) {
                 selectedBotID = bots.first?.id
             }
         } catch {
-            lastError = error.localizedDescription
+            if gen == refreshGeneration, !Task.isCancelled {
+                lastError = error.localizedDescription
+            }
         }
     }
 
@@ -252,15 +285,28 @@ final class OrchestrationWorkbenchStore {
 
     func setRequireGpu(_ required: Bool) async {
         requireGpu = required
-        rankedScores = NodeDispatchScorer.rank(nodeInputs, requireGpu: required)
+        scoreGeneration &+= 1
+        let gen = scoreGeneration
+        let inputsSnapshot = nodeInputs
+        rankedScores = NodeDispatchScorer.rank(inputsSnapshot, requireGpu: required)
         guard !isMASBuild, !isDemo else { return }
-        do { rankedScores = try await backend.scoreNodes(required, nodeInputs) }
-        catch { lastError = error.localizedDescription }
+        do {
+            let ranked = try await backend.scoreNodes(required, inputsSnapshot)
+            guard gen == scoreGeneration, !Task.isCancelled else { return }
+            rankedScores = ranked
+        } catch {
+            if gen == scoreGeneration, !Task.isCancelled {
+                lastError = error.localizedDescription
+            }
+        }
     }
 
     func cancelSelectedRun() async {
         guard let run = selectedRun, !run.status.isTerminal else { return }
         guard !isMASBuild else { lastError = "Mac App Store 沙盒版不支持取消远端编排任务。"; return }
+        guard !cancelingRunIDs.contains(run.id) else { return }
+        cancelingRunIDs.insert(run.id)
+        defer { cancelingRunIDs.remove(run.id) }
         do {
             let updated = try await backend.cancelRun(run.id)
             if let idx = runs.firstIndex(where: { $0.id == run.id }) {
@@ -287,8 +333,8 @@ final class OrchestrationWorkbenchStore {
             lastError = "签名载荷校验失败：系统时间戳无效。"
             return false
         }
-        guard selectedOption.count <= 128, selectedOption.utf8.count <= 256 else {
-            lastError = "签名载荷校验失败：选项文本超出长度上限。"
+        guard selectedOption.unicodeScalars.count <= 128, selectedOption.utf8.count <= 256 else {
+            lastError = "签名载荷校验失败：选项文本超出长度上限（≤ 128 字符 / 256 字节）。"
             return false
         }
         guard gate.status == .pending else {
@@ -296,7 +342,7 @@ final class OrchestrationWorkbenchStore {
             return false
         }
         if gate.expiresAtUnixMs > 0, now >= gate.expiresAtUnixMs {
-            applyGateStatusLocally(gateId: gate.id, status: .expired)
+            applyGateExpiredLocally(gateId: gate.id)
             lastError = "该门控已超时失效（410 已过期），已按安全默认拒绝。"
             return false
         }
@@ -331,7 +377,7 @@ final class OrchestrationWorkbenchStore {
             lastError = "门控已被其他终端抢先处理（409）：\(message)"
             return false
         } catch let MeshIPCError.apiError(code, message) where code == 410 {
-            applyGateStatusLocally(gateId: gate.id, status: .expired)
+            applyGateExpiredLocally(gateId: gate.id)
             lastError = "门控已过期失效（410）：\(message)"
             return false
         } catch {
@@ -340,10 +386,18 @@ final class OrchestrationWorkbenchStore {
         }
     }
 
-    private func applyGateStatusLocally(gateId: String, status: DecisionGateStatus) {
+    private func applyGateExpiredLocally(gateId: String) {
         for rIdx in runs.indices {
-            if let gIdx = runs[rIdx].gates.firstIndex(where: { $0.id == gateId }) {
-                runs[rIdx].gates[gIdx].status = status
+            guard let gIdx = runs[rIdx].gates.firstIndex(where: { $0.id == gateId }) else { continue }
+            runs[rIdx].gates[gIdx].status = .expired
+            if let nodeId = runs[rIdx].gates[gIdx].nodeId,
+               let nIdx = runs[rIdx].nodes.firstIndex(where: { $0.id == nodeId }),
+               runs[rIdx].nodes[nIdx].status == .waitingGate {
+                // Parity with Go mesh/dispatch/dag.go:1135 — expired waiting gate transitions node to `.needsAttention`.
+                runs[rIdx].nodes[nIdx].status = .needsAttention
+            }
+            if !runs[rIdx].status.isTerminal {
+                runs[rIdx].status = .needsAttention
             }
         }
     }
@@ -360,12 +414,39 @@ final class OrchestrationWorkbenchStore {
             existing.decisionSignature = resolved.decisionSignature
             runs[rIdx].gates[gIdx] = existing
             if let nodeId = existing.nodeId, let nIdx = runs[rIdx].nodes.firstIndex(where: { $0.id == nodeId }) {
-                runs[rIdx].nodes[nIdx].status = resolved.status == .approved ? .running : .failed
+                switch resolved.status {
+                case .approved: runs[rIdx].nodes[nIdx].status = .running
+                case .rejected: runs[rIdx].nodes[nIdx].status = .failed
+                case .expired: runs[rIdx].nodes[nIdx].status = .needsAttention
+                case .pending: break
+                }
             }
-            if !runs[rIdx].gates.contains(where: { $0.status == .pending }) {
-                runs[rIdx].status = resolved.status == .approved ? .running : .needsAttention
+            let hasPending = runs[rIdx].gates.contains { $0.status == .pending }
+            let hasProblemGate = runs[rIdx].gates.contains { $0.status == .rejected || $0.status == .expired }
+            let hasProblemNode = runs[rIdx].nodes.contains { $0.status == .failed || $0.status == .needsAttention }
+            if hasPending {
+                runs[rIdx].status = .waitingGate
+            } else if hasProblemGate || hasProblemNode {
+                runs[rIdx].status = .needsAttention
+            } else if resolved.status == .approved {
+                runs[rIdx].status = .running
             }
         }
+    }
+
+    /// Clamps UTF-8 text to `maxBytes` cleanly on a Unicode scalar boundary (never splits multibyte scalars).
+    static func clampUTF8(_ text: String, maxBytes: Int) -> String {
+        guard maxBytes > 0 else { return "" }
+        guard text.utf8.count > maxBytes else { return text }
+        var out = String.UnicodeScalarView()
+        var used = 0
+        for scalar in text.unicodeScalars {
+            let cost = scalar.utf8.count
+            if used + cost > maxBytes { break }
+            out.append(scalar)
+            used += cost
+        }
+        return String(out)
     }
 
     private static func describeSigningError(_ error: DecisionGateSigningError) -> String {

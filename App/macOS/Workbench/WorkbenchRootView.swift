@@ -278,6 +278,16 @@ struct WorkbenchRootView: View {
             )
             .withAppLanguageEnvironment()
         }
+        .onAppear {
+            if !model.isDemo {
+                orchStore.allowReadOnlyTriageAgent = model.meshController.status.selfPolicy.allowReadOnlyTriageAgent
+            }
+        }
+        .onChange(of: model.meshController.status.selfPolicy.allowReadOnlyTriageAgent) { _, allowed in
+            if !model.isDemo {
+                orchStore.allowReadOnlyTriageAgent = allowed
+            }
+        }
     }
 
     private func mainStage(orchStore: OrchestrationWorkbenchStore) -> some View {

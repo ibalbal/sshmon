@@ -14,13 +14,18 @@ struct AIOpsDiagnosticCardView: View {
     private var outerRadius: CGFloat { 14 }
     private var innerRadius: CGFloat { WorkbenchMotion.concentricRadius(outer: outerRadius, padding: 6, minimum: 6) }
 
+    private var clampedConfidence: Double {
+        guard card.confidence.isFinite else { return 0.0 }
+        return min(1.0, max(0.0, card.confidence))
+    }
+
     private var confidencePercent: Int {
-        Int((min(1.0, max(0.0, card.confidence)) * 100.0).rounded())
+        Int((clampedConfidence * 100.0).rounded())
     }
 
     private var confidenceTint: Color {
-        if card.confidence >= 0.75 { return MonitorColor.mint }
-        if card.confidence >= 0.45 { return MonitorColor.copper }
+        if clampedConfidence >= 0.75 { return MonitorColor.mint }
+        if clampedConfidence >= 0.45 { return MonitorColor.copper }
         return MonitorColor.coral
     }
 
@@ -135,7 +140,7 @@ struct AIOpsDiagnosticCardView: View {
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(confidenceTint)
-                ProgressView(value: card.confidence, total: 1.0)
+                ProgressView(value: clampedConfidence, total: 1.0)
                     .tint(confidenceTint)
                     .frame(width: 68)
                     .controlSize(.small)
@@ -162,11 +167,12 @@ struct AIOpsDiagnosticCardView: View {
 
             ForEach(Array(card.suggestedFixCommands.enumerated()), id: \.offset) { _, fix in
                 let riskTint = WorkbenchDAGStatusPalette.tint(for: fix.riskLevel)
+                let sanitized = OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand(fix.command)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
-                        Text(verbatim: "$ \(fix.command)")
+                        Text(verbatim: sanitized.map { "$ \($0)" } ?? "已拦截：命令含非法换行、控制或双向字符")
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(MonitorColor.text)
+                            .foregroundStyle(sanitized == nil ? MonitorColor.coral : MonitorColor.text)
                             .lineLimit(2)
                             .textSelection(.enabled)
                         Spacer(minLength: 4)
@@ -193,6 +199,7 @@ struct AIOpsDiagnosticCardView: View {
                         .buttonStyle(.bordered)
                         .tint(MonitorColor.copper)
                         .controlSize(.small)
+                        .disabled(sanitized == nil)
                     }
                 }
                 .padding(8)

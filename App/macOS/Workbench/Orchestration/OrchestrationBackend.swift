@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import SSHMonCore
 import SSHMonSSHMac
@@ -32,11 +33,13 @@ enum OrchestrationDestination: String, CaseIterable, Identifiable, Equatable, Se
 }
 
 /// Pending Ed25519 approval record before an AIOps remediation command may ever be pasted to a terminal.
+/// `sanitizedCommand` guarantees preview == signed == pasted (zero raw ANSI/control/bidi chars).
 struct PendingAIOpsFixApproval: Identifiable, Equatable, Sendable {
     let id: String
     let cardId: String
     let nodeId: String
     let suggestion: AIOpsFixSuggestion
+    let sanitizedCommand: String
     let canonicalPayload: String
     let createdAtUnixMs: Int64
     var signature: String?
@@ -64,15 +67,18 @@ struct OrchestrationBackend: Sendable {
         #endif
     }
 
+    static let maxIdentityFileBytes = 64 * 1024
+
     /// Loads the daemon's registered 64-byte Ed25519 key & `nodeId` from `identity.json`
-    /// (matching Go `mesh/netd` `persistedIdentity` byte-for-byte); fails closed when absent.
+    /// using `O_RDONLY | O_NOFOLLOW | O_CLOEXEC`, `fstat` regular-file verification, and a `<= 64 KiB` cap
+    /// (matching Go `mesh/netd` `persistedIdentity` byte-for-byte); fails closed with `401` on any defect.
     static func loadRegisteredEd25519Identity(stateDirectory: URL?) throws -> (nodeId: String, key: Curve25519.Signing.PrivateKey) {
         guard let dir = stateDirectory else {
             throw MeshIPCError.apiError(statusCode: 401, message: "未找到本机 Ed25519 节点身份目录。")
         }
         let fileURL = dir.appendingPathComponent("identity.json")
-        guard let data = try? Data(contentsOf: fileURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let data = try readRegularFileNoFollow(path: fileURL.path, maxBytes: maxIdentityFileBytes)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let nodeId = (json["nodeId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !nodeId.isEmpty,
               let rawB64 = json["privateKey"] as? String,
@@ -80,11 +86,75 @@ struct OrchestrationBackend: Sendable {
               rawBytes.count == 64 || rawBytes.count == 32 else {
             throw MeshIPCError.apiError(statusCode: 401, message: "未找到有效的已注册 Ed25519 密钥 (identity.json)，请先登录组网节点。")
         }
-        let key = try Curve25519.Signing.PrivateKey(rawRepresentation: rawBytes.prefix(32))
+        let key: Curve25519.Signing.PrivateKey
+        do {
+            key = try Curve25519.Signing.PrivateKey(rawRepresentation: rawBytes.prefix(32))
+        } catch {
+            throw MeshIPCError.apiError(statusCode: 401, message: "本机 Ed25519 私钥初始化失败。")
+        }
         if rawBytes.count == 64, key.publicKey.rawRepresentation != rawBytes.suffix(32) {
             throw MeshIPCError.apiError(statusCode: 401, message: "本机 Ed25519 公私钥校验不匹配。")
         }
+        if let rawPub = json["publicKey"] as? String {
+            let trimmedPub = rawPub.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedPub.isEmpty {
+                guard let pubBytes = decodeBase64Flexible(trimmedPub),
+                      pubBytes.count == 32,
+                      pubBytes == key.publicKey.rawRepresentation else {
+                    throw MeshIPCError.apiError(statusCode: 401, message: "本机 Ed25519 identity.json publicKey 校验不匹配。")
+                }
+            }
+        } else if let otherPub = json["publicKey"], !(otherPub is NSNull) {
+            throw MeshIPCError.apiError(statusCode: 401, message: "本机 Ed25519 identity.json publicKey 字段类型无效。")
+        }
         return (nodeId, key)
+    }
+
+    /// Reads a regular file atomically without following symlinks (`O_NOFOLLOW`) and bounded to `maxBytes`.
+    static func readRegularFileNoFollow(path: String, maxBytes: Int) throws -> Data {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0 {
+            let err = errno
+            if err == ELOOP {
+                throw MeshIPCError.apiError(statusCode: 401, message: "拒绝从符号链接读取 identity.json。")
+            }
+            if err == ENOENT {
+                throw MeshIPCError.apiError(statusCode: 401, message: "未找到已注册的本机 Ed25519 密钥 (identity.json)，请先登录组网节点。")
+            }
+            throw MeshIPCError.apiError(statusCode: 401, message: "无法安全读取 identity.json (errno=\(err))。")
+        }
+        defer { _ = Darwin.close(fd) }
+
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw MeshIPCError.apiError(statusCode: 401, message: "无法校验 identity.json 文件属性。")
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw MeshIPCError.apiError(statusCode: 401, message: "拒绝读取非常规文件类型的 identity.json。")
+        }
+        guard st.st_size >= 0 && st.st_size <= Int64(maxBytes) else {
+            throw MeshIPCError.apiError(statusCode: 401, message: "identity.json 超出 64 KiB 安全大小上限。")
+        }
+
+        var output = Data()
+        output.reserveCapacity(min(Int(st.st_size), maxBytes))
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = Darwin.read(fd, &buffer, buffer.count)
+            if count > 0 {
+                if output.count + count > maxBytes {
+                    throw MeshIPCError.apiError(statusCode: 401, message: "identity.json 超出 64 KiB 安全大小上限。")
+                }
+                output.append(contentsOf: buffer[0..<count])
+            } else if count == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw MeshIPCError.apiError(statusCode: 401, message: "读取 identity.json 失败 (errno=\(errno))。")
+            }
+        }
+        return output
     }
 
     private static func decodeBase64Flexible(_ value: String) -> Data? {

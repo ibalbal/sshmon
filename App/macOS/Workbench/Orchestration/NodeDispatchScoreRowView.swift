@@ -43,7 +43,8 @@ struct NodeDispatchScoreRowView: View {
 
                     Spacer()
 
-                    Text(verbatim: result.eligible ? String(format: "%.1f", result.score) : "不可选")
+                    let safeScore = result.score.isFinite ? min(100, max(0, result.score)) : 0
+                    Text(verbatim: result.eligible ? String(format: "%.1f", safeScore) : "不可选")
                         .font(.system(size: 12.5, weight: .bold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(scoreTint)
@@ -85,15 +86,19 @@ struct NodeDispatchScoreRowView: View {
         .disabled(!result.eligible)
     }
 
+    private func clampPart(_ value: Double) -> Double {
+        value.isFinite ? min(100, max(0, value)) : 0
+    }
+
     private func weightedBar(_ b: NodeScoreBreakdown, eligible: Bool) -> some View {
         GeometryReader { geo in
             let w = max(1, geo.size.width)
             HStack(spacing: 1) {
-                MonitorColor.mint.frame(width: w * CGFloat(max(0, b.cpu)) / 100)
-                MonitorColor.blue.frame(width: w * CGFloat(max(0, b.memory)) / 100)
-                SettingsPalette.tier2Teal.frame(width: w * CGFloat(max(0, b.disk)) / 100)
-                SettingsPalette.tierLocalIndigo.frame(width: w * CGFloat(max(0, b.gpu)) / 100)
-                MonitorColor.copper.frame(width: w * CGFloat(max(0, b.latency)) / 100)
+                MonitorColor.mint.frame(width: w * CGFloat(clampPart(b.cpu)) / 100)
+                MonitorColor.blue.frame(width: w * CGFloat(clampPart(b.memory)) / 100)
+                SettingsPalette.tier2Teal.frame(width: w * CGFloat(clampPart(b.disk)) / 100)
+                SettingsPalette.tierLocalIndigo.frame(width: w * CGFloat(clampPart(b.gpu)) / 100)
+                MonitorColor.copper.frame(width: w * CGFloat(clampPart(b.latency)) / 100)
                 Spacer(minLength: 0)
             }
             .background(SettingsPalette.field)
@@ -106,7 +111,7 @@ struct NodeDispatchScoreRowView: View {
     private func metricTag(_ label: String, _ value: Double, _ tint: Color) -> some View {
         HStack(spacing: 3) {
             Circle().fill(tint).frame(width: 5, height: 5)
-            Text(verbatim: "\(label) \(Int(value.rounded()))")
+            Text(verbatim: "\(label) \(Int(clampPart(value).rounded()))")
                 .font(.system(size: 10, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(MonitorColor.secondary)

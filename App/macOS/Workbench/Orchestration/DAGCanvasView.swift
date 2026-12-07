@@ -36,6 +36,12 @@ struct DAGCanvasView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .focusable()
+            .onKeyPress(.leftArrow) { moveSelection(waveDelta: -1, rowDelta: 0); return .handled }
+            .onKeyPress(.rightArrow) { moveSelection(waveDelta: 1, rowDelta: 0); return .handled }
+            .onKeyPress(.upArrow) { moveSelection(waveDelta: 0, rowDelta: -1); return .handled }
+            .onKeyPress(.downArrow) { moveSelection(waveDelta: 0, rowDelta: 1); return .handled }
+            .onKeyPress(.return) { drillSelectedNode(); return .handled }
 
             if let run = store.selectedRun, let node = store.selectedNode {
                 SettingsPalette.divider.frame(width: 0.75)
@@ -53,12 +59,6 @@ struct DAGCanvasView: View {
                 .frame(width: 300)
             }
         }
-        .focusable()
-        .onKeyPress(.leftArrow) { moveSelection(waveDelta: -1, rowDelta: 0); return .handled }
-        .onKeyPress(.rightArrow) { moveSelection(waveDelta: 1, rowDelta: 0); return .handled }
-        .onKeyPress(.upArrow) { moveSelection(waveDelta: 0, rowDelta: -1); return .handled }
-        .onKeyPress(.downArrow) { moveSelection(waveDelta: 0, rowDelta: 1); return .handled }
-        .onKeyPress(.return) { drillSelectedNode(); return .handled }
     }
 
     private var runToolbar: some View {
@@ -169,7 +169,7 @@ struct DAGCanvasView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
         case let .success(layout):
-            let nodesByID = Dictionary(uniqueKeysWithValues: run.nodes.map { ($0.id, $0) })
+            let nodesByID = Dictionary(run.nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
             let hasRunningEdge = layout.edges.contains { nodesByID[$0.to]?.status == .running }
 
             GeometryReader { geo in

@@ -78,6 +78,7 @@ struct DAGNodeInspectorView: View {
                     DecisionGateCardView(gate: gate, isResolving: isResolvingGate) { allow, option, reason in
                         onResolveGate(gate, allow, option, reason)
                     }
+                    .id(gate.id)
                 }
 
                 HStack(spacing: 8) {

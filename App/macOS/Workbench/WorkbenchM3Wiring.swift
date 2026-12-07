@@ -151,9 +151,6 @@ extension AppModel {
     var workbenchOrchestrationStore: OrchestrationWorkbenchStore {
         let wb = workbenchState
         if let existing = wb.orchestrationStore {
-            if !isDemo {
-                existing.allowReadOnlyTriageAgent = meshController.status.selfPolicy.allowReadOnlyTriageAgent
-            }
             return existing
         }
         let backend: OrchestrationBackend

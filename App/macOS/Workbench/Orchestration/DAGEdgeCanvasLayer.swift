@@ -12,7 +12,8 @@ struct DAGEdgeCanvasLayer: View {
         if animateRunning {
             TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
                 let cycle = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-                canvas(dashPhase: CGFloat(cycle) * -18.0, dashedRunning: true)
+                // -22pt == -2 * (dash 6 + gap 5) for a seamless continuous dash loop.
+                canvas(dashPhase: CGFloat(cycle) * -22.0, dashedRunning: true)
             }
         } else {
             canvas(dashPhase: 0, dashedRunning: false)

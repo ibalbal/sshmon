@@ -50,18 +50,15 @@ struct AIOpsBotsView: View {
             isPresented: Binding(
                 get: { store.pendingFixApproval != nil },
                 set: { if !$0 { store.pendingFixApproval = nil } }
-            )
-        ) {
+            ),
+            presenting: store.pendingFixApproval
+        ) { draft in
             Button(role: .cancel) { store.pendingFixApproval = nil } label: { Text(verbatim: "取消") }
             Button {
-                Task { _ = await store.confirmAndPastePendingFix() }
-            } label: {
-                Text(verbatim: "签名并粘贴到终端")
-            }
-        } message: {
-            if let draft = store.pendingFixApproval {
-                Text(verbatim: "将对以下建议命令执行 Ed25519 签名确认，并以安全 bracketed-paste 方式粘贴到终端（不会自动按下回车执行）：\n\n$ \(draft.suggestion.command)\n\n节点：@\(draft.nodeId)")
-            }
+                Task { _ = await store.confirmAndPastePendingFix(draft) }
+            } label: { Text(verbatim: "签名并粘贴到终端") }
+        } message: { draft in
+            Text(verbatim: "将对以下已净化命令执行 Ed25519 签名确认，并以安全方式粘贴到终端（不会自动按下回车执行）：\n\n$ \(draft.sanitizedCommand)\n\n节点：@\(draft.nodeId)")
         }
         .onAppear {
             if let firstNode = store.rankedScores.first?.nodeId, !firstNode.isEmpty {
@@ -248,33 +245,36 @@ struct AIOpsBotsView: View {
     private var personaMemorySection: some View {
         DisclosureGroup(isExpanded: $showPersonaEditor) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(verbatim: "以下平面文件仅保存脱敏基线与排查守则，请勿写入密钥或 Token。")
+                Text(verbatim: "平面文件上限 64 KiB，仅保存脱敏基线与排查守则，请勿写入密钥或 Token。")
                     .font(.system(size: 10)).foregroundStyle(MonitorColor.copper)
-                markdownEditorBlock("SOUL.md", text: $store.soulMarkdown)
-                markdownEditorBlock("MEMORY.md（只读脱敏摘要）", text: $store.memoryMarkdown)
+                HStack {
+                    Text(verbatim: "SOUL.md").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(MonitorColor.secondary)
+                    Spacer()
+                    Text(verbatim: "\(store.soulMarkdown.utf8.count) / 65536 B").font(.system(size: 10, design: .monospaced)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
+                }
+                TextEditor(text: $store.soulMarkdown)
+                    .font(.system(size: 11, design: .monospaced)).frame(height: 76).scrollContentBackground(.hidden).padding(6)
+                    .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75) }
+                HStack {
+                    Text(verbatim: "MEMORY.md（只读脱敏摘要）").font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(MonitorColor.secondary)
+                    Spacer()
+                    Text(verbatim: "\(store.memoryMarkdown.utf8.count) / 65536 B").font(.system(size: 10, design: .monospaced)).monospacedDigit().foregroundStyle(SettingsPalette.tertiaryText)
+                }
+                ScrollView(.vertical) {
+                    Text(verbatim: store.memoryMarkdown).font(.system(size: 11, design: .monospaced)).foregroundStyle(MonitorColor.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                }
+                .frame(height: 76).padding(6)
+                .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75) }
             }
             .padding(.top, 6)
         } label: {
             Label("SOUL.md / MEMORY.md 平面记忆（脱敏）", systemImage: "doc.plaintext")
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(MonitorColor.text)
         }
-        .padding(10)
-        .modifier(WorkbenchSolidCard(cornerRadius: 11))
-    }
-
-    private func markdownEditorBlock(_ title: String, text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: title)
-                .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                .foregroundStyle(MonitorColor.secondary)
-            TextEditor(text: text)
-                .font(.system(size: 11, design: .monospaced))
-                .frame(height: 80)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75) }
-        }
+        .padding(10).modifier(WorkbenchSolidCard(cornerRadius: 11))
     }
 
     private var diagnosticFeedColumn: some View {

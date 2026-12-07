@@ -12,13 +12,18 @@ struct DecisionGateCardView: View {
     @Namespace private var optionNamespace
     @State private var selectedOption = ""
     @State private var reasonDraft = ""
+    @State private var locallyExpired = false
 
     private var outerRadius: CGFloat { 14 }
     private var innerRadius: CGFloat { WorkbenchMotion.concentricRadius(outer: outerRadius, padding: 6, minimum: 6) }
 
+    private var shouldTickCountdown: Bool {
+        gate.status == .pending && gate.expiresAtUnixMs > 0 && !locallyExpired
+    }
+
     var body: some View {
         Group {
-            if gate.status == .pending {
+            if shouldTickCountdown {
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     cardBody(at: context.date)
                 }
@@ -26,11 +31,20 @@ struct DecisionGateCardView: View {
                 cardBody(at: Date())
             }
         }
-        .onAppear {
-            if selectedOption.isEmpty, let first = gate.options.first {
-                selectedOption = first
-            }
-        }
+        .onAppear { resetDraftForGate() }
+        .onChange(of: gate.id) { _, _ in resetDraftForGate() }
+        .onChange(of: gate.expiresAtUnixMs) { _, _ in syncInitialExpiry() }
+    }
+
+    private func resetDraftForGate() {
+        selectedOption = gate.options.first ?? ""
+        reasonDraft = ""
+        syncInitialExpiry()
+    }
+
+    private func syncInitialExpiry() {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        locallyExpired = gate.status == .expired || (gate.expiresAtUnixMs > 0 && nowMs >= gate.expiresAtUnixMs)
     }
 
     private func cardBody(at now: Date) -> some View {
@@ -88,6 +102,9 @@ struct DecisionGateCardView: View {
             cornerRadius: outerRadius,
             borderColor: statusTint(isExpired: isExpired).opacity(0.45)
         ))
+        .onChange(of: isExpired) { _, expired in
+            if expired && !locallyExpired { locallyExpired = true }
+        }
     }
 
     private func header(remainingSec: Int, isExpired: Bool) -> some View {

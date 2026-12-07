@@ -96,12 +96,16 @@ enum WorkbenchDAGStatusPalette {
         }
     }
 
+    static func isSleepIdleWorktreeAction(_ action: String) -> Bool {
+        action == NodePressureWarning.actionSleepIdleWorktree || action == "sleep_oldest_idle_worktree"
+    }
+
     static func rejectReasonLabel(_ code: String) -> String {
         switch code {
         case "offline": return "离线"
-        case "low_disk": return "磁盘 < 2 GB"
-        case "low_memory": return "内存 < 512 MB"
-        case "cpu_saturated": return "CPU ≥ 98%"
+        case "low_disk", "free_disk_below_2gib": return "磁盘 < 2 GB"
+        case "low_memory", "free_mem_below_512mib": return "内存 < 512 MB"
+        case "cpu_saturated", "cpu_load_saturated": return "CPU ≥ 98%"
         case "gpu_required": return "缺少 GPU"
         default: return code
         }
