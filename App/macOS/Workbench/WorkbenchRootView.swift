@@ -87,6 +87,14 @@ struct WorkbenchRootView: View {
         return nil
     }
 
+    private var companionDrawerWidth: CGFloat {
+        switch state.companionTab {
+        case .diff: return 520
+        case .sourceControl, .checks: return 340
+        case .files, .telemetry: return 288
+        }
+    }
+
     var body: some View {
         let allApprovals = model.allWorkbenchPendingApprovals
         VStack(spacing: 0) {
@@ -94,6 +102,7 @@ struct WorkbenchRootView: View {
                 pendingCount: allApprovals.count,
                 sidebarVisible: $state.sidebarVisible,
                 companionVisible: $state.companionVisible,
+                autopilotVisible: state.autopilotVisible,
                 onOpenInbox: {
                     state.sidebarVisible = true
                     state.inboxExpanded = true
@@ -103,6 +112,12 @@ struct WorkbenchRootView: View {
                 },
                 onOpenQuickLauncher: {
                     model.presentWorkbenchQuickLauncher(for: activeNode.id)
+                },
+                onToggleAutopilot: {
+                    state.autopilotVisible.toggle()
+                },
+                onOpenWorktrees: {
+                    state.worktreeSheetPresented = true
                 }
             )
             SettingsPalette.divider.frame(height: 0.75)
@@ -147,7 +162,7 @@ struct WorkbenchRootView: View {
                         activeRemoteTerminal: activeRemoteTerminal,
                         onCollapse: { state.companionVisible = false }
                     )
-                    .frame(width: 288)
+                    .frame(width: companionDrawerWidth)
                 }
             }
         }
@@ -181,10 +196,36 @@ struct WorkbenchRootView: View {
             )
             .withAppLanguageEnvironment()
         }
+        .sheet(isPresented: $state.worktreeSheetPresented) {
+            WorktreeManagerSheet(
+                store: model.workbenchWorktreeStore,
+                nodes: nodes,
+                onCloseSheet: { state.worktreeSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
+        .sheet(item: $state.pendingTrustConfigDraft) { draft in
+            WorktreeTrustConfigSheet(
+                draft: draft,
+                onTrustAndSave: { accepted in
+                    _ = model.workbenchWorktreeStore.trustAndSave(accepted)
+                    state.pendingTrustConfigDraft = nil
+                },
+                onOpenReadOnly: { rejected in
+                    model.workbenchWorktreeStore.openReadOnly(rejected)
+                    state.pendingTrustConfigDraft = nil
+                }
+            )
+            .withAppLanguageEnvironment()
+        }
     }
 
     private var mainStage: some View {
         VStack(spacing: 0) {
+            if state.autopilotVisible {
+                WorkbenchAutopilotOverlayStrip(store: model.workbenchAutopilotStore, nodes: nodes)
+            }
+
             if let approval = activePendingApproval {
                 WorkbenchInlineApprovalBar(approval: approval) { decision in
                     model.resolveWorkbenchApproval(approval, decision: decision)
@@ -269,6 +310,7 @@ struct WorkbenchRootView: View {
                 node: activeNode,
                 hostState: activeHostState,
                 autoApprovedCount: state.autoApprovedCount,
+                quotaSnapshot: state.activeQuotaSnapshot,
                 onTapAutoApprovalAudit: {
                     model.presentWorkbenchAuditSheet()
                 },

@@ -311,6 +311,7 @@ final class AutopilotWorkbenchStore {
         activeRunID = nil
         isStartingRun = false
         isLaunchingRace = false
+        isMergingOrOpeningPR = false
         isEditingPlan = false
         if var draft = planDraft {
             for index in draft.subtasks.indices {

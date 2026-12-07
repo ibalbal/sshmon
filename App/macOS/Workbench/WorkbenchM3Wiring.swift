@@ -1,0 +1,204 @@
+import Foundation
+import SSHMonCore
+import SSHMonPersistence
+import SSHMonSSHMac
+
+/// Lazily opens `WorkspaceStore` (SQLite schema v2 `diff_comments`) on first diff comment
+/// operation, falling back to `InMemoryDiffCommentPersistence` in demo mode or on open error.
+actor LazyWorkspaceDiffCommentPersistence: DiffCommentPersisting {
+    private let databaseURL: URL?
+    private let fallback = InMemoryDiffCommentPersistence()
+    private var resolved: (any DiffCommentPersisting)?
+
+    init(databaseURL: URL?) {
+        self.databaseURL = databaseURL
+    }
+
+    private func backend() async -> any DiffCommentPersisting {
+        if let resolved { return resolved }
+        guard let databaseURL else {
+            resolved = fallback
+            return fallback
+        }
+        do {
+            let store = try await WorkspaceStore.open(url: databaseURL)
+            let adapter = WorkspaceStoreDiffCommentPersistence(store: store)
+            resolved = adapter
+            return adapter
+        } catch {
+            resolved = fallback
+            return fallback
+        }
+    }
+
+    func listComments(workspaceID: String) async throws -> [DiffReviewComment] {
+        try await backend().listComments(workspaceID: workspaceID)
+    }
+
+    func upsertComment(_ comment: DiffReviewComment) async throws {
+        try await backend().upsertComment(comment)
+    }
+
+    func appendReply(commentID: String, reply: DiffReviewReply, resolve: Bool) async throws -> DiffReviewComment? {
+        try await backend().appendReply(commentID: commentID, reply: reply, resolve: resolve)
+    }
+
+    func updateStatus(ids: [String], status: DiffCommentStatus) async throws {
+        try await backend().updateStatus(ids: ids, status: status)
+    }
+
+    func deleteComment(id: String) async throws {
+        try await backend().deleteComment(id: id)
+    }
+}
+
+extension AppModel {
+    /// Default SQLite location for `WorkspaceStore` (`diff_comments` + `trusted_configs`).
+    var defaultWorkspaceDatabaseURL: URL? {
+        guard !isDemo else { return nil }
+        guard let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return appSupport
+            .appendingPathComponent("AirTTY", isDirectory: true)
+            .appendingPathComponent("workspace.sqlite")
+    }
+
+    /// Lazy `DiffReviewStore` scoped to the Workbench window (created only when the Diff tab is used).
+    var workbenchDiffReviewStore: DiffReviewStore {
+        let wb = workbenchState
+        if let existing = wb.diffReviewStore { return existing }
+        let loader: DiffDocumentLoader
+        if SourceControlRunnerFactory.isSubprocessAvailable {
+            loader = DiffReviewLoaders.localGit(runner: SourceControlRunnerFactory.makeGitRunner())
+        } else if let ipc = meshController.client as? MeshIPCClient {
+            loader = DiffReviewLoaders.meshIPC(client: ipc)
+        } else {
+            loader = DiffReviewLoaders.localGit(runner: SourceControlRunnerFactory.makeGitRunner())
+        }
+        let store = DiffReviewStore(
+            diffLoader: loader,
+            persistence: LazyWorkspaceDiffCommentPersistence(databaseURL: defaultWorkspaceDatabaseURL)
+        )
+        store.sendToTerminal = { [weak self] text in
+            guard let self else { return false }
+            return self.sendTextToActiveWorkbenchTerminal(text)
+        }
+        wb.diffReviewStore = store
+        return store
+    }
+
+    /// Lazy `SourceControlStore` shared between the `Git / PR` and `CI 检查` companion tabs.
+    var workbenchSourceControlStore: SourceControlStore {
+        let wb = workbenchState
+        if let existing = wb.sourceControlStore { return existing }
+        let store = SourceControlStore()
+        store.sendToTerminal = { [weak self] text in
+            guard let self else { return false }
+            return self.sendTextToActiveWorkbenchTerminal(text)
+        }
+        wb.sourceControlStore = store
+        return store
+    }
+
+    /// Lazy `AutopilotWorkbenchStore` wired to open the Diff drawer tab & PR sheet.
+    var workbenchAutopilotStore: AutopilotWorkbenchStore {
+        let wb = workbenchState
+        if let existing = wb.autopilotStore { return existing }
+        let store = AutopilotWorkbenchStore(initialNodes: workbenchNodes)
+        store.openDiffHandler = { [weak self] _ in
+            guard let self else { return }
+            self.openWorkbenchCompanionTab(.diff)
+        }
+        store.drillTerminalHandler = { [weak self] sessionID, _ in
+            guard let self else { return }
+            if let sessionID {
+                self.selectWorkbenchSession(nodeID: self.workbenchState.selectedNodeID, sessionID: sessionID)
+            }
+            self.workbenchState.autopilotVisible = false
+        }
+        store.mergeOrPRHandler = { [weak self] _ in
+            guard let self else { return }
+            self.openWorkbenchCompanionTab(.sourceControl)
+            self.workbenchSourceControlStore.presentPRSheet()
+        }
+        wb.autopilotStore = store
+        return store
+    }
+
+    /// Lazy `WorktreeWorkbenchStore` wired to `WorkspaceStore+TrustedConfigs`.
+    var workbenchWorktreeStore: WorktreeWorkbenchStore {
+        let wb = workbenchState
+        if let existing = wb.worktreeStore { return existing }
+        let store = WorktreeWorkbenchStore()
+        let dbURL = defaultWorkspaceDatabaseURL
+        store.onTrustConfig = { draft in
+            guard let dbURL else { return }
+            let repoKey = draft.repoPath
+            let sha = draft.configSHA256
+            let preset = draft.autoApprovalPreset
+            Task.detached(priority: .utility) {
+                if let ws = try? await WorkspaceStore.open(url: dbURL) {
+                    _ = try? await ws.trustConfigHash(repoKey: repoKey, configSHA256: sha, summary: preset)
+                    try? await ws.close()
+                }
+            }
+        }
+        wb.worktreeStore = store
+        return store
+    }
+
+    func openWorkbenchCompanionTab(_ tab: WorkbenchCompanionTab) {
+        workbenchState.companionTab = tab
+        workbenchState.companionVisible = true
+    }
+
+    /// Resolves a local repository path for the active `This Mac` session, or `nil` for remote nodes.
+    func activeWorkbenchLocalRepoPath(for node: WorkbenchNodeItem) -> String? {
+        guard node.isLocal else { return nil }
+        let wb = workbenchState
+        let session = wb.selectedSessionID.flatMap { id in wb.localSessions.first(where: { $0.id == id }) }
+            ?? wb.localSessions.first
+        let rawDir = session?.directory ?? FileManager.default.currentDirectoryPath
+        let expanded = LocalPTYSession.resolveWorkingDirectory(rawDir)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue else {
+            return nil
+        }
+        return expanded
+    }
+
+    /// Injects pre-sanitized multiline text into the currently active Workbench terminal pane.
+    /// Returns `true` strictly when a live, input-ready terminal received the payload.
+    @discardableResult
+    func sendTextToActiveWorkbenchTerminal(_ rawText: String) -> Bool {
+        let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: true)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !safe.isEmpty else { return false }
+
+        let wb = workbenchState
+        if wb.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
+            let localItem = wb.selectedSessionID.flatMap { id in wb.localSessions.first(where: { $0.id == id }) }
+                ?? wb.localSessions.first
+            guard let localItem,
+                  let pty = localPTYSession(for: localItem.id),
+                  pty.isRunning, pty.isConnected, !pty.isDemo,
+                  pty.terminal.acceptsShellInput else {
+                return false
+            }
+            pty.terminal.sendPasteTextDirectly(safe)
+            return true
+        }
+
+        guard let remoteID = activeWorkbenchRemoteSessionID,
+              let remote = session(byTabID: remoteID) else {
+            return false
+        }
+        let target = remote.splitContainer.displaySession
+        guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else {
+            return false
+        }
+        target.terminal.sendPasteTextDirectly(safe)
+        return true
+    }
+}

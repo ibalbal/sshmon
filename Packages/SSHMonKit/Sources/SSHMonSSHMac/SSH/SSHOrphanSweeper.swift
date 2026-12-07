@@ -138,7 +138,7 @@ public enum SSHOrphanSweeper {
         let fm = FileManager.default
         let myUID = getuid()
         let now = Date()
-        let parentNames = ["airtty-edit-\(myUID)", "sm-ql-\(myUID)", "sm-edit-\(myUID)"]
+        let parentNames = ["airtty-ql-\(myUID)", "airtty-edit-\(myUID)", "sm-ql-\(myUID)", "sm-edit-\(myUID)"]
 
         for parentName in parentNames {
             let parentURL = stagingRoot.appendingPathComponent(parentName, isDirectory: true)

@@ -176,6 +176,8 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
 enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Sendable {
     case files
     case diff
+    case sourceControl
+    case checks
     case telemetry
 
     var id: String { rawValue }
@@ -184,6 +186,8 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         switch self {
         case .files: return "文件"
         case .diff: return "Diff"
+        case .sourceControl: return "Git / PR"
+        case .checks: return "CI 检查"
         case .telemetry: return "遥测"
         }
     }
@@ -192,6 +196,8 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         switch self {
         case .files: return "folder"
         case .diff: return "doc.text.magnifyingglass"
+        case .sourceControl: return "arrow.triangle.branch"
+        case .checks: return "checklist"
         case .telemetry: return "waveform.path.ecg"
         }
     }

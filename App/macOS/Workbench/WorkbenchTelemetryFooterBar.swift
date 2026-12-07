@@ -9,6 +9,7 @@ struct WorkbenchTelemetryFooterBar: View {
     let hostState: HostState?
     let autoApprovedCount: Int
     var gpuPercent: Double? = nil
+    var quotaSnapshot: AgentQuotaSnapshot? = nil
     var onTapAutoApprovalAudit: (() -> Void)? = nil
     var onTapTelemetryDrawer: (() -> Void)? = nil
 
@@ -28,6 +29,10 @@ struct WorkbenchTelemetryFooterBar: View {
             metricSlot(label: "RTT", value: rttText, tint: rttTint)
 
             Spacer(minLength: 6)
+
+            if let quotaSnapshot {
+                quotaChip(quotaSnapshot)
+            }
 
             autoApprovalChip
         }
@@ -57,6 +62,37 @@ struct WorkbenchTelemetryFooterBar: View {
                 .foregroundStyle(MonitorColor.secondary)
                 .lineLimit(1)
         }
+    }
+
+    private func quotaChip(_ snapshot: AgentQuotaSnapshot) -> some View {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let countdown = snapshot.formattedResetCountdown(nowUnixMs: nowMs)
+        let label = countdown.map { "\(snapshot.shortBadgeText) · ↻\($0)" } ?? snapshot.shortBadgeText
+        let lowQuota = (snapshot.remainingPercent ?? 100) <= 20
+        let tint = lowQuota ? MonitorColor.coral : MonitorColor.blue
+
+        return HStack(spacing: 4) {
+            Image(systemName: "gauge.with.dots.needle.33percent")
+                .font(.system(size: 9.5, weight: .medium))
+            Text(verbatim: label)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .font(.system(size: 10, weight: .medium))
+        .foregroundStyle(tint)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(tint.opacity(0.12), in: Capsule())
+        .help(Text(verbatim: Self.quotaTooltip(for: snapshot, countdown: countdown)))
+    }
+
+    private static func quotaTooltip(for snapshot: AgentQuotaSnapshot, countdown: String?) -> String {
+        var parts = [snapshot.modelName.isEmpty ? snapshot.agentKind.rawValue : snapshot.modelName]
+        if let tokens = snapshot.formattedTokenUsage() { parts.append("上下文 \(tokens)") }
+        if let pct = snapshot.remainingPercent { parts.append("剩余 \(pct)%") }
+        if let countdown { parts.append("重置倒计时 \(countdown)") }
+        if !snapshot.sourceLabel.isEmpty { parts.append(snapshot.sourceLabel) }
+        return parts.joined(separator: " · ")
     }
 
     private var autoApprovalChip: some View {

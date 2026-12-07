@@ -2,7 +2,8 @@ import SwiftUI
 import SSHMonCore
 
 /// Right-hand collapsible `CompanionDrawer` hosting `文件` (SFTP / local FS),
-/// `Diff` (M3 native review scaffold), and `遥测` (existing `PanelView` host metrics).
+/// `Diff` (native virtualized review), `Git / PR`, `CI 检查`, and `遥测` (`PanelView`).
+/// Every tab is strictly lazy-loaded so hidden tabs never open SFTP, parse diffs, or poll CI.
 struct WorkbenchCompanionDrawerView: View {
     var model: AppModel
     @Binding var selectedTab: WorkbenchCompanionTab
@@ -15,41 +16,34 @@ struct WorkbenchCompanionDrawerView: View {
         selectedTab == .files ? activeNode.serverID : nil
     }
 
+    private var activeLocalRepoPath: String? {
+        model.activeWorkbenchLocalRepoPath(for: activeNode)
+    }
+
+    private var activeDiffTaskKey: String? {
+        guard selectedTab == .diff else { return nil }
+        return "\(activeNode.id.uuidString):\(activeLocalRepoPath ?? "")"
+    }
+
+    private var activeSourceControlTaskKey: String? {
+        guard selectedTab == .sourceControl || selectedTab == .checks else { return nil }
+        return "\(activeNode.id.uuidString):\(activeLocalRepoPath ?? "")"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                ForEach(WorkbenchCompanionTab.allCases) { tab in
-                    let active = selectedTab == tab
-                    Button {
-                        selectedTab = tab
-                    } label: {
-                        Label(tab.title, systemImage: tab.symbolName)
-                            .font(.system(size: 11, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(
-                                active ? SettingsPalette.segmentThumb : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(6)
-            .background(SettingsPalette.toolbar)
-
+            tabStrip
             SettingsPalette.divider.frame(height: 0.75)
 
             switch selectedTab {
             case .files:
                 filesContent
             case .diff:
-                emptyCard(
-                    icon: "doc.text.magnifyingglass",
-                    title: "原生 Diff 审查",
-                    subtitle: "M3 阶段接入 \(activeNode.name) 的虚拟化 Git Diff 与行级批注，直接回传当前终端。"
-                )
+                diffContent
+            case .sourceControl:
+                sourceControlContent
+            case .checks:
+                checksContent
             case .telemetry:
                 telemetryContent
             }
@@ -62,9 +56,59 @@ struct WorkbenchCompanionDrawerView: View {
                 model.syncWorkbenchPresentedSFTP(for: nil)
             }
         }
+        .task(id: activeDiffTaskKey) {
+            guard activeDiffTaskKey != nil else { return }
+            let store = model.workbenchDiffReviewStore
+            let repo = activeLocalRepoPath
+            store.configure(repoPath: repo, workspaceID: repo.map { "\(activeNode.id.uuidString):\($0)" })
+            if repo != nil, !store.hasLoaded {
+                await store.reload()
+            }
+        }
+        .task(id: activeSourceControlTaskKey) {
+            guard activeSourceControlTaskKey != nil else { return }
+            model.workbenchSourceControlStore.configure(repoPath: activeLocalRepoPath)
+        }
+        .onChange(of: selectedTab) { _, next in
+            if next != .checks {
+                model.workbenchState.sourceControlStore?.setChecksPanelVisible(false)
+            }
+        }
         .onDisappear {
             model.syncWorkbenchPresentedSFTP(for: nil)
+            model.workbenchState.sourceControlStore?.setChecksPanelVisible(false)
         }
+    }
+
+    private var tabStrip: some View {
+        HStack(spacing: 3) {
+            ForEach(WorkbenchCompanionTab.allCases) { tab in
+                let active = selectedTab == tab
+                Button {
+                    selectedTab = tab
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: tab.symbolName)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                        Text(verbatim: tab.title)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 3)
+                    .background(
+                        active ? SettingsPalette.segmentThumb : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help(Text(verbatim: tab.title))
+            }
+        }
+        .padding(6)
+        .background(SettingsPalette.toolbar)
     }
 
     @ViewBuilder
@@ -84,7 +128,7 @@ struct WorkbenchCompanionDrawerView: View {
             } else {
                 VStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("正在准备 SFTP 会话…")
+                    Text(verbatim: "正在准备 SFTP 会话…")
                         .font(.system(size: 11))
                         .foregroundStyle(MonitorColor.secondary)
                 }
@@ -94,9 +138,39 @@ struct WorkbenchCompanionDrawerView: View {
             emptyCard(
                 icon: "folder",
                 title: "本地文件系统",
-                subtitle: "M2 将通过统一 WorkspaceFileProvider 挂载 \(activeNode.name) 工作区目录与远程 SFTP 断点续传。"
+                subtitle: "可在 \(activeNode.name) 中使用 Diff / Git 标签审查本地仓库，或在远端节点打开 SFTP。"
             )
         }
+    }
+
+    private var diffContent: some View {
+        DiffReviewView(
+            store: model.workbenchDiffReviewStore,
+            emptyHint: activeNode.isLocal
+                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
+                : "当前远端节点 \(activeNode.name) 的 Diff 审查需通过 airtty-netd 节点接入。"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var sourceControlContent: some View {
+        SourceControlPanelView(
+            store: model.workbenchSourceControlStore,
+            emptyHint: activeNode.isLocal
+                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
+                : "Git / PR 面板目前支持 This Mac 本地仓库。"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var checksContent: some View {
+        ChecksPanelView(
+            store: model.workbenchSourceControlStore,
+            emptyHint: activeNode.isLocal
+                ? "请先在 This Mac 打开位于 Git 仓库中的终端会话。"
+                : "CI 检查面板目前支持 This Mac 本地仓库。"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -118,10 +192,10 @@ struct WorkbenchCompanionDrawerView: View {
             Image(systemName: icon)
                 .font(.system(size: 24, weight: .light))
                 .foregroundStyle(MonitorColor.secondary)
-            Text(title)
+            Text(verbatim: title)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(MonitorColor.text)
-            Text(subtitle)
+            Text(verbatim: subtitle)
                 .font(.system(size: 11.5))
                 .foregroundStyle(MonitorColor.secondary)
                 .multilineTextAlignment(.center)

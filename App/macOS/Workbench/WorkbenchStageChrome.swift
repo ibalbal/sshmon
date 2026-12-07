@@ -6,9 +6,12 @@ struct WorkbenchTopBar: View {
     let pendingCount: Int
     @Binding var sidebarVisible: Bool
     @Binding var companionVisible: Bool
+    var autopilotVisible: Bool = false
     let onOpenInbox: () -> Void
     let onOpenCommandPalette: () -> Void
     let onOpenQuickLauncher: () -> Void
+    var onToggleAutopilot: (() -> Void)? = nil
+    var onOpenWorktrees: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -64,6 +67,51 @@ struct WorkbenchTopBar: View {
             .buttonStyle(.plain)
 
             Spacer()
+
+            if let onToggleAutopilot {
+                Button(action: onToggleAutopilot) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(verbatim: "Autopilot")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(autopilotVisible ? MonitorColor.mint : MonitorColor.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(
+                        autopilotVisible ? MonitorColor.mint.opacity(0.14) : SettingsPalette.elevatedControl,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(autopilotVisible ? MonitorColor.mint.opacity(0.45) : SettingsPalette.cardBorder, lineWidth: 0.75)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(Text(verbatim: "显示 / 隐藏 Autopilot 目标栏"))
+            }
+
+            if let onOpenWorktrees {
+                Button(action: onOpenWorktrees) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.branch")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text(verbatim: "Worktrees")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(MonitorColor.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(SettingsPalette.elevatedControl, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75)
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(Text(verbatim: "管理 Git Worktrees 与仓库信任配置"))
+            }
 
             Button(action: onOpenQuickLauncher) {
                 Label("新建", systemImage: "plus")
@@ -177,5 +225,37 @@ struct WorkbenchNodeStagePlaceholder: View {
             }
         }
         .padding(24)
+    }
+}
+
+/// Compact collapsible Autopilot strip docked above the terminal stage:
+/// `AutopilotGoalBarView`, optional `AutopilotPlanCardView`, and `AutopilotAcceptanceCardView`.
+struct WorkbenchAutopilotOverlayStrip: View {
+    @Bindable var store: AutopilotWorkbenchStore
+    let nodes: [WorkbenchNodeItem]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            AutopilotGoalBarView(store: store, nodes: nodes)
+            if let plan = store.planDraft, store.acceptanceReport == nil {
+                AutopilotPlanCardView(store: store, plan: plan)
+            }
+            if let report = store.acceptanceReport {
+                AutopilotAcceptanceCardView(
+                    report: report,
+                    isMergingOrOpeningPR: store.isMergingOrOpeningPR,
+                    onOpenDiff: { store.openDiff() },
+                    onDrillTerminal: { store.drillTerminal() },
+                    onMergeOrPR: { Task { @MainActor in await store.mergeOrCreatePR() } },
+                    onDismiss: { store.acceptanceReport = nil }
+                )
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(SettingsPalette.toolbar)
+        .overlay(alignment: .bottom) {
+            SettingsPalette.divider.frame(height: 0.75)
+        }
     }
 }

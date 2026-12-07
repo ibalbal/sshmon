@@ -109,6 +109,10 @@ final class WorkbenchState {
     var quickLauncherPresented = false
     var quickLauncherNodeID: UUID = WorkbenchNodeItem.localMacNodeID
     var auditSheetPresented = false
+    var autopilotVisible = false
+    var worktreeSheetPresented = false
+    var pendingTrustConfigDraft: AirttyConfigTrustDraft?
+    var activeQuotaSnapshot: AgentQuotaSnapshot?
     var autoApprovedCount = 0
     var auditEntries: [CanonicalApprovalEnvelope] = []
     var isBrokerAuthoritative = false
@@ -123,6 +127,10 @@ final class WorkbenchState {
     @ObservationIgnored var windowController: WorkbenchWindowController?
     @ObservationIgnored var localPTYSessions: [UUID: LocalPTYSession] = [:]
     @ObservationIgnored var brokerCoordinator: WorkbenchBrokerCoordinator?
+    @ObservationIgnored var diffReviewStore: DiffReviewStore?
+    @ObservationIgnored var sourceControlStore: SourceControlStore?
+    @ObservationIgnored var autopilotStore: AutopilotWorkbenchStore?
+    @ObservationIgnored var worktreeStore: WorktreeWorkbenchStore?
     @ObservationIgnored var defaultHooksInstalled = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside `WorkbenchWindow`
     /// so `isPresented` transitions stay atomic on session switch, close, and reopen.
