@@ -603,7 +603,7 @@ func (s *Server) resolvePublicServerURL(r *http.Request) string {
 }
 
 func (s *Server) buildShareURL(code, publicURL string) string {
-	return "sshmon://share/" + code + "?server=" + url.QueryEscape(publicURL)
+	return proto.BrandURLScheme + "://share/" + code + "?server=" + url.QueryEscape(publicURL)
 }
 
 func (s *Server) getUserNodePubKeys(userID string) []string {

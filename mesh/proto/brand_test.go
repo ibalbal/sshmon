@@ -33,6 +33,9 @@ func TestBrandConstantsInvariants(t *testing.T) {
 	if ControlSocketName != "c.sock" {
 		t.Fatalf("ControlSocketName = %q, want c.sock", ControlSocketName)
 	}
+	if DefaultIOSBundleID != "com.airtty.ios" {
+		t.Fatalf("DefaultIOSBundleID = %q, want com.airtty.ios", DefaultIOSBundleID)
+	}
 	// macOS Unix domain socket sun_path limit is 104 bytes including NUL terminator.
 	const fixedTemplate = "/Users//Library/Application Support/" + BrandDisplayName + "/run/" + ControlSocketName
 	if len(fixedTemplate) >= 64 {

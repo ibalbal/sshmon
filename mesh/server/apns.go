@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"sshmon/mesh/proto"
 )
 
 const (
@@ -260,7 +262,7 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 
 	defaultBundle := strings.TrimSpace(st.APNsBundleID)
 	if defaultBundle == "" {
-		defaultBundle = "com.sshmon.ios"
+		defaultBundle = proto.DefaultIOSBundleID
 	}
 	defaultEnv := strings.ToLower(strings.TrimSpace(st.APNsEnvironment))
 

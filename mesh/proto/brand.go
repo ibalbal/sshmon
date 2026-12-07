@@ -15,6 +15,7 @@ const (
 	ConfigFileName     = "airtty.yaml"
 	ControlSocketName  = "c.sock"
 	DefaultDBFileName  = "airtty.db"
+	DefaultIOSBundleID = "com.airtty.ios"
 	ServerIssuerName   = "airtty-server"
 	CertOrganization   = "AirTTY Mesh"
 	CertSPIFFEDomain   = "airtty.mesh"

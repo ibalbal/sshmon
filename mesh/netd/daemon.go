@@ -3766,7 +3766,7 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 
 	host, _ := os.Hostname()
 	if host == "" {
-		host = "sshmon-node"
+		host = proto.BrandSlug + "-node"
 	}
 
 	d.stateMu.RLock()

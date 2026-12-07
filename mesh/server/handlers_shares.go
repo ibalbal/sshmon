@@ -15,9 +15,9 @@ import (
 
 func normalizeShareCode(raw string) string {
 	s := strings.TrimSpace(raw)
-	if strings.HasPrefix(strings.ToLower(s), "sshmon://") {
+	if strings.HasPrefix(strings.ToLower(s), strings.ToLower(proto.BrandURLScheme)+"://") {
 		if u, err := url.Parse(s); err == nil {
-			// sshmon://share/SM-XXXX-XXXX?server=...
+			// airtty://share/AT-XXXX-XXXX?server=...
 			p := strings.Trim(u.Path, "/")
 			if p != "" {
 				s = p

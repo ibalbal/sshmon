@@ -501,7 +501,7 @@ func TestShareRedeemLimitsGrantTicketsAndRevokePush(t *testing.T) {
 	if !strings.HasPrefix(share.Code, proto.ShareCodePrefix) || len(share.Code) != len(proto.ShareCodePrefix)+9 {
 		t.Fatalf("unexpected share code format: %q", share.Code)
 	}
-	if !strings.HasPrefix(share.ShareURL, "sshmon://share/"+share.Code+"?server=") {
+	if !strings.HasPrefix(share.ShareURL, proto.BrandURLScheme+"://share/"+share.Code+"?server=") {
 		t.Fatalf("unexpected shareUrl: %q", share.ShareURL)
 	}
 
@@ -630,7 +630,7 @@ func TestShareRedeemLimitsGrantTicketsAndRevokePush(t *testing.T) {
 	}, &share2)
 	var grant2 proto.ShareGrantInfo
 	env.doJSON(http.MethodPost, "/api/v1/shares/redeem", granteeAuth.AccessToken, proto.RedeemShareRequest{
-		Code: share2.ShareURL, // also verifies sshmon://share/... URL redemption!
+		Code: share2.ShareURL, // also verifies airtty://share/... URL redemption!
 	}, &grant2)
 	if st := env.doJSON(http.MethodPost, "/api/v1/shares/"+share2.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
 		t.Fatalf("revoke share2 failed: %d", st)

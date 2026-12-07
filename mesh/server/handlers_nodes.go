@@ -72,7 +72,7 @@ func normalizeHostnameForDedup(h string) string {
 
 func isGenericDedupHostname(normHost string) bool {
 	switch normHost {
-	case "", "localhost", "localhost.localdomain", "sshmon-node", "iphone", "ipad", "ipod", "mac":
+	case "", "localhost", "localhost.localdomain", proto.BrandSlug + "-node", "iphone", "ipad", "ipod", "mac":
 		return true
 	default:
 		return false
