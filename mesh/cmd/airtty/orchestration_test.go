@@ -177,4 +177,49 @@ nodes:
 	if tr := newUnixSocketHTTPTransport("/tmp/nonexistent.sock"); tr.Proxy != nil {
 		t.Fatal("N10 violation: unix socket transport Proxy must be nil")
 	}
+
+	// 10. Regression checks: trailing JSON tokens, tab-indented YAML, negative limits, and >1 MiB handoff control response.
+	if _, err := parseRunSpecDocument([]byte(`{"goal":"ok"}{"goal":"extra"}`)); err == nil {
+		t.Fatal("expected trailing JSON tokens rejected")
+	}
+	if _, err := parseRunSpecDocument([]byte("goal: ok\nnodes:\n\t- id: a\n")); err == nil {
+		t.Fatal("expected leading tab indentation rejected in run.yaml")
+	}
+	if _, err := parseRunSpecDocument([]byte("goal: ok\nnodes:\n \t- id: a\n")); err == nil {
+		t.Fatal("expected mixed space+tab indentation rejected in run.yaml")
+	}
+	if code, _ := execCLI("run", "create", "--goal", "neg", "--max-retries", "-1", "--json"); code != exitUsage {
+		t.Fatalf("expected exitUsage for negative --max-retries, got %d", code)
+	}
+	if code, _ := execCLI("run", "create", "--goal", "neg", "--max-minutes", "-5", "--json"); code != exitUsage {
+		t.Fatalf("expected exitUsage for negative --max-minutes, got %d", code)
+	}
+
+	bigPatch := strings.Repeat("x", 1500*1024) // 1.5 MiB (> 1 MiB default cap, < 6 MiB handoff cap)
+	bigClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(rec).Encode(map[string]any{
+				"handoff": dispatch.HandoffPackage{
+					ID:         "hoff-big",
+					SourceNode: "local",
+					TargetNode: "dev-linux-01",
+					TempBranch: "airtty/handoff-big",
+					BaseCommit: strings.Repeat("a", 40),
+					Patch:      bigPatch,
+					PatchBytes: len(bigPatch),
+					EnvHints:   []string{"GOFLAGS"},
+				},
+			})
+			return rec.Result(), nil
+		}),
+	}
+	var bigOut bytes.Buffer
+	bc := run(context.Background(), []string{
+		"ws", "handoff", "--on", "dev-linux-01", "--repo", repo, "--control-url", "http://127.0.0.1:18090", "--json",
+	}, cliDeps{stdout: &bigOut, httpClient: bigClient})
+	if bc != exitOK {
+		t.Fatalf("expected 1.5 MiB handoff control response to succeed, got code=%d out=%s", bc, bigOut.String())
+	}
 }

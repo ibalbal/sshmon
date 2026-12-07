@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -518,6 +519,9 @@ func (g *WebhookReplayGuard) CheckAndRemember(provider, deliveryID string, tsUni
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	if tsUnix < 0 {
+		return ErrWebhookTimestampSkew
+	}
 	if tsUnix > 0 {
 		diff := now.Sub(time.Unix(tsUnix, 0).UTC())
 		if diff < -g.maxSkew || diff > g.maxSkew {
@@ -564,14 +568,17 @@ func (g *WebhookReplayGuard) CheckAndRemember(provider, deliveryID string, tsUni
 // FormatOutboundWebhook builds a redacted metadata-only JSON payload for slack, feishu, dingtalk, or generic.
 // Raw secrets and unredacted command outputs are strictly excluded; every suggested fix states Ed25519 approval is required.
 func FormatOutboundWebhook(channel OutboundChannel, card AIOpsDiagnosticCard) ([]byte, error) {
+	cardID := proto.RedactPreview(card.ID, 64)
+	incidentID := proto.RedactPreview(card.IncidentID, 64)
+	deepLink := "airtty://aiops/" + url.PathEscape(cardID)
 	nodeID := proto.RedactPreview(card.NodeID, 64)
 	metric := proto.RedactPreview(card.MetricKind, 48)
 	summary := proto.RedactPreview(card.SummaryRedacted, 200)
 	rootCause := proto.RedactPreview(card.SuspectedRootCause, 200)
 	conf := clampConfidence(card.Confidence)
 	title := fmt.Sprintf("AirTTY AIOps Read-Only Triage · %s (%s)", nodeID, metric)
-	body := fmt.Sprintf("Summary: %s\nRoot cause (%.0f%%): %s\nSuggested fixes: %d (all require Ed25519 approval, 0 executed)\nDeep link: airtty://aiops/%s",
-		summary, conf*100.0, rootCause, len(card.SuggestedFixCommands), strings.TrimSpace(card.ID))
+	body := fmt.Sprintf("Summary: %s\nRoot cause (%.0f%%): %s\nSuggested fixes: %d (all require Ed25519 approval, 0 executed)\nDeep link: %s",
+		summary, conf*100.0, rootCause, len(card.SuggestedFixCommands), deepLink)
 
 	switch channel {
 	case ChannelSlack:
@@ -611,8 +618,8 @@ func FormatOutboundWebhook(channel OutboundChannel, card AIOpsDiagnosticCard) ([
 	case ChannelGeneric:
 		return json.Marshal(map[string]any{
 			"event":                 "aiops.triage.completed",
-			"cardId":                strings.TrimSpace(card.ID),
-			"incidentId":            strings.TrimSpace(card.IncidentID),
+			"cardId":                cardID,
+			"incidentId":            incidentID,
 			"nodeId":                nodeID,
 			"metricKind":            metric,
 			"summaryRedacted":       summary,
@@ -621,7 +628,7 @@ func FormatOutboundWebhook(channel OutboundChannel, card AIOpsDiagnosticCard) ([
 			"suggestedFixCount":     len(card.SuggestedFixCommands),
 			"requiresEd25519Review": true,
 			"executed":              false,
-			"deepLink":              "airtty://aiops/" + strings.TrimSpace(card.ID),
+			"deepLink":              deepLink,
 			"createdAtUnixMs":       card.CreatedAtUnixMs,
 		})
 	default:

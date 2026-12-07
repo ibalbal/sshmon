@@ -32,6 +32,15 @@ func TestOrchestrationScoreRunsGatesHandoffAndAIOps(t *testing.T) {
 		t.Fatalf("expected 403 in sandbox mode for handoff, got %d: %s", rec.Code, rec.Body.String())
 	}
 
+	// 1b. Method 405 MUST be checked before ensureOrchestrationControl even when StateDir is empty.
+	emptyD := &Daemon{}
+	if rec := doControlJSON(t, emptyD.ControlHandler(), "", http.MethodDelete, "/v1/runs", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for DELETE /v1/runs with empty StateDir, got %d", rec.Code)
+	}
+	if rec := doControlJSON(t, emptyD.ControlHandler(), "", http.MethodDelete, "/v1/aiops/bots", nil); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for DELETE /v1/aiops/bots with empty StateDir, got %d", rec.Code)
+	}
+
 	// Switch off sandbox for full orchestration control tests (still zero loopback TCP binds).
 	d.cfg.SandboxInProcess = false
 	handler := d.controlTokenMiddleware(d.ControlHandler())
@@ -189,20 +198,59 @@ func TestOrchestrationScoreRunsGatesHandoffAndAIOps(t *testing.T) {
 		t.Fatalf("unexpected normalized bot defaults/caps: %+v", botResp.Bot)
 	}
 
-	// Local NodeSelfPolicy defaults AllowReadOnlyTriageAgent == false -> 403 even if request flag is true!
-	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodPost, "/v1/aiops/triage", aiops.TriageRequest{
-		NodeID:                   "local",
-		MetricKind:               "memory",
-		Commands:                 []string{"free -h"},
-		AllowReadOnlyTriageAgent: true,
-	})
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 when local NodeSelfPolicy.AllowReadOnlyTriageAgent is false, got %d", rec.Code)
+	// Local NodeSelfPolicy defaults AllowReadOnlyTriageAgent == false -> 403 unconditionally
+	// for "local", "LOCAL", and spoofed remote node IDs because triage executes locally!
+	for _, spoofID := range []string{"local", "LOCAL", "remote-spoof"} {
+		rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodPost, "/v1/aiops/triage", aiops.TriageRequest{
+			NodeID:                   spoofID,
+			MetricKind:               "memory",
+			Commands:                 []string{"free -h"},
+			AllowReadOnlyTriageAgent: true,
+		})
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for nodeId=%q when local NodeSelfPolicy.AllowReadOnlyTriageAgent is false, got %d", spoofID, rec.Code)
+		}
 	}
 
 	// Enable local NodeSelfPolicy.AllowReadOnlyTriageAgent.
 	if err := d.SetSelfPolicyLocal(proto.NodeSelfPolicy{AllowReadOnlyTriageAgent: true}); err != nil {
 		t.Fatal(err)
+	}
+
+	// Unknown botId -> 404 fail-closed.
+	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodPost, "/v1/aiops/triage", aiops.TriageRequest{
+		BotID:                    "bot-does-not-exist",
+		NodeID:                   "local",
+		MetricKind:               "memory",
+		AllowReadOnlyTriageAgent: true,
+	})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown botId, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Disabled bot with autoTriggerEnabled: true MUST still return 403 on auto-trigger.
+	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodPost, "/v1/aiops/bots", map[string]any{
+		"bot": aiops.AIOpsBotConfig{
+			ID:                 "bot-disabled",
+			Name:               "Disabled Bot",
+			Enabled:            false,
+			AutoTriggerEnabled: true,
+			TriggerKind:        aiops.TriggerAlert,
+			OutboundChannel:    aiops.ChannelGeneric,
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("save disabled bot failed: %d", rec.Code)
+	}
+	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodPost, "/v1/aiops/triage", aiops.TriageRequest{
+		BotID:                    "bot-disabled",
+		NodeID:                   "local",
+		MetricKind:               "memory",
+		Manual:                   false,
+		AllowReadOnlyTriageAgent: true,
+	})
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for disabled bot auto-trigger, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// Request with allowReadOnlyTriageAgent:false still rejected 403.
@@ -249,8 +297,12 @@ func TestOrchestrationScoreRunsGatesHandoffAndAIOps(t *testing.T) {
 		t.Fatalf("expected second triage 200 deduplicated=true, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodGet, "/v1/aiops/bots", nil)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bot-1") {
-		t.Fatalf("GET /v1/aiops/bots failed: %d %s", rec.Code, rec.Body.String())
+	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodGet, "/v1/aiops/bots?nodeId=local", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "bot-1") || !strings.Contains(rec.Body.String(), "inc-1") {
+		t.Fatalf("GET /v1/aiops/bots?nodeId=local failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doControlJSON(t, handler, "m4-ctrl-secret", http.MethodGet, "/v1/runs?status=cancelled&runId=run-ctrl-1", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "run-ctrl-1") {
+		t.Fatalf("GET /v1/runs filtered failed: %d %s", rec.Code, rec.Body.String())
 	}
 }

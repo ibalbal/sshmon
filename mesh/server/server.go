@@ -33,24 +33,25 @@ type Server struct {
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
 
-	signal          *SignalHub
-	relay           *RelayHub
-	udpRelay        *UDPRelayServer
-	extraRelaysMu   sync.Mutex
-	extraRelays     []*UDPRelayServer
-	regionsMu       sync.RWMutex
-	relayRegions    []proto.RelayRegion
-	stun            *STUNServer
-	snapshots       *SnapshotPool
-	alerts          *AlertEngine
-	apns            *APNsNotifier
-	outbox          *NotificationOutboxDispatcher
-	license         *LicenseVerifier
-	authLimiter     *AuthRateLimiter
-	webauthn        *WebAuthnChallengeStore
-	webhookReplay   *aiops.WebhookReplayGuard
-	webhookTriggers *aiops.TriggerEngine
-	trustedProxies  []netip.Prefix
+	signal            *SignalHub
+	relay             *RelayHub
+	udpRelay          *UDPRelayServer
+	extraRelaysMu     sync.Mutex
+	extraRelays       []*UDPRelayServer
+	regionsMu         sync.RWMutex
+	relayRegions      []proto.RelayRegion
+	stun              *STUNServer
+	snapshots         *SnapshotPool
+	alerts            *AlertEngine
+	apns              *APNsNotifier
+	outbox            *NotificationOutboxDispatcher
+	license           *LicenseVerifier
+	authLimiter       *AuthRateLimiter
+	webauthn          *WebAuthnChallengeStore
+	webhookReplay     *aiops.WebhookReplayGuard
+	webhookTriggersMu sync.Mutex
+	webhookTriggers   map[string]*aiops.TriggerEngine
+	trustedProxies    []netip.Prefix
 
 	clockMu sync.RWMutex
 	nowFn   func() time.Time
@@ -124,7 +125,7 @@ func New(cfg Config) (*Server, error) {
 		authLimiter:     newAuthRateLimiter(),
 		webauthn:        NewWebAuthnChallengeStore(),
 		webhookReplay:   aiops.NewWebhookReplayGuard(24*time.Hour, aiops.DefaultWebhookMaxSkew),
-		webhookTriggers: aiops.NewTriggerEngine(aiops.DefaultTriageCooldown, aiops.MaxDailyBudgetCap),
+		webhookTriggers: make(map[string]*aiops.TriggerEngine),
 		trustedProxies:  parseTrustedProxies(cfg.TrustedProxies),
 		relayRegions:    sanitizeRelayRegions(cfg.RelayRegions),
 		nowFn:           func() time.Time { return time.Now().UTC() },
@@ -178,9 +179,43 @@ func (s *Server) SetClockForTest(fn func() time.Time) {
 		s.nowFn = func() time.Time { return time.Now().UTC() }
 	}
 	s.clockMu.Unlock()
-	if s.webhookTriggers != nil {
-		s.webhookTriggers.SetClockForTest(fn)
+}
+
+func (s *Server) webhookTriggerForUser(userID string) *aiops.TriggerEngine {
+	if s == nil {
+		return nil
 	}
+	key := strings.TrimSpace(userID)
+	s.webhookTriggersMu.Lock()
+	defer s.webhookTriggersMu.Unlock()
+	if s.webhookTriggers == nil {
+		s.webhookTriggers = make(map[string]*aiops.TriggerEngine)
+	}
+	if eng, ok := s.webhookTriggers[key]; ok {
+		return eng
+	}
+	const maxWebhookTriggerTenants = 4096
+	if len(s.webhookTriggers) >= maxWebhookTriggerTenants {
+		for k := range s.webhookTriggers {
+			if k != "" {
+				delete(s.webhookTriggers, k)
+				break
+			}
+		}
+	}
+	eng := aiops.NewTriggerEngine(aiops.DefaultTriageCooldown, aiops.MaxDailyBudgetCap)
+	eng.SetClockForTest(s.nowUTC)
+	s.webhookTriggers[key] = eng
+	return eng
+}
+
+func (s *Server) removeWebhookTriggerUser(userID string) {
+	if s == nil || strings.TrimSpace(userID) == "" {
+		return
+	}
+	s.webhookTriggersMu.Lock()
+	delete(s.webhookTriggers, strings.TrimSpace(userID))
+	s.webhookTriggersMu.Unlock()
 }
 
 // Outbox returns the persistent notification outbox dispatcher.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -201,8 +202,15 @@ func (m *MemoryStore) writeNamedLocked(cleanName, content string) error {
 	return writeAtomicFile0600(target, []byte(content))
 }
 
+var multilinePEMBlockRegex = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+
+func scrubMultilinePEM(raw string) string {
+	return multilinePEMBlockRegex.ReplaceAllString(raw, "[REDACTED]")
+}
+
 func redactMultilineMarkdown(raw string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(raw, "\r\n", "\n"), "\r", "\n")
+	norm = scrubMultilinePEM(norm)
 	lines := strings.Split(norm, "\n")
 	out := make([]string, len(lines))
 	for i, line := range lines {
@@ -303,8 +311,8 @@ func verifyNonSymlinkParent(filePath string, create bool) error {
 		return fmt.Errorf("%w: invalid path", ErrInvalidMemoryPath)
 	}
 	dir := filepath.Dir(filePath)
-	if dir == "" || dir == "." {
-		return nil
+	if dir == "" {
+		dir = "."
 	}
 	if err := verifyNoSymlinkAncestors(dir); err != nil {
 		return err

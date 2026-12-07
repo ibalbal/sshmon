@@ -41,6 +41,22 @@ func doControlJSONRequest(
 	query url.Values,
 	reqBody any,
 ) ([]byte, bool, error) {
+	return doControlJSONRequestWithLimit(ctx, g, deps, method, endpointPath, query, reqBody, maxControlRespSize)
+}
+
+func doControlJSONRequestWithLimit(
+	ctx context.Context,
+	g globalOpts,
+	deps cliDeps,
+	method string,
+	endpointPath string,
+	query url.Values,
+	reqBody any,
+	maxRespBytes int64,
+) ([]byte, bool, error) {
+	if maxRespBytes <= 0 {
+		maxRespBytes = maxControlRespSize
+	}
 	urlStr := strings.TrimSpace(g.controlURL)
 	sockPath := strings.TrimSpace(g.controlSock)
 	if urlStr == "" && sockPath == "" {
@@ -111,12 +127,12 @@ func doControlJSONRequest(
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxControlRespSize+1))
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
 	if err != nil {
 		return nil, true, fmt.Errorf("read control response %s: %w", endpointPath, err)
 	}
-	if len(respBytes) > maxControlRespSize {
-		return nil, true, fmt.Errorf("control response %s exceeds %d bytes", endpointPath, maxControlRespSize)
+	if int64(len(respBytes)) > maxRespBytes {
+		return nil, true, fmt.Errorf("control response %s exceeds %d bytes", endpointPath, maxRespBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, true, fmt.Errorf("control endpoint %s returned HTTP %d: %s", endpointPath, resp.StatusCode, proto.RedactPreview(string(respBytes), 160))

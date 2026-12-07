@@ -248,6 +248,12 @@ func runOrchestrationRunCreate(ctx context.Context, args []string, g globalOpts,
 	if requireGPU {
 		req.RequireGPU = true
 	}
+	if maxRetries < 0 {
+		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", "--max-retries must be non-negative")
+	}
+	if maxMinutes < 0 {
+		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", "--max-minutes must be non-negative")
+	}
 	if maxRetries > 0 {
 		req.MaxRetries = maxRetries
 	}
@@ -711,7 +717,8 @@ func runWorkspaceHandoff(ctx context.Context, args []string, g globalOpts, deps 
 		EnvHintKeys:  splitCSVFlags(envHintsCSV),
 		SuspendLocal: suspendLocal,
 	}
-	if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/worktrees/handoff", nil, req); configured {
+	const maxHandoffControlRespSize int64 = 6 * 1024 * 1024
+	if raw, configured, cerr := doControlJSONRequestWithLimit(ctx, g, deps, http.MethodPost, "/v1/worktrees/handoff", nil, req, maxHandoffControlRespSize); configured {
 		if cerr != nil {
 			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
 		}
@@ -749,12 +756,17 @@ func parseRunSpecDocument(raw []byte) (dispatch.CreateRunRequest, error) {
 		if err := dec.Decode(&req); err != nil {
 			return dispatch.CreateRunRequest{}, fmt.Errorf("decode run JSON: %w", err)
 		}
+		var trailing any
+		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return dispatch.CreateRunRequest{}, errors.New("unexpected trailing data after run JSON document")
+		}
 		return req, nil
 	}
 
 	var req dispatch.CreateRunRequest
 	inNodes := false
 	inDependsOn := false
+	nodeIndent := -1
 	var cur *dispatch.DAGNodeSpec
 	flush := func() {
 		if cur != nil {
@@ -769,10 +781,11 @@ func parseRunSpecDocument(raw []byte) (dispatch.CreateRunRequest, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		indent := len(line) - len(strings.TrimLeft(line, " "))
-		if strings.ContainsRune(line[:indent], '\t') {
+		wsLen := len(line) - len(strings.TrimLeft(line, " \t"))
+		if strings.ContainsRune(line[:wsLen], '\t') {
 			return dispatch.CreateRunRequest{}, fmt.Errorf("line %d: tabs are not allowed in run.yaml indentation", lineNo+1)
 		}
+		indent := wsLen
 		content := strings.TrimSpace(line)
 
 		if indent == 0 {
@@ -825,7 +838,7 @@ func parseRunSpecDocument(raw []byte) (dispatch.CreateRunRequest, error) {
 			return dispatch.CreateRunRequest{}, fmt.Errorf("line %d: unexpected indented line", lineNo+1)
 		}
 		if strings.HasPrefix(content, "- ") || content == "-" {
-			if inDependsOn && cur != nil && indent >= 4 {
+			if inDependsOn && cur != nil && nodeIndent >= 0 && indent > nodeIndent {
 				dep := unquoteYAMLScalar(strings.TrimSpace(strings.TrimPrefix(content, "-")))
 				if dep != "" {
 					cur.DependsOn = append(cur.DependsOn, dep)
@@ -834,6 +847,7 @@ func parseRunSpecDocument(raw []byte) (dispatch.CreateRunRequest, error) {
 			}
 			flush()
 			inDependsOn = false
+			nodeIndent = indent
 			cur = &dispatch.DAGNodeSpec{}
 			rest := strings.TrimSpace(strings.TrimPrefix(content, "-"))
 			if rest != "" {

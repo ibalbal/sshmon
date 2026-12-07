@@ -47,6 +47,7 @@ var (
 	allowedEnvHintKeys = map[string]struct{}{
 		"BUILD_TYPE":                {},
 		"CARGO_BUILD_JOBS":          {},
+		"CARGO_TARGET_DIR":          {},
 		"CGO_ENABLED":               {},
 		"CI":                        {},
 		"CMAKE_BUILD_TYPE":          {},
@@ -65,6 +66,7 @@ var (
 		"RUSTFLAGS":                 {},
 		"RUSTUP_TOOLCHAIN":          {},
 		"SWIFT_BUILD_CONFIGURATION": {},
+		"SWIFT_BUILD_FLAGS":         {},
 		"TERM":                      {},
 		"TOOLCHAIN":                 {},
 		"TZ":                        {},
@@ -313,13 +315,17 @@ func PrepareHandoff(ctx context.Context, req HandoffRequest) (HandoffPackage, er
 	if tempBranch == "" {
 		tempBranch = HandoffBranchPrefix + shortID
 	}
+	if !strings.HasPrefix(tempBranch, HandoffBranchPrefix) || len(tempBranch) <= len(HandoffBranchPrefix) {
+		return HandoffPackage{}, fmt.Errorf("%w: handoff branch must start with %q", ErrInvalidBranchRef, HandoffBranchPrefix)
+	}
 	if err := ValidateSafeGitBranchRef(tempBranch); err != nil {
 		return HandoffPackage{}, err
 	}
 
-	// Create/update lightweight branch ref pointing at baseCommit without touching HEAD or dirty files.
+	// Strictly create-only ref creation (all-zero old OID prevents overwriting any existing branch).
 	fullRef := "refs/heads/" + tempBranch
-	if _, _, err := runGitBounded(ctx, repoRoot, 1024, "update-ref", fullRef, baseCommit); err != nil {
+	zeroOID := strings.Repeat("0", len(baseCommit))
+	if _, _, err := runGitBounded(ctx, repoRoot, 1024, "update-ref", fullRef, baseCommit, zeroOID); err != nil {
 		return HandoffPackage{}, fmt.Errorf("create handoff branch ref %s: %w", tempBranch, err)
 	}
 
@@ -361,8 +367,8 @@ func runGitBounded(ctx context.Context, dir string, maxBytes int, args ...string
 	cmdCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	fullArgs := make([]string, 0, len(args)+5)
-	fullArgs = append(fullArgs, "--literal-pathspecs", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false")
+	fullArgs := make([]string, 0, len(args)+7)
+	fullArgs = append(fullArgs, "--literal-pathspecs", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=")
 	fullArgs = append(fullArgs, args...)
 
 	cmd := exec.CommandContext(cmdCtx, "git", fullArgs...)

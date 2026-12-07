@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"sshmon/mesh/aiops"
 	"sshmon/mesh/dispatch"
@@ -250,8 +253,10 @@ func (s *Server) handleDecideGate(w http.ResponseWriter, r *http.Request, user *
 	if selectedOpt == "" {
 		selectedOpt = req.Option
 	}
-	if len(selectedOpt) > 256 || !utf8.ValidString(selectedOpt) || hasControlChars(selectedOpt) {
-		writeError(w, http.StatusBadRequest, "invalid selectedOption")
+	// Validate selectedOption BEFORE Ed25519 verification and persist verbatim so the stored
+	// option and queued GateCommandPayload always match the signed bytes exactly.
+	if len(selectedOpt) > 256 || utf8.RuneCountInString(selectedOpt) > 128 || dispatch.HasForbiddenControlRunes(selectedOpt) {
+		writeError(w, http.StatusBadRequest, "invalid selectedOption (max 128 runes, no control chars)")
 		return
 	}
 	reqNonce := strings.TrimSpace(req.Nonce)
@@ -342,7 +347,11 @@ func (s *Server) handleDecideGate(w http.ResponseWriter, r *http.Request, user *
 	txErr := s.db.Transaction(func(tx *gorm.DB) error {
 		// Re-verify actor device inside the CAS transaction to close revocation/key-rotation TOCTOU.
 		var liveActor NodeModel
-		if aerr := tx.Select("id, owner_user_id, pending_approval, public_key").First(&liveActor, "id = ?", actorNode.ID).Error; aerr != nil {
+		actorQ := tx.Select("id, owner_user_id, pending_approval, public_key")
+		if tx.Dialector.Name() != "sqlite" {
+			actorQ = actorQ.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if aerr := actorQ.First(&liveActor, "id = ?", actorNode.ID).Error; aerr != nil {
 			if errors.Is(aerr, gorm.ErrRecordNotFound) {
 				return &httpStatusError{code: http.StatusForbidden, message: "actor device is not registered or has been revoked"}
 			}
@@ -361,7 +370,7 @@ func (s *Server) handleDecideGate(w http.ResponseWriter, r *http.Request, user *
 				gate.ID, user.ID, string(dispatch.GatePending), nowMs).
 			Updates(map[string]any{
 				"status":             nextStatus,
-				"selected_option":    proto.RedactPreview(selectedOpt, 128),
+				"selected_option":    selectedOpt,
 				"reason":             reasonRedacted,
 				"actor_device_id":    actorNode.ID,
 				"decision_signature": canonicalSig,
@@ -380,13 +389,21 @@ func (s *Server) handleDecideGate(w http.ResponseWriter, r *http.Request, user *
 				(latest.Status == string(dispatch.GatePending) && latest.ExpiresAtMs <= nowMs) {
 				if latest.Status == string(dispatch.GatePending) {
 					if uerr := tx.Model(&DecisionGateModel{}).
-						Where("id = ? AND user_id = ? AND status = ?", gate.ID, user.ID, string(dispatch.GatePending)).
+						Where("id = ? AND user_id = ? AND status = ? AND expires_at_ms <= ?",
+							gate.ID, user.ID, string(dispatch.GatePending), nowMs).
 						Updates(map[string]any{
 							"status":     string(dispatch.GateExpired),
 							"updated_at": now,
 						}).Error; uerr != nil {
 						return uerr
 					}
+					_ = tx.Model(&NotificationOutboxModel{}).
+						Where("user_id = ? AND approval_id = ? AND category = ? AND status IN ?",
+							user.ID, gate.ID, APNsCategoryDecisionGate, []string{OutboxStatusPending, OutboxStatusFailed}).
+						Updates(map[string]any{
+							"status":     OutboxStatusDead,
+							"last_error": "gate expired",
+						}).Error
 				}
 				casErr = &httpStatusError{
 					code:    http.StatusGone,
@@ -513,14 +530,23 @@ func (s *Server) handlePutWebhookSecret(w http.ResponseWriter, r *http.Request, 
 		if !errors.Is(qerr, gorm.ErrRecordNotFound) {
 			return qerr
 		}
-		return tx.Create(&WebhookSecretModel{
+		rec := WebhookSecretModel{
 			ID:        uuid.NewString(),
 			UserID:    user.ID,
 			Provider:  provider,
 			Secret:    secret,
 			CreatedAt: now,
 			UpdatedAt: now,
-		}).Error
+		}
+		if cerr := tx.Create(&rec).Error; cerr != nil {
+			if isUniqueConstraintError(cerr) {
+				return tx.Model(&WebhookSecretModel{}).
+					Where("user_id = ? AND provider = ?", user.ID, provider).
+					Updates(map[string]any{"secret": secret, "updated_at": now}).Error
+			}
+			return cerr
+		}
+		return nil
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to store webhook secret")
@@ -575,16 +601,19 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	secret := s.resolveWebhookSecret(provider, userID)
 	if secret == "" {
-		writeError(w, http.StatusUnauthorized, "webhook HMAC secret is not configured")
+		// Return uniform 401 message so unauthenticated callers cannot enumerate configured userIds.
+		writeError(w, http.StatusUnauthorized, "invalid webhook signature")
 		return
 	}
 
 	var deliveryID string
+	var sigHeader string
 	var tsUnix int64
 	switch provider {
 	case "github":
-		if verr := aiops.VerifyGitHubWebhookHMAC(secret, body, r.Header.Get("X-Hub-Signature-256")); verr != nil {
-			writeError(w, http.StatusUnauthorized, "invalid GitHub webhook signature")
+		sigHeader = r.Header.Get("X-Hub-Signature-256")
+		if verr := aiops.VerifyGitHubWebhookHMAC(secret, body, sigHeader); verr != nil {
+			writeError(w, http.StatusUnauthorized, "invalid webhook signature")
 			return
 		}
 		deliveryID = strings.TrimSpace(r.Header.Get("X-GitHub-Delivery"))
@@ -597,8 +626,9 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 			tsUnix = parsed
 		}
 	case "sentry":
-		if verr := aiops.VerifySentryWebhookHMAC(secret, body, r.Header.Get("Sentry-Hook-Signature")); verr != nil {
-			writeError(w, http.StatusUnauthorized, "invalid Sentry webhook signature")
+		sigHeader = r.Header.Get("Sentry-Hook-Signature")
+		if verr := aiops.VerifySentryWebhookHMAC(secret, body, sigHeader); verr != nil {
+			writeError(w, http.StatusUnauthorized, "invalid webhook signature")
 			return
 		}
 		deliveryID = strings.TrimSpace(r.Header.Get("Request-ID"))
@@ -618,14 +648,58 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 	if deliveryID == "" {
 		deliveryID = strings.TrimSpace(r.Header.Get("X-Webhook-Delivery"))
 	}
+	if deliveryID == "" {
+		// Deterministic digest prevents replaying identical headerless webhook requests.
+		h := sha256.New()
+		_, _ = h.Write(body)
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(strings.TrimSpace(sigHeader)))
+		deliveryID = "sha256:" + hex.EncodeToString(h.Sum(nil))
+	}
 	if len(deliveryID) > 128 || hasControlChars(deliveryID) {
 		writeError(w, http.StatusBadRequest, "invalid webhook delivery id")
 		return
 	}
 
+	nodeID, hasExplicitNode, metricKind, incidentID, summary := extractRedactedWebhookMeta(provider, body)
+	if hasExplicitNode && (len(nodeID) > 64 || hasControlChars(nodeID)) {
+		writeError(w, http.StatusBadRequest, "invalid nodeId in webhook payload")
+		return
+	}
+
+	// Enforce node ownership and signed AllowReadOnlyTriageAgent policy when user webhook targets a specific nodeId.
+	if userID != "" && hasExplicitNode {
+		var targetNode NodeModel
+		nerr := s.db.Select("id, owner_user_id, allow_read_only_triage_agent").First(&targetNode, "id = ?", nodeID).Error
+		if nerr == nil {
+			if targetNode.OwnerUserID != userID {
+				writeError(w, http.StatusForbidden, "node belongs to another account")
+				return
+			}
+			if !targetNode.AllowReadOnlyTriageAgent {
+				writeError(w, http.StatusForbidden, "read-only triage agent is disabled by node policy")
+				return
+			}
+		} else if !errors.Is(nerr, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusInternalServerError, "failed to verify target node policy")
+			return
+		}
+	}
+
+	// Verify tenant-scoped DB-level delivery replay guard before consuming replay cache or cooldown state.
+	var dupCheck WebhookEventModel
+	if err := s.readerDB().Select("id").First(&dupCheck, "user_id = ? AND provider = ? AND delivery_id = ?", userID, provider, deliveryID).Error; err == nil {
+		writeError(w, http.StatusConflict, "replayed webhook delivery")
+		return
+	}
+
 	now := s.nowUTC()
+	replayScope := "srv:" + provider
+	if userID != "" {
+		replayScope = "u:" + userID + ":" + provider
+	}
 	if s.webhookReplay != nil {
-		if rerr := s.webhookReplay.CheckAndRemember(provider, deliveryID, tsUnix, now); rerr != nil {
+		if rerr := s.webhookReplay.CheckAndRemember(replayScope, deliveryID, tsUnix, now); rerr != nil {
 			if errors.Is(rerr, aiops.ErrWebhookTimestampSkew) {
 				writeError(w, http.StatusUnauthorized, rerr.Error())
 				return
@@ -635,22 +709,10 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	nodeID, metricKind, incidentID, summary := extractRedactedWebhookMeta(provider, body)
-	if deliveryID == "" {
-		deliveryID = uuid.NewString()
-	}
-
-	// Verify DB-level delivery replay guard before touching cooldown state.
-	var dupCheck WebhookEventModel
-	if err := s.readerDB().Select("id").First(&dupCheck, "provider = ? AND delivery_id = ?", provider, deliveryID).Error; err == nil {
-		writeError(w, http.StatusConflict, "replayed webhook delivery")
-		return
-	}
-
 	deduplicated := false
 	incKey := aiops.IncidentKey(nodeID, metricKind, incidentID)
-	if s.webhookTriggers != nil {
-		acq, aerr := s.webhookTriggers.TryAcquire(nodeID, metricKind, incidentID, false, aiops.DefaultTriageCooldown, aiops.MaxDailyBudgetCap)
+	if trig := s.webhookTriggerForUser(userID); trig != nil {
+		acq, aerr := trig.TryAcquire(nodeID, metricKind, incidentID, false, aiops.DefaultTriageCooldown, aiops.MaxDailyBudgetCap)
 		if aerr != nil {
 			if errors.Is(aerr, aiops.ErrDailyBudgetExceeded) || errors.Is(aerr, aiops.ErrConcurrentTriageActive) {
 				writeError(w, http.StatusTooManyRequests, aerr.Error())
@@ -663,7 +725,7 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 		if acq.Deduplicated {
 			deduplicated = true
 		} else {
-			acq.Release()
+			defer acq.Release()
 		}
 	}
 
@@ -735,13 +797,14 @@ func (s *Server) handleInboundWebhook(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func extractRedactedWebhookMeta(provider string, body []byte) (nodeID, metricKind, incidentID, summary string) {
+func extractRedactedWebhookMeta(provider string, body []byte) (nodeID string, hasExplicitNode bool, metricKind, incidentID, summary string) {
 	nodeID = provider
 	metricKind = "webhook_" + provider
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err == nil && payload != nil {
 		if s, ok := payload["nodeId"].(string); ok && strings.TrimSpace(s) != "" {
-			nodeID = proto.RedactPreview(s, 64)
+			nodeID = strings.TrimSpace(s)
+			hasExplicitNode = true
 		}
 		if s, ok := payload["metricKind"].(string); ok && strings.TrimSpace(s) != "" {
 			metricKind = strings.ToLower(proto.RedactPreview(s, 48))
@@ -778,5 +841,5 @@ func extractRedactedWebhookMeta(provider string, body []byte) (nodeID, metricKin
 	if summary == "" {
 		summary = provider + " webhook event received"
 	}
-	return nodeID, metricKind, incidentID, summary
+	return nodeID, hasExplicitNode, metricKind, incidentID, summary
 }

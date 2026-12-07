@@ -454,13 +454,70 @@ func TestPrepareHandoffRealGitRepoAndHints(t *testing.T) {
 		t.Fatalf("branch ref SHA %s != baseCommit %s", refSHA, pkg.BaseCommit)
 	}
 
-	// Unsafe branch ref rejected.
+	// Unsafe branch ref & non-handoff branch & existing branch overwrite all rejected.
+	for _, badBranch := range []string{"--upload-pack=evil", "main", "feat/other", "airtty/handoff-"} {
+		if _, err := PrepareHandoff(context.Background(), HandoffRequest{
+			RepoRoot:   repo,
+			TargetNode: "dev-linux-01",
+			Branch:     badBranch,
+		}); !errors.Is(err, ErrInvalidBranchRef) {
+			t.Fatalf("expected ErrInvalidBranchRef for %q, got %v", badBranch, err)
+		}
+	}
+	// Create-only update-ref MUST refuse overwriting an already-created handoff branch.
 	if _, err := PrepareHandoff(context.Background(), HandoffRequest{
 		RepoRoot:   repo,
 		TargetNode: "dev-linux-01",
-		Branch:     "--upload-pack=evil",
-	}); !errors.Is(err, ErrInvalidBranchRef) {
-		t.Fatalf("expected ErrInvalidBranchRef, got %v", err)
+		Branch:     pkg.TempBranch,
+	}); err == nil {
+		t.Fatalf("expected error refusing to overwrite existing handoff branch %s", pkg.TempBranch)
+	}
+
+	// Signing framing validation rejects empty/padded id/nonce, non-positive tsMs, C0/DEL/C1/U+2028/U+2029.
+	for _, tc := range []struct {
+		id, opt, nonce string
+		ts             int64
+	}{
+		{"", "ok", "n1", 100},
+		{" g1", "ok", "n1", 100},
+		{"g1", "ok", "", 100},
+		{"g1", "ok", "n1 ", 100},
+		{"g1", "ok", "n1", 0},
+		{"g1", "ok", "n1", -1},
+		{"g1\ntrue\nDeploy", "", "n1", 100},
+		{"g1", "Deploy\nfalse\n", "n1", 100},
+		{"g1", "opt\r", "n1", 100},
+		{"g1", "opt\u0085", "n1", 100},
+		{"g1", "opt\u2028", "n1", 100},
+		{"g1", "opt\u2029", "n1", 100},
+		{"g1", "ok", "n1\x00", 100},
+	} {
+		if _, err := BuildGateDecisionSigningMessage(tc.id, true, tc.opt, tc.nonce, tc.ts); err == nil {
+			t.Errorf("expected BuildGateDecisionSigningMessage to reject %+v", tc)
+		}
+	}
+
+	// ResolveGate rejects control chars in selectedOption, decidedAt >= expiresAt, and preserves selectedOption verbatim.
+	gStore := NewRunStore(filepath.Join(t.TempDir(), "g.json"))
+	gNow := time.Date(2026, 12, 7, 13, 0, 0, 0, time.UTC)
+	gStore.SetClockForTest(func() time.Time { return gNow })
+	gRun, _ := gStore.CreateRun(CreateRunRequest{ID: "r-opt", Goal: "opt test", Strategy: StrategyDAG})
+	gg, _ := gStore.AskGate(AskGateRequest{ID: "g-opt", RunID: gRun.ID, Question: "Pick?", TimeoutSec: 60})
+	if _, err := gStore.ResolveGate(ResolveGateRequest{GateID: gg.ID, Allow: true, SelectedOption: "a\nb"}); err == nil {
+		t.Fatal("expected newline in selectedOption rejected")
+	}
+	if _, err := gStore.ResolveGate(ResolveGateRequest{GateID: gg.ID, Allow: true, SelectedOption: "a\tb"}); err == nil {
+		t.Fatal("expected tab in selectedOption rejected")
+	}
+	if _, err := gStore.ResolveGate(ResolveGateRequest{GateID: gg.ID, Allow: true, DecidedAtUnixMs: gg.ExpiresAtUnixMs}); err == nil {
+		t.Fatal("expected decidedAt >= expiresAt rejected")
+	}
+	if _, err := gStore.ResolveGate(ResolveGateRequest{GateID: gg.ID, Allow: true, DecisionSignature: strings.Repeat("a", 513)}); err == nil {
+		t.Fatal("expected oversized decisionSignature rejected")
+	}
+	resolvedOpt, err := gStore.ResolveGate(ResolveGateRequest{GateID: gg.ID, Allow: true, SelectedOption: "Option  Two"})
+	if err != nil || resolvedOpt.SelectedOption != "Option  Two" {
+		t.Fatalf("expected verbatim selectedOption preserved, got %q err=%v", resolvedOpt.SelectedOption, err)
 	}
 
 	// Bounded patch truncation preserves valid UTF-8.

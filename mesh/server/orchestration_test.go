@@ -158,6 +158,54 @@ func TestGateEd25519DecideCASExpiryAndAdminCascadeDelete(t *testing.T) {
 		t.Fatalf("expected 1 queued gate.decision inbox command, got %d", inboxCnt)
 	}
 
+	// Signing framing injection blocked in SignGateDecision & VerifyGateDecisionSignature.
+	if _, serr := SignGateDecision(alicePriv, "g1\ntrue\nDeploy", false, "", "n1", tsMs); serr == nil {
+		t.Fatal("expected SignGateDecision to reject newline in gate id")
+	}
+	if _, serr := SignGateDecision(alicePriv, "g1", true, "opt\u2028bad", "n1", tsMs); serr == nil {
+		t.Fatal("expected SignGateDecision to reject U+2028 in option")
+	}
+	if _, serr := SignGateDecision(alicePriv, " g1", true, "ok", "n1", tsMs); serr == nil {
+		t.Fatal("expected SignGateDecision to reject whitespace-padded id")
+	}
+
+	// Verbatim selectedOption (double spaces) preserved without post-sign RedactPreview mutation.
+	var verbCreate struct {
+		Gate dispatch.DecisionGateRecord `json:"gate"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/gates", aliceTok, GateCreateRequest{
+		ID: "gate-verbatim", RunID: "run-m4-1", NodeID: aliceLinux.ID, Question: "Pick?", TimeoutSec: 600,
+	}, &verbCreate); code != http.StatusCreated {
+		t.Fatalf("create gate-verbatim failed: %d", code)
+	}
+	verbatimOpt := "Promote  Staging"
+	verbSig, err := SignGateDecision(alicePriv, verbCreate.Gate.ID, true, verbatimOpt, verbCreate.Gate.Nonce, tsMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verbDecide struct {
+		Gate dispatch.DecisionGateRecord `json:"gate"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/gates/"+verbCreate.Gate.ID+"/decide", aliceTok, GateDecideRequest{
+		Allow: true, SelectedOption: verbatimOpt, Nonce: verbCreate.Gate.Nonce, ActorDeviceID: alicePhone.ID, Signature: verbSig, DecidedAtUnixMs: tsMs,
+	}, &verbDecide); code != http.StatusOK {
+		t.Fatalf("decide gate-verbatim failed: %d", code)
+	}
+	if verbDecide.Gate.SelectedOption != verbatimOpt {
+		t.Fatalf("selectedOption mutated post-sign: got %q want %q", verbDecide.Gate.SelectedOption, verbatimOpt)
+	}
+	var cmdRow NodeInboxCommandModel
+	if err := e.srv.db.First(&cmdRow, "user_id = ? AND kind = ? AND payload_json LIKE ?", aliceID, InboxCmdKindGateDecision, "%"+verbCreate.Gate.ID+"%").Error; err != nil {
+		t.Fatal(err)
+	}
+	var queuedPayload GateCommandPayload
+	if err := json.Unmarshal([]byte(cmdRow.PayloadJSON), &queuedPayload); err != nil || queuedPayload.SelectedOption != verbatimOpt {
+		t.Fatalf("queued GateCommandPayload.SelectedOption mutated: got %q want %q", queuedPayload.SelectedOption, verbatimOpt)
+	}
+	if _, verr := VerifyGateDecisionSignature(alicePriv.Public().(ed25519.PublicKey), queuedPayload.GateID, queuedPayload.Allow, queuedPayload.SelectedOption, queuedPayload.Nonce, queuedPayload.DecidedAtUnixMs, queuedPayload.DecisionSignature, now); verr != nil {
+		t.Fatalf("queued GateCommandPayload failed Ed25519 re-verification: %v", verr)
+	}
+
 	// Expiry test -> 410 Gone and status persisted as expired.
 	var expCreate struct {
 		Gate dispatch.DecisionGateRecord `json:"gate"`
@@ -232,22 +280,23 @@ func TestInboundWebhookHMACReplayCooldownAndBodyBound(t *testing.T) {
 		t.Fatalf("expected 400 for unsupported provider, got %d", resp.StatusCode)
 	}
 
-	// Unconfigured user secret -> 401.
+	// Unconfigured user secret & invalid signature return UNIFORM 401 message (no userId enumeration).
 	body := []byte(`{"action":"opened","nodeId":"prod-1","metricKind":"ci_failure","incidentId":"inc-gh-1","title":"Build red"}`)
 	ghSig := "sha256=" + aiops.ComputeWebhookHMAC(ghSecret, body)
-	if resp, _ := sendRaw("/api/v1/webhooks/github?userId=no-such-user", body, map[string]string{
+	unconfResp, unconfOut := sendRaw("/api/v1/webhooks/github?userId=no-such-user", body, map[string]string{
 		"X-Hub-Signature-256": ghSig,
 		"X-GitHub-Delivery":   "d-unconf",
-	}); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for unconfigured per-user secret, got %d", resp.StatusCode)
+	})
+	if unconfResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unconfigured per-user secret, got %d", unconfResp.StatusCode)
 	}
 
-	// Invalid signature -> 401.
-	if resp, _ := sendRaw("/api/v1/webhooks/github", body, map[string]string{
+	badResp, badOut := sendRaw("/api/v1/webhooks/github", body, map[string]string{
 		"X-Hub-Signature-256": "sha256=" + strings.Repeat("0", 64),
 		"X-GitHub-Delivery":   "d-bad",
-	}); resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("expected 401 for bad GitHub HMAC, got %d", resp.StatusCode)
+	})
+	if badResp.StatusCode != http.StatusUnauthorized || unconfOut["error"] != badOut["error"] {
+		t.Fatalf("expected uniform 401 error message, got unconf=%v bad=%v", unconfOut, badOut)
 	}
 
 	// Oversized body (> 1 MiB) -> 413.
@@ -303,6 +352,78 @@ func TestInboundWebhookHMACReplayCooldownAndBodyBound(t *testing.T) {
 	})
 	if resp.StatusCode != http.StatusOK || out["deduplicated"] != false {
 		t.Fatalf("expected valid Sentry webhook 200, got %d %v", resp.StatusCode, out)
+	}
+
+	// Headerless webhook replay blocked via deterministic sha256(body+sig) deliveryId.
+	hdrlessBody := []byte(`{"action":"opened","nodeId":"hdrless-1","incidentId":"inc-hdrless"}`)
+	hdrlessSig := "sha256=" + aiops.ComputeWebhookHMAC(ghSecret, hdrlessBody)
+	if r1, _ := sendRaw("/api/v1/webhooks/github", hdrlessBody, map[string]string{"X-Hub-Signature-256": hdrlessSig}); r1.StatusCode != http.StatusOK {
+		t.Fatalf("expected first headerless webhook 200, got %d", r1.StatusCode)
+	}
+	if r2, _ := sendRaw("/api/v1/webhooks/github", hdrlessBody, map[string]string{"X-Hub-Signature-256": hdrlessSig}); r2.StatusCode != http.StatusConflict {
+		t.Fatalf("expected replayed headerless webhook 409, got %d", r2.StatusCode)
+	}
+
+	// Multi-tenant isolation: Alice & Bob use same deliveryId & nodeId without interfering,
+	// plus cross-account nodeId and AllowReadOnlyTriageAgent==false enforcement.
+	aliceTok, aliceID := registerSnippetTestUser(t, e, "alice-wh", "StrongPass!1234")
+	bobTok, bobID := registerSnippetTestUser(t, e, "bob-wh", "StrongPass!5678")
+	aliceSec := "whsec_alice_isolated_1111"
+	bobSec := "whsec_bob_isolated_2222"
+	e.doJSON(http.MethodPut, "/api/v1/webhooks/github/secret", aliceTok, map[string]string{"secret": aliceSec}, nil)
+	e.doJSON(http.MethodPut, "/api/v1/webhooks/github/secret", bobTok, map[string]string{"secret": bobSec}, nil)
+
+	sharedPayload := []byte(`{"action":"opened","incidentId":"shared-inc-1","title":"CI alert"}`)
+	rA, oA := sendRaw("/api/v1/webhooks/github?userId="+aliceID, sharedPayload, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + aiops.ComputeWebhookHMAC(aliceSec, sharedPayload),
+		"X-GitHub-Delivery":   "shared-deliv-1",
+	})
+	rB, oB := sendRaw("/api/v1/webhooks/github?userId="+bobID, sharedPayload, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + aiops.ComputeWebhookHMAC(bobSec, sharedPayload),
+		"X-GitHub-Delivery":   "shared-deliv-1",
+	})
+	if rA.StatusCode != http.StatusOK || rB.StatusCode != http.StatusOK || oA["deduplicated"] != false || oB["deduplicated"] != false {
+		t.Fatalf("expected independent tenant delivery & cooldown, got A=(%d %v) B=(%d %v)", rA.StatusCode, oA, rB.StatusCode, oB)
+	}
+
+	aliceNode, _, aliceNodePriv := registerSignedTestNode(t, e, aliceTok, "alice-srv")
+	bobNode, _, _ := registerSignedTestNode(t, e, bobTok, "bob-srv")
+
+	// Cross-account nodeId rejected 403.
+	crossBody := []byte(`{"action":"opened","nodeId":"` + bobNode.ID + `","incidentId":"inc-x"}`)
+	if rCross, _ := sendRaw("/api/v1/webhooks/github?userId="+aliceID, crossBody, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + aiops.ComputeWebhookHMAC(aliceSec, crossBody),
+		"X-GitHub-Delivery":   "alice-cross-1",
+	}); rCross.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-account nodeId in webhook, got %d", rCross.StatusCode)
+	}
+
+	// Owned node with AllowReadOnlyTriageAgent == false rejected 403.
+	ownBody := []byte(`{"action":"opened","nodeId":"` + aliceNode.ID + `","incidentId":"inc-own"}`)
+	if rOff, _ := sendRaw("/api/v1/webhooks/github?userId="+aliceID, ownBody, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + aiops.ComputeWebhookHMAC(aliceSec, ownBody),
+		"X-GitHub-Delivery":   "alice-own-off",
+	}); rOff.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when target node AllowReadOnlyTriageAgent is false, got %d", rOff.StatusCode)
+	}
+
+	// Enable AllowReadOnlyTriageAgent with valid local Ed25519 signature -> webhook returns 200!
+	signedPol, err := proto.SignNodeSelfPolicy(aliceNode.ID, proto.NodeSelfPolicy{
+		AllowHostMetrics:         true,
+		AllowReadOnlyTriageAgent: true,
+		SubnetPolicy:             proto.SubnetPolicy{Mode: proto.SubnetNone},
+	}, time.Now().Unix(), aliceNodePriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/nodes/"+aliceNode.ID+"/policy", aliceTok, signedPol, nil); code != http.StatusOK {
+		t.Fatalf("enable triage policy failed: %d", code)
+	}
+	if rOn, _ := sendRaw("/api/v1/webhooks/github?userId="+aliceID, ownBody, map[string]string{
+		"X-Hub-Signature-256": "sha256=" + aiops.ComputeWebhookHMAC(aliceSec, ownBody),
+		"X-GitHub-Delivery":   "alice-own-on",
+	}); rOn.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 once AllowReadOnlyTriageAgent is enabled, got %d", rOn.StatusCode)
 	}
 }
 

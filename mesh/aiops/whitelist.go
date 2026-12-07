@@ -28,16 +28,17 @@ var (
 
 	safeUnitNameRegex      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@._:-]{0,127}$`)
 	safeContainerRegex     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-	safeColumnListRegex    = regexp.MustCompile(`^[A-Za-z0-9_.,:+-]{1,128}$`)
-	safePSColumnListRegex  = regexp.MustCompile(`^[A-Za-z0-9_.,:+%-]{1,128}$`)
+	safeColumnListRegex    = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:]*(,[A-Za-z0-9_][A-Za-z0-9_.:]*)*$`)
+	safePSColsRegex        = regexp.MustCompile(`^[A-Za-z0-9_%][A-Za-z0-9_.:%]*(,[A-Za-z0-9_%][A-Za-z0-9_.:%]*)*$`)
+	safeSortListRegex      = regexp.MustCompile(`^[+-]?[A-Za-z0-9_%][A-Za-z0-9_.:%]*(,[+-]?[A-Za-z0-9_%][A-Za-z0-9_.:%]*)*$`)
 	safeTimeExprRegex      = regexp.MustCompile(`^[A-Za-z0-9:._/+ -]{1,64}$`)
-	safePriorityRegex      = regexp.MustCompile(`^[A-Za-z0-9..]{1,32}$`)
+	safePriorityRegex      = regexp.MustCompile(`^[A-Za-z0-9]+(\.\.[A-Za-z0-9]+)?$`)
 	safeDigitsCSVRegex     = regexp.MustCompile(`^[0-9]+(,[0-9]+){0,31}$`)
 	safePathRegex          = regexp.MustCompile(`^[A-Za-z0-9/_.:-]{1,256}$`)
-	safeDockerFilterRegex  = regexp.MustCompile(`^[A-Za-z0-9_.-]+=[A-Za-z0-9_.:/-]{1,96}$`)
-	safeDockerFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_.:\t {}\[\]|-]{1,128}$`)
-	safeDmesgLevelRegex    = regexp.MustCompile(`^[a-z0-9,]{1,64}$`)
-	safeNvidiaDisplayRegex = regexp.MustCompile(`^[A-Z0-9_,]{1,128}$`)
+	safeDockerFilterRegex  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,31}=[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,95}$`)
+	safeDockerFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_.:\t {}\[\]-]{1,128}$`)
+	safeDmesgLevelRegex    = regexp.MustCompile(`^[a-z0-9]+(,[a-z0-9]+)*$`)
+	safeNvidiaDisplayRegex = regexp.MustCompile(`^[A-Z0-9_]+(,[A-Z0-9_]+)*$`)
 	safeNvidiaFormatRegex  = regexp.MustCompile(`^(csv|noheader|nounits)(,(csv|noheader|nounits))*$`)
 )
 
@@ -69,7 +70,7 @@ func ValidateReadOnlyCommand(raw string) ([]string, error) {
 		return nil, fmt.Errorf("%w: command exceeds %d bytes", ErrCommandRejected, maxCommandBytes)
 	}
 	for _, r := range raw {
-		if r == 0 || (r < 0x20 && r != ' ' && r != '\t') || r == 0x7f {
+		if r == 0 || (r < 0x20 && r != ' ' && r != '\t') || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == '\u2028' || r == '\u2029' {
 			return nil, fmt.Errorf("%w: disallowed control character", ErrCommandRejected)
 		}
 	}
@@ -78,8 +79,8 @@ func ValidateReadOnlyCommand(raw string) ([]string, error) {
 			return nil, fmt.Errorf("%w: forbidden shell syntax %q", ErrCommandRejected, bad)
 		}
 	}
-	if strings.ContainsAny(raw, "$!") {
-		return nil, fmt.Errorf("%w: shell expansion character is forbidden", ErrCommandRejected)
+	if strings.ContainsAny(raw, "$!*?") {
+		return nil, fmt.Errorf("%w: shell expansion or glob character is forbidden", ErrCommandRejected)
 	}
 
 	argv, err := splitArgvNoShell(raw)
@@ -237,25 +238,27 @@ func validatePS(args []string) error {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
-		case a == "aux" || a == "ax" || a == "axo" || a == "ef" || a == "--no-headers" || a == "-ww" || a == "--forest":
+		// Un-hyphenated BSD flags strictly exclude 'e' because BSD `ps e` / `ps ef` dumps
+		// full process environment variables (/proc/<pid>/environ).
+		case a == "aux" || a == "ax" || a == "axo" || a == "--no-headers" || a == "-ww" || a == "--forest":
 			if a == "axo" {
-				if i+1 >= len(args) || !safePSColumnListRegex.MatchString(args[i+1]) {
+				if i+1 >= len(args) || len(args[i+1]) > 128 || !safePSColsRegex.MatchString(args[i+1]) {
 					return fmt.Errorf("%w: ps axo requires safe column spec", ErrCommandRejected)
 				}
 				i++
 			}
-		case a == "-o" || a == "--format" || a == "-eo" || a == "-ao" || a == "-axo":
-			if i+1 >= len(args) || !safePSColumnListRegex.MatchString(args[i+1]) {
+		case a == "-o" || a == "--format" || a == "-eo" || a == "-ao":
+			if i+1 >= len(args) || len(args[i+1]) > 128 || !safePSColsRegex.MatchString(args[i+1]) {
 				return fmt.Errorf("%w: ps %s requires safe column spec", ErrCommandRejected, a)
 			}
 			i++
 		case strings.HasPrefix(a, "--sort="):
 			val := strings.TrimPrefix(a, "--sort=")
-			if !safePSColumnListRegex.MatchString(val) {
+			if len(val) > 128 || !safeSortListRegex.MatchString(val) {
 				return fmt.Errorf("%w: invalid ps --sort value", ErrCommandRejected)
 			}
 		case a == "--sort":
-			if i+1 >= len(args) || !safePSColumnListRegex.MatchString(args[i+1]) {
+			if i+1 >= len(args) || len(args[i+1]) > 128 || !safeSortListRegex.MatchString(args[i+1]) {
 				return fmt.Errorf("%w: invalid ps --sort value", ErrCommandRejected)
 			}
 			i++
@@ -264,7 +267,9 @@ func validatePS(args []string) error {
 				return fmt.Errorf("%w: ps %s requires numeric pid list", ErrCommandRejected, a)
 			}
 			i++
-		case validateShortFlagCluster(a, "efauxwH"):
+		// Strictly POSIX hyphenated short flags (never mix 'e' with BSD 'u'/'x' which triggers
+		// BSD personality fallback on procps-ng and dumps process environments).
+		case validateShortFlagCluster(a, "efawH"):
 		default:
 			return fmt.Errorf("%w: disallowed ps argument %q", ErrCommandRejected, proto.RedactPreview(a, 48))
 		}
@@ -273,24 +278,35 @@ func validatePS(args []string) error {
 }
 
 // validateTop enforces non-interactive single-snapshot invocations only:
-// Linux: `top -b -n 1` (or `-bn1`), macOS: `top -l 1`.
+// Linux: `top -b -n 1` (or `-bn1`), macOS: `top -l 1` (optional `-n 1..50` in any order).
 func validateTop(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%w: top requires '-b -n 1' or '-l 1'", ErrCommandRejected)
 	}
 	hasBatch := false
-	hasN1 := false
 	hasL1 := false
+	hasN := false
+	nVal := 0
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch a {
 		case "-b":
+			if hasBatch {
+				return fmt.Errorf("%w: duplicate top -b flag", ErrCommandRejected)
+			}
 			hasBatch = true
 		case "-bn1":
+			if hasBatch || hasN {
+				return fmt.Errorf("%w: duplicate top -b/-n flag", ErrCommandRejected)
+			}
 			hasBatch = true
-			hasN1 = true
+			hasN = true
+			nVal = 1
 		case "-c", "-H":
 		case "-n":
+			if hasN {
+				return fmt.Errorf("%w: duplicate top -n flag", ErrCommandRejected)
+			}
 			if i+1 >= len(args) {
 				return fmt.Errorf("%w: top -n requires count", ErrCommandRejected)
 			}
@@ -299,13 +315,12 @@ func validateTop(args []string) error {
 			if err != nil {
 				return fmt.Errorf("%w: invalid top -n value", ErrCommandRejected)
 			}
-			if v == 1 {
-				hasN1 = true
-			} else if !hasL1 {
-				// On Linux batch mode -n is iteration count and MUST be strictly 1.
-				return fmt.Errorf("%w: top -b requires -n 1", ErrCommandRejected)
-			}
+			hasN = true
+			nVal = v
 		case "-l":
+			if hasL1 {
+				return fmt.Errorf("%w: duplicate top -l flag", ErrCommandRejected)
+			}
 			if i+1 >= len(args) || args[i+1] != "1" {
 				return fmt.Errorf("%w: top -l must be strictly 1", ErrCommandRejected)
 			}
@@ -317,7 +332,7 @@ func validateTop(args []string) error {
 			}
 			i++
 		case "-o":
-			if i+1 >= len(args) || !safeColumnListRegex.MatchString(args[i+1]) {
+			if i+1 >= len(args) || len(args[i+1]) > 128 || !safeSortListRegex.MatchString(args[i+1]) {
 				return fmt.Errorf("%w: invalid top -o column", ErrCommandRejected)
 			}
 			i++
@@ -333,7 +348,13 @@ func validateTop(args []string) error {
 			return fmt.Errorf("%w: disallowed top argument %q", ErrCommandRejected, proto.RedactPreview(a, 48))
 		}
 	}
-	if (hasBatch && hasN1 && !hasL1) || (hasL1 && !hasBatch) {
+	if hasBatch && hasL1 {
+		return fmt.Errorf("%w: top cannot combine -b and -l modes", ErrCommandRejected)
+	}
+	if hasBatch && hasN && nVal == 1 {
+		return nil
+	}
+	if hasL1 && (!hasN || (nVal >= 1 && nVal <= 50)) {
 		return nil
 	}
 	return fmt.Errorf("%w: top must specify '-b -n 1' or '-l 1'", ErrCommandRejected)
@@ -358,7 +379,7 @@ func validateDF(args []string) error {
 		case a == "--human-readable" || a == "--print-type" || a == "--inodes" || a == "--portability" || a == "--local" || a == "--total":
 		case strings.HasPrefix(a, "--output="):
 			cols := strings.TrimPrefix(a, "--output=")
-			if !safeColumnListRegex.MatchString(cols) {
+			if len(cols) > 128 || !safeColumnListRegex.MatchString(cols) {
 				return fmt.Errorf("%w: invalid df --output spec", ErrCommandRejected)
 			}
 		case validateShortFlagCluster(a, "hTiPkmal"):
@@ -624,12 +645,13 @@ func validateDmesg(args []string) error {
 				hasT = true
 			}
 		case a == "-l" || a == "--level":
-			if i+1 >= len(args) || !safeDmesgLevelRegex.MatchString(args[i+1]) {
+			if i+1 >= len(args) || len(args[i+1]) > 64 || !safeDmesgLevelRegex.MatchString(args[i+1]) {
 				return fmt.Errorf("%w: invalid dmesg level", ErrCommandRejected)
 			}
 			i++
 		case strings.HasPrefix(a, "--level="):
-			if !safeDmesgLevelRegex.MatchString(strings.TrimPrefix(a, "--level=")) {
+			val := strings.TrimPrefix(a, "--level=")
+			if len(val) > 64 || !safeDmesgLevelRegex.MatchString(val) {
 				return fmt.Errorf("%w: invalid dmesg level", ErrCommandRejected)
 			}
 		default:
@@ -698,12 +720,12 @@ func validateNvidiaSMI(args []string) error {
 			}
 		case strings.HasPrefix(a, "--query-gpu="):
 			val := strings.TrimPrefix(a, "--query-gpu=")
-			if !safeColumnListRegex.MatchString(val) {
+			if len(val) > 128 || !safeColumnListRegex.MatchString(val) {
 				return fmt.Errorf("%w: invalid nvidia-smi --query-gpu fields", ErrCommandRejected)
 			}
 		case strings.HasPrefix(a, "--query-compute-apps="):
 			val := strings.TrimPrefix(a, "--query-compute-apps=")
-			if !safeColumnListRegex.MatchString(val) {
+			if len(val) > 128 || !safeColumnListRegex.MatchString(val) {
 				return fmt.Errorf("%w: invalid nvidia-smi --query-compute-apps fields", ErrCommandRejected)
 			}
 		case strings.HasPrefix(a, "--format="):
@@ -712,12 +734,13 @@ func validateNvidiaSMI(args []string) error {
 				return fmt.Errorf("%w: invalid nvidia-smi --format", ErrCommandRejected)
 			}
 		case a == "-d" || a == "--display":
-			if i+1 >= len(args) || !safeNvidiaDisplayRegex.MatchString(args[i+1]) {
+			if i+1 >= len(args) || len(args[i+1]) > 128 || !safeNvidiaDisplayRegex.MatchString(args[i+1]) {
 				return fmt.Errorf("%w: invalid nvidia-smi --display section", ErrCommandRejected)
 			}
 			i++
 		case strings.HasPrefix(a, "--display="):
-			if !safeNvidiaDisplayRegex.MatchString(strings.TrimPrefix(a, "--display=")) {
+			val := strings.TrimPrefix(a, "--display=")
+			if len(val) > 128 || !safeNvidiaDisplayRegex.MatchString(val) {
 				return fmt.Errorf("%w: invalid nvidia-smi --display section", ErrCommandRejected)
 			}
 		default:

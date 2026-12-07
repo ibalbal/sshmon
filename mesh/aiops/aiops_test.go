@@ -17,9 +17,11 @@ func TestWhitelistRejectsAllDangerousCommandsAndAllowsReadOnly(t *testing.T) {
 
 	valid := []string{
 		"ps aux",
+		"ps -ef",
 		"ps -eo pid,ppid,comm,%cpu,%mem --sort=-%mem",
 		"top -b -n 1",
 		"top -l 1 -n 10 -o cpu",
+		"top -n 20 -l 1 -o -cpu",
 		"free -h",
 		"df -h /var",
 		"du -sh --max-depth=1 /var/log",
@@ -80,6 +82,27 @@ func TestWhitelistRejectsAllDangerousCommandsAndAllowsReadOnly(t *testing.T) {
 		"top",
 		"top -b -n 2",
 		"top -l 5",
+		"top -l 1 -n 10 -n 50",
+		"top -bn1 -n 1",
+		"top -b -l 1 -n 1",
+		"top -b -b -n 1",
+		"ps ef",
+		"ps e",
+		"ps auxe",
+		"ps -ex",
+		"ps -efx",
+		"ps -eaux",
+		"ps -eu",
+		"ps -axo pid",
+		"ps -o -pid",
+		"ps -eo -comm",
+		"nvidia-smi -d MEMORY,,POWER",
+		"nvidia-smi --query-gpu=-name",
+		"docker ps -f -x=1",
+		"df --output=-source",
+		"dmesg -T -l err,,warn",
+		"df -h /var/*",
+		"ps aux\u0085",
 		"free -s 1",
 		"ss --kill",
 		"ss -K",
@@ -262,6 +285,14 @@ func TestRunTriagePolicyGateAndRedaction(t *testing.T) {
 	if !tamperedFix.RequiresEd25519Approval || tamperedFix.Executed {
 		t.Fatalf("SECURITY FAILURE: UnmarshalJSON allowed bypass: %+v", tamperedFix)
 	}
+	// MarshalJSON MUST also force requiresEd25519Approval=true and executed=false.
+	marshaledFix, err := json.Marshal(AIOpsFixSuggestion{Command: "reboot", RiskLevel: "critical", RequiresEd25519Approval: false, Executed: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(marshaledFix), `"requiresEd25519Approval":true`) || !strings.Contains(string(marshaledFix), `"executed":false`) {
+		t.Fatalf("SECURITY FAILURE: MarshalJSON allowed bypass: %s", string(marshaledFix))
+	}
 
 	// All 4 outbound webhook formatters produce valid JSON with zero raw secrets.
 	for _, ch := range []OutboundChannel{ChannelSlack, ChannelFeishu, ChannelDingTalk, ChannelGeneric} {
@@ -377,21 +408,24 @@ func TestWebhookHMACAndReplayGuard(t *testing.T) {
 	if err := guard.CheckAndRemember("sentry", "deliv-old", now.Add(-6*time.Minute).Unix(), now); !errors.Is(err, ErrWebhookTimestampSkew) {
 		t.Fatalf("stale timestamp must fail: %v", err)
 	}
+	if err := guard.CheckAndRemember("sentry", "deliv-neg", -10, now); !errors.Is(err, ErrWebhookTimestampSkew) {
+		t.Fatalf("negative timestamp must fail: %v", err)
+	}
 }
 
 func TestMemoryStoreRedactionBoundsAndSymlinkRejection(t *testing.T) {
 	dir := t.TempDir()
 	ms := NewMemoryStore(dir)
 
-	if err := ms.WriteSoul("# Soul\nRead-only SRE helper token=ghp_1234567890abcdef1234567890"); err != nil {
+	if err := ms.WriteSoul("# Soul\nRead-only SRE helper token=ghp_1234567890abcdef1234567890\n-----BEGIN PRIVATE KEY-----\nMIIBVQIBADANBgkqhkiG9w0\nSECRETBODYLINE\n-----END PRIVATE KEY-----\n"); err != nil {
 		t.Fatalf("WriteSoul: %v", err)
 	}
 	soul, err := ms.ReadSoul()
 	if err != nil {
 		t.Fatalf("ReadSoul: %v", err)
 	}
-	if strings.Contains(soul, "ghp_1234567890") {
-		t.Fatalf("SOUL.md leaked secret: %s", soul)
+	if strings.Contains(soul, "ghp_1234567890") || strings.Contains(soul, "SECRETBODYLINE") {
+		t.Fatalf("SOUL.md leaked secret or PEM body: %s", soul)
 	}
 	cnt, err := ms.AppendMemory("Observed spike with sk-live-secret1234567890abcd")
 	if err != nil || cnt != 1 {

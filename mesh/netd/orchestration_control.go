@@ -186,6 +186,10 @@ func mapDispatchErrorStatus(err error) int {
 }
 
 func (d *Daemon) handleControlRuns(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeWorkspaceControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
 	rt, err := d.ensureOrchestrationControl()
 	if err != nil {
 		writeWorkspaceControlError(w, http.StatusServiceUnavailable, err)
@@ -197,6 +201,24 @@ func (d *Daemon) handleControlRuns(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeWorkspaceControlError(w, mapDispatchErrorStatus(err), err)
 			return
+		}
+		filterRunID := strings.TrimSpace(r.URL.Query().Get("runId"))
+		filterStatus := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+		if filterStatus == "cancelled" {
+			filterStatus = string(dispatch.RunCanceled)
+		}
+		if filterRunID != "" || filterStatus != "" {
+			filtered := make([]dispatch.DAGRunRecord, 0, len(runs))
+			for _, run := range runs {
+				if filterRunID != "" && run.ID != filterRunID {
+					continue
+				}
+				if filterStatus != "" && string(run.Status) != filterStatus {
+					continue
+				}
+				filtered = append(filtered, run)
+			}
+			runs = filtered
 		}
 		if runs == nil {
 			runs = []dispatch.DAGRunRecord{}
@@ -215,9 +237,6 @@ func (d *Daemon) handleControlRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeControlJSON(w, http.StatusCreated, map[string]any{"run": run})
-
-	default:
-		writeWorkspaceControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 	}
 }
 
@@ -398,6 +417,10 @@ type saveAIOpsBotRequest struct {
 }
 
 func (d *Daemon) handleControlAIOpsBots(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeWorkspaceControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
+		return
+	}
 	rt, err := d.ensureOrchestrationControl()
 	if err != nil {
 		writeWorkspaceControlError(w, http.StatusServiceUnavailable, err)
@@ -413,6 +436,15 @@ func (d *Daemon) handleControlAIOpsBots(w http.ResponseWriter, r *http.Request) 
 			}
 			writeWorkspaceControlError(w, code, err)
 			return
+		}
+		if filterNodeID := strings.TrimSpace(r.URL.Query().Get("nodeId")); filterNodeID != "" {
+			filtered := make([]aiops.AIOpsIncidentRecord, 0, len(incidents))
+			for _, inc := range incidents {
+				if inc.NodeID == filterNodeID {
+					filtered = append(filtered, inc)
+				}
+			}
+			incidents = filtered
 		}
 		writeControlJSON(w, http.StatusOK, map[string]any{
 			"bots":      bots,
@@ -441,9 +473,6 @@ func (d *Daemon) handleControlAIOpsBots(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		writeControlJSON(w, http.StatusCreated, map[string]any{"bot": saved})
-
-	default:
-		writeWorkspaceControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 	}
 }
 
@@ -475,13 +504,10 @@ func (d *Daemon) handleControlAIOpsTriage(w http.ResponseWriter, r *http.Request
 	req.NodeID = nodeID
 	req.MetricKind = strings.ToLower(metricKind)
 
-	// Zero-trust dual gate: explicit allowReadOnlyTriageAgent flag AND local NodeSelfPolicy check when targeting self.
-	if !req.AllowReadOnlyTriageAgent {
-		writeWorkspaceControlError(w, http.StatusForbidden, aiops.ErrTriagePolicyDisabled)
-		return
-	}
-	selfID := strings.TrimSpace(d.SelfNodeID())
-	if (nodeID == "local" || (selfID != "" && nodeID == selfID)) && !d.GetSelfPolicy().AllowReadOnlyTriageAgent {
+	// Zero-trust dual gate: this endpoint always executes RunTriage locally, so BOTH the explicit
+	// request flag AND this daemon's local NodeSelfPolicy.AllowReadOnlyTriageAgent MUST be true
+	// regardless of req.NodeID (prevents "LOCAL" or "remote-spoof" bypasses).
+	if !req.AllowReadOnlyTriageAgent || !d.GetSelfPolicy().AllowReadOnlyTriageAgent {
 		writeWorkspaceControlError(w, http.StatusForbidden, aiops.ErrTriagePolicyDisabled)
 		return
 	}
@@ -498,19 +524,21 @@ func (d *Daemon) handleControlAIOpsTriage(w http.ResponseWriter, r *http.Request
 			writeWorkspaceControlError(w, http.StatusInternalServerError, berr)
 			return
 		}
-		if found {
-			if !req.Manual && !bot.AutoTriggerEnabled {
-				writeWorkspaceControlError(w, http.StatusForbidden, errors.New("auto-trigger is disabled for this AIOps bot"))
-				return
-			}
-			cooldownOverride = time.Duration(bot.TriageCooldownSec) * time.Second
-			budgetOverride = bot.DailyBudget
-			if req.MaxToolRounds <= 0 || req.MaxToolRounds > bot.MaxToolRounds {
-				req.MaxToolRounds = bot.MaxToolRounds
-			}
-			if req.MaxDurationSec <= 0 || req.MaxDurationSec > bot.MaxDurationSec {
-				req.MaxDurationSec = bot.MaxDurationSec
-			}
+		if !found {
+			writeWorkspaceControlError(w, http.StatusNotFound, errors.New("AIOps bot not found"))
+			return
+		}
+		if !req.Manual && (!bot.Enabled || !bot.AutoTriggerEnabled) {
+			writeWorkspaceControlError(w, http.StatusForbidden, errors.New("AIOps bot is disabled or auto-trigger is disabled"))
+			return
+		}
+		cooldownOverride = time.Duration(bot.TriageCooldownSec) * time.Second
+		budgetOverride = bot.DailyBudget
+		if req.MaxToolRounds <= 0 || req.MaxToolRounds > bot.MaxToolRounds {
+			req.MaxToolRounds = bot.MaxToolRounds
+		}
+		if req.MaxDurationSec <= 0 || req.MaxDurationSec > bot.MaxDurationSec {
+			req.MaxDurationSec = bot.MaxDurationSec
 		}
 	}
 
@@ -540,7 +568,7 @@ func (d *Daemon) handleControlAIOpsTriage(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if acq.Deduplicated {
-		inc, _ := rt.bots.AppendIncident(aiops.AIOpsIncidentRecord{
+		inc, aerr := rt.bots.AppendIncident(aiops.AIOpsIncidentRecord{
 			BotID:           strings.TrimSpace(req.BotID),
 			NodeID:          req.NodeID,
 			MetricKind:      req.MetricKind,
@@ -552,6 +580,10 @@ func (d *Daemon) handleControlAIOpsTriage(w http.ResponseWriter, r *http.Request
 			SummaryRedacted: acq.Reason,
 			CreatedAtUnixMs: time.Now().UTC().UnixMilli(),
 		})
+		if aerr != nil {
+			writeWorkspaceControlError(w, http.StatusInternalServerError, aerr)
+			return
+		}
 		writeControlJSON(w, http.StatusOK, map[string]any{
 			"deduplicated": true,
 			"incident":     inc,

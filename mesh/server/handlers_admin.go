@@ -358,6 +358,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _
 	if s.alerts != nil {
 		s.alerts.RemoveUser(target.ID)
 	}
+	s.removeWebhookTriggerUser(target.ID)
 
 	now := time.Now().UTC()
 	for i := range activeGrants {

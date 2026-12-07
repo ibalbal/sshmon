@@ -80,7 +80,7 @@ type NodeModel struct {
 	HostSSHUser              string    `gorm:"type:varchar(64)"`
 	AllowLocalForwards       bool      `gorm:"not null;default:false"`
 	LocalForwardPortsJSON    string    `gorm:"type:text"`
-	AllowReadOnlyTriageAgent bool      `gorm:"not null;default:false"`
+	AllowReadOnlyTriageAgent bool      `gorm:"column:allow_read_only_triage_agent;not null;default:false"`
 	ActAsConnector           bool      `gorm:"not null;default:false"`
 	SubnetPolicyJSON         string    `gorm:"type:text"`
 	LastSeenAt               time.Time `gorm:"not null"`

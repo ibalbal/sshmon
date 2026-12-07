@@ -108,12 +108,12 @@ type WebhookSecretModel struct {
 
 func (WebhookSecretModel) TableName() string { return "webhook_secrets" }
 
-// WebhookEventModel stores redacted accepted webhook triggers and enforces DB-level delivery replay uniqueness.
+// WebhookEventModel stores redacted accepted webhook triggers and enforces tenant-scoped DB delivery replay uniqueness.
 type WebhookEventModel struct {
 	ID              string    `gorm:"column:id;primaryKey;type:varchar(64)"`
-	UserID          string    `gorm:"column:user_id;type:varchar(64);not null;default:'';index"`
-	Provider        string    `gorm:"column:provider;type:varchar(32);not null;uniqueIndex:idx_webhook_events_provider_delivery,priority:1;index"`
-	DeliveryID      string    `gorm:"column:delivery_id;type:varchar(128);not null;uniqueIndex:idx_webhook_events_provider_delivery,priority:2"`
+	UserID          string    `gorm:"column:user_id;type:varchar(64);not null;default:'';uniqueIndex:idx_webhook_events_user_provider_delivery,priority:1;index"`
+	Provider        string    `gorm:"column:provider;type:varchar(32);not null;uniqueIndex:idx_webhook_events_user_provider_delivery,priority:2;index"`
+	DeliveryID      string    `gorm:"column:delivery_id;type:varchar(128);not null;uniqueIndex:idx_webhook_events_user_provider_delivery,priority:3"`
 	NodeID          string    `gorm:"column:node_id;type:varchar(64);not null;default:''"`
 	MetricKind      string    `gorm:"column:metric_kind;type:varchar(64);not null;default:''"`
 	IncidentID      string    `gorm:"column:incident_id;type:varchar(128);not null;default:''"`
@@ -131,17 +131,28 @@ func GateDecisionSigningMessage(id string, allow bool, option, nonce string, tsM
 	return dispatch.GateDecisionSigningMessage(id, allow, option, nonce, tsMs)
 }
 
-// SignGateDecision signs the canonical gate decision payload using Ed25519 (unpadded base64url).
+// BuildGateDecisionSigningMessage validates framing constraints (rejecting empty/whitespace-padded
+// id or nonce, non-positive tsMs, and C0/DEL/C1/U+2028/U+2029 control runes) and builds:
+// "airtty-gate-v1:\n<id>\n<true|false>\n<option>\n<nonce>\n<tsMs>".
+func BuildGateDecisionSigningMessage(id string, allow bool, option, nonce string, tsMs int64) (string, error) {
+	return dispatch.BuildGateDecisionSigningMessage(id, allow, option, nonce, tsMs)
+}
+
+// SignGateDecision validates framing and signs the canonical gate decision payload using Ed25519 (unpadded base64url).
 func SignGateDecision(priv ed25519.PrivateKey, id string, allow bool, option, nonce string, tsMs int64) (string, error) {
 	if len(priv) != ed25519.PrivateKeySize {
 		return "", errors.New("invalid Ed25519 private key size")
 	}
-	msg := GateDecisionSigningMessage(id, allow, option, nonce, tsMs)
+	msg, err := dispatch.BuildGateDecisionSigningMessage(id, allow, option, nonce, tsMs)
+	if err != nil {
+		return "", err
+	}
 	sig := ed25519.Sign(priv, []byte(msg))
 	return base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
-// VerifyGateDecisionSignature verifies an Ed25519 DecisionGate signature and enforces +/-5m clock skew.
+// VerifyGateDecisionSignature validates framing, verifies an Ed25519 DecisionGate signature,
+// and enforces +/-5m clock skew.
 func VerifyGateDecisionSignature(
 	pub ed25519.PublicKey,
 	id string,
@@ -155,11 +166,9 @@ func VerifyGateDecisionSignature(
 	if len(pub) != ed25519.PublicKeySize {
 		return "", errors.New("invalid Ed25519 public key")
 	}
-	if tsMs <= 0 {
-		return "", errors.New("decidedAtUnixMs must be positive")
-	}
-	if hasControlChars(id) || hasControlChars(option) || hasControlChars(nonce) {
-		return "", errors.New("gate decision fields must not contain control characters")
+	msg, err := dispatch.BuildGateDecisionSigningMessage(id, allow, option, nonce, tsMs)
+	if err != nil {
+		return "", err
 	}
 	skewMs := now.UTC().UnixMilli() - tsMs
 	maxSkewMs := ApprovalDecisionMaxClockSkew.Milliseconds()
@@ -170,7 +179,6 @@ func VerifyGateDecisionSignature(
 	if err != nil {
 		return "", err
 	}
-	msg := GateDecisionSigningMessage(id, allow, option, nonce, tsMs)
 	if !ed25519.Verify(pub, []byte(msg), sigBytes) {
 		return "", errors.New("invalid Ed25519 gate decision signature")
 	}

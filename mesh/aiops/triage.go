@@ -47,6 +47,15 @@ type AIOpsFixSuggestion struct {
 	Rationale               string `json:"rationale"`
 }
 
+// MarshalJSON enforces the fail-closed approval and non-execution invariants on serialization.
+func (f AIOpsFixSuggestion) MarshalJSON() ([]byte, error) {
+	type alias AIOpsFixSuggestion
+	out := alias(f)
+	out.RequiresEd25519Approval = true
+	out.Executed = false
+	return json.Marshal(out)
+}
+
 // UnmarshalJSON enforces the fail-closed approval and non-execution invariants even on deserialized payloads.
 func (f *AIOpsFixSuggestion) UnmarshalJSON(data []byte) error {
 	type alias AIOpsFixSuggestion
@@ -118,6 +127,17 @@ func DirectReadOnlyExecutor(ctx context.Context, argv []string) (string, error) 
 		return "", fmt.Errorf("%w: empty argv", ErrCommandRejected)
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	env := []string{
+		"LANG=C.UTF-8",
+		"LC_ALL=C",
+		"PAGER=cat",
+		"SYSTEMD_PAGER=cat",
+		"NO_COLOR=1",
+	}
+	if p := os.Getenv("PATH"); p != "" {
+		env = append(env, "PATH="+p)
+	}
+	cmd.Env = env
 	var out limitedBuf
 	out.limit = maxCmdOutputBytes
 	cmd.Stdout = &out
@@ -192,7 +212,8 @@ func RunTriage(ctx context.Context, req TriageRequest, execFn CommandExecutor) (
 		if err != nil {
 			evidence = appendRedactedEvidence(evidence, fmt.Sprintf("$ %s -> error: %s", strings.Join(argv, " "), err.Error()))
 		}
-		for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
+		out = scrubMultilinePEM(strings.ReplaceAll(out, "\r\n", "\n"))
+		for _, line := range strings.Split(out, "\n") {
 			if strings.TrimSpace(line) == "" {
 				continue
 			}
@@ -208,7 +229,7 @@ func RunTriage(ctx context.Context, req TriageRequest, execFn CommandExecutor) (
 		if strings.TrimSpace(req.SampleLogs[i]) == "" {
 			continue
 		}
-		evidence = appendRedactedEvidence(evidence, req.SampleLogs[i])
+		evidence = appendRedactedEvidence(evidence, scrubMultilinePEM(req.SampleLogs[i]))
 	}
 
 	rootCause, confidence, fixes := synthesizeDiagnosis(metricKind, evidence)

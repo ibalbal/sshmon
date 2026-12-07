@@ -283,6 +283,43 @@ type ResolveGateRequest struct {
 	DecisionSignature string `json:"decisionSignature,omitempty"`
 }
 
+// IsForbiddenSigningControlRune reports whether r is a C0, DEL, C1, or Unicode line separator control rune.
+func IsForbiddenSigningControlRune(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == '\u2028' || r == '\u2029'
+}
+
+// HasForbiddenControlRunes reports whether s is invalid UTF-8 or contains any C0/DEL/C1/U+2028/U+2029 rune.
+func HasForbiddenControlRunes(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if IsForbiddenSigningControlRune(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// BuildGateDecisionSigningMessage validates framing safety (rejecting empty/whitespace-padded id or nonce,
+// non-positive tsMs, and any C0/DEL/C1/U+2028/U+2029 control rune in id/option/nonce) and returns the canonical
+// Ed25519 signing payload: "airtty-gate-v1:\n<id>\n<true|false>\n<option>\n<nonce>\n<tsMs>".
+func BuildGateDecisionSigningMessage(id string, allow bool, option, nonce string, tsMs int64) (string, error) {
+	if id == "" || strings.TrimSpace(id) != id {
+		return "", fmt.Errorf("%w: gate id must be non-empty without leading or trailing whitespace", ErrInvalidDAG)
+	}
+	if nonce == "" || strings.TrimSpace(nonce) != nonce {
+		return "", fmt.Errorf("%w: gate nonce must be non-empty without leading or trailing whitespace", ErrInvalidDAG)
+	}
+	if tsMs <= 0 {
+		return "", fmt.Errorf("%w: decidedAtUnixMs must be positive", ErrInvalidDAG)
+	}
+	if HasForbiddenControlRunes(id) || HasForbiddenControlRunes(option) || HasForbiddenControlRunes(nonce) {
+		return "", fmt.Errorf("%w: gate signing fields must not contain control or line-separator characters", ErrInvalidDAG)
+	}
+	return GateDecisionSigningMessage(id, allow, option, nonce, tsMs), nil
+}
+
 // GateDecisionSigningMessage returns the canonical Ed25519 signing payload shared byte-for-byte
 // with SSHMonKit and mesh/server:
 // "airtty-gate-v1:\n<id>\n<true|false>\n<option>\n<nonce>\n<tsMs>".
@@ -1055,9 +1092,13 @@ func (s *RunStore) ResolveGate(req ResolveGateRequest) (DecisionGateRecord, erro
 	if err != nil {
 		return DecisionGateRecord{}, err
 	}
-	selectedOpt, err := validateBodyText(req.SelectedOption, "selectedOption", 128, false)
-	if err != nil {
-		return DecisionGateRecord{}, err
+	selectedOpt := req.SelectedOption
+	if HasForbiddenControlRunes(selectedOpt) || utf8.RuneCountInString(selectedOpt) > 128 || len(selectedOpt) > 256 {
+		return DecisionGateRecord{}, fmt.Errorf("%w: invalid selectedOption (max 128 runes, no control chars)", ErrInvalidDAG)
+	}
+	decisionSig := strings.TrimSpace(req.DecisionSignature)
+	if len(decisionSig) > 512 || HasForbiddenControlRunes(decisionSig) {
+		return DecisionGateRecord{}, fmt.Errorf("%w: invalid decisionSignature", ErrInvalidDAG)
 	}
 	actorID, err := validateSafeID(req.ActorDeviceID, "actorDeviceId", false)
 	if err != nil {
@@ -1110,17 +1151,19 @@ func (s *RunStore) ResolveGate(req ResolveGateRequest) (DecisionGateRecord, erro
 	decidedAt := req.DecidedAtUnixMs
 	if decidedAt <= 0 {
 		decidedAt = nowMs
+	} else if decidedAt >= gate.ExpiresAtUnixMs {
+		return DecisionGateRecord{}, fmt.Errorf("%w: decidedAtUnixMs cannot be at or after gate expiration", ErrInvalidDAG)
 	}
 	if req.Allow {
 		gate.Status = GateApproved
 	} else {
 		gate.Status = GateRejected
 	}
-	gate.SelectedOption = proto.RedactPreview(selectedOpt, 128)
+	gate.SelectedOption = selectedOpt
 	gate.Reason = proto.RedactPreview(req.Reason, maxSummaryRunes)
 	gate.ActorDeviceID = actorID
 	gate.DecidedAtUnixMs = decidedAt
-	gate.DecisionSignature = strings.TrimSpace(req.DecisionSignature)
+	gate.DecisionSignature = decisionSig
 
 	if gate.NodeID != "" {
 		if nIdx := findNodeIndex(run.Nodes, gate.NodeID); nIdx >= 0 && run.Nodes[nIdx].Status == NodeWaitingGate {
@@ -1625,8 +1668,8 @@ func verifyNonSymlinkParent(filePath string, create bool) error {
 		return fmt.Errorf("%w: invalid store path", ErrInvalidPath)
 	}
 	dir := filepath.Dir(filePath)
-	if dir == "" || dir == "." {
-		return nil
+	if dir == "" {
+		dir = "."
 	}
 	if err := verifyNoSymlinkAncestors(dir); err != nil {
 		return err
