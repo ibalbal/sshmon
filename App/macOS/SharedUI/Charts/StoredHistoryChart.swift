@@ -10,7 +10,8 @@ struct StoredHistoryChart: View {
         let end = Date(), start = end.addingTimeInterval(-period.duration)
         HStack(spacing: 5) {
             VStack { Text("100%"); Spacer(); Text("50%"); Spacer(); Text("0%") }
-                .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).frame(width: 28, alignment: .trailing)
+                .font(.system(size: 10)).monospacedDigit().lineLimit(1)
+                .foregroundStyle(MonitorColor.secondary).frame(width: 32, alignment: .trailing)
             Canvas { context, size in
                 for fraction in [0.0, 0.5, 1.0] {
                     var grid = Path(); grid.move(to: CGPoint(x: 0, y: size.height * fraction)); grid.addLine(to: CGPoint(x: size.width, y: size.height * fraction))

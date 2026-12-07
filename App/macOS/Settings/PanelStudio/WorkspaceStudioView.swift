@@ -6,7 +6,7 @@ struct WorkspaceStudioView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsCalmHeader(title: "悬浮外观") {
+            SettingsCalmHeader(title: "工作区与外观") {
                 Text("设置侧边服务器列表和单机详情的外观")
                     .font(.system(size: 12.5))
                     .foregroundStyle(MonitorColor.secondary)

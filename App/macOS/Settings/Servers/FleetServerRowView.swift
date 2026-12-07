@@ -29,6 +29,29 @@ struct FleetServerRowView: View {
         return DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum)
     }
     private var online: Bool { state.isMonitoring || (demoProfile?.online == true) }
+    private var hasRunningTerminal: Bool {
+        model.sessions(for: server.id).contains { $0.tabActivityState.showsActiveSpinner }
+    }
+    private var spritePose: PixelSpritePose {
+        Self.spritePose(
+            online: online,
+            connecting: state.connecting,
+            upgrading: upgradePhase == .upgrading,
+            hasRunningTerminal: hasRunningTerminal
+        )
+    }
+
+    static func spritePose(
+        online: Bool,
+        connecting: Bool,
+        upgrading: Bool,
+        hasRunningTerminal: Bool
+    ) -> PixelSpritePose {
+        if connecting || upgrading || hasRunningTerminal {
+            return .working
+        }
+        return online ? .idle : .offline
+    }
     private var cpuPercent: Double? { state.snapshot?.cpu?.overallPercent ?? demoProfile?.cpu }
     private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
     private var cpuWarn: Bool { (cpuPercent ?? 0) >= model.services.options.cpuThreshold || state.alertMessage.contains("CPU") }
@@ -112,18 +135,36 @@ struct FleetServerRowView: View {
         HStack(spacing: FleetServerTable.spacing) {
             Button(action: onEdit) {
                 HStack(spacing: FleetServerTable.spacing) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: cleanLabel(server.displayName))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(MonitorColor.text)
-                            .lineLimit(1)
-                            .help(Text(verbatim: cleanLabel(server.displayName)))
-                        Text(verbatim: secondaryMetaLine)
-                            .font(.system(size: 11.5, design: .monospaced))
-                            .foregroundStyle(MonitorColor.secondary)
-                            .lineLimit(1)
-                            .truncationMode(isFallbackSubtitleActive ? .tail : .middle)
-                            .help(Text(verbatim: secondaryMetaLine))
+                    HStack(spacing: 10) {
+                        PixelSpriteView(
+                            server: server,
+                            pose: spritePose,
+                            size: 22,
+                            isDecorative: true
+                        )
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(SettingsPalette.subtleFill)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(SettingsPalette.cardBorder.opacity(0.8), lineWidth: 0.75)
+                        )
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: cleanLabel(server.displayName))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(MonitorColor.text)
+                                .lineLimit(1)
+                                .help(Text(verbatim: cleanLabel(server.displayName)))
+                            Text(verbatim: secondaryMetaLine)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(MonitorColor.secondary)
+                                .lineLimit(1)
+                                .truncationMode(isFallbackSubtitleActive ? .tail : .middle)
+                                .help(Text(verbatim: secondaryMetaLine))
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -216,7 +257,7 @@ struct FleetServerRowView: View {
 
     private var inlineActionCluster: some View {
         HStack(spacing: 3) {
-            Button { model.openTerminal(for: server.id) } label: {
+            Button { _ = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true) } label: {
                 Text("终端").lineLimit(1)
             }
             .buttonStyle(SettingsNeutralButtonStyle(compact: true))
@@ -249,15 +290,14 @@ struct FleetServerRowView: View {
         Button(running ? "断开监控连接" : "开始实时监控") {
             if running { model.stop(server.id) } else { model.start(server.id) }
         }.disabled(model.isDemo || model.isUpdatingServers || model.isShuttingDown)
-        Button("打开交互式终端") { model.openTerminal(for: server.id) }.disabled(model.isUpdatingServers || model.isShuttingDown)
+        Button("打开交互式终端") {
+            _ = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true)
+        }.disabled(model.isUpdatingServers || model.isShuttingDown)
         Button("打开 SFTP 文件管理") { model.openSFTP(for: server.id) }.disabled(model.isUpdatingServers || model.isShuttingDown)
         if upgradePhase == .upgrading {
             Button("正在升级协议…") {}.disabled(true)
         } else if canOfferDirectUpgrade {
             Button("升级直连") { triggerRowDirectUpgrade() }
-        }
-        Button("在主工作台中打开") {
-            model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true)
         }
         Button(starred ? "取消侧边栏置顶" : "置顶到侧边栏") {
             model.updateDockPreferences { if starred { $0.favorites.remove(server.id) } else { $0.favorites.insert(server.id) } }

@@ -184,7 +184,7 @@ extension AppModel {
     }
 
     func save(
-        server: ServerDefinition,
+        server rawServer: ServerDefinition,
         connect: Bool = false,
         password: PasswordSubmission? = nil,
         reveal: Bool = false,
@@ -192,6 +192,9 @@ extension AppModel {
     ) {
         _ = reveal // Saving a host never resurrects the retired floating edge DockPanel (`strip.visible.v1`).
         guard !isUpdatingServers, !isShuttingDown else { return }
+        var normalizedServer = rawServer
+        normalizedServer.spriteID = ServerEditorSheet.normalizedSpriteID(rawServer.spriteID)
+        let server = normalizedServer
         if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
             return
         }

@@ -26,6 +26,7 @@ struct ServerEditorSheet: View {
     @State private var saveAsIdentity = false
     @State private var newIdentityName = ""
     @State private var restoreAtLaunch: Bool
+    @State private var spritePickerExpanded = false
     @State private var advancedExpanded = false
     @State private var creationStep = SettingsCreationStep.setup
     @State private var nestedJumpSheet: NestedJumpSheetItem?
@@ -63,23 +64,7 @@ struct ServerEditorSheet: View {
     }
 
     private var preparedDraft: ServerDefinition {
-        var value = draft
-        value.name = value.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        value.host = value.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.usesPeerHostSSH && value.host.isEmpty {
-            value.host = ServerDefinition.hostSSHPlaceholderHost
-        }
-        value.username = value.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        value.privateKeyPath = value.privateKeyPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let linked = model.identity(for: value.identityID) {
-            value.authentication = linked.authentication
-            value.privateKeyPath = linked.privateKeyPath
-            value.privateKeyBookmarkBase64 = linked.privateKeyBookmarkBase64
-            if value.username.isEmpty {
-                value.username = linked.username.trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-        }
-        return value
+        Self.prepareDraft(draft, for: model)
     }
 
     private var isDraftDirty: Bool {
@@ -193,6 +178,9 @@ struct ServerEditorSheet: View {
                 onCreateJumpChannel: { openJumpEditor(SSHJumpChannel()) }, onEditJumpChannel: openJumpEditor
             )
         }
+        if editingExisting || creationStep == .setup {
+            ServerInspectorSpriteSection(draft: $draft, isExpanded: $spritePickerExpanded)
+        }
         if !editingExisting && creationStep == .finish {
             let server = preparedDraft
             let jump = model.jumpChannel(for: draft) ?? pendingSavedJumpChannel.flatMap { $0.id == draft.jumpChannelID ? $0 : nil }
@@ -264,7 +252,7 @@ struct ServerEditorSheet: View {
     private func loadDraft() {
         clearSecrets()
         saveAsIdentity = false; newIdentityName = ""; pendingSavedJumpChannel = nil
-        validation = nil; invalidInput = nil; invalidSelectorField = nil; advancedExpanded = false; creationStep = .setup
+        validation = nil; invalidInput = nil; invalidSelectorField = nil; spritePickerExpanded = false; advancedExpanded = false; creationStep = .setup
         switch saveFeedback { case .saving: break; default: saveFeedback = .idle }
         draft = Self.makeInitialDraft(for: model)
         restoreAtLaunch = model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false

@@ -4,8 +4,8 @@ struct DockDisk: View {
     let readings: DockReadings
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text("磁盘").font(.system(size: 8)).fixedSize()
+        HStack(spacing: 3) {
+            Text("磁盘").font(.system(size: 10)).fixedSize()
             GeometryReader { geometry in
                 RoundedRectangle(cornerRadius: 3).fill(MonitorColor.line)
                     .overlay(alignment: .leading) {
@@ -16,10 +16,10 @@ struct DockDisk: View {
                         }
                     }
                     .overlay {
-                        Text(readings.disk).font(.system(size: 7.5, weight: .medium))
-                            .foregroundStyle(MonitorColor.text).monospacedDigit()
+                        Text(readings.disk).font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(MonitorColor.text).monospacedDigit().lineLimit(1)
                     }
-            }.frame(height: 12)
+            }.frame(height: 14)
         }.foregroundStyle(MonitorColor.secondary)
             .help("磁盘 \(readings.mount)：容量占用 \(readings.disk)")
             .accessibilityElement(children: .ignore)

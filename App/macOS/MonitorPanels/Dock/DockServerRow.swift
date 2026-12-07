@@ -61,26 +61,25 @@ struct DockServerRow: View {
                         if reduceMotion { selectionMarker.transition(.opacity) }
                         else { selectionMarker.matchedGeometryEffect(id: "active-server", in: selection) }
                     }
-                }.frame(width: 7).accessibilityHidden(true)
+                }.frame(width: 9).accessibilityHidden(true)
             }
             HStack(spacing: columns.gap) {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         Circle().fill(DockReadings.statusColor(state, at: now)).frame(width: 4, height: 4)
-                        Text(cleanLabel(state.title)).font(.system(size: 10.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                        if favorite { Image(systemName: "star.fill").font(.system(size: 6)).foregroundStyle(MonitorColor.copper) }
+                        Text(cleanLabel(state.title)).font(.system(size: 11, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        if favorite { Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(MonitorColor.copper) }
                     }
                     HStack(spacing: 4) {
                         Text(state.isDemo ? "示例数据" : statusText)
-                            .font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
+                            .font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
                         AIApprovalActionBadge(serverID: state.server.id, compact: true)
                         if terminalOpen || hovered {
                             Button(action: openTerminal) {
                                 Image(systemName: "terminal")
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(terminalOpen ? MonitorColor.mint : MonitorColor.secondary)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1.5)
+                                    .frame(minWidth: 20, minHeight: 20)
                                     .background(
                                         (terminalOpen ? MonitorColor.mint.opacity(0.16) : MonitorColor.line.opacity(0.8)),
                                         in: RoundedRectangle(cornerRadius: 4)
@@ -93,10 +92,9 @@ struct DockServerRow: View {
                         if sftpOpen || hovered {
                             Button(action: openSFTP) {
                                 Image(systemName: sftpOpen ? "folder.fill" : "folder")
-                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(sftpOpen ? MonitorColor.mint : MonitorColor.secondary)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 1.5)
+                                    .frame(minWidth: 20, minHeight: 20)
                                     .background(
                                         (sftpOpen ? MonitorColor.mint.opacity(0.16) : MonitorColor.line.opacity(0.8)),
                                         in: RoundedRectangle(cornerRadius: 4)
@@ -108,12 +106,12 @@ struct DockServerRow: View {
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     networkRate(readings.upload, symbol: "arrow.up", color: MonitorColor.mint, fresh: readings.fresh)
                     networkRate(readings.download, symbol: "arrow.down", color: MonitorColor.blue, fresh: readings.fresh)
                     DockDisk(readings: readings)
                 }.frame(width: columns.network, alignment: .leading)
-                VStack(spacing: 7) {
+                VStack(spacing: 6) {
                     resourceMetric("CPU", value: readings.cpu)
                     resourceMetric("内存", value: readings.memory)
                 }.frame(width: columns.resources)
@@ -142,20 +140,21 @@ struct DockServerRow: View {
     }
 
     private func resourceMetric(_ title: String, value: String) -> some View {
-        HStack(spacing: 4) {
-            Text(title).font(.system(size: 8)).foregroundStyle(MonitorColor.secondary).fixedSize().frame(width: 18, alignment: .leading)
-            Text(value).font(.system(size: 9, weight: .medium)).monospacedDigit().lineLimit(1).frame(width: 36, alignment: .trailing)
+        let displayValue = value == "100.0%" ? "100%" : value
+        return HStack(spacing: 2) {
+            Text(title).font(.system(size: 10)).foregroundStyle(MonitorColor.secondary).fixedSize().frame(width: 22, alignment: .leading)
+            Text(displayValue).font(.system(size: 10, weight: .medium)).monospacedDigit().lineLimit(1).frame(width: 34, alignment: .trailing)
         }
     }
 
     private func networkRate(_ value: String, symbol: String, color: Color, fresh: Bool) -> some View {
         HStack(spacing: 1.5) {
-            Image(systemName: symbol).font(.system(size: 7)).frame(width: 5)
-            Text(value.replacingOccurrences(of: " ", with: "")).font(.system(size: 8.5)).lineLimit(1).minimumScaleFactor(0.9)
+            Image(systemName: symbol).font(.system(size: 10)).frame(width: 9)
+            Text(value.replacingOccurrences(of: " ", with: "")).font(.system(size: 10)).lineLimit(1)
         }.foregroundStyle(fresh ? color : MonitorColor.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var selectionMarker: some View {
-        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(MonitorColor.mint)
+        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(MonitorColor.mint)
     }
 }
