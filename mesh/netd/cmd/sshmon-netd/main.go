@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"sshmon/mesh/netd"
+	"sshmon/mesh/proto"
 )
 
 func init() {
@@ -124,25 +126,67 @@ func printUsage() {
   sshmon-netd ssh-exec --control-socket <sock> --ticket <token>`)
 }
 
+const darwinSocketFallbackThresholdBytes = 100
+
+// resolveDarwinControlSocketPath mirrors Swift DaemonSocketPathResolver so
+// LaunchAgent-managed `sshmon-netd daemon` uses the exact same short socket path
+// with macOS 104-byte sockaddr_un.sun_path protection.
+func joinPOSIXPrefix(homeDir string, suffix string) string {
+	trimmed := strings.TrimRight(homeDir, "/")
+	if trimmed == "" {
+		if strings.HasPrefix(homeDir, "/") {
+			return "/" + suffix
+		}
+		return ""
+	}
+	return trimmed + "/" + suffix
+}
+
+func resolveDarwinControlSocketPath(homeDir string, uid int) string {
+	if primary := joinPOSIXPrefix(homeDir, "Library/Application Support/"+proto.BrandDisplayName+"/run/"+proto.ControlSocketName); primary != "" && len(primary) < darwinSocketFallbackThresholdBytes {
+		return primary
+	}
+	if caches := joinPOSIXPrefix(homeDir, "Library/Caches/"+proto.BrandDisplayName+"/"+proto.ControlSocketName); caches != "" && len(caches) < darwinSocketFallbackThresholdBytes {
+		return caches
+	}
+	return fmt.Sprintf("/tmp/at-%d/%s", uid, proto.ControlSocketName)
+}
+
+func resolveDarwinDefaultStateDir(homeDir string) string {
+	return joinPOSIXPrefix(homeDir, "Library/Application Support/"+proto.BrandDisplayName+"/mesh")
+}
+
 func runDaemonCmd(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	stateDir := fs.String("state-dir", "", "State directory (0700)")
 	controlSocket := fs.String("control-socket", "", "Unix control socket path (0600)")
 	udpPort := fs.Int("udp-port", 0, "UDP listen port (0 = dynamic)")
-	watchPPID := fs.Int("watch-ppid", 0, "Exit automatically when parent process PID changes/exits")
+	watchPPID := fs.Int("watch-ppid", 0, "Legacy optional parent PID watchdog (0 = disabled / detached)")
 	stun1 := fs.String("stun-addr-1", "", "Optional override for primary STUN host:port")
 	stun2 := fs.String("stun-addr-2", "", "Optional override for secondary STUN host:port")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *stateDir == "" || *controlSocket == "" {
+	resolvedStateDir := strings.TrimSpace(*stateDir)
+	resolvedControlSocket := strings.TrimSpace(*controlSocket)
+	if runtime.GOOS == "darwin" && (resolvedStateDir == "" || resolvedControlSocket == "") {
+		if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+			if resolvedStateDir == "" {
+				resolvedStateDir = resolveDarwinDefaultStateDir(homeDir)
+			}
+			if resolvedControlSocket == "" {
+				resolvedControlSocket = resolveDarwinControlSocketPath(homeDir, os.Getuid())
+			}
+		}
+	}
+	if resolvedStateDir == "" || resolvedControlSocket == "" {
 		return errors.New("--state-dir and --control-socket are required")
 	}
 
 	d, err := netd.NewDaemon(netd.Config{
-		StateDir:      *stateDir,
-		ControlSocket: *controlSocket,
+		StateDir:      resolvedStateDir,
+		ControlSocket: resolvedControlSocket,
 		UDPPort:       *udpPort,
 		STUNAddr1:     *stun1,
 		STUNAddr2:     *stun2,

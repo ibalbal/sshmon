@@ -1,13 +1,18 @@
 #if os(macOS)
 import Foundation
 import SSHMonCore
+import SSHMonShared
 
 public struct NativeSSHClient: Sendable {
     private let ipc: MeshIPCClient
 
     public var socketPath: String { ipc.socketPath }
 
-    public init(socketPath: String) {
+    public static func defaultSocketPath() -> String {
+        DaemonSocketPathResolver.resolvePath()
+    }
+
+    public init(socketPath: String = NativeSSHClient.defaultSocketPath()) {
         self.ipc = MeshIPCClient(socketPath: socketPath)
     }
 

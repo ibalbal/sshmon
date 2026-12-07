@@ -2,13 +2,18 @@
 import Darwin
 import Foundation
 import SSHMonCore
+import SSHMonShared
 
 public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public static let maximumResponseBytes = 4 * 1_024 * 1_024
     public let socketPath: String
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
-    public init(socketPath: String) {
+    public static func defaultSocketPath() -> String {
+        DaemonSocketPathResolver.resolvePath()
+    }
+
+    public init(socketPath: String = MeshIPCClient.defaultSocketPath()) {
         self.socketPath = socketPath
         self.connectionProvider = nil
     }
@@ -42,7 +47,7 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public static func isSSHMonNetdProcess(pid: pid_t) -> Bool {
         guard pid > 1, pid != getpid(), let path = executablePath(forPID: pid) else { return false }
         let lastComponent = (path as NSString).lastPathComponent
-        return lastComponent.hasPrefix("sshmon-netd")
+        return lastComponent.hasPrefix("sshmon-netd") || lastComponent.hasPrefix("airtty-netd")
     }
 
     /// Queries the kernel (`LOCAL_PEERPID` + `getpeereid`) for the PID of the same-UID

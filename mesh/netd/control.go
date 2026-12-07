@@ -156,12 +156,35 @@ func decodeControlBody(r *http.Request, dst any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 1024*1024)).Decode(dst)
 }
 
+type controlStatusResponse struct {
+	proto.DaemonStatus
+	ActivePTYCount int `json:"activePTYCount"`
+}
+
+func (d *Daemon) activePTYCount() int {
+	if d == nil || d.ptyManager == nil {
+		return 0
+	}
+	return d.ptyManager.ActiveCount()
+}
+
+func (d *Daemon) withActivePTYCount(st proto.DaemonStatus) controlStatusResponse {
+	return controlStatusResponse{
+		DaemonStatus:   st,
+		ActivePTYCount: d.activePTYCount(),
+	}
+}
+
+func (d *Daemon) buildControlStatus() controlStatusResponse {
+	return d.withActivePTYCount(d.BuildStatus())
+}
+
 func (d *Daemon) handleControlStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 		return
 	}
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlShutdown(w http.ResponseWriter, r *http.Request) {
@@ -226,7 +249,7 @@ func (d *Daemon) handleControlLogin(w http.ResponseWriter, r *http.Request) {
 		writeControlLoginError(w, err)
 		return
 	}
-	writeControlJSON(w, http.StatusOK, st)
+	writeControlJSON(w, http.StatusOK, d.withActivePTYCount(st))
 }
 
 func (d *Daemon) handleControlRegister(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +267,7 @@ func (d *Daemon) handleControlRegister(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeControlJSON(w, http.StatusOK, st)
+	writeControlJSON(w, http.StatusOK, d.withActivePTYCount(st))
 }
 
 func (d *Daemon) handleControlLogout(w http.ResponseWriter, r *http.Request) {
@@ -257,7 +280,7 @@ func (d *Daemon) handleControlLogout(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeControlJSON(w, http.StatusOK, st)
+	writeControlJSON(w, http.StatusOK, d.withActivePTYCount(st))
 }
 
 func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request) {
@@ -340,7 +363,7 @@ func (d *Daemon) handleControlSelfPolicy(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlTrustPeerKey(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +382,7 @@ func (d *Daemon) handleControlTrustPeerKey(w http.ResponseWriter, r *http.Reques
 		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlApproveNode(w http.ResponseWriter, r *http.Request) {
@@ -387,7 +410,7 @@ func (d *Daemon) handleControlApproveNode(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = d.refreshDirectoryFromServer(r.Context())
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlDeleteNode(w http.ResponseWriter, r *http.Request) {
@@ -420,7 +443,7 @@ func (d *Daemon) handleControlDeleteNode(w http.ResponseWriter, r *http.Request)
 	}
 	d.RemovePeerLocal(nodeID)
 	_ = d.refreshDirectoryFromServer(r.Context())
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlCreateShare(w http.ResponseWriter, r *http.Request) {
@@ -604,7 +627,7 @@ func (d *Daemon) handleControlNetPrefs(w http.ResponseWriter, r *http.Request) {
 			writeControlError(w, http.StatusBadRequest, err)
 			return
 		}
-		writeControlJSON(w, http.StatusOK, st)
+		writeControlJSON(w, http.StatusOK, d.withActivePTYCount(st))
 	default:
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 	}
@@ -636,7 +659,7 @@ func (d *Daemon) handleControlRefreshPeers(w http.ResponseWriter, r *http.Reques
 			Timestamp:  time.Now().Unix(),
 		})
 	}
-	writeControlJSON(w, http.StatusOK, d.BuildStatus())
+	writeControlJSON(w, http.StatusOK, d.buildControlStatus())
 }
 
 func (d *Daemon) handleControlSnapshotsReport(w http.ResponseWriter, r *http.Request) {

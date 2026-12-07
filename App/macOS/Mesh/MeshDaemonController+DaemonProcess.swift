@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import IOKit.pwr_mgt
 import SSHMonCore
+import SSHMonShared
 import SSHMonSSHMac
 
 extension MeshDaemonController {
@@ -11,6 +12,7 @@ extension MeshDaemonController {
     func ensureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if usesInProcessEngine {
+            launchAgentController.recordLaunchMode(.inProcess)
             if !SSHInProcessCoreRegistry.shared.isAvailable {
                 guard autoLaunchDaemon,
                       MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: stateDirectory) else {
@@ -27,35 +29,42 @@ extension MeshDaemonController {
         }
         if let reachable = try? await client.status(timeout: 1.2) {
             let expectedNetdURL = netdURLProvider?() ?? SSHAppSupport.netdURL()
-            let runningBinaryMismatchesBundle: Bool = {
-                guard Bundle.main.bundlePath.hasSuffix(".app"),
-                      let expectedPath = expectedNetdURL?.resolvingSymlinksInPath().path else {
-                    return false
+            if let upgradeReason = evaluateUpgradeReason(for: reachable, expectedNetdURL: expectedNetdURL) {
+                if reachable.activePTYCount > 0 {
+                    recordPendingDaemonUpgrade(
+                        activePTYCount: reachable.activePTYCount,
+                        runningPID: reachable.pid,
+                        runningVersion: reachable.version,
+                        reason: upgradeReason,
+                        silent: silent
+                    )
+                    launchAgentController.recordLaunchMode(.reattachedExisting)
+                    applyStatus(reachable)
+                    return true
                 }
-                let runningPID = MeshIPCClient.resolveListeningDaemonPID(socketPath: controlSocketPath)
-                    ?? (reachable.pid > 1 ? pid_t(reachable.pid) : nil)
-                guard let runningPID,
-                      let actualRawPath = MeshIPCClient.executablePath(forPID: runningPID) else {
-                    return false
-                }
-                let actualPath = URL(fileURLWithPath: actualRawPath).resolvingSymlinksInPath().path
-                return actualPath != expectedPath
-            }()
-            let requiresUpgrade = autoLaunchDaemon
-                && !usesInjectedIPCClient
-                && expectedNetdURL != nil
-                && (!MeshDaemonStatus.isVersionCompatible(reachable.version) || runningBinaryMismatchesBundle)
-            if !requiresUpgrade {
+                pendingDaemonUpgrade = nil
+                await stopExistingDaemonForUpgrade(reportedPID: reachable.pid)
+            } else {
+                pendingDaemonUpgrade = nil
+                launchAgentController.recordLaunchMode(.reattachedExisting)
                 applyStatus(reachable)
                 return true
             }
-            await stopExistingDaemonForUpgrade(reportedPID: reachable.pid)
         }
         guard autoLaunchDaemon else {
             if !silent {
                 setBanner(MeshIPCError.daemonUnavailable.localizedDescription, isError: true)
             }
             return false
+        }
+        #if SSHMON_MAS
+        if !silent {
+            setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true)
+        }
+        return false
+        #else
+        if await tryStartViaLaunchAgentIfEligible() {
+            return true
         }
         guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
             if !silent {
@@ -64,19 +73,16 @@ extension MeshDaemonController {
             return false
         }
         var logStartOffset: UInt64?
-        if daemonProcess?.isRunning != true {
+        if spawnedDaemon?.isRunning != true {
             do {
                 try prepareDirectories()
                 let (logHandle, startOffset) = try openDaemonLogFileHandle()
                 defer { try? logHandle.close() }
                 logStartOffset = startOffset
-                let proc = Process()
-                proc.executableURL = netdURL
-                proc.arguments = [
+                let args = [
                     "daemon",
                     "--state-dir", stateDirectory.path,
-                    "--control-socket", controlSocketPath,
-                    "--watch-ppid", "\(getpid())"
+                    "--control-socket", controlSocketPath
                 ]
                 var env = ProcessInfo.processInfo.environment
                 for key in Array(env.keys) where key.hasPrefix("LC_") {
@@ -85,12 +91,15 @@ extension MeshDaemonController {
                 if env["LANG"] == nil {
                     env["LANG"] = "en_US.UTF-8"
                 }
-                proc.environment = env
-                proc.standardInput = FileHandle.nullDevice
-                proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = logHandle
-                try proc.run()
-                daemonProcess = proc
+                let handle = try DetachedDaemonSpawner.spawn(
+                    executableURL: netdURL,
+                    arguments: args,
+                    environment: env,
+                    stderrFileDescriptor: logHandle.fileDescriptor
+                )
+                spawnedDaemon = handle
+                launchedBinarySHA256 = Self.binarySHA256(at: netdURL)
+                launchAgentController.recordLaunchMode(.detachedSetsid)
             } catch {
                 if !silent {
                     setBanner("无法启动本地组网守护进程：\(cleanLabel(error.localizedDescription))", isError: true)
@@ -102,10 +111,11 @@ extension MeshDaemonController {
         for _ in 0..<25 {
             if isShuttingDown { return false }
             if let readyStatus = try? await client.status(timeout: 1.0) {
+                pendingDaemonUpgrade = nil
                 applyStatus(readyStatus)
                 return true
             }
-            if let proc = daemonProcess, !proc.isRunning {
+            if let handle = spawnedDaemon, !handle.isRunning {
                 break
             }
             try? await Task.sleep(for: .milliseconds(80))
@@ -116,13 +126,41 @@ extension MeshDaemonController {
                let snippet = readDaemonLogSnippet(fromOffset: logStartOffset, maxBytes: 512),
                !snippet.isEmpty {
                 detail = "（" + snippet + "）"
-            } else if let proc = daemonProcess, !proc.isRunning {
-                detail = "（进程退出码 \(proc.terminationStatus)，请重新通过 scripts/build-app.sh 或最新 Xcode 工程编译签名）"
+            } else if let handle = spawnedDaemon, let exitCode = handle.terminationStatus {
+                detail = "（进程退出码 \(exitCode)，请重新通过 scripts/build-app.sh 或最新 Xcode 工程编译签名）"
             }
             setBanner("本地组网守护进程启动失败\(detail)", isError: true)
         }
         return false
+        #endif
     }
+
+    #if !SSHMON_MAS
+    private func tryStartViaLaunchAgentIfEligible() async -> Bool {
+        guard usesDefaultDaemonPaths,
+              !usesInjectedIPCClient,
+              launchAgentController.isPlistBundled else {
+            return false
+        }
+        let agentStatus = launchAgentController.ensureRegisteredIfBundled()
+        guard agentStatus == .enabled else {
+            return false
+        }
+        for _ in 0..<10 {
+            if isShuttingDown { return false }
+            if let readyStatus = try? await client.status(timeout: 0.5) {
+                pendingDaemonUpgrade = nil
+                launchAgentController.recordLaunchMode(.launchAgent)
+                applyStatus(readyStatus)
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+        }
+        return false
+    }
+    #endif
+
+    // MARK: - Daemon Log Files
 
     func openDaemonLogFileHandle() throws -> (handle: FileHandle, startOffset: UInt64) {
         try prepareDirectories()
@@ -195,12 +233,26 @@ extension MeshDaemonController {
         return decoded.isEmpty ? nil : decoded
     }
 
+    // MARK: - Stop, Upgrade & Directories
+
     @discardableResult
-    func restartDaemonForBridgeUpgrade() async -> Bool {
+    func restartDaemonForBridgeUpgrade(force: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if usesInProcessEngine {
             return await ensureDaemonRunningIfNeeded(silent: true)
         }
+        if !force, let latest = try? await client.status(timeout: 1.2), latest.activePTYCount > 0 {
+            recordPendingDaemonUpgrade(
+                activePTYCount: latest.activePTYCount,
+                runningPID: latest.pid,
+                runningVersion: latest.version,
+                reason: .bridgeUpgradeRequested,
+                silent: false
+            )
+            applyStatus(latest)
+            return false
+        }
+        pendingDaemonUpgrade = nil
         await stopExistingDaemonForUpgrade(reportedPID: status.pid)
         return await ensureDaemonRunningIfNeeded(silent: true)
     }
@@ -208,18 +260,19 @@ extension MeshDaemonController {
     func stopExistingDaemonForUpgrade(reportedPID: Int) async {
         guard !usesInProcessEngine else { return }
         let socketPath = controlSocketPath
-        let kernelPID = MeshIPCClient.resolveListeningDaemonPID(socketPath: socketPath)
+        let kernelPID = usesInjectedIPCClient ? nil : MeshIPCClient.resolveListeningDaemonPID(socketPath: socketPath)
+        let spawnedPID = spawnedDaemon?.isRunning == true ? spawnedDaemon?.pid : nil
         let candidatePID: pid_t? = {
             if let kernelPID { return kernelPID }
+            if let spawnedPID { return spawnedPID }
             let raw = pid_t(reportedPID)
             return MeshIPCClient.isSSHMonNetdProcess(pid: raw) ? raw : nil
         }()
 
-        if let proc = daemonProcess {
-            daemonProcess = nil
-            if proc.isRunning {
-                proc.terminate()
-            }
+        let existingHandle = spawnedDaemon
+        spawnedDaemon = nil
+        if let existingHandle, existingHandle.isRunning {
+            _ = Darwin.kill(existingHandle.pid, SIGTERM)
         }
 
         try? await client.shutdown(timeout: 0.6)
@@ -227,17 +280,21 @@ extension MeshDaemonController {
         if let pid = candidatePID {
             _ = Darwin.kill(pid, SIGTERM)
             for _ in 0..<20 {
+                _ = existingHandle?.pollExitCode()
                 if Darwin.kill(pid, 0) != 0 { break }
                 try? await Task.sleep(for: .milliseconds(35))
             }
             if Darwin.kill(pid, 0) == 0 {
                 _ = Darwin.kill(pid, SIGKILL)
                 for _ in 0..<10 {
+                    _ = existingHandle?.pollExitCode()
                     if Darwin.kill(pid, 0) != 0 { break }
                     try? await Task.sleep(for: .milliseconds(25))
                 }
             }
         }
+        existingHandle?.detach()
+        launchedBinarySHA256 = nil
         try? FileManager.default.removeItem(atPath: socketPath)
     }
 
@@ -257,10 +314,14 @@ extension MeshDaemonController {
             try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketDir.path)
         } else {
             try fm.createDirectory(at: socketDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: socketDir.path)
         }
     }
 
-    func shutdown() {
+    /// Detaches UI polling/assertions by default (`stopBackgroundDaemon == false`) so
+    /// `airtty-netd` and managed PTYs survive GUI quit. Pass `true` (e.g. `⌥⌘Q`) to
+    /// send `SIGTERM` to the background daemon.
+    func shutdown(stopBackgroundDaemon: Bool = false) {
         guard !isShuttingDown else { return }
         isShuttingDown = true
         cancelTOTPChallenge()
@@ -268,19 +329,42 @@ extension MeshDaemonController {
         pollTask = nil
         cancelSnapshotSyncTasks()
         releaseSleepAssertion()
-        guard let proc = daemonProcess else { return }
-        daemonProcess = nil
-        if proc.isRunning {
-            proc.terminate()
-            DispatchQueue.global(qos: .utility).async {
-                let deadline = Date().addingTimeInterval(0.8)
-                while proc.isRunning && Date() < deadline {
-                    Thread.sleep(forTimeInterval: 0.03)
-                }
-                if proc.isRunning {
-                    _ = Darwin.kill(proc.processIdentifier, SIGKILL)
-                }
+
+        let handle = spawnedDaemon
+        spawnedDaemon = nil
+        guard stopBackgroundDaemon, !isDemo, !usesInProcessEngine else {
+            handle?.detach()
+            return
+        }
+
+        let targetPID: pid_t? = {
+            if let handle, handle.isRunning { return handle.pid }
+            if !usesInjectedIPCClient,
+               let listening = MeshIPCClient.resolveListeningDaemonPID(socketPath: controlSocketPath) {
+                return listening
             }
+            let reported = pid_t(status.pid)
+            return MeshIPCClient.isSSHMonNetdProcess(pid: reported) ? reported : nil
+        }()
+
+        guard let pid = targetPID else {
+            handle?.detach()
+            return
+        }
+        _ = Darwin.kill(pid, SIGTERM)
+        DispatchQueue.global(qos: .utility).async {
+            let deadline = Date().addingTimeInterval(0.8)
+            while Date() < deadline {
+                if let handle, !handle.isRunning { break }
+                if handle == nil, Darwin.kill(pid, 0) != 0 { break }
+                Thread.sleep(forTimeInterval: 0.03)
+            }
+            let stillAlive = handle?.isRunning ?? (Darwin.kill(pid, 0) == 0)
+            if stillAlive {
+                _ = Darwin.kill(pid, SIGKILL)
+                _ = handle?.pollExitCode()
+            }
+            handle?.detach()
         }
     }
 
@@ -302,7 +386,7 @@ extension MeshDaemonController {
         let shouldHold = !isShuttingDown && preventSleepWhenConnector && status.loggedIn && status.selfPolicy.actAsConnector
         if shouldHold && !sleepAssertionActive {
             var assertionID = IOPMAssertionID(0)
-            let reason = "SSH Mon 组网内网入口保持在线" as CFString
+            let reason = "AirTTY 组网内网入口保持在线" as CFString
             let kr = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),

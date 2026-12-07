@@ -35,6 +35,25 @@ final class MeshDaemonController {
         var deviceName: String
     }
 
+    struct PendingDaemonUpgrade: Equatable, Sendable {
+        enum Reason: String, Equatable, Sendable {
+            case incompatibleVersion
+            case binaryMismatch
+            case bridgeUpgradeRequested
+        }
+
+        var activePTYCount: Int
+        var runningPID: Int
+        var runningVersion: String
+        var reason: Reason
+        var deferredUntilIdle: Bool = false
+    }
+
+    enum DaemonUpgradeAction: Equatable, Sendable {
+        case restartNow
+        case deferUntilIdle
+    }
+
     static let defaultServerURL = "https://api.sshmon.com"
     private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
@@ -93,6 +112,10 @@ final class MeshDaemonController {
     /// Latest `GET /v1/host-ssh/probe` result for this Mac's own Remote Login (`sshd`).
     var hostSSHProbe: MeshHostSSHProbeResult?
     var isProbingHostSSH = false
+    var pendingDaemonUpgrade: PendingDaemonUpgrade?
+    let launchAgentController: DaemonLaunchAgentController
+
+    @ObservationIgnored var onPendingDaemonUpgrade: (@MainActor (PendingDaemonUpgrade) -> Void)?
 
     @ObservationIgnored var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
         didSet {
@@ -120,11 +143,15 @@ final class MeshDaemonController {
     @ObservationIgnored let usesInProcessEngine: Bool
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored let autoLaunchDaemon: Bool
+    @ObservationIgnored let usesDefaultDaemonPaths: Bool
+    @ObservationIgnored let allowUpgradeCheckWithInjectedClient: Bool
     @ObservationIgnored let netdURLProvider: (@Sendable () -> URL?)?
     @ObservationIgnored let snapshotDebounceDuration: Duration
     @ObservationIgnored let syncSleepHandler: (@Sendable (Int) async throws -> Void)?
     @ObservationIgnored var ownerAuthenticator: @Sendable (String) async throws -> Bool
-    @ObservationIgnored var daemonProcess: Process?
+    @ObservationIgnored var spawnedDaemon: SpawnedDaemonHandle?
+    @ObservationIgnored var launchedBinarySHA256: String?
+    @ObservationIgnored var isPerformingDeferredUpgrade = false
     @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
@@ -144,17 +171,22 @@ final class MeshDaemonController {
          snapshotDebounceDuration: Duration = .milliseconds(350),
          syncSleepHandler: (@Sendable (Int) async throws -> Void)? = nil,
          ownerAuthenticator: (@Sendable (String) async throws -> Bool)? = nil,
-         netdURLProvider: (@Sendable () -> URL?)? = nil) {
+         netdURLProvider: (@Sendable () -> URL?)? = nil,
+         launchAgentController: DaemonLaunchAgentController? = nil,
+         allowUpgradeCheckWithInjectedClient: Bool = false) {
         self.isDemo = isDemo
         self.autoLaunchDaemon = autoLaunchDaemon
+        self.usesDefaultDaemonPaths = (customSocketPath == nil && customStateDirectory == nil && netdURLProvider == nil)
+        self.allowUpgradeCheckWithInjectedClient = allowUpgradeCheckWithInjectedClient
         self.netdURLProvider = netdURLProvider
+        self.launchAgentController = launchAgentController ?? DaemonLaunchAgentController()
         self.defaults = defaults
         self.snapshotDebounceDuration = snapshotDebounceDuration
         self.syncSleepHandler = syncSleepHandler
 
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library/Application Support", isDirectory: true)
-        let resolvedSocketPath = customSocketPath ?? "/tmp/sm-mesh-\(getuid())/control.sock"
+        let resolvedSocketPath = customSocketPath ?? DaemonSocketPathResolver.resolvePath()
         self.controlSocketPath = resolvedSocketPath
 
         let resolvedInjected: Bool
@@ -379,6 +411,7 @@ final class MeshDaemonController {
             serverURLInput = sanitized.serverUrl
         }
         if !sanitized.loggedIn { resetServerSyncState() }
+        reconcilePendingDaemonUpgrade(with: sanitized)
         updateSleepAssertion()
         updatePollingLoop()
         updateSnapshotSyncLoop()

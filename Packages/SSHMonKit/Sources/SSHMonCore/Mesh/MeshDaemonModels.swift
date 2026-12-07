@@ -40,6 +40,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     public var hibernated: Bool
     public var version: String
     public var pid: Int
+    public var activePTYCount: Int
     public var loggedIn: Bool
     public var serverUrl: String
     public var signalConnected: Bool
@@ -62,6 +63,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
                 hibernated: Bool = false,
                 version: String = "",
                 pid: Int = 0,
+                activePTYCount: Int = 0,
                 loggedIn: Bool = false,
                 serverUrl: String = "",
                 signalConnected: Bool = false,
@@ -83,6 +85,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         self.hibernated = hibernated
         self.version = version
         self.pid = pid
+        self.activePTYCount = activePTYCount
         self.loggedIn = loggedIn
         self.serverUrl = serverUrl
         self.signalConnected = signalConnected
@@ -140,7 +143,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case running, hibernated, version, pid, loggedIn, serverUrl, signalConnected
+        case running, hibernated, version, pid, activePTYCount, loggedIn, serverUrl, signalConnected
         case selfNodeId, selfPublicKey, selfNatType, selfPolicy
         case netPrefs, portMapStatus, udpRelayActive, homeRelayId, relayRegions, localForwards
         case user, peers, myShares, receivedGrants
@@ -152,6 +155,7 @@ public struct MeshDaemonStatus: Codable, Equatable, Sendable {
         hibernated = try c.decodeIfPresent(Bool.self, forKey: .hibernated) ?? false
         version = try c.decodeIfPresent(String.self, forKey: .version) ?? ""
         pid = try c.decodeIfPresent(Int.self, forKey: .pid) ?? 0
+        activePTYCount = try c.decodeIfPresent(Int.self, forKey: .activePTYCount) ?? 0
         loggedIn = try c.decodeIfPresent(Bool.self, forKey: .loggedIn) ?? false
         serverUrl = try c.decodeIfPresent(String.self, forKey: .serverUrl) ?? ""
         signalConnected = try c.decodeIfPresent(Bool.self, forKey: .signalConnected) ?? false

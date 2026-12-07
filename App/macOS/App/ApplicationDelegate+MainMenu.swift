@@ -102,9 +102,14 @@ extension ApplicationDelegate {
         )
     }
 
+    @objc func quitAndStopBackgroundDaemon(_ sender: Any?) {
+        model?.stopBackgroundDaemonOnNextShutdown = true
+        NSApp.terminate(sender)
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
-        case #selector(quit):
+        case #selector(quit), #selector(quitAndStopBackgroundDaemon(_:)):
             return true
         case #selector(openHostTerminal(_:)),
              #selector(openHostTerminalInNewWindow(_:)),
@@ -186,6 +191,14 @@ extension ApplicationDelegate {
         let quit = NSMenuItem(title: tr("退出 SSH Mon"), action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         applicationMenu.addItem(quit)
+        let quitAndStop = NSMenuItem(
+            title: tr("退出并停止后台会话"),
+            action: #selector(quitAndStopBackgroundDaemon(_:)),
+            keyEquivalent: "q"
+        )
+        quitAndStop.keyEquivalentModifierMask = [.command, .option]
+        quitAndStop.target = self
+        applicationMenu.addItem(quitAndStop)
         application.submenu = applicationMenu
         main.addItem(application)
 

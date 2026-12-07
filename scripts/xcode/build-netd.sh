@@ -35,10 +35,14 @@ stamp="$slice_dir/netd.stamp"
 if resolve_is_mas_build; then
   if [[ -n "${TARGET_BUILD_DIR:-}" && -n "${CONTENTS_FOLDER_PATH:-}" ]]; then
     helper_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+    launch_agent_plist="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents/com.airtty.netd.plist"
     rm -rf "$helper_dir"
+    rm -f "$launch_agent_plist"
+    rmdir "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents" 2>/dev/null || true
+    rmdir "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library" 2>/dev/null || true
   fi
   rm -f "$stamp"
-  echo "note: SSHMON_MAS_BUILD=YES — skipping sshmon-netd and removing Contents/Helpers for Mac App Store sandbox compliance"
+  echo "note: SSHMON_MAS_BUILD=YES — skipping sshmon-netd and removing Contents/Helpers & LaunchAgent plist for Mac App Store sandbox compliance"
   exit 0
 fi
 
@@ -52,6 +56,13 @@ helper="$helper_dir/sshmon-netd"
 askpass_dst="$helper_dir/SSHMonAskpass"
 askpass_src="${BUILT_PRODUCTS_DIR:-}/SSHMonAskpass"
 mkdir -p "$helper_dir" "$slice_dir"
+
+launch_agent_src="$SRCROOT/Config/LaunchAgents/com.airtty.netd.plist"
+if [[ -f "$launch_agent_src" ]]; then
+  launch_agent_dir="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Library/LaunchAgents"
+  mkdir -p "$launch_agent_dir"
+  cp -f "$launch_agent_src" "$launch_agent_dir/com.airtty.netd.plist"
+fi
 
 signing_allowed="${CODE_SIGNING_ALLOWED:-YES}"
 sign_id="${EXPANDED_CODE_SIGN_IDENTITY:-}"

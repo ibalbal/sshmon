@@ -42,6 +42,7 @@ final class AppModel {
     let isDemo: Bool
     let services: MonitoringServices
     let meshController: MeshDaemonController
+    let idleSleepController: IdleSleepAssertionController
     @ObservationIgnored let presenter = AuthenticationPresenter()
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
@@ -61,6 +62,7 @@ final class AppModel {
     @ObservationIgnored var appearanceDidChange: ((PanelAppearance) -> Void)?
     @ObservationIgnored var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
     var isShuttingDown = false
+    @ObservationIgnored var stopBackgroundDaemonOnNextShutdown = false
 
     var hasOpenStandardWorkspaceWindows: Bool {
         _ = workspaceRevision
@@ -84,6 +86,7 @@ final class AppModel {
          autoLaunchMeshDaemon: Bool = true,
          customDefaults: UserDefaults = .standard,
          customMeshController: MeshDaemonController? = nil,
+         customIdleSleepController: IdleSleepAssertionController? = nil,
          initialServers: [ServerDefinition]? = nil) {
         self.isDemo = isDemo
         self.defaults = customDefaults
@@ -99,6 +102,11 @@ final class AppModel {
             isDemo: isDemo,
             autoLaunchDaemon: autoLaunchMeshDaemon,
             defaults: customDefaults
+        )
+        idleSleepController = customIdleSleepController ?? IdleSleepAssertionController(
+            isEnabled: isDemo ? false : nil,
+            defaults: customDefaults,
+            persistPreference: !isDemo
         )
         if let initialServers {
             servers = initialServers
@@ -179,7 +187,8 @@ final class AppModel {
     private func observeMeshStatus() {
         guard !isShuttingDown else { return }
         let status = meshController.status
-        let signature = "\(status.loggedIn):\(status.peers.filter { $0.node.online }.count):\(status.peers.count)"
+        idleSleepController.updateActiveSessionCount(status.activePTYCount)
+        let signature = "\(status.loggedIn):\(status.peers.filter { $0.node.online }.count):\(status.peers.count):\(status.activePTYCount)"
         if let previous = lastMeshStatusSignature, previous != signature {
             notifyLowFrequencyStateChanged()
         }
@@ -370,8 +379,14 @@ final class AppModel {
         }
     }
 
-    func shutdown() async {
+    /// Shuts down UI clients and local streams. By default (`stopBackgroundDaemon == false`,
+    /// standard `⌘Q`), `airtty-netd` remains running in the background so managed PTYs stay
+    /// alive across GUI restarts. Pass `true` (or trigger `⌥⌘Q`) to stop `airtty-netd`.
+    func shutdown(stopBackgroundDaemon: Bool = false) async {
+        let shouldStopDaemon = stopBackgroundDaemon || stopBackgroundDaemonOnNextShutdown
+        stopBackgroundDaemonOnNextShutdown = false
         isShuttingDown = true
+        idleSleepController.releaseForTermination()
         GlobalHotKeyCenter.shared.unregister()
         strip?.shutdown()
         let openWorkspaces = workspaceWindows
@@ -394,7 +409,7 @@ final class AppModel {
         presenter.cancelAll()
         for connection in connections.values { await connection.shutdown() }
         presenter.cancelAll()
-        meshController.shutdown()
+        meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
     }
 }
