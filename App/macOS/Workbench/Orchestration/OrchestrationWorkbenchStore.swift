@@ -249,7 +249,9 @@ final class OrchestrationWorkbenchStore {
         defer {
             if gen == refreshGeneration {
                 isLoading = false
-                hasLoaded = true
+                if !Task.isCancelled {
+                    hasLoaded = true
+                }
             }
         }
         do {

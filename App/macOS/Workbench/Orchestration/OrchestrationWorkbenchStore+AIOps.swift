@@ -9,34 +9,58 @@ extension OrchestrationWorkbenchStore {
     /// Validates an optional user-supplied handoff branch name matching Go `mesh/dispatch/handoff.go`:
     /// requires `"airtty/handoff-"` prefix with non-empty suffix and safe git ref syntax.
     static func isValidHandoffBranch(_ raw: String) -> Bool {
-        guard raw == raw.trimmingCharacters(in: .whitespacesAndNewlines),
-              raw.hasPrefix(handoffBranchPrefix),
+        guard raw.hasPrefix(handoffBranchPrefix),
               raw.count > handoffBranchPrefix.count,
-              raw.utf8.count <= 128 else {
-            return false
-        }
-        let suffix = String(raw.dropFirst(handoffBranchPrefix.count))
-        guard !suffix.hasPrefix("/"), !raw.hasSuffix("/"), !raw.hasSuffix("."),
-              !raw.hasSuffix(".lock"), !raw.contains(".."), !raw.contains("//"), !raw.contains("@{") else {
+              raw.utf8.count <= 128,
+              !raw.dropFirst(handoffBranchPrefix.count).hasPrefix("/"),
+              !raw.hasSuffix("/"), !raw.contains(".."), !raw.contains("//") else {
             return false
         }
         for scalar in raw.unicodeScalars {
             let v = scalar.value
-            if v <= 0x20 || v >= 0x7F { return false }
-            if "~^:?*[\\".unicodeScalars.contains(scalar) { return false }
+            let isAlphaNum = (0x30...0x39).contains(v) || (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v)
+            let isAllowedPunct = v == 0x2F || v == 0x2E || v == 0x5F || v == 0x2D // / . _ -
+            guard isAlphaNum || isAllowedPunct else { return false }
+        }
+        for seg in raw.split(separator: "/", omittingEmptySubsequences: false) {
+            guard !seg.isEmpty, !seg.hasPrefix("."), !seg.hasSuffix("."), !seg.hasSuffix(".lock") else {
+                return false
+            }
         }
         return true
     }
 
-    /// Strips full 7-bit/8-bit ANSI CSI/OSC/DCS/SOS/PM/APC sequences (incl. `ESC[200~`/`ESC[201~`)
-    /// via `DiffAgentNoteFormatter.sanitizeForTerminal`, then fails closed (`nil`) on any embedded
-    /// line break (`\r`/`\n`/`U+2028`/`U+2029`), C0/DEL/C1 control char, or Unicode bidi override/isolate.
+    /// Scans raw scalars first (fail-closed on bidi/Trojan-Source controls, NUL, DEL, bare C0/C1
+    /// incl. U+0085 NEL, and line breaks even inside OSC/DCS), strips full 7/8-bit ANSI CSI/OSC/DCS/
+    /// SOS/PM/APC sequences (incl. `ESC[200~`/`ESC[201~`), then re-verifies no forbidden scalars remain.
     static func sanitizeAIOpsFixCommand(_ raw: String) -> String? {
-        let stripped = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
-        for scalar in stripped.unicodeScalars {
-            if isForbiddenControlOrBidiScalar(scalar) {
+        let scalars = Array(raw.unicodeScalars)
+        var inOSC = false
+        for i in scalars.indices {
+            let v = scalars[i].value
+            if isBidiScalar(v) || v == 0x0A || v == 0x0D || v == 0x2028 || v == 0x2029 || v == 0x00 || v == 0x7F {
                 return nil
             }
+            if v == 0x1B {
+                if i + 1 < scalars.count, scalars[i + 1].value == 0x5D { inOSC = true }
+                else if i + 1 < scalars.count, scalars[i + 1].value == 0x5C { inOSC = false }
+                continue
+            }
+            if v == 0x9D { inOSC = true; continue }
+            if v == 0x9C { inOSC = false; continue }
+            if v == 0x07 {
+                guard inOSC else { return nil }
+                inOSC = false
+                continue
+            }
+            if v < 0x20 { return nil }
+            if (0x80...0x9F).contains(v), ![0x90, 0x98, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F].contains(v) {
+                return nil
+            }
+        }
+        let stripped = DiffAgentNoteFormatter.sanitizeForTerminal(raw, allowNewlines: true)
+        for scalar in stripped.unicodeScalars where isForbiddenControlOrBidiScalar(scalar) {
+            return nil
         }
         let trimmed = stripped.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed
@@ -47,15 +71,16 @@ extension OrchestrationWorkbenchStore {
         return !raw.unicodeScalars.contains(where: isForbiddenControlOrBidiScalar)
     }
 
+    private static func isBidiScalar(_ v: UInt32) -> Bool {
+        v == 0x061C || v == 0x200E || v == 0x200F || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v)
+    }
+
     private static func isForbiddenControlOrBidiScalar(_ scalar: UnicodeScalar) -> Bool {
         let v = scalar.value
         if v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v) || v == 0x2028 || v == 0x2029 {
             return true
         }
-        if v == 0x061C || v == 0x200E || v == 0x200F || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v) {
-            return true
-        }
-        return false
+        return isBidiScalar(v)
     }
 
     @discardableResult

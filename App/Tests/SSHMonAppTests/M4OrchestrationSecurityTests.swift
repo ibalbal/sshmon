@@ -106,8 +106,8 @@ final class M4OrchestrationSecurityTests: XCTestCase {
             OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand("sudo journalctl \u{1B}[31m--vacuum-size=500M\u{1B}[0m\u{1B}[201~"),
             "sudo journalctl --vacuum-size=500M"
         )
-        // Rejects newlines, CR, U+2028/U+2029, and Unicode bidi override controls.
-        for bad in ["ls\nrm -rf /", "ls\rwhoami", "ls\u{2028}id", "ls\u{2029}id", "ls \u{202E}txt", "   "] {
+        // Rejects newlines (incl. inside OSC), CR, U+2028/U+2029, NUL, DEL, bare C0, and bidi controls pre-strip.
+        for bad in ["ls\nrm -rf /", "ls\rwhoami", "ls\u{2028}id", "ls\u{2029}id", "ls \u{202E}txt", "ls\u{0000}x", "ls\u{007F}x", "ls\u{0007}x", "\u{1B}]0;t\nx\u{0007}ls", "   "] {
             XCTAssertNil(OrchestrationWorkbenchStore.sanitizeAIOpsFixCommand(bad), "Must fail closed on: \(bad.debugDescription)")
         }
 
@@ -199,6 +199,9 @@ final class M4OrchestrationSecurityTests: XCTestCase {
         XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("main"))
         XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-"))
         XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a..b"))
+        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a/.hidden"))
+        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a.lock/b"))
+        XCTAssertFalse(OrchestrationWorkbenchStore.isValidHandoffBranch("airtty/handoff-a$b"))
         let badBranch = await store.prepareHandoff(repoRoot: "/tmp/repo", targetNodeId: "gpu-box-01", branch: "feat/evil")
         XCTAssertNil(badBranch)
 
