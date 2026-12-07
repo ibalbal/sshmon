@@ -1,6 +1,6 @@
 # AirTTY（原 SSHMon）vNext 重启总方案：本机优先、跨机原生的终端与 AI 多智能体工作台
 
-> **文档状态**：权威总规划 **v4.1（AirTTY 终稿基线）**（2026-12-07，**已锁定 D1–D5 + N1–N9 全部 14 项决策**）｜**审计基线**：`main` @ `71173fb`（`0.7.0` / Build 28，见 [Base.xcconfig](../Config/Base.xcconfig#L2-L6)）  
+> **文档状态**：权威总规划 **v4.1（AirTTY 终稿基线）**（2026-12-07，**已锁定 D1–D5 + N1–N10 全部 15 项决策**）｜**审计基线**：`main` @ `71173fb`（`0.7.0` / Build 28，见 [Base.xcconfig](../Config/Base.xcconfig#L2-L6)）  
 > **命名约定**：产品启用全新独立**暂定品牌名 `AirTTY`（Provisional）** — 产品/目录名 `AirTTY`、CLI/Bundle ID/配置/协议前缀 `airtty`、环境变量前缀 `AIRTTY`、共享码前缀 `AT-XXXX-XXXX`（npm 存在邻近包 `airtty-mcp` 黄灯预警，详见第 8.2 节）。所有品牌标识符在 M0 集中收口至 `xcconfig` 与 Go 常量，若 M2 公开前商标/域名核查受阻可低成本机械切换；涉及基线 `71173fb` 既有源码路径、符号与旧协议字面量时保留 `sshmon` / `SSHMon` / `SM-XXXX-XXXX`。  
 > **替代声明**：本文正式**统一并取代**仓库内四份过时或冲突的规划文档 — [SSHMON-MASTER-PLAN.md](archive/planning/SSHMON-MASTER-PLAN.md)、[ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md)（**已废弃/归档，不再作为活跃依赖，不进行任何 Orca 集成**）、[SSHMON-ROADMAP.html](archive/planning/SSHMON-ROADMAP.html) 与 [PRODUCT.md](archive/legacy-0.6/PRODUCT.md)。  
 > **代码规模基线**：Go 核心 `mesh/` 非测试源码 **50,212 LOC**（106 文件；含 `*_test.go` 共 152 文件 / **73,281 LOC**，Go 1.24 / `quic-go v0.50.0`）；Swift 源码 **693 文件 / 151,024 LOC**（含自定义 `SwiftTerm` **38,899 LOC**）；主仓 Windows 客户端 `windows/src/` 非测试 **45,849 LOC** C#（75 文件；含 `tests/` 共 86 文件 / **48,303 LOC**，.NET 8 WPF）。
@@ -49,6 +49,7 @@
 | **N7 · 自研主干协议与零依赖适配** | **`AirTTY Agent Protocol v1` + 声明式薄 `AgentAdapter` + 零第三方 SDK** | 严格两层隔离（`AgentEvent` / `ApprovalEnvelope`）；每 CLI 配 Manifest + 纯 Go stdlib 转换器 + Golden Fixtures；ACP 仅为可选底层传输；三级自动降级 |
 | **N8 · `AirTTY Autopilot` 与分级自动审批** | **一句话自动编排 + 分级自动审批免守候** | M1a 合入**分级自动审批引擎**（`+0.5w`）；M2 前移 **`Autopilot Lite`**（`+0.5–1w`：拆任务 + 摘要交接 + 2–3 次自愈重试 + 统一验收卡）；M4 聚焦可视化 DAG / 热交接 / AIOps（`-0.5–1w`） |
 | **N9 · 三层零强制安装远程连接** | **SSH 零安装 + 局域网 `SMLD` + 跨网单文件 `airtty-netd`** | 局域网/公网/跳板机远程免装（Mac 在线经 SSH `-R` 回传审批）；跨网/NAT 仅装单文件静态 Go 二进制；`airtty-server` 极轻（1 vCPU / 1 GB RAM） |
+| **N10 · 零系统网络侵入** | **AI 流量 100% 原生直出，绝不建 TUN / 改系统网络** | 所有 Agent CLI 原生复用宿主网络、系统代理、Clash/sing-box 或企业 VPN（绝不劫持/修改 `HTTP_PROXY`/`HTTPS_PROXY`）；`airtty-netd` 仅承载加密应用层链路，仅 `airtty hook-bridge` 自身 `127.0.0.1` HTTP 客户端绕过代理 |
 
 ### 1.2 为什么此前三版规划都不够打？
 
@@ -128,6 +129,12 @@ flowchart TB
 
 > [!NOTE]
 > **`airtty-server` 极轻架构承诺**：单文件 Go 二进制 + SQLite（个人自托管）/ MySQL（托管或 Team）；**仅负责**鉴权、信令 WS、双端口 STUN、APNs 推送、轻量事件收件箱与仅在对称 NAT 阻断 P2P 时触发的兜底 E2EE 中继 — **终端与 SFTP 流量默认 P2P 直连**，一台 **1 vCPU / 1 GB RAM** 主机即可稳定承载。
+
+**零系统网络侵入 / AI 流量原生直出硬约束（N10 锁定）**：
+- **Agent CLI 100% 原生出网**：所有 Agent CLI 均直接走所在宿主机的原生网络、系统代理、Clash / sing-box 或企业 VPN，**绝不劫持、覆写或清空** `HTTP_PROXY` / `HTTPS_PROXY` 等环境变量。
+- **绝不修改操作系统网络栈**：AirTTY **永不**创建系统级 TUN / 虚拟网卡，**永不**修改 OS 路由表、DNS、系统代理或防火墙规则（[tun_bypass.go](../mesh/netd/tun_bypass.go) / [tun_bypass_windows.go](../mesh/netd/tun_bypass_windows.go) 仅为只读物理网卡探测与 `airtty-netd` 自身 P2P UDP 打洞 socket 绑定，用于与 Clash/sing-box TUN 和平共存）。
+- **`airtty-netd` 严格应用到应用边界**：仅承载加密的 app-to-app 链路 — PTY、SFTP、Hook 审批与事件、遥测快照及用户显式配置的单端口转发，不转发宿主通用上网或模型 API 流量。
+- **回环回调防代理误劫持**：仅 `airtty hook-bridge` 自身的 `127.0.0.1` 本地 HTTP 客户端显式禁用 `http.ProxyFromEnvironment`，确保本地审批回调不被用户代理拦截，且**绝不篡改** Agent CLI 进程环境变量。
 
 ---
 
@@ -596,6 +603,12 @@ stateDiagram-v2
 | **Tier 2 · 局域网零服务端 `SMLD`**（双端已装 AirTTY） | 直接复用 [lan_discovery.go](../mesh/netd/lan_discovery.go#L20-L39)（`SMLD` v1 组播信标：IPv4 `239.255.77.83:41829` / IPv6 `[ff02::7373:686d]:41829`，M0 将 Bonjour 服务名切为 `_airtty-mesh._udp`） | 桌面内置，**零 IP / 零 `sshd` / 零公网服务器** | Ed25519 TOFU 验签后 `<50ms` 发起直接 mTLS QUIC 建连（终端、SFTP、审批、指标全本地高速直通）；仅限同 L2/Wi-Fi 网段 |
 | **Tier 3 · 跨网/NAT 单文件 `airtty-netd`**（家庭 NAT / 公司内网 / CGNAT） | 复用 `mesh/netd`（`magicsock.go` 双端口 STUN + Birthday-Paradox 打洞 + `ResumableStream` 热升级 + `pty_sessions.go` 12h `PEER_PTY` + `metrics.go` GPU/VRAM 采集） | 桌面随 GUI 内置；无头 Linux/NAS/GPU 机仅装 **1 个静态 Go 单文件**（`CGO_ENABLED=0`，**零 Node / Python / Docker 运行时依赖**） | 解锁 CGNAT P2P 打洞、0ms 中继→P2P 热升级、零 `sshd` 12h `PEER_PTY`、GPU/VRAM 遥测、**Mac 合盖后离线 Autopilot 续跑**、直连 `airtty-server` 推 APNs |
 | **配套 `airtty-server`（极轻控制面）** | `mesh/server` 单文件 Go + SQLite（个人自托管 1 写 + N 读连接池）或 MySQL（托管/Team） | 单二进制 / 单 Docker 镜像，**1 vCPU / 1 GB RAM** 即可运行 | **仅处理**鉴权、信令 WS、双端口 STUN（`:3478/:3479`）、APNs 推送、轻量事件收件箱与仅在对称 NAT 阻断 P2P 时触发的兜底 E2EE `SMUR` 中继；终端/SFTP 流量默认 P2P 直连 |
+
+#### 5.2.2 零系统网络侵入与代理共存硬约束（N10 源码映射）
+
+- **OS 网络栈零变更不变量**：全栈禁止创建系统级 TUN / 虚拟网卡（`utun` / `wintun` / `tun0`），禁止写入 OS 路由表、DNS、系统代理或防火墙规则。既有 [tun_bypass.go](../mesh/netd/tun_bypass.go) 与 [tun_bypass_windows.go](../mesh/netd/tun_bypass_windows.go) 严格限定为**只读**物理接口探测 + `airtty-netd` 自身 P2P UDP/控制面 socket 的 per-socket 绑定（macOS `IP_BOUND_IF` / Windows `IP_UNICAST_IF`），确保与 Clash / sing-box / 企业 VPN 和平共存。
+- **AI 模型流量原生直出**：`airtty-netd` **绝不**作为全局代理或 VPN 网关，严格仅承载加密应用到应用链路（PTY、SFTP、Hook 审批/事件、遥测快照、显式单端口转发）。宿主上的 5 大 Agent CLI 100% 沿用宿主原生网络栈与 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` / 系统代理 / Clash / sing-box / 企业 VPN，AirTTY 绝不修改或劫持其网络环境变量。
+- **`airtty hook-bridge` 独立直连回环**：仅 `airtty hook-bridge` 进程内部访问 `127.0.0.1` 审批端点的 `http.Transport` 显式置 `Proxy: nil`（禁用 `http.ProxyFromEnvironment`），防止本地审批回环请求被用户代理工具劫持，同时保持 Agent CLI 子进程环境完全洁净。
 
 ### 5.3 `AirTTY Agent Protocol v1` 自研主干协议、声明式薄 `AgentAdapter` 与 5-CLI 阻塞审批（N6 + N7 锁定）
 
@@ -1224,7 +1237,7 @@ sequenceDiagram
 
 ### 9.3 决策归档与 M0 开工前置动作
 
-#### 9.3.1 统一决策归档表（D1–D5 + N1–N9，全部 14 项已锁定）
+#### 9.3.1 统一决策归档表（D1–D5 + N1–N10，全部 15 项已锁定）
 
 | # | 决策项 | 最终锁定结论 | 生效阶段 | 状态 |
 | :-: | --- | --- | :---: | :---: |
@@ -1242,6 +1255,7 @@ sequenceDiagram
 | **N7** | **自研主干协议与零依赖适配** | **严格两层隔离**：上层只消费 `mesh/proto` 自研 **`AirTTY Agent Protocol v1`**（`AgentEvent` 6 类规范事件 & `ApprovalEnvelope`，严禁泄漏厂商字段）；下层每 CLI 独立隔离三件套 — **(a) 声明式能力 Manifest**、**(b) 纯 Go stdlib 薄 `AgentAdapter`（直连官方原生接口，零第三方包装 SDK / 禁止 `@opencode-ai/plugin` 等非官方 npm 插件）**、**(c) Golden Fixtures 契约测试**；ACP 仅为厂商二进制原生内置的可选底层传输；内置 **3 级自动降级**（官方阻塞 API → 官方只读事件 → 内置屏幕探针） | M1 | **已锁定** |
 | **N8** | **`AirTTY Autopilot` 与分级自动审批** | **“人用 AI，不是 AI 用人”默认零摩擦编排**：一句话目标 → 简单直跑 / 多模块 **1 张紧凑计划卡** → 自动建 Worktree 与上游摘要+diff+测试输出交接 → **2–3 次有界自愈重试** → **1 份统一验收摘要**（单终端为逃生舱，手动分屏保留）；配套 **分级自动审批策略引擎**（常规只读/搜索/格式化/单测/白名单构建自动放行并审计，仅高危/歧义升级）。**工期前移**：M1a 加自动审批（`+0.5w`）、M2 前移 `Autopilot Lite`（`+0.5–1w`）、M4 收窄聚焦可视化 DAG / 热交接 / AIOps（`-0.5–1w`），`M0–M2 = 10–11.5w`、`M0–M4 = 15.5–18w` | M1a / M2 / M4 | **已锁定** |
 | **N9** | **三层零强制安装远程连接** | **Tier 1** 局域网/公网/跳板机 **远程零安装**（SSH 直连 + Mac 在线经 SSH `-R` 反向隧道回传审批）；**Tier 2** 局域网双端已装 AirTTY 走 **零服务端 `SMLD` 组播自动发现**（`lan_discovery.go`）；**Tier 3** 跨局域网/NAT 仅装 **单文件静态 Go `airtty-netd`**（零 Node/Python/Docker 依赖，解锁 CGNAT 打洞/0ms 热迁移/12h PTY/GPU/合盖离线续跑/APNs）；**`airtty-server` 极轻**（单文件 Go + SQLite/MySQL，默认 P2P 直连，**1 vCPU / 1 GB RAM** 可跑） | M1–M2 | **已锁定** |
+| **N10** | **零系统网络侵入 / AI 流量原生直出** | 所有 Agent CLI **100% 沿用宿主原生网络 / 系统代理 / Clash / sing-box / 企业 VPN**（`HTTP_PROXY`/`HTTPS_PROXY` 绝不修改或劫持）；AirTTY **永不创建系统级 TUN / 虚拟网卡，永不修改 OS 路由表、DNS、系统代理或防火墙规则**（`tun_bypass*.go` 仅只读探测物理网卡并仅绑定 `airtty-netd` 自身 P2P UDP 打洞 socket 以与 Clash/sing-box TUN 共存）；`airtty-netd` 严格仅承载加密 app-to-app 链路（PTY、SFTP、Hook 审批/事件、遥测快照、显式单端口转发）；**仅 `airtty hook-bridge` 自身 `127.0.0.1` HTTP 客户端禁用 `http.ProxyFromEnvironment`**，避免本地回调被代理劫持且不篡改 Agent CLI 环境变量 | 全局 | **已锁定** |
 
 #### 9.3.2 M0 开工前仅剩的 3 个轻量确认 / 实机前置动作
 
