@@ -298,5 +298,238 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
             )
         }
     }
+
+    func testDisplaySchedulerPresentsMetalOnSameVSyncTickWithoutSecondDisplayLinkHop() throws {
+        guard #available(macOS 14.0, *) else {
+            throw XCTSkip("CADisplayLink Metal pacing requires macOS 14+")
+        }
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        window.contentView = view
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        let driver = try XCTUnwrap(renderer.displayLinkDriverForTesting)
+
+        // Flush initial full-viewport dirty range created by TerminalView.init.
+        view.updateDisplay()
+
+        // Verify low-volume non-burst update outside DEC 2026 avoids the 7.5ms streaming settle gate.
+        view.displayScheduler.cancelPendingWork(clearEraseGuard: true)
+        driver.pause()
+        let beforeLowVol = DispatchTime.now().uptimeNanoseconds
+        view.displayScheduler.lastDisplayNanoseconds = beforeLowVol > 50_000_000 ? (beforeLowVol - 50_000_000) : 0
+        view.feed(text: "echo-line-1\r\necho-line-2\r\necho-line-3")
+        XCTAssertFalse(
+            view.displayScheduler.pendingDisplay,
+            "Idle low-volume visible-cursor update should flush immediately without waiting behind a 7.5ms settle gate"
+        )
+
+        // Verify cursor-hidden low-volume non-burst update uses short (~2ms) settle, not 7.5ms.
+        view.updateDisplay()
+        view.displayScheduler.cancelPendingWork(clearEraseGuard: true)
+        driver.pause()
+        let beforeHidden = DispatchTime.now().uptimeNanoseconds
+        view.displayScheduler.lastDisplayNanoseconds = beforeHidden > 50_000_000 ? (beforeHidden - 50_000_000) : 0
+        view.feed(text: "\u{1b}[?25lsmall-tui-update")
+        XCTAssertTrue(view.displayScheduler.pendingDisplay)
+        let settleDelayNs = view.displayScheduler.lastScheduledDeadlineNsForTesting - beforeHidden
+        XCTAssertLessThan(settleDelayNs, 4_500_000, "Idle small update should not wait behind 7.5ms streaming settle gate")
+
+        // Burst multi-row update shortly after a display still uses full streaming coalescing.
+        view.updateDisplay()
+        view.displayScheduler.cancelPendingWork(clearEraseGuard: true)
+        let beforeBurst = DispatchTime.now().uptimeNanoseconds
+        view.displayScheduler.lastDisplayNanoseconds = beforeBurst
+        view.feed(text: "\u{1b}[?25hb1\r\nb2\r\nb3\r\nb4\r\nb5\r\nb6\r\nb7")
+        XCTAssertTrue(view.displayScheduler.pendingDisplay)
+        let burstDelayNs = view.displayScheduler.lastScheduledDeadlineNsForTesting - beforeBurst
+        XCTAssertGreaterThanOrEqual(burstDelayNs, 6_000_000, "High-rate streaming burst should keep coalescing window")
+
+        var presentedDrawables: [ObjectIdentifier] = []
+        renderer.onDidPresentDrawableForTesting = { drawable in
+            presentedDrawables.append(ObjectIdentifier(drawable as AnyObject))
+        }
+
+        // Trigger 3 consecutive deferred scheduler ticks (simulating burst/erase coalescing).
+        // Each TerminalVSyncDisplayLinkProxy tick must present synchronously via MTKView.draw()
+        // on that SAME tick without re-arming MetalDisplayLinkDriver for a second VSync hop,
+        // and must rotate CAMetalDrawable across ticks (preserving commit 13f846b).
+        for step in 0..<3 {
+            view.displayScheduler.cancelPendingWork(clearEraseGuard: true)
+            driver.pause()
+            let now = DispatchTime.now().uptimeNanoseconds
+            view.displayScheduler.lastDisplayNanoseconds = now
+            view.feed(text: "\u{1b}[2J\u{1b}[Hframe-step-\(step)\r\nline-a\r\nline-b\r\nline-c\r\nline-d\r\nline-e")
+            XCTAssertTrue(view.displayScheduler.pendingDisplay)
+            if !view.displayScheduler.isVSyncProxyArmedForTesting {
+                // Headless xctest windows report empty occlusionState; bind the real proxy to test the VSync tick path.
+                view.displayScheduler.armVSyncProxyForTesting(
+                    in: view,
+                    deadlineUptimeNs: view.displayScheduler.lastScheduledDeadlineNsForTesting
+                )
+            }
+            XCTAssertTrue(view.displayScheduler.isVSyncProxyArmedForTesting)
+
+            let deadline = view.displayScheduler.vsyncTargetDeadlineNsForTesting
+            let fired = view.displayScheduler.firePendingVSyncTickForTesting(
+                nowUptimeNs: deadline + 1_000_000,
+                vsyncTimestamp: CFTimeInterval(100 + step)
+            )
+            XCTAssertTrue(fired)
+            XCTAssertFalse(
+                driver.hasPendingFrame,
+                "Scheduler VSync tick must present immediately instead of hopping to MetalDisplayLinkDriver"
+            )
+        }
+
+        XCTAssertEqual(presentedDrawables.count, 3)
+        if presentedDrawables.count >= 2 {
+            for i in 1..<presentedDrawables.count {
+                XCTAssertNotEqual(
+                    presentedDrawables[i - 1],
+                    presentedDrawables[i],
+                    "Single-VSync scheduler Metal frames must rotate CAMetalDrawable cleanly"
+                )
+            }
+        }
+    }
+
+    func testMetalResetCursorBlinkSkipsRedrawWhenAlreadyVisibleAndReusesTimer() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        _ = NSApplication.shared
+        let window = NSWindow(
+            contentRect: NSRect(x: 40, y: 40, width: 640, height: 320),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        view.hasFocus = true
+        view.getTerminal().setCursorStyle(.blinkBlock)
+        window.contentView = view
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        defer { window.orderOut(nil) }
+
+        try view.setUseMetal(true)
+        let renderer = try XCTUnwrap(view.metalRenderer)
+        XCTAssertTrue(renderer.cursorBlinkOn)
+
+        let baselineRedraws = renderer.redrawRequestCountForTesting
+        // Repeated keystrokes while cursor is already visible must NOT request redraws.
+        view.resetCursorBlink()
+        view.resetCursorBlink()
+        XCTAssertEqual(
+            renderer.redrawRequestCountForTesting,
+            baselineRedraws,
+            "resetCursorBlink must not request a Metal redraw when cursorBlinkOn is already true"
+        )
+
+        // When cursor IS in blink-off phase, resetCursorBlink flips it back on and triggers a redraw.
+        renderer.cursorBlinkOn = false
+        view.resetCursorBlink()
+        XCTAssertTrue(renderer.cursorBlinkOn)
+        XCTAssertEqual(renderer.redrawRequestCountForTesting, baselineRedraws + 1)
+
+        guard window.occlusionState.contains(.visible) else {
+            return
+        }
+        renderer.syncBlinkTimerState()
+        let initialTimer = try XCTUnwrap(renderer.cursorBlinkTimer)
+        let initialTimerID = ObjectIdentifier(initialTimer)
+        let initialFireDate = initialTimer.fireDate
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.02))
+
+        let visibleBaselineRedraws = renderer.redrawRequestCountForTesting
+        view.resetCursorBlink()
+        XCTAssertEqual(renderer.redrawRequestCountForTesting, visibleBaselineRedraws)
+        let reusedTimer = try XCTUnwrap(renderer.cursorBlinkTimer)
+        XCTAssertEqual(
+            ObjectIdentifier(reusedTimer),
+            initialTimerID,
+            "resetCursorBlink must adjust fireDate on the existing Timer instead of tearing it down"
+        )
+        XCTAssertGreaterThan(reusedTimer.fireDate, initialFireDate)
+    }
+
+    func testCommittedViewportSnapshotSkippedUnderMetalAndRestoredForCoreGraphics() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+
+        let view = TerminalView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        view.feed(text: "cg-initial\r\n")
+        XCTAssertNotNil(view.committedViewport, "CoreGraphics mode should maintain committedViewport snapshot")
+
+        try view.setUseMetal(true)
+        XCTAssertNil(view.committedViewport, "Enabling Metal should release unused committedViewport snapshot")
+
+        for i in 0..<40 {
+            view.feed(text: "metal-line-\(i)\r\n")
+        }
+        view.updateDisplay()
+        view.scrollUp(lines: 3)
+        view.smoothScroll(pixelDeltaY: 4.0, began: true, ended: true)
+        view.scrollToBottom()
+        view.resize(cols: 90, rows: 24)
+        view.changeScrollback(500)
+        view.resetModesPreservingHistory()
+        XCTAssertNil(view.committedViewport, "Metal mode must skip captureCommittedViewport() deep copies")
+
+        try view.setUseMetal(false)
+        XCTAssertNotNil(view.committedViewport, "Disabling Metal must restore committedViewport for CoreGraphics fallback")
+    }
+
+    func testMetalColorSpaceLinearSIMDMemoizesComponentColorsAndBoundsCache() {
+        MetalColorSpace.resetLinearColorCacheForTesting()
+        defer { MetalColorSpace.resetLinearColorCacheForTesting() }
+
+        let c1 = NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 0.9)
+        let c1Copy = NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 0.9)
+        let expected = SIMD4<Float>(
+            MetalColorSpace.srgbToLinear(0.25),
+            MetalColorSpace.srgbToLinear(0.5),
+            MetalColorSpace.srgbToLinear(0.75),
+            0.9
+        )
+        let first = MetalColorSpace.linearSIMD(from: c1)
+        let second = MetalColorSpace.linearSIMD(from: c1Copy)
+        XCTAssertEqual(first, expected)
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(MetalColorSpace.linearColorCacheCountForTesting, 1)
+
+        // Dynamic catalog colors must not be cached across appearance/accent changes.
+        _ = MetalColorSpace.linearSIMD(from: NSColor.textColor)
+        XCTAssertEqual(MetalColorSpace.linearColorCacheCountForTesting, 1)
+
+        // Cache remains strictly bounded under high truecolor churn.
+        for i in 0..<(MetalColorSpace.maxLinearColorCacheEntries + 32) {
+            let r = CGFloat((i * 37) % 256) / 255.0
+            let g = CGFloat((i * 73) % 256) / 255.0
+            let b = CGFloat((i * 109) % 256) / 255.0
+            _ = MetalColorSpace.linearSIMD(from: NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0))
+        }
+        XCTAssertLessThanOrEqual(
+            MetalColorSpace.linearColorCacheCountForTesting,
+            MetalColorSpace.maxLinearColorCacheEntries
+        )
+    }
 }
 #endif

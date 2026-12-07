@@ -184,6 +184,17 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
         // Move cursor to col 0 ('c' in "const"), away from "!==" (cols 13..15) and "->" (cols 19..20)
         view.getTerminal().feed(text: "\r")
         XCTAssertEqual(view.getTerminal().buffer.x, 0)
+        XCTAssertNil(
+            view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols),
+            "Plain ASCII letter under cursor must return nil so row/shaper caches stay warm"
+        )
+
+        // Move across plain letters, digits, whitespace, and trailing empty cell -> all return nil
+        view.getTerminal().feed(text: "\u{1b}[5C") // space after "const"
+        XCTAssertNil(view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols))
+        view.getTerminal().feed(text: "\u{1b}[25C") // empty cell past end of text
+        XCTAssertNil(view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols))
+        view.getTerminal().feed(text: "\r")
 
         let infoLigated = view.buildAttributedString(row: buf.yBase, line: line, cols: buf.cols)
         let segStr = try XCTUnwrap(infoLigated.segments.first?.attributedString)
@@ -195,6 +206,13 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
         XCTAssertEqual(view.getTerminal().buffer.x, 14)
         let suppressed = view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols)
         XCTAssertEqual(suppressed, 13..<16, "Entire contiguous '!==' operator cluster must un-ligate while cursor traverses it")
+
+        // Also check "->" (cols 19..20) and ">=" (cols 24..25)
+        view.getTerminal().feed(text: "\r\u{1b}[19C")
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols), 19..<21)
+        view.getTerminal().feed(text: "\r\u{1b}[25C")
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: buf.yBase, line: line, cols: buf.cols), 24..<26)
+        view.getTerminal().feed(text: "\r\u{1b}[14C")
 
         let infoUnderCursor = view.buildAttributedString(row: buf.yBase, line: line, cols: buf.cols)
         let segUnder = try XCTUnwrap(infoUnderCursor.segments.first?.attributedString)
@@ -212,6 +230,23 @@ final class TerminalGraphicsLigaturesAndSearchTests: XCTestCase {
         let runOn = try XCTUnwrap(shaper.shape(text: "!==", font: ctFont, ligaturesEnabled: true, fontCache: fontCache))
         XCTAssertEqual(runOff.utf16Length, 3)
         XCTAssertEqual(runOn.utf16Length, 3)
+
+        // Verify digits, plain brackets, operator clusters (`!=`, `===`, `<=`), and bracket-operator adjacency (`[|`).
+        view.feed(text: "\r\n123 [x] [|] a != b === c <= d")
+        let row2 = buf.yBase + buf.y
+        let line2 = buf.lines[row2]
+        view.getTerminal().feed(text: "\r\u{1b}[1C") // '2'
+        XCTAssertNil(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols))
+        view.getTerminal().feed(text: "\r\u{1b}[4C") // '[' in "[x]"
+        XCTAssertNil(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols))
+        view.getTerminal().feed(text: "\r\u{1b}[8C") // '[' in "[|]" (adjacent to '|')
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols), 8..<9)
+        view.getTerminal().feed(text: "\r\u{1b}[14C") // '!' in "!="
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols), 14..<16)
+        view.getTerminal().feed(text: "\r\u{1b}[20C") // middle '=' in "==="
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols), 19..<22)
+        view.getTerminal().feed(text: "\r\u{1b}[25C") // '<' in "<="
+        XCTAssertEqual(view.ligatureSuppressedColumnsForCursor(row: row2, line: line2, cols: buf.cols), 25..<27)
     }
 
     func testMultiMatchViewportSearchDecoupledSelectionFindBarCounterAndTickMarks() throws {

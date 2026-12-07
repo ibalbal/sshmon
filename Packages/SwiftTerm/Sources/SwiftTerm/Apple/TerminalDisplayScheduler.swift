@@ -16,6 +16,7 @@ import AppKit
 private final class TerminalVSyncDisplayLinkProxy: NSObject {
     private weak var scheduler: TerminalDisplayScheduler?
     private weak var boundView: NSView?
+    private weak var boundWindow: NSWindow?
     private var displayLink: CADisplayLink?
     private(set) var targetDeadlineUptimeNs: UInt64 = 0
 
@@ -25,13 +26,14 @@ private final class TerminalVSyncDisplayLinkProxy: NSObject {
     }
 
     func arm(in view: TerminalView, deadlineUptimeNs: UInt64) {
-        if boundView !== view || displayLink == nil {
+        if boundView !== view || boundWindow !== view.window || displayLink == nil {
             invalidate()
             let link = view.displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link.isPaused = true
             link.add(to: .main, forMode: .common)
             boundView = view
+            boundWindow = view.window
             displayLink = link
         }
         targetDeadlineUptimeNs = deadlineUptimeNs
@@ -53,20 +55,36 @@ private final class TerminalVSyncDisplayLinkProxy: NSObject {
         displayLink?.remove(from: .main, forMode: .common)
         displayLink = nil
         boundView = nil
+        boundWindow = nil
+    }
+
+    var isArmed: Bool {
+        displayLink?.isPaused == false
+    }
+
+    @discardableResult
+    func fireTick(nowUptimeNs: UInt64, vsyncTimestamp: CFTimeInterval?) -> Bool {
+        guard let scheduler, let view = boundView as? TerminalView, scheduler.pendingDisplay else {
+            pause()
+            return false
+        }
+        // 1.5ms phase tolerance ensures a coalesced settle window aligns to the current 8.33ms 120Hz VSync tick.
+        if targetDeadlineUptimeNs > 0 && nowUptimeNs + 1_500_000 < targetDeadlineUptimeNs {
+            return false
+        }
+        pause()
+        view.updateDisplayFromVSync(vsyncTimestamp: vsyncTimestamp)
+        return true
     }
 
     @objc private func handleDisplayLink(_ link: CADisplayLink) {
-        guard let scheduler, let view = boundView as? TerminalView, scheduler.pendingDisplay else {
+        guard let view = boundView as? TerminalView,
+              let window = view.window,
+              window.occlusionState.contains(.visible) else {
             pause()
             return
         }
-        let now = DispatchTime.now().uptimeNanoseconds
-        // 1.5ms phase tolerance ensures a coalesced settle window aligns to the current 8.33ms 120Hz VSync tick.
-        if targetDeadlineUptimeNs > 0 && now + 1_500_000 < targetDeadlineUptimeNs {
-            return
-        }
-        pause()
-        view.updateDisplay()
+        _ = fireTick(nowUptimeNs: DispatchTime.now().uptimeNanoseconds, vsyncTimestamp: link.timestamp)
     }
 }
 
@@ -97,6 +115,50 @@ final class TerminalDisplayScheduler {
     private let interactiveEchoWindowNs: UInt64 = 750_000_000
     private let interactiveSettleNs: UInt64 = 2_000_000
     private let interactiveMaxCoalesceNs: UInt64 = 5_000_000
+
+    var isVSyncProxyArmedForTesting: Bool {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            return proxy.isArmed
+        }
+        return false
+    }
+
+    private(set) var lastScheduledDeadlineNsForTesting: UInt64 = 0
+
+    var vsyncTargetDeadlineNsForTesting: UInt64 {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            return proxy.targetDeadlineUptimeNs
+        }
+        return 0
+    }
+
+    @discardableResult
+    func firePendingVSyncTickForTesting(
+        nowUptimeNs: UInt64 = DispatchTime.now().uptimeNanoseconds,
+        vsyncTimestamp: CFTimeInterval? = nil
+    ) -> Bool {
+        if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            return proxy.fireTick(nowUptimeNs: nowUptimeNs, vsyncTimestamp: vsyncTimestamp)
+        }
+        return false
+    }
+
+    @available(macOS 14.0, *)
+    func armVSyncProxyForTesting(in view: TerminalView, deadlineUptimeNs: UInt64) {
+        displayWorkItem?.cancel()
+        displayWorkItem = nil
+        pendingDisplay = true
+        lastScheduledDeadlineNsForTesting = deadlineUptimeNs
+        let proxy: TerminalVSyncDisplayLinkProxy
+        if let existing = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
+            proxy = existing
+        } else {
+            let created = TerminalVSyncDisplayLinkProxy(scheduler: self)
+            vsyncProxyStorage = created
+            proxy = created
+        }
+        proxy.arm(in: view, deadlineUptimeNs: deadlineUptimeNs)
+    }
 
     deinit {
         if #available(macOS 14.0, *), let proxy = vsyncProxyStorage as? TerminalVSyncDisplayLinkProxy {
@@ -130,6 +192,7 @@ final class TerminalDisplayScheduler {
         displayWorkItem = nil
         pendingDisplay = false
         coalesceWindowStartNs = 0
+        lastScheduledDeadlineNsForTesting = 0
         if clearEraseGuard {
             pendingFrameHasErase = false
             completedSyncFrameInFeed = false
@@ -226,15 +289,16 @@ final class TerminalDisplayScheduler {
             updatedRowSpan = 0
         }
         let isSingleRowUpdate = updatedRowSpan <= 1
+        let isSmallUpdate = updatedRowSpan <= 4
+        let isIdleNonBurst = !pendingDisplay && elapsed >= maxCoalesceNs
 
         // Case B: Recent interactive user input (<= 750ms WAN RTT + AI CLI render window).
         if isRecentUserInput {
-            let isInteractiveSmallUpdate = updatedRowSpan <= 4
             if !pendingFrameHasErase {
-                flushNowOrAtMinInterval(bypassMinInterval: isInteractiveSmallUpdate)
+                flushNowOrAtMinInterval(bypassMinInterval: isSmallUpdate)
                 return
             }
-            if isInteractiveSmallUpdate && hasPopulatedUpdatedRow(in: view, updateRange: updateRange) {
+            if isSmallUpdate && hasPopulatedUpdatedRow(in: view, updateRange: updateRange) {
                 flushNowOrAtMinInterval(bypassMinInterval: true)
                 return
             }
@@ -248,13 +312,28 @@ final class TerminalDisplayScheduler {
             return
         }
 
-        // Case C: Normal visible-cursor single-row output.
-        if !pendingFrameHasErase && !view.terminal.cursorHidden && isSingleRowUpdate {
+        // Case C: Non-erase visible-cursor low-volume output (immediate single-row updates, plus
+        // non-burst small chunks such as delayed WAN echoes or prompt redraws without 7.5ms settle).
+        if !pendingFrameHasErase && !view.terminal.cursorHidden && (isSingleRowUpdate || (isSmallUpdate && !pendingDisplay && elapsed >= minIntervalNs)) {
             flushNowOrAtMinInterval()
             return
         }
 
-        // Case D: Background streaming / multi-packet TUI redraws.
+        // Case C2: Low-volume non-burst update outside DEC 2026 (e.g. delayed WAN echo with cursor
+        // hidden or populated single/small inline erase): use short 2ms settle so it lands on the
+        // very next VSync instead of stalling behind the 7.5ms streaming settle gate.
+        if isIdleNonBurst && isSmallUpdate && (!pendingFrameHasErase || hasPopulatedUpdatedRow(in: view, updateRange: updateRange)) {
+            scheduleCoalescedWindow(
+                now: now,
+                settleNs: interactiveSettleNs,
+                maxWindowNs: interactiveMaxCoalesceNs,
+                bypassMinIntervalOnExpire: true,
+                in: view
+            )
+            return
+        }
+
+        // Case D: Background streaming bursts / large multi-packet TUI redraws.
         scheduleCoalescedWindow(
             now: now,
             settleNs: quietSettleNs,
@@ -269,6 +348,7 @@ final class TerminalDisplayScheduler {
         displayWorkItem = nil
         pendingDisplay = true
         coalesceWindowStartNs = 0
+        lastScheduledDeadlineNsForTesting = deadline?.uptimeNanoseconds ?? 0
         if Thread.isMainThread,
            #available(macOS 14.0, *),
            let window = view.window,
@@ -323,6 +403,7 @@ final class TerminalDisplayScheduler {
             pendingDisplay = true
             displayWorkItem?.cancel()
             displayWorkItem = nil
+            lastScheduledDeadlineNsForTesting = targetNs
             if Thread.isMainThread,
                #available(macOS 14.0, *),
                let window = view.window,

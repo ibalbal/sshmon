@@ -200,8 +200,12 @@ extension SSHTerminalSession {
             && !terminal.isCursorHidden
             && term.mouseMode == .off
             && activityMachine.screenSignal != .shellPromptReturn
+        let probeInterval: Duration = tuiModesOffInInteractiveCLI ? .milliseconds(100) : .milliseconds(150)
+        let wasProbeThrottled = tuiModesOffInInteractiveCLI
+            && (lastScreenProbeAt.map { now - $0 < probeInterval } ?? false)
         let screenUpdate = refreshScreenActivitySignal(
-            force: tuiModesOffInInteractiveCLI,
+            force: false,
+            minInterval: probeInterval,
             now: now
         )
         let burst = activityMachine.evaluateOutputBurst(
@@ -225,15 +229,16 @@ extension SSHTerminalSession {
             || activityMachine.screenSignal == .shellPromptReturn
             || screenUpdate.changed
             || recentlySubmittedCommand
+            || wasProbeThrottled
         if burst.ignoredKeystrokeEcho {
             guard mustMonitorEvenIfEcho else { return }
-            if screenUpdate.changed || activityMachine.screenSignal == .shellPromptReturn {
+            if screenUpdate.changed || activityMachine.screenSignal == .shellPromptReturn || wasProbeThrottled {
                 activityMachine.lastOutputActivityAt = now
             }
             ensureStreamQuietMonitorRunning()
             return
         }
-        guard burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring else {
+        guard burst.shouldMonitorQuiet || activityMachine.needsQuietMonitoring || wasProbeThrottled else {
             return
         }
         ensureStreamQuietMonitorRunning()

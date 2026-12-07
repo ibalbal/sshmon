@@ -550,6 +550,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             }
             metalView = mtkView
             metalRenderer = renderer
+            committedViewport = nil
             syncMetalViewAppearance()
             markMetalDirtyRange(nil)
             needsDisplay = false
@@ -561,6 +562,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
             metalView?.removeFromSuperview()
             metalView = nil
             metalRenderer = nil
+            captureCommittedViewport()
             updateCursorPosition()
             caretView?.updateCursorStyle()
             setNeedsDisplay(bounds)

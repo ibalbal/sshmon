@@ -150,20 +150,22 @@ final class TerminalConnectionDriver {
                 preferInProcess = self.isPeerDirect || self.server.sshEngineMode == .native
                 #endif
 
+                var cachedMeshDaemonReady: Bool?
+
                 if preferInProcess {
                     #if SSHMON_MAS
                     if !SSHInProcessCoreRegistry.shared.isAvailable {
-                        _ = await self.ensureMeshDaemonReady()
+                        cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
                     }
                     #else
                     if self.isPeerDirect {
                         if !SSHInProcessCoreRegistry.shared.isAvailable {
-                            _ = await self.ensureMeshDaemonReady()
+                            cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
                         }
                     } else {
                         _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
                         if !SSHInProcessCoreRegistry.shared.isAvailable && self.server.peerNodeID != nil {
-                            _ = await self.ensureMeshDaemonReady()
+                            cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
                         }
                     }
                     #endif
@@ -202,7 +204,13 @@ final class TerminalConnectionDriver {
                     guard MeshNodeIDValidator.isValid(peerNodeID) else {
                         throw SSHError.invalidConfiguration("组网节点标识格式无效。")
                     }
-                    let ready = await self.ensureMeshDaemonReady()
+                    let ready: Bool
+                    if let cached = cachedMeshDaemonReady {
+                        ready = cached
+                    } else {
+                        ready = await self.ensureMeshDaemonReady()
+                        cachedMeshDaemonReady = ready
+                    }
                     guard ready,
                           let netdURL = self.netdURLProvider(),
                           FileManager.default.isExecutableFile(atPath: netdURL.path),
@@ -236,7 +244,13 @@ final class TerminalConnectionDriver {
                 }
 
                 if self.server.sshEngineMode == .native {
-                    let ready = await self.ensureMeshDaemonReady()
+                    let ready: Bool
+                    if let cached = cachedMeshDaemonReady {
+                        ready = cached
+                    } else {
+                        ready = await self.ensureMeshDaemonReady()
+                        cachedMeshDaemonReady = ready
+                    }
                     let resolvedNetdURL = self.netdURLProvider() ?? SSHAppSupport.netdURL()
                     let resolvedControlSocket = self.meshControlSocketProvider()
                     guard ready,

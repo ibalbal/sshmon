@@ -14,6 +14,22 @@ import Metal
 import simd
 
 enum MetalColorSpace {
+    private static let cacheLock = NSLock()
+    private static var linearColorCache: [TTColor: SIMD4<Float>] = [:]
+    static let maxLinearColorCacheEntries = 512
+
+    static var linearColorCacheCountForTesting: Int {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return linearColorCache.count
+    }
+
+    static func resetLinearColorCacheForTesting() {
+        cacheLock.lock()
+        linearColorCache.removeAll(keepingCapacity: false)
+        cacheLock.unlock()
+    }
+
     /// Exact IEC 61966-2-1 sRGB component (`0...1`) to linear light (`0...1`).
     @inline(__always)
     static func srgbToLinear(_ srgb: Float) -> Float {
@@ -35,19 +51,44 @@ enum MetalColorSpace {
     }
 
     /// Converts an AppKit `NSColor` to straight linear-space RGBA (`SIMD4<Float>`) for `.bgra8Unorm_srgb` rendering.
+    /// Memoizes immutable component-based colors (ANSI/256/truecolor/theme colors) in a bounded table so
+    /// repeated styled runs skip `usingColorSpace(.sRGB)` and 3× `powf` conversions.
     static func linearSIMD(from color: TTColor) -> SIMD4<Float> {
-        let srgbColor = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) ?? color
+        let isCacheable = color.type == .componentBased
+        if isCacheable {
+            cacheLock.lock()
+            let cached = linearColorCache[color]
+            cacheLock.unlock()
+            if let cached {
+                return cached
+            }
+        }
+        let srgbColor: TTColor
+        if isCacheable && color.colorSpace == .sRGB {
+            srgbColor = color
+        } else {
+            srgbColor = color.usingColorSpace(.sRGB) ?? color.usingColorSpace(.deviceRGB) ?? color
+        }
         var r: CGFloat = 0
         var g: CGFloat = 0
         var b: CGFloat = 0
         var a: CGFloat = 1
         srgbColor.getRed(&r, green: &g, blue: &b, alpha: &a)
-        return SIMD4<Float>(
+        let result = SIMD4<Float>(
             srgbToLinear(Float(r)),
             srgbToLinear(Float(g)),
             srgbToLinear(Float(b)),
             min(1.0, max(0.0, Float(a)))
         )
+        if isCacheable {
+            cacheLock.lock()
+            if linearColorCache.count >= maxLinearColorCacheEntries {
+                linearColorCache.removeAll(keepingCapacity: true)
+            }
+            linearColorCache[color] = result
+            cacheLock.unlock()
+        }
+        return result
     }
 
     /// Computes linear-space `MTLClearColor` matching `linearSIMD(from:)` for `.bgra8Unorm_srgb` targets.

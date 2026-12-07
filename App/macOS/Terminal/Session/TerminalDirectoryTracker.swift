@@ -87,29 +87,48 @@ final class TerminalDirectoryTracker {
         return String(path.prefix(18))
     }
 
+    private static let powerShellPromptRegex = try? NSRegularExpression(
+        pattern: #"^PS\s+([A-Za-z]:[\\/][^\r\n>]*?)>$"#
+    )
+    private static let cmdPromptRegex = try? NSRegularExpression(
+        pattern: #"^([A-Za-z]:[\\/][^\r\n>]*?)>$"#
+    )
+    private static let bracketPromptRegex = try? NSRegularExpression(
+        pattern: #"^\[[^\]@]+@[^\]:\s]+\s+([~/][^\]]*)\][\$#%]$"#
+    )
+    private static let posixPromptRegex = try? NSRegularExpression(
+        pattern: #"^[^@\s]+@[^:\s]+(?::|\s+)([~/][^\$#%❯➜>]*?)\s*[\$#%❯➜>]$"#
+    )
+    private static let promptBoxChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespaces)
+
     static func extractDirectoryFromPromptPrefix(_ rawPrefix: String) -> String? {
         let trimmed = SSHOutputSanitizer.clean(rawPrefix).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        let fullRange = NSRange(trimmed.startIndex..., in: trimmed)
 
         // Windows PowerShell: `PS C:\Users\Admin\Downloads>`
-        if let psMatch = trimmed.range(of: #"^PS\s+([A-Za-z]:[\\/][^\r\n>]*?)>$"#, options: .regularExpression) {
-            let inner = trimmed[psMatch].dropFirst(2).dropLast().trimmingCharacters(in: .whitespaces)
+        if let psRegex = powerShellPromptRegex,
+           let m = psRegex.firstMatch(in: trimmed, range: fullRange),
+           let r = Range(m.range(at: 1), in: trimmed) {
+            let inner = trimmed[r].trimmingCharacters(in: .whitespaces)
             return inner.isEmpty ? nil : inner
         }
         // Windows CMD: `C:\Users\Admin>`
-        if let cmdMatch = trimmed.range(of: #"^([A-Za-z]:[\\/][^\r\n>]*?)>$"#, options: .regularExpression) {
-            let inner = String(trimmed[cmdMatch].dropLast()).trimmingCharacters(in: .whitespaces)
+        if let cmdRegex = cmdPromptRegex,
+           let m = cmdRegex.firstMatch(in: trimmed, range: fullRange),
+           let r = Range(m.range(at: 1), in: trimmed) {
+            let inner = trimmed[r].trimmingCharacters(in: .whitespaces)
             return inner.isEmpty ? nil : inner
         }
         // Classic `[user@host /var/log]#` or `[root@db ~/app]$`
-        if let bracketRegex = try? NSRegularExpression(pattern: #"^\[[^\]@]+@[^\]:\s]+\s+([~/][^\]]*)\][\$#%]$"#),
-           let m = bracketRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+        if let bracketRegex = bracketPromptRegex,
+           let m = bracketRegex.firstMatch(in: trimmed, range: fullRange),
            let r = Range(m.range(at: 1), in: trimmed) {
             return String(trimmed[r]).trimmingCharacters(in: .whitespaces)
         }
         // Standard `user@host:/var/log$` or `user@host:~/app %` or `user@host ~/Downloads %`
-        if let posixRegex = try? NSRegularExpression(pattern: #"^[^@\s]+@[^:\s]+(?::|\s+)([~/][^\$#%❯➜>]*?)\s*[\$#%❯➜>]$"#),
-           let m = posixRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+        if let posixRegex = posixPromptRegex,
+           let m = posixRegex.firstMatch(in: trimmed, range: fullRange),
            let r = Range(m.range(at: 1), in: trimmed) {
             let path = String(trimmed[r]).trimmingCharacters(in: .whitespaces)
             return path.isEmpty ? nil : path
@@ -224,8 +243,7 @@ final class TerminalDirectoryTracker {
         // Only treat `❯` / `➜` / `λ` as a shell prompt return when it carries shell prompt context
         // (either non-box text before the glyph or a non-rule 2-line p10k/Starship header directly above).
         if last == "❯" || last == "➜" || last == "λ" {
-            let boxChars = CharacterSet(charactersIn: "│┃▏╭╮╰╯─━").union(.whitespaces)
-            let beforeGlyph = String(prefix.dropLast()).trimmingCharacters(in: boxChars)
+            let beforeGlyph = String(prefix.dropLast()).trimmingCharacters(in: promptBoxChars)
             if !beforeGlyph.isEmpty {
                 return true
             }
@@ -233,7 +251,7 @@ final class TerminalDirectoryTracker {
                let aboveRaw = activeScreenLine(term, screenRow: term.buffer.y - 1)?
                    .translateToString(trimRight: true, skipNullCellsFollowingWide: true) {
                 let above = aboveRaw.trimmingCharacters(in: .whitespacesAndNewlines)
-                let strippedRule = above.trimmingCharacters(in: boxChars)
+                let strippedRule = above.trimmingCharacters(in: promptBoxChars)
                 if !strippedRule.isEmpty && !TerminalTitleResolver.looksLikeTUIStatusOrChrome(above) {
                     if above.contains("~") || above.contains("/") || above.contains("@") || above.contains("git:") {
                         return true

@@ -1052,28 +1052,51 @@ extension TerminalView {
         }
     }
 
+    @inline(__always)
+    private static func isPlainNonLigatureASCII(_ code: Int32) -> Bool {
+        code == 0
+            || code == 0x20
+            || code == 0x09
+            || (code >= 0x30 && code <= 0x39)
+            || (code >= 0x41 && code <= 0x5A)
+            || (code >= 0x61 && code <= 0x7A)
+    }
+
     func ligatureSuppressedColumnsForCursor(row: Int, line: BufferLine, cols: Int) -> Range<Int>? {
         #if os(macOS)
         guard fontLigaturesEnabled, !terminal.displayCursorHidden else { return nil }
         let buffer = terminal.displayBuffer
         let cursorRow = buffer.yBase + buffer.y
         guard row == cursorRow, cols > 0 else { return nil }
+        let limit = min(cols, line.count)
+        guard limit > 0 else { return nil }
         let cursorCol = max(0, min(buffer.x, cols - 1))
-        guard cursorCol < line.count else { return nil }
+        guard cursorCol < limit else { return nil }
         let ch = line[cursorCol]
-        guard ch.isSimpleRune && Self.isLigatureOperatorScalar(ch.code) else {
+        if ch.isSimpleRune {
+            if Self.isLigatureOperatorScalar(ch.code) {
+                var start = cursorCol
+                while start > 0 && line[start - 1].isSimpleRune && Self.isLigatureOperatorScalar(line[start - 1].code) {
+                    start -= 1
+                }
+                var end = cursorCol + 1
+                while end < limit && line[end].isSimpleRune && Self.isLigatureOperatorScalar(line[end].code) {
+                    end += 1
+                }
+                return start..<end
+            }
+            if Self.isPlainNonLigatureASCII(ch.code) {
+                return nil
+            }
+        }
+        // Only suppress non-alphanumeric punctuation/symbols (e.g. `[` in `[|`, `{` in `{|`) when
+        // immediately adjacent to a ligature operator so plain text never splits runs or busts caches.
+        let leftIsOp = cursorCol > 0 && line[cursorCol - 1].isSimpleRune && Self.isLigatureOperatorScalar(line[cursorCol - 1].code)
+        let rightIsOp = cursorCol + 1 < limit && line[cursorCol + 1].isSimpleRune && Self.isLigatureOperatorScalar(line[cursorCol + 1].code)
+        if leftIsOp || rightIsOp {
             return cursorCol..<(cursorCol + 1)
         }
-        var start = cursorCol
-        while start > 0 && line[start - 1].isSimpleRune && Self.isLigatureOperatorScalar(line[start - 1].code) {
-            start -= 1
-        }
-        var end = cursorCol + 1
-        let limit = min(cols, line.count)
-        while end < limit && line[end].isSimpleRune && Self.isLigatureOperatorScalar(line[end].code) {
-            end += 1
-        }
-        return start..<end
+        return nil
         #else
         return nil
         #endif
@@ -1499,6 +1522,13 @@ extension TerminalView {
     
     #if os(macOS)
     func captureCommittedViewport(dirtyRowStart: Int? = nil, dirtyRowEnd: Int? = nil) {
+        #if canImport(MetalKit)
+        // `committedViewport` is only consulted by CoreGraphics `drawTerminalContents`; skip
+        // deep `BufferLine(snapshotOf:)` copies while Metal rendering is active.
+        if isUsingMetalRenderer || metalView != nil {
+            return
+        }
+        #endif
         guard let terminal else { return }
         let displayBuffer = terminal.displayBuffer
         let startRow = max(0, displayBuffer.yDisp)
@@ -2268,6 +2298,15 @@ extension TerminalView {
     /// Update visible area
     func updateDisplay (notifyAccessibility: Bool)
     {
+        updateDisplay(notifyAccessibility: notifyAccessibility, onActiveVSync: false, vsyncTimestamp: nil)
+    }
+
+    private func updateDisplay (
+        notifyAccessibility: Bool,
+        onActiveVSync: Bool,
+        vsyncTimestamp: CFTimeInterval?
+    )
+    {
         if terminal.isSynchronizedOutputActive {
             #if os(macOS)
             displayScheduler.cancelPendingWork(clearEraseGuard: false)
@@ -2294,7 +2333,7 @@ extension TerminalView {
                 if !cursorSnapshot.hidden {
                     metalRenderer?.handleCursorStateChanged(resetBlink: true)
                 }
-                requestMetalDisplay()
+                requestMetalDisplay(onActiveVSync: onActiveVSync, vsyncTimestamp: vsyncTimestamp)
             } else if metalView == nil && cursorChanged && fontLigaturesEnabled {
                 invalidateCursorLigatureRows(previous: previousCursorSnapshot, current: cursorSnapshot)
             }
@@ -2394,7 +2433,7 @@ extension TerminalView {
                     markMetalDirtyRange(visibleStart...visibleEnd)
                 }
             }
-            requestMetalDisplay()
+            requestMetalDisplay(onActiveVSync: onActiveVSync, vsyncTimestamp: vsyncTimestamp)
         } else {
             setNeedsDisplay(region)
         }
@@ -2527,10 +2566,21 @@ extension TerminalView {
     // Does not use a default argument and merge, because it is called back
     func updateDisplay ()
     {
-        updateDisplay (notifyAccessibility: true)
+        updateDisplay (notifyAccessibility: true, onActiveVSync: false, vsyncTimestamp: nil)
         updateDebugDisplay()
         pendingDisplay = false
     }
+
+    #if os(macOS)
+    /// Flushes a deferred update directly on the scheduler's active `CADisplayLink` VSync tick,
+    /// allowing Metal to present on the same VSync via `MTKView.draw()` without a second hop.
+    func updateDisplayFromVSync (vsyncTimestamp: CFTimeInterval? = nil)
+    {
+        updateDisplay(notifyAccessibility: true, onActiveVSync: true, vsyncTimestamp: vsyncTimestamp)
+        updateDebugDisplay()
+        pendingDisplay = false
+    }
+    #endif
     
     //
     // The code below is intended to not repaint too often, which can produce flicker, for example
@@ -2564,7 +2614,7 @@ extension TerminalView {
     }
 
 #if canImport(MetalKit)
-    func requestMetalDisplay() {
+    func requestMetalDisplay(onActiveVSync: Bool = false, vsyncTimestamp: CFTimeInterval? = nil) {
         guard let metalView = metalView else {
             return
         }
@@ -2572,7 +2622,15 @@ extension TerminalView {
         if isInteractiveLiveResizeActive {
             metalView.setNeedsDisplay(metalView.bounds)
         } else if let metalRenderer {
+            #if os(macOS)
+            if onActiveVSync {
+                metalRenderer.drawNowOnActiveVSync(vsyncTimestamp: vsyncTimestamp)
+            } else {
+                metalRenderer.requestVSyncFrame()
+            }
+            #else
             metalRenderer.requestVSyncFrame()
+            #endif
         } else {
             metalView.setNeedsDisplay(metalView.bounds)
         }
@@ -2805,12 +2863,13 @@ extension TerminalView {
     public func resetCursorBlink ()
     {
         #if os(macOS)
-        caretView?.resetBlinkPhase()
         #if canImport(MetalKit)
         if isUsingMetalRenderer {
             metalRenderer?.resetCursorBlink()
+            return
         }
         #endif
+        caretView?.resetBlinkPhase()
         #endif
     }
 

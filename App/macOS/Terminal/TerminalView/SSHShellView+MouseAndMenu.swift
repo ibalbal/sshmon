@@ -22,14 +22,21 @@ extension SSHShellView {
             return
         }
         if event.hasPreciseScrollingDeltas {
+            let beforeYDisp = term.getTopVisibleRow()
+            let beforeSubOffset = subRowPixelOffset
             let began = event.phase == .began || event.momentumPhase == .began
             let ended = event.phase == .ended || event.phase == .cancelled
                 || event.momentumPhase == .ended || event.momentumPhase == .cancelled
             smoothScroll(pixelDeltaY: event.scrollingDeltaY, began: began, ended: ended)
             showScrollIndicator()
             fadeScrollIndicator()
-            (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
-            notifyViewport()
+            // `smoothScroll` already invokes `scrolled(source:position:)`, which refreshes the gutter
+            // and notifies the viewport outside DEC 2026 sync mode. Only refresh here if skipped.
+            let moved = term.getTopVisibleRow() != beforeYDisp || abs(subRowPixelOffset - beforeSubOffset) > 1e-4
+            if moved && (term.isSynchronizedOutputActive || terminalDelegate !== self) {
+                (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+                notifyViewport()
+            }
             return
         }
         let lines = scrollAccumulator.consume(
@@ -38,11 +45,17 @@ extension SSHShellView {
             rowHeight: Double(rowHeight),
             began: event.phase == .began
         )
+        let beforeYDisp = term.getTopVisibleRow()
+        let beforeSubOffset = subRowPixelOffset
         if lines > 0 { scrollUp(lines: lines) }
         else if lines < 0 { scrollDown(lines: -lines) }
-        showScrollIndicator(); fadeScrollIndicator()
-        (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
-        notifyViewport()
+        showScrollIndicator()
+        fadeScrollIndicator()
+        let moved = term.getTopVisibleRow() != beforeYDisp || abs(subRowPixelOffset - beforeSubOffset) > 1e-4
+        if moved && (term.isSynchronizedOutputActive || terminalDelegate !== self) {
+            (superview as? TerminalContainer)?.refreshSemanticCommandGutter()
+            notifyViewport()
+        }
     }
 
     func shouldForwardRightClickToRemote(with event: NSEvent) -> Bool {

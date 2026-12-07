@@ -63,6 +63,7 @@ final class MetalDisplayLinkDriver: NSObject {
             return
         }
         hasPendingFrame = false
+        renderer.recordActiveVSyncPresentation(timestamp: link.timestamp)
         // Must go through `MTKView.draw()` so MetalKit resets `_currentDrawable` after `draw(in:)`;
         // calling `renderFrame(into: nil, in: view)` directly leaves `view.currentDrawable` cached
         // and re-renders into the same already-presented drawable across VSync frames.
@@ -106,11 +107,13 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     private var cacheSignature: RendererCacheSignature?
     private var frameCounter: UInt64 = 0
 
+    private static let cursorBlinkInterval: TimeInterval = 0.6
     var cursorBlinkTimer: Timer?
     var cursorBlinkOn = true
 
     private let frameSemaphore = DispatchSemaphore(value: 3)
     private var lastPresentedDrawableSize: CGSize = .zero
+    private var lastPresentedVSyncTimestamp: CFTimeInterval = 0
     let stateLock = NSLock()
     var pendingRedraw = false
     var surfaceNeedsRecovery = false
@@ -118,6 +121,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     var drawableRetryWorkItem: DispatchWorkItem?
     private var displayLinkStorage: AnyObject?
     var onDidPresentDrawableForTesting: ((CAMetalDrawable) -> Void)?
+    var redrawRequestCountForTesting = 0
 
     @available(macOS 14.0, *)
     var displayLinkDriverForTesting: MetalDisplayLinkDriver? {
@@ -174,6 +178,59 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         displayLinkStorage = nil
     }
 
+    func recordActiveVSyncPresentation(timestamp: CFTimeInterval) {
+        if timestamp > 0 {
+            lastPresentedVSyncTimestamp = timestamp
+        }
+    }
+
+    private func syncDrawableSizeIfNeeded(in view: MTKView) {
+        let scale = terminalView?.backingScaleFactor() ?? 2.0
+        let targetDrawableSize = CGSize(
+            width: max(1, round(view.bounds.width * scale)),
+            height: max(1, round(view.bounds.height * scale))
+        )
+        if view.drawableSize != targetDrawableSize {
+            view.drawableSize = targetDrawableSize
+        }
+    }
+
+    /// Synchronously renders on the caller's active `CADisplayLink` VSync tick via `MTKView.draw()`
+    /// so `TerminalDisplayScheduler` never hops to a second `CADisplayLink` tick while still letting
+    /// MetalKit reset `_currentDrawable` cleanly (preventing drawable reuse corruption).
+    func drawNowOnActiveVSync(vsyncTimestamp: CFTimeInterval? = nil) {
+        guard let view else { return }
+        if terminalView?.isInteractiveLiveResizeActive == true {
+            if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+                driver.pause()
+            }
+            redrawRequestCountForTesting += 1
+            view.setNeedsDisplay(view.bounds)
+            return
+        }
+        guard view.window != nil else {
+            redrawRequestCountForTesting += 1
+            view.setNeedsDisplay(view.bounds)
+            return
+        }
+        if let ts = vsyncTimestamp, ts > 0, ts == lastPresentedVSyncTimestamp {
+            // Another display link already presented on this exact VSync timestamp; defer to the next tick
+            // instead of consuming two drawables from the swapchain in one refresh interval.
+            requestVSyncFrame()
+            return
+        }
+        if #available(macOS 14.0, *), let driver = displayLinkStorage as? MetalDisplayLinkDriver {
+            driver.pause()
+        }
+        if let ts = vsyncTimestamp {
+            recordActiveVSyncPresentation(timestamp: ts)
+        }
+        syncDrawableSizeIfNeeded(in: view)
+        redrawRequestCountForTesting += 1
+        // Must go through `MTKView.draw()` so MetalKit resets `_currentDrawable` after `draw(in:)`.
+        view.draw()
+    }
+
     /// Requests a VSync-aligned 120Hz ProMotion frame via `NSView.displayLink` (`CADisplayLink`)
     /// when attached to a visible window, falling back to `MTKView.setNeedsDisplay` during live
     /// resize, off-window rendering, or macOS 13. Using `CADisplayLink` instead of attaching
@@ -181,6 +238,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
     /// `presentsWithTransaction` live-resize redraws safe from `CAMetalLayerInvalidOperation`.
     func requestVSyncFrame() {
         guard let view else { return }
+        redrawRequestCountForTesting += 1
         if #available(macOS 14.0, *),
            terminalView?.isInteractiveLiveResizeActive != true,
            let window = view.window,
@@ -189,14 +247,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
                 displayLinkStorage = MetalDisplayLinkDriver(renderer: self)
             }
             if let driver = displayLinkStorage as? MetalDisplayLinkDriver {
-                let scale = terminalView?.backingScaleFactor() ?? 2.0
-                let targetDrawableSize = CGSize(
-                    width: max(1, round(view.bounds.width * scale)),
-                    height: max(1, round(view.bounds.height * scale))
-                )
-                if view.drawableSize != targetDrawableSize {
-                    view.drawableSize = targetDrawableSize
-                }
+                syncDrawableSizeIfNeeded(in: view)
                 driver.requestFrame(in: view)
                 return
             }
@@ -248,20 +299,33 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
         }
     }
 
+    private func deferOrStartBlinkTimerIfNeeded() {
+        guard shouldBlinkNow() else {
+            stopCursorBlinkTimer()
+            return
+        }
+        if let timer = cursorBlinkTimer, timer.isValid {
+            timer.fireDate = Date(timeIntervalSinceNow: Self.cursorBlinkInterval)
+        } else {
+            syncBlinkTimerState()
+        }
+    }
+
     func handleCursorStateChanged(resetBlink: Bool) {
         if resetBlink {
             cursorBlinkOn = true
-            restartBlinkTimerIfNeeded()
+            deferOrStartBlinkTimerIfNeeded()
         } else {
             syncBlinkTimerState()
         }
     }
 
     func resetCursorBlink() {
+        let wasHiddenByBlink = !cursorBlinkOn
         cursorBlinkOn = true
-        restartBlinkTimerIfNeeded()
-        if let view {
-            view.setNeedsDisplay(view.bounds)
+        deferOrStartBlinkTimerIfNeeded()
+        if wasHiddenByBlink {
+            requestVSyncFrame()
         }
     }
 

@@ -108,11 +108,28 @@ extension SSHShellView {
         let blocks = term.semanticCommandBlocks
         guard !blocks.isEmpty else { return nil }
         let yDisp = term.getTopVisibleRow()
-        guard let covering = blocks.last(where: { block in
-            guard block.promptStartRow < yDisp else { return false }
-            if block.phase == .running { return true }
-            return block.fullRowRange.upperBound >= yDisp
-        }) else {
+        // Binary search the first block with `promptStartRow >= yDisp` so we only walk blocks above `yDisp`.
+        var lo = 0
+        var hi = blocks.count
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if blocks[mid].promptStartRow < yDisp {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        var covering: SemanticCommandBlock?
+        var idx = lo - 1
+        while idx >= 0 {
+            let candidate = blocks[idx]
+            if candidate.phase == .running || candidate.fullRowRange.upperBound >= yDisp {
+                covering = candidate
+                break
+            }
+            idx -= 1
+        }
+        guard let covering else {
             return nil
         }
         if scrollbackDistance == 0 && covering.phase != SemanticCommandPhase.running {
@@ -124,8 +141,14 @@ extension SSHShellView {
         if !rawCommand.isEmpty {
             commandTitle = String(cleanLabel(rawCommand).prefix(72))
         } else {
-            let fullWithCmd = term.extractCommandOutput(for: covering, includeCommand: true)
-            let firstLine = fullWithCmd.components(separatedBy: .newlines).first ?? ""
+            // Read only the first row of the command block instead of materializing all output rows.
+            let firstLine: String
+            if let outRange = covering.outputRowRange,
+               let line = term.getScrollInvariantLine(row: outRange.lowerBound + term.buffer.linesTop) {
+                firstLine = line.translateToString(trimRight: true, skipNullCellsFollowingWide: true)
+            } else {
+                firstLine = ""
+            }
             let extracted = TerminalTitleResolver.extractCommandAfterPrompt(fromEchoedRow: firstLine) ?? firstLine
             let cleaned = cleanLabel(extracted).trimmingCharacters(in: .whitespacesAndNewlines)
             commandTitle = cleaned.isEmpty ? "命令输出" : String(cleaned.prefix(72))
