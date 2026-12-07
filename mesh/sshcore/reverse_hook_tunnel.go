@@ -115,9 +115,16 @@ func validateRemoteBindHost(host string) (string, error) {
 	if h == "" {
 		return defaultReverseHookBindHost, nil
 	}
-	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	hasLeft := strings.HasPrefix(h, "[")
+	hasRight := strings.HasSuffix(h, "]")
+	if hasLeft != hasRight {
+		return "", fmt.Errorf("%w: mismatched brackets in remoteBindHost %q", ErrNonLoopbackHookTarget, host)
+	}
+	if hasLeft && hasRight {
+		h = h[1 : len(h)-1]
+	}
 	ip, err := netip.ParseAddr(h)
-	if err != nil || ip.Is4In6() || (ip != loopbackIPv4 && ip != loopbackIPv6) {
+	if err != nil || ip.Is4In6() || ip.Zone() != "" || (ip != loopbackIPv4 && ip != loopbackIPv6) {
 		return "", fmt.Errorf("%w: remoteBindHost %q", ErrNonLoopbackHookTarget, host)
 	}
 	return ip.String(), nil
@@ -224,14 +231,16 @@ func openReverseHookTunnelWith(ctx context.Context, remote reverseTCPListener, l
 		_ = ln.Close()
 		return nil, fmt.Errorf("invalid remote ephemeral port in %q", remoteAddrStr)
 	}
-	if rHost != "" {
-		rip, perr := netip.ParseAddr(strings.Trim(rHost, "[]"))
-		if perr != nil || rip.Is4In6() || (rip != loopbackIPv4 && rip != loopbackIPv6) {
-			_ = ln.Close()
-			return nil, fmt.Errorf("%w: remote listener bound non-loopback address %q", ErrNonLoopbackHookTarget, remoteAddrStr)
-		}
-		bindHost = rip.String()
+	if rHost == "" {
+		_ = ln.Close()
+		return nil, fmt.Errorf("%w: remote listener returned wildcard host in %q", ErrNonLoopbackHookTarget, remoteAddrStr)
 	}
+	rip, perr := netip.ParseAddr(strings.Trim(rHost, "[]"))
+	if perr != nil || rip.Is4In6() || rip.Zone() != "" || (rip != loopbackIPv4 && rip != loopbackIPv6) {
+		_ = ln.Close()
+		return nil, fmt.Errorf("%w: remote listener bound non-loopback address %q", ErrNonLoopbackHookTarget, remoteAddrStr)
+	}
+	bindHost = rip.String()
 	canonicalRemote := net.JoinHostPort(bindHost, strconv.Itoa(rPort))
 
 	tCtx, cancel := context.WithCancel(ctx)
@@ -332,8 +341,8 @@ func (t *ReverseHookTunnel) acceptLoop() {
 		t.wg.Add(1)
 		go func(rc net.Conn) {
 			defer t.wg.Done()
-			defer t.activeConns.Add(-1)
 			defer func() { <-t.sem }()
+			defer t.activeConns.Add(-1)
 			t.handleConn(rc)
 		}(remoteConn)
 	}
@@ -356,10 +365,36 @@ func (t *ReverseHookTunnel) handleConn(remoteConn net.Conn) {
 		return
 	}
 
+	// Explicit idle watchdog: golang.org/x/crypto/ssh *chanConn implements
+	// CloseWrite() while returning "deadline not supported" from SetDeadline.
+	// Without a timer watchdog, half-open remote streams could hold sem slots forever.
+	var wdMu sync.Mutex
+	var wdTimer *time.Timer
+	wdStopped := false
+	if t.idleTimeout > 0 {
+		wdTimer = time.AfterFunc(t.idleTimeout, func() {
+			_ = remoteConn.Close()
+			_ = localConn.Close()
+		})
+	}
+	defer func() {
+		wdMu.Lock()
+		wdStopped = true
+		if wdTimer != nil {
+			wdTimer.Stop()
+		}
+		wdMu.Unlock()
+	}()
+
 	touch := func() {
 		if t.idleTimeout <= 0 {
 			return
 		}
+		wdMu.Lock()
+		if !wdStopped && wdTimer != nil {
+			wdTimer.Reset(t.idleTimeout)
+		}
+		wdMu.Unlock()
 		deadline := time.Now().Add(t.idleTimeout)
 		_ = remoteConn.SetDeadline(deadline)
 		_ = localConn.SetDeadline(deadline)

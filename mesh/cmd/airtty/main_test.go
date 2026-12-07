@@ -343,3 +343,84 @@ func TestDaemonQueriesWithMockRoundTripperAndSkills(t *testing.T) {
 		t.Fatalf("skills get cli markdown failed: code=%d out=%q", code, stdout.String())
 	}
 }
+
+func TestRegressionReviewFindingsCLI(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trustFile := filepath.Join(tmp, "trust.json")
+	rawCfg := []byte("version: 1\nautopilot:\n  autoStartMulti: true\n  maxRetries: 0\n")
+	if err := os.WriteFile(filepath.Join(repo, "airtty.yaml"), rawCfg, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// #11a + #11d: maxRetries: 0 preserved (not turned into 3) AND autoStartMulti ignored when untrusted.
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{
+		"autopilot", "plan", "Update backend API and iOS UI",
+		"--repo", repo, "--trust-file", trustFile, "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("autopilot plan failed: code=%d out=%s err=%s", code, stdout.String(), stderr.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	data := env.Data.(map[string]any)
+	card := data["card"].(map[string]any)
+	if card["maxRetries"].(float64) != 0 {
+		t.Fatalf("expected maxRetries=0 preserved from airtty.yaml, got %v", card["maxRetries"])
+	}
+	if card["requiresApproval"] != true || data["configTrusted"] != false {
+		t.Fatalf("expected untrusted airtty.yaml autoStartMulti to be ignored: data=%+v", data)
+	}
+
+	// Once trusted, autoStartMulti: true in airtty.yaml is honored.
+	stdout.Reset()
+	code = run(context.Background(), []string{"ws", "trust", "--repo", repo, "--trust-file", trustFile, "--json"}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("ws trust failed: %d", code)
+	}
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"autopilot", "plan", "Update backend API and iOS UI",
+		"--repo", repo, "--trust-file", trustFile, "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("autopilot plan trusted failed: %d", code)
+	}
+	env = decodeEnvelope(t, stdout.String())
+	data = env.Data.(map[string]any)
+	card = data["card"].(map[string]any)
+	if card["requiresApproval"] != false || data["configTrusted"] != true {
+		t.Fatalf("expected trusted airtty.yaml autoStartMulti honored: data=%+v", data)
+	}
+
+	// #11b: Trailing JSON token rejected by autopilot validate.
+	trailing := `{"spec":{"runId":"r1","goal":"g"},"subtasks":[{"id":"a","title":"A","prompt":"A"}]} {"extra":1}`
+	stdout.Reset()
+	code = run(context.Background(), []string{"autopilot", "validate", "--file", "-", "--json"}, cliDeps{stdin: strings.NewReader(trailing), stdout: &stdout, stderr: &stderr})
+	if code != exitError {
+		t.Fatalf("expected exitError for trailing JSON tokens, got %d (%s)", code, stdout.String())
+	}
+
+	// #11c: "--" separator preserved so leading-dash command args work.
+	stdout.Reset()
+	code = run(context.Background(), []string{"policy", "check", "--repo", repo, "--json", "--", "-v"}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("expected exitOK with -- -v, got %d (%s)", code, stdout.String())
+	}
+
+	// Low: 127.0.0.2 and port 0 rejected by validateLoopbackControlURL; single-dash -json works on errors.
+	for _, bad := range []string{"http://127.0.0.2:8080", "http://127.0.0.1:0", "http://127.0.0.1:70000", "http://[::1%25lo0]:8080"} {
+		if _, err := validateLoopbackControlURL(bad); err == nil {
+			t.Errorf("expected validateLoopbackControlURL(%q) to fail", bad)
+		}
+	}
+	stdout.Reset()
+	code = run(context.Background(), []string{"-json", "nonexistent"}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitUsage {
+		t.Fatalf("expected exitUsage, got %d", code)
+	}
+	_ = decodeEnvelope(t, stdout.String())
+}

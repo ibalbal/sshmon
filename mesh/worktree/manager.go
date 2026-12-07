@@ -27,6 +27,7 @@ const (
 	defaultHookTimeout    = 2 * time.Minute
 	maxHookOutputRunes    = 1024
 	maxHookOutputBytes    = 64 * 1024
+	maxSleepStateBytes    = 1024 * 1024
 	defaultWorktreeIDSize = 12
 )
 
@@ -385,7 +386,7 @@ func (m *Manager) ensureSleepLoadedLocked() error {
 		m.loaded = true
 		return nil
 	}
-	st, err := os.Lstat(m.sleepStateFile)
+	lst, err := os.Lstat(m.sleepStateFile)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			m.loaded = true
@@ -393,12 +394,33 @@ func (m *Manager) ensureSleepLoadedLocked() error {
 		}
 		return err
 	}
-	if st.Mode()&os.ModeSymlink != 0 {
+	if lst.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("%w: sleep state file %s", ErrSymlinkForbidden, m.sleepStateFile)
 	}
-	data, err := os.ReadFile(m.sleepStateFile)
+	if !lst.Mode().IsRegular() {
+		return fmt.Errorf("sleep state file %s must be a regular file", m.sleepStateFile)
+	}
+	if lst.Size() > maxSleepStateBytes {
+		return fmt.Errorf("sleep state file %s exceeds max size (%d bytes)", m.sleepStateFile, maxSleepStateBytes)
+	}
+	f, err := os.Open(m.sleepStateFile)
 	if err != nil {
 		return err
+	}
+	defer f.Close()
+	fst, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(lst, fst) || !fst.Mode().IsRegular() {
+		return fmt.Errorf("sleep state file %s changed during read", m.sleepStateFile)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSleepStateBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > maxSleepStateBytes {
+		return fmt.Errorf("sleep state file %s exceeds max size (%d bytes)", m.sleepStateFile, maxSleepStateBytes)
 	}
 	if len(strings.TrimSpace(string(data))) > 0 {
 		var saved map[string]ResumeRecord
@@ -482,7 +504,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (CreateResult, 
 	}
 
 	if req.RunSetupHook && req.Config != nil && strings.TrimSpace(req.Config.Hooks.Setup) != "" {
-		if err := m.verifyHookTrust(repoAbs, req.RawConfig); err != nil {
+		if err := m.verifyHookTrust(repoAbs, req.Config, req.RawConfig); err != nil {
 			return CreateResult{}, err
 		}
 	}
@@ -616,6 +638,8 @@ func (m *Manager) Close(ctx context.Context, req CloseRequest) (CloseResult, err
 		if dirtyCount > 0 && !req.Force {
 			return res, fmt.Errorf("%w: %d modified/untracked item(s) in %s", ErrDirtyWorktree, dirtyCount, target.Path)
 		}
+	} else if !errors.Is(statErr, os.ErrNotExist) && !req.Force {
+		return res, fmt.Errorf("stat worktree %s: %w", target.Path, statErr)
 	}
 
 	// 2. Unmerged branch/detached commit gate (unless Force).
@@ -652,7 +676,7 @@ func (m *Manager) Close(ctx context.Context, req CloseRequest) (CloseResult, err
 
 	// 3. Archive lifecycle hook & gateRemovalOnArchiveHook.
 	if !req.SkipArchiveHook && req.Config != nil && strings.TrimSpace(req.Config.Hooks.Archive) != "" {
-		if err := m.verifyHookTrust(repoAbs, req.RawConfig); err != nil {
+		if err := m.verifyHookTrust(repoAbs, req.Config, req.RawConfig); err != nil {
 			return res, err
 		}
 		out, herr := m.runHook(ctx, req.Config.Hooks.Archive, repoAbs, target.Path, target.Branch)
@@ -691,7 +715,7 @@ func (m *Manager) Close(ctx context.Context, req CloseRequest) (CloseResult, err
 	return res, nil
 }
 
-func (m *Manager) verifyHookTrust(repoRoot string, rawConfig []byte) error {
+func (m *Manager) verifyHookTrust(repoRoot string, cfg *Config, rawConfig []byte) error {
 	if m.trustStore == nil {
 		return nil
 	}
@@ -703,8 +727,19 @@ func (m *Manager) verifyHookTrust(repoRoot string, rawConfig []byte) error {
 			return fmt.Errorf("verify airtty.yaml trust: %w", err)
 		}
 	}
-	_, err := m.trustStore.Verify(repoRoot, raw)
-	return err
+	if _, err := m.trustStore.Verify(repoRoot, raw); err != nil {
+		return err
+	}
+	trustedCfg, err := ParseConfig(raw)
+	if err != nil {
+		return fmt.Errorf("parse verified airtty.yaml: %w", err)
+	}
+	if cfg != nil && (trustedCfg.Hooks.Setup != cfg.Hooks.Setup ||
+		trustedCfg.Hooks.Archive != cfg.Hooks.Archive ||
+		trustedCfg.GateRemovalOnArchiveHook != cfg.GateRemovalOnArchiveHook) {
+		return fmt.Errorf("%w: requested hook configuration does not match verified airtty.yaml", ErrConfigChanged)
+	}
+	return nil
 }
 
 func (m *Manager) runHook(ctx context.Context, script, repoRoot, wtPath, branch string) (string, error) {
@@ -789,7 +824,7 @@ func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
 }
 
 func countDirtyEntries(ctx context.Context, wtPath string) (int, error) {
-	out, err := runGit(ctx, wtPath, "status", "--porcelain=v1", "-z", "--untracked-files=normal")
+	out, err := runGit(ctx, wtPath, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=none")
 	if err != nil {
 		return 0, err
 	}
@@ -812,7 +847,7 @@ func countDirtyEntries(ctx context.Context, wtPath string) (int, error) {
 }
 
 func countUnmergedCommits(ctx context.Context, repoRoot, baseRef, checkRef string) (int, error) {
-	out, err := runGit(ctx, repoRoot, "rev-list", "--count", baseRef+".."+checkRef)
+	out, err := runGit(ctx, repoRoot, "rev-list", "--count", baseRef+".."+checkRef, "--")
 	if err != nil {
 		return 0, err
 	}
@@ -996,16 +1031,13 @@ func copyRepoFileSafe(ctx context.Context, repoRoot, wtRoot, rawRel string) (boo
 		}
 		return false, err
 	}
-	// Verify no existing path component inside destination is a symlink.
-	if err := ensureDstNoSymlinks(wtRoot, relOS); err != nil {
+	// Verify no existing path component inside destination is a symlink and create parents safely.
+	if err := ensureDstParentDirsNoSymlinks(wtRoot, relOS); err != nil {
 		return false, err
 	}
 	srcPath := filepath.Join(repoRoot, relOS)
 	dstPath := filepath.Join(wtRoot, relOS)
 	if srcSt.IsDir() {
-		if err := ensureParentDir(dstPath); err != nil {
-			return false, err
-		}
 		if err := safeCopyDir(ctx, srcPath, dstPath, false); err != nil {
 			return false, err
 		}
@@ -1035,7 +1067,7 @@ func (m *Manager) cloneRepoDirSafe(ctx context.Context, repoRoot, wtRoot, rawRel
 	if !srcSt.IsDir() {
 		return "", false, fmt.Errorf("apfsCloneDirs entry %q is not a directory", rawRel)
 	}
-	if err := ensureDstNoSymlinks(wtRoot, relOS); err != nil {
+	if err := ensureDstParentDirsNoSymlinks(wtRoot, relOS); err != nil {
 		return "", false, err
 	}
 	srcPath := filepath.Join(repoRoot, relOS)
@@ -1075,47 +1107,165 @@ func ensureDstNoSymlinks(wtRoot, relOS string) error {
 	return nil
 }
 
+func ensureDstParentDirsNoSymlinks(wtRoot, relOS string) error {
+	if err := ensureDstNoSymlinks(wtRoot, relOS); err != nil {
+		return err
+	}
+	parentRel := filepath.Dir(relOS)
+	if parentRel == "." || parentRel == "" {
+		return nil
+	}
+	cur := wtRoot
+	for _, seg := range strings.Split(parentRel, string(os.PathSeparator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		st, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if mkErr := os.Mkdir(cur, 0o755); mkErr != nil {
+					return mkErr
+				}
+				continue
+			}
+			return err
+		}
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination component %s", ErrSymlinkForbidden, seg)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("destination parent %s is not a directory", cur)
+		}
+	}
+	return nil
+}
+
+func isDotEnvFile(p string) bool {
+	base := strings.ToLower(filepath.Base(p))
+	return strings.HasPrefix(base, ".env")
+}
+
+func effectiveFileCopyMode(dst string, perm fs.FileMode) fs.FileMode {
+	mode := perm & 0o777
+	if mode == 0 {
+		mode = 0o644
+	}
+	if isDotEnvFile(dst) {
+		mode &= 0o600
+		if mode == 0 {
+			mode = 0o600
+		}
+	}
+	return mode
+}
+
+func clampDotEnvFilesInTree(root string) error {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	return walkDirNoFollow(absRoot, absRoot, func(curPath string, info os.FileInfo) error {
+		if info.Mode().IsRegular() && isDotEnvFile(curPath) {
+			targetMode := effectiveFileCopyMode(curPath, info.Mode().Perm())
+			if info.Mode().Perm() != targetMode {
+				return os.Chmod(curPath, targetMode)
+			}
+		}
+		return nil
+	})
+}
+
 func ensureParentDir(dst string) error {
 	return os.MkdirAll(filepath.Dir(dst), 0o755)
 }
 
 func copyRegularFile(src, dst string, perm fs.FileMode) error {
-	if err := ensureParentDir(dst); err != nil {
+	parent := filepath.Dir(dst)
+	pst, err := os.Lstat(parent)
+	if err != nil {
 		return err
+	}
+	if pst.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: destination parent directory %s", ErrSymlinkForbidden, parent)
+	}
+	if !pst.IsDir() {
+		return fmt.Errorf("destination parent %s is not a directory", parent)
+	}
+	if dstSt, derr := os.Lstat(dst); derr == nil {
+		if dstSt.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination file %s", ErrSymlinkForbidden, dst)
+		}
+		if !dstSt.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular destination %s", dst)
+		}
+	} else if !errors.Is(derr, os.ErrNotExist) {
+		return derr
+	}
+
+	srcLst, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if srcLst.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: source file %s", ErrSymlinkForbidden, src)
+	}
+	if !srcLst.Mode().IsRegular() {
+		return fmt.Errorf("refusing to copy non-regular file %s", src)
 	}
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-
-	base := strings.ToLower(filepath.Base(dst))
-	mode := perm & 0o777
-	if mode == 0 {
-		mode = 0o644
-	}
-	if base == ".env" || strings.HasPrefix(base, ".env.") {
-		mode &= 0o600
-		if mode == 0 {
-			mode = 0o600
-		}
+	if srcFst, ferr := in.Stat(); ferr != nil {
+		return ferr
+	} else if !os.SameFile(srcLst, srcFst) || !srcFst.Mode().IsRegular() {
+		return fmt.Errorf("source file %s changed during open", src)
 	}
 
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	mode := effectiveFileCopyMode(dst, perm)
+
+	// Write to a sibling temp file in the verified parent dir, chmod BEFORE copying
+	// bytes (so .env* files are never world-readable on disk), then atomically rename
+	// so rename never follows a symlink at dst.
+	tmp, err := os.CreateTemp(parent, ".airtty-copy-*")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	if err := out.Chmod(mode); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	return out.Close()
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if dstSt, derr := os.Lstat(dst); derr == nil {
+		if dstSt.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination file %s", ErrSymlinkForbidden, dst)
+		}
+		if !dstSt.Mode().IsRegular() {
+			return fmt.Errorf("refusing to overwrite non-regular destination %s", dst)
+		}
+	} else if !errors.Is(derr, os.ErrNotExist) {
+		return derr
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // verifyCloneSourceTree checks that src is a real directory containing no
@@ -1177,27 +1327,86 @@ func validateInternalSymlink(rootAbs, linkPath string) error {
 	if err != nil {
 		return err
 	}
-	if filepath.IsAbs(target) {
+	if target == "" {
+		return fmt.Errorf("%w: empty symlink target at %s", ErrSymlinkForbidden, linkPath)
+	}
+	if filepath.IsAbs(target) || strings.HasPrefix(target, "/") || strings.ContainsRune(target, '\\') {
 		return fmt.Errorf("%w: absolute symlink %s -> %s", ErrSymlinkForbidden, linkPath, target)
 	}
-	resolved := filepath.Clean(filepath.Join(filepath.Dir(linkPath), target))
-	rel, err := filepath.Rel(rootAbs, resolved)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("%w: escaping symlink %s -> %s", ErrSymlinkForbidden, linkPath, target)
-	}
-	evalRoot, err := evalExistingPath(rootAbs)
+	evalRoot, err := filepath.EvalSymlinks(rootAbs)
 	if err != nil {
 		return err
 	}
-	evalTarget, err := evalExistingPath(resolved)
-	if err != nil {
-		return fmt.Errorf("%w: unresolvable symlink %s -> %s: %v", ErrSymlinkForbidden, linkPath, target, err)
+	evalRoot = filepath.Clean(evalRoot)
+
+	// Step through target segments starting from the symlink's parent without calling
+	// lexical filepath.Clean upfront, rejecting if ANY intermediate ".." exits rootAbs
+	// (prevents ../outside_link/../vendor/secret bypasses).
+	relParent, err := filepath.Rel(rootAbs, filepath.Dir(linkPath))
+	if err != nil || relParent == ".." || strings.HasPrefix(relParent, ".."+string(os.PathSeparator)) {
+		return fmt.Errorf("%w: symlink %s outside root", ErrSymlinkForbidden, linkPath)
 	}
-	relEval, err := filepath.Rel(evalRoot, evalTarget)
-	if err != nil || relEval == ".." || strings.HasPrefix(relEval, ".."+string(os.PathSeparator)) {
-		return fmt.Errorf("%w: chained symlink %s -> %s escapes root", ErrSymlinkForbidden, linkPath, target)
+	var stack []string
+	if relParent != "." {
+		for _, seg := range strings.Split(relParent, string(os.PathSeparator)) {
+			if seg != "" && seg != "." {
+				stack = append(stack, seg)
+			}
+		}
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(target), "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(stack) == 0 {
+				return fmt.Errorf("%w: escaping symlink %s -> %s", ErrSymlinkForbidden, linkPath, target)
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		stack = append(stack, seg)
+		stepPath := filepath.Join(append([]string{rootAbs}, stack...)...)
+		if evStep, serr := filepath.EvalSymlinks(stepPath); serr == nil {
+			if !isPathWithinRoot(evalRoot, evStep) {
+				return fmt.Errorf("%w: intermediate symlink %s -> %s escapes root", ErrSymlinkForbidden, linkPath, target)
+			}
+			// Re-anchor stack to the kernel-resolved relative path so subsequent ".."
+			// segments are evaluated against the real target directory, not the symlink alias.
+			relEv, rerr := filepath.Rel(evalRoot, evStep)
+			if rerr != nil {
+				return fmt.Errorf("%w: symlink %s -> %s escapes root", ErrSymlinkForbidden, linkPath, target)
+			}
+			stack = stack[:0]
+			if relEv != "." {
+				for _, p := range strings.Split(relEv, string(os.PathSeparator)) {
+					if p != "" && p != "." {
+						stack = append(stack, p)
+					}
+				}
+			}
+		} else if !errors.Is(serr, os.ErrNotExist) {
+			return fmt.Errorf("%w: unresolvable symlink %s -> %s: %v", ErrSymlinkForbidden, linkPath, target, serr)
+		}
+	}
+
+	// Also verify full kernel symlink resolution of linkPath itself when target exists.
+	if evFinal, ferr := filepath.EvalSymlinks(linkPath); ferr == nil {
+		if !isPathWithinRoot(evalRoot, evFinal) {
+			return fmt.Errorf("%w: chained symlink %s -> %s escapes root", ErrSymlinkForbidden, linkPath, target)
+		}
+	} else if !errors.Is(ferr, os.ErrNotExist) {
+		return fmt.Errorf("%w: unresolvable symlink %s -> %s: %v", ErrSymlinkForbidden, linkPath, target, ferr)
 	}
 	return nil
+}
+
+func isPathWithinRoot(evalRoot, candidate string) bool {
+	rel, err := filepath.Rel(evalRoot, filepath.Clean(candidate))
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
 func safeCopyDir(ctx context.Context, src, dst string, allowInternalSymlinks bool) error {
@@ -1224,8 +1433,19 @@ func safeCopyDirRec(ctx context.Context, rootAbs, srcDir, dstDir string, allowIn
 		return fmt.Errorf("%s is not a directory", srcDir)
 	}
 	dirPerm := (srcSt.Mode().Perm() & 0o777) | 0o700
-	if err := os.MkdirAll(dstDir, dirPerm); err != nil {
-		return err
+	if dstSt, derr := os.Lstat(dstDir); derr == nil {
+		if dstSt.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: destination directory %s", ErrSymlinkForbidden, dstDir)
+		}
+		if !dstSt.IsDir() {
+			return fmt.Errorf("destination %s exists and is not a directory", dstDir)
+		}
+	} else if errors.Is(derr, os.ErrNotExist) {
+		if err := os.Mkdir(dstDir, dirPerm); err != nil {
+			return err
+		}
+	} else {
+		return derr
 	}
 	entries, err := os.ReadDir(srcDir)
 	if err != nil {
@@ -1249,6 +1469,11 @@ func safeCopyDirRec(ctx context.Context, rootAbs, srcDir, dstDir string, allowIn
 			}
 			if err := validateInternalSymlink(rootAbs, sp); err != nil {
 				return err
+			}
+			if _, derr := os.Lstat(dp); derr == nil {
+				return fmt.Errorf("%w: refusing to overwrite existing destination %s with symlink", ErrSymlinkForbidden, dp)
+			} else if !errors.Is(derr, os.ErrNotExist) {
+				return derr
 			}
 			target, err := os.Readlink(sp)
 			if err != nil {

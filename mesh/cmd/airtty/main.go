@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -108,6 +109,15 @@ func newUnixSocketHTTPTransport(socketPath string) *http.Transport {
 	}
 }
 
+var (
+	loopbackV4 = netip.MustParseAddr("127.0.0.1")
+	loopbackV6 = netip.MustParseAddr("::1")
+)
+
+func isStrictLoopbackIP(ip netip.Addr) bool {
+	return ip.IsValid() && !ip.Is4In6() && ip.Zone() == "" && (ip == loopbackV4 || ip == loopbackV6)
+}
+
 func strictLoopbackDialContext(dialer *net.Dialer) func(ctx context.Context, network, address string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(address)
@@ -115,7 +125,7 @@ func strictLoopbackDialContext(dialer *net.Dialer) func(ctx context.Context, net
 			return nil, fmt.Errorf("invalid loopback address %q: %w", address, err)
 		}
 		ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
-		if err != nil || ip.Is4In6() || !ip.IsLoopback() {
+		if err != nil || !isStrictLoopbackIP(ip) {
 			return nil, fmt.Errorf("refusing non-loopback control target %q", host)
 		}
 		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
@@ -125,7 +135,7 @@ func strictLoopbackDialContext(dialer *net.Dialer) func(ctx context.Context, net
 func validateLoopbackControlURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return nil, fmt.Errorf("invalid --control-url %q: %w", raw, err)
+		return nil, fmt.Errorf("invalid --control-url: %w", err)
 	}
 	if u.Scheme != "http" {
 		return nil, fmt.Errorf("invalid --control-url scheme %q: only http loopback is permitted", u.Scheme)
@@ -133,13 +143,18 @@ func validateLoopbackControlURL(raw string) (*url.URL, error) {
 	if u.User != nil {
 		return nil, errors.New("--control-url must not embed credentials")
 	}
-	host := strings.Trim(u.Hostname(), "[]")
+	host := u.Hostname()
 	ip, err := netip.ParseAddr(host)
-	if err != nil || ip.Is4In6() || !ip.IsLoopback() {
-		return nil, fmt.Errorf("refusing non-loopback --control-url host %q (use 127.0.0.1 or [::1])", u.Hostname())
+	if err != nil || !isStrictLoopbackIP(ip) {
+		return nil, fmt.Errorf("refusing non-loopback --control-url host %q (use 127.0.0.1 or [::1])", host)
 	}
-	if u.Port() == "" {
+	portStr := u.Port()
+	if portStr == "" {
 		return nil, errors.New("--control-url requires an explicit port")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port <= 0 || port > 65535 {
+		return nil, fmt.Errorf("invalid --control-url port %q (expected 1..65535)", portStr)
 	}
 	return u, nil
 }
@@ -289,9 +304,11 @@ func parseSubFlags(name string, rawArgs []string, fs *flag.FlagSet, valueFlags m
 
 func reorderFlags(args []string, valueFlags map[string]bool) []string {
 	var flagsPart, posPart []string
+	hasDoubleDash := false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
+			hasDoubleDash = true
 			posPart = append(posPart, args[i+1:]...)
 			break
 		}
@@ -308,15 +325,22 @@ func reorderFlags(args []string, valueFlags map[string]bool) []string {
 		}
 		posPart = append(posPart, a)
 	}
+	if hasDoubleDash {
+		return append(append(flagsPart, "--"), posPart...)
+	}
 	return append(flagsPart, posPart...)
 }
 
 func hasFlag(args []string, target string) bool {
+	alt := ""
+	if strings.HasPrefix(target, "--") {
+		alt = target[1:]
+	}
 	for _, a := range args {
 		if a == "--" {
 			return false
 		}
-		if a == target || a == target+"=true" {
+		if a == target || a == target+"=true" || (alt != "" && (a == alt || a == alt+"=true")) {
 			return true
 		}
 	}
@@ -563,10 +587,11 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 	case "plan":
 		fs := flag.NewFlagSet("autopilot plan", flag.ContinueOnError)
 		bindCommonFlags(fs, &g)
-		var repoFlag, agentFlag, runID string
+		var repoFlag, trustFile, agentFlag, runID string
 		var maxRetries, maxMinutes int
 		var autoStartMulti, yes bool
 		fs.StringVar(&repoFlag, "repo", "", "repository root containing optional airtty.yaml")
+		fs.StringVar(&trustFile, "trust-file", "", "path to trust store JSON file (gates airtty.yaml autoStartMulti)")
 		fs.StringVar(&agentFlag, "agent", "", "default agent kind (claude|codex|gemini|agy|opencode)")
 		fs.StringVar(&runID, "run-id", "", "optional deterministic run id")
 		fs.IntVar(&maxRetries, "max-retries", -1, "bounded self-heal retry limit (0..5)")
@@ -576,7 +601,7 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 
 		pos, err := parseSubFlags("autopilot plan", subArgs, fs, map[string]bool{
 			"on": true, "control-url": true, "control-sock": true, "control-token": true,
-			"repo": true, "agent": true, "run-id": true, "max-retries": true, "max-minutes": true,
+			"repo": true, "trust-file": true, "agent": true, "run-id": true, "max-retries": true, "max-minutes": true,
 		})
 		if err != nil {
 			return writeFailure(deps, g.jsonOut, exitUsage, "invalid_flags", err.Error())
@@ -595,20 +620,30 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 			return writeFailure(deps, g.jsonOut, exitError, "repo_error", err.Error())
 		}
 		baseCfg := worktree.DefaultConfig()
-		if cfg, _, hasCfg, cerr := loadOptionalRepoConfig(repoRoot); cerr != nil {
+		cfgLoaded := false
+		cfgTrusted := false
+		if cfg, raw, hasCfg, cerr := loadOptionalRepoConfig(repoRoot); cerr != nil {
 			return writeFailure(deps, g.jsonOut, exitError, "invalid_config", cerr.Error())
 		} else if hasCfg {
 			baseCfg = *cfg
+			cfgLoaded = true
+			if tfPath, terr := resolveTrustFilePath(trustFile, deps); terr == nil {
+				if tres, checkErr := worktree.NewConfigTrustStore(tfPath).Check(repoRoot, raw); checkErr == nil && tres.Status == worktree.TrustStatusTrusted {
+					cfgTrusted = true
+				}
+			}
 		}
 
+		effectiveAutoStartMulti := autoStartMulti || (cfgTrusted && baseCfg.Autopilot.AutoStartMulti)
 		spec := autopilot.RunSpec{
 			RunID:           runID,
 			Goal:            goal,
 			RepoRoot:        repoRoot,
 			PreferredNode:   targetNode,
 			AutoStartSimple: baseCfg.Autopilot.AutoStartSimple,
-			AutoStartMulti:  baseCfg.Autopilot.AutoStartMulti || autoStartMulti,
+			AutoStartMulti:  effectiveAutoStartMulti,
 			MaxRetries:      baseCfg.Autopilot.MaxRetries,
+			DisableRetry:    baseCfg.Autopilot.MaxRetries == 0,
 			MaxRunDuration:  time.Duration(baseCfg.Autopilot.MaxRunMinutes) * time.Minute,
 		}
 		if maxRetries >= 0 {
@@ -616,9 +651,7 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 				return writeFailure(deps, g.jsonOut, exitUsage, "invalid_retries", fmt.Sprintf("--max-retries must be <= %d", autopilot.MaxRetriesCap))
 			}
 			spec.MaxRetries = maxRetries
-			if maxRetries == 0 {
-				spec.DisableRetry = true
-			}
+			spec.DisableRetry = maxRetries == 0
 		}
 		if maxMinutes >= 0 {
 			if maxMinutes < 1 || maxMinutes > worktree.MaxRunMinutesCap {
@@ -649,8 +682,10 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 			return writeFailure(deps, g.jsonOut, exitError, "plan_error", err.Error())
 		}
 		payload := map[string]any{
-			"card": card,
-			"plan": plan,
+			"configLoaded":  cfgLoaded,
+			"configTrusted": cfgTrusted,
+			"card":          card,
+			"plan":          plan,
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "runId=%s mode=%s subtasks=%d requiresApproval=%t on=%s maxRetries=%d\n",
@@ -686,7 +721,20 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 		if filePath == "-" {
 			raw, err = io.ReadAll(io.LimitReader(deps.stdin, maxPlanFileBytes+1))
 		} else {
-			raw, err = os.ReadFile(filePath)
+			f, oerr := os.Open(filePath)
+			if oerr != nil {
+				err = oerr
+			} else {
+				fst, serr := f.Stat()
+				if serr != nil {
+					err = serr
+				} else if !fst.Mode().IsRegular() {
+					err = fmt.Errorf("plan file %q must be a regular file", filePath)
+				} else {
+					raw, err = io.ReadAll(io.LimitReader(f, maxPlanFileBytes+1))
+				}
+				_ = f.Close()
+			}
 		}
 		if err != nil {
 			return writeFailure(deps, g.jsonOut, exitError, "read_error", err.Error())
@@ -699,6 +747,10 @@ func runAutopilot(_ context.Context, args []string, g globalOpts, deps cliDeps) 
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&plan); err != nil {
 			return writeFailure(deps, g.jsonOut, exitError, "invalid_json", fmt.Sprintf("decode plan JSON: %v", err))
+		}
+		var trailing any
+		if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+			return writeFailure(deps, g.jsonOut, exitError, "invalid_json", "unexpected trailing data after plan JSON document")
 		}
 		if err := plan.Validate(); err != nil {
 			return writeFailure(deps, g.jsonOut, exitError, "invalid_plan", err.Error())
@@ -906,7 +958,11 @@ func fetchControlJSON(ctx context.Context, g globalOpts, deps cliDeps, path stri
 			return nil, true, err
 		}
 		u.Path = path
+		u.RawPath = ""
 		u.RawQuery = ""
+		u.ForceQuery = false
+		u.Fragment = ""
+		u.RawFragment = ""
 		targetURL = u.String()
 		if deps.httpClient != nil {
 			client = deps.httpClient
@@ -973,7 +1029,7 @@ func runNode(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 
 	status, configured, err := fetchControlJSON(ctx, g, deps, "/v1/status")
 	if err != nil {
-		return writeFailure(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error())
+		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
 	}
 	nodes := []map[string]any{}
 	if !configured {
@@ -1058,7 +1114,7 @@ func runTerm(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 
 	raw, configured, err := fetchControlJSON(ctx, g, deps, "/v1/agent/local-pty")
 	if err != nil {
-		return writeFailure(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error())
+		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
 	}
 	sessions := []map[string]any{}
 	if configured {
@@ -1108,7 +1164,7 @@ func runSFTP(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 
 	status, configured, err := fetchControlJSON(ctx, g, deps, "/v1/status")
 	if err != nil {
-		return writeFailure(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error())
+		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
 	}
 	daemonState := "offline"
 	if configured {
@@ -1187,6 +1243,13 @@ func writeSuccess(deps cliDeps, jsonOut bool, data any, human string) int {
 }
 
 func writeFailure(deps cliDeps, jsonOut bool, code int, errCode, msg string) int {
+	return writeFailureSecret(deps, jsonOut, code, errCode, msg, "")
+}
+
+func writeFailureSecret(deps cliDeps, jsonOut bool, code int, errCode, msg, secret string) int {
+	if tok := strings.TrimSpace(secret); tok != "" {
+		msg = strings.ReplaceAll(msg, tok, "[REDACTED]")
+	}
 	cleanMsg := proto.RedactPreview(msg, 400)
 	if jsonOut {
 		_ = writeJSONLine(deps.stdout, cliEnvelope{

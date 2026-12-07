@@ -18,8 +18,9 @@ const (
 	maxHandoffFileRunes    = 200
 	maxHandoffFiles        = 64
 	maxHandoffTestRunes    = 280
+	MaxHandoffContextRunes = 8192
 	maxFailureDigestRunes  = 240
-	maxFailureTailInput    = 2000
+	maxRedactChunkBytes    = 64 * 1024
 	maxFailureTailRunes    = 600
 )
 
@@ -88,7 +89,9 @@ func BuildUpstreamHandoff(spec SubtaskSpec, out StepOutput) UpstreamHandoff {
 	}
 }
 
-// FormatHandoffPromptContext formats redacted upstream handoffs for injection into a worker prompt.
+// FormatHandoffPromptContext formats and redacts upstream handoffs for injection
+// into a worker prompt, enforcing an aggregate rune ceiling (MaxHandoffContextRunes)
+// so large fan-in DAGs cannot bloat downstream prompts.
 func FormatHandoffPromptContext(handoffs []UpstreamHandoff) string {
 	if len(handoffs) == 0 {
 		return ""
@@ -96,21 +99,75 @@ func FormatHandoffPromptContext(handoffs []UpstreamHandoff) string {
 	var b strings.Builder
 	b.WriteString("[AirTTY Upstream Context Handoff]\n")
 	for _, h := range handoffs {
-		fmt.Fprintf(&b, "- %s (%s):\n", h.SubtaskID, h.Title)
-		if h.ConclusionSummary != "" {
-			fmt.Fprintf(&b, "  conclusion: %s\n", h.ConclusionSummary)
+		id := proto.RedactPreview(h.SubtaskID, 64)
+		title := proto.RedactPreview(h.Title, 120)
+		conclusion := proto.RedactPreview(h.ConclusionSummary, maxHandoffSummaryRunes)
+		diffRef := proto.RedactPreview(h.DiffRef, maxHandoffDiffRefRunes)
+		testSum := proto.RedactPreview(h.TestSummary, maxHandoffTestRunes)
+		var files []string
+		for _, f := range h.FilesChanged {
+			if clean := proto.RedactPreview(f, maxHandoffFileRunes); clean != "" {
+				files = append(files, clean)
+				if len(files) >= maxHandoffFiles {
+					break
+				}
+			}
 		}
-		if h.DiffRef != "" {
-			fmt.Fprintf(&b, "  diffRef: %s\n", h.DiffRef)
+		var entry strings.Builder
+		fmt.Fprintf(&entry, "- %s (%s):\n", id, title)
+		if conclusion != "" {
+			fmt.Fprintf(&entry, "  conclusion: %s\n", conclusion)
 		}
-		if len(h.FilesChanged) > 0 {
-			fmt.Fprintf(&b, "  filesChanged: %s\n", strings.Join(h.FilesChanged, ", "))
+		if diffRef != "" {
+			fmt.Fprintf(&entry, "  diffRef: %s\n", diffRef)
 		}
-		if h.TestSummary != "" {
-			fmt.Fprintf(&b, "  testSummary: %s\n", h.TestSummary)
+		if len(files) > 0 {
+			fmt.Fprintf(&entry, "  filesChanged: %s\n", strings.Join(files, ", "))
 		}
+		if testSum != "" {
+			fmt.Fprintf(&entry, "  testSummary: %s\n", testSum)
+		}
+		const truncMarker = "\n[... upstream handoff context truncated ...]"
+		curRunes := utf8.RuneCountInString(b.String())
+		entryRunes := utf8.RuneCountInString(entry.String())
+		markerRunes := utf8.RuneCountInString(truncMarker)
+		if curRunes+entryRunes > MaxHandoffContextRunes {
+			avail := MaxHandoffContextRunes - curRunes - markerRunes
+			if avail > 0 {
+				er := []rune(entry.String())
+				if avail < len(er) {
+					b.WriteString(string(er[:avail]))
+				}
+			}
+			b.WriteString(strings.TrimPrefix(truncMarker, "\n"))
+			return strings.TrimRight(b.String(), "\n")
+		}
+		b.WriteString(entry.String())
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func cloneUpstreamHandoffs(in []UpstreamHandoff) []UpstreamHandoff {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]UpstreamHandoff, len(in))
+	for i, h := range in {
+		cp := h
+		if len(h.FilesChanged) > 0 {
+			cp.FilesChanged = append([]string(nil), h.FilesChanged...)
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func cloneSubtaskSpec(st SubtaskSpec) SubtaskSpec {
+	cp := st
+	if len(st.DependsOn) > 0 {
+		cp.DependsOn = append([]string(nil), st.DependsOn...)
+	}
+	return cp
 }
 
 // RetryFeedback records a redacted failure digest and trimmed error tail fed back into the next attempt.
@@ -397,7 +454,11 @@ func (e *Engine) Execute(ctx context.Context, plan RunPlan) (RunResult, error) {
 		for _, depID := range spec.DependsOn {
 			depRes := results[depID]
 			if depRes.Handoff != nil {
-				handoffs = append(handoffs, *depRes.Handoff)
+				h := *depRes.Handoff
+				if len(h.FilesChanged) > 0 {
+					h.FilesChanged = append([]string(nil), h.FilesChanged...)
+				}
+				handoffs = append(handoffs, h)
 			}
 		}
 		cur := results[id]
@@ -552,11 +613,11 @@ func (e *Engine) runSubtaskWithRetries(
 			RunID:            spec.RunID,
 			Goal:             spec.Goal,
 			RepoRoot:         spec.RepoRoot,
-			Subtask:          st,
+			Subtask:          cloneSubtaskSpec(st),
 			Attempt:          attempt,
 			MaxAttempts:      maxAttempts,
 			EffectivePrompt:  buildEffectivePrompt(st.Prompt, handoffs, failures),
-			UpstreamHandoffs: append([]UpstreamHandoff(nil), handoffs...),
+			UpstreamHandoffs: cloneUpstreamHandoffs(handoffs),
 			PreviousFailures: append([]RetryFeedback(nil), failures...),
 		}
 
@@ -626,7 +687,7 @@ func (e *Engine) runSubtaskWithRetries(
 		fb := RetryFeedback{
 			Attempt:       attempt,
 			FailureDigest: proto.RedactPreview(digestRaw, maxFailureDigestRunes),
-			ErrorTail:     redactTail(out.VerifyOutputTail, maxFailureTailInput, maxFailureTailRunes),
+			ErrorTail:     redactTail(out.VerifyOutputTail, maxFailureTailRunes),
 		}
 		failures = append(failures, fb)
 		sr.LastError = fb.FailureDigest
@@ -671,41 +732,81 @@ func buildEffectivePrompt(basePrompt string, handoffs []UpstreamHandoff, failure
 	return strings.Join(sections, "\n\n")
 }
 
-// redactTail takes the trailing runes of raw before redacting secrets and
-// clamping to maxRunes, ensuring the end of a long failure log is preserved.
-func redactTail(raw string, keepTailRunes, maxRunes int) string {
+// redactTail redacts secrets BEFORE slicing the trailing maxRunes runes so
+// secret prefixes (e.g. "password=", PEM headers) are never severed prior to
+// redaction AND the actual end of a long failure log is preserved.
+func redactTail(raw string, maxRunes int) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
+	if trimmed == "" || maxRunes <= 0 {
 		return ""
 	}
-	if keepTailRunes > 0 && utf8.RuneCountInString(trimmed) > keepTailRunes {
-		runes := []rune(trimmed)
-		trimmed = string(runes[len(runes)-keepTailRunes:])
+	chunk := trimmed
+	if len(chunk) > maxRedactChunkBytes {
+		const pemHeader = "-----BEGIN PRIVATE KEY-----\n"
+		// Leave headroom for synthetic PEM header if a multi-line PEM block spans the cut.
+		cut := len(chunk) - (maxRedactChunkBytes - len(pemHeader))
+		for cut < len(chunk) && !utf8.RuneStart(chunk[cut]) {
+			cut++
+		}
+		prefix := chunk[:cut]
+		chunk = chunk[cut:]
+		// If we cut in the middle of a token/line (e.g. mid "password=secret"), advance
+		// to the next line break when available so key=value redaction remains intact.
+		if nl := strings.IndexByte(chunk, '\n'); nl >= 0 && nl < len(chunk)-1 {
+			prefix += chunk[:nl+1]
+			chunk = chunk[nl+1:]
+		}
+		lastBegin := strings.LastIndex(prefix, "-----BEGIN ")
+		lastEnd := strings.LastIndex(prefix, "-----END ")
+		if lastBegin > lastEnd && strings.Contains(prefix[lastBegin:], "PRIVATE KEY-----") {
+			chunk = pemHeader + chunk
+		}
 	}
-	return proto.RedactPreview(trimmed, maxRunes)
+
+	fullRunes := utf8.RuneCountInString(chunk) + 64
+	redacted := proto.RedactPreview(chunk, fullRunes)
+	runes := []rune(redacted)
+	if len(runes) <= maxRunes {
+		return redacted
+	}
+	tail := string(runes[len(runes)-maxRunes:])
+	// Avoid returning a severed partial "[REDACTED]" marker at the start of tail.
+	const redTok = "[REDACTED]"
+	if idx := strings.IndexByte(tail, ']'); idx >= 0 && idx < len(redTok) {
+		prefixPart := tail[:idx+1]
+		if strings.HasSuffix(redTok, prefixPart) && !strings.HasPrefix(tail, redTok) {
+			tail = strings.TrimLeft(tail[idx+1:], " ")
+			if len([]rune(redTok+" "+tail)) <= maxRunes {
+				tail = redTok + " " + tail
+			}
+		}
+	}
+	return strings.TrimSpace(tail)
 }
 
 func computeRunStatus(parentCtx, runCtx context.Context, results map[string]SubtaskResult, order []string) RunStatus {
-	if parentCtx.Err() != nil {
-		return RunCanceled
-	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-		return RunTimedOut
-	}
 	allPassed := len(order) > 0
+	hasCanceled := false
 	for _, id := range order {
 		switch results[id].Status {
 		case SubtaskPassed:
-		case SubtaskNeedsAttention, SubtaskSkipped:
-			allPassed = false
 		case SubtaskCanceled:
-			return RunCanceled
+			allPassed = false
+			hasCanceled = true
 		default:
 			allPassed = false
 		}
 	}
+	// Check 100% completion before deadline/cancel so a finished run is never
+	// reclassified as timed_out if MaxRunDuration fires after the last subtask passed.
 	if allPassed {
 		return RunSucceeded
+	}
+	if parentCtx.Err() != nil || hasCanceled {
+		return RunCanceled
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return RunTimedOut
 	}
 	return RunNeedsAttention
 }

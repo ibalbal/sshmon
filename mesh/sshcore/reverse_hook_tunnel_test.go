@@ -356,3 +356,95 @@ func TestReverseHookTunnelContextCancel(t *testing.T) {
 		t.Fatalf("Close after cancel failed: %v", err)
 	}
 }
+
+// sshChanLikeConn simulates golang.org/x/crypto/ssh *chanConn: CloseWrite() is
+// supported (succeeds without closing the read side) while SetDeadline* always
+// return "ssh: tcpChan: deadline not supported".
+type sshChanLikeConn struct {
+	net.Conn
+	writeClosed chan struct{}
+	cwOnce      sync.Once
+}
+
+func newSSHChanLikeConn(c net.Conn) *sshChanLikeConn {
+	return &sshChanLikeConn{Conn: c, writeClosed: make(chan struct{})}
+}
+
+func (c *sshChanLikeConn) CloseWrite() error {
+	c.cwOnce.Do(func() { close(c.writeClosed) })
+	return nil
+}
+
+func (c *sshChanLikeConn) SetDeadline(time.Time) error {
+	return errors.New("ssh: tcpChan: deadline not supported")
+}
+func (c *sshChanLikeConn) SetReadDeadline(time.Time) error {
+	return errors.New("ssh: tcpChan: deadline not supported")
+}
+func (c *sshChanLikeConn) SetWriteDeadline(time.Time) error {
+	return errors.New("ssh: tcpChan: deadline not supported")
+}
+
+func TestReverseHookTunnelHalfCloseWatchdogAndWildcardReject(t *testing.T) {
+	// #5: Reject wildcard ":<port>" remote listener address and mismatched brackets.
+	wildLn := newPipeListener(":43210")
+	mockWild := mockReverseSSHClient{listenFn: func(string, string) (net.Listener, error) {
+		return wildLn, nil
+	}}
+	if _, err := openReverseHookTunnelWith(context.Background(), mockWild, "127.0.0.1:41234", ReverseHookTunnelOptions{}); !errors.Is(err, ErrNonLoopbackHookTarget) {
+		t.Fatalf("expected ErrNonLoopbackHookTarget for wildcard :43210, got %v", err)
+	}
+	select {
+	case <-wildLn.closed:
+	default:
+		t.Fatal("expected wildcard remote listener to be closed")
+	}
+
+	if _, err := validateRemoteBindHost("[::1"); !errors.Is(err, ErrNonLoopbackHookTarget) {
+		t.Fatalf("expected mismatched bracket rejection, got %v", err)
+	}
+
+	// #4: Half-closed remote chanConn with unsupported SetDeadline must be reaped by watchdog.
+	ln := newPipeListener("127.0.0.1:54321")
+	mock := mockReverseSSHClient{listenFn: func(string, string) (net.Listener, error) {
+		return ln, nil
+	}}
+	tunnel, err := openReverseHookTunnelWith(context.Background(), mock, "127.0.0.1:41234", ReverseHookTunnelOptions{
+		MaxConcurrentConns: 1,
+		IdleTimeout:        70 * time.Millisecond,
+		LocalDial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			// Local hook server sends EOF immediately without closing remote read direction.
+			_ = c2.Close()
+			return c1, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("openReverseHookTunnelWith failed: %v", err)
+	}
+	defer tunnel.Close()
+
+	remotePeer, rawAccepted := net.Pipe()
+	defer remotePeer.Close()
+	chanConn := newSSHChanLikeConn(rawAccepted)
+	ln.inject(chanConn)
+
+	// Confirm CloseWrite was invoked on half-close from local EOF.
+	select {
+	case <-chanConn.writeClosed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected CloseWrite after local EOF")
+	}
+
+	// Watchdog must close the stalled half-open stream and release the semaphore slot.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if tunnel.ActiveConns() == 0 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if tunnel.ActiveConns() != 0 {
+		t.Fatalf("expected watchdog to reap half-open ssh chanConn, active=%d", tunnel.ActiveConns())
+	}
+}

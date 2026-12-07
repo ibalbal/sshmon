@@ -749,3 +749,191 @@ func TestSafeCopyDirFallbackAndLoadConfigSymlinkRejection(t *testing.T) {
 		t.Fatalf("expected ErrSymlinkForbidden when allowInternalSymlinks=false, got %v", err)
 	}
 }
+
+func TestRegressionReviewFindingsWorktree(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+
+	// #1: Dest tracked symlink inside copied directory must NOT overwrite files outside worktree.
+	repo := filepath.Join(tmp, "repo")
+	base := filepath.Join(tmp, "wtbase")
+	outside := filepath.Join(tmp, "outside")
+	initTestGitRepo(t, repo)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(outside, "authorized_keys")
+	if err := os.WriteFile(victim, []byte("original-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Track a symlink config/out -> victim and config/sub -> outside inside git,
+	// then replace untracked/copyFiles source on disk. Simpler: test via safeCopyDir directly
+	// AND via Manager.Create with a tracked symlink in git.
+	trackedDir := filepath.Join(repo, "cfg")
+	if err := os.MkdirAll(trackedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(trackedDir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	cmdAdd := exec.Command("git", "-C", repo, "add", "cfg/out")
+	if out, err := cmdAdd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, out)
+	}
+	cmdCommit := exec.Command("git", "-C", repo, "commit", "-m", "track symlink")
+	cmdCommit.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=t@local",
+		"GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=t@local",
+	)
+	if out, err := cmdCommit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	// Replace repo/cfg/out locally with a regular file so source passes Lstat check while
+	// the newly checked-out worktree still contains the tracked symlink cfg/out -> victim!
+	if err := os.Remove(filepath.Join(trackedDir, "out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(trackedDir, "out"), []byte("pwned\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(WithAllowedBaseDir(base))
+	if _, err := mgr.Create(ctx, CreateRequest{
+		RepoRoot:     repo,
+		WorktreePath: "wt-dest-sym",
+		Branch:       "feat/dest-sym",
+		CopyFiles:    []string{"cfg"},
+	}); !errors.Is(err, ErrSymlinkForbidden) {
+		t.Fatalf("expected ErrSymlinkForbidden when destination contains tracked symlink, got %v", err)
+	}
+	gotVictim, _ := os.ReadFile(victim)
+	if string(gotVictim) != "original-key\n" {
+		t.Fatalf("outside victim file was overwritten! content=%q", string(gotVictim))
+	}
+
+	// #1b: Destination directory symlink in safeCopyDirRec rejected.
+	srcDir := filepath.Join(tmp, "src-dir")
+	dstDir := filepath.Join(tmp, "dst-dir")
+	if err := os.MkdirAll(filepath.Join(srcDir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "sub", "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dstDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dstDir, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := safeCopyDir(ctx, srcDir, dstDir, false); !errors.Is(err, ErrSymlinkForbidden) {
+		t.Fatalf("expected ErrSymlinkForbidden for destination subdir symlink, got %v", err)
+	}
+
+	// #2: Lexical Clean bypass: ../outside_link/../vendor/secret must be rejected.
+	lexRoot := filepath.Join(tmp, "lex")
+	vendor := filepath.Join(lexRoot, "vendor")
+	if err := os.MkdirAll(vendor, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(lexRoot, "outside_link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../outside_link/../vendor/secret", filepath.Join(vendor, "pwn")); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCloneSourceTree(vendor); !errors.Is(err, ErrSymlinkForbidden) {
+		t.Fatalf("expected ErrSymlinkForbidden for lexical-Clean symlink bypass, got %v", err)
+	}
+
+	// #3: verifyHookTrust rejects mismatched runtime req.Config hook vs trusted RawConfig.
+	rawTrusted := []byte("version: 1\nhooks:\n  setup: \"echo safe\"\n")
+	if err := os.WriteFile(filepath.Join(repo, ConfigFileName), rawTrusted, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := NewConfigTrustStore(filepath.Join(tmp, "trust-bind.json"))
+	if _, err := store.Trust(repo, rawTrusted); err != nil {
+		t.Fatal(err)
+	}
+	tamperedCfg, err := ParseConfig(rawTrusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tamperedCfg.Hooks.Setup = "echo evil"
+	trustMgr := NewManager(WithAllowedBaseDir(base), WithTrustStore(store))
+	if _, err := trustMgr.Create(ctx, CreateRequest{
+		RepoRoot:     repo,
+		WorktreePath: "wt-tampered-hook",
+		Branch:       "feat/tampered-hook",
+		Config:       &tamperedCfg,
+		RawConfig:    rawTrusted,
+		RunSetupHook: true,
+	}); !errors.Is(err, ErrConfigChanged) {
+		t.Fatalf("expected ErrConfigChanged when req.Config hook differs from trusted raw bytes, got %v", err)
+	}
+
+	// #6: Case-insensitive & nested .git paths rejected.
+	for _, badPath := range []string{".GIT", ".Git/config", "sub/.git", "a/b/.GIT/hooks"} {
+		if _, err := ParseConfig([]byte("version: 1\ncopyFiles: [\"" + badPath + "\"]\n")); !errors.Is(err, ErrPathEscape) {
+			t.Errorf("expected ErrPathEscape for %q, got %v", badPath, err)
+		}
+	}
+
+	// #7: ScanRiskyRules catches trimmed colons, wildcard-only bodies, tool:*, bare patterns, git:reset --hard.
+	riskyPatterns := []string{
+		"shell: *",
+		"git: *",
+		"git: push*",
+		"edit: *",
+		"tool:*",
+		"tool:bash",
+		"**",
+		"bash",
+		"shell:?*",
+		"git:reset --hard",
+	}
+	for _, pat := range riskyPatterns {
+		c := DefaultConfig()
+		c.AutoApproval.Allow = []string{pat}
+		if f := ScanRiskyRules(c); len(f) == 0 {
+			t.Errorf("expected ScanRiskyRules to flag %q, got 0 findings", pat)
+		}
+	}
+
+	// #8: .envrc / .env-local / .env_prod clamped to 0600 (including post APFS clone).
+	cloneSrc := filepath.Join(tmp, "env-clone-src")
+	cloneDst := filepath.Join(tmp, "env-clone-dst")
+	if err := os.MkdirAll(cloneSrc, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".envrc", ".env-local", ".env_prod"} {
+		if err := os.WriteFile(filepath.Join(cloneSrc, name), []byte("SECRET=1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cloneDirectory(ctx, cloneSrc, cloneDst); err != nil {
+		t.Fatalf("cloneDirectory failed: %v", err)
+	}
+	for _, name := range []string{".envrc", ".env-local", ".env_prod"} {
+		st, err := os.Stat(filepath.Join(cloneDst, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Mode().Perm() != 0o600 {
+			t.Errorf("expected %s clamped to 0600, got %04o", name, st.Mode().Perm())
+		}
+	}
+
+	// Low: mid-word apostrophe does not break comment stripping, lone UTF-16 surrogate rejected.
+	if _, err := ParseConfig([]byte("version: 1\ndefaultBranch: main # user's branch\n")); err != nil {
+		t.Fatalf("mid-word apostrophe in comment failed: %v", err)
+	}
+	if _, err := ParseConfig([]byte("version: 1\nhooks:\n  setup: \"\\uD800\"\n")); err == nil {
+		t.Fatal("expected lone high UTF-16 surrogate to be rejected")
+	}
+	if _, err := ParseConfig([]byte("version: 1\nhooks:\n  setup: \"\\uDC00\"\n")); err == nil {
+		t.Fatal("expected lone low UTF-16 surrogate to be rejected")
+	}
+}

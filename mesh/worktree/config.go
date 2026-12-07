@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -129,20 +130,32 @@ func LoadConfig(repoRoot string) (Config, []byte, error) {
 		return Config{}, nil, errors.New("repoRoot is required")
 	}
 	cfgPath := filepath.Join(repoRoot, ConfigFileName)
-	st, err := os.Lstat(cfgPath)
+	lst, err := os.Lstat(cfgPath)
 	if err != nil {
 		return Config{}, nil, err
 	}
-	if st.Mode()&os.ModeSymlink != 0 {
+	if lst.Mode()&os.ModeSymlink != 0 {
 		return Config{}, nil, fmt.Errorf("%w: %s", ErrSymlinkForbidden, ConfigFileName)
 	}
-	if !st.Mode().IsRegular() {
+	if !lst.Mode().IsRegular() {
 		return Config{}, nil, fmt.Errorf("%s must be a regular file", ConfigFileName)
 	}
-	if st.Size() > MaxConfigBytes {
+	if lst.Size() > MaxConfigBytes {
 		return Config{}, nil, fmt.Errorf("%s exceeds maximum allowed size (%d bytes)", ConfigFileName, MaxConfigBytes)
 	}
-	raw, err := os.ReadFile(cfgPath)
+	f, err := os.Open(cfgPath)
+	if err != nil {
+		return Config{}, nil, err
+	}
+	defer f.Close()
+	fst, err := f.Stat()
+	if err != nil {
+		return Config{}, nil, err
+	}
+	if !os.SameFile(lst, fst) || !fst.Mode().IsRegular() {
+		return Config{}, nil, fmt.Errorf("%s changed or is not a regular file", ConfigFileName)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, MaxConfigBytes+1))
 	if err != nil {
 		return Config{}, nil, err
 	}
@@ -551,9 +564,13 @@ func splitYAMLKeyValue(line string, lineNum int) (string, string, error) {
 		}
 		switch c {
 		case '\'':
-			inSingle = true
+			if i == 0 || !isYAMLWordByte(cleaned[i-1]) {
+				inSingle = true
+			}
 		case '"':
-			inDouble = true
+			if i == 0 || !isYAMLWordByte(cleaned[i-1]) {
+				inDouble = true
+			}
 		case ':':
 			if i+1 == len(cleaned) || cleaned[i+1] == ' ' {
 				colon = i
@@ -614,9 +631,13 @@ func stripYAMLComment(line string) string {
 		}
 		switch c {
 		case '\'':
-			inSingle = true
+			if i == 0 || !isYAMLWordByte(line[i-1]) {
+				inSingle = true
+			}
 		case '"':
-			inDouble = true
+			if i == 0 || !isYAMLWordByte(line[i-1]) {
+				inDouble = true
+			}
 		case '#':
 			if i == 0 || line[i-1] == ' ' || line[i-1] == '\t' {
 				return strings.TrimRight(line[:i], " \t")
@@ -624,6 +645,10 @@ func stripYAMLComment(line string) string {
 		}
 	}
 	return strings.TrimRight(line, " \t")
+}
+
+func isYAMLWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }
 
 func rejectUnsupportedYAMLToken(val string, lineNum int) error {
@@ -766,15 +791,22 @@ func decodeDoubleQuotedYAML(s string, lineNum int) (string, string, error) {
 			}
 			r := rune(code)
 			i += 4
-			if utf16.IsSurrogate(r) && i+6 < len(s) && s[i+1] == '\\' && s[i+2] == 'u' {
-				lo, err := strconv.ParseUint(s[i+3:i+7], 16, 32)
-				if err == nil {
-					r = utf16.DecodeRune(r, rune(lo))
-					i += 6
-				}
+			if r >= 0xDC00 && r <= 0xDFFF {
+				return "", "", fmt.Errorf("line %d: unexpected lone low UTF-16 surrogate", lineNum)
 			}
-			if r == 0 {
-				return "", "", fmt.Errorf("line %d: NUL unicode escape is forbidden", lineNum)
+			if r >= 0xD800 && r <= 0xDBFF {
+				if i+6 >= len(s) || s[i+1] != '\\' || s[i+2] != 'u' {
+					return "", "", fmt.Errorf("line %d: incomplete UTF-16 surrogate pair", lineNum)
+				}
+				lo, err := strconv.ParseUint(s[i+3:i+7], 16, 32)
+				if err != nil || lo < 0xDC00 || lo > 0xDFFF {
+					return "", "", fmt.Errorf("line %d: invalid UTF-16 low surrogate", lineNum)
+				}
+				r = utf16.DecodeRune(r, rune(lo))
+				i += 6
+			}
+			if r == 0 || r == utf8.RuneError {
+				return "", "", fmt.Errorf("line %d: invalid unicode escape sequence", lineNum)
 			}
 			b.WriteRune(r)
 		default:
@@ -970,13 +1002,18 @@ func validateRelativeRepoPath(raw string) (string, error) {
 		if seg == ".." {
 			return "", fmt.Errorf("%w: parent directory traversal not allowed", ErrPathEscape)
 		}
+		if strings.EqualFold(seg, ".git") {
+			return "", fmt.Errorf("%w: .git metadata paths are forbidden", ErrPathEscape)
+		}
 	}
 	cleaned := path.Clean(raw)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
 		return "", fmt.Errorf("%w: escapes repository root", ErrPathEscape)
 	}
-	if cleaned == ".git" || strings.HasPrefix(cleaned, ".git/") {
-		return "", fmt.Errorf("%w: .git metadata paths are forbidden", ErrPathEscape)
+	for _, seg := range strings.Split(cleaned, "/") {
+		if strings.EqualFold(seg, ".git") {
+			return "", fmt.Errorf("%w: .git metadata paths are forbidden", ErrPathEscape)
+		}
 	}
 	return filepath.FromSlash(cleaned), nil
 }
@@ -1267,11 +1304,191 @@ func ScanRiskyRules(cfg Config) []RiskFinding {
 
 	for _, rawRule := range cfg.AutoApproval.Allow {
 		rule := strings.TrimSpace(rawRule)
+		if rule == "" {
+			continue
+		}
 		lower := strings.ToLower(rule)
 		compact := strings.Join(strings.Fields(lower), " ")
 
-		switch compact {
-		case "*", "*:*", "**:**", "all:*":
+		checkShellTierC := func(cmdExpr string) {
+			sample := materializeWildcardSample(cmdExpr)
+			if sample == "" || sample == "placeholder" {
+				return
+			}
+			verdict := pe.Evaluate("shell", sample, "", "/workspace", nil)
+			if verdict.Tier == proto.PolicyTierCEscalate {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "allow_overlaps_tier_c",
+					Message:  fmt.Sprintf("rule overlaps built-in Tier C block (%s): %s", verdict.RuleID, verdict.Reason),
+				})
+			}
+		}
+
+		if idx := strings.IndexByte(rule, ':'); idx >= 0 {
+			prefix := strings.ToLower(strings.TrimSpace(rule[:idx]))
+			bodyRaw := strings.TrimSpace(rule[idx+1:])
+			bodyLower := strings.Join(strings.Fields(strings.ToLower(bodyRaw)), " ")
+			normRule := prefix + ":" + bodyLower
+
+			if isWildcardOnlyPattern(prefix) || prefix == "all" {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "wildcard_all",
+					Message:  "global wildcard allows unrestricted tool execution",
+				})
+			}
+
+			switch prefix {
+			case "shell", "bash", "sh", "zsh", "exec", "command", "terminal":
+				if isWildcardOnlyPattern(bodyLower) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "critical",
+						Code:     "wildcard_shell",
+						Message:  "blanket shell wildcard allows arbitrary commands outside built-in Tier C checks",
+					})
+				}
+				if hasBroadInterpreterWildcard("shell:" + bodyLower) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "high",
+						Code:     "wildcard_interpreter",
+						Message:  "broad shell or interpreter wildcard can execute arbitrary code",
+					})
+				}
+				checkShellTierC(bodyRaw)
+
+			case "git":
+				if isWildcardOnlyPattern(bodyLower) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "critical",
+						Code:     "wildcard_privileged_domain",
+						Message:  "blanket git wildcard covers destructive or external-impact operations",
+					})
+				}
+				if strings.HasPrefix(bodyLower, "push") || globMatchesFold(bodyLower, "push") {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "critical",
+						Code:     "allow_git_push",
+						Message:  "git push is a mandatory Tier C escalation and must not be allowlisted",
+					})
+				}
+				if bodyRaw != "" && !isWildcardOnlyPattern(bodyLower) {
+					checkShellTierC("git " + bodyRaw)
+				}
+
+			case "deploy", "publish", "sudo":
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "wildcard_privileged_domain",
+					Message:  "rule covers privileged or external deployment operations",
+				})
+
+			case "write", "edit", "delete", "fs":
+				if isWildcardOnlyPattern(bodyLower) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "high",
+						Code:     "wildcard_write",
+						Message:  "broad filesystem mutation wildcard",
+					})
+				}
+				if samplePath := materializeWildcardSample(bodyRaw); samplePath != "" {
+					verdict := pe.Evaluate("edit", "", samplePath, "/workspace", nil)
+					if verdict.Tier == proto.PolicyTierCEscalate {
+						add(RiskFinding{
+							Field:    "autoApproval.allow",
+							Rule:     rule,
+							Severity: "critical",
+							Code:     "allow_overlaps_tier_c",
+							Message:  fmt.Sprintf("rule overlaps built-in Tier C block (%s): %s", verdict.RuleID, verdict.Reason),
+						})
+					}
+				}
+
+			case "tool":
+				if isWildcardOnlyPattern(bodyLower) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "critical",
+						Code:     "wildcard_all",
+						Message:  "blanket tool wildcard allows unrestricted tool execution",
+					})
+				} else if matchesAnyToolFold(bodyLower, shellToolNames) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "critical",
+						Code:     "wildcard_shell",
+						Message:  "tool pattern allows unrestricted shell command execution",
+					})
+				} else if matchesAnyToolFold(bodyLower, writeToolNames) {
+					add(RiskFinding{
+						Field:    "autoApproval.allow",
+						Rule:     rule,
+						Severity: "high",
+						Code:     "wildcard_write",
+						Message:  "tool pattern allows broad filesystem mutations",
+					})
+				}
+			}
+
+			if strings.HasPrefix(normRule, "git:push") || strings.Contains(bodyLower, "git push") {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "allow_git_push",
+					Message:  "git push is a mandatory Tier C escalation and must not be allowlisted",
+				})
+			}
+			if hasDestructiveRm(normRule) || hasDestructiveRm(bodyLower) {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "allow_destructive_rm",
+					Message:  "recursive/forced rm must not be allowlisted",
+				})
+			}
+			if hasPrivilegedOrRemoteExec(normRule) || hasPrivilegedOrRemoteExec(bodyLower) {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "critical",
+					Code:     "allow_dangerous_exec",
+					Message:  "privileged, deployment, or piped remote execution rule must not be allowlisted",
+				})
+			}
+			if hasSecretPathPattern(bodyLower) {
+				add(RiskFinding{
+					Field:    "autoApproval.allow",
+					Rule:     rule,
+					Severity: "high",
+					Code:     "allow_secret_path",
+					Message:  "rule appears to target secret, credential, or private key files",
+				})
+			}
+			continue
+		}
+
+		// Bare policy pattern (matches either tool name or shell command in agent.PolicyEngine).
+		if isWildcardOnlyPattern(compact) {
 			add(RiskFinding{
 				Field:    "autoApproval.allow",
 				Rule:     rule,
@@ -1279,33 +1496,24 @@ func ScanRiskyRules(cfg Config) []RiskFinding {
 				Code:     "wildcard_all",
 				Message:  "global wildcard allows unrestricted tool execution",
 			})
-		case "shell:*", "shell:**", "bash:*", "sh:*", "zsh:*", "exec:*", "command:*", "terminal:*":
+		} else if matchesAnyToolFold(compact, shellToolNames) {
 			add(RiskFinding{
 				Field:    "autoApproval.allow",
 				Rule:     rule,
 				Severity: "critical",
 				Code:     "wildcard_shell",
-				Message:  "blanket shell wildcard allows arbitrary commands outside built-in Tier C checks",
+				Message:  "bare pattern allows unrestricted shell tool execution",
 			})
-		case "git:*", "deploy:*", "publish:*", "sudo:*":
-			add(RiskFinding{
-				Field:    "autoApproval.allow",
-				Rule:     rule,
-				Severity: "critical",
-				Code:     "wildcard_privileged_domain",
-				Message:  "blanket wildcard covers destructive or external-impact operations",
-			})
-		case "write:*", "edit:*", "delete:*", "fs:*":
+		} else if matchesAnyToolFold(compact, writeToolNames) {
 			add(RiskFinding{
 				Field:    "autoApproval.allow",
 				Rule:     rule,
 				Severity: "high",
 				Code:     "wildcard_write",
-				Message:  "broad filesystem mutation wildcard",
+				Message:  "bare pattern allows broad filesystem mutation tool execution",
 			})
 		}
-
-		if strings.HasPrefix(compact, "git:push") || strings.Contains(compact, "git push") {
+		if strings.Contains(compact, "git push") {
 			add(RiskFinding{
 				Field:    "autoApproval.allow",
 				Rule:     rule,
@@ -1332,7 +1540,7 @@ func ScanRiskyRules(cfg Config) []RiskFinding {
 				Message:  "privileged, deployment, or piped remote execution rule must not be allowlisted",
 			})
 		}
-		if hasBroadInterpreterWildcard(compact) {
+		if hasBroadInterpreterWildcard("shell:" + compact) {
 			add(RiskFinding{
 				Field:    "autoApproval.allow",
 				Rule:     rule,
@@ -1350,25 +1558,8 @@ func ScanRiskyRules(cfg Config) []RiskFinding {
 				Message:  "rule appears to target secret, credential, or private key files",
 			})
 		}
-
-		// Cross-check shell:<cmd> rules against the built-in hardened Tier C policy engine.
-		if prefix, body, ok := strings.Cut(rule, ":"); ok {
-			pLower := strings.ToLower(strings.TrimSpace(prefix))
-			if pLower == "shell" || pLower == "bash" || pLower == "exec" || pLower == "command" {
-				sample := strings.TrimSpace(strings.ReplaceAll(body, "*", "placeholder"))
-				if sample != "" && sample != "placeholder" {
-					verdict := pe.Evaluate("shell", sample, "", "", nil)
-					if verdict.Tier == proto.PolicyTierCEscalate {
-						add(RiskFinding{
-							Field:    "autoApproval.allow",
-							Rule:     rule,
-							Severity: "critical",
-							Code:     "allow_overlaps_tier_c",
-							Message:  fmt.Sprintf("rule overlaps built-in Tier C block (%s): %s", verdict.RuleID, verdict.Reason),
-						})
-					}
-				}
-			}
+		if !isWildcardOnlyPattern(compact) {
+			checkShellTierC(rule)
 		}
 	}
 
@@ -1412,6 +1603,16 @@ func ScanRiskyRules(cfg Config) []RiskFinding {
 				Severity: "high",
 				Code:     "hook_git_push",
 				Message:  "hook pushes to a git remote",
+			})
+		}
+		verdict := pe.Evaluate("shell", trimmed, "", "/workspace", nil)
+		if verdict.Tier == proto.PolicyTierCEscalate && !isBenignHookRuleID(verdict.RuleID) {
+			add(RiskFinding{
+				Field:    field,
+				Rule:     proto.RedactPreview(trimmed, 160),
+				Severity: "high",
+				Code:     "hook_tier_c_command",
+				Message:  fmt.Sprintf("hook overlaps built-in Tier C rule (%s): %s", verdict.RuleID, verdict.Reason),
 			})
 		}
 	}
@@ -1512,4 +1713,76 @@ func hasSecretPathPattern(s string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	shellToolNames = []string{"shell", "bash", "sh", "zsh", "exec", "command", "terminal", "run_command"}
+	writeToolNames = []string{"edit", "write", "delete", "multiedit", "apply_patch", "write_file", "edit_file"}
+)
+
+func isWildcardOnlyPattern(s string) bool {
+	if s == "" {
+		return false
+	}
+	hasWild := false
+	for _, r := range s {
+		switch r {
+		case '*', '?':
+			hasWild = true
+		case '/', '.', ' ':
+		default:
+			return false
+		}
+	}
+	return hasWild
+}
+
+func materializeWildcardSample(pattern string) string {
+	s := strings.TrimSpace(pattern)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "*", "placeholder")
+	s = strings.ReplaceAll(s, "?", "x")
+	return strings.TrimSpace(s)
+}
+
+func matchesAnyToolFold(pattern string, tools []string) bool {
+	for _, t := range tools {
+		if globMatchesFold(pattern, t) {
+			return true
+		}
+	}
+	return false
+}
+
+func globMatchesFold(pattern, text string) bool {
+	pr := []rune(strings.ToLower(pattern))
+	tr := []rune(strings.ToLower(text))
+	pi, ti := 0, 0
+	starIdx, matchIdx := -1, 0
+	for ti < len(tr) {
+		if pi < len(pr) && (pr[pi] == '?' || pr[pi] == tr[ti]) {
+			pi++
+			ti++
+		} else if pi < len(pr) && pr[pi] == '*' {
+			starIdx = pi
+			matchIdx = ti
+			pi++
+		} else if starIdx >= 0 {
+			pi = starIdx + 1
+			matchIdx++
+			ti = matchIdx
+		} else {
+			return false
+		}
+	}
+	for pi < len(pr) && pr[pi] == '*' {
+		pi++
+	}
+	return pi == len(pr)
+}
+
+func isBenignHookRuleID(ruleID string) bool {
+	return strings.Contains(ruleID, "chain")
 }

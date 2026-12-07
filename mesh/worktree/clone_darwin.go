@@ -19,8 +19,12 @@ func cloneDirectory(ctx context.Context, src, dst string) (string, error) {
 	if err := ensureParentDir(dst); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "/bin/cp", "-cR", "--", src, dst)
+	cmd := exec.CommandContext(ctx, "/bin/cp", "-cRP", "--", src, dst)
 	if err := cmd.Run(); err == nil {
+		if cerr := clampDotEnvFilesInTree(dst); cerr != nil {
+			_ = os.RemoveAll(dst)
+			return "", cerr
+		}
 		return CloneMethodAPFS, nil
 	}
 	if ctx.Err() != nil {

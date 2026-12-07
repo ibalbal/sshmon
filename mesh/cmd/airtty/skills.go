@@ -34,7 +34,7 @@ func cliCommandCatalog() []skillCommandDoc {
 		{
 			Command:     "airtty autopilot plan <goal>",
 			Summary:     "Generate a deterministic compact single-task or multi-module DAG plan card from a one-sentence goal.",
-			Flags:       []string{"--repo <dir>", "--on <node|auto>", "--agent <kind>", "--max-retries <0-5>", "--max-minutes <1-1440>", "--auto-start-multi", "--yes", "--json"},
+			Flags:       []string{"--repo <dir>", "--trust-file <path>", "--on <node|auto>", "--agent <kind>", "--max-retries <0-5>", "--max-minutes <1-1440>", "--auto-start-multi", "--yes", "--json"},
 			SupportsOn:  true,
 			OfflineSafe: true,
 		},
@@ -103,7 +103,7 @@ func renderSkillManual(topic string, full bool) (string, error) {
 		var b strings.Builder
 		fmt.Fprintf(&b, "# AirTTY CLI v1 Manual (protocolVersion=%s)\n\n", proto.AgentProtocolVersion)
 		b.WriteString("## Global Conventions\n")
-		b.WriteString("- Add `--json` to any command for compact single-line JSON: `{\"ok\":true,\"data\":...,\"error\":null,\"protocolVersion\":\"1.0\"}`.\n")
+		b.WriteString("- Add `--json` to any command for compact single-line JSON: `{\"ok\":true,\"data\":...,\"protocolVersion\":\"1.0\"}` (on error: `{\"ok\":false,\"error\":{\"code\":\"...\",\"message\":\"...\"},\"protocolVersion\":\"1.0\"}`).\n")
 		b.WriteString("- Use `--on <node|auto>` to target a specific node or let Autopilot pick (defaults to `local`).\n")
 		b.WriteString("- Loopback daemon calls strictly set `http.Transport{Proxy: nil}` (N10) and never mutate proxy env vars.\n")
 		b.WriteString("- Control flags/env: `--control-url` (`AIRTTY_CONTROL_URL`, strictly `127.0.0.1`/`[::1]`), `--control-sock` (`AIRTTY_CONTROL_SOCKET`), `--control-token` (`AIRTTY_CONTROL_TOKEN`).\n\n")

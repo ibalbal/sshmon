@@ -2,7 +2,10 @@ package autopilot
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -152,6 +155,7 @@ type RunPlan struct {
 	Subtasks         []SubtaskSpec `json:"subtasks"`
 	RequiresApproval bool          `json:"requiresApproval"`
 	Approved         bool          `json:"approved"`
+	ApprovedDigest   string        `json:"approvedDigest,omitempty"`
 	ApprovedAtUnixMs int64         `json:"approvedAtUnixMs,omitempty"`
 	ApprovedBy       string        `json:"approvedBy,omitempty"`
 	CreatedAtUnixMs  int64         `json:"createdAtUnixMs"`
@@ -219,11 +223,33 @@ func (p RunPlan) IsSimple() bool {
 	return len(p.Subtasks) == 1 && len(p.Subtasks[0].DependsOn) == 0
 }
 
+// Digest returns a deterministic SHA-256 hex digest binding Spec and Subtasks
+// so any post-approval plan mutation invalidates ApprovedDigest.
+func (p RunPlan) Digest() string {
+	payload := struct {
+		Spec     RunSpec       `json:"spec"`
+		Subtasks []SubtaskSpec `json:"subtasks"`
+	}{
+		Spec:     p.Spec,
+		Subtasks: p.Subtasks,
+	}
+	raw, _ := json.Marshal(payload)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 // NeedsPlanApproval reports whether Engine.Execute must wait for explicit ApprovePlan.
 // Simple tasks skip approval when Spec.AutoStartSimple is true; multi-subtask
 // plans require 1-click ApprovePlan unless Spec.AutoStartMulti is true.
+// If ApprovedDigest is set, any mutation to Spec or Subtasks invalidates approval.
 func (p RunPlan) NeedsPlanApproval() bool {
 	if p.Approved {
+		if p.ApprovedDigest != "" {
+			cur := p.Digest()
+			if len(cur) != len(p.ApprovedDigest) || subtle.ConstantTimeCompare([]byte(cur), []byte(p.ApprovedDigest)) != 1 {
+				return true
+			}
+		}
 		return false
 	}
 	if p.IsSimple() {
@@ -232,7 +258,8 @@ func (p RunPlan) NeedsPlanApproval() bool {
 	return !p.Spec.AutoStartMulti
 }
 
-// ApprovePlan marks a compact multi-module plan approved for execution.
+// ApprovePlan marks a compact multi-module plan approved and binds ApprovedDigest
+// to the current Spec and Subtasks.
 func (p *RunPlan) ApprovePlan(actor string, now time.Time) {
 	if p == nil {
 		return
@@ -241,6 +268,7 @@ func (p *RunPlan) ApprovePlan(actor string, now time.Time) {
 		now = time.Now()
 	}
 	p.Approved = true
+	p.ApprovedDigest = p.Digest()
 	p.RequiresApproval = false
 	p.ApprovedBy = strings.TrimSpace(actor)
 	p.ApprovedAtUnixMs = now.UnixMilli()

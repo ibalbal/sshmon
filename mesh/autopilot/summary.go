@@ -156,9 +156,14 @@ func formatMobileNotificationBody(s AcceptanceSummary) string {
 			s.SubtasksPassed, s.SubtasksTotal,
 		)
 	default:
+		statusLabel := "unknown"
+		switch s.Status {
+		case RunPending, RunRunning:
+			statusLabel = string(s.Status)
+		}
 		body = fmt.Sprintf(
 			"Autopilot update (%s): %d/%d tasks complete.",
-			s.Status, s.SubtasksPassed, s.SubtasksTotal,
+			statusLabel, s.SubtasksPassed, s.SubtasksTotal,
 		)
 	}
 	return proto.RedactPreview(body, maxMobileAlertRunes)

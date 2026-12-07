@@ -450,3 +450,118 @@ func TestBuildHeuristicPlan(t *testing.T) {
 		t.Fatalf("expected 3-step sequential DAG, got %+v (err=%v)", seq.Subtasks, err)
 	}
 }
+
+func TestRegressionReviewFindingsAutopilot(t *testing.T) {
+	// #10a: FormatHandoffPromptContext caps huge fan-in and redacts direct caller structs.
+	huge := make([]UpstreamHandoff, 31)
+	for i := range huge {
+		huge[i] = UpstreamHandoff{
+			SubtaskID:         "up",
+			Title:             "Task with token=ghp_1234567890abcdef1234567890abcdef",
+			ConclusionSummary: strings.Repeat("summary text ", 80),
+			FilesChanged:      []string{strings.Repeat("dir/", 30) + "file.go"},
+		}
+	}
+	formatted := FormatHandoffPromptContext(huge)
+	if len([]rune(formatted)) > MaxHandoffContextRunes+64 {
+		t.Fatalf("expected handoff prompt capped near %d runes, got %d", MaxHandoffContextRunes, len([]rune(formatted)))
+	}
+	if strings.Contains(formatted, "ghp_1234567890abcdef1234567890abcdef") {
+		t.Fatalf("FormatHandoffPromptContext leaked raw token: %q", formatted)
+	}
+
+	// #10b: redactTail redacts BEFORE keeping the ACTUAL trailing maxRunes.
+	longLog := "password=superSecretTailValue999\n" +
+		strings.Repeat("early verbose output line\n", 100) +
+		"FINAL_ROOT_CAUSE_MARKER_42"
+	tail := redactTail(longLog, 120)
+	if !strings.Contains(tail, "FINAL_ROOT_CAUSE_MARKER_42") {
+		t.Fatalf("redactTail dropped the actual tail of log: %q", tail)
+	}
+	if strings.Contains(tail, "superSecretTailValue999") {
+		t.Fatalf("redactTail leaked secret: %q", tail)
+	}
+
+	// #10b (PEM spanning 64 KiB boundary):
+	pemLog := strings.Repeat("pad\n", 17000) +
+		"-----BEGIN PRIVATE KEY-----\n" +
+		strings.Repeat("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC\n", 2000) +
+		"-----END PRIVATE KEY-----\nTAIL_AFTER_PEM"
+	pemTail := redactTail(pemLog, 200)
+	if strings.Contains(pemTail, "MIIEvQIBADAN") {
+		t.Fatalf("redactTail leaked severed PEM private key body: %q", pemTail)
+	}
+	if !strings.Contains(pemTail, "TAIL_AFTER_PEM") {
+		t.Fatalf("redactTail missing tail after PEM block: %q", pemTail)
+	}
+
+	// #10c: computeRunStatus preserves RunSucceeded when all subtasks passed right before deadline fired.
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	st := computeRunStatus(context.Background(), expiredCtx, map[string]SubtaskResult{
+		"t1": {SubtaskID: "t1", Status: SubtaskPassed},
+	}, []string{"t1"})
+	if st != RunSucceeded {
+		t.Fatalf("expected RunSucceeded when all subtasks passed, got %s", st)
+	}
+
+	// #10d: Concurrent sibling executors mutating StepRequest slices must not race.
+	plan, err := NewRunPlan(RunSpec{
+		RunID:          "run-slice-iso",
+		Goal:           "Slice isolation",
+		AutoStartMulti: true,
+		MaxConcurrency: 2,
+	}, []SubtaskSpec{
+		{ID: "root", Title: "Root", Prompt: "Root"},
+		{ID: "c1", Title: "C1", Prompt: "C1", DependsOn: []string{"root"}},
+		{ID: "c2", Title: "C2", Prompt: "C2", DependsOn: []string{"root"}},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := NewEngine(StepExecutorFunc(func(ctx context.Context, req StepRequest) (StepOutput, error) {
+		if req.Subtask.ID == "root" {
+			return StepOutput{FilesChanged: []string{"a.go", "b.go"}, VerifyPassed: true}, nil
+		}
+		req.Subtask.DependsOn[0] = "mutated-" + req.Subtask.ID
+		req.UpstreamHandoffs[0].FilesChanged[0] = "mutated-" + req.Subtask.ID
+		return StepOutput{VerifyPassed: true}, nil
+	}))
+	res, err := eng.Execute(context.Background(), plan)
+	if err != nil || res.Status != RunSucceeded {
+		t.Fatalf("Execute failed: %v", err)
+	}
+	if res.Subtasks["root"].Handoff.FilesChanged[0] != "a.go" {
+		t.Fatalf("executor mutation leaked back into root handoff: %#v", res.Subtasks["root"].Handoff.FilesChanged)
+	}
+
+	// #10e: ApprovePlan binds ApprovedDigest so post-approval mutation invalidates approval.
+	multi, err := NewRunPlan(RunSpec{
+		RunID:          "run-digest",
+		Goal:           "Multi task",
+		AutoStartMulti: false,
+	}, []SubtaskSpec{
+		{ID: "a", Title: "A", Prompt: "Safe prompt"},
+		{ID: "b", Title: "B", Prompt: "Safe prompt B"},
+	}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	multi.ApprovePlan("user_mac", time.Now())
+	if multi.NeedsPlanApproval() || multi.ApprovedDigest == "" {
+		t.Fatal("expected approved plan with non-empty ApprovedDigest")
+	}
+	multi.Subtasks[0].Prompt = "Tampered prompt after approval"
+	if !multi.NeedsPlanApproval() {
+		t.Fatal("expected post-approval mutation to invalidate approval")
+	}
+
+	// Low: unknown RunStatus maps to "unknown" in APNs MobileNotificationBody.
+	sum := GenerateAcceptanceSummary(RunResult{
+		RunID:  "r-unk",
+		Status: RunStatus("raw_injected_code()"),
+	})
+	if strings.Contains(sum.MobileNotificationBody, "raw_injected_code") || !strings.Contains(sum.MobileNotificationBody, "unknown") {
+		t.Fatalf("unexpected MobileNotificationBody for unknown status: %q", sum.MobileNotificationBody)
+	}
+}
