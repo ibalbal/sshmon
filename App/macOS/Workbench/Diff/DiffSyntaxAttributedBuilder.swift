@@ -11,6 +11,7 @@ final class DiffSyntaxAttributedBuilder {
 
     private struct Key: Hashable {
         let rowID: String
+        let text: String
         let language: DiffLanguage
         let isDark: Bool
     }
@@ -32,7 +33,7 @@ final class DiffSyntaxAttributedBuilder {
     var cachedCount: Int { entries.count }
 
     func attributed(rowID: String, text: String, language: DiffLanguage, isDark: Bool) -> AttributedString {
-        let key = Key(rowID: rowID, language: language, isDark: isDark)
+        let key = Key(rowID: rowID, text: text, language: language, isDark: isDark)
         tick &+= 1
         if var hit = entries[key] {
             hit.tick = tick

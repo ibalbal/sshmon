@@ -184,11 +184,14 @@ final class DiffReviewStore {
             let original = files[index]
             files[index] = DiffFileDocument(
                 id: original.id, path: original.path, oldPath: full.oldPath ?? original.oldPath,
-                status: original.status, additions: full.additions, deletions: full.deletions,
+                status: original.status, additions: result.truncated ? original.additions : full.additions,
+                deletions: result.truncated ? original.deletions : full.deletions,
                 isBinary: full.isBinary, isCollapsedByDefault: original.isCollapsedByDefault,
-                linesOmittedDueToCollapse: false, rawByteCount: full.rawByteCount,
+                linesOmittedDueToCollapse: result.truncated || full.linesOmittedDueToCollapse,
+                rawByteCount: max(original.rawByteCount, full.rawByteCount),
                 hunks: full.hunks, language: original.language
             )
+            isTruncated = isTruncated || result.truncated
             document = DiffDocument(files: files)
             splitRowCache[original.id] = nil
             expandedPaths.insert(path)
@@ -400,7 +403,7 @@ final class DiffReviewStore {
                     out.append(DiffReviewRow(id: "\(file.id)#c:\(comment.id)", filePath: file.path, kind: .comment(comment)))
                 }
                 if key == composerKey, let anchor = activeComposer {
-                    out.append(DiffReviewRow(id: "\(file.id)#composer", filePath: file.path, kind: .composer(anchor)))
+                    out.append(DiffReviewRow(id: "\(file.id)#composer:\(anchor.key):\(anchor.anchorText)", filePath: file.path, kind: .composer(anchor)))
                 }
             }
             switch renderMode {

@@ -1,255 +1,235 @@
+import CryptoKit
 import Foundation
 import Observation
 import SSHMonCore
 
-/// Wire transport for `GET /api/v1/snippets?sinceUnixMs=` and `PUT /api/v1/snippets/sync`.
-protocol SnippetSyncTransport: Sendable {
-    func fetchSnippets(sinceUnixMs: Int64?) async throws -> SnippetSyncResponse
-    func pushSnippets(_ request: SnippetSyncRequest) async throws -> SnippetSyncResponse
-}
-
-enum SnippetSyncTransportError: Error, LocalizedError, Equatable, Sendable {
-    case insecureBaseURL
-    case httpStatus(Int)
-    case invalidResponse
-
-    var errorDescription: String? {
-        switch self {
-        case .insecureBaseURL: return "Snippet sync requires an https:// (or loopback) base URL."
-        case .httpStatus(let code): return "Snippet sync failed with HTTP \(code)."
-        case .invalidResponse: return "Snippet sync returned an invalid response."
-        }
-    }
-}
-
-/// `URLSession` transport (injectable session + bearer token provider). Never logs payloads.
-struct URLSessionSnippetSyncTransport: SnippetSyncTransport {
-    let baseURL: URL
-    let session: URLSession
-    let tokenProvider: @Sendable () async -> String?
-
-    init(baseURL: URL, session: URLSession = .shared, tokenProvider: @escaping @Sendable () async -> String? = { nil }) {
-        self.baseURL = baseURL
-        self.session = session
-        self.tokenProvider = tokenProvider
-    }
-
-    static func isAllowedBaseURL(_ url: URL) -> Bool {
-        let scheme = url.scheme?.lowercased()
-        if scheme == "https" { return url.host?.isEmpty == false }
-        let host = url.host?.lowercased() ?? ""
-        return scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")
-    }
-
-    func fetchSnippets(sinceUnixMs: Int64?) async throws -> SnippetSyncResponse {
-        var components = URLComponents(url: endpoint("api/v1/snippets"), resolvingAgainstBaseURL: false)
-        if let sinceUnixMs { components?.queryItems = [URLQueryItem(name: "sinceUnixMs", value: String(sinceUnixMs))] }
-        guard let url = components?.url else { throw SnippetSyncTransportError.invalidResponse }
-        return try await send(URLRequest(url: url), method: "GET", body: nil)
-    }
-
-    func pushSnippets(_ request: SnippetSyncRequest) async throws -> SnippetSyncResponse {
-        let body = try JSONEncoder().encode(request)
-        return try await send(URLRequest(url: endpoint("api/v1/snippets/sync")), method: "PUT", body: body)
-    }
-
-    private func endpoint(_ path: String) -> URL { baseURL.appendingPathComponent(path) }
-
-    private func send(_ base: URLRequest, method: String, body: Data?) async throws -> SnippetSyncResponse {
-        guard Self.isAllowedBaseURL(baseURL) else { throw SnippetSyncTransportError.insecureBaseURL }
-        var request = base
-        request.httpMethod = method
-        request.timeoutInterval = 20
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        if let token = await tokenProvider(), !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw SnippetSyncTransportError.invalidResponse }
-        guard (200..<300).contains(http.statusCode) else { throw SnippetSyncTransportError.httpStatus(http.statusCode) }
-        return try JSONDecoder().decode(SnippetSyncResponse.self, from: data)
-    }
-}
-
-/// Pure `@Observable` cross-device snippet sync: bridges `TerminalSnippetStore` with the mesh
-/// snippet API through `SnippetSyncEngine` LWW merge, persisting tombstones, the last server
-/// cursor and per-item synced fingerprints under `airtty.snippets.sync.*`. Concurrent `sync()`
-/// calls coalesce onto one in-flight pass. Snippet command content is never logged.
+/// Account-scoped vault and sync coordinator. Authentication owners must call `configure`
+/// on logout/account changes and supply a transport with credentials fixed to that session.
+/// Legacy unscoped commands are deliberately never imported into an authenticated account.
 @MainActor
 @Observable
 final class SnippetMeshSyncService {
-    static let defaultsPrefix = "airtty.snippets.sync."
-    static let tombstonesKey = defaultsPrefix + "tombstones"
-    static let cursorKey = defaultsPrefix + "lastServerCursorUnixMs"
-    static let syncedStateKey = defaultsPrefix + "syncedState"
-
-    struct SyncedEntry: Codable, Equatable, Sendable {
-        var updatedAtUnixMs: Int64
-        var version: Int64
+    struct SyncedEntry: Codable, Equatable {
+        let fingerprint: String
+        let version: Int64
+        init(_ item: SnippetSyncItem) {
+            fingerprint = "\(item.updatedAtUnixMs):\(item.canonicalSHA256())"
+            version = item.version
+        }
     }
 
+    private(set) var store: TerminalSnippetStore
+    private(set) var accountID: String?
     private(set) var isSyncing = false
     private(set) var lastSyncAt: Date?
     private(set) var lastError: String?
     private(set) var lastConflictCount = 0
     private(set) var lastPushedCount = 0
-    private(set) var tombstones: [SnippetSyncTombstone]
+    private(set) var tombstones: [SnippetSyncTombstone] = []
     private(set) var lastServerCursorUnixMs: Int64?
 
-    @ObservationIgnored private let store: TerminalSnippetStore
-    @ObservationIgnored private let transport: any SnippetSyncTransport
+    @ObservationIgnored private var transport: any SnippetSyncTransport
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private let storageKey: String
     @ObservationIgnored private let nowUnixMs: @Sendable () -> Int64
-    @ObservationIgnored private var syncedState: [String: SyncedEntry]
+    @ObservationIgnored private var prefix: String
+    @ObservationIgnored private var syncedState: [String: SyncedEntry] = [:]
     @ObservationIgnored private var inFlight: Task<Bool, Never>?
+    @ObservationIgnored private var generation: UInt64 = 0
 
     init(
-        store: TerminalSnippetStore,
+        accountID: String,
         transport: any SnippetSyncTransport,
         defaults: UserDefaults = .standard,
-        storageKey: String = TerminalSnippetStore.defaultStorageKey,
         nowUnixMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }
     ) {
-        self.store = store
-        self.transport = transport
         self.defaults = defaults
-        self.storageKey = storageKey
+        self.transport = transport
         self.nowUnixMs = nowUnixMs
-        let decoder = JSONDecoder()
-        self.tombstones = defaults.data(forKey: Self.tombstonesKey)
-            .flatMap { try? decoder.decode([SnippetSyncTombstone].self, from: $0) } ?? []
-        self.syncedState = defaults.data(forKey: Self.syncedStateKey)
-            .flatMap { try? decoder.decode([String: SyncedEntry].self, from: $0) } ?? [:]
-        self.lastServerCursorUnixMs = (defaults.object(forKey: Self.cursorKey) as? NSNumber)?.int64Value
+        self.accountID = accountID
+        prefix = Self.prefix(for: accountID)
+        store = TerminalSnippetStore(defaults: defaults, storageKey: prefix + "snippets", seedDefaultsIfEmpty: false)
+        loadState()
     }
 
-    /// Records an explicit local deletion immediately (also inferred automatically at sync time).
+    /// Also invalidates suspended completions when the same account reauthenticates.
+    func configure(accountID: String?, transport: any SnippetSyncTransport) {
+        generation &+= 1
+        inFlight?.cancel()
+        inFlight = nil
+        isSyncing = false
+        self.accountID = accountID
+        self.transport = transport
+        prefix = Self.prefix(for: accountID)
+        store = TerminalSnippetStore(defaults: defaults, storageKey: prefix + "snippets", seedDefaultsIfEmpty: false)
+        loadState()
+        lastError = nil
+        lastSyncAt = nil
+        lastConflictCount = 0
+        lastPushedCount = 0
+    }
+
+    private static func prefix(for accountID: String?) -> String {
+        let digest = SHA256.hash(data: Data((accountID ?? "").utf8)).map { String(format: "%02x", $0) }.joined()
+        return "airtty.snippets.account.\(digest)."
+    }
+
+    private func loadState() {
+        let decoder = JSONDecoder()
+        tombstones = defaults.data(forKey: prefix + "tombstones")
+            .flatMap { try? decoder.decode([SnippetSyncTombstone].self, from: $0) } ?? []
+        syncedState = defaults.data(forKey: prefix + "syncedState")
+            .flatMap { try? decoder.decode([String: SyncedEntry].self, from: $0) } ?? [:]
+        lastServerCursorUnixMs = (defaults.object(forKey: prefix + "cursor") as? NSNumber)?.int64Value
+    }
+
     func recordLocalDeletion(id: UUID) {
         let key = id.uuidString.lowercased()
-        guard !tombstones.contains(where: { $0.id == key }) else { return }
-        let version = (syncedState[key]?.version ?? 0) + 1
-        tombstones.append(SnippetSyncTombstone(id: key, version: version, deletedAtUnixMs: nowUnixMs()))
-        persistTombstones()
+        tombstones.removeAll { $0.id == key }
+        tombstones.append(SnippetSyncTombstone(id: key, version: (syncedState[key]?.version ?? 0) + 1,
+                                             deletedAtUnixMs: nowUnixMs()))
+        persistState()
     }
 
-    /// Runs one LWW sync pass; concurrent callers await the same in-flight pass.
     @discardableResult
     func sync() async -> Bool {
+        guard let accountID, !accountID.isEmpty else { return false }
         if let inFlight { return await inFlight.value }
-        let task = Task { @MainActor [weak self] () -> Bool in
+        let gen = generation
+        let task = Task { @MainActor [weak self] in
             guard let self else { return false }
-            return await self.performSync()
+            return await self.performSync(generation: gen)
         }
         inFlight = task
         let result = await task.value
-        inFlight = nil
+        if gen == generation { inFlight = nil }
         return result
     }
 
-    private func performSync() async -> Bool {
-        isSyncing = true
-        defer { isSyncing = false }
-        let now = nowUnixMs()
-        let localItems = store.snippets.filter { !$0.isBuiltIn }.map { snippet -> SnippetSyncItem in
-            let key = snippet.id.uuidString.lowercased()
+    private func localItems() -> [SnippetSyncItem] {
+        store.snippets.filter { !$0.isBuiltIn }.map { snippet in
             var item = SnippetSyncItem(from: snippet)
-            if let synced = syncedState[key] {
-                item.version = synced.version + (synced.updatedAtUnixMs == item.updatedAtUnixMs ? 0 : 1)
+            if let synced = syncedState[item.id] {
+                let same = synced.fingerprint == SyncedEntry(item).fingerprint
+                item.version = synced.version + (same ? 0 : 1)
             }
             return item
         }
-        let localIDs = Set(localItems.map(\.id))
-        var localTombstones = tombstones
-        for (id, entry) in syncedState where !localIDs.contains(id) && !localTombstones.contains(where: { $0.id == id }) {
-            localTombstones.append(SnippetSyncTombstone(id: id, version: entry.version + 1, deletedAtUnixMs: now))
-        }
+    }
 
+    private func performSync(generation gen: UInt64) async -> Bool {
+        guard gen == generation else { return false }
+        isSyncing = true
+        defer { if gen == generation { isSyncing = false } }
+        // Capture the transport and identity before any await. No credential provider may
+        // silently retarget either HTTP request to a different logged-in account.
+        let transport = self.transport
+        let now = nowUnixMs()
+        let snapshot = store.snippets
+        let local = localItems()
+        let ids = Set(local.map(\.id))
+        for (id, entry) in syncedState where !ids.contains(id) && !tombstones.contains(where: { $0.id == id }) {
+            tombstones.append(SnippetSyncTombstone(id: id, version: entry.version + 1, deletedAtUnixMs: now))
+        }
+        persistState()
+        let initialTombs = tombstones
         do {
             let cursor = lastServerCursorUnixMs
             let remote = try await transport.fetchSnippets(sinceUnixMs: cursor)
-            let firstPass = SnippetSyncEngine.merge(
-                local: localItems, localTombstones: localTombstones,
-                remote: remote.items, remoteTombstones: remote.tombstones, nowUnixMs: now
-            )
-            let remoteItems = Dictionary(remote.items.map { ($0.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
-            let remoteTombs = Dictionary(remote.tombstones.map { ($0.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
-            let dirtyItems = firstPass.items.filter { item in
-                remoteItems[item.id] != item && syncedState[item.id] != SyncedEntry(updatedAtUnixMs: item.updatedAtUnixMs, version: item.version)
+            guard gen == generation, !Task.isCancelled else { return false }
+            var merged = SnippetSyncEngine.merge(local: local, localTombstones: initialTombs,
+                remote: remote.items, remoteTombstones: remote.tombstones, nowUnixMs: now)
+            let dirty = merged.items.filter { item in
+                !remote.items.contains(item) && syncedState[item.id] != SyncedEntry(item)
             }
-            let pushItems = Array(dirtyItems.prefix(SnippetSyncEngine.maxBatchSize))
-            let pushTombstones = Array(firstPass.tombstones.filter { remoteTombs[$0.id] != $0 }.prefix(SnippetSyncEngine.maxBatchSize))
-            let response = try await transport.pushSnippets(
-                SnippetSyncRequest(items: pushItems, tombstones: pushTombstones, sinceUnixMs: cursor)
-            )
-            let finalPass = SnippetSyncEngine.merge(
-                local: firstPass.items, localTombstones: firstPass.tombstones,
-                remote: response.items, remoteTombstones: response.tombstones, nowUnixMs: now
-            )
-            applyToStore(finalPass.items)
-
-            let pushedIDs = Set(pushItems.map(\.id))
-            let serverEchoIDs = Set(remote.items.map(\.id)).union(response.items.map(\.id))
+            let dirtyTombs = merged.tombstones.filter { !remote.tombstones.contains($0) }
+            let batches = try SnippetSyncBatching.requests(items: dirty, tombstones: dirtyTombs, cursor: cursor)
+            var echoes = Set(remote.items)
+            var serverTime = remote.serverTimeUnixMs
+            var pushed = 0
+            var conflicts = merged.conflictCount
+            for batch in batches {
+                let response = try await transport.pushSnippets(batch)
+                guard gen == generation, !Task.isCancelled else { return false }
+                echoes.formUnion(response.items)
+                merged = SnippetSyncEngine.merge(local: merged.items, localTombstones: merged.tombstones,
+                    remote: response.items, remoteTombstones: response.tombstones, nowUnixMs: now)
+                conflicts += merged.conflictCount
+                serverTime = response.serverTimeUnixMs
+                pushed += batch.items.count + batch.tombstones.count
+            }
+            // Local edits made during either await always remain dirty for the next pass.
+            let reconciled = reconcile(merged, snapshot: snapshot, initialTombs: initialTombs)
+            let next = reconciled.items
             var nextState: [String: SyncedEntry] = [:]
-            for item in finalPass.items {
-                let inSync = pushedIDs.contains(item.id) || serverEchoIDs.contains(item.id) || !dirtyItems.contains(where: { $0.id == item.id })
-                if inSync {
-                    nextState[item.id] = SyncedEntry(updatedAtUnixMs: item.updatedAtUnixMs, version: item.version)
-                } else if let previous = syncedState[item.id] {
-                    nextState[item.id] = previous
-                }
+            for item in next {
+                if !reconciled.changedIDs.contains(item.id), echoes.contains(item) { nextState[item.id] = SyncedEntry(item) }
+                else if let old = syncedState[item.id] { nextState[item.id] = old }
             }
+            applyToStore(next)
             syncedState = nextState
-            tombstones = SnippetSyncEngine.pruneTombstones(finalPass.tombstones, nowUnixMs: now)
-            lastServerCursorUnixMs = response.serverTimeUnixMs
-            lastConflictCount = firstPass.conflictCount + finalPass.conflictCount
-            lastPushedCount = pushItems.count + pushTombstones.count
+            tombstones = SnippetSyncEngine.pruneTombstones(reconciled.tombstones, nowUnixMs: now)
+            lastServerCursorUnixMs = serverTime
+            lastPushedCount = pushed
+            lastConflictCount = conflicts
             lastSyncAt = Date()
             lastError = nil
             persistState()
             return true
         } catch {
-            tombstones = localTombstones
-            persistTombstones()
+            guard gen == generation else { return false }
+            // Never restore an old snapshot of tombstones on error.
+            persistState()
             lastError = (error as? LocalizedError)?.errorDescription ?? "Snippet sync failed."
             return false
         }
     }
 
-    /// Replaces user snippets with merged winners while keeping built-ins and local ordering.
+    private func reconcile(_ merged: SnippetSyncMergeResult, snapshot: [TerminalSnippet],
+                           initialTombs: [SnippetSyncTombstone])
+        -> (items: [SnippetSyncItem], tombstones: [SnippetSyncTombstone], changedIDs: Set<String>) {
+        let before = Dictionary(uniqueKeysWithValues: snapshot.filter { !$0.isBuiltIn }.map { ($0.id, $0) })
+        let current = Dictionary(uniqueKeysWithValues: store.snippets.filter { !$0.isBuiltIn }.map { ($0.id, $0) })
+        let changed = Set(before.keys).union(current.keys).filter { before[$0] != current[$0] }
+        let changedIDs = Set(changed.map { $0.uuidString.lowercased() })
+        var items = merged.items.filter { !changedIDs.contains($0.id) }
+        var tombs = merged.tombstones
+        for id in changed {
+            let key = id.uuidString.lowercased()
+            tombs.removeAll { $0.id == key }
+            if let snippet = current[id] {
+                items.append(SnippetSyncItem(from: snippet, version: (syncedState[key]?.version ?? 0) + 1))
+            } else {
+                let remoteTime = merged.items.first { $0.id == key }?.updatedAtUnixMs ?? 0
+                tombs.append(SnippetSyncTombstone(id: key, version: (syncedState[key]?.version ?? 0) + 1,
+                                                deletedAtUnixMs: max(nowUnixMs(), remoteTime)))
+            }
+        }
+        // Explicit deletion records made during the pass must also survive, even if the
+        // caller removed the snippet before this pass took its snapshot.
+        for tomb in tombstones where !initialTombs.contains(tomb) {
+            tombs.removeAll { $0.id == tomb.id }
+            tombs.append(tomb)
+            items.removeAll { $0.id == tomb.id }
+        }
+        return (items, tombs, changedIDs)
+    }
+
     private func applyToStore(_ merged: [SnippetSyncItem]) {
         let current = store.snippets
         let winners = merged.filter { !$0.isBuiltIn }.compactMap { $0.toTerminalSnippet() }
-        let winnerByID = Dictionary(winners.map { ($0.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
-        var next: [TerminalSnippet] = []
-        var placed = Set<UUID>()
-        let newcomers = winners.filter { candidate in !current.contains(where: { $0.id == candidate.id }) }
-        next.append(contentsOf: newcomers)
-        placed.formUnion(newcomers.map(\.id))
-        for snippet in current {
-            if snippet.isBuiltIn {
-                next.append(snippet)
-            } else if let winner = winnerByID[snippet.id], placed.insert(winner.id).inserted {
-                next.append(winner)
-            }
-        }
+        let byID = Dictionary(winners.map { ($0.id, $0) }, uniquingKeysWith: { lhs, _ in lhs })
+        let currentIDs = Set(current.map(\.id))
+        var next = winners.filter { !currentIDs.contains($0.id) }
+        next += current.compactMap { $0.isBuiltIn ? $0 : byID[$0.id] }
         guard next != current, let data = try? SnippetSyncEngine.encodeLegacySnippets(next) else { return }
-        defaults.set(data, forKey: storageKey)
+        defaults.set(data, forKey: prefix + "snippets")
         store.reload()
         NotificationCenter.default.post(name: TerminalSnippetStore.didChangeNotification, object: store)
     }
 
-    private func persistTombstones() {
-        if let data = try? JSONEncoder().encode(tombstones) { defaults.set(data, forKey: Self.tombstonesKey) }
-    }
-
     private func persistState() {
-        persistTombstones()
-        if let data = try? JSONEncoder().encode(syncedState) { defaults.set(data, forKey: Self.syncedStateKey) }
-        if let cursor = lastServerCursorUnixMs { defaults.set(NSNumber(value: cursor), forKey: Self.cursorKey) }
+        if let data = try? JSONEncoder().encode(tombstones) { defaults.set(data, forKey: prefix + "tombstones") }
+        if let data = try? JSONEncoder().encode(syncedState) { defaults.set(data, forKey: prefix + "syncedState") }
+        if let cursor = lastServerCursorUnixMs { defaults.set(NSNumber(value: cursor), forKey: prefix + "cursor") }
     }
 }

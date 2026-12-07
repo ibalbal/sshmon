@@ -4,31 +4,29 @@ import SSHMonPersistence
 import SSHMonSSHMac
 
 /// Lazily opens `WorkspaceStore` (SQLite schema v2 `diff_comments`) on first diff comment
-/// operation, falling back to `InMemoryDiffCommentPersistence` in demo mode or on open error.
+/// operation. Only explicit demo mode uses volatile persistence; failed opens can be retried.
 actor LazyWorkspaceDiffCommentPersistence: DiffCommentPersisting {
     private let databaseURL: URL?
+    private let isDemo: Bool
     private let fallback = InMemoryDiffCommentPersistence()
     private var resolved: (any DiffCommentPersisting)?
 
-    init(databaseURL: URL?) {
+    init(databaseURL: URL?, isDemo: Bool = false) {
+        self.isDemo = isDemo
         self.databaseURL = databaseURL
     }
 
-    private func backend() async -> any DiffCommentPersisting {
+    private func backend() async throws -> any DiffCommentPersisting {
         if let resolved { return resolved }
-        guard let databaseURL else {
+        if isDemo {
             resolved = fallback
             return fallback
         }
-        do {
-            let store = try await WorkspaceStore.open(url: databaseURL)
-            let adapter = WorkspaceStoreDiffCommentPersistence(store: store)
-            resolved = adapter
-            return adapter
-        } catch {
-            resolved = fallback
-            return fallback
-        }
+        guard let databaseURL else { throw CocoaError(.fileNoSuchFile) }
+        let store = try await WorkspaceStore.open(url: databaseURL)
+        let adapter = WorkspaceStoreDiffCommentPersistence(store: store)
+        resolved = adapter
+        return adapter
     }
 
     func listComments(workspaceID: String) async throws -> [DiffReviewComment] {
@@ -78,7 +76,7 @@ extension AppModel {
         }
         let store = DiffReviewStore(
             diffLoader: loader,
-            persistence: LazyWorkspaceDiffCommentPersistence(databaseURL: defaultWorkspaceDatabaseURL)
+            persistence: LazyWorkspaceDiffCommentPersistence(databaseURL: defaultWorkspaceDatabaseURL, isDemo: isDemo)
         )
         store.sendToTerminal = { [weak self] text in
             guard let self else { return false }
@@ -186,8 +184,7 @@ extension AppModel {
                   pty.terminal.acceptsShellInput else {
                 return false
             }
-            pty.terminal.sendPasteTextDirectly(safe)
-            return true
+            return WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
         }
 
         guard let remoteID = activeWorkbenchRemoteSessionID,
@@ -198,7 +195,6 @@ extension AppModel {
         guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else {
             return false
         }
-        target.terminal.sendPasteTextDirectly(safe)
-        return true
+        return WorkbenchReviewPaste.deliver(safe, to: target.terminal)
     }
 }

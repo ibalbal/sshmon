@@ -157,9 +157,16 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
             ]
         )
         let sleepCalls = LockedBox<[TimeInterval]>([])
+        let gate = M3TestGate()
+        let firstPoll = expectation(description: "visible poll completed")
+        let nextPoll = expectation(description: "additional scheduled poll completed")
+        let stopped = expectation(description: "hidden poll cancelled")
         let store = SourceControlStore(git: git, github: gh, sleeper: { interval in
-            sleepCalls.withLock { $0.append(interval) }
-            try await Task.sleep(for: .milliseconds(25))
+            let count = sleepCalls.withLock { $0.append(interval); return $0.count }
+            if count == 1 { firstPoll.fulfill() }
+            if count == 2 { nextPoll.fulfill() }
+            await gate.wait()
+            if Task.isCancelled { stopped.fulfill(); throw CancellationError() }
         })
         store.configure(repoPath: "/tmp/repo")
         await store.refreshStatus()
@@ -196,12 +203,19 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
         // ChecksPanel visibility: paused while hidden, polls when visible, pauses again on hide.
         XCTAssertFalse(store.isChecksPanelVisible)
         XCTAssertNil(store.currentPollInterval)
+        let beforePolling = gh.checksCalls.withLock { $0 }
         store.setChecksPanelVisible(true)
         XCTAssertTrue(store.isChecksPanelVisible)
         XCTAssertNotNil(store.currentPollInterval)
-        try? await Task.sleep(for: .milliseconds(60))
-        XCTAssertGreaterThanOrEqual(gh.checksCalls.withLock { $0 }, 1)
+        await fulfillment(of: [firstPoll], timeout: 2)
+        XCTAssertEqual(gh.checksCalls.withLock { $0 }, beforePolling + 1)
+        await gate.release()
+        await fulfillment(of: [nextPoll], timeout: 2)
+        XCTAssertEqual(gh.checksCalls.withLock { $0 }, beforePolling + 2)
         store.setChecksPanelVisible(false)
+        await gate.release()
+        await fulfillment(of: [stopped], timeout: 2)
+        XCTAssertEqual(gh.checksCalls.withLock { $0 }, beforePolling + 2)
         XCTAssertNil(store.currentPollInterval)
         XCTAssertFalse(store.isPollingChecks)
 
@@ -230,9 +244,6 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let store = TerminalSnippetStore(defaults: defaults, seedDefaultsIfEmpty: false)
-        let localKept = store.add(title: "Local", commandTemplate: "echo local")
-        let localDeleted = store.add(title: "DeleteMe", commandTemplate: "echo bye")
 
         let remoteID = UUID()
         let remoteItem = SnippetSyncItem(
@@ -252,7 +263,11 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
             fetchResponse: SnippetSyncResponse(items: [remoteItem], tombstones: [], serverTimeUnixMs: 1_800_000_005_000),
             pushResponse: SnippetSyncResponse(items: [remoteItem], tombstones: [], serverTimeUnixMs: 1_800_000_006_000)
         )
-        let service = SnippetMeshSyncService(store: store, transport: transport, defaults: defaults, nowUnixMs: { 1_800_000_007_000 })
+        let service = SnippetMeshSyncService(accountID: "test-account", transport: transport, defaults: defaults,
+                                             nowUnixMs: { 1_800_000_007_000 })
+        let store = service.store
+        let localKept = store.add(title: "Local", commandTemplate: "echo local")
+        let localDeleted = store.add(title: "DeleteMe", commandTemplate: "echo bye")
 
         // First sync merges remote & pushes local items.
         let firstOK = await service.sync()
@@ -269,7 +284,7 @@ final class M3DiffAndSourceControlAppTests: XCTestCase {
         let pushedRequests = transport.pushedRequests.withLock { $0 }
         XCTAssertTrue(pushedRequests.last?.tombstones.contains(where: { $0.id == localDeleted.id.uuidString.lowercased() }) == true)
 
-        let reloadedService = SnippetMeshSyncService(store: store, transport: transport, defaults: defaults)
+        let reloadedService = SnippetMeshSyncService(accountID: "test-account", transport: transport, defaults: defaults)
         XCTAssertTrue(reloadedService.tombstones.contains(where: { $0.id == localDeleted.id.uuidString.lowercased() }))
         XCTAssertEqual(reloadedService.lastServerCursorUnixMs, 1_800_000_006_000)
     }

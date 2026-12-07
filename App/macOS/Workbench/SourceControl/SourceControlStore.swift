@@ -41,6 +41,8 @@ final class SourceControlStore {
     @ObservationIgnored private let github: any GitHubCLIRunning
     @ObservationIgnored private let sleeper: @Sendable (TimeInterval) async throws -> Void
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var statusRevision: UInt64 = 0
+    @ObservationIgnored private var statusRefreshQueued = false
     @ObservationIgnored private let pollBox = ChecksPollTaskBox()
 
     init(
@@ -69,6 +71,8 @@ final class SourceControlStore {
     func configure(repoPath: String?) {
         guard repoPath != self.repoPath else { return }
         generation &+= 1
+        statusRevision &+= 1
+        statusRefreshQueued = false
         pollBox.cancel()
         self.repoPath = repoPath
         status = nil
@@ -89,19 +93,31 @@ final class SourceControlStore {
     }
 
     func refreshStatus(force: Bool = true) async {
-        guard let repoURL, !isRefreshing else { return }
+        guard let repoURL else { return }
+        if isRefreshing { statusRefreshQueued = true; return }
         let gen = generation
         isRefreshing = true
-        defer { if gen == generation { isRefreshing = false } }
-        do {
-            let next = try await git.status(in: repoURL, forceRefresh: force)
-            guard gen == generation else { return }
-            status = next
-            lastError = nil
-        } catch {
-            guard gen == generation else { return }
-            lastError = SourceControlErrorFormatter.message(for: error)
-        }
+        var nextForce = force
+        repeat {
+            statusRefreshQueued = false
+            let revision = statusRevision
+            let forceRefresh = nextForce
+            nextForce = true
+            do {
+                let next = try await git.status(in: repoURL, forceRefresh: forceRefresh)
+                guard gen == generation else { return }
+                if revision == statusRevision { status = next; lastError = nil }
+            } catch {
+                guard gen == generation else { return }
+                if revision == statusRevision { lastError = SourceControlErrorFormatter.message(for: error) }
+            }
+        } while statusRefreshQueued
+        if gen == generation { isRefreshing = false }
+    }
+
+    private func invalidateStatus() {
+        statusRevision &+= 1
+        if isRefreshing { statusRefreshQueued = true }
     }
 
     func stage(_ change: GitFileChange) async { await mutateIndex(paths: [change.path], stage: true) }
@@ -119,6 +135,7 @@ final class SourceControlStore {
     private func mutateIndex(paths: [String], stage: Bool) async {
         guard let repoURL, !paths.isEmpty, !isMutatingIndex else { return }
         let gen = generation
+        invalidateStatus()
         isMutatingIndex = true
         defer { if gen == generation { isMutatingIndex = false } }
         do {
@@ -131,6 +148,7 @@ final class SourceControlStore {
         }
         guard gen == generation else { return }
         isMutatingIndex = false
+        invalidateStatus()
         await refreshStatus()
     }
 
@@ -147,6 +165,7 @@ final class SourceControlStore {
             return false
         }
         let gen = generation
+        invalidateStatus()
         isCommitting = true
         defer { if gen == generation { isCommitting = false } }
         do {
@@ -161,6 +180,7 @@ final class SourceControlStore {
             return false
         }
         isCommitting = false
+        invalidateStatus()
         await refreshStatus()
         return true
     }
@@ -195,6 +215,7 @@ final class SourceControlStore {
             return false
         }
         isPushing = false
+        invalidateStatus()
         await refreshStatus()
         return true
     }

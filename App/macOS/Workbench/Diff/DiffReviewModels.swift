@@ -69,7 +69,8 @@ enum DiffReviewLoaders {
             let base = request.scope.baseRef
             let staged = request.scope.isStaged
             if let path = request.expandPath {
-                let patch = try await client.diffPatch(repo: request.repoPath, file: path, baseRef: base, staged: staged)
+                let patch = try await client.diffPatch(repo: request.repoPath, file: path, baseRef: base, staged: staged,
+                                                       maxBytes: GitSourceControlRunner.maxAllowedDiffBytes)
                 let doc = UnifiedDiffParser.parse(patch.patch, policy: expandedPolicy, parseCollapsedLines: true)
                 return DiffReviewLoadResult(document: doc, truncated: patch.truncated)
             }
