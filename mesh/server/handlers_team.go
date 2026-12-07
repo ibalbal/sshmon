@@ -48,9 +48,53 @@ func decodeStrictJSONBody(w http.ResponseWriter, r *http.Request, dst any, maxBy
 	}
 	var trailing any
 	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return &httpStatusError{code: http.StatusRequestEntityTooLarge, message: "request body exceeds maximum allowed size"}
+		}
 		return &httpStatusError{code: http.StatusBadRequest, message: "unexpected trailing data in json request body"}
 	}
 	return nil
+}
+
+func sha256HexDigest(parts ...[]byte) string {
+	h := sha256.New()
+	for _, p := range parts {
+		_, _ = h.Write(p)
+	}
+	return "sha256:" + hex.EncodeToString(h.Sum(nil))
+}
+
+func isRetryableAuditTxError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var se *httpStatusError
+	if errors.As(err, &se) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "error 1213") || strings.Contains(msg, "deadlock found") {
+		return true
+	}
+	if isUniqueConstraintError(err) && (strings.Contains(msg, "idx_team_audit_team_seq") || strings.Contains(msg, "team_audit_logs")) {
+		return true
+	}
+	return false
+}
+
+const maxSerializedTeamTxAttempts = 3
+
+func runSerializedTeamTx(db *gorm.DB, fn func(tx *gorm.DB) error) error {
+	var err error
+	for attempt := 1; attempt <= maxSerializedTeamTxAttempts; attempt++ {
+		err = db.Transaction(fn)
+		if err == nil || !isRetryableAuditTxError(err) || attempt == maxSerializedTeamTxAttempts {
+			return err
+		}
+		time.Sleep(time.Duration(attempt*5) * time.Millisecond)
+	}
+	return err
 }
 
 func writeStatusError(w http.ResponseWriter, err error, fallbackMsg string) {
@@ -115,7 +159,7 @@ func (s *Server) openConnectorSecret(teamID, provider, stored string) (string, e
 	if err != nil {
 		return "", err
 	}
-	if len(raw) <= gcm.NonceSize() {
+	if len(raw) < gcm.NonceSize()+gcm.Overhead() {
 		return "", errors.New("truncated connector secret")
 	}
 	nonce := raw[:gcm.NonceSize()]
@@ -135,6 +179,7 @@ func (s *Server) openConnectorSecret(teamID, provider, stored string) (string, e
 // lockTeamRowForUpdate acquires an exclusive row lock on teams.id when running on MySQL/InnoDB
 // so member changes, sole-owner guards, and audit log seq appends serialize across HA replicas.
 // On SQLite, OpenDB pins writeDB to MaxOpenConns(1) so transactions already serialize cleanly.
+// Exact case-sensitive ID equality prevents MySQL utf8mb4_0900_ai_ci case-folding mismatches.
 func lockTeamRowForUpdate(tx *gorm.DB, teamID string) error {
 	var t TeamModel
 	q := tx.Select("id")
@@ -146,6 +191,9 @@ func lockTeamRowForUpdate(tx *gorm.DB, teamID string) error {
 			return &httpStatusError{code: http.StatusNotFound, message: "team not found"}
 		}
 		return err
+	}
+	if t.ID != teamID {
+		return &httpStatusError{code: http.StatusNotFound, message: "team not found"}
 	}
 	return nil
 }
@@ -160,7 +208,24 @@ func requireTeamMemberTx(tx *gorm.DB, teamID, userID string) (*TeamMemberModel, 
 		}
 		return nil, err
 	}
+	if member.TeamID != teamID || member.UserID != userID {
+		return nil, &httpStatusError{code: http.StatusNotFound, message: "team not found"}
+	}
 	return &member, nil
+}
+
+func countExactTeamOwnersTx(tx *gorm.DB, teamID string) (int, error) {
+	var rows []TeamMemberModel
+	if err := tx.Select("team_id").Where("team_id = ? AND role = ?", teamID, TeamRoleOwner).Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, r := range rows {
+		if r.TeamID == teamID {
+			count++
+		}
+	}
+	return count, nil
 }
 
 type teamAuditInput struct {
@@ -174,25 +239,7 @@ type teamAuditInput struct {
 	Now           time.Time
 }
 
-// appendTeamAuditLogTx appends a redacted, SHA-256 hash-chained audit entry inside tx.
-// Callers MUST have invoked lockTeamRowForUpdate (or created the team row in the same tx).
-func appendTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, error) {
-	var prevRow TeamAuditLogModel
-	nextSeq := int64(1)
-	prevHash := AuditGenesisPrevHash
-
-	q := tx.Select("seq, entry_hash").Where("team_id = ?", in.TeamID).Order("seq DESC").Limit(1)
-	if tx.Dialector.Name() != "sqlite" {
-		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
-	err := q.Take(&prevRow).Error
-	if err == nil {
-		nextSeq = prevRow.Seq + 1
-		prevHash = prevRow.EntryHash
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, err
-	}
-
+func insertTeamAuditLogEntryTx(tx *gorm.DB, in teamAuditInput, seq int64, prevHash string) (*TeamAuditLogModel, error) {
 	now := in.Now.UTC()
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -207,7 +254,7 @@ func appendTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, e
 
 	entryHash, err := ComputeTeamAuditEntryHash(
 		in.TeamID,
-		nextSeq,
+		seq,
 		actorUserID,
 		action,
 		targetType,
@@ -223,7 +270,7 @@ func appendTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, e
 	rec := TeamAuditLogModel{
 		ID:              uuid.NewString(),
 		TeamID:          in.TeamID,
-		Seq:             nextSeq,
+		Seq:             seq,
 		ActorUserID:     actorUserID,
 		ActorUsername:   actorUsername,
 		Action:          action,
@@ -239,6 +286,40 @@ func appendTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, e
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// appendGenesisTeamAuditLogTx inserts seq=1 directly for a freshly created team without
+// querying team_audit_logs ... FOR UPDATE, preventing InnoDB gap/supremum-lock deadlocks
+// under MySQL 8.4 REPEATABLE-READ when concurrent teams are created.
+func appendGenesisTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, error) {
+	return insertTeamAuditLogEntryTx(tx, in, 1, AuditGenesisPrevHash)
+}
+
+// appendTeamAuditLogTx appends a redacted, SHA-256 hash-chained audit entry inside tx.
+// Callers MUST have invoked lockTeamRowForUpdate(tx, in.TeamID) as the first statement in tx
+// (before any non-locking SELECT) so InnoDB serializes writers on teams.id without gap-locking
+// team_audit_logs under REPEATABLE-READ.
+func appendTeamAuditLogTx(tx *gorm.DB, in teamAuditInput) (*TeamAuditLogModel, error) {
+	var prevRow TeamAuditLogModel
+	nextSeq := int64(1)
+	prevHash := AuditGenesisPrevHash
+
+	err := tx.Select("team_id, seq, entry_hash").
+		Where("team_id = ?", in.TeamID).
+		Order("seq DESC").
+		Limit(1).
+		Take(&prevRow).Error
+	if err == nil {
+		if prevRow.TeamID != in.TeamID {
+			return nil, &httpStatusError{code: http.StatusNotFound, message: "team not found"}
+		}
+		nextSeq = prevRow.Seq + 1
+		prevHash = prevRow.EntryHash
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+
+	return insertTeamAuditLogEntryTx(tx, in, nextSeq, prevHash)
 }
 
 // ============================================================================
@@ -260,8 +341,15 @@ func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request, user *U
 	roleByTeam := make(map[string]string, len(memberships))
 	teamIDs := make([]string, 0, len(memberships))
 	for _, m := range memberships {
+		if m.UserID != user.ID {
+			continue
+		}
 		roleByTeam[m.TeamID] = m.Role
 		teamIDs = append(teamIDs, m.TeamID)
+	}
+	if len(teamIDs) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"teams": []TeamSummary{}})
+		return
 	}
 
 	var teams []TeamModel
@@ -290,11 +378,15 @@ func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request, user *U
 
 	out := make([]TeamSummary, 0, len(teams))
 	for _, t := range teams {
+		myRole, ok := roleByTeam[t.ID]
+		if !ok {
+			continue
+		}
 		out = append(out, TeamSummary{
 			ID:              t.ID,
 			Name:            t.Name,
 			Slug:            t.Slug,
-			MyRole:          roleByTeam[t.ID],
+			MyRole:          myRole,
 			MemberCount:     countByTeam[t.ID],
 			CreatedAtUnixMs: t.CreatedAtMs,
 		})
@@ -344,7 +436,7 @@ func (s *Server) handleCreateTeam(w http.ResponseWriter, r *http.Request, user *
 		UpdatedAt:     now,
 	}
 
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := tx.Create(&team).Error; err != nil {
 			if isUniqueConstraintError(err) {
 				return &httpStatusError{code: http.StatusConflict, message: "team slug already exists"}
@@ -354,7 +446,7 @@ func (s *Server) handleCreateTeam(w http.ResponseWriter, r *http.Request, user *
 		if err := tx.Create(&ownerMember).Error; err != nil {
 			return err
 		}
-		_, err := appendTeamAuditLogTx(tx, teamAuditInput{
+		_, err := appendGenesisTeamAuditLogTx(tx, teamAuditInput{
 			TeamID:        team.ID,
 			ActorUserID:   user.ID,
 			ActorUsername: user.Username,
@@ -418,6 +510,9 @@ func (s *Server) handleListTeamMembers(w http.ResponseWriter, r *http.Request, u
 
 	out := make([]TeamMemberInfo, 0, len(members))
 	for _, m := range members {
+		if m.TeamID != teamID {
+			continue
+		}
 		out = append(out, TeamMemberInfo{
 			ID:              m.ID,
 			TeamID:          m.TeamID,
@@ -466,11 +561,17 @@ func (s *Server) handleAddTeamMember(w http.ResponseWriter, r *http.Request, use
 		return
 	}
 
+	// Pre-check membership outside the write transaction to avoid non-member lock contention on teams.id.
+	if _, err := requireTeamMemberTx(s.readerDB(), teamID, user.ID); err != nil {
+		writeStatusError(w, err, "failed to verify team membership")
+		return
+	}
+
 	now := s.nowUTC()
 	nowMs := now.UnixMilli()
 	var created TeamMemberInfo
 
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := lockTeamRowForUpdate(tx, teamID); err != nil {
 			return err
 		}
@@ -510,14 +611,16 @@ func (s *Server) handleAddTeamMember(w http.ResponseWriter, r *http.Request, use
 			}
 			return qerr
 		}
-		if target.Disabled {
-			// Return the same 404 message as non-existent accounts to avoid exposing account state.
+		if target.Disabled || (username != "" && target.Username != username) || (username == "" && target.ID != userID) {
+			// Return the same 404 message as non-existent accounts to avoid exposing account state or collation matches.
 			return &httpStatusError{code: http.StatusNotFound, message: "member not found"}
 		}
 
 		var existing TeamMemberModel
-		if err := tx.Select("id").Where("team_id = ? AND user_id = ?", teamID, target.ID).First(&existing).Error; err == nil {
-			return &httpStatusError{code: http.StatusConflict, message: "user is already a team member"}
+		if err := tx.Select("id, team_id, user_id").Where("team_id = ? AND user_id = ?", teamID, target.ID).First(&existing).Error; err == nil {
+			if existing.TeamID == teamID && existing.UserID == target.ID {
+				return &httpStatusError{code: http.StatusConflict, message: "user is already a team member"}
+			}
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -591,10 +694,16 @@ func (s *Server) handlePatchTeamMember(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 
+	// Pre-check membership outside the write transaction to avoid non-member lock contention on teams.id.
+	if _, err := requireTeamMemberTx(s.readerDB(), teamID, user.ID); err != nil {
+		writeStatusError(w, err, "failed to verify team membership")
+		return
+	}
+
 	now := s.nowUTC()
 	var updated TeamMemberInfo
 
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := lockTeamRowForUpdate(tx, teamID); err != nil {
 			return err
 		}
@@ -613,17 +722,18 @@ func (s *Server) handlePatchTeamMember(w http.ResponseWriter, r *http.Request, u
 			}
 			return err
 		}
+		if target.ID != memberID || target.TeamID != teamID {
+			return &httpStatusError{code: http.StatusNotFound, message: "member not found"}
+		}
 		if !CanModifyTeamMember(caller.Role, target.Role, newRole) {
 			return &httpStatusError{code: http.StatusForbidden, message: "insufficient team role to modify member"}
 		}
 
 		oldRole := target.Role
 		if oldRole == TeamRoleOwner && newRole != TeamRoleOwner {
-			var ownerCount int64
-			if err := tx.Model(&TeamMemberModel{}).
-				Where("team_id = ? AND role = ?", teamID, TeamRoleOwner).
-				Count(&ownerCount).Error; err != nil {
-				return err
+			ownerCount, cerr := countExactTeamOwnersTx(tx, teamID)
+			if cerr != nil {
+				return cerr
 			}
 			if ownerCount <= 1 {
 				return &httpStatusError{code: http.StatusConflict, message: "cannot demote the sole team owner"}
@@ -631,7 +741,9 @@ func (s *Server) handlePatchTeamMember(w http.ResponseWriter, r *http.Request, u
 		}
 
 		var targetUser UserModel
-		_ = tx.Select("username").First(&targetUser, "id = ?", target.UserID).Error
+		if err := tx.Select("id, username").First(&targetUser, "id = ?", target.UserID).Error; err != nil || targetUser.ID != target.UserID {
+			targetUser.Username = ""
+		}
 
 		if oldRole != newRole {
 			if err := tx.Model(&TeamMemberModel{}).
@@ -690,8 +802,14 @@ func (s *Server) handleDeleteTeamMember(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
+	// Pre-check membership outside the write transaction to avoid non-member lock contention on teams.id.
+	if _, err := requireTeamMemberTx(s.readerDB(), teamID, user.ID); err != nil {
+		writeStatusError(w, err, "failed to verify team membership")
+		return
+	}
+
 	now := s.nowUTC()
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := lockTeamRowForUpdate(tx, teamID); err != nil {
 			return err
 		}
@@ -710,16 +828,17 @@ func (s *Server) handleDeleteTeamMember(w http.ResponseWriter, r *http.Request, 
 			}
 			return err
 		}
+		if target.ID != memberID || target.TeamID != teamID {
+			return &httpStatusError{code: http.StatusNotFound, message: "member not found"}
+		}
 		if !CanRemoveTeamMember(caller.Role, target.Role) {
 			return &httpStatusError{code: http.StatusForbidden, message: "insufficient team role to remove member"}
 		}
 
 		if target.Role == TeamRoleOwner {
-			var ownerCount int64
-			if err := tx.Model(&TeamMemberModel{}).
-				Where("team_id = ? AND role = ?", teamID, TeamRoleOwner).
-				Count(&ownerCount).Error; err != nil {
-				return err
+			ownerCount, cerr := countExactTeamOwnersTx(tx, teamID)
+			if cerr != nil {
+				return cerr
 			}
 			if ownerCount <= 1 {
 				return &httpStatusError{code: http.StatusConflict, message: "cannot remove the sole team owner"}
@@ -727,7 +846,9 @@ func (s *Server) handleDeleteTeamMember(w http.ResponseWriter, r *http.Request, 
 		}
 
 		var targetUser UserModel
-		_ = tx.Select("username").First(&targetUser, "id = ?", target.UserID).Error
+		if err := tx.Select("id, username").First(&targetUser, "id = ?", target.UserID).Error; err != nil || targetUser.ID != target.UserID {
+			targetUser.Username = ""
+		}
 
 		if err := tx.Delete(&TeamMemberModel{}, "id = ? AND team_id = ?", target.ID, teamID).Error; err != nil {
 			return err
@@ -843,6 +964,9 @@ func (s *Server) handleListTeamAudit(w http.ResponseWriter, r *http.Request, use
 
 	entries := make([]TeamAuditEntryInfo, 0, len(rows))
 	for i := range rows {
+		if rows[i].TeamID != teamID {
+			continue
+		}
 		entries = append(entries, rows[i].ToInfo())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -895,9 +1019,19 @@ func verifyTeamAuditChain(db *gorm.DB, teamID string) (AuditChainVerifyResult, e
 		if err := db.ScanRows(rows, &rec); err != nil {
 			return AuditChainVerifyResult{}, err
 		}
+		if rec.TeamID != teamID {
+			brokenSeq := expectedSeq
+			if rec.Seq > 0 && rec.Seq < expectedSeq {
+				brokenSeq = rec.Seq
+			}
+			result.Valid = false
+			result.FirstBrokenSeq = brokenSeq
+			result.Error = fmt.Sprintf("teamId mismatch at seq %d", rec.Seq)
+			return result, nil
+		}
 		if rec.Seq != expectedSeq {
 			brokenSeq := expectedSeq
-			if rec.Seq < expectedSeq {
+			if rec.Seq > 0 && rec.Seq < expectedSeq {
 				brokenSeq = rec.Seq
 			}
 			result.Valid = false
@@ -974,8 +1108,12 @@ func (s *Server) handleExportTeamAudit(w http.ResponseWriter, r *http.Request, u
 
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Content-Disposition", `attachment; filename="airtty-audit.ndjson"`)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	for i := range rows {
+		if rows[i].TeamID != teamID {
+			continue
+		}
 		line, merr := json.Marshal(rows[i].ToInfo())
 		if merr != nil {
 			continue
@@ -989,13 +1127,31 @@ func (s *Server) handleExportTeamAudit(w http.ResponseWriter, r *http.Request, u
 // 3. Collaborative Share Session Mode Handlers
 // ============================================================================
 
+func isShareCodeActive(sc *ShareCodeModel, now time.Time) bool {
+	if sc == nil || sc.RevokedAt != nil {
+		return false
+	}
+	if sc.ExpiresAt != nil && !now.Before(*sc.ExpiresAt) {
+		return false
+	}
+	return true
+}
+
 func (s *Server) hasActiveShareGrant(db *gorm.DB, shareCodeID, userID string, now time.Time) (bool, error) {
-	var cnt int64
-	err := db.Model(&ShareGrantModel{}).
+	var grants []ShareGrantModel
+	err := db.Select("share_code_id, grantee_user_id").
 		Where("share_code_id = ? AND grantee_user_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
 			shareCodeID, userID, now).
-		Count(&cnt).Error
-	return cnt > 0, err
+		Find(&grants).Error
+	if err != nil {
+		return false, err
+	}
+	for _, g := range grants {
+		if g.ShareCodeID == shareCodeID && g.GranteeUserID == userID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *Server) handleGetShareCollab(w http.ResponseWriter, r *http.Request, user *UserModel) {
@@ -1005,9 +1161,10 @@ func (s *Server) handleGetShareCollab(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
+	now := s.nowUTC()
 	db := s.readerDB()
 	var sc ShareCodeModel
-	if err := db.Select("id, owner_user_id").First(&sc, "id = ?", shareID).Error; err != nil {
+	if err := db.Select("id, owner_user_id, revoked_at, expires_at").First(&sc, "id = ?", shareID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			writeError(w, http.StatusNotFound, "share not found")
 			return
@@ -1015,9 +1172,17 @@ func (s *Server) handleGetShareCollab(w http.ResponseWriter, r *http.Request, us
 		writeError(w, http.StatusInternalServerError, "failed to load share")
 		return
 	}
+	if sc.ID != shareID {
+		writeError(w, http.StatusNotFound, "share not found")
+		return
+	}
 
 	if sc.OwnerUserID != user.ID {
-		ok, gerr := s.hasActiveShareGrant(db, sc.ID, user.ID, s.nowUTC())
+		if !isShareCodeActive(&sc, now) {
+			writeError(w, http.StatusNotFound, "share not found")
+			return
+		}
+		ok, gerr := s.hasActiveShareGrant(db, sc.ID, user.ID, now)
 		if gerr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to verify share grant")
 			return
@@ -1039,17 +1204,19 @@ func (s *Server) handleGetShareCollab(w http.ResponseWriter, r *http.Request, us
 	}
 	var collab ShareSessionCollabModel
 	if err := db.First(&collab, "share_id = ?", sc.ID).Error; err == nil {
-		mode := collab.Mode
-		if mode != ShareCollabModeCollabApprove {
-			mode = ShareCollabModeReadonlySpectate
+		if collab.ShareID == sc.ID {
+			mode := collab.Mode
+			if mode != ShareCollabModeCollabApprove {
+				mode = ShareCollabModeReadonlySpectate
+			}
+			resp.Mode = mode
+			if mode == ShareCollabModeCollabApprove {
+				resp.AllowApprovalTierA = collab.AllowApprovalTierA
+				resp.AllowApprovalTierB = collab.AllowApprovalTierB
+			}
+			resp.AllowApprovalTierC = false // Hardcoded non-overridable Tier C invariant (N8).
+			resp.UpdatedAtUnixMs = collab.UpdatedAtMs
 		}
-		resp.Mode = mode
-		if mode == ShareCollabModeCollabApprove {
-			resp.AllowApprovalTierA = collab.AllowApprovalTierA
-			resp.AllowApprovalTierB = collab.AllowApprovalTierB
-		}
-		resp.AllowApprovalTierC = false // Hardcoded non-overridable Tier C invariant (N8).
-		resp.UpdatedAtUnixMs = collab.UpdatedAtMs
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		writeError(w, http.StatusInternalServerError, "failed to load share collaboration mode")
 		return
@@ -1099,19 +1266,73 @@ func (s *Server) handlePutShareCollab(w http.ResponseWriter, r *http.Request, us
 	}
 	const allowC = false
 
+	// Pre-resolve candidate audit team outside the write transaction so lockTeamRowForUpdate
+	// executes BEFORE any non-locking SELECT under MySQL REPEATABLE-READ.
+	candidateAuditTeamID := explicitTeamID
+	if candidateAuditTeamID != "" {
+		if _, err := requireTeamMemberTx(s.readerDB(), candidateAuditTeamID, user.ID); err != nil {
+			writeStatusError(w, err, "failed to verify team membership")
+			return
+		}
+	} else {
+		var preMemberships []TeamMemberModel
+		if err := s.readerDB().Select("team_id, user_id").Where("user_id = ?", user.ID).Find(&preMemberships).Error; err == nil {
+			var exactTeams []string
+			for _, m := range preMemberships {
+				if m.UserID == user.ID {
+					exactTeams = append(exactTeams, m.TeamID)
+					if len(exactTeams) > 1 {
+						break
+					}
+				}
+			}
+			if len(exactTeams) == 1 {
+				candidateAuditTeamID = exactTeams[0]
+			}
+		}
+	}
+
 	now := s.nowUTC()
 	nowMs := now.UnixMilli()
 	var resp ShareCollabInfo
 
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
+		auditTeamID := candidateAuditTeamID
+		if auditTeamID != "" {
+			if err := lockTeamRowForUpdate(tx, auditTeamID); err != nil {
+				if explicitTeamID != "" {
+					return err
+				}
+				// Implicit sole team was concurrently removed; skip audit without aborting share update.
+				var se *httpStatusError
+				if errors.As(err, &se) && se.code == http.StatusNotFound {
+					auditTeamID = ""
+				} else {
+					return err
+				}
+			}
+		}
+
 		var sc ShareCodeModel
-		if err := tx.Select("id, owner_user_id").First(&sc, "id = ?", shareID).Error; err != nil {
+		scQ := tx.Select("id, owner_user_id, revoked_at, expires_at")
+		if tx.Dialector.Name() != "sqlite" {
+			scQ = scQ.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := scQ.First(&sc, "id = ?", shareID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return &httpStatusError{code: http.StatusNotFound, message: "share not found"}
 			}
 			return err
 		}
+		if sc.ID != shareID {
+			return &httpStatusError{code: http.StatusNotFound, message: "share not found"}
+		}
+
+		active := isShareCodeActive(&sc, now)
 		if sc.OwnerUserID != user.ID {
+			if !active {
+				return &httpStatusError{code: http.StatusNotFound, message: "share not found"}
+			}
 			ok, gerr := s.hasActiveShareGrant(tx, sc.ID, user.ID, now)
 			if gerr != nil {
 				return gerr
@@ -1122,32 +1343,41 @@ func (s *Server) handlePutShareCollab(w http.ResponseWriter, r *http.Request, us
 			// Foreign share IDs return 404 to prevent enumeration.
 			return &httpStatusError{code: http.StatusNotFound, message: "share not found"}
 		}
+		if !active {
+			return &httpStatusError{code: http.StatusGone, message: "share code has been revoked or expired"}
+		}
 
-		// Determine optional team for audit recording without ever leaking across unrelated teams.
-		auditTeamID := explicitTeamID
-		if auditTeamID != "" {
-			if err := lockTeamRowForUpdate(tx, auditTeamID); err != nil {
-				return err
-			}
+		// Authoritatively verify team membership inside tx without ever leaking across unrelated teams.
+		if explicitTeamID != "" {
 			if _, err := requireTeamMemberTx(tx, auditTeamID, user.ID); err != nil {
 				return err
 			}
-		} else {
+		} else if auditTeamID != "" {
 			var memberships []TeamMemberModel
-			if err := tx.Select("team_id").Where("user_id = ?", user.ID).Limit(2).Find(&memberships).Error; err != nil {
+			mq := tx.Select("team_id, user_id").Where("user_id = ?", user.ID)
+			if tx.Dialector.Name() != "sqlite" {
+				mq = mq.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			if err := mq.Find(&memberships).Error; err != nil {
 				return err
 			}
-			if len(memberships) == 1 {
-				auditTeamID = memberships[0].TeamID
-				if err := lockTeamRowForUpdate(tx, auditTeamID); err != nil {
-					return err
+			var exactTeams []string
+			for _, m := range memberships {
+				if m.UserID == user.ID {
+					exactTeams = append(exactTeams, m.TeamID)
 				}
+			}
+			if len(exactTeams) != 1 || exactTeams[0] != auditTeamID {
+				auditTeamID = ""
 			}
 		}
 
 		var existing ShareSessionCollabModel
 		qerr := tx.First(&existing, "share_id = ?", sc.ID).Error
 		if qerr == nil {
+			if existing.ShareID != sc.ID {
+				return &httpStatusError{code: http.StatusNotFound, message: "share not found"}
+			}
 			existing.Mode = mode
 			existing.AllowApprovalTierA = allowA
 			existing.AllowApprovalTierB = allowB
@@ -1255,6 +1485,9 @@ func (s *Server) handleListTeamConnectors(w http.ResponseWriter, r *http.Request
 	}
 	byProvider := make(map[string]TeamConnectorSecretModel, len(rows))
 	for _, row := range rows {
+		if row.TeamID != teamID {
+			continue
+		}
 		byProvider[row.Provider] = row
 	}
 
@@ -1303,6 +1536,12 @@ func (s *Server) handlePutTeamConnectorSecret(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Pre-check membership outside the write transaction to avoid non-member lock contention on teams.id.
+	if _, err := requireTeamMemberTx(s.readerDB(), teamID, user.ID); err != nil {
+		writeStatusError(w, err, "failed to verify team membership")
+		return
+	}
+
 	sealed, err := s.sealConnectorSecret(teamID, provider, secret)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to protect signing secret")
@@ -1310,7 +1549,7 @@ func (s *Server) handlePutTeamConnectorSecret(w http.ResponseWriter, r *http.Req
 	}
 
 	now := s.nowUTC()
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := lockTeamRowForUpdate(tx, teamID); err != nil {
 			return err
 		}
@@ -1325,6 +1564,9 @@ func (s *Server) handlePutTeamConnectorSecret(w http.ResponseWriter, r *http.Req
 		var existing TeamConnectorSecretModel
 		qerr := tx.First(&existing, "team_id = ? AND provider = ?", teamID, provider).Error
 		if qerr == nil {
+			if existing.TeamID != teamID || existing.Provider != provider {
+				return &httpStatusError{code: http.StatusNotFound, message: "team not found"}
+			}
 			if err := tx.Model(&TeamConnectorSecretModel{}).
 				Where("id = ?", existing.ID).
 				Updates(map[string]any{
@@ -1395,25 +1637,25 @@ func isASCIIUnsignedInt(s string) bool {
 	return true
 }
 
-func absInt64Diff(a, b int64) int64 {
+func absInt64Diff(a, b int64) uint64 {
 	if a >= b {
-		return a - b
+		return uint64(a) - uint64(b)
 	}
-	return b - a
+	return uint64(b) - uint64(a)
 }
 
-// VerifySlackWebhookSignature checks X-Slack-Request-Timestamp (<= 300s skew) and
-// X-Slack-Signature ("v0=<64 hex>") using hmac.Equal over "v0:<ts>:<body>".
+// VerifySlackWebhookSignature checks X-Slack-Request-Timestamp (strict unsigned ASCII digits,
+// no leading/trailing whitespace, <= 300s skew) and X-Slack-Signature ("v0=<64 hex>")
+// using hmac.Equal over "v0:<ts>:<body>".
 func VerifySlackWebhookSignature(secret, rawTimestamp, rawSignature string, body []byte, now time.Time) (int64, error) {
-	tsStr := strings.TrimSpace(rawTimestamp)
-	if !isASCIIUnsignedInt(tsStr) {
+	if !isASCIIUnsignedInt(rawTimestamp) {
 		return 0, errors.New("invalid slack timestamp")
 	}
-	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	ts, err := strconv.ParseInt(rawTimestamp, 10, 64)
 	if err != nil || ts <= 0 {
 		return 0, errors.New("invalid slack timestamp")
 	}
-	if absInt64Diff(now.UTC().Unix(), ts) > int64(maxConnectorReplaySkew.Seconds()) {
+	if absInt64Diff(now.UTC().Unix(), ts) > uint64(maxConnectorReplaySkew.Seconds()) {
 		return 0, aiops.ErrWebhookTimestampSkew
 	}
 
@@ -1432,7 +1674,7 @@ func VerifySlackWebhookSignature(secret, rawTimestamp, rawSignature string, body
 
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte("v0:"))
-	_, _ = mac.Write([]byte(tsStr))
+	_, _ = mac.Write([]byte(rawTimestamp))
 	_, _ = mac.Write([]byte{':'})
 	_, _ = mac.Write(body)
 	expected := mac.Sum(nil)
@@ -1466,7 +1708,7 @@ func verifyLinearWebhookTimestamp(rawTS int64, now time.Time) (int64, error) {
 	if rawTS <= 0 {
 		return 0, aiops.ErrWebhookTimestampSkew
 	}
-	maxSkewSec := int64(maxConnectorReplaySkew.Seconds())
+	maxSkewSec := uint64(maxConnectorReplaySkew.Seconds())
 	if rawTS >= 1_000_000_000_000 {
 		if absInt64Diff(now.UTC().UnixMilli(), rawTS) > maxSkewSec*1000 {
 			return 0, aiops.ErrWebhookTimestampSkew
@@ -1484,7 +1726,10 @@ func (s *Server) loadConnectorSecret(teamID, provider string) (string, bool) {
 		return "", false
 	}
 	var rec TeamConnectorSecretModel
-	if err := s.readerDB().Select("signing_secret").First(&rec, "team_id = ? AND provider = ?", teamID, provider).Error; err != nil {
+	if err := s.readerDB().Select("team_id, provider, signing_secret").First(&rec, "team_id = ? AND provider = ?", teamID, provider).Error; err != nil {
+		return "", false
+	}
+	if rec.TeamID != teamID || rec.Provider != provider {
 		return "", false
 	}
 	plain, err := s.openConnectorSecret(teamID, provider, rec.SigningSecret)
@@ -1532,7 +1777,7 @@ func isSlackApprovalBypassAttempt(payloadType, command, action, text string) boo
 
 func (s *Server) recordConnectorAuditEvent(teamID, provider, auditAction, status, summary string, now time.Time) error {
 	nowMs := now.UTC().UnixMilli()
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	return runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		if err := lockTeamRowForUpdate(tx, teamID); err != nil {
 			return err
 		}
@@ -1575,9 +1820,10 @@ func (s *Server) handleSlackConnectorEvents(w http.ResponseWriter, r *http.Reque
 	}
 
 	now := s.nowUTC()
+	rawTS := r.Header.Get("X-Slack-Request-Timestamp")
 	ts, verr := VerifySlackWebhookSignature(
 		secret,
-		r.Header.Get("X-Slack-Request-Timestamp"),
+		rawTS,
 		r.Header.Get("X-Slack-Signature"),
 		body,
 		now,
@@ -1628,20 +1874,24 @@ func (s *Server) handleSlackConnectorEvents(w http.ResponseWriter, r *http.Reque
 	}
 
 	eventID := strings.TrimSpace(payload.EventID)
-	if eventID != "" {
-		if len(eventID) > 128 || hasControlChars(eventID) {
-			writeError(w, http.StatusBadRequest, "invalid slack event_id")
-			return
+	if len(eventID) > 128 || hasControlChars(eventID) {
+		writeError(w, http.StatusBadRequest, "invalid slack event_id")
+		return
+	}
+	if s.webhookReplay != nil {
+		replayKey := ""
+		if eventID != "" {
+			replayKey = "ev:" + eventID
+		} else {
+			replayKey = sha256HexDigest([]byte(rawTS), []byte{':'}, body)
 		}
-		if s.webhookReplay != nil {
-			if rerr := s.webhookReplay.CheckAndRemember("connector:slack:"+teamID, eventID, ts, now); rerr != nil {
-				if errors.Is(rerr, aiops.ErrWebhookTimestampSkew) {
-					writeError(w, http.StatusUnauthorized, "invalid connector signature")
-					return
-				}
-				writeError(w, http.StatusConflict, "replayed slack event delivery")
+		if rerr := s.webhookReplay.CheckAndRemember("connector:slack:"+teamID, replayKey, ts, now); rerr != nil {
+			if errors.Is(rerr, aiops.ErrWebhookTimestampSkew) {
+				writeError(w, http.StatusUnauthorized, "invalid connector signature")
 				return
 			}
+			writeError(w, http.StatusConflict, "replayed slack event delivery")
+			return
 		}
 	}
 
@@ -1744,13 +1994,24 @@ func (s *Server) handleLinearConnectorWebhook(w http.ResponseWriter, r *http.Req
 	}
 
 	deliveryID := strings.TrimSpace(r.Header.Get("Linear-Delivery"))
-	if deliveryID != "" {
-		if len(deliveryID) > 128 || hasControlChars(deliveryID) {
-			writeError(w, http.StatusBadRequest, "invalid linear delivery header")
+	if len(deliveryID) > 128 || hasControlChars(deliveryID) {
+		writeError(w, http.StatusBadRequest, "invalid linear delivery header")
+		return
+	}
+	if s.webhookReplay != nil {
+		// Linear-Signature signs the body only (not HTTP headers), so always enforce a
+		// deterministic body-digest replay key FIRST before tracking the unsigned header.
+		bodyKey := sha256HexDigest(body)
+		if rerr := s.webhookReplay.CheckAndRemember("connector:linear:"+teamID, bodyKey, tsSec, now); rerr != nil {
+			if errors.Is(rerr, aiops.ErrWebhookTimestampSkew) {
+				writeError(w, http.StatusUnauthorized, "invalid or stale webhook timestamp")
+				return
+			}
+			writeError(w, http.StatusConflict, "replayed linear webhook delivery")
 			return
 		}
-		if s.webhookReplay != nil {
-			if rerr := s.webhookReplay.CheckAndRemember("connector:linear:"+teamID, deliveryID, tsSec, now); rerr != nil {
+		if deliveryID != "" {
+			if rerr := s.webhookReplay.CheckAndRemember("connector:linear:"+teamID, "hdr:"+deliveryID, tsSec, now); rerr != nil {
 				if errors.Is(rerr, aiops.ErrWebhookTimestampSkew) {
 					writeError(w, http.StatusUnauthorized, "invalid or stale webhook timestamp")
 					return

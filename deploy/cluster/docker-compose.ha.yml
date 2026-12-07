@@ -18,6 +18,12 @@
 
 name: airtty-ha
 
+x-airtty-build: &airtty-build
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile.server
+  image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+
 x-airtty-security: &airtty-security
   user: "65532:65532"
   read_only: true
@@ -81,12 +87,8 @@ services:
           memory: 2G
 
   airtty-server-primary:
-    build:
-      context: ../..
-      dockerfile: deploy/docker/Dockerfile.server
-    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    <<: [*airtty-build, *airtty-security]
     restart: unless-stopped
-    <<: *airtty-security
     depends_on:
       mysql:
         condition: service_healthy
@@ -118,9 +120,8 @@ services:
           memory: 1G
 
   airtty-server-secondary:
-    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    <<: [*airtty-build, *airtty-security]
     restart: unless-stopped
-    <<: *airtty-security
     depends_on:
       mysql:
         condition: service_healthy
@@ -147,12 +148,13 @@ services:
           memory: 1G
 
   airtty-relay-us-west:
-    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    <<: [*airtty-build, *airtty-security]
     restart: unless-stopped
-    <<: *airtty-security
     depends_on:
       mysql:
         condition: service_healthy
+      airtty-server-primary:
+        condition: service_started
     environment:
       <<: *airtty-db-env
       SSHMON_LISTEN: ":8090"
@@ -174,12 +176,13 @@ services:
           memory: 512M
 
   airtty-relay-eu-central:
-    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    <<: [*airtty-build, *airtty-security]
     restart: unless-stopped
-    <<: *airtty-security
     depends_on:
       mysql:
         condition: service_healthy
+      airtty-server-primary:
+        condition: service_started
     environment:
       <<: *airtty-db-env
       SSHMON_LISTEN: ":8090"

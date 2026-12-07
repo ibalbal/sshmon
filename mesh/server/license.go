@@ -371,6 +371,9 @@ func (s LicenseStatus) AllowsTeamFeatures() bool {
 	if !s.Valid {
 		return false
 	}
+	if s.State != LicenseStateActive && s.State != LicenseStateExpiredGrace {
+		return false
+	}
 	return s.Tier == LicenseTierTeam || s.Tier == LicenseTierEnterprise
 }
 

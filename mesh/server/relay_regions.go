@@ -18,7 +18,8 @@ import (
 
 var (
 	relayRegionCodeRegex = regexp.MustCompile(`^[a-z]{2,8}(-[a-z0-9]{1,12}){0,3}$`)
-	relayHostnameRegex   = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	// Require at least two DNS labels so single-label internal cluster names (e.g. mysql, redis, kubernetes) are rejected.
+	relayHostnameRegex = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
 	nonPublicRelayPrefixes = []netip.Prefix{
 		netip.MustParsePrefix("0.0.0.0/8"),
@@ -28,14 +29,41 @@ var (
 		netip.MustParsePrefix("169.254.0.0/16"), // link-local / cloud metadata
 		netip.MustParsePrefix("172.16.0.0/12"),
 		netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"), // RFC 5737 TEST-NET-1
 		netip.MustParsePrefix("192.168.0.0/16"),
-		netip.MustParsePrefix("224.0.0.0/4"), // multicast
-		netip.MustParsePrefix("240.0.0.0/4"), // reserved / broadcast
+		netip.MustParsePrefix("198.18.0.0/15"),   // RFC 2544 benchmarking
+		netip.MustParsePrefix("198.51.100.0/24"), // RFC 5737 TEST-NET-2
+		netip.MustParsePrefix("203.0.113.0/24"),  // RFC 5737 TEST-NET-3
+		netip.MustParsePrefix("224.0.0.0/4"),     // multicast
+		netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
+		netip.MustParsePrefix("::/96"),           // deprecated IPv4-compatible IPv6 (e.g. ::127.0.0.1)
 		netip.MustParsePrefix("::/128"),
 		netip.MustParsePrefix("::1/128"),
-		netip.MustParsePrefix("fc00::/7"),  // IPv6 ULA
-		netip.MustParsePrefix("fe80::/10"), // IPv6 link-local
-		netip.MustParsePrefix("ff00::/8"),  // IPv6 multicast
+		netip.MustParsePrefix("::ffff:0:0/96"),   // IPv4-mapped IPv6
+		netip.MustParsePrefix("::ffff:0:0:0/96"), // RFC 2765 IPv4-translated IPv6
+		netip.MustParsePrefix("64:ff9b::/96"),    // RFC 6052 NAT64 well-known prefix
+		netip.MustParsePrefix("64:ff9b:1::/48"),  // RFC 8215 NAT64 local-use prefix
+		netip.MustParsePrefix("100::/64"),        // RFC 6666 discard-only
+		netip.MustParsePrefix("2001::/32"),       // RFC 4380 Teredo
+		netip.MustParsePrefix("2001:db8::/32"),   // RFC 3849 documentation
+		netip.MustParsePrefix("2002::/16"),       // RFC 3056 6to4
+		netip.MustParsePrefix("fc00::/7"),        // IPv6 ULA
+		netip.MustParsePrefix("fe80::/10"),       // IPv6 link-local
+		netip.MustParsePrefix("fec0::/10"),       // deprecated site-local IPv6
+		netip.MustParsePrefix("ff00::/8"),        // IPv6 multicast
+	}
+
+	blockedRelayHostSuffixes = []string{
+		".localhost",
+		".local",
+		".internal",
+		".home.arpa",
+		".metadata.goog",
+		".svc",
+		".cluster.local",
+		".lan",
+		".corp",
+		".intranet",
 	}
 )
 
@@ -57,11 +85,36 @@ func isPublicRelayIP(addr netip.Addr) bool {
 	return true
 }
 
+func isAllASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIHexPrefixed(s string) bool {
+	if len(s) < 3 || !strings.HasPrefix(s, "0x") {
+		return false
+	}
+	for i := 2; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
 func isSuspiciousNumericHost(host string) bool {
 	if host == "" {
 		return true
 	}
-	if strings.HasPrefix(host, "0x") || isASCIIUnsignedInt(host) {
+	if isASCIIHexPrefixed(host) || isAllASCIIDigits(host) {
 		return true
 	}
 	labels := strings.Split(host, ".")
@@ -70,40 +123,75 @@ func isSuspiciousNumericHost(host string) bool {
 		if lbl == "" {
 			return true
 		}
-		if strings.HasPrefix(lbl, "0x") {
-			for i := 2; i < len(lbl); i++ {
-				c := lbl[i]
-				if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-					allNumeric = false
-					break
-				}
-			}
-			continue
-		}
-		if !isASCIIUnsignedInt(lbl) {
+		if !isAllASCIIDigits(lbl) && !isASCIIHexPrefixed(lbl) {
 			allNumeric = false
-			break
 		}
 	}
-	return allNumeric
+	if allNumeric {
+		return true
+	}
+	last := labels[len(labels)-1]
+	return isAllASCIIDigits(last) || isASCIIHexPrefixed(last)
+}
+
+func isBlockedRelayHostname(host string) bool {
+	if host == "localhost" || host == "metadata" || host == "metadata.goog" {
+		return true
+	}
+	for _, suffix := range blockedRelayHostSuffixes {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateRelayHost(rawHost string) (string, error) {
-	host := strings.ToLower(strings.TrimSuffix(strings.Trim(strings.TrimSpace(rawHost), "[]"), "."))
-	if host == "" || len(host) > 191 || hasControlChars(host) || strings.ContainsAny(host, " \t/@?#:") {
-		// Re-allow colons strictly for valid IPv6 literals below.
-		trimmed := strings.Trim(strings.TrimSpace(rawHost), "[]")
-		if addr, err := netip.ParseAddr(trimmed); err == nil {
-			if !isPublicRelayIP(addr) {
-				return "", errors.New("relay host must not target loopback, private, link-local, or reserved IP ranges")
-			}
-			return addr.Unmap().String(), nil
-		}
+	trimmed := strings.TrimSpace(rawHost)
+	if trimmed == "" || len(trimmed) > 191 || hasControlChars(trimmed) || !utf8.ValidString(trimmed) {
 		return "", errors.New("invalid relay host")
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
-		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") ||
-		strings.HasSuffix(host, ".home.arpa") || host == "metadata" {
+	bracketed := false
+	if strings.HasPrefix(trimmed, "[") || strings.HasSuffix(trimmed, "]") {
+		if !(strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]")) {
+			return "", errors.New("invalid bracketed relay host")
+		}
+		trimmed = trimmed[1 : len(trimmed)-1]
+		if trimmed == "" || strings.ContainsAny(trimmed, "[]") {
+			return "", errors.New("invalid bracketed relay host")
+		}
+		bracketed = true
+	} else if strings.ContainsAny(trimmed, "[]") {
+		return "", errors.New("invalid relay host brackets")
+	}
+
+	if bracketed {
+		addr, err := netip.ParseAddr(trimmed)
+		if err != nil || !addr.Is6() {
+			return "", errors.New("bracketed relay host must be a valid IPv6 literal")
+		}
+		if !isPublicRelayIP(addr) {
+			return "", errors.New("relay host must not target loopback, private, link-local, or reserved IP ranges")
+		}
+		return addr.Unmap().String(), nil
+	}
+
+	if strings.ContainsRune(trimmed, ':') {
+		addr, err := netip.ParseAddr(trimmed)
+		if err != nil {
+			return "", errors.New("invalid relay host")
+		}
+		if !isPublicRelayIP(addr) {
+			return "", errors.New("relay host must not target loopback, private, link-local, or reserved IP ranges")
+		}
+		return addr.Unmap().String(), nil
+	}
+
+	host := strings.ToLower(strings.TrimSuffix(trimmed, "."))
+	if host == "" || strings.ContainsAny(host, " \t/@?#") {
+		return "", errors.New("invalid relay host")
+	}
+	if isBlockedRelayHostname(host) {
 		return "", errors.New("relay host must be a publicly routable hostname or IP")
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
@@ -116,17 +204,20 @@ func validateRelayHost(rawHost string) (string, error) {
 		return "", errors.New("non-canonical numeric IP hosts are not allowed")
 	}
 	if !relayHostnameRegex.MatchString(host) {
-		return "", errors.New("invalid relay hostname")
+		return "", errors.New("relay hostname must be a valid multi-label DNS name")
 	}
 	return host, nil
 }
 
 // ValidateRelayEndpointURL enforces strict https:// or wss:// scheme, rejects embedded userinfo,
-// fragments, control characters, and SSRF targets (loopback/private/link-local/CGNAT/reserved IPs).
+// queries, fragments, control characters, and SSRF targets (loopback/private/link-local/CGNAT/reserved IPs).
 func ValidateRelayEndpointURL(raw string) (string, error) {
 	cleaned := strings.TrimSpace(raw)
 	if cleaned == "" || len(cleaned) > 512 || !utf8.ValidString(cleaned) || hasUnicodeControlOrLineSep(cleaned) {
 		return "", errors.New("endpointUrl must be a valid https:// or wss:// URL (max 512 bytes)")
+	}
+	if strings.ContainsAny(cleaned, "?#") {
+		return "", errors.New("endpointUrl must not include a query string or fragment")
 	}
 	u, err := url.Parse(cleaned)
 	if err != nil {
@@ -142,8 +233,8 @@ func ValidateRelayEndpointURL(raw string) (string, error) {
 	if u.Host == "" {
 		return "", errors.New("endpointUrl host is required")
 	}
-	if u.Fragment != "" {
-		return "", errors.New("endpointUrl must not include a fragment")
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("endpointUrl must not include a query string or fragment")
 	}
 	if portStr := u.Port(); portStr != "" {
 		p, perr := strconv.Atoi(portStr)
@@ -291,15 +382,20 @@ func (s *Server) handleAdminCreateRelay(w http.ResponseWriter, r *http.Request, 
 		UpdatedAt:      now,
 	}
 
-	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+	txErr := runSerializedTeamTx(s.db, func(tx *gorm.DB) error {
 		// Serialize concurrent multi-region creation on MySQL/InnoDB using the singleton settings row.
+		// Fail closed on lock-wait timeout, deadlock, or missing singleton row.
 		if tx.Dialector.Name() != "sqlite" {
 			var st ServerSettingModel
-			_ = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&st, "id = ?", 1).Error
+			if lerr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").First(&st, "id = ?", 1).Error; lerr != nil {
+				return lerr
+			}
 		}
 		var dup RelayRegionModel
-		if err := tx.Select("id").Where("region_code = ?", regionCode).First(&dup).Error; err == nil {
-			return &httpStatusError{code: http.StatusConflict, message: "relay regionCode already exists"}
+		if err := tx.Select("id, region_code").Where("region_code = ?", regionCode).First(&dup).Error; err == nil {
+			if dup.RegionCode == regionCode {
+				return &httpStatusError{code: http.StatusConflict, message: "relay regionCode already exists"}
+			}
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -337,13 +433,33 @@ func (s *Server) handleAdminDeleteRelay(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusBadRequest, "invalid relay id")
 		return
 	}
-	res := s.db.Delete(&RelayRegionModel{}, "id = ?", relayID)
-	if res.Error != nil {
-		writeError(w, http.StatusInternalServerError, "failed to delete relay region")
-		return
-	}
-	if res.RowsAffected == 0 {
-		writeError(w, http.StatusNotFound, "relay region not found")
+	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+		var existing RelayRegionModel
+		q := tx.Select("id")
+		if tx.Dialector.Name() != "sqlite" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := q.First(&existing, "id = ?", relayID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return &httpStatusError{code: http.StatusNotFound, message: "relay region not found"}
+			}
+			return err
+		}
+		// Enforce exact case-sensitive match under case-insensitive MySQL collations (utf8mb4_0900_ai_ci).
+		if existing.ID != relayID {
+			return &httpStatusError{code: http.StatusNotFound, message: "relay region not found"}
+		}
+		res := tx.Delete(&RelayRegionModel{}, "id = ?", existing.ID)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return &httpStatusError{code: http.StatusNotFound, message: "relay region not found"}
+		}
+		return nil
+	})
+	if txErr != nil {
+		writeStatusError(w, txErr, "failed to delete relay region")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})

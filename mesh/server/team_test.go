@@ -8,8 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -500,6 +502,9 @@ func TestAuditChainVerifyTamperGapExportAndConcurrency(t *testing.T) {
 	}
 	if cd := rExp.Header.Get("Content-Disposition"); cd != `attachment; filename="airtty-audit.ndjson"` {
 		t.Fatalf("unexpected Content-Disposition: %q", cd)
+	}
+	if nosniff := rExp.Header.Get("X-Content-Type-Options"); nosniff != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options: nosniff, got %q", nosniff)
 	}
 	lines := strings.Split(strings.TrimSuffix(string(rawExp), "\n"), "\n")
 	if len(lines) != expectedTotal {
@@ -1070,8 +1075,390 @@ func TestConnectorSlackAndLinearSecurityAndAudit(t *testing.T) {
 			}
 		}
 	}
+	// Verify final audit chain passes, then add tests for reviewer #260 fixes below.
 	var verify AuditChainVerifyResult
 	if code := e.doJSON(http.MethodGet, "/api/v1/teams/"+teamID+"/audit/verify", aliceTok, nil, &verify); code != http.StatusOK || !verify.Valid {
 		t.Fatalf("expected valid audit chain after connector events, got %d %+v", code, verify)
+	}
+}
+
+func TestTeamCaseSensitiveIDGuardsAndDeadlockRetry(t *testing.T) {
+	e := newOfflineTestEnv(t, func(cfg *Config) {
+		cfg.AdminUser = "caseadmin"
+		cfg.AdminPass = "AdminPass!12345"
+	})
+	now := time.UnixMilli(1_765_600_000_000).UTC()
+	e.srv.SetClockForTest(func() time.Time { return now })
+	installTestLicenseTier(t, e.srv, LicenseTierTeam, now, now.Add(30*24*time.Hour))
+
+	// LicenseStatus state guard: free_default state must fail closed even if tier field is mutated.
+	if (LicenseStatus{Valid: true, Tier: LicenseTierTeam, State: LicenseStateFreeDefault}).AllowsTeamFeatures() {
+		t.Fatalf("expected AllowsTeamFeatures=false for unexpected free_default state")
+	}
+
+	// absInt64Diff overflow safety with math.MinInt64 / pre-1970 timestamps.
+	if got := absInt64Diff(math.MinInt64, 1); got != uint64(math.MaxInt64)+2 {
+		t.Fatalf("absInt64Diff overflow: got %d", got)
+	}
+
+	// Verify runSerializedTeamTx retries Error 1213 & audit seq unique conflicts, but not httpStatusError.
+	attempts := 0
+	err := runSerializedTeamTx(e.srv.db, func(tx *gorm.DB) error {
+		attempts++
+		if attempts < 3 {
+			return errors.New("Error 1213 (40001): Deadlock found when trying to get lock; try restarting transaction")
+		}
+		return nil
+	})
+	if err != nil || attempts != 3 {
+		t.Fatalf("expected deadlock retry to succeed on attempt 3, err=%v attempts=%d", err, attempts)
+	}
+	attempts = 0
+	err = runSerializedTeamTx(e.srv.db, func(tx *gorm.DB) error {
+		attempts++
+		return &httpStatusError{code: http.StatusConflict, message: "already exists"}
+	})
+	if err == nil || attempts != 1 {
+		t.Fatalf("expected httpStatusError not retried, err=%v attempts=%d", err, attempts)
+	}
+
+	// Simulate MySQL utf8mb4_0900_ai_ci case-insensitive matching via SQLite COLLATE NOCASE tables
+	// to prove every Go exact-ID guard rejects uppercase UUID lookups at runtime.
+	nocaseDB, err := OpenDB("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open nocase sqlite: %v", err)
+	}
+	defer closeGormDB(nocaseDB)
+	stmts := []string{
+		`DROP TABLE teams`,
+		`CREATE TABLE teams (id varchar(64) PRIMARY KEY COLLATE NOCASE, name varchar(128) NOT NULL, slug varchar(64) NOT NULL, created_by_user_id varchar(64) NOT NULL, created_at_ms integer NOT NULL, created_at datetime NOT NULL, updated_at datetime NOT NULL)`,
+		`DROP TABLE team_members`,
+		`CREATE TABLE team_members (id varchar(64) PRIMARY KEY COLLATE NOCASE, team_id varchar(64) NOT NULL COLLATE NOCASE, user_id varchar(64) NOT NULL COLLATE NOCASE, role varchar(32) NOT NULL, added_by_user_id varchar(64) NOT NULL, created_at_ms integer NOT NULL, created_at datetime NOT NULL, updated_at datetime NOT NULL)`,
+		`DROP TABLE team_audit_logs`,
+		`CREATE TABLE team_audit_logs (id varchar(64) PRIMARY KEY COLLATE NOCASE, team_id varchar(64) NOT NULL COLLATE NOCASE, seq integer NOT NULL, actor_user_id varchar(64) NOT NULL, actor_username varchar(64) NOT NULL DEFAULT '', action varchar(64) NOT NULL, target_type varchar(64) NOT NULL DEFAULT '', target_id varchar(64) NOT NULL DEFAULT '', summary_redacted varchar(1024) NOT NULL DEFAULT '', prev_hash varchar(64) NOT NULL, entry_hash varchar(64) NOT NULL, created_at_ms integer NOT NULL, created_at datetime NOT NULL)`,
+		`DROP TABLE team_connector_secrets`,
+		`CREATE TABLE team_connector_secrets (id varchar(64) PRIMARY KEY COLLATE NOCASE, team_id varchar(64) NOT NULL COLLATE NOCASE, provider varchar(32) NOT NULL COLLATE NOCASE, signing_secret varchar(1024) NOT NULL, last_event_at_ms integer NOT NULL DEFAULT 0, last_status varchar(64) NOT NULL DEFAULT '', created_at datetime NOT NULL, updated_at datetime NOT NULL)`,
+		`DROP TABLE share_codes`,
+		`CREATE TABLE share_codes (id varchar(64) PRIMARY KEY COLLATE NOCASE, code varchar(32) NOT NULL, node_id varchar(64) NOT NULL, owner_user_id varchar(64) NOT NULL COLLATE NOCASE, note varchar(512), allow_host_metrics boolean NOT NULL DEFAULT false, allow_host_pty boolean NOT NULL DEFAULT false, allow_host_ssh boolean NOT NULL DEFAULT false, host_ssh_port integer NOT NULL DEFAULT 0, allow_local_forwards boolean NOT NULL DEFAULT false, local_forward_ports_json text, subnet_policy_json text, max_uses integer NOT NULL DEFAULT 0, used_count integer NOT NULL DEFAULT 0, max_sessions integer NOT NULL DEFAULT 0, expires_at datetime, revoked_at datetime, created_at datetime NOT NULL, updated_at datetime NOT NULL)`,
+		`DROP TABLE relay_regions`,
+		`CREATE TABLE relay_regions (id varchar(64) PRIMARY KEY COLLATE NOCASE, region_code varchar(64) NOT NULL COLLATE NOCASE, display_name varchar(128) NOT NULL, endpoint_url varchar(512) NOT NULL, udp_relay_host varchar(191) NOT NULL DEFAULT '', udp_relay_port integer NOT NULL DEFAULT 0, weight integer NOT NULL DEFAULT 100, healthy boolean NOT NULL DEFAULT false, active_sessions integer NOT NULL DEFAULT 0, rtt_ms_hint integer NOT NULL DEFAULT 0, updated_at_ms integer NOT NULL, created_at datetime NOT NULL, updated_at datetime NOT NULL)`,
+	}
+	for _, st := range stmts {
+		if err := nocaseDB.Exec(st).Error; err != nil {
+			t.Fatalf("exec %q: %v", st, err)
+		}
+	}
+	lowerTeamID := "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"
+	upperTeamID := strings.ToUpper(lowerTeamID)
+	lowerUserID := "cccccccc-1111-2222-3333-dddddddddddd"
+	upperUserID := strings.ToUpper(lowerUserID)
+	if err := nocaseDB.Create(&TeamModel{
+		ID: lowerTeamID, Name: "Case Team", Slug: "case-team",
+		CreatedByUserID: lowerUserID, CreatedAtMs: now.UnixMilli(), CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := nocaseDB.Create(&TeamMemberModel{
+		ID: "mem-lower-1", TeamID: lowerTeamID, UserID: lowerUserID, Role: TeamRoleOwner,
+		AddedByUserID: lowerUserID, CreatedAtMs: now.UnixMilli(), CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := appendGenesisTeamAuditLogTx(nocaseDB, teamAuditInput{
+		TeamID: lowerTeamID, ActorUserID: lowerUserID, ActorUsername: "alice",
+		Action: "team.created", TargetType: "team", TargetID: lowerTeamID, Summary: "Created", Now: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := e.srv.sealConnectorSecret(lowerTeamID, "slack", "0123456789abcdef012345")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nocaseDB.Create(&TeamConnectorSecretModel{
+		ID: "cs-1", TeamID: lowerTeamID, Provider: "slack", SigningSecret: sealed, CreatedAt: now, UpdatedAt: now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Uppercase teamId must fail exact case check on lockTeamRowForUpdate & requireTeamMemberTx.
+	if err := lockTeamRowForUpdate(nocaseDB, upperTeamID); err == nil {
+		t.Fatalf("lockTeamRowForUpdate must reject uppercase teamId under COLLATE NOCASE")
+	}
+	if _, err := requireTeamMemberTx(nocaseDB, upperTeamID, lowerUserID); err == nil {
+		t.Fatalf("requireTeamMemberTx must reject uppercase teamId under COLLATE NOCASE")
+	}
+	if _, err := requireTeamMemberTx(nocaseDB, lowerTeamID, upperUserID); err == nil {
+		t.Fatalf("requireTeamMemberTx must reject uppercase userId under COLLATE NOCASE")
+	}
+
+	// verifyTeamAuditChain must reject case-mismatched teamId and report firstBrokenSeq >= 1 for seq <= 0.
+	vres, err := verifyTeamAuditChain(nocaseDB, upperTeamID)
+	if err != nil || vres.Valid || vres.FirstBrokenSeq != 1 {
+		t.Fatalf("verifyTeamAuditChain must flag teamId case mismatch: res=%+v err=%v", vres, err)
+	}
+	if err := nocaseDB.Model(&TeamAuditLogModel{}).Where("team_id = ?", lowerTeamID).Update("seq", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	vres, err = verifyTeamAuditChain(nocaseDB, lowerTeamID)
+	if err != nil || vres.Valid || vres.FirstBrokenSeq < 1 {
+		t.Fatalf("verifyTeamAuditChain must report firstBrokenSeq >= 1 for seq <= 0: res=%+v err=%v", vres, err)
+	}
+
+	// loadConnectorSecret must reject uppercase teamId even under COLLATE NOCASE.
+	tmpSrv := &Server{db: nocaseDB, readDB: nocaseDB, serverPrivKey: e.srv.serverPrivKey}
+	if _, ok := tmpSrv.loadConnectorSecret(upperTeamID, "slack"); ok {
+		t.Fatalf("loadConnectorSecret must reject uppercase teamId under COLLATE NOCASE")
+	}
+	if got, ok := tmpSrv.loadConnectorSecret(lowerTeamID, "slack"); !ok || got != "0123456789abcdef012345" {
+		t.Fatalf("loadConnectorSecret failed for exact lowercase teamId: ok=%v", ok)
+	}
+
+	// Relay DELETE with uppercase ID must return 404 under HTTP stack.
+	var adminAuth proto.AuthResponse
+	_ = e.doJSON(http.MethodPost, "/api/v1/auth/login", "", proto.AuthRequest{
+		Username: "caseadmin", Password: "AdminPass!12345",
+	}, &adminAuth)
+	var createdRelay struct {
+		Relay RelayRegionInfo `json:"relay"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/admin/relays", adminAuth.AccessToken, map[string]any{
+		"regionCode": "us-east", "endpointUrl": "https://us-east.relay.example.com",
+	}, &createdRelay); code != http.StatusCreated {
+		t.Fatalf("create relay failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodDelete, "/api/v1/admin/relays/"+strings.ToUpper(createdRelay.Relay.ID), adminAuth.AccessToken, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("expected 404 deleting relay with uppercase ID, got %d", code)
+	}
+}
+
+func TestShareCollabRevokedAndExpiredShareCodes(t *testing.T) {
+	e := newOfflineTestEnv(t, nil)
+	now := time.UnixMilli(1_765_700_000_000).UTC()
+	e.srv.SetClockForTest(func() time.Time { return now })
+
+	aliceTok, _ := registerSnippetTestUser(t, e, "alice-exp", "StrongPass!1234")
+	bobTok, bobID := registerSnippetTestUser(t, e, "bob-exp", "StrongPass!1234")
+	node, _, _ := registerSignedTestNode(t, e, aliceTok, "alice-exp-node")
+
+	// Share 1: mark ShareCodeModel.RevokedAt directly WITHOUT revoking ShareGrantModel (simulates un-cascaded grant).
+	var scRev proto.ShareCodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares", aliceTok, proto.CreateShareRequest{NodeID: node.ID}, &scRev); code != http.StatusOK {
+		t.Fatalf("create share 1 failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares/redeem", bobTok, proto.RedeemShareRequest{Code: scRev.Code}, nil); code != http.StatusOK {
+		t.Fatalf("redeem share 1 failed: %d", code)
+	}
+	revTime := now.Add(-time.Minute)
+	if err := e.srv.db.Model(&ShareCodeModel{}).Where("id = ?", scRev.ID).Update("revoked_at", &revTime).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Grantee gets 404 on BOTH GET and PUT despite non-revoked grant row.
+	if code := e.doJSON(http.MethodGet, "/api/v1/shares/"+scRev.ID+"/collab", bobTok, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("grantee GET revoked share expected 404, got %d", code)
+	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/shares/"+scRev.ID+"/collab", bobTok, map[string]any{
+		"mode": ShareCollabModeCollabApprove,
+	}, nil); code != http.StatusNotFound {
+		t.Fatalf("grantee PUT revoked share expected 404, got %d", code)
+	}
+	// Owner can still inspect (200), but PUT is rejected with 410 Gone.
+	if code := e.doJSON(http.MethodGet, "/api/v1/shares/"+scRev.ID+"/collab", aliceTok, nil, nil); code != http.StatusOK {
+		t.Fatalf("owner GET revoked share expected 200, got %d", code)
+	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/shares/"+scRev.ID+"/collab", aliceTok, map[string]any{
+		"mode": ShareCollabModeCollabApprove, "allowApprovalTierA": true,
+	}, nil); code != http.StatusGone {
+		t.Fatalf("owner PUT revoked share expected 410 Gone, got %d", code)
+	}
+
+	// Share 2: expired ShareCodeModel with non-expired ShareGrantModel row.
+	var scExp proto.ShareCodeInfo
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares", aliceTok, proto.CreateShareRequest{NodeID: node.ID}, &scExp); code != http.StatusOK {
+		t.Fatalf("create share 2 failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/shares/redeem", bobTok, proto.RedeemShareRequest{Code: scExp.Code}, nil); code != http.StatusOK {
+		t.Fatalf("redeem share 2 failed: %d", code)
+	}
+	expTime := now.Add(-time.Second)
+	if err := e.srv.db.Model(&ShareCodeModel{}).Where("id = ?", scExp.ID).Update("expires_at", &expTime).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Ensure grant still has NULL expires_at to confirm ShareCodeModel expiry itself is checked.
+	_ = e.srv.db.Model(&ShareGrantModel{}).Where("share_code_id = ? AND grantee_user_id = ?", scExp.ID, bobID).Update("expires_at", nil).Error
+
+	if code := e.doJSON(http.MethodGet, "/api/v1/shares/"+scExp.ID+"/collab", bobTok, nil, nil); code != http.StatusNotFound {
+		t.Fatalf("grantee GET expired share expected 404, got %d", code)
+	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/shares/"+scExp.ID+"/collab", bobTok, map[string]any{
+		"mode": ShareCollabModeReadonlySpectate,
+	}, nil); code != http.StatusNotFound {
+		t.Fatalf("grantee PUT expired share expected 404, got %d", code)
+	}
+	if code := e.doJSON(http.MethodPut, "/api/v1/shares/"+scExp.ID+"/collab", aliceTok, map[string]any{
+		"mode": ShareCollabModeCollabApprove,
+	}, nil); code != http.StatusGone {
+		t.Fatalf("owner PUT expired share expected 410 Gone, got %d", code)
+	}
+}
+
+func TestRelayRegionExtendedSSRFMatrix(t *testing.T) {
+	blockedURLs := []string{
+		"https://000000000000000000000177.0.0.1/relay",
+		"https://000000000000000000002130706433/relay",
+		"https://relay.12345/relay",
+		"https://relay.0x7f/relay",
+		"https://[::127.0.0.1]/relay",
+		"https://[::ffff:0:127.0.0.1]/relay",
+		"https://[64:ff9b::127.0.0.1]/relay",
+		"https://[64:ff9b:1::10.0.0.1]/relay",
+		"https://[100::1]/relay",
+		"https://[2001::1]/relay",
+		"https://[2001:db8::1]/relay",
+		"https://[2002:7f00:1::1]/relay",
+		"https://[fec0::1]/relay",
+		"https://198.18.0.1/relay",
+		"https://192.0.2.1/relay",
+		"https://198.51.100.1/relay",
+		"https://203.0.113.1/relay",
+		"https://mysql/relay",
+		"https://redis/relay",
+		"https://kubernetes/relay",
+		"https://metadata.goog/computeMetadata/v1/",
+		"https://api.default.svc/relay",
+		"https://api.default.svc.cluster.local/relay",
+		"https://router.lan/relay",
+		"https://git.corp/relay",
+		"https://portal.intranet/relay",
+		"https://us-west.relay.example.com/relay?foo=bar",
+		"https://us-west.relay.example.com/relay?",
+		"https://us-west.relay.example.com/relay#",
+	}
+	for _, u := range blockedURLs {
+		if _, err := ValidateRelayEndpointURL(u); err == nil {
+			t.Fatalf("expected SSRF validator to reject %q", u)
+		}
+	}
+
+	blockedHosts := []string{
+		"[[2606:4700:4700::1111]",
+		"[2606:4700:4700::1111]]",
+		"[1.1.1.1]",
+		"mysql",
+		"metadata.goog",
+		"::127.0.0.1",
+		"64:ff9b::10.0.0.1",
+		"000000000000000000000177.0.0.1",
+	}
+	for _, h := range blockedHosts {
+		if _, err := validateRelayHost(h); err == nil {
+			t.Fatalf("expected validateRelayHost to reject %q", h)
+		}
+	}
+
+	allowedURLs := []string{
+		"https://us-west.relay.example.com/relay",
+		"wss://eu-central.relay.example.com:8443/relay",
+		"https://1.1.1.1/relay",
+		"https://[2606:4700:4700::1111]/relay",
+	}
+	for _, u := range allowedURLs {
+		if _, err := ValidateRelayEndpointURL(u); err != nil {
+			t.Fatalf("expected SSRF validator to allow %q, got error: %v", u, err)
+		}
+	}
+	if norm, err := validateRelayHost("[2606:4700:4700::1111]"); err != nil || norm != "2606:4700:4700::1111" {
+		t.Fatalf("expected valid bracketed public IPv6, got norm=%q err=%v", norm, err)
+	}
+}
+
+func TestConnectorReplayBypassWithoutDeliveryHeadersAndWhitespaceTS(t *testing.T) {
+	e := newOfflineTestEnv(t, nil)
+	now := time.UnixMilli(1_765_800_000_000).UTC()
+	e.srv.SetClockForTest(func() time.Time { return now })
+
+	aliceTok, _ := registerSnippetTestUser(t, e, "alice-replay", "StrongPass!1234")
+	var teamResp struct {
+		Team TeamSummary `json:"team"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/teams", aliceTok, map[string]string{
+		"name": "Replay Ops", "slug": "replay-ops",
+	}, &teamResp); code != http.StatusCreated {
+		t.Fatalf("create team failed: %d", code)
+	}
+	teamID := teamResp.Team.ID
+
+	const slackSec = "slack-replay-secret-0123456789abcd"
+	const linearSec = "linear-replay-secret-0123456789abcd"
+	_ = e.doJSON(http.MethodPut, "/api/v1/teams/"+teamID+"/connectors/slack/secret", aliceTok, map[string]string{"signingSecret": slackSec}, nil)
+	_ = e.doJSON(http.MethodPut, "/api/v1/teams/"+teamID+"/connectors/linear/secret", aliceTok, map[string]string{"signingSecret": linearSec}, nil)
+
+	// VerifySlackWebhookSignature rejects leading/trailing whitespace & future timestamps (>300s).
+	sample := []byte(`{"type":"event_callback"}`)
+	tsStr, sig := signSlackTestRequest(slackSec, now.Unix(), sample)
+	if _, err := VerifySlackWebhookSignature(slackSec, " "+tsStr, sig, sample, now); err == nil {
+		t.Fatalf("expected rejection of leading whitespace in rawTimestamp")
+	}
+	if _, err := VerifySlackWebhookSignature(slackSec, tsStr+" ", sig, sample, now); err == nil {
+		t.Fatalf("expected rejection of trailing whitespace in rawTimestamp")
+	}
+	futTS, futSig := signSlackTestRequest(slackSec, now.Unix()+301, sample)
+	if _, err := VerifySlackWebhookSignature(slackSec, futTS, futSig, sample, now); err == nil {
+		t.Fatalf("expected rejection of future Slack timestamp > 300s")
+	}
+
+	// Slack replay WITHOUT event_id must be blocked on 2nd delivery (409).
+	noIDBody := []byte(`{"type":"event_callback","event":{"type":"message","text":"no event id"}}`)
+	nTS, nSig := signSlackTestRequest(slackSec, now.Unix(), noIDBody)
+	r1, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/slack/events/"+teamID, "", noIDBody, map[string]string{
+		"X-Slack-Request-Timestamp": nTS,
+		"X-Slack-Signature":         nSig,
+	})
+	if r1.StatusCode != http.StatusOK {
+		t.Fatalf("first headerless slack event expected 200, got %d", r1.StatusCode)
+	}
+	r2, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/slack/events/"+teamID, "", noIDBody, map[string]string{
+		"X-Slack-Request-Timestamp": nTS,
+		"X-Slack-Signature":         nSig,
+	})
+	if r2.StatusCode != http.StatusConflict {
+		t.Fatalf("replayed slack event without event_id expected 409, got %d", r2.StatusCode)
+	}
+
+	// Linear replay with STRIPPED or MUTATED unsigned Linear-Delivery header must be blocked (409).
+	linBody := []byte(fmt.Sprintf(`{"action":"create","type":"Issue","webhookTimestamp":%d,"data":{"identifier":"ENG-99","title":"Replay test"}}`, now.UnixMilli()))
+	linSig := signLinearTestRequest(linearSec, linBody)
+	rl1, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/linear/webhook/"+teamID, "", linBody, map[string]string{
+		"Linear-Signature": linSig,
+		"Linear-Delivery":  "orig-deliv-1",
+	})
+	if rl1.StatusCode != http.StatusAccepted {
+		t.Fatalf("first linear delivery expected 202, got %d", rl1.StatusCode)
+	}
+	// Stripped Linear-Delivery:
+	rlStripped, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/linear/webhook/"+teamID, "", linBody, map[string]string{
+		"Linear-Signature": linSig,
+	})
+	if rlStripped.StatusCode != http.StatusConflict {
+		t.Fatalf("linear replay with stripped Linear-Delivery expected 409, got %d", rlStripped.StatusCode)
+	}
+	// Mutated Linear-Delivery:
+	rlMutated, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/linear/webhook/"+teamID, "", linBody, map[string]string{
+		"Linear-Signature": linSig,
+		"Linear-Delivery":  "mutated-deliv-2",
+	})
+	if rlMutated.StatusCode != http.StatusConflict {
+		t.Fatalf("linear replay with mutated Linear-Delivery expected 409, got %d", rlMutated.StatusCode)
+	}
+	// Distinct signed body without Linear-Delivery still accepted once, then rejected on replay.
+	linBody2 := []byte(fmt.Sprintf(`{"action":"update","type":"Issue","webhookTimestamp":%d,"data":{"identifier":"ENG-100","title":"No header"}}`, now.UnixMilli()))
+	linSig2 := signLinearTestRequest(linearSec, linBody2)
+	rlNoHdr1, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/linear/webhook/"+teamID, "", linBody2, map[string]string{
+		"Linear-Signature": linSig2,
+	})
+	rlNoHdr2, _ := doRawHTTP(t, e, http.MethodPost, "/api/v1/connectors/linear/webhook/"+teamID, "", linBody2, map[string]string{
+		"Linear-Signature": linSig2,
+	})
+	if rlNoHdr1.StatusCode != http.StatusAccepted || rlNoHdr2.StatusCode != http.StatusConflict {
+		t.Fatalf("headerless linear replay expected 202 then 409, got %d then %d", rlNoHdr1.StatusCode, rlNoHdr2.StatusCode)
 	}
 }
