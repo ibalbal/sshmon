@@ -1,0 +1,15 @@
+{
+  "type": "message.updated",
+  "properties": {
+    "info": {
+      "id": "msg_01JQ8Z999",
+      "sessionID": "ses_01JQ8M1A2B3C4D5E6F7G8H9J0K",
+      "role": "assistant",
+      "finish": "stop",
+      "time": {
+        "created": 1765070010000,
+        "completed": 1765070015000
+      }
+    }
+  }
+}

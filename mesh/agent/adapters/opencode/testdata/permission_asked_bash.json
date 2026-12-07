@@ -1,0 +1,21 @@
+{
+  "type": "permission.asked",
+  "properties": {
+    "id": "per_01JQ8M7X9A0B1C2D3E4F5G6H7J",
+    "sessionID": "ses_01JQ8M1A2B3C4D5E6F7G8H9J0K",
+    "permission": "bash",
+    "patterns": ["git push origin feature/opencode-adapter"],
+    "metadata": {
+      "command": "git push origin feature/opencode-adapter",
+      "description": "Push feature branch commits to remote"
+    },
+    "always": ["git push *"],
+    "tool": {
+      "messageID": "msg_01JQ8M5Z",
+      "callID": "call_01JQ8M6A"
+    },
+    "time": {
+      "created": 1765070000123
+    }
+  }
+}

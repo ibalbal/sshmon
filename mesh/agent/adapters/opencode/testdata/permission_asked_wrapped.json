@@ -1,0 +1,21 @@
+{
+  "directory": "/Users/alice/workspace/airtty",
+  "payload": {
+    "type": "permission.asked",
+    "properties": {
+      "id": "per_01JQ8N2K4M6P8Q0R2S4T6V8W0X",
+      "sessionID": "ses_01JQ8M1A2B3C4D5E6F7G8H9J0K",
+      "permission": "edit",
+      "patterns": ["/Users/alice/workspace/airtty/mesh/netd/daemon.go"],
+      "metadata": {
+        "filePath": "/Users/alice/workspace/airtty/mesh/netd/daemon.go",
+        "description": "Register OpenCode SSE watcher"
+      },
+      "always": ["/Users/alice/workspace/airtty/mesh/**"],
+      "tool": {
+        "messageID": "msg_01JQ8N1A",
+        "callID": "call_01JQ8N1B"
+      }
+    }
+  }
+}

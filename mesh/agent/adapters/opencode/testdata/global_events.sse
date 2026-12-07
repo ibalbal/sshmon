@@ -1,0 +1,30 @@
+: keepalive heartbeat
+
+id: 1
+event: message
+data: {"payload":{"type":"server.connected","properties":{}}}
+
+id: 2
+data: {"directory":"/repo","payload":{"type":"session.created","properties":{"info":{"id":"ses_01JQ8SSE001","title":"SSE test session","time":{"created":1765070100000}}}}}
+
+: periodic comment
+data: {"payload":{"type":"server.heartbeat","properties":{}}}
+
+id: 3
+data: {"directory":"/repo","payload":{"type":"session.status","properties":{"sessionID":"ses_01JQ8SSE001","status":{"type":"busy"}}}}
+
+id: 4
+event: permission
+data: {"directory":"/repo",
+data:  "payload":{"type":"permission.asked",
+data:  "properties":{"id":"per_01JQ8SSEPERM1","sessionID":"ses_01JQ8SSE001","permission":"bash","patterns":["go test ./..."],"metadata":{"command":"go test ./..."}}}}
+
+id: 5
+data: {"directory":"/repo","payload":{"type":"message.part.updated","properties":{"part":{"type":"text","text":"streaming delta"}}}}
+
+id: 6
+data: {"directory":"/repo","payload":{"type":"permission.replied","properties":{"sessionID":"ses_01JQ8SSE001","requestID":"per_01JQ8SSEPERM1","reply":"always"}}}
+
+id: 7
+data: {"directory":"/repo","payload":{"type":"session.idle","properties":{"sessionID":"ses_01JQ8SSE001"}}}
+

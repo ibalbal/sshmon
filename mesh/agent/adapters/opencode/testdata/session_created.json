@@ -1,0 +1,12 @@
+{
+  "type": "session.created",
+  "properties": {
+    "info": {
+      "id": "ses_01JQ8M1A2B3C4D5E6F7G8H9J0K",
+      "title": "Implement OpenCode SSE adapter",
+      "time": {
+        "created": 1765069990000
+      }
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "opencode",
+    "version": "1.0.5"
+  },
+  "paths": {
+    "/global/event": {
+      "get": {
+        "operationId": "global.event"
+      }
+    },
+    "/session/{id}/permissions/{permissionID}": {
+      "post": {
+        "operationId": "postSessionIdPermissionsPermissionId"
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "id": "opencode",
+  "agentKind": "opencode",
+  "displayName": "OpenCode",
+  "binaryName": "opencode",
+  "minVersion": "1.0.0",
+  "probeArgs": ["--version"],
+  "versionRegex": "(?i)(?:opencode[\\s/]+)?v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
+  "transportMode": "http_sse",
+  "timeoutUnit": "s",
+  "defaultTimeoutSec": 600,
+  "timeoutCeilingSec": 600,
+  "isolationMethod": "embedded_loopback_server",
+  "capabilities": {
+    "blockingApproval": true,
+    "readOnlyEvents": true,
+    "supportsWorkspaceScope": true,
+    "supportsSessionResume": true,
+    "failModeOnTimeout": "fail_closed"
+  },
+  "defaultRiskRules": [
+    {
+      "ruleId": "opencode.read",
+      "toolPattern": "read",
+      "actionKind": "read",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "opencode.glob",
+      "toolPattern": "glob",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "opencode.grep",
+      "toolPattern": "grep",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "opencode.list",
+      "toolPattern": "list",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "opencode.edit",
+      "toolPattern": "edit",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.write",
+      "toolPattern": "write",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.patch",
+      "toolPattern": "patch",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.bash",
+      "toolPattern": "bash",
+      "actionKind": "shell",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.webfetch",
+      "toolPattern": "webfetch",
+      "actionKind": "network",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.websearch",
+      "toolPattern": "websearch",
+      "actionKind": "network",
+      "riskLevel": "low",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "opencode.external_directory",
+      "toolPattern": "external_directory",
+      "actionKind": "edit",
+      "riskLevel": "high",
+      "policyTier": "tier_c_escalate"
+    },
+    {
+      "ruleId": "opencode.doom_loop",
+      "toolPattern": "doom_loop",
+      "actionKind": "other",
+      "riskLevel": "high",
+      "policyTier": "tier_c_escalate"
+    },
+    {
+      "ruleId": "opencode.default",
+      "toolPattern": "*",
+      "actionKind": "other",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "type": "session.error",
+  "properties": {
+    "sessionID": "ses_01JQ8M1A2B3C4D5E6F7G8H9J0K",
+    "error": {
+      "name": "APIError",
+      "data": {
+        "message": "provider auth failed using api_key=sk-ant-api03-secretTokenValue123456"
+      }
+    }
+  }
+}
