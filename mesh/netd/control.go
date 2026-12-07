@@ -138,6 +138,9 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 
 	// Canonical AirTTY Agent Protocol v1 broker & local PTY control endpoints
 	d.registerAgentBrokerRoutes(mux)
+
+	// M2/M3 local worktree, autopilot, and diff control endpoints
+	d.registerWorkspaceControlRoutes(mux)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {

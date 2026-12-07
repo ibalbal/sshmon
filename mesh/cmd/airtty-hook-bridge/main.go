@@ -33,12 +33,13 @@ const (
 )
 
 type bridgeDeps struct {
-	stdin  io.Reader
-	stdout io.Writer
-	stderr io.Writer
-	getenv func(string) string
-	client *http.Client
-	now    func() time.Time
+	stdin    io.Reader
+	stdout   io.Writer
+	stderr   io.Writer
+	getenv   func(string) string
+	client   *http.Client
+	now      func() time.Time
+	registry *agent.Registry
 }
 
 type bridgeDecisionOutput struct {
@@ -187,6 +188,7 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 		workspaceID   string
 		workspaceRoot string
 		cliName       string
+		adapterName   string
 		eventName     string
 		timeout       time.Duration
 	)
@@ -196,31 +198,69 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 	fs.StringVar(&workspaceID, "workspace-id", "", "optional AirTTY workspace identifier (defaults to AIRTTY_WORKSPACE_ID)")
 	fs.StringVar(&workspaceRoot, "workspace-root", "", "optional workspace root path (defaults to AIRTTY_WORKSPACE_ROOT)")
 	fs.StringVar(&cliName, "cli", "other", "agent kind (claude|codex|gemini|agy|opencode|other)")
-	fs.StringVar(&eventName, "event", "", "canonical protocol event kind (e.g. approval.requested, turn.completed)")
+	fs.StringVar(&adapterName, "adapter", "", "official CLI hook adapter dispatch (claude|codex|gemini|agy)")
+	fs.StringVar(&eventName, "event", "", "canonical protocol event kind or adapter hook event (e.g. approval.requested, turn.completed)")
 	fs.DurationVar(&timeout, "timeout", defaultTimeout, "request timeout (e.g. 5m, 30s)")
 
-	rawEventArg := extractRawEventArg(args)
+	rawEventArg := extractRawFlagArg(args, "event")
+	rawAdapterArg := extractRawFlagArg(args, "adapter")
 	if err := fs.Parse(args); err != nil {
 		if shouldFailClosedForEvent(firstNonEmpty(eventName, rawEventArg)) {
-			return writeFailClosedDeny(deps, "", fmt.Sprintf("flag parse error: %v", err))
+			adp := lookupOptionalBridgeAdapter(deps.registry, firstNonEmpty(adapterName, rawAdapterArg))
+			return writeFailClosedForAdapter(deps, adp, nil, "", "", fmt.Sprintf("flag parse error: %v", err))
 		}
 		return exitCodeEventErr
 	}
 
-	kind := proto.AgentEventKind(strings.TrimSpace(eventName))
-	blocking := kind == proto.EventApprovalRequested
+	explicitAdapter := strings.ToLower(strings.TrimSpace(adapterName))
+	var activeAdapter agent.AgentAdapter
 	failClosed := shouldFailClosedForEvent(eventName)
+	token := ""
 	fail := func(msg string) int {
+		safe := sanitizeBridgeMessage(msg, token)
 		if failClosed {
-			return writeFailClosedDeny(deps, "", msg)
+			return writeFailClosedForAdapter(deps, activeAdapter, nil, "", token, safe)
 		}
-		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", msg)
+		fmt.Fprintf(deps.stderr, "airtty-hook-bridge: %s\n", safe)
 		return exitCodeEventErr
 	}
 
-	if !kind.Valid() {
-		return fail(fmt.Sprintf("invalid or missing --event %q", eventName))
+	if explicitAdapter != "" {
+		if !isHookBridgeAdapter(explicitAdapter) {
+			failClosed = true
+			return fail(fmt.Sprintf("unsupported --adapter %q (expected claude|codex|gemini|agy)", adapterName))
+		}
+		adp, rerr := resolveBridgeAdapter(deps.registry, explicitAdapter)
+		if rerr != nil {
+			failClosed = true
+			return fail(fmt.Sprintf("load adapter %q: %v", explicitAdapter, rerr))
+		}
+		activeAdapter = adp
+		cliSet := flagWasSet(fs, "cli")
+		normCLI := strings.ToLower(strings.TrimSpace(cliName))
+		if cliSet && normCLI != "" && normCLI != explicitAdapter {
+			return fail(fmt.Sprintf("--cli %q conflicts with --adapter %q", cliName, explicitAdapter))
+		}
+		cliName = explicitAdapter
 	}
+
+	if strings.TrimSpace(tokenEnv) == "" {
+		tokenEnv = defaultTokenEnv
+	}
+	token = strings.TrimSpace(deps.getenv(tokenEnv))
+
+	if explicitAdapter == "" {
+		kind := proto.AgentEventKind(strings.TrimSpace(eventName))
+		if !kind.Valid() {
+			return fail(fmt.Sprintf("invalid or missing --event %q", eventName))
+		}
+	} else {
+		if _, _, perr := parseAdapterEvent(eventName, nil); perr != nil {
+			failClosed = true
+			return fail(perr.Error())
+		}
+	}
+
 	baseURL, err := validateLoopbackEndpoint(endpoint)
 	if err != nil {
 		return fail(err.Error())
@@ -231,9 +271,6 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 	if strings.TrimSpace(sessionID) == "" {
 		sessionID = strings.TrimSpace(deps.getenv("AIRTTY_SESSION_ID"))
 	}
-	if sessionID == "" {
-		return fail("--session-id is required")
-	}
 	if strings.TrimSpace(workspaceID) == "" {
 		workspaceID = strings.TrimSpace(deps.getenv("AIRTTY_WORKSPACE_ID"))
 	}
@@ -241,13 +278,11 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 		workspaceRoot = strings.TrimSpace(deps.getenv("AIRTTY_WORKSPACE_ROOT"))
 	}
 	agentKind := proto.AgentKind(strings.ToLower(strings.TrimSpace(cliName)))
-	if !agentKind.Valid() || (blocking && agentKind == proto.AgentKindNone) {
+	kind := proto.AgentEventKind(strings.TrimSpace(eventName))
+	blocking := kind == proto.EventApprovalRequested
+	if !agentKind.Valid() || ((blocking || explicitAdapter != "") && agentKind == proto.AgentKindNone) {
 		return fail(fmt.Sprintf("invalid --cli %q", cliName))
 	}
-	if strings.TrimSpace(tokenEnv) == "" {
-		tokenEnv = defaultTokenEnv
-	}
-	token := strings.TrimSpace(deps.getenv(tokenEnv))
 	if token == "" {
 		return fail(fmt.Sprintf("bearer token env %q is empty", tokenEnv))
 	}
@@ -257,6 +292,16 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 		return fail(fmt.Sprintf("read stdin: %v", err))
 	}
 
+	// Auto-route real vendor hook payloads emitted via adapter hook configs
+	// (`--cli claude|codex|gemini|agy`) while preserving generic JSON payloads.
+	if activeAdapter == nil && isHookBridgeAdapter(string(agentKind)) && looksLikeVendorHookPayload(rawStdin) {
+		adp, rerr := resolveBridgeAdapter(deps.registry, string(agentKind))
+		if rerr != nil {
+			return fail(fmt.Sprintf("load adapter %q: %v", agentKind, rerr))
+		}
+		activeAdapter = adp
+	}
+
 	client := deps.client
 	if client == nil {
 		client = newLoopbackHTTPClient(timeout)
@@ -264,6 +309,14 @@ func run(ctx context.Context, args []string, deps bridgeDeps) int {
 
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if activeAdapter != nil {
+		return handleAdapterDispatch(reqCtx, client, activeAdapter, baseURL, token, sessionID, workspaceID, workspaceRoot, eventName, timeout, rawStdin, deps)
+	}
+
+	if sessionID == "" {
+		return fail("--session-id is required")
+	}
 
 	if blocking {
 		return handleBlockingApproval(reqCtx, client, baseURL, token, sessionID, workspaceID, workspaceRoot, agentKind, timeout, rawStdin, deps)
@@ -460,6 +513,10 @@ func postJSON(ctx context.Context, client *http.Client, targetURL, token string,
 
 	resp, err := client.Do(req)
 	if err != nil {
+		var uerr *url.Error
+		if errors.As(err, &uerr) && uerr.Err != nil {
+			return 0, nil, fmt.Errorf("http %s failed: %w", strings.ToLower(strings.TrimSpace(uerr.Op)), uerr.Err)
+		}
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
@@ -478,7 +535,7 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "", fmt.Errorf("invalid --endpoint %q: %w", raw, err)
+		return "", errors.New("invalid --endpoint URL")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("--endpoint scheme must be http or https, got %q", u.Scheme)
@@ -496,7 +553,7 @@ func validateLoopbackEndpoint(raw string) (string, error) {
 	if !strings.EqualFold(host, "localhost") {
 		addr, parseErr := netip.ParseAddr(host)
 		if parseErr != nil || !addr.Unmap().IsLoopback() {
-			return "", fmt.Errorf("--endpoint must target loopback (127.0.0.1, ::1, or localhost), got %q", host)
+			return "", errors.New("--endpoint must target loopback (127.0.0.1, ::1, or localhost)")
 		}
 	}
 	return strings.TrimRight(u.String(), "/"), nil
@@ -554,12 +611,13 @@ func defaultTurnStateForEvent(kind proto.AgentEventKind) proto.TurnState {
 	}
 }
 
-// shouldFailClosedForEvent returns true for approval.requested AND for missing,
-// ambiguous, or unknown event names so flag parse errors or typos fail closed
-// with exit 2 + deny JSON. Only explicitly recognized non-blocking canonical
-// events return exit 1 on failure.
+// shouldFailClosedForEvent returns true for approval.requested (and blocking
+// vendor hook event names) AND for missing, ambiguous, or unknown event names
+// so flag parse errors or typos fail closed with exit 2 + deny JSON. Only
+// explicitly recognized non-blocking events return exit 1 on failure.
 func shouldFailClosedForEvent(name string) bool {
-	kind := proto.AgentEventKind(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	kind := proto.AgentEventKind(trimmed)
 	switch kind {
 	case proto.EventSessionStarted,
 		proto.EventTurnWorking,
@@ -567,28 +625,42 @@ func shouldFailClosedForEvent(name string) bool {
 		proto.EventTurnCompleted,
 		proto.EventTurnFailed:
 		return false
+	}
+	switch trimmed {
+	case "SessionStart", "session_start",
+		"PostToolUse", "AfterTool", "tool_after",
+		"PostToolUseFailure", "Interrupt", "error",
+		"Stop", "AfterAgent", "SessionEnd", "turn_stop",
+		"UserPromptSubmit", "BeforeAgent", "PreInvocation", "PostInvocation", "turn_start",
+		"Notification", "notification",
+		"tool_before":
+		return false
 	default:
 		return true
 	}
 }
 
-func extractRawEventArg(args []string) string {
+func extractRawFlagArg(args []string, name string) string {
+	longFlag := "--" + name
+	shortFlag := "-" + name
+	longEq := longFlag + "="
+	shortEq := shortFlag + "="
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			break
 		}
-		if a == "--event" || a == "-event" {
+		if a == longFlag || a == shortFlag {
 			if i+1 < len(args) {
 				return args[i+1]
 			}
 			return ""
 		}
-		if strings.HasPrefix(a, "--event=") {
-			return strings.TrimPrefix(a, "--event=")
+		if strings.HasPrefix(a, longEq) {
+			return strings.TrimPrefix(a, longEq)
 		}
-		if strings.HasPrefix(a, "-event=") {
-			return strings.TrimPrefix(a, "-event=")
+		if strings.HasPrefix(a, shortEq) {
+			return strings.TrimPrefix(a, shortEq)
 		}
 	}
 	return ""

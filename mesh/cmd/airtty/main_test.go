@@ -424,3 +424,169 @@ func TestRegressionReviewFindingsCLI(t *testing.T) {
 	}
 	_ = decodeEnvelope(t, stdout.String())
 }
+
+func TestDiffCLILocalAndControlIPCAndSkills(t *testing.T) {
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=AirTTY Test",
+			"GIT_AUTHOR_EMAIL=test@airtty.local",
+			"GIT_COMMITTER_NAME=AirTTY Test",
+			"GIT_COMMITTER_EMAIL=test@airtty.local",
+			"GIT_TERMINAL_PROMPT=0",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n\nfunc Hello() string { return \"hi\" }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct local `airtty diff summary --json`.
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{"diff", "summary", "--repo", repo, "--ws", "ws-cli", "--json"}, cliDeps{
+		stdout: &stdout, stderr: &stderr,
+	})
+	if code != exitOK {
+		t.Fatalf("diff summary failed: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if !env.OK {
+		t.Fatalf("expected ok=true: %+v", env)
+	}
+	data := env.Data.(map[string]any)
+	files := data["files"].([]any)
+	if len(files) != 1 || data["daemonConnected"] != false || data["workspaceId"] != "ws-cli" {
+		t.Fatalf("unexpected diff summary data: %+v", data)
+	}
+
+	// Reject leading '-' base ref.
+	stdout.Reset()
+	code = run(context.Background(), []string{"diff", "summary", "--repo", repo, "--base", "--evil", "--json"}, cliDeps{
+		stdout: &stdout, stderr: &stderr,
+	})
+	if code != exitUsage {
+		t.Fatalf("expected exitUsage for --base --evil, got %d", code)
+	}
+
+	// 2. Direct local `airtty diff comments --add`, list, and `diff reply --resolve`.
+	storeFile := filepath.Join(t.TempDir(), "comments.json")
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "comments", "--ws", "ws-cli", "--store", storeFile,
+		"--add", "--file", "app.go", "--line", "3", "--side", "new", "--body", "Add doc comment", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("diff comments --add failed: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	addEnv := decodeEnvelope(t, stdout.String())
+	commentObj := addEnv.Data.(map[string]any)["comment"].(map[string]any)
+	commentID := commentObj["id"].(string)
+	if commentID == "" {
+		t.Fatal("expected generated comment id")
+	}
+
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "reply", "--ws", "ws-cli", "--store", storeFile,
+		"--comment", commentID, "--author", "agent", "--body", "Added doc comment.", "--resolve", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("diff reply failed: code=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+	}
+	repEnv := decodeEnvelope(t, stdout.String())
+	if repEnv.Data.(map[string]any)["comment"].(map[string]any)["status"] != "resolved" {
+		t.Fatalf("expected resolved status: %+v", repEnv.Data)
+	}
+
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "comments", "--ws", "ws-cli", "--store", storeFile, "--status", "open", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("diff comments list failed: code=%d", code)
+	}
+	listEnv := decodeEnvelope(t, stdout.String())
+	if int(listEnv.Data.(map[string]any)["count"].(float64)) != 0 {
+		t.Fatalf("expected 0 open comments, got %+v", listEnv.Data)
+	}
+
+	// 3. Control-IPC mode via --control-url & --control-socket alias (zero TCP binds).
+	var seenPaths []string
+	mockClient := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get(controlTokenHeader) != "tok-ipc-secret" {
+			t.Fatalf("missing control token header")
+		}
+		seenPaths = append(seenPaths, r.Method+" "+r.URL.Path)
+		var body string
+		switch r.URL.Path {
+		case "/v1/diff/summary":
+			body = `{"repoRoot":"/repo","branch":"main","baseRef":"","staged":false,"files":[],"totalAdditions":0,"totalDeletions":0,"truncated":false}`
+		case "/v1/diff/comments":
+			body = `{"workspaceId":"ws-ipc","comments":[]}`
+		case "/v1/diff/reply":
+			body = `{"comment":{"id":"c1","workspaceId":"ws-ipc","filePath":"a.go","side":"new","startLine":1,"endLine":1,"body":"hi","status":"resolved","createdAtUnixMs":1,"updatedAtUnixMs":2,"replies":[{"id":"r1","author":"agent","body":"done","createdAtUnixMs":2}]},"reply":{"id":"r1","author":"agent","body":"done","createdAtUnixMs":2}}`
+		default:
+			return &http.Response{StatusCode: 404, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":"not found"}`))}, nil
+		}
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "summary", "--repo", repo, "--control-url", "http://127.0.0.1:41999", "--control-token", "tok-ipc-secret", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	if code != exitOK {
+		t.Fatalf("ipc diff summary failed: code=%d stdout=%s", code, stdout.String())
+	}
+	if decodeEnvelope(t, stdout.String()).Data.(map[string]any)["daemonConnected"] != true {
+		t.Fatal("expected daemonConnected=true in IPC mode")
+	}
+
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "comments", "--ws", "ws-ipc", "--control-socket", "/tmp/fake.sock", "--control-token", "tok-ipc-secret", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	if code != exitOK {
+		t.Fatalf("ipc diff comments failed: code=%d stdout=%s", code, stdout.String())
+	}
+
+	stdout.Reset()
+	code = run(context.Background(), []string{
+		"diff", "reply", "--ws", "ws-ipc", "--comment", "c1", "--body", "done", "--resolve", "--control-socket", "/tmp/fake.sock", "--control-token", "tok-ipc-secret", "--json",
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	if code != exitOK {
+		t.Fatalf("ipc diff reply failed: code=%d stdout=%s", code, stdout.String())
+	}
+	if len(seenPaths) != 3 {
+		t.Fatalf("expected 3 IPC requests, got %v", seenPaths)
+	}
+
+	// 4. skills get cli --full documents diff commands and all 5 Tier-1 adapters.
+	stdout.Reset()
+	code = run(context.Background(), []string{"skills", "get", "cli", "--full", "--json"}, cliDeps{stdout: &stdout, stderr: &stderr})
+	if code != exitOK {
+		t.Fatalf("skills get cli failed: %d", code)
+	}
+	md := decodeEnvelope(t, stdout.String()).Data.(map[string]any)["content"].(string)
+	for _, needle := range []string{
+		"airtty diff summary",
+		"airtty diff comments",
+		"airtty diff reply",
+		"claude", "codex", "gemini", "agy", "opencode",
+	} {
+		if !strings.Contains(md, needle) {
+			t.Errorf("skills manual missing %q", needle)
+		}
+	}
+}

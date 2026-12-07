@@ -496,6 +496,10 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes/{id}/inbox", s.withAuth(s.handleGetNodeInbox))
 	mux.HandleFunc("POST /api/v1/nodes/{id}/inbox/{cmdId}/ack", s.withAuth(s.handleAckNodeInboxCommand))
 
+	// Cross-Device TerminalSnippetStore LWW Sync Endpoints
+	mux.HandleFunc("GET /api/v1/snippets", s.withAuth(s.handleGetSnippets))
+	mux.HandleFunc("PUT /api/v1/snippets/sync", s.withAuth(s.handleSyncSnippets))
+
 	// Offline Ed25519 License Status (Admin-Only, N5)
 	mux.HandleFunc("GET /api/v1/license/status", s.withAdmin(s.handleGetLicenseStatus))
 

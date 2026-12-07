@@ -241,14 +241,14 @@ type Daemon struct {
 	closeOnce    sync.Once
 	wg           sync.WaitGroup
 
-	stateMu        sync.RWMutex
-	identity       *persistedIdentity
-	machineID      string
-	pubKey         ed25519.PublicKey
-	privKey        ed25519.PrivateKey
-	tlsCert        tls.Certificate
-	session        *persistedSession
-	serverPubKey   ed25519.PublicKey
+	stateMu         sync.RWMutex
+	identity        *persistedIdentity
+	machineID       string
+	pubKey          ed25519.PublicKey
+	privKey         ed25519.PrivateKey
+	tlsCert         tls.Certificate
+	session         *persistedSession
+	serverPubKey    ed25519.PublicKey
 	selfNAT         proto.NATType
 	selfEndpoints   []proto.CandidateEndpoint
 	selfLANSubnets  []string
@@ -258,10 +258,10 @@ type Daemon struct {
 	peers           map[string]proto.NodeInfo
 	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
 	peerMeta        map[string]*peerRuntimeMeta
-	peerPubByID     map[string]ed25519.PublicKey            // cached decoded Ed25519 pubkey by nodeID (zero base64 decode on hot path)
-	peerIDByPubKey  map[[ed25519.PublicKeySize]byte]string  // O(1) reverse lookup by decoded 32-byte Ed25519 pubkey
-	knownPeerKeys   map[string]string                       // TOFU pinned nodeId -> canonical base64 Ed25519 pubkey
-	peerLatestKeys  map[string]string                       // latest server-advertised pubkey when keyConflict=true
+	peerPubByID     map[string]ed25519.PublicKey           // cached decoded Ed25519 pubkey by nodeID (zero base64 decode on hot path)
+	peerIDByPubKey  map[[ed25519.PublicKeySize]byte]string // O(1) reverse lookup by decoded 32-byte Ed25519 pubkey
+	knownPeerKeys   map[string]string                      // TOFU pinned nodeId -> canonical base64 Ed25519 pubkey
+	peerLatestKeys  map[string]string                      // latest server-advertised pubkey when keyConflict=true
 	peerKeyConflict map[string]bool
 	myShares        []proto.ShareCodeInfo
 	receivedGrants  []proto.ShareGrantInfo
@@ -319,6 +319,9 @@ type Daemon struct {
 	agentMu     sync.Mutex
 	agentRT     *agentBrokerRuntime
 	agentClosed bool
+
+	workspaceMu sync.Mutex
+	workspaceRT *workspaceControlRuntime
 }
 
 func NewDaemon(cfg Config) (*Daemon, error) {
@@ -517,7 +520,7 @@ func directQUICConfig() *quic.Config {
 		InitialPacketSize:              1200,
 		// MagicSock implements OOBCapablePacketConn + DF socket options, allowing DPLPMTUD
 		// to safely probe from 1200B up to 1452B on Direct UDP paths.
-		DisablePathMTUDiscovery:        false,
+		DisablePathMTUDiscovery: false,
 	}
 }
 

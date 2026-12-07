@@ -37,6 +37,8 @@ const (
 	envControlSocket = "AIRTTY_CONTROL_SOCKET"
 	envControlToken  = "AIRTTY_CONTROL_TOKEN"
 	envTrustFile     = "AIRTTY_TRUST_FILE"
+	envDiffStoreFile = "AIRTTY_DIFF_COMMENTS_FILE"
+	envWorkspaceID   = "AIRTTY_WORKSPACE_ID"
 
 	controlTokenHeader = "X-SSHMon-Control-Token"
 	defaultHTTPTimeout = 10 * time.Second
@@ -261,6 +263,8 @@ func run(ctx context.Context, args []string, deps cliDeps) int {
 		return runAutopilot(ctx, subArgs, g, deps)
 	case "ws":
 		return runWorkspace(ctx, subArgs, g, deps)
+	case "diff":
+		return runDiff(ctx, subArgs, g, deps)
 	case "node":
 		return runNode(ctx, subArgs, g, deps)
 	case "term":
@@ -279,6 +283,7 @@ func bindCommonFlags(fs *flag.FlagSet, g *globalOpts) {
 	fs.StringVar(&g.targetNode, "on", g.targetNode, "target node id, 'local', or 'auto'")
 	fs.StringVar(&g.controlURL, "control-url", g.controlURL, "local loopback daemon HTTP URL")
 	fs.StringVar(&g.controlSock, "control-sock", g.controlSock, "local daemon Unix socket path")
+	fs.StringVar(&g.controlSock, "control-socket", g.controlSock, "alias for --control-sock")
 	fs.StringVar(&g.controlToken, "control-token", g.controlToken, "local daemon control token")
 }
 
@@ -382,14 +387,17 @@ func consumeLeadingGlobals(args []string, g *globalOpts) ([]string, error) {
 		case strings.HasPrefix(a, "--control-url="):
 			g.controlURL = strings.TrimPrefix(a, "--control-url=")
 			i++
-		case a == "--control-sock":
+		case a == "--control-sock" || a == "--control-socket":
 			if i+1 >= len(args) {
-				return nil, errors.New("flag --control-sock requires a value")
+				return nil, fmt.Errorf("flag %s requires a value", a)
 			}
 			g.controlSock = args[i+1]
 			i += 2
 		case strings.HasPrefix(a, "--control-sock="):
 			g.controlSock = strings.TrimPrefix(a, "--control-sock=")
+			i++
+		case strings.HasPrefix(a, "--control-socket="):
+			g.controlSock = strings.TrimPrefix(a, "--control-socket=")
 			i++
 		case a == "--control-token":
 			if i+1 >= len(args) {

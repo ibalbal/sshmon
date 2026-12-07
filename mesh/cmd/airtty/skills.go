@@ -67,6 +67,27 @@ func cliCommandCatalog() []skillCommandDoc {
 			OfflineSafe: true,
 		},
 		{
+			Command:     "airtty diff summary",
+			Summary:     "Summarize staged or unstaged Git diff stats with binary/large-file (>800 lines) collapse flags.",
+			Flags:       []string{"--repo <path>", "--ws <id>", "--base <ref>", "--staged", "--control-url <loopback-url>", "--control-socket <path>", "--control-token <tok>", "--on <node|auto>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty diff comments",
+			Summary:     "List or add (--add) line-anchored diff review comments partitioned by workspace id.",
+			Flags:       []string{"--ws <id>", "--file <path>", "--status open|sent_to_agent|resolved|all", "--store <path>", "--add", "--line <n>", "--end-line <n>", "--side old|new", "--anchor <text>", "--body <text>", "--control-url <loopback-url>", "--control-socket <path>", "--control-token <tok>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
+			Command:     "airtty diff reply",
+			Summary:     "Append an agent or user reply to a diff review comment thread (optionally --resolve).",
+			Flags:       []string{"--ws <id>", "--comment <id>", "--body <text>", "--author agent|user", "--resolve", "--store <path>", "--control-url <loopback-url>", "--control-socket <path>", "--control-token <tok>", "--json"},
+			SupportsOn:  true,
+			OfflineSafe: true,
+		},
+		{
 			Command:     "airtty node list",
 			Summary:     "List local and peer nodes with connection tier metadata from the local airtty-netd control API.",
 			Flags:       []string{"--on <node|auto>", "--control-url <loopback-url>", "--control-sock <path>", "--control-token <tok>", "--json"},
@@ -106,7 +127,8 @@ func renderSkillManual(topic string, full bool) (string, error) {
 		b.WriteString("- Add `--json` to any command for compact single-line JSON: `{\"ok\":true,\"data\":...,\"protocolVersion\":\"1.0\"}` (on error: `{\"ok\":false,\"error\":{\"code\":\"...\",\"message\":\"...\"},\"protocolVersion\":\"1.0\"}`).\n")
 		b.WriteString("- Use `--on <node|auto>` to target a specific node or let Autopilot pick (defaults to `local`).\n")
 		b.WriteString("- Loopback daemon calls strictly set `http.Transport{Proxy: nil}` (N10) and never mutate proxy env vars.\n")
-		b.WriteString("- Control flags/env: `--control-url` (`AIRTTY_CONTROL_URL`, strictly `127.0.0.1`/`[::1]`), `--control-sock` (`AIRTTY_CONTROL_SOCKET`), `--control-token` (`AIRTTY_CONTROL_TOKEN`).\n\n")
+		b.WriteString("- Control flags/env: `--control-url` (`AIRTTY_CONTROL_URL`, strictly `127.0.0.1`/`[::1]`), `--control-sock`/`--control-socket` (`AIRTTY_CONTROL_SOCKET`), `--control-token` (`AIRTTY_CONTROL_TOKEN`).\n")
+		b.WriteString("- Built-in Tier-1 Agent Adapters (`claude|codex|gemini|agy|opencode`): command-hook adapters (`claude`, `codex`, `gemini`, `agy`) route via `airtty-hook-bridge --adapter <id>` (fail-closed exit `2`); `opencode` uses loopback HTTP/SSE (`GET /global/event` + `POST /permission/:requestID/reply`).\n\n")
 		b.WriteString("## Exit Codes\n")
 		b.WriteString("- `0`: OK\n")
 		b.WriteString("- `1`: Runtime, parse, or validation error\n")
@@ -128,6 +150,10 @@ func renderSkillManual(topic string, full bool) (string, error) {
 			b.WriteString("airtty ws check-config --repo . --require-trusted --json\n")
 			b.WriteString("airtty ws trust --repo . --json\n")
 			b.WriteString("airtty ws list --repo . --json\n")
+			b.WriteString("airtty diff summary --repo . --base main --json\n")
+			b.WriteString("airtty diff comments --ws ws-1 --status open --json\n")
+			b.WriteString("airtty diff comments --ws ws-1 --add --file main.go --line 12 --side new --body \"Handle error\" --json\n")
+			b.WriteString("airtty diff reply --ws ws-1 --comment cmt-1 --author agent --body \"Fixed\" --resolve --json\n")
 			b.WriteString("airtty node list --json\n")
 			b.WriteString("airtty term list --on local --json\n")
 			b.WriteString("airtty sftp status --on auto --json\n")
@@ -144,6 +170,8 @@ func renderSkillManual(topic string, full bool) (string, error) {
 		b.WriteString("4. Multi-module plans require explicit approval unless `autopilot.autoStartMulti: true` in trusted `airtty.yaml`.\n")
 		b.WriteString("5. All upstream handoffs (`UpstreamHandoff`) and self-heal retry tails are automatically scrubbed via `proto.RedactPreview`.\n")
 		b.WriteString("6. Built-in Tier C rules (`git push`, destructive `rm`, deployments, secrets) can never be weakened by `airtty.yaml`; `preset: yolo` is rejected fail-closed.\n")
+		b.WriteString("7. Supported Tier-1 adapters: `claude`, `codex`, `gemini`, `agy`, `opencode` (with automatic L1 -> L2 -> L3 fallback).\n")
+		b.WriteString("8. Review & reply to line-anchored diff notes using `airtty diff summary --json`, `airtty diff comments --ws <id> --status open --json`, and `airtty diff reply --ws <id> --comment <id> --body \"...\" --resolve --json`.\n")
 		if full {
 			b.WriteString("\n## Retry & Timeout Guardrails\n")
 			b.WriteString("- `maxRetries`: default `3`, hard cap `5`.\n")

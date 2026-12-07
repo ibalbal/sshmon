@@ -760,6 +760,7 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		&ApprovalModel{},
 		&NodeInboxCommandModel{},
 		&NotificationOutboxModel{},
+		&UserSnippetModel{},
 	); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema: %w", err)
 	}

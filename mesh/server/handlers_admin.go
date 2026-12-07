@@ -331,6 +331,7 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request, _
 		_ = tx.Where("user_id = ?", target.ID).Delete(&ApprovalModel{}).Error
 		_ = tx.Where("user_id = ?", target.ID).Delete(&SessionEventModel{}).Error
 		_ = tx.Where("user_id = ?", target.ID).Delete(&WorkspaceModel{}).Error
+		_ = tx.Where("user_id = ?", target.ID).Delete(&UserSnippetModel{}).Error
 		_ = tx.Where("owner_user_id = ? OR grantee_user_id = ?", target.ID, target.ID).Delete(&ShareGrantModel{}).Error
 		_ = tx.Where("owner_user_id = ?", target.ID).Delete(&ShareCodeModel{}).Error
 		_ = tx.Where("owner_user_id = ?", target.ID).Delete(&NodeModel{}).Error
