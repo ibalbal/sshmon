@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"net"
 	"runtime"
 	"sync"
@@ -25,23 +26,43 @@ const (
 	udpRelayTokenSize       = 24 // [8B expUnixBE][16B HMAC-SHA256 truncated]
 	udpRelayPeerTTL         = 65 * time.Second
 	udpRelayTokenTTL        = 2 * time.Hour
-	udpRelayMaxInnerPayload = 1120 // keeps outer IPv4/IPv6 UDP <= 1280B across PPPoE/GTP/VPN tunnels
-	udpRelayMaxFrags        = 8
-	udpRelayMaxReassembled  = 4096
-	udpRelayWorkerQueueSize = 512
+	udpRelayMaxInnerPayload        = 1120 // keeps outer IPv4/IPv6 UDP <= 1280B across PPPoE/GTP/VPN tunnels
+	udpRelayMaxSinglePacketPayload = 1360 // max unfragmented inner DATA payload for PMTU-confirmed peers
+	udpRelayPMTUTag                = "PMTU"
+	udpRelayPMTUFlagProbe          = byte(0x01)
+	udpRelayPMTUFlagConfirm        = byte(0x02)
+	udpRelayPMTUHeaderLen          = 7 // 4B "PMTU" + 2B capBE + 1B flags
+	udpRelayMaxFrags               = 8
+	udpRelayMaxReassembled         = 4096
+	udpRelayWorkerQueueSize        = 512
+
+	ownerMetaTTL      = 30 * time.Second
+	ownerMetaSWRLead  = 5 * time.Second
+	ownerMetaSWRGrace = 5 * time.Second
+	ownerMetaMaxAsync = 4
 )
 
+type pooledHMAC struct {
+	h   hash.Hash
+	msg [160]byte
+	sum [sha256.Size]byte
+}
+
 type udpRelayPeer struct {
-	addr       *net.UDPAddr
-	userID     string
-	kbpsCap    int
-	lastSeenNs atomic.Int64
+	addr            *net.UDPAddr
+	userID          string
+	kbpsCap         int
+	lastSeenNs      atomic.Int64
+	maxInnerPayload atomic.Int32 // defaults to udpRelayMaxInnerPayload (1120) until client confirms PMTU
 }
 
 type cachedNodeOwner struct {
-	userID    string
-	kbpsCap   int
-	expiresAt time.Time
+	userID        string
+	kbpsCap       int
+	refreshAt     time.Time
+	softExpiresAt time.Time
+	hardExpiresAt time.Time
+	generation    uint64
 }
 
 // atomicTokenBucket implements a lock-free GCRA / token-bucket rate limiter using a single
@@ -204,11 +225,16 @@ type UDPRelayServer struct {
 	wg        sync.WaitGroup
 	workerChs []chan *udpRelayJob
 
-	mu       sync.RWMutex
-	peers    map[string]*udpRelayPeer
-	userMeta map[string]cachedNodeOwner // nodeID -> owner userID + kbpsCap
+	mu             sync.RWMutex
+	peers          map[string]*udpRelayPeer
+	userMeta       map[string]cachedNodeOwner // nodeID -> owner userID + kbpsCap
+	metaRefreshing map[string]uint64
+	metaGen        uint64
+	metaClosed     bool
+	metaSem        chan struct{}
 
-	limiters       sync.Map // userID -> *atomicTokenBucket
+	macPool        sync.Pool // *pooledHMAC
+	limiters       sync.Map  // userID -> *atomicTokenBucket
 	fragSeq        atomic.Uint32
 	bytesForwarded atomic.Int64
 	droppedRateLim atomic.Int64
@@ -263,13 +289,15 @@ func StartUDPRelayWithKey(srv *Server, hmacSecret []byte, listenIP string, port 
 	}
 
 	u := &UDPRelayServer{
-		srv:       srv,
-		conn:      conn,
-		hmacKey:   key,
-		closedCh:  make(chan struct{}),
-		workerChs: chs,
-		peers:     make(map[string]*udpRelayPeer),
-		userMeta:  make(map[string]cachedNodeOwner),
+		srv:            srv,
+		conn:           conn,
+		hmacKey:        key,
+		closedCh:       make(chan struct{}),
+		workerChs:      chs,
+		peers:          make(map[string]*udpRelayPeer),
+		userMeta:       make(map[string]cachedNodeOwner),
+		metaRefreshing: make(map[string]uint64),
+		metaSem:        make(chan struct{}, ownerMetaMaxAsync),
 	}
 	for i := 0; i < workers; i++ {
 		u.wg.Add(1)
@@ -297,6 +325,12 @@ func (u *UDPRelayServer) Close() error {
 	}
 	var err error
 	u.once.Do(func() {
+		u.mu.Lock()
+		u.metaClosed = true
+		u.metaGen++
+		clear(u.userMeta)
+		clear(u.metaRefreshing)
+		u.mu.Unlock()
 		close(u.closedCh)
 		if u.conn != nil {
 			err = u.conn.Close()
@@ -341,7 +375,9 @@ func (u *UDPRelayServer) InvalidateNodeMeta(nodeID string) {
 		return
 	}
 	u.mu.Lock()
+	u.metaGen++
 	delete(u.userMeta, nodeID)
+	delete(u.metaRefreshing, nodeID)
 	u.mu.Unlock()
 }
 
@@ -351,9 +387,11 @@ func (u *UDPRelayServer) UpdateUserLimiter(userID string, kbpsCap int) {
 	}
 	u.limiters.Store(userID, newAtomicTokenBucket(kbpsCap))
 	u.mu.Lock()
+	u.metaGen++
 	for id, m := range u.userMeta {
 		if m.userID == userID {
 			m.kbpsCap = kbpsCap
+			m.generation = u.metaGen
 			u.userMeta[id] = m
 		}
 	}
@@ -390,8 +428,10 @@ func (u *UDPRelayServer) DisconnectNode(nodeID string) {
 		return
 	}
 	u.mu.Lock()
+	u.metaGen++
 	delete(u.peers, nodeID)
 	delete(u.userMeta, nodeID)
+	delete(u.metaRefreshing, nodeID)
 	u.mu.Unlock()
 }
 
@@ -401,6 +441,7 @@ func (u *UDPRelayServer) DisconnectUserNodes(userID string) {
 	}
 	u.limiters.Delete(userID)
 	u.mu.Lock()
+	u.metaGen++
 	for id, p := range u.peers {
 		if p.userID == userID {
 			delete(u.peers, id)
@@ -409,22 +450,42 @@ func (u *UDPRelayServer) DisconnectUserNodes(userID string) {
 	for id, m := range u.userMeta {
 		if m.userID == userID {
 			delete(u.userMeta, id)
+			delete(u.metaRefreshing, id)
 		}
 	}
 	u.mu.Unlock()
 }
 
 func (u *UDPRelayServer) computeTokenMAC(nodeID string, expUnix uint64) [16]byte {
-	mac := hmac.New(sha256.New, u.hmacKey)
-	mac.Write([]byte("smur-v1|"))
-	mac.Write([]byte(nodeID))
-	mac.Write([]byte("|"))
-	var expBuf [8]byte
-	binary.BigEndian.PutUint64(expBuf[:], expUnix)
-	mac.Write(expBuf[:])
-	sum := mac.Sum(nil)
+	var ph *pooledHMAC
+	if v := u.macPool.Get(); v != nil {
+		ph = v.(*pooledHMAC)
+		ph.h.Reset()
+	} else {
+		ph = &pooledHMAC{h: hmac.New(sha256.New, u.hmacKey)}
+	}
+	const prefix = "smur-v1|"
+	need := len(prefix) + len(nodeID) + 1 + 8
+	if need <= len(ph.msg) {
+		n := copy(ph.msg[:], prefix)
+		n += copy(ph.msg[n:], nodeID)
+		ph.msg[n] = '|'
+		n++
+		binary.BigEndian.PutUint64(ph.msg[n:n+8], expUnix)
+		n += 8
+		_, _ = ph.h.Write(ph.msg[:n])
+	} else {
+		_, _ = ph.h.Write([]byte(prefix))
+		_, _ = ph.h.Write([]byte(nodeID))
+		_, _ = ph.h.Write([]byte("|"))
+		var expBuf [8]byte
+		binary.BigEndian.PutUint64(expBuf[:], expUnix)
+		_, _ = ph.h.Write(expBuf[:])
+	}
+	sum := ph.h.Sum(ph.sum[:0])
 	var out [16]byte
 	copy(out[:], sum[:16])
+	u.macPool.Put(ph)
 	return out
 }
 
@@ -453,13 +514,19 @@ func (u *UDPRelayServer) verifyToken(nodeID string, raw []byte, now time.Time) b
 	return hmac.Equal(raw[8:24], expected[:])
 }
 
-func (u *UDPRelayServer) resolveOwnerMeta(nodeID string, now time.Time) (string, int, bool) {
-	u.mu.RLock()
-	cached, ok := u.userMeta[nodeID]
-	u.mu.RUnlock()
-	if ok && now.Before(cached.expiresAt) {
-		return cached.userID, cached.kbpsCap, true
+func makeCachedNodeOwner(userID string, kbpsCap int, now time.Time, gen uint64) cachedNodeOwner {
+	soft := now.Add(ownerMetaTTL)
+	return cachedNodeOwner{
+		userID:        userID,
+		kbpsCap:       kbpsCap,
+		refreshAt:     soft.Add(-ownerMetaSWRLead),
+		softExpiresAt: soft,
+		hardExpiresAt: soft.Add(ownerMetaSWRGrace),
+		generation:    gen,
 	}
+}
+
+func (u *UDPRelayServer) fetchOwnerMetaDB(nodeID string) (string, int, bool) {
 	if u.srv == nil || u.srv.db == nil {
 		return "", 0, false
 	}
@@ -471,39 +538,148 @@ func (u *UDPRelayServer) resolveOwnerMeta(nodeID string, now time.Time) (string,
 	if err := u.srv.db.Select("id", "disabled", "relay_kbps_cap").First(&user, "id = ?", node.OwnerUserID).Error; err != nil || user.Disabled {
 		return "", 0, false
 	}
-	u.mu.Lock()
-	u.userMeta[nodeID] = cachedNodeOwner{
-		userID:    user.ID,
-		kbpsCap:   user.RelayKbpsCap,
-		expiresAt: now.Add(30 * time.Second),
-	}
-	u.mu.Unlock()
 	return user.ID, user.RelayKbpsCap, true
 }
 
-func (u *UDPRelayServer) lookupFreshPeerAddr(dstNodeID string, nowNs int64) *net.UDPAddr {
+func (u *UDPRelayServer) scheduleOwnerMetaRefresh(nodeID string, startGen uint64, reqNow time.Time) {
+	if u.srv == nil || u.srv.db == nil || u.metaSem == nil {
+		return
+	}
+	u.mu.Lock()
+	if u.metaClosed || u.metaGen != startGen {
+		u.mu.Unlock()
+		return
+	}
+	if _, busy := u.metaRefreshing[nodeID]; busy {
+		u.mu.Unlock()
+		return
+	}
+	select {
+	case u.metaSem <- struct{}{}:
+	default:
+		u.mu.Unlock()
+		return
+	}
+	if u.metaRefreshing == nil {
+		u.metaRefreshing = make(map[string]uint64)
+	}
+	u.metaRefreshing[nodeID] = startGen
+	u.wg.Add(1)
+	u.mu.Unlock()
+
+	go func() {
+		defer u.wg.Done()
+		defer func() { <-u.metaSem }()
+		defer func() {
+			u.mu.Lock()
+			if u.metaRefreshing[nodeID] == startGen {
+				delete(u.metaRefreshing, nodeID)
+			}
+			u.mu.Unlock()
+		}()
+		select {
+		case <-u.closedCh:
+			return
+		default:
+		}
+		refreshNow := time.Now()
+		if reqNow.After(refreshNow) {
+			refreshNow = reqNow
+		}
+		userID, kbpsCap, ok := u.fetchOwnerMetaDB(nodeID)
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if u.metaClosed || u.metaGen != startGen {
+			// Node/user invalidated or limiter updated mid-query; discard stale result.
+			return
+		}
+		if !ok {
+			delete(u.userMeta, nodeID)
+			delete(u.peers, nodeID)
+			return
+		}
+		u.userMeta[nodeID] = makeCachedNodeOwner(userID, kbpsCap, refreshNow, startGen)
+		if p := u.peers[nodeID]; p != nil {
+			p.userID = userID
+			p.kbpsCap = kbpsCap
+		}
+	}()
+}
+
+func (u *UDPRelayServer) resolveOwnerMeta(nodeID string, now time.Time) (string, int, bool) {
+	u.mu.RLock()
+	closed := u.metaClosed
+	startGen := u.metaGen
+	cached, ok := u.userMeta[nodeID]
+	u.mu.RUnlock()
+	if closed {
+		return "", 0, false
+	}
+	if ok {
+		if now.Before(cached.refreshAt) {
+			return cached.userID, cached.kbpsCap, true
+		}
+		if now.Before(cached.hardExpiresAt) {
+			u.scheduleOwnerMetaRefresh(nodeID, startGen, now)
+			return cached.userID, cached.kbpsCap, true
+		}
+	}
+	userID, kbpsCap, okDB := u.fetchOwnerMetaDB(nodeID)
+	if !okDB {
+		if ok {
+			u.mu.Lock()
+			delete(u.userMeta, nodeID)
+			u.mu.Unlock()
+		}
+		return "", 0, false
+	}
+	u.mu.Lock()
+	if u.metaClosed || u.metaGen != startGen {
+		u.mu.Unlock()
+		return "", 0, false
+	}
+	if u.userMeta == nil {
+		u.userMeta = make(map[string]cachedNodeOwner)
+	}
+	u.userMeta[nodeID] = makeCachedNodeOwner(userID, kbpsCap, now, startGen)
+	u.mu.Unlock()
+	return userID, kbpsCap, true
+}
+
+func (u *UDPRelayServer) lookupFreshPeer(dstNodeID string, nowNs int64) (*net.UDPAddr, int) {
 	cutoff := nowNs - int64(udpRelayPeerTTL)
 	u.mu.RLock()
 	peer := u.peers[dstNodeID]
 	var dstAddr *net.UDPAddr
+	maxInner := udpRelayMaxInnerPayload
 	if peer != nil && peer.lastSeenNs.Load() >= cutoff {
 		dstAddr = peer.addr
+		if c := int(peer.maxInnerPayload.Load()); c > maxInner && c <= udpRelayMaxSinglePacketPayload {
+			maxInner = c
+		}
 	}
 	u.mu.RUnlock()
+	return dstAddr, maxInner
+}
+
+func (u *UDPRelayServer) lookupFreshPeerAddr(dstNodeID string, nowNs int64) *net.UDPAddr {
+	dstAddr, _ := u.lookupFreshPeer(dstNodeID, nowNs)
 	return dstAddr
 }
 
-// ForwardToUDP sends a zero-knowledge payload directly to dstNodeID over UDP if registered & fresh,
-// transparently slicing payloads > 1120B so outer IPv4/IPv6 UDP never exceeds 1280B.
+// ForwardToUDP sends a zero-knowledge payload directly to dstNodeID over UDP if registered & fresh.
+// Payloads up to the destination peer's confirmed single-packet cap (default 1120B; up to 1360B after
+// bidirectional PMTU confirmation) are emitted as one SMUR DATA frame; larger payloads are sliced into
+// <= 1120B ServerFrag frames so outer IPv4/IPv6 UDP stays <= 1280B on strict tunnels.
 func (u *UDPRelayServer) ForwardToUDP(srcNodeID, dstNodeID string, payload []byte) bool {
 	if u == nil || u.conn == nil || len(srcNodeID) == 0 || len(srcNodeID) > relayNodeIDHeaderLen || len(payload) == 0 {
 		return false
 	}
-	dstAddr := u.lookupFreshPeerAddr(dstNodeID, time.Now().UnixNano())
+	dstAddr, maxInner := u.lookupFreshPeer(dstNodeID, time.Now().UnixNano())
 	if dstAddr == nil {
 		return false
 	}
-	if len(payload) > udpRelayMaxInnerPayload {
+	if len(payload) > maxInner {
 		fragCnt := (len(payload) + udpRelayMaxInnerPayload - 1) / udpRelayMaxInnerPayload
 		if fragCnt > udpRelayMaxFrags {
 			return false
@@ -526,7 +702,7 @@ func (u *UDPRelayServer) ForwardToUDP(srcNodeID, dstNodeID string, payload []byt
 	}
 
 	const hdrLen = 6 + relayNodeIDHeaderLen
-	var stackBuf [hdrLen + udpRelayMaxInnerPayload]byte
+	var stackBuf [hdrLen + udpRelayMaxSinglePacketPayload]byte
 	frame := stackBuf[:hdrLen+len(payload)]
 	copy(frame[0:4], udpRelayMagic)
 	frame[4] = udpRelayVersion
@@ -629,24 +805,27 @@ func (u *UDPRelayServer) workerLoop(ch <-chan *udpRelayJob) {
 	}
 }
 
-func (u *UDPRelayServer) touchSenderMapping(srcNodeID, userID string, kbpsCap int, src *net.UDPAddr, nowNs int64) {
+func (u *UDPRelayServer) touchSenderMapping(srcNodeID, userID string, kbpsCap int, src *net.UDPAddr, nowNs int64) *udpRelayPeer {
 	u.mu.RLock()
 	existing := u.peers[srcNodeID]
 	sameAddr := existing != nil && existing.addr.Port == src.Port && existing.addr.IP.Equal(src.IP) && existing.addr.Zone == src.Zone
 	u.mu.RUnlock()
 	if sameAddr {
 		existing.lastSeenNs.Store(nowNs)
-		return
+		return existing
 	}
+	// Fresh NAT IP:port starts conservatively at 1120B until client re-confirms bidirectional PMTU.
 	p := &udpRelayPeer{
 		addr:    &net.UDPAddr{IP: append(net.IP(nil), src.IP...), Port: src.Port, Zone: src.Zone},
 		userID:  userID,
 		kbpsCap: kbpsCap,
 	}
 	p.lastSeenNs.Store(nowNs)
+	p.maxInnerPayload.Store(udpRelayMaxInnerPayload)
 	u.mu.Lock()
 	u.peers[srcNodeID] = p
 	u.mu.Unlock()
+	return p
 }
 
 func (u *UDPRelayServer) handlePacket(src *net.UDPAddr, pkt []byte, assembler *udpFragAssembler) {
@@ -666,7 +845,44 @@ func (u *UDPRelayServer) handlePacket(src *net.UDPAddr, pkt []byte, assembler *u
 		if !ok {
 			return
 		}
-		u.touchSenderMapping(srcNodeID, userID, kbpsCap, src, nowNs)
+		peer := u.touchSenderMapping(srcNodeID, userID, kbpsCap, src, nowNs)
+
+		// Optional backwards-compatible PMTU probe/confirm trailer (ignored by v1 servers; plain 66B REGISTER stays v1-identical).
+		if len(pkt) >= expectedLen+udpRelayPMTUHeaderLen &&
+			pkt[expectedLen] == 'P' && pkt[expectedLen+1] == 'M' &&
+			pkt[expectedLen+2] == 'T' && pkt[expectedLen+3] == 'U' {
+			reqCap := int(binary.BigEndian.Uint16(pkt[expectedLen+4 : expectedLen+6]))
+			flags := pkt[expectedLen+6]
+			if flags&udpRelayPMTUFlagConfirm != 0 {
+				if reqCap < udpRelayMaxInnerPayload {
+					reqCap = udpRelayMaxInnerPayload
+				} else if reqCap > udpRelayMaxSinglePacketPayload {
+					reqCap = udpRelayMaxSinglePacketPayload
+				}
+				if peer != nil {
+					peer.maxInnerPayload.Store(int32(reqCap))
+				}
+			}
+			const clientDataHdrLen = 6 + relayNodeIDHeaderLen*2 + udpRelayTokenSize
+			const serverDataHdrLen = 6 + relayNodeIDHeaderLen
+			// Require authenticated probe >= C->S DATA frame size for reqCap so response (42+cap) < request (102+cap), preventing UDP amplification.
+			if flags&udpRelayPMTUFlagProbe != 0 &&
+				reqCap >= udpRelayMaxInnerPayload && reqCap <= udpRelayMaxSinglePacketPayload &&
+				len(pkt) >= clientDataHdrLen+reqCap {
+				var pongBuf [serverDataHdrLen + udpRelayMaxSinglePacketPayload]byte
+				pong := pongBuf[:serverDataHdrLen+reqCap]
+				copy(pong[0:4], udpRelayMagic)
+				pong[4] = udpRelayVersion
+				pong[5] = udpRelayTypePong
+				binary.BigEndian.PutUint64(pong[6:14], uint64(nowNs))
+				copy(pong[14:18], udpRelayPMTUTag)
+				binary.BigEndian.PutUint16(pong[18:20], uint16(reqCap))
+				_, _ = u.conn.WriteToUDP(pong, src)
+				return
+			}
+		} else if len(pkt) == expectedLen && peer != nil {
+			peer.maxInnerPayload.Store(udpRelayMaxInnerPayload)
+		}
 
 		var pong [14]byte
 		copy(pong[0:4], udpRelayMagic)
@@ -773,7 +989,7 @@ func (u *UDPRelayServer) gcLoop() {
 				}
 			}
 			for id, m := range u.userMeta {
-				if now.After(m.expiresAt) {
+				if now.After(m.hardExpiresAt) {
 					delete(u.userMeta, id)
 				}
 			}

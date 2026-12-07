@@ -13,11 +13,18 @@ import (
 )
 
 const (
-	udpRelayTypeClientFrag  = byte(4)
-	udpRelayTypeServerFrag  = byte(5)
-	udpRelayMaxInnerPayload = 1120 // caps outer IPv4/IPv6 SMUR UDP <= 1274B (< 1280B across PPPoE/GTP/VPN)
-	udpRelayMaxFrags        = 8
-	udpRelayMaxReassembled  = 4096
+	udpRelayTypeClientFrag         = byte(4)
+	udpRelayTypeServerFrag         = byte(5)
+	udpRelayMaxInnerPayload        = 1120 // caps outer IPv4/IPv6 SMUR UDP <= 1274B (< 1280B across PPPoE/GTP/VPN)
+	udpRelayProbedInnerPayload     = 1200 // RFC 9000 minimum QUIC packet; unlocked per-endpoint after PMTU probe
+	udpRelayMaxSinglePacketPayload = 1360 // max unfragmented inner DATA payload frame buffer
+	udpRelayPMTUTag                = "PMTU"
+	udpRelayPMTUFlagProbe          = byte(0x01)
+	udpRelayPMTUFlagConfirm        = byte(0x02)
+	udpRelayPMTUHeaderLen          = 7 // 4B "PMTU" + 2B capBE + 1B flags
+	udpRelayPMTUConfirmMissedLimit = 2 // consecutive missed padded probes before reverting to 1120B
+	udpRelayMaxFrags               = 8
+	udpRelayMaxReassembled         = 4096
 
 	relayZonePrefix = "sshmon-relay:"
 	auxZoneMarker   = "#sshmon-aux:"

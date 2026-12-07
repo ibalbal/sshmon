@@ -1,7 +1,7 @@
 package server
 
 import (
-	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -12,37 +12,186 @@ import (
 	"golang.org/x/time/rate"
 )
 
-const relayNodeIDHeaderLen = 36
+const (
+	relayNodeIDHeaderLen   = 36
+	relayConnSendQueueSize = 256
+	relayConnPongQueueSize = 4
+	relayConnWriteTimeout  = 5 * time.Second
+	relayConnPingPeriod    = 30 * time.Second
+
+	relayAuthSWRLead   = 5 * time.Second
+	relayAuthSWRGrace  = 5 * time.Second
+	relayAuthMaxAsync  = 4
+)
+
+var errRelaySendQueueFull = errors.New("relay outbound queue full")
 
 type relayConn struct {
-	nodeID  string
-	userID  string
-	ws      *websocket.Conn
-	writeMu sync.Mutex
-	closed  bool
+	nodeID     string
+	userID     string
+	ws         *websocket.Conn
+	sendCh     chan []byte
+	pongCh     chan []byte
+	closeCh    chan struct{}
+	writerDone chan struct{}
+	closeOnce  sync.Once
+	dropped    atomic.Int64
 }
 
+func newRelayConn(nodeID, userID string, ws *websocket.Conn) *relayConn {
+	return &relayConn{
+		nodeID:     nodeID,
+		userID:     userID,
+		ws:         ws,
+		sendCh:     make(chan []byte, relayConnSendQueueSize),
+		pongCh:     make(chan []byte, relayConnPongQueueSize),
+		closeCh:    make(chan struct{}),
+		writerDone: make(chan struct{}),
+	}
+}
+
+func (c *relayConn) startWriter() {
+	go c.writeLoop()
+}
+
+func (c *relayConn) writeLoop() {
+	defer close(c.writerDone)
+	ticker := time.NewTicker(relayConnPingPeriod)
+	defer ticker.Stop()
+	defer c.Close()
+
+	for {
+		select {
+		case <-c.closeCh:
+			return
+		default:
+		}
+		select {
+		case pongData := <-c.pongCh:
+			if err := c.ws.WriteControl(websocket.PongMessage, pongData, time.Now().Add(relayConnWriteTimeout)); err != nil {
+				return
+			}
+			continue
+		default:
+		}
+
+		select {
+		case <-c.closeCh:
+			return
+		case pongData := <-c.pongCh:
+			if err := c.ws.WriteControl(websocket.PongMessage, pongData, time.Now().Add(relayConnWriteTimeout)); err != nil {
+				return
+			}
+		case <-ticker.C:
+			if err := c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(relayConnWriteTimeout)); err != nil {
+				return
+			}
+		case frame := <-c.sendCh:
+			select {
+			case <-c.closeCh:
+				return
+			default:
+			}
+			_ = c.ws.SetWriteDeadline(time.Now().Add(relayConnWriteTimeout))
+			if err := c.ws.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+				return
+			}
+		}
+	}
+}
+
+// SendBinary enqueues a binary relay frame without ever blocking the caller (UDP shard or peer WSS loop).
+// If the destination peer's bounded queue is full, the excess frame is tail-dropped cleanly.
 func (c *relayConn) SendBinary(frame []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	if c.closed {
+	if c == nil || c.sendCh == nil {
 		return websocket.ErrCloseSent
 	}
-	_ = c.ws.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	return c.ws.WriteMessage(websocket.BinaryMessage, frame)
+	select {
+	case <-c.closeCh:
+		return websocket.ErrCloseSent
+	default:
+	}
+	select {
+	case c.sendCh <- frame:
+		return nil
+	case <-c.closeCh:
+		return websocket.ErrCloseSent
+	default:
+		c.dropped.Add(1)
+		return errRelaySendQueueFull
+	}
+}
+
+func (c *relayConn) SendPong(appData []byte) error {
+	if c == nil || c.pongCh == nil {
+		return websocket.ErrCloseSent
+	}
+	select {
+	case <-c.closeCh:
+		return websocket.ErrCloseSent
+	default:
+	}
+	cp := append([]byte(nil), appData...)
+	select {
+	case c.pongCh <- cp:
+	case <-c.closeCh:
+		return websocket.ErrCloseSent
+	default:
+		select {
+		case <-c.pongCh:
+		default:
+		}
+		select {
+		case c.pongCh <- cp:
+		default:
+		}
+	}
+	return nil
 }
 
 func (c *relayConn) Close() {
-	c.writeMu.Lock()
-	if !c.closed {
-		c.closed = true
-		_ = c.ws.Close()
+	if c == nil {
+		return
 	}
-	c.writeMu.Unlock()
+	c.closeOnce.Do(func() {
+		if c.closeCh != nil {
+			close(c.closeCh)
+		}
+		if c.ws != nil {
+			_ = c.ws.Close()
+		}
+	})
 }
 
 type cachedPairAuth struct {
-	expiresAt time.Time
+	nodeA         string
+	nodeB         string
+	refreshAt     time.Time
+	softExpiresAt time.Time
+	hardExpiresAt time.Time
+	generation    uint64
+}
+
+func makeCachedPairAuth(nodeA, nodeB string, now, until, hardLimit time.Time, gen uint64) cachedPairAuth {
+	refreshAt := until.Add(-relayAuthSWRLead)
+	if refreshAt.Before(now) {
+		refreshAt = now
+	}
+	hardExpiresAt := until.Add(relayAuthSWRGrace)
+	if !hardLimit.IsZero() && hardLimit.Before(hardExpiresAt) {
+		hardExpiresAt = hardLimit
+	}
+	if hardExpiresAt.Before(until) {
+		hardExpiresAt = until
+	}
+	return cachedPairAuth{
+		nodeA:         nodeA,
+		nodeB:         nodeB,
+		refreshAt:     refreshAt,
+		softExpiresAt: until,
+		hardExpiresAt: hardExpiresAt,
+		generation:    gen,
+	}
 }
 
 type userRateLimiter struct {
@@ -57,22 +206,32 @@ type RelayHub struct {
 	mu    sync.RWMutex
 	conns map[string]*relayConn
 
-	authMu    sync.RWMutex
-	authCache map[string]cachedPairAuth
+	authMu         sync.RWMutex
+	authCache      map[string]cachedPairAuth
+	authRefreshing map[string]uint64
+	authGen        uint64
+	authClosed     bool
+	authSem        chan struct{}
+	closeCh        chan struct{}
+	closeOnce      sync.Once
+	refreshWg      sync.WaitGroup
 
-	limMu    sync.Mutex
-	limiters map[string]*userRateLimiter
+	limiters sync.Map // userID -> *userRateLimiter
 
 	activeSessions atomic.Int64
 	bytesForwarded atomic.Int64
+	droppedRateLim atomic.Int64
+	droppedQueue   atomic.Int64
 }
 
 func newRelayHub(srv *Server) *RelayHub {
 	return &RelayHub{
-		srv:       srv,
-		conns:     make(map[string]*relayConn),
-		authCache: make(map[string]cachedPairAuth),
-		limiters:  make(map[string]*userRateLimiter),
+		srv:            srv,
+		conns:          make(map[string]*relayConn),
+		authCache:      make(map[string]cachedPairAuth),
+		authRefreshing: make(map[string]uint64),
+		authSem:        make(chan struct{}, relayAuthMaxAsync),
+		closeCh:        make(chan struct{}),
 	}
 }
 
@@ -92,17 +251,33 @@ func (r *RelayHub) BytesForwarded() int64 {
 	return total
 }
 
-// InvalidateAuthCache clears cached authorization decisions immediately (called on grant/share revoke, etc.).
+// InvalidateAuthCache clears cached authorization decisions immediately (called on grant/share revoke, etc.)
+// and increments the epoch so any in-flight async SWR DB read cannot repopulate stale authorization.
 func (r *RelayHub) InvalidateAuthCache() {
 	r.authMu.Lock()
+	r.authGen++
 	clear(r.authCache)
+	clear(r.authRefreshing)
+	r.authMu.Unlock()
+}
+
+func (r *RelayHub) invalidateNodeAuth(nodeID string) {
+	if nodeID == "" {
+		return
+	}
+	r.authMu.Lock()
+	r.authGen++
+	for k, e := range r.authCache {
+		if e.nodeA == nodeID || e.nodeB == nodeID {
+			delete(r.authCache, k)
+			delete(r.authRefreshing, k)
+		}
+	}
 	r.authMu.Unlock()
 }
 
 func (r *RelayHub) UpdateUserLimiter(userID string, kbpsCap int) {
-	r.limMu.Lock()
-	r.limiters[userID] = buildUserLimiter(kbpsCap)
-	r.limMu.Unlock()
+	r.limiters.Store(userID, buildUserLimiter(kbpsCap))
 	if r.srv != nil && r.srv.udpRelay != nil {
 		r.srv.udpRelay.UpdateUserLimiter(userID, kbpsCap)
 	}
@@ -127,15 +302,30 @@ func buildUserLimiter(kbpsCap int) *userRateLimiter {
 	}
 }
 
-func (r *RelayHub) getLimiter(userID string, defaultKbps int) *rate.Limiter {
-	r.limMu.Lock()
-	defer r.limMu.Unlock()
-	ul, ok := r.limiters[userID]
-	if !ok || ul.kbpsCap != defaultKbps {
-		ul = buildUserLimiter(defaultKbps)
-		r.limiters[userID] = ul
+func (r *RelayHub) syncLimiterOnConnect(userID string, kbpsCap int) {
+	if cur, ok := r.limiters.Load(userID); ok {
+		if cur.(*userRateLimiter).kbpsCap == kbpsCap {
+			return
+		}
 	}
-	return ul.lim
+	r.limiters.Store(userID, buildUserLimiter(kbpsCap))
+}
+
+func (r *RelayHub) allowUserBytes(userID string, defaultKbps int, now time.Time, nBytes int) bool {
+	if nBytes <= 0 {
+		return true
+	}
+	var ul *userRateLimiter
+	if cur, ok := r.limiters.Load(userID); ok {
+		ul = cur.(*userRateLimiter)
+	} else {
+		actual, _ := r.limiters.LoadOrStore(userID, buildUserLimiter(defaultKbps))
+		ul = actual.(*userRateLimiter)
+	}
+	if ul == nil || ul.lim == nil {
+		return true
+	}
+	return ul.lim.AllowN(now, nBytes)
 }
 
 func canonicalPairKey(a, b string) string {
@@ -145,19 +335,91 @@ func canonicalPairKey(a, b string) string {
 	return b + "|" + a
 }
 
+func (r *RelayHub) scheduleAuthRefresh(key, nodeA, nodeB string, startGen uint64, reqNow time.Time) {
+	if r.srv == nil || r.srv.db == nil {
+		return
+	}
+	r.authMu.Lock()
+	if r.authClosed || r.authGen != startGen {
+		r.authMu.Unlock()
+		return
+	}
+	if _, busy := r.authRefreshing[key]; busy {
+		r.authMu.Unlock()
+		return
+	}
+	select {
+	case r.authSem <- struct{}{}:
+	default:
+		r.authMu.Unlock()
+		return
+	}
+	r.authRefreshing[key] = startGen
+	r.refreshWg.Add(1)
+	r.authMu.Unlock()
+
+	go func() {
+		defer r.refreshWg.Done()
+		defer func() { <-r.authSem }()
+		defer func() {
+			r.authMu.Lock()
+			if r.authRefreshing[key] == startGen {
+				delete(r.authRefreshing, key)
+			}
+			r.authMu.Unlock()
+		}()
+		select {
+		case <-r.closeCh:
+			return
+		default:
+		}
+		refreshNow := time.Now().UTC()
+		if reqNow.After(refreshNow) {
+			refreshNow = reqNow
+		}
+		okAuth, until, hardLimit := r.srv.checkNodePairAuthWithHardLimit(nodeA, nodeB, refreshNow)
+		r.authMu.Lock()
+		defer r.authMu.Unlock()
+		if r.authClosed || r.authGen != startGen {
+			// Revocation/invalidation occurred while the DB read was in flight; discard result.
+			return
+		}
+		if !okAuth {
+			delete(r.authCache, key)
+			return
+		}
+		r.authCache[key] = makeCachedPairAuth(nodeA, nodeB, refreshNow, until, hardLimit, startGen)
+	}()
+}
+
 func (r *RelayHub) isAuthorizedFast(nodeA, nodeB string, now time.Time) bool {
 	if nodeA == "" || nodeB == "" || nodeA == nodeB {
 		return false
 	}
 	key := canonicalPairKey(nodeA, nodeB)
 	r.authMu.RLock()
+	closed := r.authClosed
+	startGen := r.authGen
 	entry, ok := r.authCache[key]
 	r.authMu.RUnlock()
-	if ok && now.Before(entry.expiresAt) {
-		return true
+	if closed {
+		return false
+	}
+	if ok {
+		if now.Before(entry.refreshAt) {
+			return true
+		}
+		if now.Before(entry.hardExpiresAt) {
+			r.scheduleAuthRefresh(key, nodeA, nodeB, startGen, now)
+			return true
+		}
 	}
 
-	okAuth, until := r.srv.checkNodePairAuth(nodeA, nodeB, now)
+	if r.srv == nil || r.srv.db == nil {
+		return false
+	}
+	// Cache miss, invalidated entry, or past hard SWR grace window: verify synchronously and fail closed.
+	okAuth, until, hardLimit := r.srv.checkNodePairAuthWithHardLimit(nodeA, nodeB, now)
 	if !okAuth {
 		if ok {
 			r.authMu.Lock()
@@ -167,12 +429,17 @@ func (r *RelayHub) isAuthorizedFast(nodeA, nodeB string, now time.Time) bool {
 		return false
 	}
 	r.authMu.Lock()
-	r.authCache[key] = cachedPairAuth{expiresAt: until}
+	if r.authClosed || r.authGen != startGen {
+		r.authMu.Unlock()
+		return false
+	}
+	r.authCache[key] = makeCachedPairAuth(nodeA, nodeB, now, until, hardLimit, startGen)
 	r.authMu.Unlock()
 	return true
 }
 
 func (r *RelayHub) DisconnectNode(nodeID string) {
+	r.invalidateNodeAuth(nodeID)
 	if r.srv != nil && r.srv.udpRelay != nil {
 		r.srv.udpRelay.DisconnectNode(nodeID)
 	}
@@ -186,6 +453,8 @@ func (r *RelayHub) DisconnectNode(nodeID string) {
 }
 
 func (r *RelayHub) DisconnectUserNodes(userID string) {
+	r.InvalidateAuthCache()
+	r.limiters.Delete(userID)
 	if r.srv != nil && r.srv.udpRelay != nil {
 		r.srv.udpRelay.DisconnectUserNodes(userID)
 	}
@@ -204,6 +473,18 @@ func (r *RelayHub) DisconnectUserNodes(userID string) {
 }
 
 func (r *RelayHub) CloseAll() {
+	r.authMu.Lock()
+	r.authClosed = true
+	r.authGen++
+	clear(r.authCache)
+	clear(r.authRefreshing)
+	r.closeOnce.Do(func() {
+		if r.closeCh != nil {
+			close(r.closeCh)
+		}
+	})
+	r.authMu.Unlock()
+
 	var toClose []*relayConn
 	r.mu.Lock()
 	for id, c := range r.conns {
@@ -214,6 +495,7 @@ func (r *RelayHub) CloseAll() {
 	for _, c := range toClose {
 		c.Close()
 	}
+	r.refreshWg.Wait()
 }
 
 func formatPaddedNodeID(nodeID string) [relayNodeIDHeaderLen]byte {
@@ -229,7 +511,8 @@ func parsePaddedNodeID(hdr []byte) string {
 	return strings.Trim(string(hdr), " \t\r\n\x00")
 }
 
-// ForwardFromUDP delivers a packet originated on stateless UDP relay into a destination peer's /relay WebSocket.
+// ForwardFromUDP delivers a packet originated on stateless UDP relay into a destination peer's /relay WebSocket
+// using a strictly non-blocking enqueue onto the destination's per-connection writer goroutine.
 func (r *RelayHub) ForwardFromUDP(srcNodeID, dstNodeID string, payload []byte) bool {
 	if len(srcNodeID) == 0 || len(srcNodeID) > relayNodeIDHeaderLen {
 		return false
@@ -244,9 +527,13 @@ func (r *RelayHub) ForwardFromUDP(srcNodeID, dstNodeID string, payload []byte) b
 	outFrame := make([]byte, relayNodeIDHeaderLen+len(payload))
 	copy(outFrame[:relayNodeIDHeaderLen], srcHdr[:])
 	copy(outFrame[relayNodeIDHeaderLen:], payload)
-	if err := destConn.SendBinary(outFrame); err == nil {
+	err := destConn.SendBinary(outFrame)
+	if err == nil {
 		r.bytesForwarded.Add(int64(len(payload)))
 		return true
+	}
+	if errors.Is(err, errRelaySendQueueFull) {
+		r.droppedQueue.Add(1)
 	}
 	return false
 }
@@ -289,11 +576,7 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 	}
 	ws.SetReadLimit(128 * 1024)
 
-	rc := &relayConn{
-		nodeID: selfNodeID,
-		userID: user.ID,
-		ws:     ws,
-	}
+	rc := newRelayConn(selfNodeID, user.ID, ws)
 
 	_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
 	ws.SetPongHandler(func(string) error {
@@ -302,13 +585,10 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 	})
 	ws.SetPingHandler(func(appData string) error {
 		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
-		rc.writeMu.Lock()
-		defer rc.writeMu.Unlock()
-		if rc.closed {
-			return websocket.ErrCloseSent
-		}
-		return ws.WriteControl(websocket.PongMessage, []byte(appData), time.Now().Add(5*time.Second))
+		return rc.SendPong([]byte(appData))
 	})
+
+	rc.startWriter()
 
 	r.mu.Lock()
 	prev := r.conns[selfNodeID]
@@ -321,33 +601,9 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 	r.activeSessions.Add(1)
 	srcHdr := formatPaddedNodeID(selfNodeID)
 	kbpsCap := user.RelayKbpsCap
-	doneCh := make(chan struct{})
-
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-doneCh:
-				return
-			case <-ticker.C:
-				rc.writeMu.Lock()
-				closed := rc.closed
-				var perr error
-				if !closed {
-					perr = ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second))
-				}
-				rc.writeMu.Unlock()
-				if closed || perr != nil {
-					rc.Close()
-					return
-				}
-			}
-		}
-	}()
+	r.syncLimiterOnConnect(user.ID, kbpsCap)
 
 	defer func() {
-		close(doneCh)
 		r.activeSessions.Add(-1)
 		rc.Close()
 		r.mu.Lock()
@@ -355,6 +611,7 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 			delete(r.conns, selfNodeID)
 		}
 		r.mu.Unlock()
+		<-rc.writerDone
 	}()
 
 	for {
@@ -381,13 +638,9 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 			continue
 		}
 
-		if lim := r.getLimiter(user.ID, kbpsCap); lim != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
-			waitErr := lim.WaitN(ctx, len(payload))
-			cancel()
-			if waitErr != nil {
-				continue
-			}
+		if !r.allowUserBytes(user.ID, kbpsCap, now, len(payload)) {
+			r.droppedRateLim.Add(1)
+			continue
 		}
 
 		// Prefer stateless UDP relay if destination has an active UDP registration; fall back to WSS /relay.
@@ -406,8 +659,11 @@ func (r *RelayHub) ServeWS(w http.ResponseWriter, req *http.Request) {
 		copy(outFrame[:relayNodeIDHeaderLen], srcHdr[:])
 		copy(outFrame[relayNodeIDHeaderLen:], payload)
 
-		if err := destConn.SendBinary(outFrame); err == nil {
+		err = destConn.SendBinary(outFrame)
+		if err == nil {
 			r.bytesForwarded.Add(int64(len(payload)))
+		} else if errors.Is(err, errRelaySendQueueFull) {
+			r.droppedQueue.Add(1)
 		}
 	}
 }

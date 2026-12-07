@@ -4381,7 +4381,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 		}
 		d.stateMu.Unlock()
 		if (env.UDPRelayPort > 0 && env.UDPRelayToken != "") || len(env.RelayRegions) > 0 {
-			d.magicsock.ConfigureRelayRegions(srvURL, env.UDPRelayPort, env.UDPRelayToken, env.RelayRegions)
+			d.magicsock.ConfigureRelayRegionsAsync(srvURL, env.UDPRelayPort, env.UDPRelayToken, env.RelayRegions)
 		}
 		d.stateMu.Lock()
 		present := make(map[string]bool, len(env.Peers))
@@ -4550,7 +4550,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 			}
 			regions := append([]proto.RelayRegion(nil), d.relayRegions...)
 			d.stateMu.Unlock()
-			d.magicsock.ConfigureRelayRegions(srvURL, env.UDPRelayPort, env.UDPRelayToken, regions)
+			d.magicsock.ConfigureRelayRegionsAsync(srvURL, env.UDPRelayPort, env.UDPRelayToken, regions)
 		}
 	}
 }

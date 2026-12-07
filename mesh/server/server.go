@@ -852,31 +852,38 @@ func (s *Server) signGrantTicketForGrant(grant *ShareGrantModel, pubKeys []strin
 
 // checkNodePairAuth checks whether two nodes may exchange punch signaling and relay datagrams.
 func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool, time.Time) {
+	ok, until, _ := s.checkNodePairAuthWithHardLimit(nodeAID, nodeBID, now)
+	return ok, until
+}
+
+// checkNodePairAuthWithHardLimit returns authorization status, soft cache expiry (<=30s),
+// and any hard grant/share-code ExpiresAt boundary that async SWR grace must never cross.
+func (s *Server) checkNodePairAuthWithHardLimit(nodeAID, nodeBID string, now time.Time) (bool, time.Time, time.Time) {
 	if nodeAID == "" || nodeBID == "" || nodeAID == nodeBID {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 	var nodeA, nodeB NodeModel
 	if err := s.db.First(&nodeA, "id = ?", nodeAID).Error; err != nil {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 	if err := s.db.First(&nodeB, "id = ?", nodeBID).Error; err != nil {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 	if nodeA.PendingApproval || nodeB.PendingApproval {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 
 	var ownerA UserModel
 	if err := s.db.First(&ownerA, "id = ?", nodeA.OwnerUserID).Error; err != nil || ownerA.Disabled {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 	if nodeA.OwnerUserID == nodeB.OwnerUserID {
-		return true, now.Add(30 * time.Second)
+		return true, now.Add(30 * time.Second), time.Time{}
 	}
 
 	var ownerB UserModel
 	if err := s.db.First(&ownerB, "id = ?", nodeB.OwnerUserID).Error; err != nil || ownerB.Disabled {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 
 	var grants []ShareGrantModel
@@ -886,7 +893,7 @@ func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool
 		nodeB.ID, nodeA.OwnerUserID,
 	).Find(&grants).Error
 	if err != nil || len(grants) == 0 {
-		return false, time.Time{}
+		return false, time.Time{}, time.Time{}
 	}
 
 	for _, g := range grants {
@@ -894,7 +901,9 @@ func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool
 			continue
 		}
 		var sc ShareCodeModel
+		scLoaded := false
 		if err := s.db.First(&sc, "id = ?", g.ShareCodeID).Error; err == nil {
+			scLoaded = true
 			if sc.RevokedAt != nil {
 				continue
 			}
@@ -903,12 +912,24 @@ func (s *Server) checkNodePairAuth(nodeAID, nodeBID string, now time.Time) (bool
 			}
 		}
 		until := now.Add(30 * time.Second)
-		if g.ExpiresAt != nil && g.ExpiresAt.Before(until) {
-			until = *g.ExpiresAt
+		var hardLimit time.Time
+		if g.ExpiresAt != nil {
+			hardLimit = *g.ExpiresAt
+			if g.ExpiresAt.Before(until) {
+				until = *g.ExpiresAt
+			}
 		}
-		return true, until
+		if scLoaded && sc.ExpiresAt != nil {
+			if hardLimit.IsZero() || sc.ExpiresAt.Before(hardLimit) {
+				hardLimit = *sc.ExpiresAt
+			}
+			if sc.ExpiresAt.Before(until) {
+				until = *sc.ExpiresAt
+			}
+		}
+		return true, until, hardLimit
 	}
-	return false, time.Time{}
+	return false, time.Time{}, time.Time{}
 }
 
 func applyGrantHostSSHProjection(info *proto.NodeInfo, target *NodeModel, g *ShareGrantModel) {
