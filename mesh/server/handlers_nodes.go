@@ -79,28 +79,74 @@ func isGenericDedupHostname(normHost string) bool {
 	}
 }
 
-func (s *Server) deduplicateOwnerNodes(ownerUserID, keepNodeID, machineID, osType, hostname string) (int, bool) {
+func deleteNodeRowsTx(tx *gorm.DB, node *NodeModel) ([]ShareGrantModel, error) {
+	var activeGrants []ShareGrantModel
+	_ = tx.Where("node_id = ? AND revoked_at IS NULL", node.ID).Find(&activeGrants).Error
+	if err := tx.Where("node_id = ?", node.ID).Delete(&ShareGrantModel{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Where("node_id = ?", node.ID).Delete(&ShareCodeModel{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Where("user_id = ? AND target_node_id = ?", node.OwnerUserID, node.ID).Delete(&NodeInboxCommandModel{}).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Delete(&NodeModel{}, "id = ?", node.ID).Error; err != nil {
+		return nil, err
+	}
+	return activeGrants, nil
+}
+
+func (s *Server) applyNodeDeletedSideEffects(nodes []NodeModel, activeGrants []ShareGrantModel, now time.Time) {
+	if len(nodes) == 0 {
+		return
+	}
+	s.relay.InvalidateAuthCache()
+	for i := range nodes {
+		n := &nodes[i]
+		s.signal.invalidatePunchCache(n.ID)
+		s.signal.DisconnectNode(n.ID)
+		s.relay.DisconnectNode(n.ID)
+		if s.snapshots != nil {
+			s.snapshots.RemoveNodeHost(n.OwnerUserID, n.ID)
+		}
+		if s.alerts != nil {
+			s.alerts.RemoveNode(n.OwnerUserID, n.ID)
+		}
+	}
+	for i := range activeGrants {
+		g := &activeGrants[i]
+		s.notifyGrantRevoked(g.NodeID, g.GranteeUserID, g.ID, g.ShareCodeID, now)
+	}
+}
+
+func (s *Server) deduplicateOwnerNodesTx(tx *gorm.DB, ownerUserID, keepNodeID, machineID, osType, hostname string) ([]NodeModel, []ShareGrantModel, bool, error) {
 	if ownerUserID == "" || machineID == "" {
-		return 0, false
+		return nil, nil, false, nil
 	}
 
 	retiredIDs := make(map[string]struct{})
-	retiredCount := 0
+	var retiredNodes []NodeModel
+	var retiredGrants []ShareGrantModel
 	replacedApprovedMachine := false
 
 	// 1. Exact same-owner, same-machineId duplicates (strictly scoped to owner_user_id == ownerUserID).
 	var exactDups []NodeModel
-	if err := s.db.Where("owner_user_id = ? AND machine_id = ? AND id <> ?", ownerUserID, machineID, keepNodeID).Find(&exactDups).Error; err == nil {
-		for i := range exactDups {
-			dup := &exactDups[i]
-			if !dup.PendingApproval {
-				replacedApprovedMachine = true
-			}
-			if err := s.deleteNodeAndCascade(dup); err == nil {
-				retiredIDs[dup.ID] = struct{}{}
-				retiredCount++
-			}
+	if err := tx.Where("owner_user_id = ? AND machine_id = ? AND id <> ?", ownerUserID, machineID, keepNodeID).Find(&exactDups).Error; err != nil {
+		return nil, nil, false, err
+	}
+	for i := range exactDups {
+		dup := &exactDups[i]
+		grants, err := deleteNodeRowsTx(tx, dup)
+		if err != nil {
+			return nil, nil, false, err
 		}
+		if !dup.PendingApproval {
+			replacedApprovedMachine = true
+		}
+		retiredIDs[dup.ID] = struct{}{}
+		retiredNodes = append(retiredNodes, *dup)
+		retiredGrants = append(retiredGrants, grants...)
 	}
 
 	// 2. Legacy offline ghost cleanup: same-owner, empty machine_id, offline, same os_type,
@@ -109,30 +155,53 @@ func (s *Server) deduplicateOwnerNodes(ownerUserID, keepNodeID, machineID, osTyp
 	normHost := normalizeHostnameForDedup(hostname)
 	if normOS != "" && !isGenericDedupHostname(normHost) {
 		var legacyCandidates []NodeModel
-		if err := s.db.Where("owner_user_id = ? AND (machine_id = '' OR machine_id IS NULL) AND online = ? AND id <> ?", ownerUserID, false, keepNodeID).Find(&legacyCandidates).Error; err == nil {
-			for i := range legacyCandidates {
-				cand := &legacyCandidates[i]
-				if _, already := retiredIDs[cand.ID]; already {
-					continue
-				}
-				if cand.Online || s.signal.IsOnline(cand.ID) {
-					continue
-				}
-				if strings.ToLower(strings.TrimSpace(cand.OSType)) != normOS {
-					continue
-				}
-				if normalizeHostnameForDedup(cand.Hostname) != normHost {
-					continue
-				}
-				if err := s.deleteNodeAndCascade(cand); err == nil {
-					retiredIDs[cand.ID] = struct{}{}
-					retiredCount++
-				}
+		if err := tx.Where("owner_user_id = ? AND (machine_id = '' OR machine_id IS NULL) AND online = ? AND id <> ?", ownerUserID, false, keepNodeID).Find(&legacyCandidates).Error; err != nil {
+			return nil, nil, false, err
+		}
+		for i := range legacyCandidates {
+			cand := &legacyCandidates[i]
+			if _, already := retiredIDs[cand.ID]; already {
+				continue
 			}
+			if cand.Online || s.signal.IsOnline(cand.ID) {
+				continue
+			}
+			if strings.ToLower(strings.TrimSpace(cand.OSType)) != normOS {
+				continue
+			}
+			if normalizeHostnameForDedup(cand.Hostname) != normHost {
+				continue
+			}
+			grants, err := deleteNodeRowsTx(tx, cand)
+			if err != nil {
+				return nil, nil, false, err
+			}
+			retiredIDs[cand.ID] = struct{}{}
+			retiredNodes = append(retiredNodes, *cand)
+			retiredGrants = append(retiredGrants, grants...)
 		}
 	}
 
-	return retiredCount, replacedApprovedMachine
+	return retiredNodes, retiredGrants, replacedApprovedMachine, nil
+}
+
+func (s *Server) deduplicateOwnerNodes(ownerUserID, keepNodeID, machineID, osType, hostname string) (int, bool) {
+	if ownerUserID == "" || machineID == "" {
+		return 0, false
+	}
+	var retiredNodes []NodeModel
+	var retiredGrants []ShareGrantModel
+	var replacedApproved bool
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var derr error
+		retiredNodes, retiredGrants, replacedApproved, derr = s.deduplicateOwnerNodesTx(tx, ownerUserID, keepNodeID, machineID, osType, hostname)
+		return derr
+	})
+	if err != nil {
+		return 0, false
+	}
+	s.applyNodeDeletedSideEffects(retiredNodes, retiredGrants, time.Now().UTC())
+	return len(retiredNodes), replacedApproved
 }
 
 func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user *UserModel) {
@@ -356,75 +425,115 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		nodeID = uuid.NewString()
 	}
 
-	retiredCount := 0
-	replacedApprovedMachine := false
-	if keyVerified && reqMachineID != "" {
-		retiredCount, replacedApprovedMachine = s.deduplicateOwnerNodes(user.ID, nodeID, reqMachineID, strings.TrimSpace(req.OSType), strings.TrimSpace(req.Hostname))
-	}
+	// Serialize new-node registration so deduplication, quota checks (user + license), and insert
+	// execute atomically without TOCTOU over-allocation or destructive deletes on 403 rejection.
+	s.registerNodeMu.Lock()
+	var (
+		node                    NodeModel
+		retiredNodes            []NodeModel
+		retiredGrants           []ShareGrantModel
+		ownedCount              int64
+		pendingApproval         bool
+		replacedApprovedMachine bool
+	)
+	txErr := s.db.Transaction(func(tx *gorm.DB) error {
+		// Re-check explicit nodeID inside lock/tx in case a concurrent register created it first.
+		var raced NodeModel
+		if err := tx.Select("id, owner_user_id").First(&raced, "id = ?", nodeID).Error; err == nil {
+			if raced.OwnerUserID != user.ID {
+				return &httpStatusError{code: http.StatusForbidden, message: "node belongs to another user"}
+			}
+			return &httpStatusError{code: http.StatusConflict, message: "node registration conflict; retry"}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
 
-	var ownedCount int64
-	if err := s.db.Model(&NodeModel{}).Where("owner_user_id = ?", user.ID).Count(&ownedCount).Error; err != nil {
-		writeError(w, http.StatusInternalServerError, "database error")
-		return
-	}
-	if user.MaxNodes > 0 && int(ownedCount) >= user.MaxNodes {
-		writeError(w, http.StatusForbidden, "maximum node quota reached")
-		return
-	}
+		if keyVerified && reqMachineID != "" {
+			var derr error
+			retiredNodes, retiredGrants, replacedApprovedMachine, derr = s.deduplicateOwnerNodesTx(
+				tx, user.ID, nodeID, reqMachineID, strings.TrimSpace(req.OSType), strings.TrimSpace(req.Hostname),
+			)
+			if derr != nil {
+				return derr
+			}
+		}
 
-	var totalActiveNodes int64
-	if err := s.db.Model(&NodeModel{}).Count(&totalActiveNodes).Error; err != nil {
-		writeError(w, http.StatusInternalServerError, "database error")
-		return
-	}
-	if err := s.CheckLicenseNodeQuota(int(totalActiveNodes)); err != nil {
-		writeError(w, http.StatusForbidden, err.Error())
-		return
-	}
+		if err := tx.Model(&NodeModel{}).Where("owner_user_id = ?", user.ID).Count(&ownedCount).Error; err != nil {
+			return err
+		}
+		if user.MaxNodes > 0 && int(ownedCount) >= user.MaxNodes {
+			return &httpStatusError{code: http.StatusForbidden, message: "maximum node quota reached"}
+		}
 
-	// Default PendingApproval = false; quarantine subsequent new devices ONLY when opt-in
-	// server flag/env (SSHMON_REQUIRE_NODE_APPROVAL=1) or per-user RequireNodeApproval is enabled,
-	// and never re-quarantine a PoP-verified replacement of an already-approved same-machineId node.
-	pendingApproval := ownedCount > 0 && requireApproval && !(keyVerified && replacedApprovedMachine)
+		// Net-zero PoP-verified same-machineId replacements (len(retiredNodes) > 0) replace an
+		// already-counted node and must never destroy existing nodes when an expired license is capped.
+		if !(keyVerified && reqMachineID != "" && len(retiredNodes) > 0) {
+			var totalActiveNodes int64
+			if err := tx.Model(&NodeModel{}).Count(&totalActiveNodes).Error; err != nil {
+				return err
+			}
+			if err := s.CheckLicenseNodeQuota(int(totalActiveNodes)); err != nil {
+				return &httpStatusError{code: http.StatusForbidden, message: err.Error()}
+			}
+		}
 
-	storedMachineID := ""
-	if keyVerified && reqMachineID != "" {
-		storedMachineID = reqMachineID
-	}
+		// Default PendingApproval = false; quarantine subsequent new devices ONLY when opt-in
+		// server flag/env (SSHMON_REQUIRE_NODE_APPROVAL=1) or per-user RequireNodeApproval is enabled,
+		// and never re-quarantine a PoP-verified replacement of an already-approved same-machineId node.
+		pendingApproval = ownedCount > 0 && requireApproval && !(keyVerified && replacedApprovedMachine)
 
-	node := NodeModel{
-		ID:                 nodeID,
-		OwnerUserID:        user.ID,
-		MachineID:          storedMachineID,
-		Name:               name,
-		Hostname:           strings.TrimSpace(req.Hostname),
-		OSType:             strings.TrimSpace(req.OSType),
-		Version:            strings.TrimSpace(req.Version),
-		PublicKey:          canonicalPub,
-		KeyVerified:        keyVerified,
-		PendingApproval:    pendingApproval,
-		NATType:            nat,
-		HomeRelayID:        homeRelayID,
-		Online:             false,
-		AllowHostMetrics:   req.Policy.AllowHostMetrics,
-		AllowHostPTY:       req.Policy.AllowHostPTY,
-		AllowHostSSH:       req.Policy.AllowHostSSH,
-		HostSSHPort:        normHostSSHPort,
-		HostSSHUser:        sanitizedHostSSHUser,
-		AllowLocalForwards: req.Policy.AllowLocalForwards,
-		ActAsConnector:     req.Policy.ActAsConnector,
-		LastSeenAt:         now,
-		CreatedAt:          now,
-		UpdatedAt:          now,
-	}
-	node.SetEndpoints(req.Endpoints)
-	node.SetLANSubnets(req.LANSubnets)
-	node.SetLocalForwardPorts(normLocalFwdPorts)
-	node.SetSubnetPolicy(req.Policy.SubnetPolicy)
+		storedMachineID := ""
+		if keyVerified && reqMachineID != "" {
+			storedMachineID = reqMachineID
+		}
 
-	if err := s.db.Create(&node).Error; err != nil {
+		node = NodeModel{
+			ID:                 nodeID,
+			OwnerUserID:        user.ID,
+			MachineID:          storedMachineID,
+			Name:               name,
+			Hostname:           strings.TrimSpace(req.Hostname),
+			OSType:             strings.TrimSpace(req.OSType),
+			Version:            strings.TrimSpace(req.Version),
+			PublicKey:          canonicalPub,
+			KeyVerified:        keyVerified,
+			PendingApproval:    pendingApproval,
+			NATType:            nat,
+			HomeRelayID:        homeRelayID,
+			Online:             false,
+			AllowHostMetrics:   req.Policy.AllowHostMetrics,
+			AllowHostPTY:       req.Policy.AllowHostPTY,
+			AllowHostSSH:       req.Policy.AllowHostSSH,
+			HostSSHPort:        normHostSSHPort,
+			HostSSHUser:        sanitizedHostSSHUser,
+			AllowLocalForwards: req.Policy.AllowLocalForwards,
+			ActAsConnector:     req.Policy.ActAsConnector,
+			LastSeenAt:         now,
+			CreatedAt:          now,
+			UpdatedAt:          now,
+		}
+		node.SetEndpoints(req.Endpoints)
+		node.SetLANSubnets(req.LANSubnets)
+		node.SetLocalForwardPorts(normLocalFwdPorts)
+		node.SetSubnetPolicy(req.Policy.SubnetPolicy)
+
+		return tx.Create(&node).Error
+	})
+	s.registerNodeMu.Unlock()
+
+	if txErr != nil {
+		var se *httpStatusError
+		if errors.As(txErr, &se) {
+			writeError(w, se.code, se.message)
+			return
+		}
 		writeError(w, http.StatusInternalServerError, "failed to register node")
 		return
+	}
+
+	retiredCount := len(retiredNodes)
+	if retiredCount > 0 {
+		s.applyNodeDeletedSideEffects(retiredNodes, retiredGrants, now)
 	}
 
 	if ownedCount > 0 && !replacedApprovedMachine && s.alerts != nil {
@@ -706,40 +815,16 @@ func (s *Server) handleDeleteNode(w http.ResponseWriter, r *http.Request, user *
 func (s *Server) deleteNodeAndCascade(node *NodeModel) error {
 	now := time.Now().UTC()
 
-	// Find active grants to notify grantees before deletion.
 	var activeGrants []ShareGrantModel
-	_ = s.db.Where("node_id = ? AND revoked_at IS NULL", node.ID).Find(&activeGrants).Error
-
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("node_id = ?", node.ID).Delete(&ShareGrantModel{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("node_id = ?", node.ID).Delete(&ShareCodeModel{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("target_node_id = ?", node.ID).Delete(&NodeInboxCommandModel{}).Error; err != nil {
-			return err
-		}
-		return tx.Delete(&NodeModel{}, "id = ?", node.ID).Error
+		var derr error
+		activeGrants, derr = deleteNodeRowsTx(tx, node)
+		return derr
 	})
 	if err != nil {
 		return err
 	}
 
-	s.relay.InvalidateAuthCache()
-	s.signal.invalidatePunchCache(node.ID)
-	s.signal.DisconnectNode(node.ID)
-	s.relay.DisconnectNode(node.ID)
-	if s.snapshots != nil {
-		s.snapshots.RemoveNodeHost(node.OwnerUserID, node.ID)
-	}
-	if s.alerts != nil {
-		s.alerts.RemoveNode(node.OwnerUserID, node.ID)
-	}
-
-	for i := range activeGrants {
-		g := &activeGrants[i]
-		s.notifyGrantRevoked(g.NodeID, g.GranteeUserID, g.ID, g.ShareCodeID, now)
-	}
+	s.applyNodeDeletedSideEffects([]NodeModel{*node}, activeGrants, now)
 	return nil
 }

@@ -22,6 +22,8 @@ const (
 	maxNodeInboxCommands    = 200
 )
 
+var errIngestUniqueConflict = errors.New("ingest unique constraint conflict")
+
 type httpStatusError struct {
 	code    int
 	message string
@@ -134,13 +136,13 @@ func (s *Server) handleSyncWorkspace(w http.ResponseWriter, r *http.Request, use
 	}
 
 	wsID := strings.TrimSpace(req.ID)
-	if wsID == "" || len(wsID) > 64 {
-		writeError(w, http.StatusBadRequest, "id must be 1 to 64 characters")
+	if wsID == "" || len(wsID) > 64 || hasControlChars(wsID) {
+		writeError(w, http.StatusBadRequest, "id must be 1 to 64 printable characters")
 		return
 	}
 	nodeID := strings.TrimSpace(req.NodeID)
-	if nodeID == "" || len(nodeID) > 64 {
-		writeError(w, http.StatusBadRequest, "nodeId must be 1 to 64 characters")
+	if nodeID == "" || len(nodeID) > 64 || hasControlChars(nodeID) {
+		writeError(w, http.StatusBadRequest, "nodeId must be 1 to 64 printable characters")
 		return
 	}
 	lifecycle := strings.ToLower(strings.TrimSpace(req.LifecycleState))
@@ -244,12 +246,13 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 	sessionID := strings.TrimSpace(req.SessionID)
 	workspaceID := strings.TrimSpace(req.WorkspaceID)
 	nodeID := strings.TrimSpace(req.NodeID)
-	if len(eventID) > 128 {
-		writeError(w, http.StatusBadRequest, "eventId cannot exceed 128 characters")
+	if len(eventID) > 128 || hasControlChars(eventID) {
+		writeError(w, http.StatusBadRequest, "eventId must not exceed 128 characters or contain control characters")
 		return
 	}
-	if len(sessionID) > 64 || len(workspaceID) > 64 || len(nodeID) > 64 {
-		writeError(w, http.StatusBadRequest, "sessionId, workspaceId, and nodeId cannot exceed 64 characters")
+	if len(sessionID) > 64 || len(workspaceID) > 64 || len(nodeID) > 64 ||
+		hasControlChars(sessionID) || hasControlChars(workspaceID) || hasControlChars(nodeID) {
+		writeError(w, http.StatusBadRequest, "sessionId, workspaceId, and nodeId must not exceed 64 characters or contain control characters")
 		return
 	}
 
@@ -272,12 +275,15 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 		envCopy.SessionID = strings.TrimSpace(envCopy.SessionID)
 		envCopy.WorkspaceID = strings.TrimSpace(envCopy.WorkspaceID)
 		envCopy.NodeID = strings.TrimSpace(envCopy.NodeID)
-		if len(envCopy.ApprovalID) > 64 || len(envCopy.WorkspaceID) > 64 || len(envCopy.NodeID) > 64 {
-			writeError(w, http.StatusBadRequest, "approval identifiers exceed 64 characters")
+		if len(envCopy.ApprovalID) > 64 || len(envCopy.WorkspaceID) > 64 || len(envCopy.NodeID) > 64 ||
+			hasControlChars(envCopy.ApprovalID) || hasControlChars(envCopy.WorkspaceID) || hasControlChars(envCopy.NodeID) ||
+			hasControlChars(envCopy.SessionID) {
+			writeError(w, http.StatusBadRequest, "approval identifiers must not exceed 64 characters or contain control characters")
 			return
 		}
-		if len(strings.TrimSpace(req.Approval.Nonce)) > 128 {
-			writeError(w, http.StatusBadRequest, "approval nonce cannot exceed 128 characters")
+		trimmedNonce := strings.TrimSpace(req.Approval.Nonce)
+		if len(trimmedNonce) > 128 || hasControlChars(trimmedNonce) {
+			writeError(w, http.StatusBadRequest, "approval nonce must not exceed 128 characters or contain control characters")
 			return
 		}
 		canonical.Approval = &envCopy
@@ -368,20 +374,7 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 		}
 		if err := tx.Create(&evRow).Error; err != nil {
 			if isUniqueConstraintError(err) {
-				var raceEv SessionEventModel
-				if tx.First(&raceEv, "event_id = ?", eventID).Error == nil {
-					if raceEv.UserID != user.ID {
-						return &httpStatusError{code: http.StatusForbidden, message: "eventId belongs to another account"}
-					}
-					storedEvent = raceEv
-					deduplicated = true
-					return nil
-				}
-				if tx.First(&raceEv, "user_id = ? AND session_id = ? AND seq = ?", user.ID, sessionID, canonical.Seq).Error == nil {
-					storedEvent = raceEv
-					deduplicated = true
-					return nil
-				}
+				return errIngestUniqueConflict
 			}
 			return err
 		}
@@ -446,6 +439,9 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 				UpdatedAt:              now,
 			}
 			if err := tx.Create(&aprRow).Error; err != nil {
+				if isUniqueConstraintError(err) {
+					return errIngestUniqueConflict
+				}
 				return err
 			}
 			storedApproval = &aprRow
@@ -465,7 +461,7 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 				GenericLockScreenBody: req.Approval.GenericLockScreenBody,
 			})
 			if berr != nil {
-				return berr
+				return &httpStatusError{code: http.StatusBadRequest, message: berr.Error()}
 			}
 			msgBytes, merr := json.Marshal(apnsMsg)
 			if merr != nil {
@@ -493,6 +489,45 @@ func (s *Server) handleIngestEvent(w http.ResponseWriter, r *http.Request, user 
 
 		return nil
 	})
+	if errors.Is(err, errIngestUniqueConflict) {
+		// Re-read outside the rolled-back transaction so MySQL REPEATABLE READ sees committed rows.
+		var raceEv SessionEventModel
+		if qerr := s.db.First(&raceEv, "event_id = ?", eventID).Error; qerr == nil {
+			if raceEv.UserID != user.ID {
+				writeError(w, http.StatusForbidden, "eventId belongs to another account")
+				return
+			}
+			storedEvent = raceEv
+			deduplicated = true
+			if canonical.Approval != nil {
+				var exApr ApprovalModel
+				if s.db.First(&exApr, "id = ? AND user_id = ?", canonical.Approval.ApprovalID, user.ID).Error == nil {
+					storedApproval = &exApr
+				}
+			}
+			err = nil
+		} else if qerr := s.db.First(&raceEv, "user_id = ? AND session_id = ? AND seq = ?", user.ID, sessionID, canonical.Seq).Error; qerr == nil {
+			storedEvent = raceEv
+			deduplicated = true
+			if canonical.Approval != nil {
+				var exApr ApprovalModel
+				if s.db.First(&exApr, "id = ? AND user_id = ?", canonical.Approval.ApprovalID, user.ID).Error == nil {
+					storedApproval = &exApr
+				}
+			}
+			err = nil
+		} else if canonical.Approval != nil {
+			var exApr ApprovalModel
+			if s.db.First(&exApr, "id = ?", canonical.Approval.ApprovalID).Error == nil {
+				if exApr.UserID != user.ID {
+					writeError(w, http.StatusForbidden, "approvalId belongs to another account")
+					return
+				}
+				writeError(w, http.StatusConflict, "approvalId already exists")
+				return
+			}
+		}
+	}
 	if err != nil {
 		var se *httpStatusError
 		if errors.As(err, &se) {
@@ -599,7 +634,7 @@ func (s *Server) handleGetInboxPending(w http.ResponseWriter, r *http.Request, u
 
 func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, user *UserModel) {
 	approvalID := strings.TrimSpace(r.PathValue("id"))
-	if approvalID == "" || len(approvalID) > 64 {
+	if approvalID == "" || len(approvalID) > 64 || hasControlChars(approvalID) {
 		writeError(w, http.StatusBadRequest, "invalid approval id")
 		return
 	}
@@ -633,8 +668,13 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 	}
 
 	actorDeviceID := strings.TrimSpace(req.ActorDeviceID)
-	if actorDeviceID == "" || len(actorDeviceID) > 64 {
-		writeError(w, http.StatusBadRequest, "actorDeviceId is required")
+	if actorDeviceID == "" || len(actorDeviceID) > 64 || hasControlChars(actorDeviceID) {
+		writeError(w, http.StatusBadRequest, "actorDeviceId is required and must not contain control characters")
+		return
+	}
+	reqNonce := strings.TrimSpace(req.Nonce)
+	if hasControlChars(reqNonce) {
+		writeError(w, http.StatusBadRequest, "nonce must not contain control characters")
 		return
 	}
 
@@ -670,13 +710,13 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 		writeError(w, http.StatusForbidden, "actor device is pending approval")
 		return
 	}
-	actorPub, _, kerr := DecodeNodeEd25519PublicKey(actorNode.PublicKey)
+	actorPub, actorCanonicalPub, kerr := DecodeNodeEd25519PublicKey(actorNode.PublicKey)
 	if kerr != nil {
 		writeError(w, http.StatusForbidden, "actor device has no valid Ed25519 public key")
 		return
 	}
 
-	if reqNonce := strings.TrimSpace(req.Nonce); reqNonce != "" && reqNonce != approval.Nonce {
+	if reqNonce != "" && reqNonce != approval.Nonce {
 		writeError(w, http.StatusUnauthorized, "approval nonce mismatch")
 		return
 	}
@@ -684,7 +724,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 	now := s.nowUTC()
 	nowMs := now.UnixMilli()
 
-	// Verify Ed25519 signature over the exact requested scope before downgrading Tier C or mutating state.
+	// Verify Ed25519 signature over the exact requested scope before downgrading or mutating state.
 	canonicalSig, verr := VerifyApprovalDecisionSignature(
 		actorPub,
 		approval.ID,
@@ -700,10 +740,20 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 
-	// Enforce Tier C scope downgrade: workspace grants are never allowed on tier_c_escalate.
+	// Reject fast client timestamps at or past approval expiration while the approval is still live,
+	// preventing agent adapters from fail-closed rejecting an otherwise committed decision.
+	if nowMs < approval.ExpiresAtMs && req.DecidedAtUnixMs >= approval.ExpiresAtMs {
+		writeError(w, http.StatusBadRequest, "decidedAtUnixMs cannot be at or after approval expiration")
+		return
+	}
+
+	// Enforce scope downgrade: workspace grants are never permitted on tier_c_escalate or high/critical risk.
 	effectiveScope := reqScope
 	scopeDowngraded := false
-	if effectiveScope == proto.ApprovalScopeWorkspace && approval.PolicyTier == string(proto.PolicyTierCEscalate) {
+	if effectiveScope == proto.ApprovalScopeWorkspace &&
+		(approval.PolicyTier == string(proto.PolicyTierCEscalate) ||
+			approval.RiskLevel == string(proto.RiskHigh) ||
+			approval.RiskLevel == string(proto.RiskCritical)) {
 		effectiveScope = proto.ApprovalScopeOnce
 		scopeDowngraded = true
 	}
@@ -718,15 +768,34 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 		updatedApproval ApprovalModel
 		cmdModel        *NodeInboxCommandModel
 		cmdPayload      ApprovalCommandPayload
+		casErr          *httpStatusError
 	)
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Re-verify actor device inside the CAS transaction to close revocation/key-rotation TOCTOU.
+		var liveActor NodeModel
+		if aerr := tx.Select("id, owner_user_id, pending_approval, public_key").First(&liveActor, "id = ?", actorNode.ID).Error; aerr != nil {
+			if errors.Is(aerr, gorm.ErrRecordNotFound) {
+				return &httpStatusError{code: http.StatusForbidden, message: "actor device is not registered or has been revoked"}
+			}
+			return aerr
+		}
+		if liveActor.OwnerUserID != user.ID || liveActor.PendingApproval {
+			return &httpStatusError{code: http.StatusForbidden, message: "actor device is not authorized"}
+		}
+		_, liveCanonicalPub, pkErr := DecodeNodeEd25519PublicKey(liveActor.PublicKey)
+		if pkErr != nil || liveCanonicalPub != actorCanonicalPub {
+			return &httpStatusError{code: http.StatusForbidden, message: "actor device key changed or is invalid"}
+		}
+
 		res := tx.Model(&ApprovalModel{}).
 			Where("id = ? AND user_id = ? AND status = ? AND expires_at_ms > ?",
 				approval.ID, user.ID, string(proto.ApprovalPending), nowMs).
 			Updates(map[string]any{
 				"status":             nextStatus,
 				"decision_source":    string(source),
+				"requested_scope":    string(reqScope),
+				"effective_scope":    string(effectiveScope),
 				"actor_device_id":    actorNode.ID,
 				"decision_signature": canonicalSig,
 				"reason_redacted":    reasonRedacted,
@@ -744,25 +813,30 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 			if latest.Status == string(proto.ApprovalExpired) ||
 				(latest.Status == string(proto.ApprovalPending) && latest.ExpiresAtMs <= nowMs) {
 				if latest.Status == string(proto.ApprovalPending) {
-					_ = tx.Model(&ApprovalModel{}).
+					if uerr := tx.Model(&ApprovalModel{}).
 						Where("id = ? AND user_id = ? AND status = ?", approval.ID, user.ID, string(proto.ApprovalPending)).
 						Updates(map[string]any{
 							"status":          string(proto.ApprovalExpired),
 							"decision_source": string(proto.DecisionTimeoutDeny),
 							"updated_at":      now,
-						}).Error
+						}).Error; uerr != nil {
+						return uerr
+					}
 				}
-				return &httpStatusError{
+				// Record casErr and return nil so the expired status UPDATE commits instead of rolling back.
+				casErr = &httpStatusError{
 					code:    http.StatusGone,
 					message: "approval has expired",
 					status:  string(proto.ApprovalExpired),
 				}
+				return nil
 			}
-			return &httpStatusError{
+			casErr = &httpStatusError{
 				code:    http.StatusConflict,
 				message: "approval already decided",
 				status:  latest.Status,
 			}
+			return nil
 		}
 
 		if err := tx.First(&updatedApproval, "id = ? AND user_id = ?", approval.ID, user.ID).Error; err != nil {
@@ -770,43 +844,66 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 		}
 
 		if updatedApproval.NodeID != "" {
-			cmdID := uuid.NewString()
-			cmdPayload = ApprovalCommandPayload{
-				CommandID:         cmdID,
-				ApprovalID:        updatedApproval.ID,
-				WorkspaceID:       updatedApproval.WorkspaceID,
-				SessionID:         updatedApproval.SessionID,
-				NodeID:            updatedApproval.NodeID,
-				Allow:             req.Allow,
-				Scope:             effectiveScope,
-				RequestedScope:    reqScope,
-				ScopeDowngraded:   scopeDowngraded,
-				Nonce:             updatedApproval.Nonce,
-				Status:            updatedApproval.Status,
-				DecisionSource:    updatedApproval.DecisionSource,
-				ActorDeviceID:     updatedApproval.ActorDeviceID,
-				DecisionSignature: updatedApproval.DecisionSignature,
-				ReasonRedacted:    updatedApproval.ReasonRedacted,
-				DecidedAtUnixMs:   updatedApproval.DecidedAtMs,
+			// Re-verify target node ownership inside the tx so an unregistered nodeId later claimed by
+			// another user can never receive a cross-account queued command or WS approval_decision frame.
+			targetErr := s.verifyOptionalNodeOwnership(tx, user.ID, updatedApproval.NodeID)
+			if targetErr != nil {
+				if req.Allow {
+					return targetErr
+				}
+				// Allow owner to safely deny/clear an orphaned approval without queuing or sending to another account's node.
+			} else {
+				cmdID := uuid.NewString()
+				cmdPayload = ApprovalCommandPayload{
+					CommandID:         cmdID,
+					ApprovalID:        updatedApproval.ID,
+					WorkspaceID:       updatedApproval.WorkspaceID,
+					SessionID:         updatedApproval.SessionID,
+					NodeID:            updatedApproval.NodeID,
+					Allow:             req.Allow,
+					Scope:             effectiveScope,
+					RequestedScope:    reqScope,
+					ScopeDowngraded:   scopeDowngraded,
+					Nonce:             updatedApproval.Nonce,
+					Status:            updatedApproval.Status,
+					DecisionSource:    updatedApproval.DecisionSource,
+					ActorDeviceID:     updatedApproval.ActorDeviceID,
+					DecisionSignature: updatedApproval.DecisionSignature,
+					ReasonRedacted:    updatedApproval.ReasonRedacted,
+					DecidedAtUnixMs:   updatedApproval.DecidedAtMs,
+				}
+				payloadBytes, merr := json.Marshal(cmdPayload)
+				if merr != nil {
+					return merr
+				}
+				rec := NodeInboxCommandModel{
+					ID:           cmdID,
+					UserID:       user.ID,
+					TargetNodeID: updatedApproval.NodeID,
+					Kind:         InboxCmdKindApprovalDecision,
+					PayloadJSON:  string(payloadBytes),
+					Status:       InboxCmdStatusQueued,
+					ExpiresAtMs:  nowMs + DefaultNodeInboxCommandTTL.Milliseconds(),
+					CreatedAt:    now,
+				}
+				if err := tx.Create(&rec).Error; err != nil {
+					return err
+				}
+				cmdModel = &rec
 			}
-			payloadBytes, merr := json.Marshal(cmdPayload)
-			if merr != nil {
-				return merr
-			}
-			rec := NodeInboxCommandModel{
-				ID:           cmdID,
-				UserID:       user.ID,
-				TargetNodeID: updatedApproval.NodeID,
-				Kind:         InboxCmdKindApprovalDecision,
-				PayloadJSON:  string(payloadBytes),
-				Status:       InboxCmdStatusQueued,
-				ExpiresAtMs:  nowMs + DefaultNodeInboxCommandTTL.Milliseconds(),
-				CreatedAt:    now,
-			}
-			if err := tx.Create(&rec).Error; err != nil {
-				return err
-			}
-			cmdModel = &rec
+		}
+
+		// Supersede any unsent approval alert retries so an old alert cannot resurrect after dismissal.
+		if err := tx.Model(&NotificationOutboxModel{}).
+			Where("user_id = ? AND approval_id = ? AND category IN ? AND status IN ?",
+				user.ID, updatedApproval.ID,
+				[]string{APNsCategoryApproval, APNsCategoryApprovalHighRisk},
+				[]string{OutboxStatusPending, OutboxStatusFailed}).
+			Updates(map[string]any{
+				"status":     OutboxStatusDead,
+				"last_error": "superseded by decision",
+			}).Error; err != nil {
+			return err
 		}
 
 		dismissMsg, derr := BuildApprovalDismissAPNsMessage(
@@ -836,6 +933,9 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 		}
 		return tx.Create(&outboxRow).Error
 	})
+	if err == nil && casErr != nil {
+		err = casErr
+	}
 	if err != nil {
 		var se *httpStatusError
 		if errors.As(err, &se) {
@@ -858,7 +958,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 	if cmdModel != nil {
 		commandID = cmdModel.ID
 		deliveredVia = "inbox"
-		if s.signal != nil && s.signal.SendApprovalDecision(cmdModel.TargetNodeID, cmdModel.ID, cmdPayload, now) {
+		if s.signal != nil && s.signal.SendApprovalDecision(user.ID, cmdModel.TargetNodeID, cmdModel.ID, cmdPayload, now) {
 			delAt := now
 			_ = s.db.Model(&NodeInboxCommandModel{}).
 				Where("id = ? AND status = ?", cmdModel.ID, InboxCmdStatusQueued).
@@ -886,7 +986,7 @@ func (s *Server) handleDecideApproval(w http.ResponseWriter, r *http.Request, us
 }
 
 func (s *Server) authorizeOwnedApprovedNode(user *UserModel, nodeID string) (int, string) {
-	if nodeID == "" || len(nodeID) > 64 {
+	if nodeID == "" || len(nodeID) > 64 || hasControlChars(nodeID) {
 		return http.StatusBadRequest, "invalid node id"
 	}
 	var node NodeModel
@@ -971,44 +1071,51 @@ func (s *Server) handleAckNodeInboxCommand(w http.ResponseWriter, r *http.Reques
 		writeError(w, code, msg)
 		return
 	}
-	if cmdID == "" || len(cmdID) > 64 {
+	if cmdID == "" || len(cmdID) > 64 || hasControlChars(cmdID) {
 		writeError(w, http.StatusBadRequest, "invalid command id")
 		return
 	}
 
 	nowMs := s.nowUTC().UnixMilli()
-	var cmd NodeInboxCommandModel
-	if err := s.db.First(&cmd, "id = ? AND target_node_id = ? AND user_id = ?", cmdID, nodeID, user.ID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			writeError(w, http.StatusNotFound, "command not found")
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "database error")
+	res := s.db.Model(&NodeInboxCommandModel{}).
+		Where("id = ? AND user_id = ? AND target_node_id = ? AND status IN ? AND expires_at_ms > ?",
+			cmdID, user.ID, nodeID, []string{InboxCmdStatusQueued, InboxCmdStatusDelivered}, nowMs).
+		Update("status", InboxCmdStatusAcked)
+	if res.Error != nil {
+		writeError(w, http.StatusInternalServerError, "failed to ack command")
 		return
 	}
-
-	if cmd.Status == InboxCmdStatusExpired || (cmd.Status != InboxCmdStatusAcked && cmd.ExpiresAtMs <= nowMs) {
+	if res.RowsAffected == 0 {
+		var cmd NodeInboxCommandModel
+		if err := s.db.First(&cmd, "id = ? AND target_node_id = ? AND user_id = ?", cmdID, nodeID, user.ID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				writeError(w, http.StatusNotFound, "command not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "database error")
+			return
+		}
+		if cmd.Status == InboxCmdStatusAcked {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":     true,
+				"id":     cmd.ID,
+				"status": InboxCmdStatusAcked,
+			})
+			return
+		}
 		if cmd.Status != InboxCmdStatusExpired {
 			_ = s.db.Model(&NodeInboxCommandModel{}).
-				Where("id = ? AND user_id = ?", cmd.ID, user.ID).
+				Where("id = ? AND user_id = ? AND target_node_id = ? AND status IN ?",
+					cmd.ID, user.ID, nodeID, []string{InboxCmdStatusQueued, InboxCmdStatusDelivered}).
 				Update("status", InboxCmdStatusExpired).Error
 		}
 		writeError(w, http.StatusGone, "command has expired")
 		return
 	}
 
-	if cmd.Status != InboxCmdStatusAcked {
-		if err := s.db.Model(&NodeInboxCommandModel{}).
-			Where("id = ? AND user_id = ? AND target_node_id = ?", cmd.ID, user.ID, nodeID).
-			Update("status", InboxCmdStatusAcked).Error; err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to ack command")
-			return
-		}
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
-		"id":     cmd.ID,
+		"id":     cmdID,
 		"status": InboxCmdStatusAcked,
 	})
 }
@@ -1024,19 +1131,19 @@ func (s *Server) flushNodeInboxToWS(userID, nodeID string, sc *signalConn, now t
 			userID, nodeID, []string{InboxCmdStatusQueued, InboxCmdStatusDelivered}, nowMs).
 		Update("status", InboxCmdStatusExpired).Error
 
-	var queued []NodeInboxCommandModel
+	var unacked []NodeInboxCommandModel
 	if err := s.readerDB().
-		Where("user_id = ? AND target_node_id = ? AND status = ? AND expires_at_ms > ?",
-			userID, nodeID, InboxCmdStatusQueued, nowMs).
+		Where("user_id = ? AND target_node_id = ? AND status IN ? AND expires_at_ms > ?",
+			userID, nodeID, []string{InboxCmdStatusQueued, InboxCmdStatusDelivered}, nowMs).
 		Order("created_at ASC").
 		Limit(64).
-		Find(&queued).Error; err != nil || len(queued) == 0 {
+		Find(&unacked).Error; err != nil || len(unacked) == 0 {
 		return
 	}
 
-	deliveredIDs := make([]string, 0, len(queued))
-	for i := range queued {
-		cmd := &queued[i]
+	newlyDeliveredIDs := make([]string, 0, len(unacked))
+	for i := range unacked {
+		cmd := &unacked[i]
 		if cmd.Kind != InboxCmdKindApprovalDecision {
 			continue
 		}
@@ -1051,14 +1158,15 @@ func (s *Server) flushNodeInboxToWS(userID, nodeID string, sc *signalConn, now t
 			Decision:  payload,
 			Timestamp: now.UTC().Unix(),
 		}
-		if sc.SendRaw(env) {
-			deliveredIDs = append(deliveredIDs, cmd.ID)
+		if sc.SendRaw(env) && cmd.Status == InboxCmdStatusQueued {
+			newlyDeliveredIDs = append(newlyDeliveredIDs, cmd.ID)
 		}
 	}
-	if len(deliveredIDs) > 0 {
+	if len(newlyDeliveredIDs) > 0 {
 		delAt := now.UTC()
 		_ = s.db.Model(&NodeInboxCommandModel{}).
-			Where("id IN ? AND status = ?", deliveredIDs, InboxCmdStatusQueued).
+			Where("id IN ? AND user_id = ? AND target_node_id = ? AND status = ?",
+				newlyDeliveredIDs, userID, nodeID, InboxCmdStatusQueued).
 			Updates(map[string]any{
 				"status":       InboxCmdStatusDelivered,
 				"delivered_at": &delAt,

@@ -34,6 +34,7 @@ const (
 	LicenseExpiryGracePeriod = 14 * 24 * time.Hour
 
 	licenseSigningDomainPrefix = "airtty-license-v1:"
+	maxLicenseTokenBytes       = 16 * 1024
 )
 
 // ErrLicenseNodeQuotaExceeded is returned when registering a new node would exceed the active
@@ -146,6 +147,9 @@ func VerifyLicense(token string, pub ed25519.PublicKey) (LicensePayload, error) 
 		return LicensePayload{}, errors.New("license verifier public key is not configured or invalid")
 	}
 	cleaned := strings.TrimSpace(token)
+	if len(cleaned) > maxLicenseTokenBytes {
+		return LicensePayload{}, errors.New("license key exceeds maximum allowed length")
+	}
 	parts := strings.Split(cleaned, ".")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return LicensePayload{}, errors.New("malformed license key (expected payload.signature)")
@@ -231,7 +235,10 @@ func EvaluateLicenseStatus(token string, pub ed25519.PublicKey, now time.Time) L
 		nowUnix := now.Unix()
 		if nowUnix >= payload.ExpiresAtUnix {
 			graceSec := int64(LicenseExpiryGracePeriod.Seconds())
-			graceEnds := payload.ExpiresAtUnix + graceSec
+			graceEnds := int64(math.MaxInt64)
+			if payload.ExpiresAtUnix <= math.MaxInt64-graceSec {
+				graceEnds = payload.ExpiresAtUnix + graceSec
+			}
 			st.GraceEndsAtUnix = graceEnds
 			if nowUnix < graceEnds {
 				remainingSec := graceEnds - nowUnix
@@ -302,6 +309,7 @@ func (v *LicenseVerifier) SetLicense(rawKey string, pub ed25519.PublicKey) {
 		v.pubError = ""
 	} else if pub == nil {
 		v.pubKey = nil
+		v.pubError = ""
 	} else {
 		v.pubKey = nil
 		v.pubError = "invalid license verifier Ed25519 public key"
@@ -369,13 +377,15 @@ func EvaluateLicenseNodeQuota(activeCount int, token string, pub ed25519.PublicK
 func (s *Server) handleGetLicenseStatus(w http.ResponseWriter, r *http.Request, _ *UserModel) {
 	st := s.license.Status()
 	var activeCount int64
-	if err := s.readerDB().Model(&NodeModel{}).Count(&activeCount).Error; err == nil {
-		st.ActiveNodes = int(activeCount)
-		rem := st.EffectiveMaxNodes - int(activeCount)
-		if rem < 0 {
-			rem = 0
-		}
-		st.RemainingNodes = rem
+	if err := s.readerDB().Model(&NodeModel{}).Count(&activeCount).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to count active nodes")
+		return
 	}
+	st.ActiveNodes = int(activeCount)
+	rem := st.EffectiveMaxNodes - int(activeCount)
+	if rem < 0 {
+		rem = 0
+	}
+	st.RemainingNodes = rem
 	writeJSON(w, http.StatusOK, st)
 }

@@ -81,7 +81,7 @@ Full upstream license file bundled in this repository at `Packages/SwiftTerm/LIC
 ## 4. Web Admin Console Dependencies (`mesh/web/package.json`)
 
 When the optional self-hosted web admin SPA is bundled, it includes the following
-direct runtime packages (each licensed under `MIT` or `ISC` as declared in its npm package metadata):
+direct runtime packages (each licensed under `MIT`, `ISC`, or `Apache-2.0` as declared in its npm package metadata):
 
 - `@lucide/vue` (`^1.76.0`) — `ISC`
 - `@vueuse/core` (`^15.0.0`) — `MIT`

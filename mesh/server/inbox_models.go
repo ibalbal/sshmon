@@ -130,7 +130,7 @@ type SessionEventInfo struct {
 	Source          string    `json:"source"`
 	TurnState       string    `json:"turnState"`
 	SummaryRedacted string    `json:"summaryRedacted,omitempty"`
-	OccurredAtMs    int64     `json:"occurredAtMs"`
+	OccurredAtMs    int64     `json:"occurredAtUnixMs"`
 	CreatedAt       time.Time `json:"createdAt"`
 }
 
@@ -167,6 +167,8 @@ type ApprovalModel struct {
 	Nonce                  string    `gorm:"column:nonce;type:varchar(128);not null"`
 	Status                 string    `gorm:"column:status;type:varchar(32);not null;default:'pending';index:idx_approvals_user_status_exp,priority:2"`
 	DecisionSource         string    `gorm:"column:decision_source;type:varchar(32);not null;default:''"`
+	RequestedScope         string    `gorm:"column:requested_scope;type:varchar(32);not null;default:''"`
+	EffectiveScope         string    `gorm:"column:effective_scope;type:varchar(32);not null;default:''"`
 	ActorDeviceID          string    `gorm:"column:actor_device_id;type:varchar(64);not null;default:''"`
 	DecisionSignature      string    `gorm:"column:decision_signature;type:varchar(512);not null;default:''"`
 	ReasonRedacted         string    `gorm:"column:reason_redacted;type:varchar(512);not null;default:''"`
@@ -193,6 +195,8 @@ type ApprovalInfo struct {
 	Nonce                  string    `json:"nonce"`
 	Status                 string    `json:"status"`
 	DecisionSource         string    `json:"decisionSource,omitempty"`
+	RequestedScope         string    `json:"requestedScope,omitempty"`
+	EffectiveScope         string    `json:"effectiveScope,omitempty"`
 	ActorDeviceID          string    `json:"actorDeviceId,omitempty"`
 	DecisionSignature      string    `json:"decisionSignature,omitempty"`
 	ReasonRedacted         string    `json:"reasonRedacted,omitempty"`
@@ -217,6 +221,8 @@ func (a *ApprovalModel) ToInfo() ApprovalInfo {
 		Nonce:                  a.Nonce,
 		Status:                 a.Status,
 		DecisionSource:         a.DecisionSource,
+		RequestedScope:         a.RequestedScope,
+		EffectiveScope:         a.EffectiveScope,
 		ActorDeviceID:          a.ActorDeviceID,
 		DecisionSignature:      a.DecisionSignature,
 		ReasonRedacted:         a.ReasonRedacted,
@@ -309,6 +315,15 @@ type NotificationOutboxModel struct {
 }
 
 func (NotificationOutboxModel) TableName() string { return "notification_outbox" }
+
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
 
 func generateApprovalNonce() (string, error) {
 	var buf [16]byte

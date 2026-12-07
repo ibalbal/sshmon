@@ -56,7 +56,8 @@ type Server struct {
 	httpServer  *http.Server
 	httpLn      net.Listener
 
-	redeemMu sync.Mutex
+	redeemMu       sync.Mutex
+	registerNodeMu sync.Mutex
 }
 
 // New initializes the database, persistent Ed25519 signing key, Dual-Port STUN listeners,

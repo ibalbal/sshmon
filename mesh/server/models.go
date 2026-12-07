@@ -536,14 +536,19 @@ func isSQLiteMemoryDSN(dsn string) bool {
 	}
 	if strings.HasPrefix(lower, "file:") {
 		if qIdx := strings.IndexByte(trimmed, '?'); qIdx >= 0 {
-			if q, err := url.ParseQuery(trimmed[qIdx+1:]); err == nil {
+			rawQuery := trimmed[qIdx+1:]
+			if q, err := url.ParseQuery(rawQuery); q != nil {
 				if strings.EqualFold(q.Get("mode"), "memory") {
 					return true
 				}
+				if err != nil {
+					for _, part := range strings.Split(rawQuery, "&") {
+						if strings.EqualFold(strings.TrimSpace(part), "mode=memory") {
+							return true
+						}
+					}
+				}
 			}
-		}
-		if strings.Contains(lower, "mode=memory") {
-			return true
 		}
 	}
 	return false
@@ -557,8 +562,7 @@ func sqliteReadOnlyDSN(dsn string) string {
 		var q url.Values
 		if qIdx := strings.IndexByte(trimmed, '?'); qIdx >= 0 {
 			base = trimmed[:qIdx]
-			parsed, err := url.ParseQuery(trimmed[qIdx+1:])
-			if err == nil {
+			if parsed, _ := url.ParseQuery(trimmed[qIdx+1:]); parsed != nil {
 				q = parsed
 			}
 		}

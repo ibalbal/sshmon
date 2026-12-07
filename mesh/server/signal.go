@@ -237,12 +237,16 @@ func (h *SignalHub) SendToNode(nodeID string, env proto.SignalEnvelope) bool {
 	return c.Send(env)
 }
 
-// SendApprovalDecision pushes a signed approval decision envelope to an online approved node.
-func (h *SignalHub) SendApprovalDecision(nodeID, commandID string, decision ApprovalCommandPayload, now time.Time) bool {
+// SendApprovalDecision pushes a signed approval decision envelope to an online approved node
+// strictly belonging to userID (preventing cross-account WS frame injection).
+func (h *SignalHub) SendApprovalDecision(userID, nodeID, commandID string, decision ApprovalCommandPayload, now time.Time) bool {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(nodeID) == "" {
+		return false
+	}
 	h.mu.RLock()
 	c := h.conns[nodeID]
 	h.mu.RUnlock()
-	if c == nil || c.isPendingApproval() {
+	if c == nil || c.userID != userID || c.isPendingApproval() {
 		return false
 	}
 	return c.SendRaw(signalApprovalDecisionEnvelope{
@@ -389,9 +393,6 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	if !node.PendingApproval {
-		h.srv.flushNodeInboxToWS(user.ID, nodeID, sc, now)
-	}
 
 	h.mu.Lock()
 	prev := h.conns[nodeID]
@@ -399,6 +400,12 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	if prev != nil {
 		prev.Close()
+	}
+
+	// Flush unacked inbox commands AFTER publishing sc & closing prev (so no concurrent
+	// decision is dropped into prev) and BEFORE starting writePump (keeping peers_snapshot first).
+	if !node.PendingApproval {
+		h.srv.flushNodeInboxToWS(user.ID, nodeID, sc, now)
 	}
 
 	go sc.writePump()

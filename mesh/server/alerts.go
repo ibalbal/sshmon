@@ -889,7 +889,10 @@ func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request,
 	var existing PushDeviceTokenModel
 	err = s.db.Where("device_token = ?", devToken).First(&existing).Error
 	if err == nil {
-		existing.UserID = user.ID
+		if existing.UserID != user.ID {
+			writeError(w, http.StatusForbidden, "push device token belongs to another account")
+			return
+		}
 		existing.BundleID = bundleID
 		existing.Platform = platform
 		existing.Environment = env

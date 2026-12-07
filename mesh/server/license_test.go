@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 func installTestTeamLicense(t *testing.T, srv *Server, maxNodes int) {
@@ -316,5 +320,106 @@ func TestLicenseNodeRegistrationQuotaAndAdminStatusEndpoint(t *testing.T) {
 	// Intentionally reuse st to verify remainingNodes=0 is explicitly serialized (not omitted).
 	if st.State != LicenseStateExpiredCapped || st.EffectiveMaxNodes != 5 || st.ActiveNodes != 8 || st.RemainingNodes != 0 {
 		t.Fatalf("unexpected post-grace license status: %+v", st)
+	}
+
+	// Regression (#146 H4b): PoP-verified same-machineId replacement in expired_capped state (>5 nodes)
+	// MUST succeed (net-zero count=8) and MUST NOT delete the existing node and return 403!
+	replMachineID := proto.HashMachineID("darwin", "OVER-CAP-MACHINE-001")
+	oldPub, oldPriv, _ := ed25519.GenerateKey(rand.Reader)
+	e.srv.db.Model(&NodeModel{}).Where("id = ?", firstNodeID).Updates(map[string]any{
+		"machine_id":   replMachineID,
+		"public_key":   base64.StdEncoding.EncodeToString(oldPub),
+		"key_verified": true,
+	})
+	_ = oldPriv
+	newPub, newPriv, _ := ed25519.GenerateKey(rand.Reader)
+	replReq := proto.RegisterNodeRequest{
+		NodeID:    "node-1-rebuilt-overcap",
+		MachineID: replMachineID,
+		Name:      "node-1-rebuilt",
+		Hostname:  "node-1.local",
+		OSType:    "darwin",
+		PublicKey: base64.StdEncoding.EncodeToString(newPub),
+	}
+	signedRepl, sErr := proto.SignRegisterNodeRequest(replReq, time.Now().UTC().Unix(), newPriv)
+	if sErr != nil {
+		t.Fatal(sErr)
+	}
+	replReq = signedRepl
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", admin.AccessToken, replReq, nil); code != http.StatusOK {
+		t.Fatalf("expected 200 for net-zero PoP same-machineId replacement over expired cap, got %d", code)
+	}
+	e.srv.db.Model(&NodeModel{}).Count(&totalCount)
+	if totalCount != 8 {
+		t.Fatalf("expected node count preserved at 8 after over-cap replacement, got %d", totalCount)
+	}
+
+	// Regression (#146 Low): token length cap, int64 expiry overflow guard, and SetLicense nil clearing pubError.
+	if _, err := VerifyLicense(strings.Repeat("a", maxLicenseTokenBytes+1)+".sig", pub); err == nil {
+		t.Fatal("expected oversized license token rejected")
+	}
+	ovfTok, err := SignLicense(LicensePayload{
+		LicenseID:     "lic-ovf",
+		Tier:          LicenseTierEnterprise,
+		Subject:       "Ovf",
+		MaxNodes:      100,
+		IssuedAtUnix:  1,
+		ExpiresAtUnix: math.MaxInt64 - 10,
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ovfSt := EvaluateLicenseStatus(ovfTok, pub, time.Unix(math.MaxInt64-5, 0).UTC())
+	if ovfSt.State != LicenseStateExpiredGrace || ovfSt.GraceEndsAtUnix != math.MaxInt64 {
+		t.Fatalf("expected overflow-safe expired_grace, got %+v", ovfSt)
+	}
+	badV := NewLicenseVerifier(ovfTok, "not-valid-base64-pubkey")
+	badV.SetLicense(ovfTok, nil)
+	if stNil := badV.Status(); strings.Contains(stNil.Error, "invalid license verifier") {
+		t.Fatalf("expected stale pubError cleared when SetLicense(_, nil), got %q", stNil.Error)
+	}
+}
+
+func TestLicenseNodeRegistrationConcurrentQuotaRace(t *testing.T) {
+	e := newOfflineTestEnv(t, nil)
+	admin := registerTestUser(t, e, "race_admin", "StrongPass123!")
+
+	// Seed 3 nodes so exactly 2 slots remain under the default 5-node Free Personal cap.
+	for i := 0; i < 3; i++ {
+		registerSignedTestNode(t, e, admin.AccessToken, fmt.Sprintf("seed-%d", i))
+	}
+
+	const racers = 8
+	var okCount, forbidCount, otherCount atomic.Int32
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < racers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", admin.AccessToken, map[string]any{
+				"name": fmt.Sprintf("racer-%d", idx),
+			}, nil)
+			switch code {
+			case http.StatusOK:
+				okCount.Add(1)
+			case http.StatusForbidden:
+				forbidCount.Add(1)
+			default:
+				otherCount.Add(1)
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	if okCount.Load() != 2 || forbidCount.Load() != racers-2 || otherCount.Load() != 0 {
+		t.Fatalf("license quota TOCTOU race: ok=%d forbidden=%d other=%d", okCount.Load(), forbidCount.Load(), otherCount.Load())
+	}
+	var total int64
+	e.srv.db.Model(&NodeModel{}).Count(&total)
+	if total != DefaultFreePersonalMaxNodes {
+		t.Fatalf("expected total nodes == %d, got %d", DefaultFreePersonalMaxNodes, total)
 	}
 }

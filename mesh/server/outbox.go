@@ -270,7 +270,8 @@ func (d *NotificationOutboxDispatcher) ProcessDue(ctx context.Context, now time.
 			continue
 		}
 
-		redactedErr := proto.RedactPreview(sendErr.Error(), 256)
+		scrubbedErr := apnsDeviceTokenPathRegex.ReplaceAllString(sendErr.Error(), "/3/device/[REDACTED]")
+		redactedErr := proto.RedactPreview(scrubbedErr, 256)
 		updates := map[string]any{
 			"attempts":   nextAttempts,
 			"last_error": redactedErr,

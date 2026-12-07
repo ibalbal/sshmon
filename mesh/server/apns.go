@@ -15,7 +15,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,12 +64,30 @@ const (
 type APNsClient = APNsNotifier
 
 var (
-	apnsSecretPEMRegex    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
-	apnsSecretBearerRegex = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
-	apnsSecretJWTRegex    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b`)
-	apnsSecretPrefixRegex = regexp.MustCompile(`\b(?:sk-(?:proj-|live-|test-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{10,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`)
-	apnsSecretURLRegex    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/@\[\]]+:[^\s/@\[\]]+@`)
+	apnsSecretPEMRegex       = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	apnsSecretBearerRegex    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	apnsSecretJWTRegex       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b`)
+	apnsSecretPrefixRegex    = regexp.MustCompile(`\b(?:sk-(?:proj-|live-|test-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{10,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`)
+	apnsSecretURLRegex       = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/@\[\]]+:[^\s/@\[\]]+@`)
+	apnsDeviceTokenPathRegex = regexp.MustCompile(`(?i)/3/device/[0-9a-f]{16,}`)
 )
+
+func sanitizeAPNsRequestError(deviceID string, err error) error {
+	if err == nil {
+		return nil
+	}
+	inner := err
+	for {
+		var ue *url.Error
+		if errors.As(inner, &ue) && ue != nil && ue.Err != nil {
+			inner = ue.Err
+			continue
+		}
+		break
+	}
+	msg := apnsDeviceTokenPathRegex.ReplaceAllString(inner.Error(), "/3/device/[REDACTED]")
+	return fmt.Errorf("apns request failed for device %s: %s", deviceID, msg)
+}
 
 func isValidPushTokenKind(kind string) bool {
 	switch kind {
@@ -97,7 +117,7 @@ func AllowedLockScreenActions(category string) []string {
 	case APNsCategoryApprovalHighRisk:
 		return []string{"OPEN_IN_APP", "DENY"}
 	case APNsCategoryAutopilotSummary:
-		return []string{"OPEN_SUMMARY", "OPEN_TERMINAL"}
+		return []string{"VIEW_SUMMARY", "OPEN_TERMINAL"}
 	default:
 		return nil
 	}
@@ -109,11 +129,16 @@ func ApprovalCollapseID(approvalID string) string {
 }
 
 func boundAPNsCollapseID(raw string) string {
-	s := strings.TrimSpace(raw)
+	s := strings.Map(func(r rune) rune {
+		if r < 0x20 || r >= 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
 	if len(s) <= apnsMaxCollapseIDBytes {
 		return s
 	}
-	sum := sha256.Sum256([]byte(s))
+	sum := sha256.Sum256([]byte(raw))
 	prefixLen := 16
 	if len(s) < prefixLen {
 		prefixLen = len(s)
@@ -282,7 +307,10 @@ func BuildApprovalAPNsMessage(in ApprovalAPNsInput) (APNsOutboundMessage, string
 	collapseID := ApprovalCollapseID(approvalID)
 	var expSec int64
 	if in.ExpiresAtMs > 0 {
-		expSec = (in.ExpiresAtMs + 999) / 1000
+		expSec = in.ExpiresAtMs / 1000
+		if in.ExpiresAtMs%1000 != 0 && expSec < math.MaxInt64 {
+			expSec++
+		}
 	}
 	return APNsOutboundMessage{
 		PushType:   apnsPushTypeAlert,
@@ -348,7 +376,7 @@ func BuildAutopilotSummaryAPNsMessage(in AutopilotSummaryAPNsInput) (APNsOutboun
 		threadID = "sess_" + sessID
 		deepLink = proto.BrandURLScheme + "://session/" + sessID
 	} else {
-		deepLink = proto.BrandURLScheme + "://run/" + runID
+		deepLink = proto.BrandURLScheme + "://autopilot/" + runID
 	}
 
 	payload := APNsAutopilotSummaryPayload{
@@ -431,13 +459,13 @@ func BuildApprovalDismissAPNsMessage(approvalID, sessionID, workspaceID, status 
 
 // LiveActivityContentState is the redacted dynamic state pushed to iOS ActivityKit Live Activities.
 type LiveActivityContentState struct {
-	SessionID     string `json:"sessionID"`
-	TitleRedacted string `json:"titleRedacted"`
-	AgentKind     string `json:"agentKind"`
-	TurnState     string `json:"turnState,omitempty"`
-	WaitingCount  int    `json:"waitingCount"`
-	ActiveCount   int    `json:"activeCount,omitempty"`
-	StaleAt       int64  `json:"staleAt,omitempty"`
+	SessionID          string `json:"sessionID"`
+	TitleRedacted      string `json:"titleRedacted"`
+	AgentKind          string `json:"agentKind"`
+	TurnState          string `json:"turnState,omitempty"`
+	WaitingCount       int    `json:"waitingCount"`
+	ActiveSessionCount int    `json:"activeSessionCount,omitempty"`
+	StaleAt            int64  `json:"staleAt,omitempty"`
 }
 
 // APNsLiveActivityAPS encodes Apple's ActivityKit push envelope under "aps".
@@ -895,7 +923,7 @@ func (n *APNsNotifier) SendMessage(ctx context.Context, userID string, msg APNsO
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(msg.Payload))
 		if rerr != nil {
 			if firstErr == nil {
-				firstErr = rerr
+				firstErr = sanitizeAPNsRequestError(dev.ID, rerr)
 			}
 			continue
 		}
@@ -914,7 +942,7 @@ func (n *APNsNotifier) SendMessage(ctx context.Context, userID string, msg APNsO
 		resp, derr := client.Do(req)
 		if derr != nil {
 			if firstErr == nil {
-				firstErr = derr
+				firstErr = sanitizeAPNsRequestError(dev.ID, derr)
 			}
 			continue
 		}

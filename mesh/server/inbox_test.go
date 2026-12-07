@@ -928,6 +928,32 @@ func TestApprovalDecideEd25519VerificationCASAndScopeDowngrade(t *testing.T) {
 	}, nil); code != http.StatusGone {
 		t.Fatalf("expected 410 Gone for expired approval, got %d", code)
 	}
+	// Regression (#146 M6): expiry UPDATE must commit on 410 Gone (not roll back with tx).
+	var expAfter ApprovalModel
+	if err := e.srv.db.First(&expAfter, "id = ?", "apr-exp").Error; err != nil {
+		t.Fatal(err)
+	}
+	if expAfter.Status != string(proto.ApprovalExpired) || expAfter.DecisionSource != string(proto.DecisionTimeoutDeny) {
+		t.Fatalf("expected apr-exp committed as expired/timeout_deny after 410, got status=%s source=%s", expAfter.Status, expAfter.DecisionSource)
+	}
+
+	// Regression (#146 M9e): verify requested_scope and effective_scope persisted for audit.
+	var c1Row ApprovalModel
+	if err := e.srv.db.First(&c1Row, "id = ?", "apr-c1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if c1Row.RequestedScope != string(proto.ApprovalScopeWorkspace) || c1Row.EffectiveScope != string(proto.ApprovalScopeOnce) {
+		t.Fatalf("expected persisted requested=workspace effective=once, got requested=%q effective=%q", c1Row.RequestedScope, c1Row.EffectiveScope)
+	}
+
+	// Regression (#146 M8): unsent AI_APPROVAL_HIGH_RISK outbox row must be superseded (dead) after decide.
+	var origOutbox NotificationOutboxModel
+	if err := e.srv.db.Where("approval_id = ? AND category = ?", "apr-c1", APNsCategoryApprovalHighRisk).First(&origOutbox).Error; err != nil {
+		t.Fatalf("expected original alert outbox row: %v", err)
+	}
+	if origOutbox.Status != OutboxStatusDead || origOutbox.LastError != "superseded by decision" {
+		t.Fatalf("expected superseded dead alert outbox row, got status=%s last_error=%q", origOutbox.Status, origOutbox.LastError)
+	}
 }
 
 func TestApprovalDecisionDeliveryOnlineWSAndOfflineInboxPullAck(t *testing.T) {
@@ -1421,12 +1447,12 @@ func TestAPNsThreeCategoriesSecretRedactionDismissAndLiveActivity(t *testing.T) 
 		Event:      "update",
 		Timestamp:  1765110000,
 		ContentState: LiveActivityContentState{
-			SessionID:     "s-1",
-			TitleRedacted: "Auth refactor Bearer secretlive12345678",
-			AgentKind:     "claude",
-			TurnState:     "waiting_approval",
-			WaitingCount:  1,
-			ActiveCount:   2,
+			SessionID:          "s-1",
+			TitleRedacted:      "Auth refactor Bearer secretlive12345678",
+			AgentKind:          "claude",
+			TurnState:          "waiting_approval",
+			WaitingCount:       1,
+			ActiveSessionCount: 2,
 		},
 	}); err != nil {
 		t.Fatalf("SendLiveActivityPush(update) failed: %v", err)
@@ -1503,5 +1529,360 @@ func TestAPNsThreeCategoriesSecretRedactionDismissAndLiveActivity(t *testing.T) 
 		if err := ValidateAPNsPayloadNoRawSecrets([]byte(sample)); err == nil {
 			t.Fatalf("expected ValidateAPNsPayloadNoRawSecrets to reject %s", sample)
 		}
+	}
+
+	// Regression (#146 Low): AUTOPILOT_SUMMARY action matches iOS VIEW_SUMMARY & autopilot deep link.
+	actions := AllowedLockScreenActions(APNsCategoryAutopilotSummary)
+	if len(actions) != 2 || actions[0] != "VIEW_SUMMARY" || actions[1] != "OPEN_TERMINAL" {
+		t.Fatalf("unexpected AUTOPILOT_SUMMARY actions: %+v", actions)
+	}
+	fallbackSum, err := BuildAutopilotSummaryAPNsMessage(AutopilotSummaryAPNsInput{RunID: "r-9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fallbackSum.Payload), "airtty://autopilot/r-9") {
+		t.Fatalf("expected airtty://autopilot/r-9 deepLink, got %s", string(fallbackSum.Payload))
+	}
+}
+
+func TestInboxAndAPNsReviewHardeningRegressions(t *testing.T) {
+	baseNow := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	e := newOfflineTestEnv(t, nil)
+	e.srv.SetClockForTest(func() time.Time { return baseNow })
+
+	alice := registerTestUser(t, e, "alice_hrd", "StrongPass123!")
+	bob := registerTestUser(t, e, "bob_hrd", "StrongPass123!")
+	alicePhone, _, alicePhonePriv := registerSignedTestNode(t, e, alice.AccessToken, "alice-phone")
+
+	nowMs := baseNow.UnixMilli()
+
+	// H1: Cross-account WS injection via unclaimed nodeId later registered by Bob.
+	const contestedNodeID = "contested-node-id-01"
+	for i, aprID := range []string{"apr-claim-allow", "apr-claim-deny"} {
+		if code := e.doJSON(http.MethodPost, "/api/v1/events/ingest", alice.AccessToken, EventIngestRequest{
+			EventID:          "ev-" + aprID,
+			SessionID:        "sess-claim",
+			NodeID:           contestedNodeID,
+			Seq:              int64(i + 1),
+			Kind:             proto.EventApprovalRequested,
+			AgentKind:        proto.AgentKindClaude,
+			Source:           proto.IntegrationAdapterL1,
+			TurnState:        proto.TurnStateWaitingApproval,
+			OccurredAtUnixMs: nowMs,
+			Approval: &ApprovalIngestPayload{
+				ApprovalEnvelope: proto.ApprovalEnvelope{
+					ApprovalID:      aprID,
+					SessionID:       "sess-claim",
+					NodeID:          contestedNodeID,
+					AgentKind:       proto.AgentKindClaude,
+					ToolName:        "shell",
+					RiskLevel:       proto.RiskLow,
+					PolicyTier:      proto.PolicyTierBAsk,
+					Status:          proto.ApprovalPending,
+					CreatedAtUnixMs: nowMs,
+					ExpiresAtUnixMs: nowMs + 120_000,
+				},
+				Nonce: "n-" + aprID,
+			},
+		}, nil); code != http.StatusOK {
+			t.Fatalf("ingest %s failed: %d", aprID, code)
+		}
+	}
+
+	// Bob now registers the previously unclaimed nodeId and connects over /ws/signal.
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/register", bob.AccessToken, proto.RegisterNodeRequest{
+		NodeID: contestedNodeID,
+		Name:   "bob-claimed",
+	}, nil); code != http.StatusOK {
+		t.Fatalf("bob register contested node failed: %d", code)
+	}
+	bobWS, _, err := e.wsDialer.Dial(e.wsBase+"/ws/signal?nodeId="+contestedNodeID, http.Header{
+		"Authorization": {"Bearer " + bob.AccessToken},
+	})
+	if err != nil {
+		t.Fatalf("bob ws dial failed: %v", err)
+	}
+	defer bobWS.Close()
+	// Drain initial peers_snapshot.
+	_ = bobWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, _, err := bobWS.ReadMessage(); err != nil {
+		t.Fatalf("bob ws read initial snapshot: %v", err)
+	}
+
+	// Direct SendApprovalDecision with Alice's userID against Bob's online node MUST return false.
+	if e.srv.signal.SendApprovalDecision(alice.User.ID, contestedNodeID, "cmd-spoof", ApprovalCommandPayload{ApprovalID: "spoof"}, baseNow) {
+		t.Fatal("SECURITY VIOLATION: SendApprovalDecision delivered frame to another user's WS connection")
+	}
+
+	// Alice approving apr-claim-allow targeting Bob's node MUST return 403 and NOT queue or inject.
+	sigAllow, _ := SignApprovalDecision(alicePhonePriv, "apr-claim-allow", true, proto.ApprovalScopeOnce, "n-apr-claim-allow", nowMs)
+	if code := e.doJSON(http.MethodPost, "/api/v1/approvals/apr-claim-allow/decide", alice.AccessToken, ApprovalDecideRequest{
+		Allow: true, Scope: proto.ApprovalScopeOnce, ActorDeviceID: alicePhone.ID, Signature: sigAllow, DecidedAtUnixMs: nowMs,
+	}, nil); code != http.StatusForbidden {
+		t.Fatalf("expected 403 allowing approval for node claimed by another user, got %d", code)
+	}
+
+	// Alice denying apr-claim-deny resolves safely with deliveredVia=none and zero queued commands for Bob.
+	sigDeny, _ := SignApprovalDecision(alicePhonePriv, "apr-claim-deny", false, proto.ApprovalScopeOnce, "n-apr-claim-deny", nowMs)
+	var denyOut struct {
+		DeliveredVia string `json:"deliveredVia"`
+		CommandID    string `json:"commandId"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/approvals/apr-claim-deny/decide", alice.AccessToken, ApprovalDecideRequest{
+		Allow: false, Scope: proto.ApprovalScopeOnce, ActorDeviceID: alicePhone.ID, Signature: sigDeny, DecidedAtUnixMs: nowMs,
+	}, &denyOut); code != http.StatusOK || denyOut.DeliveredVia != "none" || denyOut.CommandID != "" {
+		t.Fatalf("expected safe orphan deny with deliveredVia=none, got code=%d out=%+v", code, denyOut)
+	}
+	var cmdCount int64
+	e.srv.db.Model(&NodeInboxCommandModel{}).Where("target_node_id = ?", contestedNodeID).Count(&cmdCount)
+	if cmdCount != 0 {
+		t.Fatalf("expected 0 queued commands for contested node, got %d", cmdCount)
+	}
+
+	// H2: Raw APNs device token MUST NOT leak into notification_outbox.last_error on RoundTrip failure.
+	_, p8PEM := generateTestP8KeyPEM(t)
+	if code := e.doJSON(http.MethodPut, "/api/v1/admin/settings", alice.AccessToken, proto.ServerSettings{
+		AllowOpenRegistration: true,
+		DefaultMaxNodes:       20,
+		DefaultRelayKbpsCap:   4096,
+		APNsEnabled:           true,
+		APNsTeamID:            "TEAM111111",
+		APNsKeyID:             "KEY2222222",
+		APNsBundleID:          proto.DefaultIOSBundleID,
+		APNsEnvironment:       "production",
+		APNsPrivateKey:        p8PEM,
+	}, nil); code != http.StatusOK {
+		t.Fatalf("PUT settings failed: %d", code)
+	}
+	secretDevTok := "deadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567"
+	if code := e.doJSON(http.MethodPost, "/api/v1/devices/push-token", alice.AccessToken, map[string]any{
+		"deviceToken": secretDevTok,
+		"bundleId":    proto.DefaultIOSBundleID,
+	}, nil); code != http.StatusOK {
+		t.Fatalf("register alice push token failed: %d", code)
+	}
+	// H3: Bob attempting to upsert Alice's push token MUST get 403 Forbidden (no hijacking).
+	if code := e.doJSON(http.MethodPost, "/api/v1/devices/push-token", bob.AccessToken, map[string]any{
+		"deviceToken": secretDevTok,
+		"bundleId":    proto.DefaultIOSBundleID,
+		"tokenKind":   PushTokenKindLiveActivityUpdate,
+		"activityId":  "hijack",
+	}, nil); code != http.StatusForbidden {
+		t.Fatalf("expected 403 cross-user push token takeover, got %d", code)
+	}
+	var tokRow PushDeviceTokenModel
+	e.srv.db.First(&tokRow, "device_token = ?", secretDevTok)
+	if tokRow.UserID != alice.User.ID || tokRow.TokenKind != PushTokenKindAlert {
+		t.Fatalf("alice push token was mutated by bob: %+v", tokRow)
+	}
+
+	e.srv.APNsNotifier().SetEndpointOverrides("https://api.push.apple.com", "https://api.sandbox.push.apple.com", &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New("tls handshake timeout")
+		}),
+	})
+	failOutbox := NotificationOutboxModel{
+		ID:            "out-leak-check",
+		UserID:        alice.User.ID,
+		Category:      APNsCategoryApproval,
+		PayloadJSON:   `{"pushType":"alert","priority":"10","tokenKind":"alert","payload":{"aps":{"alert":{"title":"t","body":"b"}}}}`,
+		Status:        OutboxStatusPending,
+		NextAttemptAt: baseNow,
+		CreatedAt:     baseNow,
+	}
+	if err := e.srv.db.Create(&failOutbox).Error; err != nil {
+		t.Fatal(err)
+	}
+	disp := NewNotificationOutboxDispatcher(e.srv.db, e.srv.APNsNotifier().SendOutboxRecord)
+	if _, err := disp.ProcessDue(context.Background(), baseNow); err != nil {
+		t.Fatalf("ProcessDue failed: %v", err)
+	}
+	e.srv.db.First(&failOutbox, "id = ?", "out-leak-check")
+	if failOutbox.Status != OutboxStatusFailed || strings.Contains(strings.ToLower(failOutbox.LastError), secretDevTok) {
+		t.Fatalf("APNs device token leaked into last_error or unexpected status: status=%s err=%q", failOutbox.Status, failOutbox.LastError)
+	}
+
+	// H5: GET /api/v1/inbox/pending JSON uses "occurredAtUnixMs" (matching proto.AgentEvent & Swift).
+	var rawInbox map[string]any
+	if code := e.doJSON(http.MethodGet, "/api/v1/inbox/pending", alice.AccessToken, nil, &rawInbox); code != http.StatusOK {
+		t.Fatalf("GET inbox failed: %d", code)
+	}
+	evList, _ := rawInbox["events"].([]any)
+	if len(evList) == 0 {
+		t.Fatal("expected at least 1 event in inbox")
+	}
+	evObj := evList[0].(map[string]any)
+	if _, ok := evObj["occurredAtUnixMs"]; !ok {
+		t.Fatalf("expected occurredAtUnixMs key in inbox event JSON, got keys: %+v", evObj)
+	}
+	if _, legacy := evObj["occurredAtMs"]; legacy {
+		t.Fatalf("unexpected legacy occurredAtMs key in inbox event JSON: %+v", evObj)
+	}
+
+	// M9a: Control characters rejected in identifiers & stripped from APNs collapse-id.
+	if code := e.doJSON(http.MethodPost, "/api/v1/events/ingest", alice.AccessToken, EventIngestRequest{
+		EventID:          "ev-bad\nline",
+		SessionID:        "sess-1",
+		Seq:              99,
+		Kind:             proto.EventSessionStarted,
+		AgentKind:        proto.AgentKindClaude,
+		Source:           proto.IntegrationAdapterL1,
+		TurnState:        proto.TurnStateIdle,
+		OccurredAtUnixMs: nowMs,
+	}, nil); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for newline in eventId, got %d", code)
+	}
+	if cid := boundAPNsCollapseID("apr_foo\r\nX-Injected: 1"); strings.ContainsAny(cid, "\r\n") {
+		t.Fatalf("collapse-id retained control chars: %q", cid)
+	}
+
+	// M9b & M9c: High-risk Tier B approval downgrades workspace -> once, and rejects decidedAtUnixMs >= expiresAtMs while live.
+	if code := e.doJSON(http.MethodPost, "/api/v1/events/ingest", alice.AccessToken, EventIngestRequest{
+		EventID:          "ev-high-tierb",
+		SessionID:        "sess-high",
+		NodeID:           alicePhone.ID,
+		Seq:              1,
+		Kind:             proto.EventApprovalRequested,
+		AgentKind:        proto.AgentKindClaude,
+		Source:           proto.IntegrationAdapterL1,
+		TurnState:        proto.TurnStateWaitingApproval,
+		OccurredAtUnixMs: nowMs,
+		Approval: &ApprovalIngestPayload{
+			ApprovalEnvelope: proto.ApprovalEnvelope{
+				ApprovalID:      "apr-high-tierb",
+				SessionID:       "sess-high",
+				NodeID:          alicePhone.ID,
+				AgentKind:       proto.AgentKindClaude,
+				ToolName:        "shell",
+				RiskLevel:       proto.RiskHigh,
+				PolicyTier:      proto.PolicyTierBAsk,
+				Status:          proto.ApprovalPending,
+				CreatedAtUnixMs: nowMs,
+				ExpiresAtUnixMs: nowMs + 60_000,
+			},
+			Nonce: "n-hi-b",
+		},
+	}, nil); code != http.StatusOK {
+		t.Fatalf("ingest apr-high-tierb failed: %d", code)
+	}
+	fastTs := nowMs + 60_000 // within +/-5m skew, but >= expiresAtMs while approval is live
+	fastSig, _ := SignApprovalDecision(alicePhonePriv, "apr-high-tierb", true, proto.ApprovalScopeWorkspace, "n-hi-b", fastTs)
+	if code := e.doJSON(http.MethodPost, "/api/v1/approvals/apr-high-tierb/decide", alice.AccessToken, ApprovalDecideRequest{
+		Allow: true, Scope: proto.ApprovalScopeWorkspace, ActorDeviceID: alicePhone.ID, Signature: fastSig, DecidedAtUnixMs: fastTs,
+	}, nil); code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when decidedAtUnixMs >= expiresAtMs on live approval, got %d", code)
+	}
+	hiWSig, _ := SignApprovalDecision(alicePhonePriv, "apr-high-tierb", true, proto.ApprovalScopeWorkspace, "n-hi-b", nowMs)
+	var hiOut struct {
+		Scope           proto.ApprovalScope `json:"scope"`
+		ScopeDowngraded bool                `json:"scopeDowngraded"`
+		CommandID       string              `json:"commandId"`
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/approvals/apr-high-tierb/decide", alice.AccessToken, ApprovalDecideRequest{
+		Allow: true, Scope: proto.ApprovalScopeWorkspace, ActorDeviceID: alicePhone.ID, Signature: hiWSig, DecidedAtUnixMs: nowMs,
+	}, &hiOut); code != http.StatusOK || hiOut.Scope != proto.ApprovalScopeOnce || !hiOut.ScopeDowngraded {
+		t.Fatalf("expected high-risk Tier B workspace->once downgrade, got code=%d out=%+v", code, hiOut)
+	}
+
+	// M7: Re-flush unacked 'delivered' commands when node reconnects over /ws/signal.
+	e.srv.db.Model(&NodeInboxCommandModel{}).Where("id = ?", hiOut.CommandID).Update("status", InboxCmdStatusDelivered)
+	aliceWS, _, err := e.wsDialer.Dial(e.wsBase+"/ws/signal?nodeId="+alicePhone.ID, http.Header{
+		"Authorization": {"Bearer " + alice.AccessToken},
+	})
+	if err != nil {
+		t.Fatalf("alice ws dial failed: %v", err)
+	}
+	defer aliceWS.Close()
+	_ = aliceWS.SetReadDeadline(time.Now().Add(2 * time.Second))
+	foundDelivered := false
+	for i := 0; i < 5; i++ {
+		_, raw, rerr := aliceWS.ReadMessage()
+		if rerr != nil {
+			break
+		}
+		var env signalApprovalDecisionEnvelope
+		if json.Unmarshal(raw, &env) == nil && env.Type == "approval_decision" && env.CommandID == hiOut.CommandID {
+			foundDelivered = true
+			break
+		}
+	}
+	if !foundDelivered {
+		t.Fatalf("expected unacked delivered command %s to be re-flushed on WS reconnect", hiOut.CommandID)
+	}
+
+	// M10: Atomic ack (idempotent 200 on acked, 410 Gone on expired).
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/"+alicePhone.ID+"/inbox/"+hiOut.CommandID+"/ack", alice.AccessToken, nil, nil); code != http.StatusOK {
+		t.Fatalf("first ack failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/"+alicePhone.ID+"/inbox/"+hiOut.CommandID+"/ack", alice.AccessToken, nil, nil); code != http.StatusOK {
+		t.Fatalf("idempotent second ack failed: %d", code)
+	}
+	expiredCmd := NodeInboxCommandModel{
+		ID:           "cmd-expired-ack",
+		UserID:       alice.User.ID,
+		TargetNodeID: alicePhone.ID,
+		Kind:         InboxCmdKindApprovalDecision,
+		PayloadJSON:  `{}`,
+		Status:       InboxCmdStatusQueued,
+		ExpiresAtMs:  nowMs - 1,
+		CreatedAt:    baseNow.Add(-time.Minute),
+	}
+	if err := e.srv.db.Create(&expiredCmd).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := e.doJSON(http.MethodPost, "/api/v1/nodes/"+alicePhone.ID+"/inbox/cmd-expired-ack/ack", alice.AccessToken, nil, nil); code != http.StatusGone {
+		t.Fatalf("expected 410 Gone acking expired command, got %d", code)
+	}
+	e.srv.db.First(&expiredCmd, "id = ?", "cmd-expired-ack")
+	if expiredCmd.Status != InboxCmdStatusExpired {
+		t.Fatalf("expected expired status persisted on 410 ack, got %s", expiredCmd.Status)
+	}
+
+	// H1 cascade scope: deleting Bob's node must NOT delete Alice's command referencing that nodeId.
+	aliceOrphanCmd := NodeInboxCommandModel{
+		ID:           "cmd-alice-scoped",
+		UserID:       alice.User.ID,
+		TargetNodeID: contestedNodeID,
+		Kind:         InboxCmdKindApprovalDecision,
+		PayloadJSON:  `{}`,
+		Status:       InboxCmdStatusQueued,
+		ExpiresAtMs:  nowMs + 60_000,
+		CreatedAt:    baseNow,
+	}
+	if err := e.srv.db.Create(&aliceOrphanCmd).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := e.doJSON(http.MethodDelete, "/api/v1/nodes/"+contestedNodeID, bob.AccessToken, nil, nil); code != http.StatusOK {
+		t.Fatalf("bob delete contested node failed: %d", code)
+	}
+	var stillAlice int64
+	e.srv.db.Model(&NodeInboxCommandModel{}).Where("id = ?", "cmd-alice-scoped").Count(&stillAlice)
+	if stillAlice != 1 {
+		t.Fatalf("bob deleting node removed alice's scoped inbox command row!")
+	}
+
+	// Low: isSQLiteMemoryDSN ignores path containing mode=memory unless in query string.
+	if isSQLiteMemoryDSN("file:/tmp/mode=memory/airtty.db") {
+		t.Fatal("path segment containing mode=memory must not be treated as in-memory DSN")
+	}
+	if !isSQLiteMemoryDSN("file:mem_x?bad=%ZZ&mode=memory") {
+		t.Fatal("query param mode=memory should be detected even alongside malformed sibling query param")
+	}
+
+	// Low: Admin deleting user cascades the 5 new user-scoped tables.
+	if code := e.doJSON(http.MethodPost, "/api/v1/workspaces/sync", bob.AccessToken, WorkspaceSyncRequest{
+		ID:     "ws-bob-del",
+		NodeID: contestedNodeID,
+		Title:  "cleanup",
+	}, nil); code != http.StatusOK {
+		t.Fatalf("bob workspace sync failed: %d", code)
+	}
+	if code := e.doJSON(http.MethodDelete, "/api/v1/admin/users/"+bob.User.ID, alice.AccessToken, nil, nil); code != http.StatusOK {
+		t.Fatalf("admin delete bob failed: %d", code)
+	}
+	var bobWSCount int64
+	e.srv.db.Model(&WorkspaceModel{}).Where("user_id = ?", bob.User.ID).Count(&bobWSCount)
+	if bobWSCount != 0 {
+		t.Fatalf("expected bob workspaces cascaded on delete, got %d", bobWSCount)
 	}
 }
