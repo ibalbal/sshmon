@@ -23,10 +23,29 @@ type unixPTYHandle struct {
 }
 
 func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
-	shellPath, shellArgs := resolveLoginShell()
-	cmd := exec.Command(shellPath, shellArgs...)
-	cmd.Env = buildPTYEnv(termEnv)
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	return startPTYWithSpec(cols, rows, ptyLaunchSpec{Term: termEnv})
+}
+
+func startPTYWithSpec(cols, rows uint16, spec ptyLaunchSpec) (ptyHandle, error) {
+	cleanSpec, envOverrides, err := validatePTYLaunchSpec(spec)
+	if err != nil {
+		return nil, err
+	}
+
+	var execPath string
+	var execArgs []string
+	if cleanSpec.Command != "" {
+		execPath = cleanSpec.Command
+		execArgs = cleanSpec.Args
+	} else {
+		execPath, execArgs = resolveLoginShell()
+	}
+
+	cmd := exec.Command(execPath, execArgs...)
+	cmd.Env = buildPTYEnvWithSpec(cleanSpec.Term, envOverrides)
+	if cleanSpec.Cwd != "" {
+		cmd.Dir = cleanSpec.Cwd
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
 		if f, err := os.Open(home); err == nil {
 			_ = f.Close()
 			cmd.Dir = home
@@ -167,37 +186,9 @@ func resolveLocalUTF8Locale() string {
 }
 
 func buildPTYEnv(term string) []string {
-	base := os.Environ()
-	out := make([]string, 0, len(base)+3)
-	hasUTF8Lang := false
-	hasColorTerm := false
-	for _, kv := range base {
-		if strings.HasPrefix(kv, "TERM=") || strings.HasPrefix(kv, "LC_") {
-			// Strip TERM and all LC_* (especially LC_ALL=C inherited from daemon supervisor,
-			// which otherwise overrides LANG and forces 7-bit ASCII '?' output in ls/shells).
-			continue
-		}
-		if strings.HasPrefix(kv, "LANG=") {
-			val := strings.ToUpper(strings.TrimPrefix(kv, "LANG="))
-			if strings.Contains(val, "UTF-8") || strings.Contains(val, "UTF8") {
-				hasUTF8Lang = true
-				out = append(out, kv)
-			}
-			continue
-		}
-		if strings.HasPrefix(kv, "COLORTERM=") {
-			hasColorTerm = true
-		}
-		out = append(out, kv)
-	}
-	if !hasUTF8Lang {
-		if verified := resolveLocalUTF8Locale(); verified != "" {
-			out = append(out, "LANG="+verified)
-		}
-	}
-	if !hasColorTerm {
-		out = append(out, "COLORTERM=truecolor")
-	}
-	out = append(out, "TERM="+term)
-	return out
+	return buildPTYEnvWithSpec(term, nil)
+}
+
+func buildPTYEnvWithSpec(term string, overrides []ptyEnvKV) []string {
+	return mergeUnixPTYEnv(os.Environ(), term, overrides, resolveLocalUTF8Locale)
 }

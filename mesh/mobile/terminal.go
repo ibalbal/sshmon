@@ -254,8 +254,9 @@ func (ts *TerminalSession) Close() error {
 	return err
 }
 
-// Detach closes the local stream leg without sending PTYFrameClose so the remote 12h
-// managedPTYSession stays alive for future reattachment.
+// Detach explicitly detaches the local stream leg (sending PTYFrameDetach when supported by
+// detachFn) without sending PTYFrameClose so the remote 12h managedPTYSession stays alive for
+// other attached devices and future reattachment.
 func (ts *TerminalSession) Detach() error {
 	var err error
 	ts.closeOnce.Do(func() {

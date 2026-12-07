@@ -179,6 +179,18 @@ func (pw *PTYFrameWriter) WritePong() error {
 	return pw.WriteFrame(proto.PTYFramePong, nil)
 }
 
+func (pw *PTYFrameWriter) WriteControl(payload proto.PTYControlPayload) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	return pw.WriteFrame(proto.PTYFrameControl, raw)
+}
+
+func (pw *PTYFrameWriter) WriteDetach() error {
+	return pw.WriteFrame(proto.PTYFrameDetach, nil)
+}
+
 func ReadPTYFrame(r io.Reader) (byte, []byte, error) {
 	var hdr [5]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -331,6 +343,9 @@ func (d *Daemon) handleInboundStream(conn quic.Connection, rawStream quic.Stream
 			d.serveInboundPTY(streamCtx, bs, cancelStream, req, linkType)
 		}
 
+	case proto.StreamPeerPTYCtrl:
+		d.serveInboundPTYCtrl(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
+
 	case proto.StreamPeerSFTP:
 		d.serveInboundSFTP(streamCtx, bs, cancelStream, callerPub, req, ticketPayload, linkType)
 
@@ -427,7 +442,7 @@ func (d *Daemon) authorizeInboundStream(
 		if !payload.AllowHostMetrics {
 			return nil, nil, errors.New("grantTicket does not allow host metrics")
 		}
-	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
+	case proto.StreamPeerPTY, proto.StreamPeerPTYCtrl, proto.StreamPeerSFTP:
 		if !payload.AllowHostPTY {
 			return nil, nil, errors.New("grantTicket does not allow host PTY")
 		}
@@ -460,7 +475,7 @@ func (d *Daemon) authorizeInboundStream(
 }
 
 func (d *Daemon) checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind) error {
-	if d.cfg.SandboxInProcess && (kind == proto.StreamPeerPTY || kind == proto.StreamPeerSFTP) {
+	if d.cfg.SandboxInProcess && (kind == proto.StreamPeerPTY || kind == proto.StreamPeerPTYCtrl || kind == proto.StreamPeerSFTP) {
 		return errors.New("host PTY shell disabled in App Sandbox mode")
 	}
 	return checkSelfPolicyForStream(policy, kind)
@@ -472,7 +487,7 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 		if !policy.AllowHostMetrics {
 			return errors.New("host metrics disabled by target node self-policy")
 		}
-	case proto.StreamPeerPTY, proto.StreamPeerSFTP:
+	case proto.StreamPeerPTY, proto.StreamPeerPTYCtrl, proto.StreamPeerSFTP:
 		if !policy.AllowHostPTY {
 			return errors.New("host PTY shell disabled by target node self-policy")
 		}
@@ -520,7 +535,13 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, cancel
 	}
 	termEnv := sanitizeTerm(req.Term)
 
-	ptyH, err := startPTY(cols, rows, termEnv)
+	ptyH, err := startPTYWithSpec(cols, rows, ptyLaunchSpec{
+		Cwd:     req.Cwd,
+		Command: req.Command,
+		Args:    req.Args,
+		Env:     req.Env,
+		Term:    termEnv,
+	})
 	if err != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("start pty: %v", err), LinkType: linkType})
 		_ = bs.Close()

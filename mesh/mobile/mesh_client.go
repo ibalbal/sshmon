@@ -1288,8 +1288,10 @@ func (c *inProcessPeerPTYCoordinator) Close() error {
 	return s.Close()
 }
 
-// Detach closes the active QUIC stream leg without sending PTYFrameClose so the remote
-// 12-hour managedPTYSession stays alive for future reattach with SessionID + ReceivedBytes.
+// Detach sends a best-effort explicit PTYFrameDetach(9) and closes the active QUIC stream leg
+// without sending PTYFrameClose so the remote 12-hour managedPTYSession stays alive for other
+// attached devices and future reattach with SessionID + ReceivedBytes. Older peers that do not
+// handle frame 9 ignore it and still detach cleanly on stream close.
 func (c *inProcessPeerPTYCoordinator) Detach() error {
 	c.mu.Lock()
 	if c.closed {
@@ -1298,13 +1300,19 @@ func (c *inProcessPeerPTYCoordinator) Detach() error {
 	}
 	c.closed = true
 	c.reattaching = false
+	alreadyExited := c.exited
 	s := c.curStream
+	fw := c.curFW
 	close(c.closedCh)
 	c.cond.Broadcast()
 	c.mu.Unlock()
 
 	if s == nil {
 		return nil
+	}
+	if !alreadyExited && fw != nil && c.sessionID != "" {
+		_ = s.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+		_ = fw.WriteDetach()
 	}
 	s.CancelRead(0)
 	return s.Close()
@@ -1449,6 +1457,7 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 		var readErr error
 		var exited bool
 		var exitCode int
+		var pendingRecoverySkip int
 
 		for {
 			var ft byte
@@ -1468,8 +1477,29 @@ func (c *inProcessPeerPTYCoordinator) runStreamLoop(ts *TerminalSession) {
 						_ = c.Close()
 						return
 					}
-					receivedBytes += uint64(len(payload))
+					counted := len(payload)
+					if pendingRecoverySkip > 0 {
+						if counted <= pendingRecoverySkip {
+							pendingRecoverySkip -= counted
+							counted = 0
+						} else {
+							counted -= pendingRecoverySkip
+							pendingRecoverySkip = 0
+						}
+					}
+					receivedBytes += uint64(counted)
 					ts.SetReceivedBytes(receivedBytes)
+				}
+			case proto.PTYFrameControl:
+				var ctrl proto.PTYControlPayload
+				if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlOverflowReset {
+					if ctrl.BaseOffset > receivedBytes {
+						receivedBytes = ctrl.BaseOffset
+						ts.SetReceivedBytes(receivedBytes)
+					}
+					if ctrl.RecoveryBytes > 0 {
+						pendingRecoverySkip = ctrl.RecoveryBytes
+					}
 				}
 			case proto.PTYFramePong:
 				// keepalive ack recorded via lastRecvNs

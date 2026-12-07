@@ -314,16 +314,28 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 		t.Fatalf("OpenPeerStream A: %v", err)
 	}
 
-	// Peer C (same account, different Ed25519 key) MUST NOT hijack peer A's persistent PTY session!
-	_, _, hijackErr := peerC.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
+	// Peer C (same account, different Ed25519 key) may now multi-attach concurrently as observer
+	// without hijacking peer A's controller write-lock or terminating the session.
+	sC, respC, attachCErr := peerC.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
 		Kind:      proto.StreamPeerPTY,
 		Cols:      80,
 		Rows:      24,
 		Term:      "xterm-256color",
 		SessionID: sessionID,
 	})
-	if hijackErr == nil || !strings.Contains(strings.ToLower(hijackErr.Error()), "different peer identity") {
-		t.Fatalf("expected hijack attempt from peerC to be rejected, got err=%v", hijackErr)
+	if attachCErr != nil {
+		t.Fatalf("expected same-account peerC to multi-attach as observer, got err=%v", attachCErr)
+	}
+	defer sC.Close()
+	if respC.Role != proto.PTYRoleObserver {
+		t.Fatalf("expected peerC role=%q without takeover, got %q", proto.PTYRoleObserver, respC.Role)
+	}
+	if err := NewPTYFrameWriter(sC).WriteClose(); err != nil {
+		t.Fatalf("observer WriteClose: %v", err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if peerB.ptyManager.ActiveCount() != 1 {
+		t.Fatalf("expected observer PTYFrameClose to be denied, activeCount=%d", peerB.ptyManager.ActiveCount())
 	}
 
 	// Explicit PTYFrameClose from owner A MUST terminate and remove the remote session!
@@ -470,8 +482,11 @@ func newTestManagedSession(ringCap int, fake *fakePTYHandle) *managedPTYSession 
 		id:           "test-session",
 		manager:      mgr,
 		pty:          fake,
+		ringCap:      ringCap,
 		ring:         make([]byte, ringCap),
 		changed:      make(chan struct{}),
+		attachments:  make(map[uint64]*ptyAttachment),
+		writeMode:    proto.PTYWriteModeExclusive,
 		readLoopDone: make(chan struct{}),
 	}
 	mgr.mu.Lock()

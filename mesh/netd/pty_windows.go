@@ -40,6 +40,14 @@ type windowsPTYHandle struct {
 }
 
 func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
+	return startPTYWithSpec(cols, rows, ptyLaunchSpec{Term: termEnv})
+}
+
+func startPTYWithSpec(cols, rows uint16, spec ptyLaunchSpec) (ptyHandle, error) {
+	cleanSpec, envOverrides, err := validatePTYLaunchSpec(spec)
+	if err != nil {
+		return nil, err
+	}
 	if cols == 0 {
 		cols = 80
 	}
@@ -126,7 +134,12 @@ func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
 		}
 	}
 
-	_, cmdLine := resolveWindowsShell()
+	var cmdLine string
+	if cleanSpec.Command != "" {
+		cmdLine = buildWindowsCommandLine(cleanSpec.Command, cleanSpec.Args)
+	} else {
+		_, cmdLine = resolveWindowsShell()
+	}
 	cmdLinePtr, err := windows.UTF16PtrFromString(cmdLine)
 	if err != nil {
 		if jobHandle != 0 {
@@ -139,7 +152,19 @@ func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
 	}
 
 	var workDirPtr *uint16
-	if home, herr := os.UserHomeDir(); herr == nil && home != "" {
+	if cleanSpec.Cwd != "" {
+		p, perr := windows.UTF16PtrFromString(cleanSpec.Cwd)
+		if perr != nil {
+			if jobHandle != 0 {
+				_ = windows.CloseHandle(jobHandle)
+			}
+			windows.ClosePseudoConsole(hPC)
+			_ = windows.CloseHandle(ptyInWrite)
+			_ = windows.CloseHandle(ptyOutRead)
+			return nil, perr
+		}
+		workDirPtr = p
+	} else if home, herr := os.UserHomeDir(); herr == nil && home != "" {
 		if st, serr := os.Stat(home); serr == nil && st.IsDir() {
 			if p, perr := windows.UTF16PtrFromString(home); perr == nil {
 				workDirPtr = p
@@ -147,7 +172,7 @@ func startPTY(cols, rows uint16, termEnv string) (ptyHandle, error) {
 		}
 	}
 
-	envBlock := encodeWindowsEnvBlock(buildWindowsPTYEnv(termEnv))
+	envBlock := encodeWindowsEnvBlock(buildWindowsPTYEnvWithSpec(cleanSpec.Term, envOverrides))
 	var envPtr *uint16
 	if len(envBlock) > 0 {
 		envPtr = &envBlock[0]
@@ -388,9 +413,31 @@ func resolveWindowsShell() (exePath string, cmdLine string) {
 	return `C:\Windows\System32\cmd.exe`, `"C:\Windows\System32\cmd.exe"`
 }
 
+func buildWindowsCommandLine(command string, args []string) string {
+	parts := make([]string, 0, 1+len(args))
+	parts = append(parts, windows.EscapeArg(command))
+	for _, a := range args {
+		parts = append(parts, windows.EscapeArg(a))
+	}
+	return strings.Join(parts, " ")
+}
+
 func buildWindowsPTYEnv(term string) []string {
+	return buildWindowsPTYEnvWithSpec(term, nil)
+}
+
+func buildWindowsPTYEnvWithSpec(term string, overrides []ptyEnvKV) []string {
 	base := os.Environ()
-	out := make([]string, 0, len(base)+2)
+	overrideUpper := make(map[string]struct{}, len(overrides))
+	effectiveTerm := sanitizeTerm(term)
+	for _, kv := range overrides {
+		if strings.EqualFold(kv.key, "TERM") {
+			effectiveTerm = sanitizeTerm(kv.val)
+			continue
+		}
+		overrideUpper[strings.ToUpper(kv.key)] = struct{}{}
+	}
+	out := make([]string, 0, len(base)+len(overrides)+2)
 	hasColorTerm := false
 	for _, kv := range base {
 		k, _, ok := strings.Cut(kv, "=")
@@ -400,15 +447,28 @@ func buildWindowsPTYEnv(term string) []string {
 		if strings.EqualFold(k, "TERM") {
 			continue
 		}
+		if _, overridden := overrideUpper[strings.ToUpper(k)]; overridden {
+			// Note (N10): inherited proxy env stays untouched unless explicitly in overrides.
+			continue
+		}
 		if strings.EqualFold(k, "COLORTERM") {
 			hasColorTerm = true
 		}
 		out = append(out, kv)
 	}
+	for _, kv := range overrides {
+		if strings.EqualFold(kv.key, "TERM") {
+			continue
+		}
+		if strings.EqualFold(kv.key, "COLORTERM") {
+			hasColorTerm = true
+		}
+		out = append(out, kv.key+"="+kv.val)
+	}
 	if !hasColorTerm {
 		out = append(out, "COLORTERM=truecolor")
 	}
-	out = append(out, "TERM="+term)
+	out = append(out, "TERM="+effectiveTerm)
 	return out
 }
 

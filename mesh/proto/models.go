@@ -55,6 +55,7 @@ type StreamKind string
 const (
 	StreamPeerMetrics StreamKind = "PEER_METRICS"
 	StreamPeerPTY     StreamKind = "PEER_PTY"
+	StreamPeerPTYCtrl StreamKind = "PEER_PTY_CTRL"
 	StreamPeerSFTP    StreamKind = "PEER_SFTP"
 	StreamHostSSH     StreamKind = "HOST_SSH"
 	StreamSubnetTCP   StreamKind = "SUBNET_TCP"
@@ -736,29 +737,43 @@ type SignalEnvelope struct {
 
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.
 type StreamOpenRequest struct {
-	Kind         StreamKind `json:"kind"`
-	Target       string     `json:"target,omitempty"`       // host:port for SUBNET_TCP
-	RemotePort   uint16     `json:"remotePort,omitempty"`   // loopback port for STREAM_LOCAL_PORT
-	Cols         uint16     `json:"cols,omitempty"`         // initial columns for PEER_PTY
-	Rows         uint16     `json:"rows,omitempty"`         // initial rows for PEER_PTY
-	Term         string     `json:"term,omitempty"`         // e.g. xterm-256color
-	SessionID    string     `json:"sessionId,omitempty"`    // optional persistent resumable PTY/stream session ID
-	Resumable    bool       `json:"resumable,omitempty"`    // true when client requests framed ResumableStream layer
-	ResumeOffset uint64     `json:"resumeOffset,omitempty"` // byte offset already received by client
-	GrantTicket  string     `json:"grantTicket,omitempty"`  // required if cross-account
-	ClientTime   int64      `json:"clientTime,omitempty"`   // unix nano for PING_DIAG
+	Kind              StreamKind        `json:"kind"`
+	Target            string            `json:"target,omitempty"`            // host:port for SUBNET_TCP
+	RemotePort        uint16            `json:"remotePort,omitempty"`        // loopback port for STREAM_LOCAL_PORT
+	Cols              uint16            `json:"cols,omitempty"`              // initial columns for PEER_PTY
+	Rows              uint16            `json:"rows,omitempty"`              // initial rows for PEER_PTY
+	Term              string            `json:"term,omitempty"`              // e.g. xterm-256color
+	SessionID         string            `json:"sessionId,omitempty"`         // optional persistent resumable PTY/stream session ID
+	Resumable         bool              `json:"resumable,omitempty"`         // true when client requests framed ResumableStream layer
+	ResumeOffset      uint64            `json:"resumeOffset,omitempty"`      // byte offset already received by client
+	GrantTicket       string            `json:"grantTicket,omitempty"`       // required if cross-account
+	ClientTime        int64             `json:"clientTime,omitempty"`        // unix nano for PING_DIAG
+	Cwd               string            `json:"cwd,omitempty"`               // optional working directory for PEER_PTY
+	Command           string            `json:"command,omitempty"`           // optional executable to spawn for PEER_PTY
+	Args              []string          `json:"args,omitempty"`              // optional argv for Command
+	Env               map[string]string `json:"env,omitempty"`               // optional sanitized env overrides for PEER_PTY
+	AttachMode        string            `json:"attachMode,omitempty"`        // create | attach | observe | takeover
+	ClientInstanceID  string            `json:"clientInstanceId,omitempty"`  // unique per-client-instance ID for hot-migration leg replacement
+	DeviceName        string            `json:"deviceName,omitempty"`        // human-readable caller device label
+	Labels            map[string]string `json:"labels,omitempty"`            // optional metadata labels (projectId, workspaceId, agentKind, ...)
+	RingCapacityBytes int               `json:"ringCapacityBytes,omitempty"` // optional replay ring buffer size (clamped server-side)
 }
 
 type StreamOpenResponse struct {
-	OK               bool     `json:"ok"`
-	Error            string   `json:"error,omitempty"`
-	LinkType         LinkType `json:"linkType,omitempty"`
-	ServerTime       int64    `json:"serverTime,omitempty"`
-	Resumable        bool     `json:"resumable,omitempty"`        // true when server accepted framed ResumableStream layer
-	Resumed          bool     `json:"resumed,omitempty"`          // true when reattached to an existing live PTY/stream session
-	BaseOffset       uint64   `json:"baseOffset,omitempty"`       // earliest offset available in session replay ring
-	CurrentOffset    uint64   `json:"currentOffset,omitempty"`    // latest produced byte offset on remote session
-	ServerReadOffset uint64   `json:"serverReadOffset,omitempty"` // cumulative client->server bytes already committed on server
+	OK                   bool     `json:"ok"`
+	Error                string   `json:"error,omitempty"`
+	LinkType             LinkType `json:"linkType,omitempty"`
+	ServerTime           int64    `json:"serverTime,omitempty"`
+	Resumable            bool     `json:"resumable,omitempty"`            // true when server accepted framed ResumableStream layer
+	Resumed              bool     `json:"resumed,omitempty"`              // true when reattached to an existing live PTY/stream session
+	BaseOffset           uint64   `json:"baseOffset,omitempty"`           // earliest offset available in session replay ring
+	CurrentOffset        uint64   `json:"currentOffset,omitempty"`        // latest produced byte offset on remote session
+	ServerReadOffset     uint64   `json:"serverReadOffset,omitempty"`     // cumulative client->server bytes already committed on server
+	AttachmentID         uint64   `json:"attachmentId,omitempty"`         // server-assigned attachment generation ID for PEER_PTY
+	Role                 string   `json:"role,omitempty"`                 // controller | observer
+	WriteMode            string   `json:"writeMode,omitempty"`            // exclusive | shared
+	ControllerDeviceName string   `json:"controllerDeviceName,omitempty"` // current controller device name, if any
+	RingCapacityBytes    int      `json:"ringCapacityBytes,omitempty"`    // effective session replay ring capacity in bytes
 }
 
 // ResumableStream frame types: 1 byte type + 4 byte big-endian length.
@@ -777,16 +792,128 @@ const (
 	PTYFrameData    byte = 1 // raw terminal bytes
 	PTYFrameResize  byte = 2 // JSON {"cols":120,"rows":36}
 	PTYFrameExit    byte = 3 // JSON {"exitCode":0}
-	PTYFrameClose   byte = 4 // explicit client disconnect -> terminate remote PTY
+	PTYFrameClose   byte = 4 // explicit client disconnect -> terminate remote PTY (controller only)
 	PTYFramePing    byte = 5 // application-level keepalive probe
 	PTYFramePong    byte = 6 // application-level keepalive ack
 	PTYFrameMigrate byte = 7 // seamless Relay -> Direct path upgrade hint (0ms reattach)
+	PTYFrameControl byte = 8 // JSON PTYControlPayload (claim_control, release_control, presence_update, control_denied, set_write_mode, overflow_reset)
+	PTYFrameDetach  byte = 9 // explicit client detach -> detach caller without terminating remote PTY
+)
+
+// Multi-attach PTY mode, role, write-arbitration, ownership scope, and control constants.
+const (
+	PTYAttachCreate   = "create"
+	PTYAttachAttach   = "attach"
+	PTYAttachObserve  = "observe"
+	PTYAttachTakeover = "takeover"
+
+	PTYRoleController = "controller"
+	PTYRoleObserver   = "observer"
+
+	PTYWriteModeExclusive = "exclusive"
+	PTYWriteModeShared    = "shared"
+
+	PTYShareScopeAccount = "account"
+	PTYShareScopeGrant   = "grant"
+	PTYShareScopePubKey  = "pubkey"
+
+	PTYControlClaimControl   = "claim_control"
+	PTYControlReleaseControl = "release_control"
+	PTYControlPresenceUpdate = "presence_update"
+	PTYControlDenied         = "control_denied"
+	PTYControlSetWriteMode   = "set_write_mode"
+	PTYControlOverflowReset  = "overflow_reset"
+
+	PTYCtrlListSessions     = "list_sessions"
+	PTYCtrlInspectSession   = "inspect_session"
+	PTYCtrlCreateSession    = "create_session"
+	PTYCtrlTerminateSession = "terminate_session"
 )
 
 type PTYResizePayload struct {
 	Cols  uint16 `json:"cols"`
 	Rows  uint16 `json:"rows"`
 	Force bool   `json:"force,omitempty"`
+}
+
+// PTYAttachmentInfo describes one live attachment connected to a managed PTY session.
+type PTYAttachmentInfo struct {
+	ID               uint64 `json:"id"`
+	NodeID           string `json:"nodeId,omitempty"`
+	ClientInstanceID string `json:"clientInstanceId,omitempty"`
+	DeviceName       string `json:"deviceName,omitempty"`
+	Role             string `json:"role"`
+	Cols             uint16 `json:"cols,omitempty"`
+	Rows             uint16 `json:"rows,omitempty"`
+	LastActiveAt     int64  `json:"lastActiveAt,omitempty"`
+}
+
+// PTYControlPayload is carried inside PTYFrameControl (type = 8).
+type PTYControlPayload struct {
+	Action               string              `json:"action"`
+	WriteMode            string              `json:"writeMode,omitempty"`
+	ControllerID         uint64              `json:"controllerId,omitempty"`
+	ControllerNodeID     string              `json:"controllerNodeId,omitempty"`
+	ControllerDeviceName string              `json:"controllerDeviceName,omitempty"`
+	Reason               string              `json:"reason,omitempty"`
+	YourAttachmentID     uint64              `json:"yourAttachmentId,omitempty"`
+	YourRole             string              `json:"yourRole,omitempty"`
+	Cols                 uint16              `json:"cols,omitempty"`
+	Rows                 uint16              `json:"rows,omitempty"`
+	BaseOffset           uint64              `json:"baseOffset,omitempty"`
+	CurrentOffset        uint64              `json:"currentOffset,omitempty"`
+	RecoveryBytes        int                 `json:"recoveryBytes,omitempty"`
+	Attachments          []PTYAttachmentInfo `json:"attachments,omitempty"`
+}
+
+// PTYCtrlRequest is a newline-delimited JSON request sent on StreamPeerPTYCtrl streams.
+type PTYCtrlRequest struct {
+	Action            string            `json:"action"` // list_sessions | inspect_session | create_session | terminate_session
+	SessionID         string            `json:"sessionId,omitempty"`
+	Cols              uint16            `json:"cols,omitempty"`
+	Rows              uint16            `json:"rows,omitempty"`
+	Term              string            `json:"term,omitempty"`
+	Cwd               string            `json:"cwd,omitempty"`
+	Command           string            `json:"command,omitempty"`
+	Args              []string          `json:"args,omitempty"`
+	Env               map[string]string `json:"env,omitempty"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	RingCapacityBytes int               `json:"ringCapacityBytes,omitempty"`
+	WriteMode         string            `json:"writeMode,omitempty"`
+}
+
+// ManagedPTYSessionInfo summarizes one managed persistent PTY session returned by PEER_PTY_CTRL.
+type ManagedPTYSessionInfo struct {
+	SessionID            string              `json:"sessionId"`
+	OwnerUserID          string              `json:"ownerUserId,omitempty"`
+	ShareScope           string              `json:"shareScope,omitempty"`
+	GrantID              string              `json:"grantId,omitempty"`
+	Cwd                  string              `json:"cwd,omitempty"`
+	Command              string              `json:"command,omitempty"`
+	Args                 []string            `json:"args,omitempty"`
+	Labels               map[string]string   `json:"labels,omitempty"`
+	Cols                 uint16              `json:"cols,omitempty"`
+	Rows                 uint16              `json:"rows,omitempty"`
+	RingCapacityBytes    int                 `json:"ringCapacityBytes"`
+	BaseOffset           uint64              `json:"baseOffset"`
+	CurrentOffset        uint64              `json:"currentOffset"`
+	WriteMode            string              `json:"writeMode"`
+	ControllerID         uint64              `json:"controllerId,omitempty"`
+	ControllerDeviceName string              `json:"controllerDeviceName,omitempty"`
+	AttachmentCount      int                 `json:"attachmentCount"`
+	Attachments          []PTYAttachmentInfo `json:"attachments,omitempty"`
+	Exited               bool                `json:"exited"`
+	ExitCode             int                 `json:"exitCode,omitempty"`
+	CreatedAt            int64               `json:"createdAt"`
+	DetachedAt           int64               `json:"detachedAt,omitempty"`
+}
+
+// PTYCtrlResponse is the newline-delimited JSON response sent on StreamPeerPTYCtrl streams.
+type PTYCtrlResponse struct {
+	OK       bool                    `json:"ok"`
+	Error    string                  `json:"error,omitempty"`
+	Sessions []ManagedPTYSessionInfo `json:"sessions,omitempty"`
+	Session  *ManagedPTYSessionInfo  `json:"session,omitempty"`
 }
 
 // ServerSettings & DashboardStats for Admin / Web Console.

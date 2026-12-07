@@ -191,13 +191,20 @@ func registerFakeManagedPTY(m *ptySessionManager, id string, ownerPub ed25519.Pu
 		shareID:      shareID,
 		manager:      m,
 		pty:          fake,
+		ringCap:      4096,
 		ring:         make([]byte, 4096),
 		changed:      make(chan struct{}),
 		readLoopDone: make(chan struct{}),
-		active: &ptyAttachment{
-			gen:    1,
-			cancel: cancelAttach,
-			stream: serverConn,
+		writeMode:    proto.PTYWriteModeExclusive,
+		controllerID: 1,
+		attachments: map[uint64]*ptyAttachment{
+			1: {
+				gen:    1,
+				role:   proto.PTYRoleController,
+				cancel: cancelAttach,
+				stream: serverConn,
+				wakeCh: make(chan struct{}, 1),
+			},
 		},
 	}
 	m.mu.Lock()
@@ -1038,10 +1045,15 @@ func TestManagedPTYCleanCloseVsForcedRevokeStreamErrorCode(t *testing.T) {
 			ownerPub:     ownerPub,
 			manager:      m,
 			pty:          fake,
+			ringCap:      1024,
 			ring:         make([]byte, 1024),
 			changed:      make(chan struct{}),
 			readLoopDone: make(chan struct{}),
-			active:       &ptyAttachment{gen: 1, stream: bs},
+			writeMode:    proto.PTYWriteModeExclusive,
+			controllerID: 1,
+			attachments: map[uint64]*ptyAttachment{
+				1: {gen: 1, role: proto.PTYRoleController, stream: bs, wakeCh: make(chan struct{}, 1)},
+			},
 		}
 		m.mu.Lock()
 		m.sessions[id] = sess
