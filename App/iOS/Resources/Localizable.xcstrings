@@ -113,6 +113,38 @@
         }
       }
     },
+    "%lld 区" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld regions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 区"
+          }
+        }
+      }
+    },
+    "%lld 名成员" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld members"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 名成员"
+          }
+        }
+      }
+    },
     "%lld 工作树" : {
       "localizations" : {
         "en" : {
@@ -269,6 +301,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 行命中"
+          }
+        }
+      }
+    },
+    "%lld/%lld 健康" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld Healthy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld/%2$lld 健康"
           }
         }
       }
@@ -849,6 +897,22 @@
         }
       }
     },
+    "RBAC 审计链 · 多区域中继 · 连接器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RBAC Audit Chain · Multi-Region Relays · Connectors"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "RBAC 审计链 · 多区域中继 · 连接器"
+          }
+        }
+      }
+    },
     "READ 响应异常" : {
       "localizations" : {
         "en" : {
@@ -1169,6 +1233,54 @@
         }
       }
     },
+    "Tier A · 常规安全操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier A · Routine Safe Actions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier A · 常规安全操作"
+          }
+        }
+      }
+    },
+    "Tier A/B 按策略委托 · Tier C 永久锁定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier A/B delegated by policy · Tier C permanently locked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier A/B 按策略委托 · Tier C 永久锁定"
+          }
+        }
+      }
+    },
+    "Tier B · 中风险变更确认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier B · Medium-Risk Changes"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier B · 中风险变更确认"
+          }
+        }
+      }
+    },
     "Tier B · 作用域确认" : {
       "localizations" : {
         "en" : {
@@ -1229,6 +1341,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tier C · 高危"
+          }
+        }
+      }
+    },
+    "Tier C · 高危操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C · High-Risk Actions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C · 高危操作"
+          }
+        }
+      }
+    },
+    "Tier C 高危审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C High-Risk Approval"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C 高危审批"
+          }
+        }
+      }
+    },
+    "Tier C 高危审批不可开放给共享会话（安全锁定 N8）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C high-risk approval cannot be granted to shared sessions (N8 lock)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tier C 高危审批不可开放给共享会话（安全锁定 N8）。"
           }
         }
       }
@@ -1457,6 +1617,22 @@
         }
       }
     },
+    "不可开放 · N8" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Locked · N8"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不可开放 · N8"
+          }
+        }
+      }
+    },
     "两步验证" : {
       "localizations" : {
         "en" : {
@@ -1665,6 +1841,86 @@
         }
       }
     },
+    "仅保留最近的结构化脱敏事件；完整终端输出请返回原生终端查看。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only recent sanitized events are kept in the ring buffer. Return to the native terminal for full output."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅保留最近的结构化脱敏事件；完整终端输出请返回原生终端查看。"
+          }
+        }
+      }
+    },
+    "仅共享所有者可修改协作策略；当前会话已启用客户端与服务端双重默认关闭锁定。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only the share owner can modify collaboration policy. Both client and server fail-closed locks are active."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅共享所有者可修改协作策略；当前会话已启用客户端与服务端双重默认关闭锁定。"
+          }
+        }
+      }
+    },
+    "仅只读围观 · 禁止输入与审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spectate only · Input and approvals blocked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅只读围观 · 禁止输入与审批"
+          }
+        }
+      }
+    },
+    "仅可观看终端输出与只读记录；禁止终端输入与所有审批。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View terminal output and read-only transcripts only. Blocks input and all approvals."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅可观看终端输出与只读记录；禁止终端输入与所有审批。"
+          }
+        }
+      }
+    },
+    "仅展示非敏感状态 · 永不绕过 Ed25519 Tier C 审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Status only, no secrets · Never bypasses Ed25519 Tier C approval"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅展示非敏感状态 · 永不绕过 Ed25519 Tier C 审批"
+          }
+        }
+      }
+    },
     "仅显示匹配行" : {
       "localizations" : {
         "en" : {
@@ -1805,6 +2061,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "任务要求 GPU，该节点无可用 GPU"
+          }
+        }
+      }
+    },
+    "会话 %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话 %lld"
           }
         }
       }
@@ -1953,6 +2225,22 @@
         }
       }
     },
+    "依赖变更、配置调整与常规服务重载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dependency updates, config edits, and routine reloads"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依赖变更、配置调整与常规服务重载"
+          }
+        }
+      }
+    },
     "保存" : {
       "localizations" : {
         "en" : {
@@ -1965,6 +2253,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "保存"
+          }
+        }
+      }
+    },
+    "保存协作策略" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Policy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存协作策略"
           }
         }
       }
@@ -2013,6 +2317,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止实时采集"
+          }
+        }
+      }
+    },
+    "健康" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Healthy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "健康"
+          }
+        }
+      }
+    },
+    "允许协作者按需代批 Tier A / B；禁止原始终端输入与 Tier C。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow collaborators to approve Tier A/B requests. Blocks raw PTY input and Tier C."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许协作者按需代批 Tier A / B；禁止原始终端输入与 Tier C。"
           }
         }
       }
@@ -2253,6 +2589,118 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "共 %lld 条待查看告警"
+          }
+        }
+      }
+    },
+    "共享会话始终禁止远端原始终端输入（PTY 写入硬锁）；策略变更会记入团队 SHA-256 审计链。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared sessions always block raw remote PTY input. Policy changes are recorded in the team SHA-256 audit chain."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享会话始终禁止远端原始终端输入（PTY 写入硬锁）；策略变更会记入团队 SHA-256 审计链。"
+          }
+        }
+      }
+    },
+    "共享协作模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Collaboration Mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享协作模式"
+          }
+        }
+      }
+    },
+    "共享协作策略" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Collaboration Policy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享协作策略"
+          }
+        }
+      }
+    },
+    "共享已撤销 · 已断开输入与审批权限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share revoked · Input and approval permissions locked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享已撤销 · 已断开输入与审批权限"
+          }
+        }
+      }
+    },
+    "共享已撤销或过期（HTTP 410）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Revoked or Expired (HTTP 410)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享已撤销或过期（HTTP 410）"
+          }
+        }
+      }
+    },
+    "共享已撤销或过期，终端输入与审批已锁定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share revoked or expired. Terminal input and approvals are locked."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享已撤销或过期，终端输入与审批已锁定"
+          }
+        }
+      }
+    },
+    "共享策略" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Policy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "共享策略"
           }
         }
       }
@@ -2625,6 +3073,38 @@
         }
       }
     },
+    "切换团队" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch Team"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换团队"
+          }
+        }
+      }
+    },
+    "切换筛选条件或下拉刷新；此视图仅提供只读脱敏浏览，不包含聊天输入框。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change the filter or pull to refresh. This sheet is strictly read-only and has no chat composer."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换筛选条件或下拉刷新；此视图仅提供只读脱敏浏览，不包含聊天输入框。"
+          }
+        }
+      }
+    },
     "创建" : {
       "localizations" : {
         "en" : {
@@ -2637,6 +3117,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "创建"
+          }
+        }
+      }
+    },
+    "创建团队" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Created"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "创建团队"
           }
         }
       }
@@ -2833,6 +3329,38 @@
         }
       }
     },
+    "加载失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed to Load"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载失败"
+          }
+        }
+      }
+    },
+    "加载更多" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load More"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "加载更多"
+          }
+        }
+      }
+    },
     "匹配节点（%lld）" : {
       "localizations" : {
         "en" : {
@@ -2845,6 +3373,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "匹配节点（%lld）"
+          }
+        }
+      }
+    },
+    "协作共享策略" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared Session Policies"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协作共享策略"
+          }
+        }
+      }
+    },
+    "协作审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collab Approve"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协作审批"
+          }
+        }
+      }
+    },
+    "协作审批模式，禁止终端输入，Tier C 高危不可开放" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collaborative approval mode. Terminal input is blocked and Tier C cannot be delegated."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协作审批模式，禁止终端输入，Tier C 高危不可开放"
           }
         }
       }
@@ -2865,6 +3441,22 @@
         }
       }
     },
+    "原生终端会话不受影响；升级服务端或接入支持 M5 协议的节点后可下拉刷新。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native terminal sessions are unaffected. Upgrade the server or connect an M5 node, then pull to refresh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生终端会话不受影响；升级服务端或接入支持 M5 协议的节点后可下拉刷新。"
+          }
+        }
+      }
+    },
     "原跳板通道已不存在" : {
       "localizations" : {
         "en" : {
@@ -2877,6 +3469,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原跳板通道已不存在"
+          }
+        }
+      }
+    },
+    "双校验 SHA-256 哈希链" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dual-Verify SHA-256 Chain"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "双校验 SHA-256 哈希链"
           }
         }
       }
@@ -3073,6 +3681,70 @@
         }
       }
     },
+    "只读围观" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spectate Only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读围观"
+          }
+        }
+      }
+    },
+    "只读围观模式，已禁用终端输入与审批操作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only spectate mode. Terminal input and approvals are disabled."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读围观模式，已禁用终端输入与审批操作"
+          }
+        }
+      }
+    },
+    "只读查询、格式化与单测类确认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only queries, formatting, and unit test confirmations"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读查询、格式化与单测类确认"
+          }
+        }
+      }
+    },
+    "只读浏览 · 交互请返回原生终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-only · Return to terminal to interact"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读浏览 · 交互请返回原生终端"
+          }
+        }
+      }
+    },
     "只读白名单" : {
       "localizations" : {
         "en" : {
@@ -3085,6 +3757,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "只读白名单"
+          }
+        }
+      }
+    },
+    "只读结构化记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only Transcript"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读结构化记录"
+          }
+        }
+      }
+    },
+    "只读记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcript"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读记录"
+          }
+        }
+      }
+    },
+    "只读连接器状态" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read-Only Connectors"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只读连接器状态"
           }
         }
       }
@@ -3281,6 +4001,38 @@
         }
       }
     },
+    "回合开始" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Start"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回合开始"
+          }
+        }
+      }
+    },
+    "回合结束" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Stop"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回合结束"
+          }
+        }
+      }
+    },
     "回复" : {
       "localizations" : {
         "en" : {
@@ -3341,6 +4093,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "回复并标记已解决"
+          }
+        }
+      }
+    },
+    "团队成员 · %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Members · %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "团队成员 · %lld"
+          }
+        }
+      }
+    },
+    "团队治理与中继" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team Governance & Relays"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "团队治理与中继"
           }
         }
       }
@@ -3569,6 +4353,38 @@
         }
       }
     },
+    "复制脱敏片段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Redacted Entry"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制脱敏片段"
+          }
+        }
+      }
+    },
+    "复制脱敏记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Redacted"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "复制脱敏记录"
+          }
+        }
+      }
+    },
     "外观主题" : {
       "localizations" : {
         "en" : {
@@ -3581,6 +4397,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "外观主题"
+          }
+        }
+      }
+    },
+    "多区域中继节点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Multi-Region Relays"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多区域中继节点"
           }
         }
       }
@@ -3713,6 +4545,22 @@
         }
       }
     },
+    "审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approvals"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "审批"
+          }
+        }
+      }
+    },
     "审批 ID" : {
       "localizations" : {
         "en" : {
@@ -3745,6 +4593,22 @@
         }
       }
     },
+    "审批分级委托" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delegated Approval Tiers"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "审批分级委托"
+          }
+        }
+      }
+    },
     "审批提交失败（HTTP %lld）。" : {
       "localizations" : {
         "en" : {
@@ -3757,6 +4621,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "审批提交失败（HTTP %lld）。"
+          }
+        }
+      }
+    },
+    "审批记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approval"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "审批记录"
           }
         }
       }
@@ -3789,6 +4669,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密码"
+          }
+        }
+      }
+    },
+    "密钥已受服务端加密保护" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secret encrypted on server"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密钥已受服务端加密保护"
           }
         }
       }
@@ -3953,6 +4849,22 @@
         }
       }
     },
+    "展开脱敏详情" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expand redacted details"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开脱敏详情"
+          }
+        }
+      }
+    },
     "工作区 (workspace)" : {
       "localizations" : {
         "en" : {
@@ -3969,6 +4881,54 @@
         }
       }
     },
+    "工具" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tools"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具"
+          }
+        }
+      }
+    },
+    "工具结果" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool Result"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具结果"
+          }
+        }
+      }
+    },
+    "工具调用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tool Call"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具调用"
+          }
+        }
+      }
+    },
     "已从账号中永久移除该节点。" : {
       "localizations" : {
         "en" : {
@@ -3981,6 +4941,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已从账号中永久移除该节点。"
+          }
+        }
+      }
+    },
+    "已保存共享协作策略。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared collaboration policy saved."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已保存共享协作策略。"
           }
         }
       }
@@ -4097,6 +5073,22 @@
         }
       }
     },
+    "已复制 %lld 条脱敏记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied %lld redacted entries"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制 %lld 条脱敏记录"
+          }
+        }
+      }
+    },
     "已复制公钥" : {
       "localizations" : {
         "en" : {
@@ -4109,6 +5101,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已复制公钥"
+          }
+        }
+      }
+    },
+    "已复制脱敏片段" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied redacted entry"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已复制脱敏片段"
           }
         }
       }
@@ -4225,6 +5233,22 @@
         }
       }
     },
+    "已按默认关闭策略锁定终端输入与所有审批操作，无法继续修改。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal input and all approvals are fail-closed locked and can no longer be modified."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已按默认关闭策略锁定终端输入与所有审批操作，无法继续修改。"
+          }
+        }
+      }
+    },
     "已授权" : {
       "localizations" : {
         "en" : {
@@ -4237,6 +5261,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已授权"
+          }
+        }
+      }
+    },
+    "已撤销" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已撤销"
+          }
+        }
+      }
+    },
+    "已更新共享协作策略（离线演示）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shared collaboration policy updated (offline demo)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新共享协作策略（离线演示）。"
           }
         }
       }
@@ -4497,6 +5553,70 @@
         }
       }
     },
+    "已配置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configured"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配置"
+          }
+        }
+      }
+    },
+    "已锁定终端输入 · Tier C 仅限所有者" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal input locked · Tier C owner-only"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已锁定终端输入 · Tier C 仅限所有者"
+          }
+        }
+      }
+    },
+    "已锁定终端输入与审批（N8）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal input and approvals locked (N8)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已锁定终端输入与审批（N8）"
+          }
+        }
+      }
+    },
+    "已验证 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verified %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已验证 %lld 条"
+          }
+        }
+      }
+    },
     "布局" : {
       "localizations" : {
         "en" : {
@@ -4673,6 +5793,22 @@
         }
       }
     },
+    "异常" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unhealthy"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "异常"
+          }
+        }
+      }
+    },
     "异常负载" : {
       "localizations" : {
         "en" : {
@@ -4689,6 +5825,22 @@
         }
       }
     },
+    "异常错误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Error"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "异常错误"
+          }
+        }
+      }
+    },
     "当前为演示数据 · 登录账号或添加 SSH 主机" : {
       "localizations" : {
         "en" : {
@@ -4701,6 +5853,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前为演示数据 · 登录账号或添加 SSH 主机"
+          }
+        }
+      }
+    },
+    "当前共享会话为只读围观或未授权该分级审批（N8）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This shared session is spectate-only or does not allow approving this tier (N8)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前共享会话为只读围观或未授权该分级审批（N8）。"
+          }
+        }
+      }
+    },
+    "当前团队与角色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current Team & Role"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前团队与角色"
+          }
+        }
+      }
+    },
+    "当前团队角色权限不足，无法执行该操作。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your team role does not have permission for this action."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前团队角色权限不足，无法执行该操作。"
           }
         }
       }
@@ -4753,6 +5953,54 @@
         }
       }
     },
+    "当前服务端为 M5 之前版本（HTTP 404）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pre-M5 Server Detected (HTTP 404)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前服务端为 M5 之前版本（HTTP 404）"
+          }
+        }
+      }
+    },
+    "当前服务端尚未开启结构化记录代理" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Structured Transcript Proxy Unavailable"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前服务端尚未开启结构化记录代理"
+          }
+        }
+      }
+    },
+    "当前服务端尚未支持 M5 团队治理接口（HTTP 404），请升级服务端。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This server does not support M5 team governance APIs yet (HTTP 404). Please upgrade the server."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前服务端尚未支持 M5 团队治理接口（HTTP 404），请升级服务端。"
+          }
+        }
+      }
+    },
     "当前目录为空" : {
       "localizations" : {
         "en" : {
@@ -4765,6 +6013,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前目录为空"
+          }
+        }
+      }
+    },
+    "当前筛选条件下暂无审计记录。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No audit entries match the current filter."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前筛选条件下暂无审计记录。"
           }
         }
       }
@@ -4977,6 +6241,22 @@
         }
       }
     },
+    "待校验" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unverified"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待校验"
+          }
+        }
+      }
+    },
     "待确认审批" : {
       "localizations" : {
         "en" : {
@@ -5021,6 +6301,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速预览"
+          }
+        }
+      }
+    },
+    "思考" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thought"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考"
+          }
+        }
+      }
+    },
+    "思考摘要" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thought"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "思考摘要"
           }
         }
       }
@@ -5313,6 +6625,22 @@
         }
       }
     },
+    "按健康度、权重与延迟自动排序推荐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically ranks relays by health, weight, and latency"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按健康度、权重与延迟自动排序推荐"
+          }
+        }
+      }
+    },
     "按波次清单" : {
       "localizations" : {
         "en" : {
@@ -5505,6 +6833,22 @@
         }
       }
     },
+    "操作失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Action Failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作失败"
+          }
+        }
+      }
+    },
     "支持 256 KiB 分片并发传输与断点续传，与右侧 120Hz 终端共享当前节点。" : {
       "localizations" : {
         "en" : {
@@ -5549,6 +6893,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "收起传输队列"
+          }
+        }
+      }
+    },
+    "收起脱敏详情" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapse redacted details"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起脱敏详情"
           }
         }
       }
@@ -5613,6 +6973,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新名称"
+          }
+        }
+      }
+    },
+    "新增成员" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Added"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增成员"
           }
         }
       }
@@ -5741,6 +7117,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无效的审批 ID。"
+          }
+        }
+      }
+    },
+    "无效的资源标识，已拒绝发送请求。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid resource identifier. Request blocked."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无效的资源标识，已拒绝发送请求。"
           }
         }
       }
@@ -5953,6 +7345,22 @@
         }
       }
     },
+    "暂无匹配的结构化记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Matching Transcript Entries"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无匹配的结构化记录"
+          }
+        }
+      }
+    },
     "暂无受信任主机指纹" : {
       "localizations" : {
         "en" : {
@@ -5981,6 +7389,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无可审查 Diff"
+          }
+        }
+      }
+    },
+    "暂无可用中继区域信息。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No relay regions available."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无可用中继区域信息。"
+          }
+        }
+      }
+    },
+    "暂无已加入的团队" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Teams Yet"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无已加入的团队"
           }
         }
       }
@@ -6045,6 +7485,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "暂无待审批终端"
+          }
+        }
+      }
+    },
+    "暂无成员记录。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No members found."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂无成员记录。"
           }
         }
       }
@@ -6177,6 +7633,22 @@
         }
       }
     },
+    "最近状态：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last status: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近状态：%@"
+          }
+        }
+      }
+    },
     "最近连接" : {
       "localizations" : {
         "en" : {
@@ -6209,6 +7681,102 @@
         }
       }
     },
+    "服务端 SHA-256 哈希链校验失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server SHA-256 hash chain verification failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端 SHA-256 哈希链校验失败"
+          }
+        }
+      }
+    },
+    "服务端与本地全链一致" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server and local full chains match"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端与本地全链一致"
+          }
+        }
+      }
+    },
+    "服务端与本地哈希链头不一致" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server and local hash chain heads do not match"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端与本地哈希链头不一致"
+          }
+        }
+      }
+    },
+    "服务端升级至 M5 后即可查看团队成员与防篡改审计链。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade the server to M5 to view team members and the tamper-evident audit chain."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端升级至 M5 后即可查看团队成员与防篡改审计链。"
+          }
+        }
+      }
+    },
+    "服务端已全链校验（本地为近期分页）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server verified full chain (local shows recent page)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端已全链校验（本地为近期分页）"
+          }
+        }
+      }
+    },
+    "服务端待升级至 M5" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server upgrade to M5 required"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端待升级至 M5"
+          }
+        }
+      }
+    },
     "服务端标识" : {
       "localizations" : {
         "en" : {
@@ -6221,6 +7789,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务端标识"
+          }
+        }
+      }
+    },
+    "服务端请求失败（HTTP %lld）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server request failed (HTTP %lld)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务端请求失败（HTTP %lld）。"
           }
         }
       }
@@ -6449,6 +8033,38 @@
         }
       }
     },
+    "未配置" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Configured"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未配置"
+          }
+        }
+      }
+    },
+    "本地 SHA-256 哈希链校验失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local SHA-256 hash chain verification failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地 SHA-256 哈希链校验失败"
+          }
+        }
+      }
+    },
     "本地 SSH 主机" : {
       "localizations" : {
         "en" : {
@@ -6461,6 +8077,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地 SSH 主机"
+          }
+        }
+      }
+    },
+    "本地脱敏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sanitized"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地脱敏"
           }
         }
       }
@@ -6593,6 +8225,86 @@
         }
       }
     },
+    "权限：仅只读查看团队状态、审计链与连接器状态。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissions: read-only access to team status, audit chain, and connectors."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限：仅只读查看团队状态、审计链与连接器状态。"
+          }
+        }
+      }
+    },
+    "权限：可审批 Tier A/B 决策门；不可操作会话或管理成员。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissions: approve Tier A/B decision gates. Cannot operate sessions or manage members."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限：可审批 Tier A/B 决策门；不可操作会话或管理成员。"
+          }
+        }
+      }
+    },
+    "权限：可操作会话；不可审批决策门或管理团队成员。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissions: operate sessions. Cannot approve decision gates or manage team members."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限：可操作会话；不可审批决策门或管理团队成员。"
+          }
+        }
+      }
+    },
+    "权限：管理下级成员、导出审计、配置连接器与审批决策门。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissions: manage lower-rank members, export audit logs, configure connectors, and approve decision gates."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限：管理下级成员、导出审计、配置连接器与审批决策门。"
+          }
+        }
+      }
+    },
+    "权限：管理成员、导出审计、配置连接器、审批 Tier A/B（Tier C 仅限所有者 Ed25519）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permissions: manage members, export audit logs, configure connectors, and approve Tier A/B (Tier C requires owner Ed25519)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "权限：管理成员、导出审计、配置连接器、审批 Tier A/B（Tier C 仅限所有者 Ed25519）。"
+          }
+        }
+      }
+    },
     "来自 @%@" : {
       "localizations" : {
         "en" : {
@@ -6721,6 +8433,38 @@
         }
       }
     },
+    "校验中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校验中…"
+          }
+        }
+      }
+    },
+    "校验受限" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limited"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "校验受限"
+          }
+        }
+      }
+    },
     "格式化 JSON" : {
       "localizations" : {
         "en" : {
@@ -6749,6 +8493,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检测到二进制文件"
+          }
+        }
+      }
+    },
+    "正在加载只读记录…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading read-only transcript…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在加载只读记录…"
+          }
+        }
+      }
+    },
+    "正在加载审计记录…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading audit entries…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在加载审计记录…"
+          }
+        }
+      }
+    },
+    "正在同步团队与中继…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing teams and relays…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在同步团队与中继…"
           }
         }
       }
@@ -6957,6 +8749,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此跳板是其他通道的上级跳板，请先解除关联。"
+          }
+        }
+      }
+    },
+    "永久关闭，不可开放" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permanently disabled and locked"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "永久关闭，不可开放"
           }
         }
       }
@@ -7377,6 +9185,22 @@
         }
       }
     },
+    "环形缓冲区已截断较早记录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Older Entries Truncated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "环形缓冲区已截断较早记录"
+          }
+        }
+      }
+    },
     "现象摘要" : {
       "localizations" : {
         "en" : {
@@ -7453,6 +9277,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "疑似根因"
+          }
+        }
+      }
+    },
+    "登录凭证已过期，请重新登录。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your sign-in session has expired. Please sign in again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录凭证已过期，请重新登录。"
+          }
+        }
+      }
+    },
+    "登录团队账号或由团队管理员添加后，下拉刷新即可同步。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with a team account or ask an admin to add you, then pull to refresh."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录团队账号或由团队管理员添加后，下拉刷新即可同步。"
           }
         }
       }
@@ -7969,6 +9825,22 @@
         }
       }
     },
+    "移除成员" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除成员"
+          }
+        }
+      }
+    },
     "移除节点" : {
       "localizations" : {
         "en" : {
@@ -8221,6 +10093,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "筛选当前目录文件"
+          }
+        }
+      }
+    },
+    "筛选条件包含非法字符或超出长度上限（64 字节）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter contains invalid characters or exceeds the 64-byte limit."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筛选条件包含非法字符或超出长度上限（64 字节）。"
           }
         }
       }
@@ -8833,6 +10721,22 @@
         }
       }
     },
+    "自动中继" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto Relay"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动中继"
+          }
+        }
+      }
+    },
     "自动审批预设" : {
       "localizations" : {
         "en" : {
@@ -8845,6 +10749,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动审批预设"
+          }
+        }
+      }
+    },
+    "自动选择最优区域" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Best Region"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择最优区域"
           }
         }
       }
@@ -9153,6 +11073,22 @@
         }
       }
     },
+    "角色变更" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Role Changed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "角色变更"
+          }
+        }
+      }
+    },
     "认证方式" : {
       "localizations" : {
         "en" : {
@@ -9165,6 +11101,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "认证方式"
+          }
+        }
+      }
+    },
+    "记录同步失败" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Transcript Sync Failed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "记录同步失败"
           }
         }
       }
@@ -9217,6 +11169,38 @@
         }
       }
     },
+    "访问模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access Mode"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "访问模式"
+          }
+        }
+      }
+    },
+    "该共享会话已撤销或过期（HTTP 410），已自动锁定为不可操作。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This shared session was revoked or expired (HTTP 410) and is now locked."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该共享会话已撤销或过期（HTTP 410），已自动锁定为不可操作。"
+          }
+        }
+      }
+    },
     "该决策门已在其他设备处理，已自动清理。" : {
       "localizations" : {
         "en" : {
@@ -9261,6 +11245,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "该决策门已超时过期，无法签名。"
+          }
+        }
+      }
+    },
+    "该团队功能需要有效的 Team 或 Enterprise 许可证（HTTP 402）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This team feature requires an active Team or Enterprise license (HTTP 402)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "该团队功能需要有效的 Team 或 Enterprise 许可证（HTTP 402）。"
           }
         }
       }
@@ -9325,6 +11325,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "该审批已超时过期，已自动清理。"
+          }
+        }
+      }
+    },
+    "请升级服务端以启用团队 RBAC、SHA-256 审计链、多区域中继与连接器状态。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade the server to enable team RBAC, SHA-256 audit chains, multi-region relays, and connector status."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请升级服务端以启用团队 RBAC、SHA-256 审计链、多区域中继与连接器状态。"
+          }
+        }
+      }
+    },
+    "请求参数无效，请检查后重试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid request parameters. Check your input and try again."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求参数无效，请检查后重试。"
           }
         }
       }
@@ -9649,6 +11681,22 @@
         }
       }
     },
+    "输出摘要" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Assistant"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输出摘要"
+          }
+        }
+      }
+    },
     "运行 Autopilot 或完成 Agent 回合后，脱敏变更摘要将显示于此。" : {
       "localizations" : {
         "en" : {
@@ -9741,6 +11789,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "远端 sshd 端口"
+          }
+        }
+      }
+    },
+    "连接器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connectors"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接器"
           }
         }
       }
@@ -10081,6 +12145,54 @@
         }
       }
     },
+    "链断裂 #%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Broken #%lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "链断裂 #%lld"
+          }
+        }
+      }
+    },
+    "错误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Errors"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "错误"
+          }
+        }
+      }
+    },
+    "防篡改审计链" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamper-Evident Audit Chain"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "防篡改审计链"
+          }
+        }
+      }
+    },
     "附说明允许本次" : {
       "localizations" : {
         "en" : {
@@ -10177,6 +12289,22 @@
         }
       }
     },
+    "需管理员在服务端配置签名密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Admin must configure signing secret on server"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需管理员在服务端配置签名密钥"
+          }
+        }
+      }
+    },
     "需要关注" : {
       "localizations" : {
         "en" : {
@@ -10205,6 +12333,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要关注 · %lld"
+          }
+        }
+      }
+    },
+    "需要团队版许可证（HTTP 402）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team License Required (HTTP 402)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要团队版许可证（HTTP 402）"
           }
         }
       }
@@ -10381,6 +12525,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "高危审批确认"
+          }
+        }
+      }
+    },
+    "高危操作始终仅限所有者使用本机 Ed25519 密钥审批。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "High-risk actions always require the owner's local Ed25519 signature."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "高危操作始终仅限所有者使用本机 Ed25519 密钥审批。"
           }
         }
       }

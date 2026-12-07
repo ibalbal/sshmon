@@ -9,9 +9,12 @@ import UIKit
 public extension MobileAppModel {
     func bindCockpitCallbacks() {
         if let bundle = authStore.authBundle {
-            MobileSnippetSyncService.shared.activateAccount(MobileSnippetSyncService.accountKey(for: bundle))
+            let scope = MobileSnippetSyncService.accountKey(for: bundle)
+            MobileSnippetSyncService.shared.activateAccount(scope)
+            ecosystemStore.activateAccountScope(scope)
         } else {
             MobileSnippetSyncService.shared.clearForLogout()
+            ecosystemStore.clearForLogout()
         }
         pushCoordinator.onCockpitRouteReceived = { [weak self] route in
             guard let self else { return }
@@ -74,11 +77,14 @@ public extension MobileAppModel {
     }
 
     func prepareCockpitAfterLogin() async {
-        if let bundle = authStore.authBundle {
-            MobileSnippetSyncService.shared.activateAccount(MobileSnippetSyncService.accountKey(for: bundle))
-        }
         cockpitStore.clearForLogout()
         orchestrationStore.clearForLogout()
+        ecosystemStore.clearForLogout()
+        if let bundle = authStore.authBundle {
+            let scope = MobileSnippetSyncService.accountKey(for: bundle)
+            MobileSnippetSyncService.shared.activateAccount(scope)
+            ecosystemStore.activateAccountScope(scope)
+        }
         await refreshCockpitInbox()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
     }
@@ -99,6 +105,7 @@ public extension MobileAppModel {
         MobileSnippetSyncService.shared.clearForLogout()
         cockpitStore.clearForLogout()
         orchestrationStore.clearForLogout()
+        ecosystemStore.clearForLogout()
     }
 
     @discardableResult
@@ -108,7 +115,11 @@ public extension MobileAppModel {
         selectedOption: String = "",
         reason: String? = nil
     ) async -> Bool {
-        await orchestrationStore.submitGateDecision(
+        guard isApprovalAllowedForSession(gate.runId, tier: .tierBAsk) else {
+            orchestrationStore.lastError = String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
+            return false
+        }
+        return await orchestrationStore.submitGateDecision(
             for: gate,
             allow: allow,
             selectedOption: selectedOption,
@@ -126,7 +137,14 @@ public extension MobileAppModel {
         requestedScope: CanonicalApprovalScope = .once,
         reason: String? = nil
     ) async -> Bool {
-        await cockpitStore.submitDecision(
+        let effectiveTier: CanonicalPolicyTier = item.isHighRisk ? .tierCEscalate : item.policyTier
+        guard isApprovalAllowedForSession(item.sessionID, tier: effectiveTier) else {
+            cockpitStore.lastError = effectiveTier == .tierCEscalate
+                ? TeamGovernanceAPIError.tierCApprovalForbidden.localizedDescription
+                : String(localized: "当前共享会话为只读围观或未授权该分级审批（N8）。")
+            return false
+        }
+        return await cockpitStore.submitDecision(
             for: item,
             allow: allow,
             requestedScope: requestedScope,

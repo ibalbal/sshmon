@@ -79,6 +79,9 @@ struct TerminalTopStrip: View {
             }
             .sensoryFeedback(.selection, trigger: activeSession.id)
 
+            // Read-Only Structured Transcript button (D4)
+            TerminalTranscriptToolbarButton(session: activeSession)
+
             // 1-Tap Freeze / Text Snapshot button
             Button {
                 activeSession.isShowingSnapshotSheet = true

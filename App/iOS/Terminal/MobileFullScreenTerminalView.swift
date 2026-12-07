@@ -70,6 +70,8 @@ struct MobileFullScreenTerminalView: View {
                         onCloseSession: { terminalStore.closeSession(id: $0) }
                     )
 
+                    MobileShareReadOnlyLockBanner(session: topSession)
+
                     if horizontalSizeClass == .regular && terminalStore.splitMode != .single {
                         TerminalSplitWorkspaceView(
                             primarySession: session,
@@ -112,6 +114,7 @@ struct MobileFullScreenTerminalView: View {
         .sheet(isPresented: $showingNewConnectionSheet) {
             NewTerminalSessionSheet(hostedInsideCover: true, onConnected: nil)
         }
+        .background { MobileEcosystemTerminalSheetHost() }
     }
 
     private func sessionPageIndicators(activeID: UUID) -> some View {

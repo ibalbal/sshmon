@@ -13,6 +13,7 @@ struct CockpitDAGProgressSheet: View {
 
     @State private var selectedNodeID: String?
     @State private var selectionHaptic = 0
+    @State private var transcriptTarget: TranscriptSheetTarget?
 
     private static let layoutConfig = DAGLayoutConfiguration(
         nodeWidth: 164,
@@ -87,6 +88,12 @@ struct CockpitDAGProgressSheet: View {
                 if selectedNodeID == nil { selectedNodeID = selectedNode?.id }
             }
             .sensoryFeedback(.selection, trigger: selectionHaptic)
+            .sheet(item: $transcriptTarget) { target in
+                MobileTranscriptSheetView(target: target)
+                    .environment(model).environment(model.authStore)
+                    .environment(model.fleetStore).environment(model.ecosystemStore)
+                    .preferredColorScheme(model.appearanceMode.colorScheme)
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -195,6 +202,25 @@ struct CockpitDAGProgressSheet: View {
                     model.openTerminalFromIdentifier(sessionID: nil, nodeID: targetNode)
                 } label: {
                     Label("打开终端", systemImage: "terminal")
+                        .font(MobileType.footnoteBold)
+                        .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
+                        .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .foregroundStyle(MobilePalette.text)
+                }
+                .buttonStyle(PressableButtonStyle())
+
+                Button {
+                    let targetNode = node.assignedNode ?? node.targetNode
+                    let sid = "\(run.id)-\(node.id)"
+                    if model.authStore.authBundle == nil && model.ecosystemStore.transcriptsBySessionID[sid] == nil {
+                        model.ecosystemStore.applyTranscriptResponse(MobileEcosystemStore.makeDemoTranscript(sessionId: sid))
+                    }
+                    model.ecosystemStore.transcriptFilter = .all
+                    transcriptTarget = TranscriptSheetTarget(
+                        sessionId: sid, title: node.title.isEmpty ? node.id : node.title, nodeName: targetNode
+                    )
+                } label: {
+                    Label("只读记录", systemImage: "list.bullet.rectangle.portrait")
                         .font(MobileType.footnoteBold)
                         .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
                         .background(MobilePalette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

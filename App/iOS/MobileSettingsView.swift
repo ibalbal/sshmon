@@ -10,6 +10,7 @@ struct MobileSettingsView: View {
 
     @State private var showingReloginSheet = false
     @State private var showingAlertPolicySheet = false
+    @State private var showingTeamGovernanceSheet = false
     @State private var terminalFontSize: CGFloat = MobileTerminalFontStore.currentSize
 
     private var appVersionText: String {
@@ -45,6 +46,9 @@ struct MobileSettingsView: View {
                     MobileSettingsSnippetSyncCard()
                         .staggeredAppear(index: 5)
 
+                    MobileSettingsTeamGovernanceCard(onTap: { showingTeamGovernanceSheet = true })
+                        .staggeredAppear(index: 6)
+
                     MobileSettingsAboutFooterLink(versionText: appVersionText)
                         .padding(.top, 4)
                         .padding(.bottom, 40)
@@ -65,6 +69,9 @@ struct MobileSettingsView: View {
             }
             .sheet(isPresented: $showingAlertPolicySheet) {
                 AlertPolicySheet()
+            }
+            .sheet(isPresented: $showingTeamGovernanceSheet) {
+                MobileTeamGovernanceSheet()
             }
         }
     }

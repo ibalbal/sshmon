@@ -128,7 +128,7 @@ struct SSHMonIOSApp: App {
                     readIDs: [AlertStore.demoHistoricalReadEventID]
                 )
                 demoModel.cockpitStore.loadDemoData()
-                demoModel.orchestrationStore.loadDemoData()
+                demoModel.orchestrationStore.loadDemoData(); demoModel.ecosystemStore.loadDemoData()
                 demoModel.orchestrationStore.recomputeNodeScores(hosts: demoModel.fleetStore.mergedHosts, localServers: demoModel.fleetStore.localServers, peers: demoModel.authStore.daemonStatus.peers, isDemoMode: true)
             }
             switch opts.screen {
@@ -238,7 +238,7 @@ private struct RootTabShell: View {
         tabShellContent
             .environment(model).environment(authStore).environment(fleetStore)
             .environment(terminalStore).environment(alertStore)
-            .environment(cockpitStore).environment(orchestrationStore)
+            .environment(cockpitStore).environment(orchestrationStore).environment(model.ecosystemStore)
             .environment(\.terminalZoomNamespace, terminalZoomNS)
             .tint(MobilePalette.accentText)
             .preferredColorScheme(model.appearanceMode.colorScheme)
@@ -251,7 +251,7 @@ private struct RootTabShell: View {
                     .environment(authStore)
                     .environment(fleetStore)
                     .environment(cockpitStore)
-                    .environment(orchestrationStore)
+                    .environment(orchestrationStore).environment(model.ecosystemStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
                     .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
             }
@@ -273,7 +273,7 @@ private struct RootTabShell: View {
             .sheet(item: $orchestrationStore.selectedAIOpsCard) { card in
                 CockpitAIOpsDetailSheet(card: card)
                     .environment(model).environment(authStore).environment(terminalStore)
-                    .environment(cockpitStore).environment(orchestrationStore)
+                    .environment(cockpitStore).environment(orchestrationStore).environment(model.ecosystemStore)
                     .preferredColorScheme(model.appearanceMode.colorScheme)
             }
             .sheet(item: $orchestrationStore.selectedScoreSheet) { selection in
@@ -284,6 +284,7 @@ private struct RootTabShell: View {
                 )
                 .preferredColorScheme(model.appearanceMode.colorScheme)
             }
+            .modifier(MobileEcosystemSheetsModifier(ecosystemStore: model.ecosystemStore, model: model, isActive: !terminalStore.isPresentingWorkspace))
     }
 
     @ViewBuilder

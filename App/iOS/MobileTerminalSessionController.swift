@@ -35,7 +35,7 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored public let terminalView: MobileTerminalView
     public var attachedTerminalView: MobileTerminalView? { terminalView }
 
-    public private(set) var phase: ConnectionPhase = .connecting
+    public internal(set) var phase: ConnectionPhase = .connecting
     public var dynamicTitle: String = ""
     public var isScrollLocked: Bool = false
     public var scrolledLinesFromBottom: Int = 0
@@ -64,6 +64,12 @@ public final class MobileTerminalSessionController: Identifiable {
     public var requestedSFTPInitialPath: String?
     public var isShowingPortForwardSheet: Bool = false
     public var requestedPortForwardPort: Int?
+    public var shareCollabID: String?
+    public var shareCollabPolicy: ShareCollabPolicy?
+    public var isPTYInputLocked: Bool {
+        guard let sid = shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else { return false }
+        return !(shareCollabPolicy?.effectiveAllowsPTYInput ?? false)
+    }
 
     @ObservationIgnored private var hostTrustRejected = false
     @ObservationIgnored private var interactivePromptRejected = false
@@ -86,18 +92,11 @@ public final class MobileTerminalSessionController: Identifiable {
 
     public var hasLiveOrConnectingTransport: Bool {
         switch phase {
-        case .connecting, .connected, .awaitingHostTrust, .awaitingInteractivePrompt:
-            return !isSuspendedDetachedPTY
-        case .exited, .failed:
-            return false
+        case .connecting, .connected, .awaitingHostTrust, .awaitingInteractivePrompt: return !isSuspendedDetachedPTY
+        case .exited, .failed: return false
         }
     }
-
-    public var isExplicitlyExited: Bool {
-        if case .exited = phase { return true }
-        return false
-    }
-
+    public var isExplicitlyExited: Bool { if case .exited = phase { return true }; return false }
     public var isDroppedConnection: Bool {
         if case .failed = phase { return !hostTrustRejected && !interactivePromptRejected }
         return false
@@ -138,9 +137,9 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func sendCommandText(_ text: String, executeImmediately: Bool) {
+        guard !isPTYInputLocked else { return }
         let payload = executeImmediately ? (text + "\r") : text
-        let bytes = Array(payload.utf8)
-        terminalView.sendBytes(bytes)
+        terminalView.sendBytes(Array(payload.utf8))
     }
 
     public func applySharedFontSize(_ size: CGFloat) {
@@ -375,7 +374,7 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func sendData(_ data: Data) {
-        guard handle > 0, !data.isEmpty else { return }
+        guard !isPTYInputLocked, handle > 0, !data.isEmpty else { return }
         _ = inputDispatcher?.enqueueWrite(data)
     }
 
@@ -464,20 +463,10 @@ public final class MobileTerminalSessionController: Identifiable {
             Self.closeQueue.async {
                 if isPeer && !terminateRemotePTY {
                     let req = #"{"action":"detachTerminal","handle":\#(h)}"#
-                    if let ptr = req.withCString({ SMMobile_MeshCall($0) }) {
-                        SMMobile_FreeString(ptr)
-                    }
+                    if let ptr = req.withCString({ SMMobile_MeshCall($0) }) { SMMobile_FreeString(ptr) }
                 }
                 SMMobile_CloseTerminal(h)
             }
         }
     }
-
-    #if DEBUG
-    func setPreviewDimensionsAndPhase(phase: ConnectionPhase, cols: Int, rows: Int) {
-        self.phase = phase
-        self.currentCols = cols
-        self.currentRows = rows
-    }
-    #endif
 }

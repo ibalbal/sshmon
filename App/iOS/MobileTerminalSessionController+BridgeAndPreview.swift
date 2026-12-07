@@ -45,6 +45,7 @@ final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @un
 
     func mobileTerminalSend(source: MobileTerminalView, data: Data) {
         onMain { owner in
+            guard !owner.isPTYInputLocked else { return }
             owner.sendData(data)
             owner.onBroadcastInputData?(owner, data)
         }
@@ -63,7 +64,10 @@ final class SessionViewDelegateBridge: NSObject, MobileTerminalViewDelegate, @un
     }
 
     func mobileTerminalRequestMultilinePaste(source: MobileTerminalView, text: String, lineCount: Int) {
-        onMain { $0.pendingMultilinePaste = PendingMultilinePasteItem(text: text, lineCount: lineCount) }
+        onMain {
+            guard !$0.isPTYInputLocked else { return }
+            $0.pendingMultilinePaste = PendingMultilinePasteItem(text: text, lineCount: lineCount)
+        }
     }
 
     func mobileTerminalScrollStateChanged(source: MobileTerminalView, isScrollLocked: Bool, scrolledLinesFromBottom: Int) {
@@ -348,6 +352,12 @@ extension MobileTerminalSessionController {
 
 #if DEBUG
 extension MobileTerminalSessionController {
+    func setPreviewDimensionsAndPhase(phase: ConnectionPhase, cols: Int, rows: Int) {
+        self.phase = phase
+        self.currentCols = cols
+        self.currentRows = rows
+    }
+
     public func injectTestMeta(
         state: String,
         linkType: String? = nil,

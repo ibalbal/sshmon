@@ -51,6 +51,7 @@ public final class MobileAppModel {
     public let alertStore: AlertStore
     public let cockpitStore: CockpitInboxStore
     public let orchestrationStore: CockpitOrchestrationStore
+    public let ecosystemStore = MobileEcosystemStore()
     public let pushCoordinator = PushNotificationCoordinator.shared
 
     @ObservationIgnored private var isSceneActive: Bool = true
@@ -162,7 +163,7 @@ public final class MobileAppModel {
         } else if fleetStore.cloudHosts.isEmpty && fleetStore.localServers.isEmpty {
             fleetStore.isDemoMode = true
             cockpitStore.loadDemoData()
-            orchestrationStore.loadDemoData()
+            orchestrationStore.loadDemoData(); ecosystemStore.loadDemoData()
             recomputeOrchestrationScores()
         }
     }
@@ -225,7 +226,7 @@ public final class MobileAppModel {
             return false
         }
         if fleetStore.isDemoMode { fleetStore.isDemoMode = false }
-        cockpitStore.clearForLogout(); orchestrationStore.clearForLogout()
+        cockpitStore.clearForLogout(); orchestrationStore.clearForLogout(); ecosystemStore.clearForLogout()
         await refreshSnapshotsOnce()
         await refreshAlertsData()
         await prepareCockpitAfterLogin()
