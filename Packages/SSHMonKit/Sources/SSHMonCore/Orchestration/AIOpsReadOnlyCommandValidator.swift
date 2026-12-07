@@ -23,7 +23,7 @@ public enum AIOpsReadOnlyCommandValidator {
     public static let maxArgCount = 24
 
     private static let forbiddenTokens = [
-        "&&", "||", "$(", "${", ";", "|", "&", "`", ">", "<",
+        "&&", "||", "$(", "${", "$", ";", "|", "&", "`", ">", "<",
         "\\", "~", "(", ")", "{", "}", "*", "?", "[", "]", "!", "#", "'", "\"",
     ]
 
@@ -73,18 +73,27 @@ public enum AIOpsReadOnlyCommandValidator {
     }
 
     static func validatePS(_ args: [String]) -> Result<Void, AIOpsCommandValidationError> {
-        let simple: Set<String> = ["aux", "ax", "ef", "-e", "-f", "-ef", "-aux", "-ax", "-l", "-w", "-ww", "-H", "--no-headers"]
+        // Strictly omit BSD un-hyphenated "ef" (dumps /proc/<pid>/environ secrets on Linux procps-ng).
+        let simple: Set<String> = ["aux", "ax", "-e", "-f", "-ef", "-aux", "-ax", "-l", "-w", "-ww", "-H", "--no-headers"]
         var i = 0
         while i < args.count {
             let a = args[i]
             if simple.contains(a) { i += 1; continue }
-            if a == "-p" || a == "-u" || a == "-o" || a == "--sort" {
-                guard i + 1 < args.count, isSafeIdentifierList(args[i + 1], allowPercent: a == "-o" || a == "--sort") else {
+            if a == "-p" {
+                guard i + 1 < args.count, isStrictNumericCSV(args[i + 1]) else {
+                    return .failure(.invalidArgument(command: "ps", detail: "-p"))
+                }
+                i += 2; continue
+            }
+            if a == "-u" || a == "-o" || a == "--sort" {
+                guard i + 1 < args.count,
+                      isSafeIdentifierList(args[i + 1], allowPercent: a == "-o" || a == "--sort", allowLeadingDash: a == "--sort") else {
                     return .failure(.invalidArgument(command: "ps", detail: a))
                 }
                 i += 2; continue
             }
-            if a.hasPrefix("--sort="), isSafeIdentifierList(String(a.dropFirst(7)), allowPercent: true) {
+            if a.hasPrefix("--sort="),
+               isSafeIdentifierList(String(a.dropFirst(7)), allowPercent: true, allowLeadingDash: true) {
                 i += 1; continue
             }
             return .failure(.flagNotAllowed(command: "ps", flag: a))
@@ -94,46 +103,64 @@ public enum AIOpsReadOnlyCommandValidator {
 
     static func validateTop(_ args: [String]) -> Result<Void, AIOpsCommandValidationError> {
         var hasBatch = false
-        var batchIterOne = false
         var hasMacSampleOne = false
+        var nValue: Int?
         var i = 0
         while i < args.count {
             let a = args[i]
-            if a == "-b" { hasBatch = true; i += 1; continue }
-            if a == "-bn1" { hasBatch = true; batchIterOne = true; i += 1; continue }
+            if a == "-b" {
+                guard !hasMacSampleOne else { return .failure(.flagNotAllowed(command: "top", flag: a)) }
+                hasBatch = true; i += 1; continue
+            }
+            if a == "-bn1" {
+                guard !hasMacSampleOne else { return .failure(.flagNotAllowed(command: "top", flag: a)) }
+                guard nValue == nil else { return .failure(.invalidArgument(command: "top", detail: "duplicate -n")) }
+                hasBatch = true; nValue = 1; i += 1; continue
+            }
             if a == "-c" || a == "-H" { i += 1; continue }
-            if a == "-l1" { hasMacSampleOne = true; i += 1; continue }
+            if a == "-l1" {
+                guard !hasBatch, !hasMacSampleOne else { return .failure(.flagNotAllowed(command: "top", flag: a)) }
+                hasMacSampleOne = true; i += 1; continue
+            }
             if a == "-l" {
+                guard !hasBatch, !hasMacSampleOne else { return .failure(.flagNotAllowed(command: "top", flag: a)) }
                 guard i + 1 < args.count, args[i + 1] == "1" else {
                     return .failure(.invalidArgument(command: "top", detail: "-l must be 1"))
                 }
                 hasMacSampleOne = true; i += 2; continue
             }
-            if a == "-n1" { batchIterOne = true; i += 1; continue }
+            if a == "-n1" {
+                guard nValue == nil else { return .failure(.invalidArgument(command: "top", detail: "duplicate -n")) }
+                nValue = 1; i += 1; continue
+            }
             if a == "-n" {
-                guard i + 1 < args.count, let n = Int(args[i + 1]) else {
+                guard nValue == nil else { return .failure(.invalidArgument(command: "top", detail: "duplicate -n")) }
+                guard i + 1 < args.count, let n = parseStrictPositiveInt(args[i + 1], max: 100) else {
                     return .failure(.invalidArgument(command: "top", detail: "-n"))
                 }
-                if hasMacSampleOne {
-                    guard (1...100).contains(n) else { return .failure(.lineLimitExceeded(command: "top", limit: 100)) }
-                } else {
-                    guard n == 1 else { return .failure(.invalidArgument(command: "top", detail: "-n must be 1")) }
-                    batchIterOne = true
-                }
-                i += 2; continue
+                nValue = n; i += 2; continue
             }
             if a == "-o" || a == "-stats" {
-                guard i + 1 < args.count, isSafeIdentifierList(args[i + 1], allowPercent: true) else {
+                guard i + 1 < args.count,
+                      isSafeIdentifierList(args[i + 1], allowPercent: true, allowLeadingDash: a == "-o") else {
                     return .failure(.invalidArgument(command: "top", detail: a))
                 }
                 i += 2; continue
             }
             return .failure(.flagNotAllowed(command: "top", flag: a))
         }
-        guard (hasBatch && batchIterOne) || hasMacSampleOne else {
-            return .failure(.missingRequiredFlag(command: "top", flag: "-b -n 1 or -l 1"))
+        if hasBatch {
+            guard nValue == 1 else {
+                return .failure(nValue == nil
+                    ? .missingRequiredFlag(command: "top", flag: "-n 1")
+                    : .invalidArgument(command: "top", detail: "-n must be 1 with -b"))
+            }
+            return .success(())
         }
-        return .success(())
+        if hasMacSampleOne {
+            return .success(())
+        }
+        return .failure(.missingRequiredFlag(command: "top", flag: "-b -n 1 or -l 1"))
     }
 
     static func validateFree(_ args: [String]) -> Result<Void, AIOpsCommandValidationError> {
@@ -170,12 +197,12 @@ public enum AIOpsReadOnlyCommandValidator {
             let a = args[i]
             if simple.contains(a) { i += 1; continue }
             if a == "-d" {
-                guard i + 1 < args.count, let d = Int(args[i + 1]), (0...5).contains(d) else {
+                guard i + 1 < args.count, parseStrictNonNegativeInt(args[i + 1], max: 5) != nil else {
                     return .failure(.invalidArgument(command: "du", detail: "-d must be 0...5"))
                 }
                 i += 2; continue
             }
-            if a.hasPrefix("--max-depth="), let d = Int(a.dropFirst(12)), (0...5).contains(d) { i += 1; continue }
+            if a.hasPrefix("--max-depth="), parseStrictNonNegativeInt(String(a.dropFirst(12)), max: 5) != nil { i += 1; continue }
             if !a.hasPrefix("-"), isSafeReadOnlyPath(a) { i += 1; continue }
             return .failure(.flagNotAllowed(command: "du", flag: a))
         }

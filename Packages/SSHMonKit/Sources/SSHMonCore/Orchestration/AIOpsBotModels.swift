@@ -109,6 +109,22 @@ public struct AIOpsBotConfig: Identifiable, Codable, Equatable, Hashable, Sendab
         soulSummary = try c.decodeIfPresent(String.self, forKey: .soulSummary) ?? ""
         memoryEntriesCount = max(0, try c.decodeIfPresent(Int.self, forKey: .memoryEntriesCount) ?? 0)
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(name, forKey: .name)
+        try c.encode(enabled, forKey: .enabled); try c.encode(autoTriggerEnabled, forKey: .autoTriggerEnabled)
+        try c.encode(triggerKind, forKey: .triggerKind)
+        let cleanCron = cronExpression?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cleanCron, !cleanCron.isEmpty { try c.encode(cleanCron, forKey: .cronExpression) }
+        try c.encode(outboundChannel, forKey: .outboundChannel)
+        try c.encode(triageCooldownSec > 0 ? triageCooldownSec : Self.defaultTriageCooldownSec, forKey: .triageCooldownSec)
+        try c.encode(dailyBudget > 0 ? dailyBudget : Self.defaultDailyBudget, forKey: .dailyBudget)
+        try c.encode(Self.clampToolRounds(maxToolRounds), forKey: .maxToolRounds)
+        try c.encode(Self.clampDurationSec(maxDurationSec), forKey: .maxDurationSec)
+        try c.encode(soulSummary, forKey: .soulSummary)
+        try c.encode(max(0, memoryEntriesCount), forKey: .memoryEntriesCount)
+    }
 }
 
 /// Proposed remediation command emitted by a read-only AIOps triage bot.
@@ -142,10 +158,10 @@ public struct AIOpsFixSuggestion: Codable, Equatable, Hashable, Sendable {
         command = try c.decode(String.self, forKey: .command)
         let rawRisk = try c.decodeIfPresent(String.self, forKey: .riskLevel) ?? ""
         riskLevel = CanonicalRiskLevel(rawValue: rawRisk) ?? .high
-        // Fail-closed: ignore any wire attempt to clear Ed25519 approval requirement.
+        // Fail-closed: ignore any wire attempt to clear Ed25519 approval or mark executed.
         requiresEd25519Approval = true
         rationale = try c.decodeIfPresent(String.self, forKey: .rationale) ?? ""
-        executed = try c.decodeIfPresent(Bool.self, forKey: .executed) ?? false
+        executed = false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -283,9 +299,11 @@ public struct AIOpsIncidentRecord: Identifiable, Codable, Equatable, Hashable, S
         metricKind = try c.decodeIfPresent(String.self, forKey: .metricKind) ?? ""
         incidentId = try c.decodeIfPresent(String.self, forKey: .incidentId)
         let rawKey = try c.decodeIfPresent(String.self, forKey: .incidentKey)
-        incidentKey = (rawKey?.isEmpty == false)
-            ? rawKey!
-            : Self.makeIncidentKey(nodeId: nodeId, metricKind: metricKind, incidentId: incidentId)
+        if let rawKey, !rawKey.isEmpty {
+            incidentKey = rawKey
+        } else {
+            incidentKey = Self.makeIncidentKey(nodeId: nodeId, metricKind: metricKind, incidentId: incidentId)
+        }
         triggerKind = try c.decodeIfPresent(AIOpsTriggerKind.self, forKey: .triggerKind)
         manual = try c.decodeIfPresent(Bool.self, forKey: .manual) ?? false
         deduplicated = try c.decodeIfPresent(Bool.self, forKey: .deduplicated) ?? false

@@ -84,11 +84,14 @@ final class MeshIPCOrchestrationTests: XCTestCase {
         let resolved = try await client.resolveDecisionGate(M4ResolveDecisionGateRequest(gateId: "g1", allow: true, selectedOption: "Yes"), timeout: 2)
         XCTAssertEqual(resolved.gate.status, .approved)
 
-        // Secret env hint key must be stripped before encoding onto wire.
-        let handoffReq = M4HandoffWorktreeRequest(
+        // Secret env hint keys must be stripped on init AND on post-init mutation during encoding.
+        var handoffReq = M4HandoffWorktreeRequest(
             repoRoot: "/repo", targetNode: "dev-linux-01", envHintKeys: ["NODE_ENV", "SECRET_TOKEN", "GOFLAGS=bad"], suspendLocal: true
         )
         XCTAssertEqual(handoffReq.envHintKeys, ["NODE_ENV"])
+        handoffReq.envHintKeys = ["NODE_ENV", "API_KEY", "PASSWORD=1"]
+        let encodedHandoff = try JSONSerialization.jsonObject(with: JSONEncoder().encode(handoffReq)) as? [String: Any]
+        XCTAssertEqual(encodedHandoff?["envHintKeys"] as? [String], ["NODE_ENV"])
         let handoff = try await client.handoffWorktree(handoffReq, timeout: 2)
         XCTAssertTrue(handoff.handoff.localSuspended)
 

@@ -253,6 +253,9 @@ extension WorkspaceStore {
                     try WorkspaceSQLite.bind(nextUpdated, at: 1, to: exp, db: db)
                     try WorkspaceSQLite.bind(id, at: 2, to: exp, db: db)
                     try WorkspaceSQLite.stepDone(exp, on: db)
+                    guard sqlite3_changes(db) == 1 else {
+                        throw WorkspaceStoreError.database(SQLITE_ABORT, "decision gate expiry CAS failed")
+                    }
                     existing.status = .expired
                     existing.updatedAtMs = nextUpdated
                     return .expired(existing)
@@ -269,6 +272,9 @@ extension WorkspaceStore {
                 try WorkspaceSQLite.bind(nextUpdated, at: 3, to: upd, db: db)
                 try WorkspaceSQLite.bind(id, at: 4, to: upd, db: db)
                 try WorkspaceSQLite.stepDone(upd, on: db)
+                guard sqlite3_changes(db) == 1 else {
+                    throw WorkspaceStoreError.database(SQLITE_ABORT, "decision gate resolve CAS failed")
+                }
                 existing.status = newStatus
                 existing.payloadJSON = nextPayload
                 existing.updatedAtMs = nextUpdated

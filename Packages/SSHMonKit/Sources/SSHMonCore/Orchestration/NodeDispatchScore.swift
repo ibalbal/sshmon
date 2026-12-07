@@ -139,7 +139,7 @@ public enum NodeDispatchScorer {
     public static let latencyCeilingMs: Double = 500.0
 
     public static func score(_ input: NodeScoreInput, requireGpu: Bool = false) -> NodeScoreResult {
-        let cpuLoad = clampUnit(input.cpuLoadRatio)
+        let cpuLoad = clampCPULoad(input.cpuLoadRatio)
         let cpuRatio = clampUnit(1.0 - cpuLoad)
         let safeFreeMem = max(Int64(0), input.freeMemBytes)
         let memRatio: Double = input.totalMemBytes > 0
@@ -175,7 +175,9 @@ public enum NodeDispatchScorer {
         if !input.online { reasons.append("offline") }
         if input.freeDiskBytes < minFreeDiskBytes { reasons.append("low_disk") }
         if input.freeMemBytes < minFreeMemBytes { reasons.append("low_memory") }
-        if input.cpuLoadRatio == .infinity || cpuLoad >= maxCPULoadRatio { reasons.append("cpu_saturated") }
+        if !input.cpuLoadRatio.isFinite && input.cpuLoadRatio != -.infinity || cpuLoad >= maxCPULoadRatio {
+            reasons.append("cpu_saturated")
+        }
         if requireGpu && !input.hasGpu { reasons.append("gpu_required") }
 
         let eligible = reasons.isEmpty
@@ -244,6 +246,12 @@ public enum NodeDispatchScorer {
             reason: reason,
             recommendedAction: action
         )
+    }
+
+    private static func clampCPULoad(_ value: Double) -> Double {
+        if value == -.infinity { return 0.0 }
+        guard value.isFinite else { return 1.0 }
+        return min(1.0, max(0.0, value))
     }
 
     private static func clampUnit(_ value: Double) -> Double {

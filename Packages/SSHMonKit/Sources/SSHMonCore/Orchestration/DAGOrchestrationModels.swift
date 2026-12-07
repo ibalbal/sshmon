@@ -93,6 +93,7 @@ public struct DAGNodeRecord: Identifiable, Codable, Equatable, Hashable, Sendabl
     public var status: DAGNodeStatus
     public var workspaceId: String?
     public var parentWorkspaceId: String?
+    public var branch: String?
     public var verifyCmd: String?
     public var requireGpu: Bool
     public var attempt: Int
@@ -108,7 +109,7 @@ public struct DAGNodeRecord: Identifiable, Codable, Equatable, Hashable, Sendabl
         id: String, title: String = "", prompt: String = "", targetNode: String = "auto",
         assignedNode: String? = nil, agentKind: String? = nil, dependsOn: [String] = [],
         status: DAGNodeStatus = .pending, workspaceId: String? = nil, parentWorkspaceId: String? = nil,
-        verifyCmd: String? = nil, requireGpu: Bool = false, attempt: Int = 0,
+        branch: String? = nil, verifyCmd: String? = nil, requireGpu: Bool = false, attempt: Int = 0,
         summary: String? = nil, diffStat: String? = nil, filesChanged: [String] = [],
         error: String? = nil, gateId: String? = nil, startedAtUnixMs: Int64? = nil,
         finishedAtUnixMs: Int64? = nil
@@ -116,7 +117,8 @@ public struct DAGNodeRecord: Identifiable, Codable, Equatable, Hashable, Sendabl
         self.id = id; self.title = title; self.prompt = prompt; self.targetNode = targetNode
         self.assignedNode = assignedNode; self.agentKind = agentKind; self.dependsOn = dependsOn
         self.status = status; self.workspaceId = workspaceId; self.parentWorkspaceId = parentWorkspaceId
-        self.verifyCmd = verifyCmd; self.requireGpu = requireGpu; self.attempt = max(0, attempt)
+        self.branch = branch; self.verifyCmd = verifyCmd; self.requireGpu = requireGpu
+        self.attempt = max(0, attempt)
         self.summary = summary; self.diffStat = diffStat; self.filesChanged = filesChanged
         self.error = error; self.gateId = gateId
         self.startedAtUnixMs = startedAtUnixMs; self.finishedAtUnixMs = finishedAtUnixMs
@@ -129,8 +131,8 @@ public struct DAGNodeRecord: Identifiable, Codable, Equatable, Hashable, Sendabl
 
     private enum CodingKeys: String, CodingKey {
         case id, title, prompt, targetNode, assignedNode, agentKind, dependsOn, status
-        case workspaceId, parentWorkspaceId, verifyCmd, requireGpu, attempt
-        case summary, diffStat, filesChanged, error, gateId, startedAtUnixMs, finishedAtUnixMs
+        case workspaceId, parentWorkspaceId, branch, verifyCmd, requireGpu, attempt, retries
+        case summary, summaryRedacted, diffStat, filesChanged, error, gateId, startedAtUnixMs, finishedAtUnixMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -146,16 +148,36 @@ public struct DAGNodeRecord: Identifiable, Codable, Equatable, Hashable, Sendabl
         status = try c.decodeIfPresent(DAGNodeStatus.self, forKey: .status) ?? .pending
         workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
         parentWorkspaceId = try c.decodeIfPresent(String.self, forKey: .parentWorkspaceId)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
         verifyCmd = try c.decodeIfPresent(String.self, forKey: .verifyCmd)
         requireGpu = try c.decodeIfPresent(Bool.self, forKey: .requireGpu) ?? false
-        attempt = max(0, try c.decodeIfPresent(Int.self, forKey: .attempt) ?? 0)
+        let rawAttempt = try c.decodeIfPresent(Int.self, forKey: .attempt)
+            ?? c.decodeIfPresent(Int.self, forKey: .retries) ?? 0
+        attempt = max(0, rawAttempt)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
+            ?? c.decodeIfPresent(String.self, forKey: .summaryRedacted)
         diffStat = try c.decodeIfPresent(String.self, forKey: .diffStat)
         filesChanged = try c.decodeIfPresent([String].self, forKey: .filesChanged) ?? []
         error = try c.decodeIfPresent(String.self, forKey: .error)
         gateId = try c.decodeIfPresent(String.self, forKey: .gateId)
         startedAtUnixMs = try c.decodeIfPresent(Int64.self, forKey: .startedAtUnixMs)
         finishedAtUnixMs = try c.decodeIfPresent(Int64.self, forKey: .finishedAtUnixMs)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(title, forKey: .title); try c.encode(prompt, forKey: .prompt)
+        try c.encode(targetNode, forKey: .targetNode); try c.encodeIfPresent(assignedNode, forKey: .assignedNode)
+        try c.encodeIfPresent(agentKind, forKey: .agentKind); try c.encode(dependsOn, forKey: .dependsOn)
+        try c.encode(status, forKey: .status); try c.encodeIfPresent(workspaceId, forKey: .workspaceId)
+        try c.encodeIfPresent(parentWorkspaceId, forKey: .parentWorkspaceId)
+        try c.encodeIfPresent(branch, forKey: .branch); try c.encodeIfPresent(verifyCmd, forKey: .verifyCmd)
+        try c.encode(requireGpu, forKey: .requireGpu); try c.encode(max(0, attempt), forKey: .attempt)
+        try c.encodeIfPresent(summary, forKey: .summary); try c.encodeIfPresent(diffStat, forKey: .diffStat)
+        try c.encode(filesChanged, forKey: .filesChanged); try c.encodeIfPresent(error, forKey: .error)
+        try c.encodeIfPresent(gateId, forKey: .gateId)
+        try c.encodeIfPresent(startedAtUnixMs, forKey: .startedAtUnixMs)
+        try c.encodeIfPresent(finishedAtUnixMs, forKey: .finishedAtUnixMs)
     }
 }
 

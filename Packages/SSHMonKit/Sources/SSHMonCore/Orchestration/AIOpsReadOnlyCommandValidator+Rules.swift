@@ -147,12 +147,12 @@ extension AIOpsReadOnlyCommandValidator {
             let a = args[i]
             if simple.contains(a) { i += 1; continue }
             if a == "-n" || a == "--lines" {
-                guard i + 1 < args.count, let n = Int(args[i + 1]), (0...maxLogLines).contains(n) else {
+                guard i + 1 < args.count, parseStrictNonNegativeInt(args[i + 1], max: maxLogLines) != nil else {
                     return .failure(.lineLimitExceeded(command: "systemctl status", limit: maxLogLines))
                 }
                 i += 2; continue
             }
-            if let eq = splitLongOption(a), eq.0 == "--lines", let n = Int(eq.1), (0...maxLogLines).contains(n) {
+            if let eq = splitLongOption(a), eq.0 == "--lines", parseStrictNonNegativeInt(eq.1, max: maxLogLines) != nil {
                 i += 1; continue
             }
             if !a.hasPrefix("-"), isSafeUnitOrTime(a) { i += 1; continue }
@@ -170,8 +170,8 @@ extension AIOpsReadOnlyCommandValidator {
             if simple.contains(a) { i += 1; continue }
             if a == "-d" || a == "--display" {
                 guard i + 1 < args.count else { return .failure(.invalidArgument(command: "nvidia-smi", detail: a)) }
-                let parts = args[i + 1].split(separator: ",").map(String.init)
-                guard !parts.isEmpty, parts.allSatisfy({ queryDisplays.contains($0.uppercased()) }) else {
+                let parts = args[i + 1].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+                guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && queryDisplays.contains($0.uppercased()) }) else {
                     return .failure(.invalidArgument(command: "nvidia-smi", detail: args[i + 1]))
                 }
                 i += 2; continue
@@ -202,14 +202,38 @@ extension AIOpsReadOnlyCommandValidator {
         return n
     }
 
+    static func parseStrictNonNegativeInt(_ raw: String, max: Int) -> Int? {
+        guard !raw.isEmpty, raw.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let n = Int(raw), (0...max).contains(n) else { return nil }
+        return n
+    }
+
+    static func isStrictNumericCSV(_ raw: String) -> Bool {
+        guard !raw.isEmpty, raw.count <= 160 else { return false }
+        let items = raw.split(separator: ",", omittingEmptySubsequences: false)
+        return !items.isEmpty && items.allSatisfy { !$0.isEmpty && $0.allSatisfy({ $0.isASCII && $0.isNumber }) }
+    }
+
     static func isASCIIAlphaNum(_ s: UnicodeScalar) -> Bool {
         (0x30...0x39).contains(s.value) || (0x41...0x5A).contains(s.value) || (0x61...0x7A).contains(s.value)
     }
 
-    static func isSafeIdentifierList(_ raw: String, allowPercent: Bool = false) -> Bool {
-        !raw.isEmpty && raw.count <= 160 && raw.unicodeScalars.allSatisfy { s in
-            isASCIIAlphaNum(s) || s == "." || s == "_" || s == "-" || s == "," || s == ":"
-                || (allowPercent && (s == "%" || s == "+"))
+    static func isSafeIdentifierList(
+        _ raw: String,
+        allowPercent: Bool = false,
+        allowLeadingDash: Bool = false
+    ) -> Bool {
+        guard !raw.isEmpty, raw.count <= 160, !raw.contains("..") else { return false }
+        let items = raw.split(separator: ",", omittingEmptySubsequences: false)
+        guard !items.isEmpty else { return false }
+        return items.allSatisfy { item in
+            guard !item.isEmpty else { return false }
+            if !allowLeadingDash && item.hasPrefix("-") { return false }
+            if item.hasPrefix("--") || item == "-" || item == "+" { return false }
+            return item.unicodeScalars.allSatisfy { s in
+                isASCIIAlphaNum(s) || s == "." || s == "_" || s == "-" || s == ":"
+                    || (allowPercent && (s == "%" || s == "+"))
+            }
         }
     }
 

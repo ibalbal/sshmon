@@ -145,13 +145,15 @@ public enum HandoffSuggestionEvaluator {
 
     /// Recommends handoff when `(batteryPercent < 20 && !onACPower) || activeMinutes >= 30`
     /// and at least one eligible online Tier 3 remote node meets `minimumScore`.
+    /// Set `preserveOrderOnScoreTie` when passing pre-ranked results from `NodeDispatchScorer.rank`.
     public static func evaluate(
         batteryPercent: Int?,
         onACPower: Bool,
         activeMinutes: Int,
         candidates: [NodeScoreResult],
         excludingNodeId: String? = nil,
-        minimumScore: Double = defaultMinimumRemoteScore
+        minimumScore: Double = defaultMinimumRemoteScore,
+        preserveOrderOnScoreTie: Bool = false
     ) -> HandoffSuggestion? {
         let lowBattery: Bool
         if let battery = batteryPercent, (0..<lowBatteryThresholdPercent).contains(battery), !onACPower {
@@ -164,7 +166,8 @@ public enum HandoffSuggestionEvaluator {
 
         let safeMinScore = minimumScore.isFinite ? max(0.0, minimumScore) : defaultMinimumRemoteScore
         let best = candidates
-            .filter { candidate in
+            .enumerated()
+            .filter { _, candidate in
                 candidate.eligible
                     && isTier3Node(tier: candidate.tier)
                     && candidate.nodeId != excludingNodeId
@@ -172,10 +175,14 @@ public enum HandoffSuggestionEvaluator {
                     && candidate.score >= safeMinScore
             }
             .sorted { lhs, rhs in
-                if lhs.score != rhs.score { return lhs.score > rhs.score }
-                return lhs.nodeId < rhs.nodeId
+                let lKey = Int64((min(100.0, max(0.0, lhs.element.score)) * 1_000_000_000).rounded())
+                let rKey = Int64((min(100.0, max(0.0, rhs.element.score)) * 1_000_000_000).rounded())
+                if lKey != rKey { return lKey > rKey }
+                return preserveOrderOnScoreTie
+                    ? lhs.offset < rhs.offset
+                    : lhs.element.nodeId < rhs.element.nodeId
             }
-            .first
+            .first?.element
 
         guard let best else { return nil }
 
@@ -213,7 +220,8 @@ public enum HandoffSuggestionEvaluator {
             activeMinutes: activeMinutes,
             candidates: ranked,
             excludingNodeId: excludingNodeId,
-            minimumScore: minimumScore
+            minimumScore: minimumScore,
+            preserveOrderOnScoreTie: true
         )
     }
 }

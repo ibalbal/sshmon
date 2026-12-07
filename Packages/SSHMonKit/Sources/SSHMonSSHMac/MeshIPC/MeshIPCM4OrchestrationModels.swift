@@ -151,13 +151,16 @@ public struct M4ResolveDecisionGateRequest: Codable, Equatable, Sendable {
     public var reason: String?
     public var actorDeviceId: String?
     public var decidedAtUnixMs: Int64?
+    public var decisionSignature: String?
 
     public init(
         gateId: String, allow: Bool, selectedOption: String? = nil,
-        reason: String? = nil, actorDeviceId: String? = nil, decidedAtUnixMs: Int64? = nil
+        reason: String? = nil, actorDeviceId: String? = nil,
+        decidedAtUnixMs: Int64? = nil, decisionSignature: String? = nil
     ) {
         self.gateId = gateId; self.allow = allow; self.selectedOption = selectedOption
-        self.reason = reason; self.actorDeviceId = actorDeviceId; self.decidedAtUnixMs = decidedAtUnixMs
+        self.reason = reason; self.actorDeviceId = actorDeviceId
+        self.decidedAtUnixMs = decidedAtUnixMs; self.decisionSignature = decisionSignature
     }
 }
 
@@ -191,6 +194,18 @@ public struct M4HandoffWorktreeRequest: Codable, Equatable, Sendable {
         self.envHintKeys = envHintKeys.map(HandoffEnvHintAllowlist.filterSafeKeys)
         self.suspendLocal = suspendLocal; self.batteryPercent = batteryPercent
         self.onACPower = onACPower; self.activeMinutes = activeMinutes
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(repoRoot, forKey: .repoRoot); try c.encodeIfPresent(workspaceId, forKey: .workspaceId)
+        try c.encode(targetNode, forKey: .targetNode); try c.encodeIfPresent(branch, forKey: .branch)
+        try c.encodeIfPresent(summary, forKey: .summary)
+        try c.encodeIfPresent(envHintKeys.map(HandoffEnvHintAllowlist.filterSafeKeys), forKey: .envHintKeys)
+        try c.encodeIfPresent(suspendLocal, forKey: .suspendLocal)
+        try c.encodeIfPresent(batteryPercent, forKey: .batteryPercent)
+        try c.encodeIfPresent(onACPower, forKey: .onACPower)
+        try c.encodeIfPresent(activeMinutes, forKey: .activeMinutes)
     }
 }
 
