@@ -305,9 +305,9 @@ extension SSHTerminalSession {
         let fatalKeywords = [
             "permission denied", "authentication", "password", "passphrase",
             "host key", "known_hosts", "fingerprint", "publickey", "unknown peer",
-            "local machine over the mesh tunnel",
+            "local machine over the mesh tunnel", "local pty directly", "mesh tunnel loopback",
             "密码", "口令", "认证", "身份验证", "主机密钥", "指纹", "已取消", "配置无效", "拒绝访问",
-            "未知节点", "连接本机自身"
+            "未知节点", "连接本机自身", "本地 pty 直接运行", "无需经远端组网隧道回环"
         ]
         return fatalKeywords.contains { lower.contains($0) }
     }

@@ -103,12 +103,25 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     private func installContentIfNeeded() {
         guard !contentInstalled else { return }
         contentInstalled = true
+        let preservedFrame = window.frame
         let root = WorkbenchRootView(model: model, state: model.workbenchState)
             .ignoresSafeArea(.container, edges: .top)
             .withAppLanguageEnvironment()
-        let hosting = NSHostingController(rootView: root)
+        let container = NSView(frame: NSRect(origin: .zero, size: preservedFrame.size))
+        container.autoresizesSubviews = true
+        container.autoresizingMask = [.width, .height]
+        let hosting = NSHostingView(rootView: root)
         hosting.safeAreaRegions = []
-        window.contentViewController = hosting
+        hosting.sizingOptions = []
+        hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
+        container.addSubview(hosting)
+        let controller = NSViewController()
+        controller.view = container
+        window.contentViewController = controller
+        if window.frame != preservedFrame {
+            window.setFrame(preservedFrame, display: false)
+        }
     }
 
     private func detachPresentedSessions() {
@@ -128,7 +141,15 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         model.workbenchState.brokerCoordinator?.stop()
         detachPresentedSessions()
         // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
+        let previousContentView = window.contentViewController?.view
         window.contentViewController = nil
+        if window.contentView === previousContentView {
+            window.contentView = nil
+        }
+        previousContentView?.subviews.forEach { $0.removeFromSuperview() }
+        for workspace in model.workspaceWindows where workspace.window.isVisible {
+            TerminalContainer.requestReclaimIfNeeded(in: workspace.window.contentView)
+        }
         contentInstalled = false
         if model.workbenchState.windowController === self {
             model.workbenchState.windowController = nil
@@ -147,6 +168,10 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         persistFrame()
         teardownDetachedWindow()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        TerminalContainer.requestReclaimIfNeeded(in: window.contentView)
     }
 
     func windowDidMove(_ notification: Notification) { persistFrame() }

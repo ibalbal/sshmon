@@ -310,4 +310,29 @@ final class WorkbenchShellTests: XCTestCase {
         XCTAssertNil(model.session(byTabID: probePane.id))
         await model.shutdown()
     }
+
+    @MainActor
+    func testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses() async throws {
+        _ = NSApplication.shared
+        let model = AppModel(isDemo: true)
+        let hostID = try XCTUnwrap(model.servers.first?.id)
+        let workspace = try XCTUnwrap(model.openWorkspaceTerminal(for: hostID))
+        let session = try XCTUnwrap(workspace.terminalSession)
+
+        let workbench = model.openPrimaryWorkbenchWindow(selecting: hostID, focus: false)
+        let expectedMinWidth = min(760, (NSScreen.main?.visibleFrame.width ?? 1440) - 48)
+        XCTAssertGreaterThanOrEqual(workbench.window.frame.width, expectedMinWidth)
+
+        workspace.window.layoutIfNeeded()
+        workbench.window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(60))
+
+        XCTAssertTrue(session.isPresented)
+        XCTAssertNotNil(session.terminal.superview)
+        workbench.detachAndClose()
+        workspace.window.layoutIfNeeded()
+        XCTAssertTrue(session.terminal.window === workspace.window)
+        workspace.forceCloseAndDisconnect()
+        await model.shutdown()
+    }
 }

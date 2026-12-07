@@ -316,6 +316,7 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
+        TerminalContainer.requestReclaimIfNeeded(in: window.contentView)
         terminalSession?.splitContainer.syncInputFocus(windowIsKey: true)
     }
 

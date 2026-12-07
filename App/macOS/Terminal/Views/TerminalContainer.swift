@@ -89,6 +89,10 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
             refreshSemanticCommandGutter()
             return
         }
+        if terminal === next && !shouldClaimTerminal(next) {
+            syncBackgroundColor()
+            return
+        }
         let previous = terminal
         if previous !== next && previous.superview === self {
             previous.removeFromSuperview()
@@ -146,28 +150,71 @@ final class TerminalContainer: NSView, FloatingDragExcluding {
         return (insetBounds.width >= 60 && insetBounds.height >= 36) ? insetBounds : containerBounds
     }
 
+    /// Prevents infinite AppKit display-cycle reparenting loops when two visible windows
+    /// (for example `WorkspaceWindowController` and `WorkbenchWindowController`) host the same
+    /// `SSHTerminalSession` simultaneously.
+    func shouldClaimTerminal(_ target: SSHShellView) -> Bool {
+        guard target.superview !== self else { return false }
+        guard let currentSuperview = target.superview else { return true }
+        guard let currentWindow = currentSuperview.window, currentWindow.isVisible else { return true }
+        if currentSuperview.isHiddenOrHasHiddenAncestor { return true }
+        guard let myWindow = window, myWindow.isVisible, !isHiddenOrHasHiddenAncestor else { return false }
+        if currentWindow === myWindow { return false }
+        return myWindow.isKeyWindow && !currentWindow.isKeyWindow
+    }
+
+    static func requestReclaimIfNeeded(in root: NSView?) {
+        guard let root else { return }
+        if let container = root as? TerminalContainer {
+            if container.shouldClaimTerminal(container.terminal) {
+                container.needsLayout = true
+            }
+            return
+        }
+        for subview in root.subviews {
+            requestReclaimIfNeeded(in: subview)
+        }
+    }
+
     override func layout() {
         super.layout()
         syncBackgroundColor()
-        if terminal.superview !== self {
+        if shouldClaimTerminal(terminal) {
             attachTerminalPreservingFocus(terminal)
         }
+        let ownsTerminal = (terminal.superview === self)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if semanticGutterView.frame != bounds {
             semanticGutterView.frame = bounds
         }
-        if !terminal.geometrySuspended {
+        if ownsTerminal, !terminal.geometrySuspended {
             let targetFrame = computedTerminalFrame(for: bounds)
             if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
                 terminal.frame = targetFrame
             }
         }
         CATransaction.commit()
-        refreshSemanticCommandGutter()
+        if ownsTerminal {
+            refreshSemanticCommandGutter()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {
+        if terminal.superview !== self {
+            attachTerminalPreservingFocus(terminal)
+            if !terminal.geometrySuspended {
+                let targetFrame = computedTerminalFrame(for: bounds)
+                if targetFrame.width >= 60, targetFrame.height >= 36, terminal.frame != targetFrame {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    terminal.frame = targetFrame
+                    CATransaction.commit()
+                }
+            }
+            refreshSemanticCommandGutter()
+            needsLayout = true
+        }
         if window?.firstResponder !== terminal {
             window?.makeFirstResponder(terminal)
         }

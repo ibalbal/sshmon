@@ -303,8 +303,17 @@ final class MeshNodeManagementAppTests: XCTestCase {
 
         XCTAssertEqual(session.status, .failed)
         XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path), "sshmon-netd attach-pty must NEVER be spawned for selfNodeId")
-        XCTAssertTrue(session.message.contains("本机自身") || session.message.lowercased().contains("local machine"))
+        let lowerMessage = session.message.lowercased()
+        XCTAssertTrue(
+            (session.message.contains("本机节点") && session.message.contains("本地 PTY"))
+                || session.message.contains("无需经远端组网隧道回环")
+                || session.message.contains("本机自身")
+                || lowerMessage.contains("local pty")
+                || lowerMessage.contains("local machine"),
+            "Unexpected self-node guard message: \(session.message)"
+        )
         XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: session.message))
+        XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: "无法通过组网隧道连接本机自身，请从其他设备连接本机。"))
         XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: "unknown peer"))
     }
 
