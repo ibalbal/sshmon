@@ -31,21 +31,37 @@ struct WorkbenchTelemetryFooterBar: View {
             Spacer(minLength: 6)
 
             if let quotaSnapshot {
-                quotaChip(quotaSnapshot)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    quotaChip(quotaSnapshot, now: context.date)
+                }
             }
 
             autoApprovalChip
+
+            if let onTapTelemetryDrawer {
+                Button(action: onTapTelemetryDrawer) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 10, weight: .medium))
+                        Text(verbatim: "遥测")
+                    }
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(SettingsPalette.subtleFill, in: Capsule())
+                }
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 20))
+                .help("展开右侧实时遥测抽屉")
+                .accessibilityLabel("展开实时遥测抽屉")
+            }
         }
         .font(.system(size: 10.5))
         .padding(.horizontal, 12)
-        .frame(height: 26)
+        .frame(height: 28)
         .background(SettingsPalette.toolbar)
         .overlay(alignment: .top) {
             SettingsPalette.divider.frame(height: 0.75)
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTapTelemetryDrawer?()
         }
     }
 
@@ -64,16 +80,16 @@ struct WorkbenchTelemetryFooterBar: View {
         }
     }
 
-    private func quotaChip(_ snapshot: AgentQuotaSnapshot) -> some View {
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    private func quotaChip(_ snapshot: AgentQuotaSnapshot, now: Date) -> some View {
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
         let countdown = snapshot.formattedResetCountdown(nowUnixMs: nowMs)
         let label = countdown.map { "\(snapshot.shortBadgeText) · ↻\($0)" } ?? snapshot.shortBadgeText
-        let lowQuota = (snapshot.remainingPercent ?? 100) <= 20
-        let tint = lowQuota ? MonitorColor.coral : MonitorColor.blue
+        let remaining = snapshot.remainingPercent ?? 100
+        let tint: Color = remaining <= 0 ? MonitorColor.coral : (remaining <= 20 ? MonitorColor.copper : MonitorColor.blue)
 
         return HStack(spacing: 4) {
             Image(systemName: "gauge.with.dots.needle.33percent")
-                .font(.system(size: 9.5, weight: .medium))
+                .font(.system(size: 10, weight: .medium))
             Text(verbatim: label)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -101,7 +117,7 @@ struct WorkbenchTelemetryFooterBar: View {
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: "checkmark.shield")
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                 Text("自动批: \(autoApprovedCount)")
                     .monospacedDigit()
             }
@@ -111,7 +127,7 @@ struct WorkbenchTelemetryFooterBar: View {
             .padding(.vertical, 2)
             .background(SettingsPalette.subtleFill, in: Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkbenchPressableStyle(cornerRadius: 999, minHeight: 20))
         .help("已由分级自动审批引擎静默放行的安全操作数")
     }
 

@@ -23,7 +23,7 @@ struct DiffCommentStatusPill: View {
 
     var body: some View {
         Text(verbatim: label)
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
@@ -69,10 +69,10 @@ struct DiffInlineCommentCard: View {
             }
             if isReplying { replyEditor } else { actionRow }
         }
-        .padding(8)
-        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .padding(6)
+        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(isSelected && comment.status == .open ? MonitorColor.blue.opacity(0.6) : SettingsPalette.cardBorder, lineWidth: 0.75)
         }
         .padding(.leading, DiffRowStyle.gutterWidth + 12)
@@ -89,11 +89,12 @@ struct DiffInlineCommentCard: View {
             if comment.status == .open {
                 Button(action: onToggleSelect) {
                     Image(systemName: isSelected ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(isSelected ? MonitorColor.blue : MonitorColor.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .help(Text(verbatim: "选择 / 取消选择以批量发送给 Agent"))
+                .accessibilityLabel(Text(verbatim: isSelected ? "取消选择此批注" : "选择此批注"))
             }
             Text(verbatim: comment.lineAnchorLabel + (comment.side == .old ? " (old)" : ""))
                 .font(.system(size: 10, design: .monospaced))
@@ -128,7 +129,11 @@ struct DiffInlineCommentCard: View {
                 .frame(minHeight: 42, maxHeight: 110)
                 .scrollContentBackground(.hidden)
                 .padding(4)
-                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75)
+                }
                 .focused($replyFocused)
                 .onExitCommand { cancelReply() }
             HStack(spacing: 8) {
@@ -136,10 +141,13 @@ struct DiffInlineCommentCard: View {
                     .keyboardShortcut(.cancelAction)
                 Button { submitReply(resolve: true) } label: { Text(verbatim: "回复并解决") }
                     .disabled(trimmedReply.isEmpty || isSubmitting)
-                Button { submitReply(resolve: false) } label: { Text(verbatim: "回复 ⌘↩") }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(trimmedReply.isEmpty || isSubmitting)
+                Button { submitReply(resolve: false) } label: {
+                    Text(verbatim: "回复 ⌘↩").foregroundStyle(SettingsPalette.onBlue)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.blue)
+                .disabled(trimmedReply.isEmpty || isSubmitting)
             }
             .controlSize(.small)
         }
@@ -165,9 +173,9 @@ struct DiffInlineCommentCard: View {
 
     private func linkButton(_ title: String, tint: Color = MonitorColor.blue, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(verbatim: title).font(.system(size: 10.5, weight: .medium)).foregroundStyle(tint)
+            Text(verbatim: title).font(.system(size: 10.5, weight: .medium))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkbenchLinkButtonStyle(tint: tint))
     }
 }
 
@@ -195,7 +203,11 @@ struct DiffInlineCommentComposer: View {
                 .frame(minHeight: 48, maxHeight: 140)
                 .scrollContentBackground(.hidden)
                 .padding(4)
-                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75)
+                }
                 .focused($focused)
                 .onExitCommand(perform: onCancel)
             HStack(spacing: 8) {
@@ -205,17 +217,20 @@ struct DiffInlineCommentComposer: View {
                 Spacer()
                 Button(action: onCancel) { Text(verbatim: "取消") }
                     .keyboardShortcut(.cancelAction)
-                Button { submit() } label: { Text(verbatim: "添加批注") }
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(trimmed.isEmpty || isSubmitting)
+                Button { submit() } label: {
+                    Text(verbatim: "添加批注").foregroundStyle(SettingsPalette.onBlue)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.blue)
+                .disabled(trimmed.isEmpty || isSubmitting)
             }
             .controlSize(.small)
         }
-        .padding(8)
-        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .padding(6)
+        .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(MonitorColor.blue.opacity(0.55), lineWidth: 1)
         }
         .padding(.leading, DiffRowStyle.gutterWidth + 12)

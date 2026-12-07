@@ -248,6 +248,7 @@ final class EdgeApprovalCapsuleController: NSObject, NSWindowDelegate {
 private struct EdgeApprovalCapsuleView: View {
     let presentation: EdgeApprovalCapsulePresentation
     let onTap: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovered = false
 
     private var shape: UnevenRoundedRectangle {
@@ -287,17 +288,16 @@ private struct EdgeApprovalCapsuleView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background {
-                ZStack {
-                    shape.fill(MonitorColor.background)
-                    if pending { shape.fill(accent.opacity(0.18)) }
-                }
-            }
-            .overlay { shape.strokeBorder(accent.opacity(pending ? 0.72 : 0.35), lineWidth: 1) }
+            .modifier(WorkbenchShapeGlassSurface(
+                shape: shape,
+                tint: pending ? accent.opacity(0.24) : (hovered ? MonitorColor.mint.opacity(0.10) : nil),
+                borderColor: accent.opacity(pending ? 0.72 : (hovered ? 0.55 : 0.35))
+            ))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
         .accessibilityLabel(pending ? "待审批 \(presentation.displayState.pendingCount) 项" : "审批胶囊空闲")
     }
 }

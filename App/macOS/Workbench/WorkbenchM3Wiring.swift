@@ -146,6 +146,80 @@ extension AppModel {
         return store
     }
 
+    /// Lazy M4 `OrchestrationWorkbenchStore` wired to `MeshIPCClient` (Direct), offline demo fixtures,
+    /// or safe sandbox mode (`#if SSHMON_MAS`), with `WorkbenchReviewPaste` bracketed-paste delivery.
+    var workbenchOrchestrationStore: OrchestrationWorkbenchStore {
+        let wb = workbenchState
+        if let existing = wb.orchestrationStore {
+            if !isDemo {
+                existing.allowReadOnlyTriageAgent = meshController.status.selfPolicy.allowReadOnlyTriageAgent
+            }
+            return existing
+        }
+        let backend: OrchestrationBackend
+        #if SSHMON_MAS
+        backend = isDemo ? .demo() : .masSandbox()
+        #else
+        if isDemo {
+            backend = .demo()
+        } else if let ipc = meshController.client as? MeshIPCClient {
+            let deviceID = meshController.status.selfNodeId.isEmpty
+                ? (Host.current().localizedName ?? "mac-local")
+                : meshController.status.selfNodeId
+            backend = .live(client: ipc, fallbackDeviceId: deviceID, stateDirectory: meshController.stateDirectory)
+        } else {
+            backend = .unavailable()
+        }
+        #endif
+        let store = OrchestrationWorkbenchStore(backend: backend, defaults: isDemo ? nil : defaults)
+        if !isDemo {
+            store.allowReadOnlyTriageAgent = meshController.status.selfPolicy.allowReadOnlyTriageAgent
+            store.readAllowReadOnlyTriagePolicy = { [weak self] in
+                self?.meshController.status.selfPolicy.allowReadOnlyTriageAgent ?? false
+            }
+        }
+        store.onPasteFixToTerminal = { [weak self] command in
+            guard let self else { return false }
+            // Never inject a trailing newline — pastes safely for explicit manual Return confirmation.
+            let singleLine = DiffAgentNoteFormatter.sanitizeForTerminal(command, allowNewlines: false)
+            return self.sendTextToActiveWorkbenchTerminal(singleLine)
+        }
+        store.onDrillNodeTerminal = { [weak self] nodeLabel, _ in
+            guard let self else { return }
+            if let match = self.workbenchNodes.first(where: {
+                $0.name.caseInsensitiveCompare(nodeLabel) == .orderedSame
+                    || (nodeLabel == "local-mac" && $0.isLocal)
+            }) {
+                self.selectWorkbenchNode(match.id)
+            }
+        }
+        store.onSleepOldestIdleWorktree = { [weak self] in
+            guard let self else { return }
+            let wtStore = self.workbenchWorktreeStore
+            if let oldest = wtStore.activeEntries.last {
+                Task { @MainActor in await wtStore.sleepWorktree(oldest) }
+            } else {
+                self.workbenchState.worktreeSheetPresented = true
+            }
+        }
+        store.onPauseNextDAGWave = { [weak self] runID in
+            self?.workbenchOrchestrationStore.statusNotice = "已标记暂停 \(runID) 的下一 DAG 波次调度。"
+        }
+        store.onOpenMeshPolicySettings = { [weak self] in
+            guard let self else { return }
+            self.workbenchOrchestrationStore.workspaceSheetPresented = false
+            self.settingsRoute = .mesh
+            self.openSettings?()
+        }
+        wb.orchestrationStore = store
+        return store
+    }
+
+    func openWorkbenchOrchestration(_ destination: OrchestrationDestination = .dagCanvas) {
+        _ = openPrimaryWorkbenchWindow(focus: true)
+        workbenchOrchestrationStore.openWorkspace(destination)
+    }
+
     func openWorkbenchCompanionTab(_ tab: WorkbenchCompanionTab) {
         workbenchState.companionTab = tab
         workbenchState.companionVisible = true

@@ -104,7 +104,7 @@ struct WorkbenchQuickLauncherSheet: View {
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(MonitorColor.text)
                                     Text(node.tier.badgeLabel)
-                                        .font(.system(size: 9.5, weight: .medium))
+                                        .font(.system(size: 10, weight: .medium))
                                         .foregroundStyle(active ? MonitorColor.mint : MonitorColor.secondary)
                                 }
                             }

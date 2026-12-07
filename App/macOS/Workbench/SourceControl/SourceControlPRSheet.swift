@@ -41,12 +41,26 @@ struct SourceControlPRSheet: View {
                     .textFieldStyle(.roundedBorder)
             }
             field(label: "描述") {
-                TextEditor(text: $store.prDraft.body)
-                    .font(.system(size: 12))
-                    .frame(minHeight: 110, maxHeight: 220)
-                    .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                ZStack(alignment: .topLeading) {
+                    TextEditor(text: $store.prDraft.body)
+                        .font(.system(size: 12))
+                        .frame(minHeight: 110, maxHeight: 220)
+                        .scrollContentBackground(.hidden)
+                        .padding(4)
+                    if store.prDraft.body.isEmpty {
+                        Text(verbatim: "补充改动背景、验证方式与注意事项…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(SettingsPalette.tertiaryText)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75)
+                }
             }
             Toggle(isOn: $store.prDraft.isDraft) { Text(verbatim: "创建为草稿 PR（--draft）") }
                 .toggleStyle(.checkbox)
@@ -56,6 +70,9 @@ struct SourceControlPRSheet: View {
             }
 
             HStack {
+                Text(verbatim: "⌘↩ 提交创建")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(SettingsPalette.tertiaryText)
                 Spacer()
                 Button { store.prSheetPresented = false } label: { Text(verbatim: "取消") }
                     .keyboardShortcut(.cancelAction)
@@ -64,8 +81,11 @@ struct SourceControlPRSheet: View {
                         if store.isCreatingPR { ProgressView().controlSize(.mini) }
                         Text(verbatim: "创建 PR…")
                     }
+                    .foregroundStyle(SettingsPalette.onBlue)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.blue)
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(store.prDraft.trimmedTitle.isEmpty || store.isCreatingPR)
             }
         }

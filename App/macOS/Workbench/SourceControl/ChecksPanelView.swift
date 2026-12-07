@@ -38,18 +38,20 @@ struct ChecksPanelView: View {
                 if let pr = store.prSummary {
                     Text(verbatim: "#\(pr.number)")
                         .font(.system(size: 10.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .monospacedDigit()
+                        .foregroundStyle(pr.isDraft ? MonitorColor.text : SettingsPalette.onAccent)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
-                        .background(pr.isDraft ? MonitorColor.secondary : MonitorColor.mint, in: Capsule())
+                        .background(pr.isDraft ? SettingsPalette.subtleFill : MonitorColor.mint, in: Capsule())
                     Text(verbatim: pr.title)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
                     if let url = ChecksLinkValidator.safeExternalURL(pr.url) {
                         Button { NSWorkspace.shared.open(url) } label: { Image(systemName: "arrow.up.right.square") }
-                            .buttonStyle(.plain)
+                            .buttonStyle(MonitorControlStyle(icon: true))
                             .help(Text(verbatim: "在浏览器中打开 PR"))
+                            .accessibilityLabel(Text(verbatim: "在浏览器中打开 PR #\(pr.number)"))
                     }
                 } else {
                     Text(verbatim: "Pull Request").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(MonitorColor.text)
@@ -69,8 +71,10 @@ struct ChecksPanelView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "wrench.and.screwdriver.fill")
                             Text(verbatim: "发回终端修复 (\(store.failingChecks.count))")
+                                .monospacedDigit()
                         }
                         .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(SettingsPalette.onCoral)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(MonitorColor.coral)
@@ -96,6 +100,7 @@ struct ChecksPanelView: View {
                 .frame(width: 6, height: 6)
             Text(verbatim: cadenceText)
                 .font(.system(size: 10, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(MonitorColor.secondary)
         }
     }
@@ -147,9 +152,10 @@ struct ChecksPanelView: View {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .foregroundStyle(MonitorColor.blue)
                 .help(Text(verbatim: "打开检查详情"))
+                .accessibilityLabel(Text(verbatim: "打开 \(check.name) 详情"))
             }
         }
         .padding(.horizontal, 10)

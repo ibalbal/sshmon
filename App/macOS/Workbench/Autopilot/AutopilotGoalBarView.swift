@@ -6,7 +6,12 @@ struct AutopilotGoalBarView: View {
     @Bindable var store: AutopilotWorkbenchStore
     let nodes: [WorkbenchNodeItem]
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modeThumbNamespace
     @FocusState private var isFieldFocused: Bool
+
+    private var outerRadius: CGFloat { 14 }
+    private var innerRadius: CGFloat { WorkbenchMotion.concentricRadius(outer: outerRadius, padding: 6, minimum: 6) }
 
     private var showSimpleAutoRunHint: Bool {
         !store.trimmedGoal.isEmpty && store.looksSimpleGoal && store.autoStartSimple && store.mode != .race
@@ -22,7 +27,7 @@ struct AutopilotGoalBarView: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .modifier(WorkbenchGlassSurface(cornerRadius: 11, tint: isFieldFocused ? MonitorColor.mint.opacity(0.18) : nil))
+            .modifier(WorkbenchGlassSurface(cornerRadius: outerRadius, tint: isFieldFocused ? MonitorColor.mint.opacity(0.18) : nil))
 
             if store.mode == .race {
                 racePresetStrip
@@ -72,7 +77,7 @@ struct AutopilotGoalBarView: View {
                 HStack(spacing: 3) {
                     Circle().fill(MonitorColor.mint).frame(width: 5, height: 5)
                     Text("简单直跑")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                 }
                 .foregroundStyle(MonitorColor.mint)
                 .padding(.horizontal, 6)
@@ -87,18 +92,18 @@ struct AutopilotGoalBarView: View {
                     store.lastError = nil
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(SettingsPalette.tertiaryText)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .accessibilityLabel("清空目标")
             }
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                 .strokeBorder(
                     isFieldFocused ? MonitorColor.mint.opacity(0.55) : SettingsPalette.fieldBorder,
                     lineWidth: 0.75
@@ -133,7 +138,7 @@ struct AutopilotGoalBarView: View {
                     .foregroundStyle(MonitorColor.text)
                     .lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8.5))
+                    .font(.system(size: 10))
                     .foregroundStyle(SettingsPalette.tertiaryText)
             }
             .padding(.horizontal, 8)
@@ -153,18 +158,23 @@ struct AutopilotGoalBarView: View {
             ForEach(AutopilotLaunchMode.allCases) { candidate in
                 let active = store.mode == candidate
                 Button {
-                    store.mode = candidate
-                    store.lastError = nil
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        store.mode = candidate
+                        store.lastError = nil
+                    }
                 } label: {
                     Text(candidate.title)
                         .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                         .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            active ? SettingsPalette.segmentThumb : Color.clear,
-                            in: Capsule()
-                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background {
+                            if active {
+                                Capsule()
+                                    .fill(SettingsPalette.segmentThumb)
+                                    .matchedGeometryEffect(id: "autopilotModeThumb", in: modeThumbNamespace)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
             }
@@ -185,6 +195,7 @@ struct AutopilotGoalBarView: View {
             } else {
                 Label(submitTitle, systemImage: store.mode.symbolName)
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(store.mode == .race ? SettingsPalette.onBlue : SettingsPalette.onAccent)
             }
         }
         .buttonStyle(.borderedProminent)
@@ -226,40 +237,39 @@ struct AutopilotGoalBarView: View {
                     .foregroundStyle(MonitorColor.secondary)
             }
 
-            HStack(spacing: 6) {
-                ForEach(Array(store.raceSlots.enumerated()), id: \.element.id) { idx, slot in
-                    HStack(spacing: 4) {
-                        Text("#\(idx + 1)")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(SettingsPalette.tertiaryText)
-                        Menu(slot.nodeLabel) {
-                            ForEach(nodes) { node in
-                                Button("\(node.name) · \(node.tier.badgeLabel)") {
-                                    store.updateRaceSlot(id: slot.id, node: node)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(store.raceSlots.enumerated()), id: \.element.id) { idx, slot in
+                        HStack(spacing: 4) {
+                            Text("#\(idx + 1)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(SettingsPalette.tertiaryText)
+                            Menu(slot.nodeLabel) {
+                                ForEach(nodes) { node in
+                                    Button("\(node.name) · \(node.tier.badgeLabel)") {
+                                        store.updateRaceSlot(id: slot.id, node: node)
+                                    }
                                 }
                             }
-                        }
-                        .menuStyle(.borderlessButton)
-                        .font(.system(size: 10.5, weight: .medium))
+                            .menuStyle(.borderlessButton)
+                            .font(.system(size: 10.5, weight: .medium))
 
-                        Text("·").foregroundStyle(SettingsPalette.tertiaryText)
+                            Text("·").foregroundStyle(SettingsPalette.tertiaryText)
 
-                        Menu(slot.agentKind.shortName) {
-                            ForEach(RaceSlotConfig.supportedAgents, id: \.self) { agent in
-                                Button(agent.displayName) {
-                                    store.updateRaceSlot(id: slot.id, agentKind: agent)
+                            Menu(slot.agentKind.shortName) {
+                                ForEach(RaceSlotConfig.supportedAgents, id: \.self) { agent in
+                                    Button(agent.displayName) {
+                                        store.updateRaceSlot(id: slot.id, agentKind: agent)
+                                    }
                                 }
                             }
+                            .menuStyle(.borderlessButton)
+                            .font(.system(size: 10.5, weight: .semibold))
                         }
-                        .menuStyle(.borderlessButton)
-                        .font(.system(size: 10.5, weight: .semibold))
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(SettingsPalette.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 4)
+                        .modifier(WorkbenchSolidCard(cornerRadius: 6))
                     }
                 }
             }
@@ -276,31 +286,5 @@ struct AutopilotGoalBarView: View {
     private func triggerSubmit() {
         guard store.canSubmit else { return }
         Task { await store.submitGoal(nodes: nodes) }
-    }
-}
-
-/// Shared macOS 15+ / 26 Liquid Glass container chrome aligned with existing Workbench surfaces.
-struct WorkbenchGlassSurface: ViewModifier {
-    let cornerRadius: CGFloat
-    var tint: Color?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            content
-                .glassEffect(tint.map { Glass.regular.tint($0) } ?? .regular, in: shape)
-                .overlay { shape.strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.65) }
-        } else {
-            content
-                .background {
-                    ZStack {
-                        shape.fill(SettingsPalette.card)
-                        shape.fill(.ultraThinMaterial.opacity(0.45))
-                        if let tint { shape.fill(tint.opacity(0.35)) }
-                    }
-                }
-                .overlay { shape.strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75) }
-        }
     }
 }

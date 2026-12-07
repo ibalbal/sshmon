@@ -87,7 +87,7 @@ struct WorkbenchLocalTerminalPane: View {
                 .lineLimit(1)
             if let agent = item.agentKind {
                 Text(agent.shortName)
-                    .font(.system(size: 9, weight: .medium))
+                    .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(MonitorColor.mint)
                     .padding(.horizontal, 4)
                     .padding(.vertical, 0.5)
@@ -97,12 +97,14 @@ struct WorkbenchLocalTerminalPane: View {
                 onCloseSession(item.id)
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(SettingsPalette.tertiaryText)
-                    .frame(width: 14, height: 14)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(WorkbenchPressableStyle(cornerRadius: 4, minWidth: 20, minHeight: 20))
             .help("关闭会话")
+            .accessibilityLabel("关闭会话 \(item.title)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)

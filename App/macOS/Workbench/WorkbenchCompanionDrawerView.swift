@@ -12,6 +12,9 @@ struct WorkbenchCompanionDrawerView: View {
     let activeRemoteTerminal: SSHTerminalSession?
     let onCollapse: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabThumbNamespace
+
     private var activeSFTPTaskHostID: UUID? {
         selectedTab == .files ? activeNode.serverID : nil
     }
@@ -85,7 +88,9 @@ struct WorkbenchCompanionDrawerView: View {
             ForEach(WorkbenchCompanionTab.allCases) { tab in
                 let active = selectedTab == tab
                 Button {
-                    selectedTab = tab
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        selectedTab = tab
+                    }
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: tab.symbolName)
@@ -93,18 +98,24 @@ struct WorkbenchCompanionDrawerView: View {
                         Text(verbatim: tab.title)
                             .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 5)
                     .padding(.horizontal, 3)
-                    .background(
-                        active ? SettingsPalette.segmentThumb : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
+                    .background {
+                        if active {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(SettingsPalette.segmentThumb)
+                                .matchedGeometryEffect(id: "companionTabThumb", in: tabThumbNamespace)
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-                .help(Text(verbatim: tab.title))
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 24))
+                .help(Text(verbatim: "\(tab.title) (\(tab.shortcutDigit)/5)"))
+                .accessibilityLabel(Text(verbatim: "\(tab.title)，第 \(tab.shortcutDigit) 个标签，共 5 个"))
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(6)

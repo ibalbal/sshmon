@@ -77,6 +77,30 @@ extension ApplicationDelegate {
         keyWorkspaceController()?.toggleMonitorCollapsed()
     }
 
+    @objc func toggleWorkbenchSidebar(_ sender: Any?) {
+        model?.workbenchState.sidebarVisible.toggle()
+    }
+
+    @objc func toggleWorkbenchCompanionDrawer(_ sender: Any?) {
+        model?.workbenchState.companionVisible.toggle()
+    }
+
+    @objc func toggleWorkbenchAutopilot(_ sender: Any?) {
+        guard let model else { return }
+        _ = model.openPrimaryWorkbenchWindow(focus: true)
+        model.workbenchState.autopilotVisible.toggle()
+    }
+
+    @objc func openWorkbenchWorktrees(_ sender: Any?) {
+        guard let model else { return }
+        _ = model.openPrimaryWorkbenchWindow(focus: true)
+        model.workbenchState.worktreeSheetPresented = true
+    }
+
+    @objc func openWorkbenchOrchestration(_ sender: Any?) {
+        model?.openWorkbenchOrchestration(.dagCanvas)
+    }
+
     @objc func selectPreviousWorkspaceTab(_ sender: Any?) {
         keyWorkspaceController()?.stepTab(by: -1)
     }
@@ -298,6 +322,27 @@ extension ApplicationDelegate {
         toggleMonitorItem.keyEquivalentModifierMask = [.command, .control]
         toggleMonitorItem.target = self
         viewMenu.addItem(toggleMonitorItem)
+        viewMenu.addItem(.separator())
+        let wbSidebar = NSMenuItem(title: "显示 / 隐藏工作台侧边栏", action: #selector(toggleWorkbenchSidebar(_:)), keyEquivalent: "\\")
+        wbSidebar.keyEquivalentModifierMask = [.command]
+        wbSidebar.target = self
+        viewMenu.addItem(wbSidebar)
+        let wbDrawer = NSMenuItem(title: "显示 / 隐藏右侧伴侣抽屉", action: #selector(toggleWorkbenchCompanionDrawer(_:)), keyEquivalent: "]")
+        wbDrawer.keyEquivalentModifierMask = [.command, .option]
+        wbDrawer.target = self
+        viewMenu.addItem(wbDrawer)
+        let wbAutopilot = NSMenuItem(title: "显示 / 隐藏 Autopilot 目标栏", action: #selector(toggleWorkbenchAutopilot(_:)), keyEquivalent: "a")
+        wbAutopilot.keyEquivalentModifierMask = [.command, .shift]
+        wbAutopilot.target = self
+        viewMenu.addItem(wbAutopilot)
+        let wbWorktrees = NSMenuItem(title: "管理 Git Worktrees…", action: #selector(openWorkbenchWorktrees(_:)), keyEquivalent: "w")
+        wbWorktrees.keyEquivalentModifierMask = [.command, .option]
+        wbWorktrees.target = self
+        viewMenu.addItem(wbWorktrees)
+        let wbOrch = NSMenuItem(title: "打开编排与触发 / DAG 画布…", action: #selector(openWorkbenchOrchestration(_:)), keyEquivalent: "g")
+        wbOrch.keyEquivalentModifierMask = [.command, .option]
+        wbOrch.target = self
+        viewMenu.addItem(wbOrch)
         viewMenu.addItem(.separator())
         let zoomIn = NSMenuItem(title: tr("放大终端字体"), action: #selector(SSHShellView.sshmonZoomIn(_:)), keyEquivalent: "=")
         zoomIn.target = nil

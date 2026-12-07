@@ -9,6 +9,7 @@ struct WorktreeManagerSheet: View {
     var defaultAPFSCloneDirs: [String] = ["node_modules", ".venv"]
     let onCloseSheet: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showCreateForm = false
     @State private var branchName = ""
     @State private var baseRef = "main"
@@ -73,16 +74,20 @@ struct WorktreeManagerSheet: View {
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if showCreateForm { createFormCard }
+                        if showCreateForm {
+                            createFormCard
+                                .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
+                        }
                         worktreeSection(title: "活跃 Worktree", items: store.activeEntries, sleeping: false)
                         if !store.sleepingEntries.isEmpty {
                             worktreeSection(title: "已休眠（点击原地唤醒）", items: store.sleepingEntries, sleeping: true)
                         }
                     }
                     .padding(16)
+                    .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: showCreateForm)
                 }
             }
-            .frame(width: 640, height: 500)
+            .frame(minWidth: 560, idealWidth: 640, minHeight: 420, idealHeight: 500)
             .background(SettingsPalette.canvas)
 
             if let target = store.pendingDeleteEntry {
@@ -110,28 +115,28 @@ struct WorktreeManagerSheet: View {
                     .foregroundStyle(MonitorColor.text)
                 Text("活跃 \(store.activeEntries.count) · 休眠 \(store.sleepingEntries.count) · This Mac 与远端节点统一托管")
                     .font(.system(size: 10.5))
+                    .monospacedDigit()
                     .foregroundStyle(MonitorColor.secondary)
             }
             Spacer()
-            Button { showCreateForm.toggle() } label: {
+            Button {
+                withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                    showCreateForm.toggle()
+                }
+            } label: {
                 Label(showCreateForm ? "收起表单" : "新建 Worktree", systemImage: showCreateForm ? "chevron.up" : "plus")
                     .font(.system(size: 11, weight: .medium))
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            if store.pendingDeleteEntry == nil {
-                Button("完成", action: onCloseSheet)
-                    .buttonStyle(.borderedProminent)
-                    .tint(MonitorColor.mint)
-                    .controlSize(.small)
-                    .keyboardShortcut(.cancelAction)
-            } else {
-                Button("完成", action: onCloseSheet)
-                    .buttonStyle(.borderedProminent)
-                    .tint(MonitorColor.mint)
-                    .controlSize(.small)
+            Button(action: onCloseSheet) {
+                Text("完成").foregroundStyle(SettingsPalette.onAccent)
             }
+            .buttonStyle(.borderedProminent)
+            .tint(MonitorColor.mint)
+            .controlSize(.small)
+            .keyboardShortcut(store.pendingDeleteEntry == nil ? .cancelAction : nil)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -225,11 +230,13 @@ struct WorktreeManagerSheet: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button("创建 Worktree") { submitCreate() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(MonitorColor.mint)
-                    .controlSize(.small)
-                    .disabled(!canCreate)
+                Button { submitCreate() } label: {
+                    Text("创建 Worktree").foregroundStyle(SettingsPalette.onAccent)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.mint)
+                .controlSize(.small)
+                .disabled(!canCreate)
             }
         }
         .padding(12)
@@ -244,6 +251,7 @@ struct WorktreeManagerSheet: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("\(title) · \(items.count)")
                 .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(MonitorColor.secondary)
 
             if items.isEmpty {

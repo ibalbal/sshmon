@@ -4,8 +4,8 @@ import SSHMonCore
 /// Shared metrics & colors for native diff rows (crisp monospaced gutters, low-chroma tints).
 enum DiffRowStyle {
     static let codeFont = Font.system(size: 11, design: .monospaced)
-    static let gutterFont = Font.system(size: 9.5, design: .monospaced)
-    static let gutterWidth: CGFloat = 34
+    static let gutterFont = Font.system(size: 10, design: .monospaced)
+    static let gutterWidth: CGFloat = 36
 
     static func background(for kind: DiffLineKind?) -> Color {
         switch kind {
@@ -40,6 +40,7 @@ struct DiffGutterCell: View {
     var body: some View {
         Text(verbatim: number.map(String.init) ?? "")
             .font(DiffRowStyle.gutterFont)
+            .monospacedDigit()
             .foregroundStyle(SettingsPalette.tertiaryText)
             .frame(width: DiffRowStyle.gutterWidth, alignment: .trailing)
             .padding(.trailing, 4)
@@ -56,15 +57,18 @@ struct DiffCommentTrigger: View {
         Button(action: action) {
             Image(systemName: "plus.bubble.fill")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 14)
-                .background(MonitorColor.blue, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                .foregroundStyle(SettingsPalette.onBlue)
+                .frame(width: 18, height: 16)
+                .background(MonitorColor.blue, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
         .help(Text(verbatim: "添加行级批注"))
-        .frame(width: 20)
+        .accessibilityLabel(Text(verbatim: "添加行级批注"))
+        .frame(width: 24, height: 18)
     }
 }
 
@@ -101,6 +105,15 @@ struct DiffUnifiedLineRowView: View {
         .background(DiffRowStyle.background(for: line.kind))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .contextMenu {
+            if let anchor = DiffReviewStore.anchor(for: line) {
+                Button {
+                    onComment(DiffCommentAnchor(filePath: filePath, side: anchor.side, line: anchor.line, anchorText: line.text))
+                } label: {
+                    Label("添加行级批注", systemImage: "plus.bubble")
+                }
+            }
+        }
     }
 }
 
@@ -154,6 +167,15 @@ struct DiffSplitLineRowView: View {
         .contentShape(Rectangle())
         .onHover { inside in
             if inside { hoverSide = side } else if hoverSide == side { hoverSide = nil }
+        }
+        .contextMenu {
+            if let line, let number {
+                Button {
+                    onComment(DiffCommentAnchor(filePath: filePath, side: side, line: number, anchorText: line.text))
+                } label: {
+                    Label("添加行级批注", systemImage: "plus.bubble")
+                }
+            }
         }
     }
 }

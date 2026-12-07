@@ -12,6 +12,21 @@ extension TerminalCommandPaletteController {
         appendSnippetItems(for: activeServerID, into: &items)
         appendServerAndSplitItems(activeSession: activeSession, into: &items)
         appendTerminalActionItems(activeSession: activeSession, into: &items)
+        if let model = context.model {
+            items.append(TerminalPaletteItem(
+                id: "action.workbench.orchestration",
+                category: .action,
+                title: "打开编排与触发 / DAG 画布…",
+                subtitle: "跨机 DAG 编排、决策门控、热交接与只读 AIOps 巡检 Bot",
+                icon: "point.3.connected.trianglepath.dotted",
+                shortcutHint: "⌥⌘G",
+                searchKeywords: "dag orchestration handoff aiops bot gate 编排 触发 交接 巡检",
+                perform: { [weak self, weak model] _ in
+                    self?.dismiss()
+                    model?.openWorkbenchOrchestration(.dagCanvas)
+                }
+            ))
+        }
         return items
     }
 

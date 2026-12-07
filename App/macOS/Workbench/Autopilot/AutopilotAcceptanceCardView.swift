@@ -11,7 +11,10 @@ struct AutopilotAcceptanceCardView: View {
     let onMergeOrPR: () -> Void
     var onDismiss: (() -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAllFiles = false
+    private var outerRadius: CGFloat { 16 }
+    private var innerRadius: CGFloat { WorkbenchMotion.concentricRadius(outer: outerRadius, padding: 8, minimum: 6) }
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -36,8 +39,8 @@ struct AutopilotAcceptanceCardView: View {
             SettingsPalette.divider.frame(height: 0.75)
             footer(safe)
         }
-        .padding(14)
-        .modifier(WorkbenchGlassSurface(cornerRadius: 12, tint: accent.opacity(0.10)))
+        .padding(10)
+        .modifier(WorkbenchSolidCard(cornerRadius: outerRadius, borderColor: accent.opacity(0.32)))
     }
 
     private func accentColor(for safe: AutopilotAcceptanceReport) -> Color {
@@ -61,7 +64,7 @@ struct AutopilotAcceptanceCardView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                     Text("\(safe.passedCount)/\(safe.totalCount) 通过")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(accent)
                         .padding(.horizontal, 6)
@@ -84,47 +87,30 @@ struct AutopilotAcceptanceCardView: View {
                 if let onDismiss {
                     Button(action: onDismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(MonitorColor.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MonitorControlStyle(icon: true))
                     .help("收起验收摘要")
+                    .accessibilityLabel("收起验收摘要")
                 }
             }
         }
     }
 
     private func metricsRow(_ safe: AutopilotAcceptanceReport) -> some View {
-        HStack(spacing: 6) {
-            metricPill(
-                icon: safe.testStatus.symbolName,
-                text: safe.testStatus.label,
-                tint: testTint(for: safe.testStatus)
-            )
-            metricPill(
-                icon: "arrow.trianglehead.2.clockwise.rotate.90",
-                text: "自愈 \(safe.selfHealRetries) 次",
-                tint: safe.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.secondary
-            )
-            metricPill(
-                icon: "doc.text.magnifyingglass",
-                text: "\(safe.diffSummary.formattedStat) · \(safe.diffSummary.filesChanged) 文件",
-                tint: MonitorColor.blue,
-                monospaced: true
-            )
-            metricPill(
-                icon: "checkmark.shield",
-                text: "自动批 \(safe.autoApprovedCount)",
-                tint: MonitorColor.mint
-            )
-            if safe.escalatedCount > 0 {
-                metricPill(
-                    icon: "hand.raised.fill",
-                    text: "人工批 \(safe.escalatedCount)",
-                    tint: MonitorColor.copper
-                )
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                metricPill(icon: safe.testStatus.symbolName, text: safe.testStatus.label, tint: testTint(for: safe.testStatus))
+                metricPill(icon: "arrow.trianglehead.2.clockwise.rotate.90", text: "自愈 \(safe.selfHealRetries) 次",
+                           tint: safe.selfHealRetries > 0 ? MonitorColor.copper : MonitorColor.secondary)
+                metricPill(icon: "doc.text.magnifyingglass", text: "\(safe.diffSummary.formattedStat) · \(safe.diffSummary.filesChanged) 文件",
+                           tint: MonitorColor.blue, monospaced: true)
+                metricPill(icon: "checkmark.shield", text: "自动批 \(safe.autoApprovedCount)", tint: MonitorColor.mint)
+                if safe.escalatedCount > 0 {
+                    metricPill(icon: "hand.raised.fill", text: "人工批 \(safe.escalatedCount)", tint: MonitorColor.copper)
+                }
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -136,9 +122,9 @@ struct AutopilotAcceptanceCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                     .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.65)
             }
     }
@@ -153,11 +139,12 @@ struct AutopilotAcceptanceCardView: View {
                 Spacer()
                 if safe.changedFiles.count > 4 {
                     Button(showAllFiles ? "收起" : "展开全部 \(safe.changedFiles.count) 个") {
-                        showAllFiles.toggle()
+                        withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                            showAllFiles.toggle()
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WorkbenchLinkButtonStyle(tint: MonitorColor.blue))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(MonitorColor.blue)
                 }
             }
             ForEach(visibleFiles) { file in
@@ -225,6 +212,7 @@ struct AutopilotAcceptanceCardView: View {
                 } else {
                     Label("合并 / 开 PR", systemImage: "arrow.triangle.pull")
                         .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(safe.allPassed ? SettingsPalette.onAccent : SettingsPalette.onCopper)
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -237,7 +225,7 @@ struct AutopilotAcceptanceCardView: View {
     private func metricPill(icon: String, text: String, tint: Color, monospaced: Bool = false) -> some View {
         HStack(spacing: 3.5) {
             Image(systemName: icon)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
             Text(text)
                 .font(.system(size: 10, weight: .semibold, design: monospaced ? .monospaced : .default))
                 .monospacedDigit()

@@ -3,9 +3,8 @@ import SSHMonCore
 
 /// Unified Workbench sidebar: collapsible compact `Inbox` header (auto-collapses to 1 quiet row
 /// when `0` pending approvals) + unified `Nodes & Sessions` tree (`This Mac` pinned first,
-/// remote hosts below, `+` quick launcher on every node row).
-///
-/// Strictly NO AI/Terminal split, NO "hide AI" toggle, and NO `编排与触发` block in M1–M3.
+/// remote hosts below, `+` quick launcher on every node row) + N4 default-collapsed
+/// `编排与触发` section pinned cleanly at the bottom (toggleable to topbar Popover).
 struct WorkbenchSidebarView: View {
     let nodes: [WorkbenchNodeItem]
     let pendingApprovals: [WorkbenchPendingApproval]
@@ -13,12 +12,15 @@ struct WorkbenchSidebarView: View {
     let selectedSessionID: UUID?
     @Binding var inboxExpanded: Bool
     @Binding var expandedNodeIDs: Set<UUID>
+    var orchestrationStore: OrchestrationWorkbenchStore? = nil
     let onSelectApproval: (WorkbenchPendingApproval) -> Void
     let onSelectNode: (UUID) -> Void
     let onSelectSession: (UUID, UUID) -> Void
     let onQuickLaunchForNode: (UUID) -> Void
     let onAddRemoteServer: () -> Void
     let onOpenSettings: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,7 +47,14 @@ struct WorkbenchSidebarView: View {
                     }
                 }
                 .padding(.horizontal, 6)
-                .padding(.bottom, 12)
+                .padding(.bottom, 10)
+            }
+
+            if let orchestrationStore, orchestrationStore.entryPlacement == .sidebarBottomCollapsed {
+                SettingsPalette.divider.frame(height: 0.75)
+                OrchestrationSidebarSectionView(store: orchestrationStore)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 6)
             }
 
             SettingsPalette.divider.frame(height: 0.75)
@@ -60,18 +69,33 @@ struct WorkbenchSidebarView: View {
     private func nodeSection(_ node: WorkbenchNodeItem) -> some View {
         let isExpanded = expandedNodeIDs.contains(node.id)
         let isSelected = selectedNodeID == node.id && selectedSessionID == nil
+        let tierTint = WorkbenchTierPalette.tint(for: node.tier)
+        let approvalText = node.pendingApprovalCount > 0 ? "，\(node.pendingApprovalCount) 项待审批" : ""
 
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Button {
-                    if isExpanded { expandedNodeIDs.remove(node.id) } else { expandedNodeIDs.insert(node.id) }
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        if isExpanded { expandedNodeIDs.remove(node.id) } else { expandedNodeIDs.insert(node.id) }
+                    }
                 } label: {
-                    Image(systemName: node.sessions.isEmpty ? "circle.fill" : (isExpanded ? "chevron.down" : "chevron.right"))
-                        .font(.system(size: node.sessions.isEmpty ? 4 : 8.5, weight: .semibold))
-                        .foregroundStyle(node.isOnline ? MonitorColor.mint : SettingsPalette.tertiaryText)
-                        .frame(width: 14, height: 18)
+                    Group {
+                        if node.sessions.isEmpty {
+                            Circle()
+                                .fill(node.isOnline ? MonitorColor.mint : SettingsPalette.tertiaryText)
+                                .frame(width: 6, height: 6)
+                        } else {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(node.isOnline ? MonitorColor.mint : SettingsPalette.tertiaryText)
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        }
+                    }
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 5, minWidth: 24, minHeight: 24))
+                .accessibilityLabel(node.sessions.isEmpty ? "\(node.name) 状态" : (isExpanded ? "折叠 \(node.name) 会话" : "展开 \(node.name) 会话"))
 
                 Button {
                     onSelectNode(node.id)
@@ -79,7 +103,7 @@ struct WorkbenchSidebarView: View {
                     HStack(spacing: 5) {
                         Image(systemName: node.tier.symbolName)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(node.isLocal ? MonitorColor.mint : MonitorColor.secondary)
+                            .foregroundStyle(tierTint)
 
                         Text(node.name)
                             .font(.system(size: 12, weight: node.isLocal ? .semibold : .medium))
@@ -87,44 +111,46 @@ struct WorkbenchSidebarView: View {
                             .lineLimit(1)
 
                         Text(node.tier.badgeLabel)
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(node.isLocal ? MonitorColor.mint : MonitorColor.secondary)
-                            .padding(.horizontal, 4)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(tierTint)
+                            .padding(.horizontal, 4.5)
                             .padding(.vertical, 1)
-                            .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 3))
+                            .background(tierTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
 
                         Spacer(minLength: 2)
 
                         if let cpu = node.cpuPercent {
                             Text(MetricFormat.percent(cpu))
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(.system(size: 10, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(cpu >= 85 ? MonitorColor.copper : SettingsPalette.tertiaryText)
                         } else if let rtt = node.rttMillis, !node.isLocal {
                             Text("\(rtt)ms")
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(.system(size: 10, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(SettingsPalette.tertiaryText)
                         }
                     }
+                    .padding(.vertical, 3)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(WorkbenchPressableStyle(cornerRadius: 5, minHeight: 24))
+                .accessibilityValue((node.isOnline ? "在线" : "离线") + approvalText)
 
                 Button {
                     onQuickLaunchForNode(node.id)
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(MonitorColor.secondary)
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .help("在 \(node.name) 上新建终端 (⌘T)")
                 .accessibilityLabel("在 \(node.name) 新建终端")
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(isSelected ? SettingsPalette.selectedSidebar : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(isSelected ? SettingsPalette.selectedSidebar : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
             if isExpanded && !node.sessions.isEmpty {
                 ForEach(node.sessions) { session in
@@ -136,6 +162,7 @@ struct WorkbenchSidebarView: View {
 
     private func sessionRow(_ session: WorkbenchSessionItem, nodeID: UUID) -> some View {
         let active = selectedSessionID == session.id
+        let waiting = session.pendingApproval != nil || session.turnState == .waitingApproval
         return Button {
             onSelectSession(nodeID, session.id)
         } label: {
@@ -152,30 +179,30 @@ struct WorkbenchSidebarView: View {
                             .lineLimit(1)
                         if let agent = session.agentKind {
                             Text(agent.shortName)
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(MonitorColor.blue)
-                                .padding(.horizontal, 4)
+                                .padding(.horizontal, 4.5)
                                 .padding(.vertical, 0.5)
                                 .background(MonitorColor.blue.opacity(0.14), in: Capsule())
                         }
                     }
                     Text(session.directory.isEmpty ? session.statusText : session.directory)
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(MonitorColor.secondary)
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 4)
 
-                if session.pendingApproval != nil || session.turnState == .waitingApproval {
+                if waiting {
                     Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(MonitorColor.coral)
+                        .font(.system(size: 10))
+                        .foregroundStyle(session.pendingApproval?.riskTier == .tierC ? MonitorColor.coral : MonitorColor.copper)
                 } else if session.isDetached {
                     Text("后台")
-                        .font(.system(size: 8.5, weight: .medium))
+                        .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(MonitorColor.secondary)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, 4.5)
                         .padding(.vertical, 0.5)
                         .background(SettingsPalette.subtleFill, in: Capsule())
                 } else if session.hasUnreadOutput {
@@ -184,25 +211,27 @@ struct WorkbenchSidebarView: View {
                         .frame(width: 5, height: 5)
                 }
             }
-            .padding(.leading, 24)
+            .padding(.leading, 26)
             .padding(.trailing, 8)
             .padding(.vertical, 4)
-            .background(active ? SettingsPalette.selectedSidebar : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(WorkbenchPressableStyle(
+            cornerRadius: 6,
+            selectedFill: active ? SettingsPalette.selectedSidebar : nil,
+            minHeight: 28
+        ))
+        .accessibilityValue(waiting ? "等待审批" : (session.isConnected ? "已连接" : "未连接"))
     }
 
     private func sessionDotColor(_ session: WorkbenchSessionItem) -> Color {
-        if session.pendingApproval != nil || session.turnState == .waitingApproval {
-            return MonitorColor.coral
+        if let pending = session.pendingApproval {
+            return pending.riskTier == .tierC ? MonitorColor.coral : MonitorColor.copper
         }
         switch session.turnState {
         case .working: return MonitorColor.blue
         case .failed: return MonitorColor.coral
         case .completed: return MonitorColor.mint
-        case .waitingInput: return MonitorColor.copper
-        case .waitingApproval: return MonitorColor.coral
+        case .waitingInput, .waitingApproval: return MonitorColor.copper
         case .idle:
             return session.isConnected ? MonitorColor.mint : SettingsPalette.tertiaryText
         }
@@ -220,24 +249,25 @@ struct WorkbenchSidebarView: View {
             Button(action: onAddRemoteServer) {
                 Label("添加节点", systemImage: "plus")
                     .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(MonitorColor.secondary)
+            .buttonStyle(WorkbenchPressableStyle(cornerRadius: 6, minHeight: 24))
             .help("添加远端 SSH / Mesh 节点")
 
             Spacer()
 
             Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 12))
                     .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 22, height: 22)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MonitorControlStyle(icon: true))
             .help("偏好设置 (⌘,)")
             .accessibilityLabel("偏好设置")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 32)
+        .padding(.horizontal, 10)
+        .frame(height: 34)
     }
 }

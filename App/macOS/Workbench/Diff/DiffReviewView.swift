@@ -9,6 +9,8 @@ struct DiffReviewView: View {
     var emptyHint: String = "当前节点没有可审查的 Git 仓库。"
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var modeThumbNamespace
     @State private var fileTreeVisible = true
     @State private var scrollTarget: String?
 
@@ -39,20 +41,19 @@ struct DiffReviewView: View {
     private var toolbar: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                Button { fileTreeVisible.toggle() } label: {
+                Button {
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        fileTreeVisible.toggle()
+                    }
+                } label: {
                     Image(systemName: "sidebar.squares.left")
                         .foregroundStyle(fileTreeVisible ? MonitorColor.text : MonitorColor.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .help(Text(verbatim: "显示 / 隐藏文件树"))
+                .accessibilityLabel(Text(verbatim: "切换文件树"))
 
-                Picker(selection: $store.renderMode) {
-                    Text(verbatim: "统一").tag(DiffRenderMode.unified)
-                    Text(verbatim: "分栏").tag(DiffRenderMode.sideBySide)
-                } label: { EmptyView() }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 104)
+                renderModeToggle
 
                 Picker(selection: stagedBinding) {
                     Text(verbatim: "工作区").tag(false)
@@ -72,9 +73,10 @@ struct DiffReviewView: View {
                         Image(systemName: "arrow.clockwise")
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(MonitorControlStyle(icon: true))
                 .disabled(store.isLoading || store.repoPath == nil)
                 .help(Text(verbatim: "刷新 Diff"))
+                .accessibilityLabel(Text(verbatim: "刷新 Diff"))
             }
             HStack(spacing: 6) {
                 TextField(text: $store.baseRefDraft) { Text(verbatim: "基准 ref（可选，如 main）") }
@@ -84,6 +86,7 @@ struct DiffReviewView: View {
                     .onSubmit { Task { @MainActor in await store.applyBaseRefDraft() } }
                 Text(verbatim: "\(store.document.files.count) 文件 · +\(store.document.totalAdditions) −\(store.document.totalDeletions)")
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(MonitorColor.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -95,6 +98,36 @@ struct DiffReviewView: View {
         .background(SettingsPalette.toolbar)
     }
 
+    private var renderModeToggle: some View {
+        HStack(spacing: 2) {
+            ForEach([(DiffRenderMode.unified, "统一"), (DiffRenderMode.sideBySide, "分栏")], id: \.0) { mode, label in
+                let active = store.renderMode == mode
+                Button {
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        store.renderMode = mode
+                    }
+                } label: {
+                    Text(verbatim: label)
+                        .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                        .foregroundStyle(active ? MonitorColor.text : MonitorColor.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background {
+                            if active {
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(SettingsPalette.segmentThumb)
+                                    .matchedGeometryEffect(id: "diffModeThumb", in: modeThumbNamespace)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.75) }
+    }
+
     private var sendButton: some View {
         Button {
             Task { @MainActor in await store.sendOpenNotesToAgent() }
@@ -102,8 +135,10 @@ struct DiffReviewView: View {
             HStack(spacing: 4) {
                 if store.isSendingNotes { ProgressView().controlSize(.mini) } else { Image(systemName: "paperplane.fill") }
                 Text(verbatim: "发送 \(store.pendingSendCount) 条批注给 Agent")
+                    .monospacedDigit()
             }
             .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(SettingsPalette.onBlue)
         }
         .buttonStyle(.borderedProminent)
         .tint(MonitorColor.blue)
@@ -129,6 +164,7 @@ struct DiffReviewView: View {
             HStack(spacing: 0) {
                 if fileTreeVisible {
                     fileTree.frame(width: 156)
+                        .transition(WorkbenchMotion.slideTransition(edge: .leading, reduceMotion: reduceMotion))
                     SettingsPalette.divider.frame(width: 0.75)
                 }
                 diffList
@@ -143,9 +179,9 @@ struct DiffReviewView: View {
                     Button { scrollTarget = store.fileHeaderRowIDs[file.path] } label: {
                         HStack(spacing: 5) {
                             Text(verbatim: file.status.shortCode)
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
                                 .foregroundStyle(statusTint(file.status))
-                                .frame(width: 11)
+                                .frame(width: 12)
                             Text(verbatim: (file.path as NSString).lastPathComponent)
                                 .font(.system(size: 11))
                                 .foregroundStyle(MonitorColor.text)
@@ -153,14 +189,13 @@ struct DiffReviewView: View {
                                 .truncationMode(.middle)
                             Spacer(minLength: 2)
                             if !store.comments(forFile: file.path).isEmpty {
-                                Image(systemName: "text.bubble").font(.system(size: 9)).foregroundStyle(MonitorColor.blue)
+                                Image(systemName: "text.bubble").font(.system(size: 10)).foregroundStyle(MonitorColor.blue)
                             }
                         }
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
+                        .padding(.vertical, 4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(WorkbenchPressableStyle(cornerRadius: 5, minHeight: 24))
                     .help(Text(verbatim: file.path))
                 }
             }
@@ -186,7 +221,9 @@ struct DiffReviewView: View {
             }
             .onChange(of: scrollTarget) { _, target in
                 guard let target else { return }
-                proxy.scrollTo(target, anchor: .top)
+                withAnimation(WorkbenchMotion.optionalAnimation(.snappy, reduceMotion: reduceMotion)) {
+                    proxy.scrollTo(target, anchor: .top)
+                }
                 scrollTarget = nil
             }
         }
@@ -228,9 +265,10 @@ struct DiffReviewView: View {
     private func fileHeader(_ file: DiffFileDocument, isFolded: Bool) -> some View {
         Button { store.toggleFold(path: file.path) } label: {
             HStack(spacing: 6) {
-                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(MonitorColor.secondary)
+                    .rotationEffect(.degrees(isFolded ? 0 : 90))
                 Text(verbatim: file.status.shortCode)
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundStyle(statusTint(file.status))
@@ -240,8 +278,8 @@ struct DiffReviewView: View {
                     .lineLimit(1)
                     .truncationMode(.head)
                 Spacer(minLength: 4)
-                Text(verbatim: "+\(file.additions)").foregroundStyle(MonitorColor.mint)
-                Text(verbatim: "−\(file.deletions)").foregroundStyle(MonitorColor.coral)
+                Text(verbatim: "+\(file.additions)").monospacedDigit().foregroundStyle(MonitorColor.mint)
+                Text(verbatim: "−\(file.deletions)").monospacedDigit().foregroundStyle(MonitorColor.coral)
             }
             .font(.system(size: 10.5, design: .monospaced))
             .padding(.horizontal, 8)
@@ -258,6 +296,7 @@ struct DiffReviewView: View {
             Image(systemName: "rectangle.compress.vertical").foregroundStyle(MonitorColor.copper)
             Text(verbatim: "大文件已折叠（\(file.totalChangedLines) 行改动 · \(ByteCountFormatter.string(fromByteCount: Int64(file.rawByteCount), countStyle: .file))）")
                 .font(.system(size: 11))
+                .monospacedDigit()
                 .foregroundStyle(MonitorColor.secondary)
             Spacer()
             Button { Task { @MainActor in await store.expandFile(path: file.path) } } label: {

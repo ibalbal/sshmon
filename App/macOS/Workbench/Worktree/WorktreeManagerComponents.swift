@@ -18,21 +18,24 @@ struct WorktreeRowView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(entry.branch)
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(sleeping ? MonitorColor.secondary : MonitorColor.text)
-                    pill(
-                        entry.isThisMac ? "This Mac" : "\(entry.nodeLabel) · \(entry.nodeTier.badgeLabel)",
-                        tint: entry.isThisMac ? MonitorColor.mint : MonitorColor.blue
-                    )
-                    if let agent = entry.agentKind {
-                        pill(agent.shortName, tint: MonitorColor.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Text(entry.branch)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(sleeping ? MonitorColor.secondary : MonitorColor.text)
+                            .fixedSize()
+                        pill(
+                            entry.isThisMac ? "This Mac" : "\(entry.nodeLabel) · \(entry.nodeTier.badgeLabel)",
+                            tint: WorkbenchTierPalette.tint(for: entry.nodeTier)
+                        )
+                        if let agent = entry.agentKind {
+                            pill(agent.shortName, tint: MonitorColor.secondary)
+                        }
+                        if entry.hasUncommittedChanges { pill("未提交改动", tint: MonitorColor.copper) }
+                        if entry.unpushedCount > 0 { pill("↑\(entry.unpushedCount) 未推送", tint: MonitorColor.coral) }
+                        if entry.isBlockedByArchiveHook { pill("archive 门控失败", tint: MonitorColor.coral) }
+                        if !entry.apfsClonedDirs.isEmpty { pill("APFS 零拷贝", tint: MonitorColor.mint) }
                     }
-                    if entry.hasUncommittedChanges { pill("未提交改动", tint: MonitorColor.copper) }
-                    if entry.unpushedCount > 0 { pill("↑\(entry.unpushedCount) 未推送", tint: MonitorColor.coral) }
-                    if entry.isBlockedByArchiveHook { pill("archive 门控失败", tint: MonitorColor.coral) }
-                    if !entry.apfsClonedDirs.isEmpty { pill("APFS 零拷贝", tint: MonitorColor.mint) }
                 }
                 Text(entry.path)
                     .font(.system(size: 10.5, design: .monospaced))
@@ -51,10 +54,12 @@ struct WorktreeRowView: View {
 
             HStack(spacing: 6) {
                 if sleeping {
-                    Button("唤醒", action: onWake)
-                        .buttonStyle(.borderedProminent)
-                        .tint(MonitorColor.blue)
-                        .controlSize(.small)
+                    Button(action: onWake) {
+                        Text("唤醒").foregroundStyle(SettingsPalette.onBlue)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.blue)
+                    .controlSize(.small)
                 } else {
                     Button("休眠", action: onSleep)
                         .buttonStyle(.bordered)
@@ -80,11 +85,13 @@ struct WorktreeRowView: View {
 
     private func pill(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
+            .monospacedDigit()
             .foregroundStyle(tint)
-            .padding(.horizontal, 5.5)
+            .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
             .background(tint.opacity(0.14), in: Capsule())
+            .fixedSize()
     }
 }
 
@@ -135,11 +142,15 @@ struct WorktreeDeleteProtectionOverlay: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
-                    Button("强制删除", role: .destructive, action: onForceDelete)
-                        .buttonStyle(.borderedProminent)
-                        .tint(MonitorColor.coral)
-                        .controlSize(.small)
-                        .disabled(!forceConfirmed || isBusy)
+                    Button(role: .destructive, action: onForceDelete) {
+                        Text("强制删除")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(forceConfirmed ? SettingsPalette.onCoral : MonitorColor.coral)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.coral)
+                    .controlSize(.small)
+                    .disabled(!forceConfirmed || isBusy)
                 }
             }
             .padding(18)

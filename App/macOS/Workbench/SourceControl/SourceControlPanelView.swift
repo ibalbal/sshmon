@@ -78,18 +78,20 @@ struct SourceControlPanelView: View {
             if let status = store.status, status.ahead > 0 || status.behind > 0 {
                 Text(verbatim: "↑\(status.ahead) ↓\(status.behind)")
                     .font(.system(size: 10, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(MonitorColor.secondary)
             }
             if store.status?.hasConflicts == true {
-                Text(verbatim: "冲突").font(.system(size: 9.5, weight: .bold)).foregroundStyle(MonitorColor.coral)
+                Text(verbatim: "冲突").font(.system(size: 10, weight: .bold)).foregroundStyle(MonitorColor.coral)
             }
             Spacer()
             Button { Task { @MainActor in await store.refreshStatus() } } label: {
                 if store.isRefreshing { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise") }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MonitorControlStyle(icon: true))
             .disabled(store.repoPath == nil || store.isRefreshing)
             .help(Text(verbatim: "刷新 git status"))
+            .accessibilityLabel(Text(verbatim: "刷新 Git 状态"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -109,12 +111,12 @@ struct SourceControlPanelView: View {
                 HStack {
                     Text(verbatim: "\(title) (\(items.count))")
                         .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(MonitorColor.secondary)
                     Spacer()
                     if let bulkTitle, let bulk {
                         Button(action: bulk) { Text(verbatim: bulkTitle).font(.system(size: 10.5)) }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(MonitorColor.blue)
+                            .buttonStyle(WorkbenchLinkButtonStyle(tint: MonitorColor.blue))
                             .disabled(store.isMutatingIndex)
                     }
                 }
@@ -146,32 +148,49 @@ struct SourceControlPanelView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(staged ? MonitorColor.coral : MonitorColor.mint)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MonitorControlStyle(icon: true))
             .disabled(store.isMutatingIndex)
             .help(Text(verbatim: staged ? "取消暂存" : "暂存"))
+            .accessibilityLabel(Text(verbatim: staged ? "取消暂存 \(change.path)" : "暂存 \(change.path)"))
         }
         .padding(.vertical, 2)
     }
 
     private var commitBox: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(verbatim: "提交说明").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(MonitorColor.secondary)
-            TextEditor(text: $store.commitMessage)
-                .font(.system(size: 11.5))
-                .frame(minHeight: 54, maxHeight: 120)
-                .scrollContentBackground(.hidden)
-                .padding(4)
-                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75)
+            HStack {
+                Text(verbatim: "提交说明").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(MonitorColor.secondary)
+                Spacer()
+                Text(verbatim: "⌘↩ 提交").font(.system(size: 10, design: .monospaced)).foregroundStyle(SettingsPalette.tertiaryText)
+            }
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $store.commitMessage)
+                    .font(.system(size: 11.5))
+                    .frame(minHeight: 54, maxHeight: 120)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                if store.commitMessage.isEmpty {
+                    Text(verbatim: "输入简明的 commit message…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .allowsHitTesting(false)
                 }
+            }
+            .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(SettingsPalette.fieldBorder, lineWidth: 0.75)
+            }
             Button {
                 Task { @MainActor in await store.commit() }
             } label: {
                 HStack(spacing: 4) {
                     if store.isCommitting { ProgressView().controlSize(.mini) }
                     Text(verbatim: "提交 (\(store.status?.staged.count ?? 0))")
+                        .monospacedDigit()
                 }
+                .foregroundStyle(SettingsPalette.onAccent)
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)

@@ -31,7 +31,7 @@ enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
         case .local: return "laptopcomputer"
         case .tier1SSH: return "globe"
         case .tier2SMLD: return "wifi"
-        case .tier3Mesh: return "desktopcomputer"
+        case .tier3Mesh: return "point.3.connected.trianglepath.dotted"
         }
     }
 }
@@ -199,6 +199,16 @@ enum WorkbenchCompanionTab: String, CaseIterable, Identifiable, Equatable, Senda
         case .sourceControl: return "arrow.triangle.branch"
         case .checks: return "checklist"
         case .telemetry: return "waveform.path.ecg"
+        }
+    }
+
+    var shortcutDigit: Int {
+        switch self {
+        case .files: return 1
+        case .diff: return 2
+        case .sourceControl: return 3
+        case .checks: return 4
+        case .telemetry: return 5
         }
     }
 }

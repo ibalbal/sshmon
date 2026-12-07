@@ -8,6 +8,8 @@ struct AutopilotPlanCardView: View {
     let plan: AutopilotPlanDraft
 
     private var isRunning: Bool { store.phase == .running }
+    private var outerRadius: CGFloat { 16 }
+    private var innerRadius: CGFloat { WorkbenchMotion.concentricRadius(outer: outerRadius, padding: 8, minimum: 6) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -20,8 +22,8 @@ struct AutopilotPlanCardView: View {
             SettingsPalette.divider.frame(height: 0.75)
             footer
         }
-        .padding(14)
-        .modifier(WorkbenchGlassSurface(cornerRadius: 12))
+        .padding(10)
+        .modifier(WorkbenchSolidCard(cornerRadius: outerRadius))
     }
 
     private var header: some View {
@@ -59,7 +61,7 @@ struct AutopilotPlanCardView: View {
                 nodeTierBadge(label: plan.targetNodeLabel, tier: plan.targetNodeTier)
                 HStack(spacing: 3) {
                     Image(systemName: "arrow.trianglehead.2.clockwise.rotate.90")
-                        .font(.system(size: 9))
+                        .font(.system(size: 10))
                     Text("自愈上限 ≤ \(plan.maxRetries) 次")
                         .monospacedDigit()
                 }
@@ -121,7 +123,7 @@ struct AutopilotPlanCardView: View {
 
             if !item.dependsOn.isEmpty {
                 Text("依赖 \(item.dependsOn.joined(separator: ", "))")
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                     .lineLimit(1)
             }
@@ -149,15 +151,16 @@ struct AutopilotPlanCardView: View {
                         store.removeSubtask(id: item.id)
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 10))
+                            .font(.system(size: 10.5))
                             .foregroundStyle(MonitorColor.coral)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(MonitorControlStyle(icon: true))
                     .help("移除此子任务")
+                    .accessibilityLabel("移除子任务 \(item.title)")
                 }
             } else {
                 Text(item.agentKind.shortName)
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(MonitorColor.secondary)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
@@ -166,9 +169,9 @@ struct AutopilotPlanCardView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
                 .strokeBorder(SettingsPalette.cardBorder, lineWidth: 0.65)
         }
     }
@@ -211,7 +214,7 @@ struct AutopilotPlanCardView: View {
         HStack(spacing: 8) {
             if let digest = plan.approvedDigest, !digest.isEmpty {
                 Label("SHA \(digest.prefix(8))", systemImage: "checkmark.shield")
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(MonitorColor.mint)
             } else {
                 Text("上游摘要 + diff 指针 + 测试输出自动交接下游")
@@ -240,6 +243,7 @@ struct AutopilotPlanCardView: View {
             } label: {
                 Label(isRunning ? "运行中…" : "1 键启动", systemImage: "play.fill")
                     .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(SettingsPalette.onAccent)
             }
             .buttonStyle(.borderedProminent)
             .tint(MonitorColor.mint)
@@ -249,19 +253,13 @@ struct AutopilotPlanCardView: View {
     }
 
     private func nodeTierBadge(label: String, tier: WorkbenchNodeTier?) -> some View {
-        let tint: Color = switch tier {
-        case .local: MonitorColor.mint
-        case .tier1SSH: MonitorColor.secondary
-        case .tier2SMLD: MonitorColor.blue
-        case .tier3Mesh: MonitorColor.copper
-        case nil: MonitorColor.mint
-        }
+        let tint: Color = tier.map(WorkbenchTierPalette.tint(for:)) ?? MonitorColor.mint
         let text = tier.map { $0 == .local ? "This Mac" : "\(label) · \($0.badgeLabel)" } ?? label
         return HStack(spacing: 3) {
             Image(systemName: tier?.symbolName ?? "wand.and.stars")
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
             Text(text)
-                .font(.system(size: 9.5, weight: .semibold))
+                .font(.system(size: 10, weight: .semibold))
                 .lineLimit(1)
         }
         .foregroundStyle(tint)
@@ -272,7 +270,8 @@ struct AutopilotPlanCardView: View {
 
     private func badge(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
+            .monospacedDigit()
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)

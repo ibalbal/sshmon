@@ -33,7 +33,7 @@ struct WorktreeTrustConfigSheet: View {
             SettingsPalette.divider.frame(height: 0.75)
             footer
         }
-        .frame(width: 600, height: 500)
+        .frame(minWidth: 540, idealWidth: 600, minHeight: 440, idealHeight: 500)
         .background(SettingsPalette.canvas)
     }
 
@@ -112,7 +112,7 @@ struct WorktreeTrustConfigSheet: View {
 
             if let previous = draft.previousTrustedSHA256, draft.hasConfigChanged {
                 Text("上次已信任：\(previous)")
-                    .font(.system(size: 9.5, design: .monospaced))
+                    .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(SettingsPalette.tertiaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -263,13 +263,31 @@ struct WorktreeTrustConfigSheet: View {
             .controlSize(.regular)
             .keyboardShortcut(.cancelAction)
 
-            Button("信任并保存") {
-                onTrustAndSave(draft)
+            if hasCriticalFindings {
+                Button {
+                    onTrustAndSave(draft)
+                } label: {
+                    Text("确认风险并信任")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(MonitorColor.coral)
+                }
+                .buttonStyle(.bordered)
+                .tint(MonitorColor.coral)
+                .controlSize(.regular)
+                .disabled(!draft.canTrustAndSave)
+            } else {
+                Button {
+                    onTrustAndSave(draft)
+                } label: {
+                    Text("信任并保存")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(SettingsPalette.onAccent)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(MonitorColor.mint)
+                .controlSize(.regular)
+                .disabled(!draft.canTrustAndSave)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(hasCriticalFindings ? MonitorColor.coral : MonitorColor.mint)
-            .controlSize(.regular)
-            .disabled(!draft.canTrustAndSave)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
@@ -278,7 +296,7 @@ struct WorktreeTrustConfigSheet: View {
 
     private func badge(_ text: String, tint: Color) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .semibold))
+            .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 1.5)

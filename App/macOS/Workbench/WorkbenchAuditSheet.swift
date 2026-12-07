@@ -136,7 +136,7 @@ struct WorkbenchAuditSheet: View {
                     .font(.system(size: 10)).foregroundStyle(MonitorColor.secondary)
                 if let rule = entry.policyRuleId, !rule.isEmpty {
                     Text(rule)
-                        .font(.system(size: 9.5, design: .monospaced))
+                        .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(MonitorColor.secondary)
                         .padding(.horizontal, 5).padding(.vertical, 1)
                         .background(SettingsPalette.subtleFill, in: RoundedRectangle(cornerRadius: 4))
@@ -176,7 +176,7 @@ struct WorkbenchAuditSheet: View {
 
     private func pill(_ title: String, tint: Color) -> some View {
         Text(title)
-            .font(.system(size: 9.5, weight: .semibold)).foregroundStyle(tint)
+            .font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
             .padding(.horizontal, 6).padding(.vertical, 1.5)
             .background(tint.opacity(0.14), in: Capsule())
     }

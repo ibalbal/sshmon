@@ -12,6 +12,7 @@ import SSHMonCore
 struct WorkbenchRootView: View {
     var model: AppModel
     @Bindable var state: WorkbenchState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var nodes: [WorkbenchNodeItem] { model.workbenchNodes }
 
@@ -95,17 +96,42 @@ struct WorkbenchRootView: View {
         }
     }
 
+    private var activeWindowTitle: String {
+        if let remote = activeRemoteTerminal {
+            let label = remote.splitContainer.displaySession.tabInlineContext
+            if let label, !label.isEmpty, label != activeNode.name {
+                return "\(activeNode.name) · \(label)"
+            }
+            return "\(activeNode.name) · ssh"
+        }
+        if let local = activeLocalSession, !local.title.isEmpty {
+            return "\(activeNode.name) · \(local.title)"
+        }
+        return activeNode.name
+    }
+
+    private var activeRepoRoot: String {
+        model.activeWorkbenchLocalRepoPath(for: activeNode) ?? FileManager.default.currentDirectoryPath
+    }
+
     var body: some View {
         let allApprovals = model.allWorkbenchPendingApprovals
+        let hasTierC = allApprovals.contains { $0.riskTier == .tierC }
+        let orchStore = model.workbenchOrchestrationStore
         VStack(spacing: 0) {
             WorkbenchTopBar(
+                activeTitle: activeWindowTitle,
                 pendingCount: allApprovals.count,
+                hasTierCApproval: hasTierC,
                 sidebarVisible: $state.sidebarVisible,
                 companionVisible: $state.companionVisible,
                 autopilotVisible: state.autopilotVisible,
+                orchestrationStore: orchStore,
                 onOpenInbox: {
-                    state.sidebarVisible = true
-                    state.inboxExpanded = true
+                    withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
+                        state.sidebarVisible = true
+                        state.inboxExpanded = true
+                    }
                 },
                 onOpenCommandPalette: {
                     model.presentCommandPalette(preferredSession: activeRemoteTerminal)
@@ -114,7 +140,9 @@ struct WorkbenchRootView: View {
                     model.presentWorkbenchQuickLauncher(for: activeNode.id)
                 },
                 onToggleAutopilot: {
-                    state.autopilotVisible.toggle()
+                    withAnimation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion)) {
+                        state.autopilotVisible.toggle()
+                    }
                 },
                 onOpenWorktrees: {
                     state.worktreeSheetPresented = true
@@ -131,6 +159,7 @@ struct WorkbenchRootView: View {
                         selectedSessionID: state.selectedSessionID,
                         inboxExpanded: $state.inboxExpanded,
                         expandedNodeIDs: $state.expandedNodeIDs,
+                        orchestrationStore: orchStore,
                         onSelectApproval: { model.focusWorkbenchApproval($0) },
                         onSelectNode: { model.selectWorkbenchNode($0) },
                         onSelectSession: { model.selectWorkbenchSession(nodeID: $0, sessionID: $1) },
@@ -144,12 +173,13 @@ struct WorkbenchRootView: View {
                             model.openSettings?()
                         }
                     )
-                    .frame(width: 236)
+                    .frame(width: 240)
+                    .transition(WorkbenchMotion.slideTransition(edge: .leading, reduceMotion: reduceMotion))
 
                     SettingsPalette.divider.frame(width: 0.75)
                 }
 
-                mainStage
+                mainStage(orchStore: orchStore)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if state.companionVisible {
@@ -160,11 +190,19 @@ struct WorkbenchRootView: View {
                         activeNode: activeNode,
                         activeHostState: activeHostState,
                         activeRemoteTerminal: activeRemoteTerminal,
-                        onCollapse: { state.companionVisible = false }
+                        onCollapse: {
+                            withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
+                                state.companionVisible = false
+                            }
+                        }
                     )
                     .frame(width: companionDrawerWidth)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: companionDrawerWidth)
+                    .transition(WorkbenchMotion.slideTransition(edge: .trailing, reduceMotion: reduceMotion))
                 }
             }
+            .animation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion), value: state.sidebarVisible)
+            .animation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion), value: state.companionVisible)
         }
         .background(SettingsPalette.canvas)
         .sheet(isPresented: $state.quickLauncherPresented) {
@@ -218,18 +256,48 @@ struct WorkbenchRootView: View {
             )
             .withAppLanguageEnvironment()
         }
+        .sheet(isPresented: Binding(
+            get: { orchStore.workspaceSheetPresented },
+            set: { orchStore.workspaceSheetPresented = $0 }
+        )) {
+            OrchestrationWorkspaceSheet(
+                store: orchStore,
+                defaultRepoRoot: activeRepoRoot,
+                onClose: { orchStore.workspaceSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
+        .sheet(isPresented: Binding(
+            get: { orchStore.handoffSheetPresented },
+            set: { orchStore.handoffSheetPresented = $0 }
+        )) {
+            HandoffSheetView(
+                store: orchStore,
+                defaultRepoRoot: activeRepoRoot,
+                onClose: { orchStore.handoffSheetPresented = false }
+            )
+            .withAppLanguageEnvironment()
+        }
     }
 
-    private var mainStage: some View {
-        VStack(spacing: 0) {
+    private func mainStage(orchStore: OrchestrationWorkbenchStore) -> some View {
+        let handoffActive = orchStore.handoffSuggestion != nil || !orchStore.activePressureWarnings.isEmpty
+        return VStack(spacing: 0) {
+            if handoffActive {
+                WorkbenchHandoffBanner(store: orchStore)
+                    .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
+            }
+
             if state.autopilotVisible {
                 WorkbenchAutopilotOverlayStrip(store: model.workbenchAutopilotStore, nodes: nodes)
+                    .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if let approval = activePendingApproval {
                 WorkbenchInlineApprovalBar(approval: approval) { decision in
                     model.resolveWorkbenchApproval(approval, decision: decision)
                 }
+                .transition(WorkbenchMotion.slideTransition(edge: .top, reduceMotion: reduceMotion))
             }
 
             if let remoteSession = activeRemoteTerminal, let hostState = activeHostState {
@@ -315,10 +383,15 @@ struct WorkbenchRootView: View {
                     model.presentWorkbenchAuditSheet()
                 },
                 onTapTelemetryDrawer: {
-                    state.companionTab = .telemetry
-                    state.companionVisible = true
+                    withAnimation(WorkbenchMotion.animation(.smooth, reduceMotion: reduceMotion)) {
+                        state.companionTab = .telemetry
+                        state.companionVisible = true
+                    }
                 }
             )
         }
+        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: handoffActive)
+        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: state.autopilotVisible)
+        .animation(WorkbenchMotion.animation(.snappy, reduceMotion: reduceMotion), value: activePendingApproval?.id)
     }
 }

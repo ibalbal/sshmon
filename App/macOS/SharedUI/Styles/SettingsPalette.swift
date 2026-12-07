@@ -87,14 +87,44 @@ enum SettingsPalette {
         highContrastLight: NSColor.black.withAlphaComponent(0.22)
     )
     static let tertiaryText = adaptive(
-        dark: NSColor(srgbRed: 0.40, green: 0.45, blue: 0.52, alpha: 1),
-        light: NSColor(srgbRed: 0.52, green: 0.56, blue: 0.62, alpha: 1),
-        highContrastDark: NSColor(srgbRed: 0.68, green: 0.73, blue: 0.80, alpha: 1),
-        highContrastLight: NSColor(srgbRed: 0.30, green: 0.34, blue: 0.40, alpha: 1)
+        dark: NSColor(srgbRed: 0.52, green: 0.57, blue: 0.63, alpha: 1),
+        light: NSColor(srgbRed: 0.37, green: 0.41, blue: 0.47, alpha: 1),
+        highContrastDark: NSColor(srgbRed: 0.72, green: 0.77, blue: 0.84, alpha: 1),
+        highContrastLight: NSColor(srgbRed: 0.25, green: 0.29, blue: 0.35, alpha: 1)
     )
+    /// High-contrast ink on `MonitorColor.mint` (`>= 11.3:1` dark, `>= 4.8:1` light).
     static let onAccent = adaptive(
         dark: NSColor(srgbRed: 0.04, green: 0.11, blue: 0.07, alpha: 1),
         light: NSColor.white
+    )
+    /// High-contrast ink on `MonitorColor.coral` (`>= 6.7:1` dark, `>= 5.6:1` light).
+    static let onCoral = adaptive(
+        dark: NSColor(srgbRed: 0.086, green: 0.035, blue: 0.035, alpha: 1),
+        light: NSColor.white
+    )
+    /// High-contrast ink on `MonitorColor.copper` (`>= 8.5:1` dark, `>= 6.0:1` light).
+    static let onCopper = adaptive(
+        dark: NSColor(srgbRed: 0.08, green: 0.045, blue: 0.015, alpha: 1),
+        light: NSColor.white
+    )
+    /// High-contrast ink on `MonitorColor.blue` (`>= 8.2:1` dark, `>= 6.5:1` light).
+    static let onBlue = adaptive(
+        dark: NSColor(srgbRed: 0.03, green: 0.07, blue: 0.12, alpha: 1),
+        light: NSColor.white
+    )
+    /// Unified link-tier accent for `This Mac` (matches iOS `badgePurple`).
+    static let tierLocalIndigo = adaptive(
+        dark: NSColor(srgbRed: 0.56, green: 0.58, blue: 0.97, alpha: 1),
+        light: NSColor(srgbRed: 0.31, green: 0.27, blue: 0.82, alpha: 1),
+        highContrastDark: NSColor(srgbRed: 0.68, green: 0.70, blue: 1.00, alpha: 1),
+        highContrastLight: NSColor(srgbRed: 0.22, green: 0.18, blue: 0.70, alpha: 1)
+    )
+    /// Unified link-tier accent for `T2 SMLD` LAN link (`>= 4.86:1` light, `>= 9.18:1` dark).
+    static let tier2Teal = adaptive(
+        dark: NSColor(srgbRed: 0.33, green: 0.82, blue: 0.84, alpha: 1),
+        light: NSColor(srgbRed: 0.05, green: 0.45, blue: 0.52, alpha: 1),
+        highContrastDark: NSColor(srgbRed: 0.48, green: 0.91, blue: 0.93, alpha: 1),
+        highContrastLight: NSColor(srgbRed: 0.02, green: 0.36, blue: 0.42, alpha: 1)
     )
 
     private static func adaptive(

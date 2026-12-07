@@ -13,7 +13,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     static let windowFrameDefaultsKey = "workbench.window.frame.v1"
 
     let window: WorkspaceWindow
-    unowned let model: AppModel
+    weak var model: AppModel?
     private var contentInstalled = false
 
     init(model: AppModel) {
@@ -57,6 +57,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     func present(focus: Bool) {
+        guard let model else { return }
         model.installDefaultWorkbenchHooksIfNeeded()
         model.workbenchBrokerCoordinator.start()
         installContentIfNeeded()
@@ -101,7 +102,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     private func installContentIfNeeded() {
-        guard !contentInstalled else { return }
+        guard !contentInstalled, let model else { return }
         contentInstalled = true
         let preservedFrame = window.frame
         let root = WorkbenchRootView(model: model, state: model.workbenchState)
@@ -125,6 +126,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     private func detachPresentedSessions() {
+        guard let model else { return }
         model.syncWorkbenchPresentedRemoteSession(to: nil)
         model.syncWorkbenchPresentedSFTP(for: nil)
         for session in model.terminalSessions where session.terminal.window === window {
@@ -138,7 +140,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     }
 
     private func teardownDetachedWindow() {
-        model.workbenchState.brokerCoordinator?.stop()
+        model?.workbenchState.brokerCoordinator?.stop()
         detachPresentedSessions()
         // Break strong cycle: NSMapTable(model -> state) -> windowController -> window -> hosting -> rootView(model).
         let previousContentView = window.contentViewController?.view
@@ -147,15 +149,19 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             window.contentView = nil
         }
         previousContentView?.subviews.forEach { $0.removeFromSuperview() }
-        for workspace in model.workspaceWindows where workspace.window.isVisible {
-            TerminalContainer.requestReclaimIfNeeded(in: workspace.window.contentView)
+        if let model {
+            for workspace in model.workspaceWindows where workspace.window.isVisible {
+                TerminalContainer.requestReclaimIfNeeded(in: workspace.window.contentView)
+            }
+            contentInstalled = false
+            if model.workbenchState.windowController === self {
+                model.workbenchState.windowController = nil
+            }
+            model.refreshDetailVisibility()
+            model.standardWindowsDidChange?(false)
+        } else {
+            contentInstalled = false
         }
-        contentInstalled = false
-        if model.workbenchState.windowController === self {
-            model.workbenchState.windowController = nil
-        }
-        model.refreshDetailVisibility()
-        model.standardWindowsDidChange?(false)
     }
 
     // MARK: - NSWindowDelegate
@@ -178,7 +184,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) { persistFrame() }
 
     private func persistFrame() {
-        guard !model.isDemo else { return }
+        guard let model, !model.isDemo else { return }
         model.defaults.set(NSStringFromRect(window.frame), forKey: Self.windowFrameDefaultsKey)
     }
 }
