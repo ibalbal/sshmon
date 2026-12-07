@@ -32,10 +32,7 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored private let colorTheme: TerminalColorTheme
     @ObservationIgnored private let fontFamily: String
     @ObservationIgnored private var isDarkAppearance: Bool
-    @ObservationIgnored private var fdBox: PTYMasterDescriptorBox?
-    @ObservationIgnored private var readSource: (any DispatchSourceRead)?
-    @ObservationIgnored private var exitSource: (any DispatchSourceProcess)?
-    @ObservationIgnored private(set) var childPID: pid_t?
+    @ObservationIgnored private let childSlot = LocalPTYChildSlot()
     @ObservationIgnored private var hasRenderedDemoBanner = false
     @ObservationIgnored private var isStopped = false
     @ObservationIgnored private let ioQueue = DispatchQueue(label: "com.airtty.local-pty.io", qos: .userInteractive)
@@ -43,6 +40,8 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored var onNewTabRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onCloseRequested: (@MainActor () -> Void)?
+
+    var childPID: pid_t? { childSlot.activePID }
 
     init(
         id: UUID = UUID(),
@@ -68,6 +67,10 @@ final class LocalPTYSession: Identifiable {
         self.colorTheme = SSHTerminalAppearance.preferredTheme(defaults: isDemo ? nil : defaults)
         self.terminal = SSHShellView(frame: CGRect(x: 0, y: 0, width: 760, height: 460))
         configureTerminalView()
+    }
+
+    deinit {
+        childSlot.terminateAndReap()
     }
 
     var isScaffoldOnly: Bool {
@@ -104,10 +107,12 @@ final class LocalPTYSession: Identifiable {
         let cols = UInt16(clamping: max(20, term.cols)), rows = UInt16(clamping: max(5, term.rows))
         columns = Int(cols); self.rows = Int(rows)
         do {
-            let launched = try LocalPTYProcessTransport.openAndSpawn(
-                cols: cols, rows: rows, directory: directory, command: launchCommand, additionalEnv: additionalEnv
+            let handle = try LocalPTYProcessTransport.openAndSpawn(
+                cols: cols, rows: rows,
+                directory: directory, command: launchCommand,
+                additionalEnv: additionalEnv, ioQueue: ioQueue
             )
-            attachRunningProcess(pid: launched.pid, box: launched.box)
+            attachRunningProcess(handle)
             return true
         } catch {
             statusText = "启动失败：\(error.localizedDescription)"
@@ -150,18 +155,8 @@ final class LocalPTYSession: Identifiable {
 
     func stop() {
         isStopped = true
-        let pidToSignal = childPID
-        childPID = nil
         terminal.inProcessCallbacks = nil
-        exitSource?.cancel(); exitSource = nil
-        if let source = readSource { readSource = nil; source.cancel() } else { fdBox?.closeOnce() }
-        fdBox = nil
-        if let pid = pidToSignal, pid > 0 {
-            _ = Darwin.kill(-pid, SIGHUP)
-            _ = Darwin.kill(-pid, SIGTERM)
-            var rawStatus: Int32 = 0
-            _ = Darwin.waitpid(pid, &rawStatus, WNOHANG)
-        }
+        childSlot.terminateAndReap()
         if isRunning || isConnected {
             isRunning = false
             isConnected = false
@@ -240,14 +235,15 @@ final class LocalPTYSession: Identifiable {
     }
 
     #if !SSHMON_MAS
-    private func attachRunningProcess(pid: pid_t, box: PTYMasterDescriptorBox) {
-        childPID = pid; fdBox = box
+    private func attachRunningProcess(_ handle: LocalPTYChildHandle) {
+        childSlot.replace(with: handle)?.terminateAndReap()
+        let box = handle.box
         isRunning = true; isConnected = true
-        statusText = "本地运行中 · PID \(pid)"
+        statusText = "本地运行中 · PID \(handle.initialPID)"
 
         terminal.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
             isRunning: { [weak self] in self?.isRunning == true },
-            sendData: { [ioQueue, box] bytes in ioQueue.async { box.write(bytes) } },
+            sendData: { [ioQueue, box] bytes in ioQueue.async { box.enqueueWrite(bytes) } },
             resize: { [weak self, box] cols, rows in
                 let c = UInt16(clamping: max(1, cols)), r = UInt16(clamping: max(1, rows))
                 self?.columns = Int(c); self?.rows = Int(r)
@@ -256,58 +252,35 @@ final class LocalPTYSession: Identifiable {
             terminate: { [weak self] in self?.stop() }
         )
 
-        let reader = DispatchSource.makeReadSource(fileDescriptor: box.rawFD, queue: ioQueue)
-        reader.setEventHandler { [weak self, box] in
-            let chunk = box.readAvailable()
-            if !chunk.bytes.isEmpty {
+        handle.start(
+            onData: { [weak self] bytes in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
-                    self.terminal.receiveInProcessOutput(chunk.bytes)
+                    self.terminal.receiveInProcessOutput(bytes)
+                }
+            },
+            onExit: { [weak self, weak handle] tailBytes, code in
+                Task { @MainActor [weak self, weak handle] in
+                    guard let handle else { return }
+                    self?.handleChildExit(handle: handle, tailBytes: tailBytes, code: code)
                 }
             }
-            if chunk.eof { Task { @MainActor [weak self] in self?.reapIfExited(pid: pid) } }
-        }
-        reader.setCancelHandler { box.closeOnce() }
-        readSource = reader; reader.resume()
-
-        let procSource = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: ioQueue)
-        procSource.setEventHandler { [weak self] in
-            var rawStatus: Int32 = 0
-            let waited = Darwin.waitpid(pid, &rawStatus, WNOHANG)
-            let code: Int32 = waited == pid ? Self.decodeExit(rawStatus) : 0
-            Task { @MainActor [weak self] in self?.handleChildExit(pid: pid, code: code) }
-        }
-        exitSource = procSource; procSource.resume()
+        )
         enableMetalIfSupported()
         terminal.syncPtyWindowSizeIfNeeded(force: true)
         onStateChanged?()
     }
 
-    private func reapIfExited(pid: pid_t) {
-        guard childPID == pid else { return }
-        var rawStatus: Int32 = 0
-        if Darwin.waitpid(pid, &rawStatus, WNOHANG) == pid {
-            handleChildExit(pid: pid, code: Self.decodeExit(rawStatus))
-        }
-    }
-
-    private func handleChildExit(pid: pid_t, code: Int32) {
-        guard childPID == pid, !isStopped else { return }
-        childPID = nil; exitCode = code
+    private func handleChildExit(handle: LocalPTYChildHandle, tailBytes: [UInt8], code: Int32) {
+        guard childSlot.clearIfMatching(handle), !isStopped else { return }
+        if !tailBytes.isEmpty { terminal.receiveInProcessOutput(tailBytes) }
+        exitCode = code
         isRunning = false; isConnected = false
         turnState = code == 0 ? .idle : .failed
         statusText = "已退出（状态码 \(code)）"
         terminal.inProcessCallbacks = nil
-        exitSource?.cancel(); exitSource = nil
-        readSource?.cancel(); readSource = nil
-        fdBox = nil
         terminal.feed(text: "\r\n\u{1b}[2m[进程已退出，状态码 \(code)]\u{1b}[0m\r\n")
         onStateChanged?()
-    }
-
-    private static func decodeExit(_ raw: Int32) -> Int32 {
-        let sig = raw & 0x7f
-        return sig == 0 ? ((raw >> 8) & 0xff) : (128 + sig)
     }
     #endif
 }

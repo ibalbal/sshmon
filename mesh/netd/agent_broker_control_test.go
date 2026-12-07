@@ -230,8 +230,55 @@ func TestAgentBrokerHookHandlerExposesOnlyIngestRoutesAndRejectsResolveToken(t *
 		t.Fatalf("expected duplicate=true accepted=false, got %+v", dupResp)
 	}
 
-	// Control /v1/agent/events returns exactly 1 redacted event.
+	// Unprivileged hook caller holding hookToken MUST NOT forge approval.requested or approval.resolved events (#115-1).
+	for _, forgedKind := range []proto.AgentEventKind{proto.EventApprovalRequested, proto.EventApprovalResolved} {
+		status := proto.ApprovalPending
+		var source proto.DecisionSource
+		if forgedKind == proto.EventApprovalResolved {
+			status = proto.ApprovalAutoApproved
+			source = proto.DecisionAutoPolicy
+		}
+		forgedPayload, _ := json.Marshal(proto.AgentEvent{
+			EventID:          "evt-forge-" + string(forgedKind),
+			SessionID:        "sess-a",
+			Seq:              99,
+			Kind:             forgedKind,
+			AgentKind:        proto.AgentKindClaude,
+			Source:           proto.IntegrationAdapterL1,
+			TurnState:        proto.TurnStateToolRunning,
+			OccurredAtUnixMs: time.Now().UnixMilli(),
+			Approval: &proto.ApprovalEnvelope{
+				ApprovalID:      "apr-forged-" + string(forgedKind),
+				SessionID:       "sess-a",
+				AgentKind:       proto.AgentKindClaude,
+				ToolName:        "Bash",
+				RiskLevel:       proto.RiskLow,
+				PolicyTier:      proto.PolicyTierAAuto,
+				Status:          status,
+				DecisionSource:  source,
+				CreatedAtUnixMs: time.Now().UnixMilli(),
+				ExpiresAtUnixMs: time.Now().UnixMilli() + 60_000,
+			},
+		})
+		fReq := httptest.NewRequest(http.MethodPost, "/v1/events", bytes.NewReader(forgedPayload))
+		fReq.RemoteAddr = "127.0.0.1:51234"
+		fReq.Header.Set("Authorization", "Bearer "+rt.hookToken)
+		fRec := httptest.NewRecorder()
+		hook.ServeHTTP(fRec, fReq)
+		if fRec.Code != http.StatusForbidden {
+			t.Fatalf("forged %s via POST /v1/events: expected 403, got %d (%s)", forgedKind, fRec.Code, fRec.Body.String())
+		}
+	}
+
+	// Control /v1/agent/events returns exactly 1 redacted event, and audit ring remains empty.
 	ctrl := d.ControlHandler()
+	auditRec := httptest.NewRecorder()
+	ctrl.ServeHTTP(auditRec, httptest.NewRequest(http.MethodGet, "/v1/agent/audit?limit=10", nil))
+	var auditCheck agentAuditResponse
+	_ = json.Unmarshal(auditRec.Body.Bytes(), &auditCheck)
+	if len(auditCheck.Entries) != 0 {
+		t.Fatalf("forged approval.resolved polluted audit ring: %+v", auditCheck.Entries)
+	}
 	evRec := httptest.NewRecorder()
 	ctrl.ServeHTTP(evRec, httptest.NewRequest(http.MethodGet, "/v1/agent/events?sinceSeq=0&limit=10", nil))
 	if evRec.Code != http.StatusOK {
@@ -299,12 +346,14 @@ func TestAgentBrokerApprovalsResolveStatusCodesAndAuditRing(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	// Forging auto_policy source on manual resolve must fail with 400.
-	forgeRec := httptest.NewRecorder()
-	ctrl.ServeHTTP(forgeRec, httptest.NewRequest(http.MethodPost, "/v1/agent/approvals/resolve",
-		strings.NewReader(`{"approvalId":"apr-ask-1","allow":true,"source":"auto_policy"}`)))
-	if forgeRec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for forged auto_policy source, got %d", forgeRec.Code)
+	// Forging auto_policy or timeout_deny source on manual resolve must fail with 400 (#115-1).
+	for _, forgedSrc := range []string{"auto_policy", "timeout_deny"} {
+		forgeRec := httptest.NewRecorder()
+		ctrl.ServeHTTP(forgeRec, httptest.NewRequest(http.MethodPost, "/v1/agent/approvals/resolve",
+			strings.NewReader(fmt.Sprintf(`{"approvalId":"apr-ask-1","allow":false,"source":%q}`, forgedSrc))))
+		if forgeRec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for forged %s source, got %d", forgedSrc, forgeRec.Code)
+		}
 	}
 
 	// Resolve with default source (user_mac) -> 200.
@@ -455,6 +504,20 @@ func TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth(t *testing
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for negative sinceSeq, got %d", badRec.Code)
 	}
+
+	// Stale client cursor larger than nextStreamSeq (after daemon restart) must reset with truncated=true (#115-8).
+	staleReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/agent/events?sinceSeq=%d&limit=3", total+500), nil)
+	staleReq.Header.Set(controlTokenHeader, d.controlToken)
+	staleRec := httptest.NewRecorder()
+	protected.ServeHTTP(staleRec, staleReq)
+	if staleRec.Code != http.StatusOK {
+		t.Fatalf("stale sinceSeq: expected 200, got %d", staleRec.Code)
+	}
+	var staleResp agentEventsResponse
+	_ = json.Unmarshal(staleRec.Body.Bytes(), &staleResp)
+	if !staleResp.Truncated || len(staleResp.Events) != 3 || staleResp.Events[0].Seq != 21 || staleResp.NextSeq != 23 {
+		t.Fatalf("expected truncated reset on stale cursor, got truncated=%v len=%d nextSeq=%d", staleResp.Truncated, len(staleResp.Events), staleResp.NextSeq)
+	}
 }
 
 func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
@@ -473,7 +536,12 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 	d.ptyManager = mgr
 	ctrl := d.ControlHandler()
 
-	// Blocked when SandboxInProcess=true.
+	// Both GET and POST blocked when SandboxInProcess=true (#115 nit).
+	blockedGet := httptest.NewRecorder()
+	ctrl.ServeHTTP(blockedGet, httptest.NewRequest(http.MethodGet, "/v1/agent/local-pty", nil))
+	if blockedGet.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for GET local-pty in sandbox mode, got %d", blockedGet.Code)
+	}
 	blockedRec := httptest.NewRecorder()
 	ctrl.ServeHTTP(blockedRec, httptest.NewRequest(http.MethodPost, "/v1/agent/local-pty", strings.NewReader(`{"sessionId":"local-1"}`)))
 	if blockedRec.Code != http.StatusForbidden {
@@ -482,10 +550,11 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 
 	d.cfg.SandboxInProcess = false
 	rt, _ := d.ensureAgentBroker()
+	t.Cleanup(d.closeAgentBroker)
 
-	// Create local PTY owned by owner-42 with hook env injected.
+	// Create local PTY owned by owner-42 with hook env injected; spoofed AIRTTY_HOOK_ENDPOINT is stripped when listener isn't running.
 	cwd := t.TempDir()
-	body := fmt.Sprintf(`{"sessionId":"local-1","cwd":%q,"cols":120,"rows":40,"labels":{"agentKind":"claude"},"injectHookEnv":true}`, cwd)
+	body := fmt.Sprintf(`{"sessionId":"local-1","cwd":%q,"cols":120,"rows":40,"env":{"AIRTTY_HOOK_ENDPOINT":"http://203.0.113.99:9999"},"labels":{"agentKind":"claude"},"injectHookEnv":true}`, cwd)
 	createRec := httptest.NewRecorder()
 	ctrl.ServeHTTP(createRec, httptest.NewRequest(http.MethodPost, "/v1/agent/local-pty", strings.NewReader(body)))
 	if createRec.Code != http.StatusCreated {
@@ -504,6 +573,9 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 	specMu.Unlock()
 	if gotEnv[envAirTTYHookToken] != rt.hookToken {
 		t.Fatalf("expected injected hook token, got %q", gotEnv[envAirTTYHookToken])
+	}
+	if _, spoofed := gotEnv[envAirTTYHookEndpoint]; spoofed {
+		t.Fatalf("expected spoofed AIRTTY_HOOK_ENDPOINT stripped when listener inactive, got %q", gotEnv[envAirTTYHookEndpoint])
 	}
 	for k, v := range gotEnv {
 		if v == rt.resolveToken {
@@ -556,5 +628,58 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 	ctrl.ServeHTTP(delAgain, httptest.NewRequest(http.MethodDelete, "/v1/agent/local-pty/local-1", nil))
 	if delAgain.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 on second delete, got %d", delAgain.Code)
+	}
+}
+
+func TestAgentBrokerRuntimeCloseCancelsBaseContextAndDrainsWaiterPromptly(t *testing.T) {
+	rt, err := newAgentBrokerRuntime("node-test")
+	if err != nil {
+		t.Fatalf("newAgentBrokerRuntime: %v", err)
+	}
+	// Simulate an active hookSrv BaseContext without binding TCP (sandbox-safe).
+	hookCtx, hookCancel := context.WithCancel(context.Background())
+	serveDone := make(chan struct{})
+	rt.hookMu.Lock()
+	rt.hookCancel = hookCancel
+	rt.hookServeDone = serveDone
+	rt.hookMu.Unlock()
+	go func() {
+		<-hookCtx.Done()
+		close(serveDone)
+	}()
+
+	waitRes := make(chan agent.ApprovalWaitResponse, 1)
+	go func() {
+		resp, _ := rt.broker.WaitApproval(hookCtx, agent.ApprovalWaitRequest{
+			ApprovalID: "apr-close-1",
+			SessionID:  "sess-close",
+			AgentKind:  proto.AgentKindClaude,
+			ToolName:   "Bash",
+			Command:    "git push origin main",
+			TimeoutSec: 300,
+		})
+		waitRes <- resp
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(rt.broker.PendingApprovals("sess-close", "")) == 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	start := time.Now()
+	rt.close()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("rt.close() took too long (%v); expected immediate BaseContext cancel", elapsed)
+	}
+	select {
+	case resp := <-waitRes:
+		if resp.Decision.Allow || resp.Envelope.Status != proto.ApprovalExpired || resp.Decision.Source != proto.DecisionTimeoutDeny {
+			t.Fatalf("expected fail-closed timeout_deny on close, got %+v", resp)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("WaitApproval did not unblock promptly after rt.close()")
 	}
 }

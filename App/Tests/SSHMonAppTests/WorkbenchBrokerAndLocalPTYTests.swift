@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import XCTest
 @testable import SSHMonApp
@@ -178,6 +179,50 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
         let okConflict = await coordinator.resolve(approval: pendingB, decision: .deny)
         XCTAssertTrue(okConflict)
         XCTAssertNil(coordinator.lastError)
+
+        // Transient 500 error MUST restore pending approval banner and preserve resolve error (#115-7).
+        mock.setPending([tierBEnv])
+        state.pendingApprovals.removeAll()
+        mock.setResolveError(MeshIPCError.apiError(statusCode: 500, message: "transient broker failure"))
+        let okFail = await coordinator.resolve(approval: pendingB, decision: .allowOnce)
+        XCTAssertFalse(okFail)
+        XCTAssertEqual(state.pendingApprovals.map(\.id), ["apr-b"])
+        XCTAssertEqual(coordinator.lastError, "transient broker failure")
+        XCTAssertEqual(state.brokerLastError, "transient broker failure")
+
+        // Daemon restart cursor rollback resets lastEventSeq instead of stalling (#115-8).
+        coordinator.lastEventSeq = 500
+        mock.setEvents(AgentEventsResponse(events: [], nextSeq: 0, truncated: true))
+        await coordinator.refreshNow()
+        XCTAssertEqual(coordinator.lastEventSeq, 0)
+
+        // Daemon unavailable resets lastEventSeq to 0 cleanly (#115-8).
+        coordinator.lastEventSeq = 42
+        mock.setStatusError(MeshIPCError.daemonUnavailable)
+        await coordinator.refreshNow()
+        XCTAssertFalse(coordinator.isConnected)
+        XCTAssertEqual(coordinator.lastEventSeq, 0)
+        XCTAssertNil(coordinator.lastError)
+
+        // Rapid stop/start keeps the newer poll task active and survives state deallocation (#115-6).
+        mock.setStatusError(nil)
+        coordinator.start()
+        coordinator.stop()
+        coordinator.start()
+        XCTAssertTrue(coordinator.isPolling)
+        coordinator.stop()
+        XCTAssertFalse(coordinator.isPolling)
+    }
+
+    @MainActor
+    func testBrokerCoordinatorHandlesDeallocatedStateSafely() async {
+        let mock = MockAgentBrokerIPCClient()
+        var transientState: WorkbenchState? = WorkbenchState()
+        let coordinator = WorkbenchBrokerCoordinator(client: mock, state: transientState!, isDemo: false)
+        transientState = nil
+        await coordinator.refreshNow()
+        await coordinator.refreshAudit()
+        XCTAssertTrue(coordinator.isConnected == false || coordinator.brokerStatus == nil)
     }
 
     @MainActor
@@ -253,6 +298,65 @@ final class WorkbenchBrokerAndLocalPTYTests: XCTestCase {
         XCTAssertEqual(LocalPTYSession.resolveArgv(shellPath: "/bin/zsh", command: nil), ["/bin/zsh", "-l"])
         XCTAssertEqual(LocalPTYSession.resolveArgv(shellPath: "/bin/zsh", command: "claude"), ["/bin/zsh", "-l", "-i", "-c", "claude"])
     }
+
+    #if !SSHMON_MAS
+    func testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie() async throws {
+        let ioQueue = DispatchQueue(label: "com.airtty.tests.localpty.io")
+        let handle = try LocalPTYProcessTransport.forkAndExec(
+            executablePath: "/bin/sh",
+            argv: ["/bin/sh", "-c", "exec 9<>/dev/tty && echo DEV_TTY_OK; echo READY; exec /bin/sleep 30"],
+            environment: ["PATH": "/usr/bin:/bin", "TERM": "xterm-256color"],
+            workingDirectory: "/tmp",
+            cols: 100,
+            rows: 30,
+            ioQueue: ioQueue
+        )
+        let pid = handle.initialPID
+        let box = LockedPTYTestCapture()
+        handle.start(
+            onData: { bytes in
+                let text = box.appendAndSnapshot(bytes)
+                if text.contains("READY"), box.markSentCtrlC() {
+                    box.recordPgrp(handle.box.foregroundProcessGroup())
+                    ioQueue.asyncAfter(deadline: .now() + .milliseconds(40)) {
+                        handle.box.enqueueWrite([0x03])
+                    }
+                }
+            },
+            onExit: { tail, code in
+                _ = box.appendAndSnapshot(tail)
+                box.recordExit(code)
+            }
+        )
+        for _ in 0..<150 {
+            if box.exitCode != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(box.output.contains("DEV_TTY_OK"), "forkpty child must own /dev/tty, got: \(box.output)")
+        XCTAssertEqual(box.pgrp, pid, "foreground pgrp must match child pid")
+        XCTAssertEqual(box.exitCode, 130, "Ctrl-C (0x03) must deliver SIGINT (128+2=130)")
+        // Verify child was already reaped (no zombie): kill(pid, 0) fails with ESRCH.
+        XCTAssertNotEqual(Darwin.kill(pid, 0), 0)
+    }
+    #endif
+}
+
+private final class LockedPTYTestCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private var sentCtrlC = false
+    private var _pgrp: pid_t?
+    private var _exitCode: Int32?
+
+    var output: String { lock.withLock { String(decoding: data, as: UTF8.self) } }
+    var pgrp: pid_t? { lock.withLock { _pgrp } }
+    var exitCode: Int32? { lock.withLock { _exitCode } }
+    func appendAndSnapshot(_ bytes: [UInt8]) -> String {
+        lock.withLock { data.append(contentsOf: bytes); return String(decoding: data, as: UTF8.self) }
+    }
+    func markSentCtrlC() -> Bool { lock.withLock { guard !sentCtrlC else { return false }; sentCtrlC = true; return true } }
+    func recordPgrp(_ val: pid_t?) { lock.withLock { _pgrp = val } }
+    func recordExit(_ code: Int32) { lock.withLock { _exitCode = code } }
 }
 
 private final class MockAgentBrokerIPCClient: AgentBrokerIPCClientProtocol, @unchecked Sendable {
@@ -262,6 +366,7 @@ private final class MockAgentBrokerIPCClient: AgentBrokerIPCClientProtocol, @unc
     private var _events: AgentEventsResponse
     private var _audit: AgentAuditResponse
     private var _resolveError: Error?
+    private var _statusError: Error?
     private var _resolves: [AgentApprovalResolveRequest] = []
     private var _callCount = 0
 
@@ -280,9 +385,16 @@ private final class MockAgentBrokerIPCClient: AgentBrokerIPCClientProtocol, @unc
     var recordedResolves: [AgentApprovalResolveRequest] { lock.withLock { _resolves } }
     var callCount: Int { lock.withLock { _callCount } }
     func setResolveError(_ error: Error?) { lock.withLock { _resolveError = error } }
+    func setStatusError(_ error: Error?) { lock.withLock { _statusError = error } }
+    func setPending(_ items: [CanonicalApprovalEnvelope]) { lock.withLock { _pending = items } }
+    func setEvents(_ resp: AgentEventsResponse) { lock.withLock { _events = resp } }
 
     func agentBrokerStatus(timeout: TimeInterval) async throws -> AgentBrokerStatus {
-        lock.withLock { _callCount += 1; return _status }
+        try lock.withLock {
+            _callCount += 1
+            if let err = _statusError { throw err }
+            return _status
+        }
     }
 
     func agentPendingApprovals(sessionID: String?, workspaceID: String?, timeout: TimeInterval) async throws -> [CanonicalApprovalEnvelope] {

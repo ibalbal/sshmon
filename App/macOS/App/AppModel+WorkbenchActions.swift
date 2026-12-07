@@ -296,14 +296,15 @@ extension AppModel {
     private func launchOrRestartLocalPTY(_ session: LocalPTYSession, restart: Bool) {
         let sessionID = session.id
         let coordinator = workbenchBrokerCoordinator
-        guard coordinator.brokerStatus?.enabled == true else {
+        guard !meshController.usesInProcessEngine, coordinator.brokerStatus?.enabled != false else {
             if restart { session.restart() } else { _ = session.start() }
             return
         }
         let root = LocalPTYSession.resolveWorkingDirectory(session.directory)
+        let timeout: TimeInterval = coordinator.brokerStatus?.enabled == true ? 0.35 : 0.2
         Task { @MainActor [weak self, weak session] in
             guard let self, let session, self.workbenchState.localPTYSessions[sessionID] === session else { return }
-            let hookEnv = await coordinator.fetchSessionEnv(sessionID: sessionID, workspaceRoot: root)
+            let hookEnv = await coordinator.fetchSessionEnv(sessionID: sessionID, workspaceRoot: root, timeout: timeout)
             guard self.workbenchState.localPTYSessions[sessionID] === session else { return }
             if restart { session.restart(additionalEnv: hookEnv) } else { _ = session.start(additionalEnv: hookEnv) }
         }

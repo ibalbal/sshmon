@@ -11,10 +11,12 @@ final class AgentBrokerIPCClientTests: XCTestCase {
             AgentBrokerControlPath.pendingApprovals(sessionID: nil, workspaceID: nil),
             "/v1/agent/approvals/pending"
         )
-        let pending = AgentBrokerControlPath.pendingApprovals(sessionID: "s 1&x=2", workspaceID: "ws#a")
+        let pending = AgentBrokerControlPath.pendingApprovals(sessionID: "s 1&x=2+3", workspaceID: "ws#a")
         XCTAssertTrue(pending.hasPrefix("/v1/agent/approvals/pending?"))
         XCTAssertFalse(pending.contains(" "))
         XCTAssertFalse(pending.contains("#"))
+        XCTAssertFalse(pending.contains("+"))
+        XCTAssertTrue(pending.contains("%2B"))
 
         XCTAssertEqual(
             AgentBrokerControlPath.events(sinceSeq: -5, limit: 0, sessionID: nil),

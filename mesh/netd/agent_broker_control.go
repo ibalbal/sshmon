@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
@@ -50,11 +51,13 @@ type agentBrokerRuntime struct {
 	resolveToken string
 	hookMux      *http.ServeMux
 
-	hookMu       sync.Mutex
-	hookLn       net.Listener
-	hookSrv      *http.Server
-	hookEndpoint string
-	hookClosed   bool
+	hookMu        sync.Mutex
+	hookLn        net.Listener
+	hookSrv       *http.Server
+	hookCancel    context.CancelFunc
+	hookServeDone chan struct{}
+	hookEndpoint  string
+	hookClosed    bool
 
 	sub       *agent.Subscription
 	stopCh    chan struct{}
@@ -109,17 +112,10 @@ func newAgentBrokerRuntime(defaultNodeID string) (*agentBrokerRuntime, error) {
 		SubscriberBuffer: agentEventSubBuffer,
 	})
 
-	// Defense-in-depth: loopback hook listener exposes ONLY hook ingest/wait routes,
-	// never resolve or pending listing routes (those live solely on authenticated c.sock).
-	hookMux := http.NewServeMux()
-	hookMux.Handle("POST /v1/events", broker.Handler())
-	hookMux.Handle("POST /v1/approvals/wait", broker.Handler())
-
 	rt := &agentBrokerRuntime{
 		broker:       broker,
 		hookToken:    hookTok,
 		resolveToken: resolveTok,
-		hookMux:      hookMux,
 		sub:          broker.Subscribe(agentEventSubBuffer),
 		stopCh:       make(chan struct{}),
 		doneCh:       make(chan struct{}),
@@ -127,8 +123,83 @@ func newAgentBrokerRuntime(defaultNodeID string) (*agentBrokerRuntime, error) {
 		events:       make([]agentEventEntry, agentEventRingCapacity),
 		audit:        make([]proto.ApprovalEnvelope, agentAuditRingCapacity),
 	}
+
+	// Defense-in-depth: loopback hook listener exposes ONLY hook ingest/wait routes,
+	// never resolve or pending listing routes (those live solely on authenticated c.sock).
+	// POST /v1/events is additionally guarded so unprivileged hook callers holding
+	// AIRTTY_HOOK_TOKEN cannot forge approval.requested / approval.resolved audit entries.
+	hookMux := http.NewServeMux()
+	hookMux.HandleFunc("POST /v1/events", rt.handleHookPostEvent)
+	hookMux.Handle("POST /v1/approvals/wait", broker.Handler())
+	rt.hookMux = hookMux
+
 	go rt.runSubscriberPump()
 	return rt, nil
+}
+
+func isLoopbackHookRemoteAddr(remoteAddr string) bool {
+	raw := strings.TrimSpace(remoteAddr)
+	if raw == "" {
+		return false
+	}
+	host := raw
+	if h, _, err := net.SplitHostPort(raw); err == nil {
+		host = h
+	}
+	host = strings.TrimPrefix(host, "[")
+	host = strings.TrimSuffix(host, "]")
+	addr, err := netip.ParseAddr(host)
+	if err != nil {
+		return false
+	}
+	return addr.Unmap().IsLoopback()
+}
+
+func authorizeHookBearer(header, expected string) bool {
+	if expected == "" {
+		return false
+	}
+	h := strings.TrimSpace(header)
+	const prefix = "bearer "
+	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+		return false
+	}
+	provided := strings.TrimSpace(h[len(prefix):])
+	if len(provided) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+func (rt *agentBrokerRuntime) handleHookPostEvent(w http.ResponseWriter, r *http.Request) {
+	if !isLoopbackHookRemoteAddr(r.RemoteAddr) {
+		writeControlError(w, http.StatusForbidden, errors.New("forbidden: loopback client required"))
+		return
+	}
+	if !authorizeHookBearer(r.Header.Get("Authorization"), rt.hookToken) {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="airtty-broker"`)
+		writeControlError(w, http.StatusUnauthorized, errors.New("unauthorized"))
+		return
+	}
+	var ev proto.AgentEvent
+	if err := decodeAgentControlJSON(w, r, &ev, false); err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	if ev.Kind == proto.EventApprovalRequested || ev.Kind == proto.EventApprovalResolved {
+		writeControlError(w, http.StatusForbidden, errors.New("approval events may only be emitted by the broker"))
+		return
+	}
+	dup, err := rt.broker.IngestEvent(ev)
+	if err != nil {
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeControlJSON(w, http.StatusOK, agent.EventIngestResponse{
+		Accepted:  !dup,
+		Duplicate: dup,
+		EventID:   ev.EventID,
+	})
 }
 
 func (rt *agentBrokerRuntime) runSubscriberPump() {
@@ -150,6 +221,9 @@ func (rt *agentBrokerRuntime) runSubscriberPump() {
 						return
 					}
 					rt.recordEvent(ev)
+				case <-rt.stopCh:
+					close(ack)
+					return
 				default:
 					goto drained
 				}
@@ -223,12 +297,20 @@ func (rt *agentBrokerRuntime) snapshotEvents(sinceSeq int64, limit int, sessionI
 	defer rt.ringMu.RUnlock()
 
 	out := make([]proto.AgentEvent, 0, min(limit, rt.eventCount))
+	effectiveSince := sinceSeq
 	nextSeq := sinceSeq
 	truncated := false
-	if sid == "" && sinceSeq > 0 && rt.eventCount > 0 {
-		oldest := rt.events[rt.eventHead].streamSeq
-		if oldest > sinceSeq+1 {
+	if sid == "" && sinceSeq > 0 {
+		if sinceSeq > rt.nextStreamSeq {
+			// Daemon restarted and sequence cursor rolled back: reset client to current ring.
 			truncated = true
+			effectiveSince = 0
+			nextSeq = 0
+		} else if rt.eventCount > 0 {
+			oldest := rt.events[rt.eventHead].streamSeq
+			if oldest > sinceSeq+1 {
+				truncated = true
+			}
 		}
 	}
 
@@ -236,14 +318,14 @@ func (rt *agentBrokerRuntime) snapshotEvents(sinceSeq int64, limit int, sessionI
 		idx := (rt.eventHead + i) % len(rt.events)
 		rec := rt.events[idx]
 		if sid != "" {
-			if rec.event.SessionID != sid || rec.event.Seq <= sinceSeq {
+			if rec.event.SessionID != sid || rec.event.Seq <= effectiveSince {
 				continue
 			}
 			if rec.event.Seq > nextSeq {
 				nextSeq = rec.event.Seq
 			}
 		} else {
-			if rec.streamSeq <= sinceSeq {
+			if rec.streamSeq <= effectiveSince {
 				continue
 			}
 			nextSeq = rec.streamSeq
@@ -306,16 +388,22 @@ func (rt *agentBrokerRuntime) ensureHookListener() (string, error) {
 		_ = ln.Close()
 		return "", errors.New("refused non-loopback agent hook listener address")
 	}
+	hookCtx, hookCancel := context.WithCancel(context.Background())
+	serveDone := make(chan struct{})
 	srv := &http.Server{
 		Handler:           rt.hookMux,
+		BaseContext:       func(net.Listener) context.Context { return hookCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		// WriteTimeout remains 0 because POST /v1/approvals/wait intentionally long-polls.
 	}
 	rt.hookLn = ln
 	rt.hookSrv = srv
+	rt.hookCancel = hookCancel
+	rt.hookServeDone = serveDone
 	rt.hookEndpoint = "http://" + ln.Addr().String()
 	go func() {
+		defer close(serveDone)
 		_ = srv.Serve(ln)
 	}()
 	return rt.hookEndpoint, nil
@@ -330,18 +418,32 @@ func (rt *agentBrokerRuntime) close() {
 		rt.hookClosed = true
 		srv := rt.hookSrv
 		ln := rt.hookLn
+		cancel := rt.hookCancel
+		serveDone := rt.hookServeDone
 		rt.hookSrv = nil
 		rt.hookLn = nil
+		rt.hookCancel = nil
+		rt.hookServeDone = nil
 		rt.hookEndpoint = ""
 		rt.hookMu.Unlock()
 
-		if srv != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = srv.Shutdown(ctx)
+		// Cancel in-flight long-poll WaitApproval request contexts first so they
+		// fail closed immediately instead of stalling Shutdown for 2s.
+		if cancel != nil {
 			cancel()
+		}
+		if srv != nil {
+			ctx, shutdownCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := srv.Shutdown(ctx); err != nil {
+				_ = srv.Close()
+			}
+			shutdownCancel()
 		}
 		if ln != nil {
 			_ = ln.Close()
+		}
+		if serveDone != nil {
+			<-serveDone
 		}
 		close(rt.stopCh)
 		if rt.sub != nil {
@@ -702,8 +804,8 @@ func (d *Daemon) handleControlAgentApprovalsResolve(w http.ResponseWriter, r *ht
 	if dec.Source == "" {
 		dec.Source = proto.DecisionUserMac
 	}
-	if dec.Source == proto.DecisionAutoPolicy {
-		writeControlError(w, http.StatusBadRequest, errors.New("operator resolve endpoint cannot forge auto_policy source"))
+	if dec.Source != proto.DecisionUserMac && dec.Source != proto.DecisionUserMobile {
+		writeControlError(w, http.StatusBadRequest, fmt.Errorf("operator resolve source must be user_mac or user_mobile, got %q", dec.Source))
 		return
 	}
 	env, err := rt.broker.Resolve(dec)
@@ -826,6 +928,10 @@ func (d *Daemon) localPTYCallerIdentity() ptyCallerIdentity {
 func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if !d.agentHookAllowed() {
+			writeControlError(w, http.StatusForbidden, errors.New("local host PTY is disabled in sandbox mode"))
+			return
+		}
 		if d.ptyManager == nil {
 			writeControlJSON(w, http.StatusOK, agentLocalPTYListResponse{
 				Sessions: []proto.ManagedPTYSessionInfo{},
@@ -876,16 +982,21 @@ func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Reque
 		}
 		wantHookEnv := req.InjectHookEnv != nil && *req.InjectHookEnv
 		if wantHookEnv {
-			if rt, err := d.ensureAgentBroker(); err == nil {
-				if envCopy == nil {
-					envCopy = make(map[string]string, 4)
-				}
-				envCopy[envAirTTYHookToken] = rt.hookToken
-				envCopy[envAirTTYSessionID] = sid
-				envCopy[envAirTTYProtocolVersion] = proto.AgentProtocolVersion
-				if ep := rt.endpoint(); ep != "" {
-					envCopy[envAirTTYHookEndpoint] = ep
-				}
+			rt, err := d.ensureAgentBroker()
+			if err != nil {
+				writeControlError(w, http.StatusServiceUnavailable, err)
+				return
+			}
+			if envCopy == nil {
+				envCopy = make(map[string]string, 4)
+			}
+			envCopy[envAirTTYHookToken] = rt.hookToken
+			envCopy[envAirTTYSessionID] = sid
+			envCopy[envAirTTYProtocolVersion] = proto.AgentProtocolVersion
+			if ep := rt.endpoint(); ep != "" {
+				envCopy[envAirTTYHookEndpoint] = ep
+			} else {
+				delete(envCopy, envAirTTYHookEndpoint)
 			}
 		}
 

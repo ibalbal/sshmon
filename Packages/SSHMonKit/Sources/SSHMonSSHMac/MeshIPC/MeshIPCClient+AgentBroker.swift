@@ -109,7 +109,9 @@ public enum AgentBrokerControlPath {
         var components = URLComponents()
         components.path = base
         components.queryItems = queryItems
-        return components.percentEncodedQuery.map { "\(base)?\($0)" } ?? base
+        // URLComponents leaves literal '+' unencoded in query values, which Go's url.Values decodes as space.
+        return components.percentEncodedQuery
+            .map { "\(base)?\($0.replacingOccurrences(of: "+", with: "%2B"))" } ?? base
     }
 }
 
