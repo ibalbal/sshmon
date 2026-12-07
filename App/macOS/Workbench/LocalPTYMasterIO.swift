@@ -43,16 +43,11 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
         onEOF: @escaping @Sendable () -> Void
     ) {
         lock.lock()
-        guard !closed, fd >= 0, readSource == nil else { lock.unlock(); return }
+        defer { lock.unlock() }
+        guard !closed, fd >= 0, readSource == nil else { return }
         let descriptor = fd
         let reader = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: ioQueue)
         let writer = DispatchSource.makeWriteSource(fileDescriptor: descriptor, queue: ioQueue)
-        readSource = reader
-        writeSource = writer
-        writeSuspended = true
-        activeSourceCount = 2
-        lock.unlock()
-
         reader.setEventHandler { [weak self] in
             guard let self else { return }
             let chunk = self.readAvailable()
@@ -67,6 +62,10 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
         writer.setEventHandler { [weak self] in self?.flushPendingWrites() }
         writer.setCancelHandler { [self] in self.sourceDidCancel() }
 
+        readSource = reader
+        writeSource = writer
+        writeSuspended = true
+        activeSourceCount = 2
         reader.resume()
     }
 
@@ -97,9 +96,9 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
 
     func enqueueWrite(_ bytes: [UInt8]) {
         guard !bytes.isEmpty else { return }
-        var sourceToResume: (any DispatchSourceWrite)?
         lock.lock()
-        guard !closed, fd >= 0 else { lock.unlock(); return }
+        defer { lock.unlock() }
+        guard !closed, fd >= 0 else { return }
         var offset = 0
         if pendingWrite.isEmpty {
             offset = writeNonBlockingLocked(bytes)
@@ -111,17 +110,15 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
             }
             if !pendingWrite.isEmpty && writeSuspended && !writeCancelled, let w = writeSource {
                 writeSuspended = false
-                sourceToResume = w
+                w.resume()
             }
         }
-        lock.unlock()
-        sourceToResume?.resume()
     }
 
     func flushPendingWrites() {
-        var sourceToSuspend: (any DispatchSourceWrite)?
         lock.lock()
-        guard !closed, fd >= 0 else { lock.unlock(); return }
+        defer { lock.unlock() }
+        guard !closed, fd >= 0 else { return }
         if !pendingWrite.isEmpty {
             let snapshot = Array(pendingWrite)
             let written = writeNonBlockingLocked(snapshot)
@@ -133,10 +130,8 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
         }
         if pendingWrite.isEmpty && !writeSuspended && !writeCancelled, let w = writeSource {
             writeSuspended = true
-            sourceToSuspend = w
+            w.suspend()
         }
-        lock.unlock()
-        sourceToSuspend?.suspend()
     }
 
     private func writeNonBlockingLocked(_ bytes: [UInt8]) -> Int {
@@ -163,36 +158,35 @@ final class PTYMasterDescriptorBox: @unchecked Sendable {
     }
 
     func cancelReadSource() {
-        let reader: (any DispatchSourceRead)? = lock.withLock {
-            guard !readCancelled, let r = readSource else { return nil }
-            readCancelled = true; readSource = nil; return r
-        }
-        reader?.cancel()
+        lock.lock()
+        defer { lock.unlock() }
+        guard !readCancelled, let r = readSource else { return }
+        readCancelled = true
+        readSource = nil
+        r.cancel()
     }
 
     func closeOnce() {
-        var reader: (any DispatchSourceRead)?
-        var writer: (any DispatchSourceWrite)?
-        var wasSuspended = false
         lock.lock()
+        defer { lock.unlock() }
         closed = true
         pendingWrite.removeAll(keepingCapacity: false)
         if !readCancelled, let r = readSource {
-            readCancelled = true; readSource = nil; reader = r
+            readCancelled = true
+            readSource = nil
+            r.cancel()
         }
         if !writeCancelled, let w = writeSource {
-            writeCancelled = true; wasSuspended = writeSuspended
-            writeSuspended = false; writeSource = nil; writer = w
+            let wasSuspended = writeSuspended
+            writeCancelled = true
+            writeSuspended = false
+            writeSource = nil
+            w.cancel()
+            if wasSuspended { w.resume() }
         }
         if activeSourceCount == 0 && fd >= 0 {
             let closing = fd; fd = -1
             Darwin.close(closing)
-        }
-        lock.unlock()
-        reader?.cancel()
-        if let writer {
-            writer.cancel()
-            if wasSuspended { writer.resume() }
         }
     }
 
@@ -234,13 +228,10 @@ final class LocalPTYChildHandle: @unchecked Sendable {
     ) {
         #if !SSHMON_MAS
         box.startIO(onData: onData, onEOF: {})
+        lock.lock()
+        defer { lock.unlock() }
+        guard activePID > 0, exitSource == nil else { return }
         let source = DispatchSource.makeProcessSource(identifier: initialPID, eventMask: .exit, queue: ioQueue)
-        let installed: Bool = lock.withLock {
-            guard activePID > 0 else { return false }
-            exitSource = source
-            return true
-        }
-        guard installed else { source.cancel(); return }
         source.setEventHandler { [weak self] in
             guard let self else { return }
             self.cancelExitSource()
@@ -261,6 +252,7 @@ final class LocalPTYChildHandle: @unchecked Sendable {
                 }
             }
         }
+        exitSource = source
         source.resume()
         #endif
     }
@@ -282,10 +274,11 @@ final class LocalPTYChildHandle: @unchecked Sendable {
     }
 
     private func cancelExitSource() {
-        let src: (any DispatchSourceProcess)? = lock.withLock {
-            let current = exitSource; exitSource = nil; return current
-        }
-        src?.cancel()
+        lock.lock()
+        defer { lock.unlock() }
+        guard let current = exitSource else { return }
+        exitSource = nil
+        current.cancel()
     }
 }
 
