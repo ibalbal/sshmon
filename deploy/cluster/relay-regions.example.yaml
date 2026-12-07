@@ -1,0 +1,80 @@
+# AirTTY Multi-Region Relay Directory Template
+#
+# Copy this file to your private ops repo, replace `*.relay.example.com` with your
+# publicly routable TLS hostnames (RFC 1918, loopback, link-local, and CGNAT IPs are
+# rejected by AirTTY server SSRF validation), and register each region via:
+#
+#   POST /api/v1/admin/relays   (requires admin Bearer token)
+#
+# Licensing note:
+#   - Registering 1 region works on every tier (including Free Personal).
+#   - Registering 2+ regions requires an active Team or Enterprise Ed25519 license
+#     (`AIRTTY_LICENSE_KEY`); otherwise the API responds with HTTP 402.
+#
+# Recommendation sort order (`GET /api/v1/relays/recommended`):
+#   1. healthy DESC       (healthy relays always rank above degraded/draining relays)
+#   2. weight DESC        (higher weight absorbs proportionally more fallback traffic)
+#   3. rttMsHint ASC      (lower baseline RTT tie-breaker)
+#   4. regionCode ASC     (stable lexical tie-breaker)
+#
+# All regional relays connected to the same MySQL 8.4 cluster automatically share the
+# persistent Ed25519 key in `server_keys` so stateless 2-hour SMUR UDP tokens validate
+# identically across every region without cross-region session gossip.
+
+apiVersion: airtty.io/v1
+kind: RelayRegionDirectory
+metadata:
+  name: production-global-relays
+  # Optional legacy signaling env equivalent (`SSHMON_RELAY_REGIONS`):
+  #   us-west=us-west.relay.example.com:3480;eu-central=eu-central.relay.example.com:3480;ap-northeast=ap-northeast.relay.example.com:3480
+
+regions:
+  - regionCode: us-west
+    displayName: "US West (Oregon)"
+    # Strict https:// or wss:// required; no embedded credentials or fragments.
+    endpointUrl: "wss://us-west.relay.example.com/relay"
+    # Public DNS name or public IPv4/IPv6 hosting the stateless SMUR UDP relay.
+    udpRelayHost: "us-west.relay.example.com"
+    udpRelayPort: 3480
+    # Integer 1..1000 (higher preferred during failover/load distribution).
+    weight: 200
+    healthy: true
+    # Initial synthetic latency hint in milliseconds (non-negative integer).
+    rttMsHint: 25
+    notes: "Primary North America control-plane + SMUR UDP fallback PoP."
+
+  - regionCode: eu-central
+    displayName: "EU Central (Frankfurt)"
+    endpointUrl: "wss://eu-central.relay.example.com/relay"
+    udpRelayHost: "eu-central.relay.example.com"
+    udpRelayPort: 3480
+    weight: 180
+    healthy: true
+    rttMsHint: 35
+    notes: "EMEA low-latency fallback relay; set healthy=false during rolling drains."
+
+  - regionCode: ap-northeast
+    displayName: "AP Northeast (Tokyo)"
+    endpointUrl: "wss://ap-northeast.relay.example.com/relay"
+    udpRelayHost: "ap-northeast.relay.example.com"
+    udpRelayPort: 3480
+    weight: 150
+    healthy: true
+    rttMsHint: 45
+    notes: "APAC fallback relay sharing the same MySQL 8.4 server_keys Ed25519 identity."
+
+# Example registration command (never commit real tokens):
+#
+#   curl -fsS -X POST "${AIRTTY_PUBLIC_URL}/api/v1/admin/relays" \
+#     -H "Authorization: Bearer ${AIRTTY_ADMIN_TOKEN}" \
+#     -H "Content-Type: application/json" \
+#     -d '{
+#       "regionCode": "us-west",
+#       "displayName": "US West (Oregon)",
+#       "endpointUrl": "wss://us-west.relay.example.com/relay",
+#       "udpRelayHost": "us-west.relay.example.com",
+#       "udpRelayPort": 3480,
+#       "weight": 200,
+#       "healthy": true,
+#       "rttMsHint": 25
+#     }'

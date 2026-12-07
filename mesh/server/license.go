@@ -364,6 +364,29 @@ func (s *Server) CheckLicenseNodeQuota(activeCount int) error {
 	return s.license.CheckLicenseNodeQuota(activeCount)
 }
 
+// AllowsTeamFeatures reports whether the evaluated license status grants Team or Enterprise
+// capabilities (2+ team seats, 2+ registered relay regions). Active licenses and expired licenses
+// still inside the 14-day warning grace window return true; free, invalid, and capped licenses fail closed.
+func (s LicenseStatus) AllowsTeamFeatures() bool {
+	if !s.Valid {
+		return false
+	}
+	return s.Tier == LicenseTierTeam || s.Tier == LicenseTierEnterprise
+}
+
+// AllowsTeamFeatures reports whether the verifier's active license permits Team or Enterprise features.
+func (v *LicenseVerifier) AllowsTeamFeatures() bool {
+	return v.Status().AllowsTeamFeatures()
+}
+
+// AllowsTeamFeatures reports whether the server's active license permits Team or Enterprise features.
+func (s *Server) AllowsTeamFeatures() bool {
+	if s == nil || s.license == nil {
+		return false
+	}
+	return s.license.AllowsTeamFeatures()
+}
+
 // EvaluateLicenseNodeQuota is a stateless helper evaluating activeCount against a license token and key.
 func EvaluateLicenseNodeQuota(activeCount int, token string, pub ed25519.PublicKey, now time.Time) error {
 	st := EvaluateLicenseStatus(token, pub, now)

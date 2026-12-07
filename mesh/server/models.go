@@ -766,6 +766,12 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		&DecisionGateModel{},
 		&WebhookSecretModel{},
 		&WebhookEventModel{},
+		&TeamModel{},
+		&TeamMemberModel{},
+		&TeamAuditLogModel{},
+		&ShareSessionCollabModel{},
+		&TeamConnectorSecretModel{},
+		&RelayRegionModel{},
 	); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema: %w", err)
 	}

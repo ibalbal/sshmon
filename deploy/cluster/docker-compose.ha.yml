@@ -1,0 +1,279 @@
+# AirTTY High-Availability Control Plane + Multi-Region SMUR Relay Stack
+#
+# Topology:
+#   - caddy                 : TLS termination & active health-checked HTTP/WS load balancer
+#   - airtty-server-primary : Primary control plane (API, /ws/signal, /relay, dual-port STUN, primary SMUR UDP)
+#   - airtty-server-secondary: Secondary standby/active control plane sharing MySQL 8.4 & server_keys
+#   - mysql                 : MySQL 8.4 (InnoDB, utf8mb4, GTID + ROW binlog ready for Group Replication / PITR)
+#   - airtty-relay-us-west  : Regional SMUR UDP + WSS relay worker (us-west)
+#   - airtty-relay-eu-central: Regional SMUR UDP + WSS relay worker (eu-central)
+#
+# Usage:
+#   1. Populate all required environment variables in a 0600-protected `.env` file (never commit `.env`).
+#   2. docker compose -f deploy/cluster/docker-compose.ha.yml up -d --build
+#
+# Security:
+#   - Zero hardcoded credentials: every secret uses Docker Compose `${VAR:?required}` interpolation.
+#   - All AirTTY processes run as distroless non-root (`65532:65532`) with read-only rootfs and `ALL` caps dropped.
+
+name: airtty-ha
+
+x-airtty-security: &airtty-security
+  user: "65532:65532"
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=32m
+
+x-airtty-db-env: &airtty-db-env
+  SSHMON_DB_DRIVER: mysql
+  SSHMON_DB_DSN: "${MYSQL_USER:?MYSQL_USER is required}:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}@tcp(mysql:3306)/${MYSQL_DATABASE:?MYSQL_DATABASE is required}?parseTime=true&loc=UTC&charset=utf8mb4&collation=utf8mb4_0900_ai_ci&timeout=5s&readTimeout=10s&writeTimeout=10s"
+  SSHMON_PUBLIC_URL: "${AIRTTY_PUBLIC_URL:?AIRTTY_PUBLIC_URL is required}"
+  SSHMON_TRUSTED_PROXIES: "${AIRTTY_TRUSTED_PROXIES:?AIRTTY_TRUSTED_PROXIES is required}"
+  SSHMON_ALLOWED_ORIGINS: "${AIRTTY_ALLOWED_ORIGINS:-}"
+  AIRTTY_LICENSE_KEY: "${AIRTTY_LICENSE_KEY:?AIRTTY_LICENSE_KEY is required}"
+  AIRTTY_LICENSE_PUBKEY: "${AIRTTY_LICENSE_PUBKEY:-}"
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    user: "999:999"
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:?MYSQL_DATABASE is required}"
+      MYSQL_USER: "${MYSQL_USER:?MYSQL_USER is required}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}"
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --transaction-isolation=READ-COMMITTED
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --binlog-format=ROW
+      - --binlog-expire-logs-seconds=604800
+      - --server-id=1
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+      - --max-connections=300
+      - --require-secure-transport=OFF
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - airtty_internal
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysqladmin ping -h 127.0.0.1 -u \"$$MYSQL_USER\" --silent"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  airtty-server-primary:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.server
+    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    restart: unless-stopped
+    <<: *airtty-security
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *airtty-db-env
+      SSHMON_LISTEN: ":8090"
+      SSHMON_STUN_PORT_1: "3478"
+      SSHMON_STUN_PORT_2: "3479"
+      SSHMON_UDP_RELAY_PORT: "3480"
+      SSHMON_RELAY_REGION_ID: "${PRIMARY_RELAY_REGION_ID:-us-west}"
+      SSHMON_RELAY_REGION_NAME: "${PRIMARY_RELAY_REGION_NAME:-US West (Primary)}"
+      SSHMON_RELAY_REGIONS: "${AIRTTY_RELAY_REGIONS:-}"
+      SSHMON_ADMIN_USER: "${AIRTTY_ADMIN_USER:?AIRTTY_ADMIN_USER is required}"
+      SSHMON_ADMIN_PASS: "${AIRTTY_ADMIN_PASS:?AIRTTY_ADMIN_PASS is required}"
+    ports:
+      - "3478:3478/udp"
+      - "3479:3479/udp"
+      - "3480:3480/udp"
+    networks:
+      - airtty_internal
+    # Note: gcr.io/distroless/static:nonroot intentionally ships without a shell/curl.
+    # Caddy performs active HTTP `/healthz` probes (see inline Caddyfile config below).
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  airtty-server-secondary:
+    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    restart: unless-stopped
+    <<: *airtty-security
+    depends_on:
+      mysql:
+        condition: service_healthy
+      airtty-server-primary:
+        condition: service_started
+    environment:
+      <<: *airtty-db-env
+      SSHMON_LISTEN: ":8090"
+      # STUN & primary SMUR ports remain owned by primary or dedicated regional relays on single-host compose.
+      SSHMON_STUN_PORT_1: "-1"
+      SSHMON_STUN_PORT_2: "-1"
+      SSHMON_UDP_RELAY_PORT: "-1"
+      SSHMON_RELAY_REGION_ID: "${SECONDARY_RELAY_REGION_ID:-us-west-b}"
+      SSHMON_RELAY_REGION_NAME: "${SECONDARY_RELAY_REGION_NAME:-US West (Secondary)}"
+      SSHMON_RELAY_REGIONS: "${AIRTTY_RELAY_REGIONS:-}"
+    networks:
+      - airtty_internal
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  airtty-relay-us-west:
+    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    restart: unless-stopped
+    <<: *airtty-security
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *airtty-db-env
+      SSHMON_LISTEN: ":8090"
+      SSHMON_STUN_PORT_1: "-1"
+      SSHMON_STUN_PORT_2: "-1"
+      SSHMON_UDP_RELAY_PORT: "3481"
+      SSHMON_RELAY_REGION_ID: "us-west"
+      SSHMON_RELAY_REGION_NAME: "US West"
+    ports:
+      - "3481:3481/udp"
+    networks:
+      - airtty_internal
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  airtty-relay-eu-central:
+    image: "${AIRTTY_SERVER_IMAGE:-airtty/server:latest}"
+    restart: unless-stopped
+    <<: *airtty-security
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *airtty-db-env
+      SSHMON_LISTEN: ":8090"
+      SSHMON_STUN_PORT_1: "-1"
+      SSHMON_STUN_PORT_2: "-1"
+      SSHMON_UDP_RELAY_PORT: "3482"
+      SSHMON_RELAY_REGION_ID: "eu-central"
+      SSHMON_RELAY_REGION_NAME: "EU Central"
+    ports:
+      - "3482:3482/udp"
+    networks:
+      - airtty_internal
+    healthcheck:
+      disable: true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+
+  caddy:
+    image: caddy:2.9-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      - airtty-server-primary
+      - airtty-server-secondary
+    environment:
+      AIRTTY_DOMAIN: "${AIRTTY_DOMAIN:?AIRTTY_DOMAIN is required}"
+      AIRTTY_ACME_EMAIL: "${AIRTTY_ACME_EMAIL:?AIRTTY_ACME_EMAIL is required}"
+    configs:
+      - source: caddy_ha_config
+        target: /etc/caddy/Caddyfile
+    ports:
+      - "80:80/tcp"
+      - "443:443/tcp"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - airtty_internal
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:2019/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+configs:
+  caddy_ha_config:
+    content: |
+      {
+        email {$AIRTTY_ACME_EMAIL}
+        admin 127.0.0.1:2019
+      }
+
+      {$AIRTTY_DOMAIN} {
+        encode zstd gzip
+
+        header {
+          Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+          X-Content-Type-Options "nosniff"
+          X-Frame-Options "DENY"
+          Referrer-Policy "no-referrer"
+        }
+
+        reverse_proxy airtty-server-primary:8090 airtty-server-secondary:8090 {
+          lb_policy least_conn
+          health_uri /healthz
+          health_interval 10s
+          health_timeout 3s
+          fail_duration 30s
+          max_fails 2
+          header_up X-Real-IP {remote_host}
+          header_up X-Forwarded-Proto {scheme}
+        }
+      }
+
+volumes:
+  mysql_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  airtty_internal:
+    driver: bridge
