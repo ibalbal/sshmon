@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1
+#
+# AirTTY Headless Mesh Daemon (airtty-netd) — Static Single-Binary Container Image (N5 / N9 / N10)
+#
+# Target footprint: minimal single static Go binary (CGO_ENABLED=0), zero Node/Python/Docker
+# runtime dependencies, suitable for <= 1 vCPU / 1 GB RAM hosts alongside airtty-server.
+# Network boundary (N10): strictly application-to-application encrypted links (QUIC/WS);
+# NEVER creates OS TUN devices or mutates host routing, DNS, or proxy environment variables.
+#
+# Build from repository root:
+#   docker build -f deploy/docker/Dockerfile.netd -t airtty/netd:latest .
+#
+# Runtime notes:
+#   - Mount /var/lib/airtty to persist identity.json, revocations.json, and PTY session metadata.
+#   - Outbound connectivity reaches airtty-server over 443/tcp (HTTPS/WSS) and 3478/3479/udp (STUN).
+
+FROM --platform=$BUILDPLATFORM golang:1.24 AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+
+WORKDIR /src/mesh
+
+COPY mesh/go.mod mesh/go.sum ./
+RUN go mod download
+
+COPY mesh/ ./
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -mod=readonly -trimpath -ldflags="-s -w" \
+    -o /out/airtty-netd ./netd/cmd/sshmon-netd && \
+    mkdir -p /out/state && chmod 0700 /out/state
+
+FROM gcr.io/distroless/static:nonroot
+
+LABEL org.opencontainers.image.title="airtty-netd" \
+      org.opencontainers.image.description="AirTTY static headless mesh daemon (zero Node/Python deps, <= 1 vCPU / 1 GB RAM)" \
+      org.opencontainers.image.licenses="LicenseRef-AirTTY-Proprietary" \
+      com.airtty.min-resources="1 vCPU, 1 GiB RAM"
+
+COPY --from=builder /out/airtty-netd /usr/local/bin/airtty-netd
+COPY --from=builder --chown=65532:65532 /out/state /var/lib/airtty
+COPY THIRD_PARTY_NOTICES.md /usr/share/doc/airtty/THIRD_PARTY_NOTICES.md
+
+ENV HOME=/var/lib/airtty
+
+VOLUME ["/var/lib/airtty"]
+
+# Documented peer/control-plane ports used in self-hosted topologies (443/tcp TLS, 3478/3479/udp STUN)
+EXPOSE 443/tcp 3478/udp 3479/udp
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/usr/local/bin/airtty-netd"]
+CMD ["daemon"]

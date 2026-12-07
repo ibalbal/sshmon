@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +31,517 @@ const (
 	apnsProductionDefaultURL = "https://api.push.apple.com"
 	apnsSandboxDefaultURL    = "https://api.sandbox.push.apple.com"
 	apnsTokenCacheTTL        = 50 * time.Minute
+
+	// Canonical 3 actionable APNs categories for AirTTY iOS / iPadOS notifications.
+	APNsCategoryApproval         = "AI_APPROVAL"
+	APNsCategoryApprovalHighRisk = "AI_APPROVAL_HIGH_RISK"
+	APNsCategoryAutopilotSummary = "AUTOPILOT_SUMMARY"
+
+	// Outbox category tag for silent background dismissal pushes (collapse-id withdrawal).
+	APNsCategoryApprovalDismiss = "AI_APPROVAL_DISMISS"
+	// Outbox category tag for ActivityKit Live Activity remote pushes.
+	APNsCategoryLiveActivity = "LIVE_ACTIVITY"
+
+	apnsPushTypeAlert        = "alert"
+	apnsPushTypeBackground   = "background"
+	apnsPushTypeLiveActivity = "liveactivity"
+
+	apnsLiveActivityTopicSuffix = ".push-type.liveactivity"
+	apnsMaxPreviewRunes         = 160
+	apnsMaxTitleRunes           = 100
+	apnsMaxCollapseIDBytes      = 64
+
+	PushTokenKindAlert              = "alert"
+	PushTokenKindLiveActivityUpdate = "live_activity_update"
+	PushTokenKindLiveActivityStart  = "live_activity_start"
+
+	highRiskGenericLockScreenBody = "High-risk approval required. Open AirTTY to review and confirm."
 )
+
+// APNsClient is an alias for APNsNotifier for callers using client naming.
+type APNsClient = APNsNotifier
+
+var (
+	apnsSecretPEMRegex    = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	apnsSecretBearerRegex = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	apnsSecretJWTRegex    = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b`)
+	apnsSecretPrefixRegex = regexp.MustCompile(`\b(?:sk-(?:proj-|live-|test-|ant-[A-Za-z0-9_-]+-)?[A-Za-z0-9_-]{10,}|(?:pk|rk)_(?:live|test)_[A-Za-z0-9_-]{10,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{20,})\b`)
+	apnsSecretURLRegex    = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s/@\[\]]+:[^\s/@\[\]]+@`)
+)
+
+func isValidPushTokenKind(kind string) bool {
+	switch kind {
+	case PushTokenKindAlert, PushTokenKindLiveActivityUpdate, PushTokenKindLiveActivityStart:
+		return true
+	default:
+		return false
+	}
+}
+
+// ApprovalAPNsCategory maps an approval's risk level and policy tier to its APNs category.
+// High/critical risk or Tier C escalation MUST always use AI_APPROVAL_HIGH_RISK so lock-screen
+// APPROVE_ONCE actions are never exposed.
+func ApprovalAPNsCategory(riskLevel proto.RiskLevel, policyTier proto.PolicyTier) string {
+	if riskLevel == proto.RiskHigh || riskLevel == proto.RiskCritical || policyTier == proto.PolicyTierCEscalate {
+		return APNsCategoryApprovalHighRisk
+	}
+	return APNsCategoryApproval
+}
+
+// AllowedLockScreenActions returns the canonical lock-screen action identifiers registered for a category.
+// AI_APPROVAL_HIGH_RISK strictly omits APPROVE_ONCE so high-risk actions require unlocking into the app.
+func AllowedLockScreenActions(category string) []string {
+	switch category {
+	case APNsCategoryApproval:
+		return []string{"APPROVE_ONCE", "DENY", "QUICK_REPLY"}
+	case APNsCategoryApprovalHighRisk:
+		return []string{"OPEN_IN_APP", "DENY"}
+	case APNsCategoryAutopilotSummary:
+		return []string{"OPEN_SUMMARY", "OPEN_TERMINAL"}
+	default:
+		return nil
+	}
+}
+
+// ApprovalCollapseID builds an APNs-compliant (<=64 byte) collapse identifier for an approval.
+func ApprovalCollapseID(approvalID string) string {
+	return boundAPNsCollapseID("apr_" + strings.TrimSpace(approvalID))
+}
+
+func boundAPNsCollapseID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) <= apnsMaxCollapseIDBytes {
+		return s
+	}
+	sum := sha256.Sum256([]byte(s))
+	prefixLen := 16
+	if len(s) < prefixLen {
+		prefixLen = len(s)
+	}
+	// Prefix plus 40 hex chars fits strictly inside 64 ASCII bytes.
+	prefix := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return r
+		}
+		return '_'
+	}, s[:prefixLen])
+	if len(prefix) > 16 {
+		prefix = prefix[:16]
+	}
+	return prefix + "_" + hex.EncodeToString(sum[:20])
+}
+
+// APNsOutboundMessage stores the APNs HTTP/2 headers and pre-redacted JSON payload for delivery
+// and persistence in notification_outbox.
+type APNsOutboundMessage struct {
+	PushType    string          `json:"pushType"`
+	Priority    string          `json:"priority"`
+	CollapseID  string          `json:"collapseId,omitempty"`
+	TopicSuffix string          `json:"topicSuffix,omitempty"`
+	TokenKind   string          `json:"tokenKind,omitempty"`
+	ActivityID  string          `json:"activityId,omitempty"`
+	Expiration  int64           `json:"expiration,omitempty"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+// APNsActionableAPS carries standard APNs fields for actionable alert categories and silent dismissals.
+type APNsActionableAPS struct {
+	Alert             *apnsAlertBody `json:"alert,omitempty"`
+	Sound             string         `json:"sound,omitempty"`
+	Category          string         `json:"category,omitempty"`
+	ThreadID          string         `json:"thread-id,omitempty"`
+	MutableContent    int            `json:"mutable-content,omitempty"`
+	ContentAvailable  int            `json:"content-available,omitempty"`
+	InterruptionLevel string         `json:"interruption-level,omitempty"`
+}
+
+// APNsApprovalPayload is the redacted APNs wire payload for AI_APPROVAL and AI_APPROVAL_HIGH_RISK.
+type APNsApprovalPayload struct {
+	APS                    APNsActionableAPS `json:"aps"`
+	ApprovalID             string            `json:"approvalID"`
+	WorkspaceID            string            `json:"workspaceID,omitempty"`
+	NodeID                 string            `json:"nodeID,omitempty"`
+	SessionID              string            `json:"sessionID"`
+	Nonce                  string            `json:"nonce,omitempty"`
+	AgentKind              string            `json:"agentKind,omitempty"`
+	ToolName               string            `json:"toolName,omitempty"`
+	CommandPreviewRedacted string            `json:"commandPreviewRedacted,omitempty"`
+	RiskLevel              string            `json:"riskLevel"`
+	PolicyTier             string            `json:"policyTier"`
+	ExpiresAt              int64             `json:"expiresAt"`
+	DeepLink               string            `json:"deepLink"`
+}
+
+// ApprovalAPNsInput parameterizes BuildApprovalAPNsMessage.
+type ApprovalAPNsInput struct {
+	ApprovalID            string
+	WorkspaceID           string
+	NodeID                string
+	SessionID             string
+	Nonce                 string
+	AgentKind             proto.AgentKind
+	ToolName              string
+	CommandPreview        string
+	RiskLevel             proto.RiskLevel
+	PolicyTier            proto.PolicyTier
+	ExpiresAtMs           int64
+	Title                 string
+	GenericLockScreenBody bool
+}
+
+// BuildApprovalAPNsMessage constructs a strictly redacted actionable APNs push message for
+// AI_APPROVAL (low/medium) or AI_APPROVAL_HIGH_RISK (high/critical or tier_c_escalate).
+func BuildApprovalAPNsMessage(in ApprovalAPNsInput) (APNsOutboundMessage, string, error) {
+	approvalID := strings.TrimSpace(in.ApprovalID)
+	if approvalID == "" {
+		return APNsOutboundMessage{}, "", errors.New("approvalID is required")
+	}
+	category := ApprovalAPNsCategory(in.RiskLevel, in.PolicyTier)
+	toolName := proto.RedactPreview(in.ToolName, 64)
+	preview := proto.RedactPreview(in.CommandPreview, apnsMaxPreviewRunes)
+
+	title := proto.RedactPreview(in.Title, apnsMaxTitleRunes)
+	if title == "" {
+		if category == APNsCategoryApprovalHighRisk {
+			title = "High-Risk Approval Required"
+		} else {
+			title = "Approval Required"
+		}
+		if toolName != "" {
+			title = proto.RedactPreview(title+" · "+toolName, apnsMaxTitleRunes)
+		}
+	}
+
+	var body string
+	payloadPreview := preview
+	if category == APNsCategoryApprovalHighRisk && in.GenericLockScreenBody {
+		body = highRiskGenericLockScreenBody
+		payloadPreview = ""
+	} else if preview != "" {
+		if toolName != "" {
+			body = proto.RedactPreview(toolName+": "+preview, apnsMaxPreviewRunes)
+		} else {
+			body = preview
+		}
+	} else if category == APNsCategoryApprovalHighRisk {
+		body = highRiskGenericLockScreenBody
+	} else if toolName != "" {
+		body = proto.RedactPreview("Action requested for "+toolName, apnsMaxPreviewRunes)
+	} else {
+		body = "Agent action waiting for approval."
+	}
+
+	if category == APNsCategoryApprovalHighRisk {
+		title = strings.ReplaceAll(title, "APPROVE_ONCE", "[REDACTED]")
+		body = strings.ReplaceAll(body, "APPROVE_ONCE", "[REDACTED]")
+		payloadPreview = strings.ReplaceAll(payloadPreview, "APPROVE_ONCE", "[REDACTED]")
+	}
+
+	sessionID := strings.TrimSpace(in.SessionID)
+	threadID := ""
+	if sessionID != "" {
+		threadID = "sess_" + sessionID
+	}
+
+	payload := APNsApprovalPayload{
+		APS: APNsActionableAPS{
+			Alert: &apnsAlertBody{
+				Title: title,
+				Body:  body,
+			},
+			Sound:             "default",
+			Category:          category,
+			ThreadID:          threadID,
+			MutableContent:    1,
+			InterruptionLevel: "time-sensitive",
+		},
+		ApprovalID:             approvalID,
+		WorkspaceID:            strings.TrimSpace(in.WorkspaceID),
+		NodeID:                 strings.TrimSpace(in.NodeID),
+		SessionID:              sessionID,
+		Nonce:                  strings.TrimSpace(in.Nonce),
+		AgentKind:              string(in.AgentKind),
+		ToolName:               toolName,
+		CommandPreviewRedacted: payloadPreview,
+		RiskLevel:              string(in.RiskLevel),
+		PolicyTier:             string(in.PolicyTier),
+		ExpiresAt:              in.ExpiresAtMs,
+		DeepLink:               proto.BrandURLScheme + "://approval/" + approvalID,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, "", err
+	}
+	if err := ValidateAPNsPayloadNoRawSecrets(raw); err != nil {
+		return APNsOutboundMessage{}, "", err
+	}
+	if category == APNsCategoryApprovalHighRisk && strings.Contains(string(raw), "APPROVE_ONCE") {
+		return APNsOutboundMessage{}, "", errors.New("high-risk APNs payload must never contain APPROVE_ONCE")
+	}
+
+	collapseID := ApprovalCollapseID(approvalID)
+	var expSec int64
+	if in.ExpiresAtMs > 0 {
+		expSec = (in.ExpiresAtMs + 999) / 1000
+	}
+	return APNsOutboundMessage{
+		PushType:   apnsPushTypeAlert,
+		Priority:   "10",
+		CollapseID: collapseID,
+		TokenKind:  PushTokenKindAlert,
+		Expiration: expSec,
+		Payload:    raw,
+	}, category, nil
+}
+
+// AutopilotSummaryAPNsInput parameterizes BuildAutopilotSummaryAPNsMessage.
+type AutopilotSummaryAPNsInput struct {
+	RunID             string
+	WorkspaceID       string
+	NodeID            string
+	SessionID         string
+	Title             string
+	Summary           string
+	Status            string
+	CompletedCount    int
+	TotalCount        int
+	RetryCount        int
+	AutoApprovedCount int
+}
+
+// APNsAutopilotSummaryPayload is the redacted APNs payload for AUTOPILOT_SUMMARY notifications.
+type APNsAutopilotSummaryPayload struct {
+	APS               APNsActionableAPS `json:"aps"`
+	RunID             string            `json:"runID"`
+	WorkspaceID       string            `json:"workspaceID,omitempty"`
+	NodeID            string            `json:"nodeID,omitempty"`
+	SessionID         string            `json:"sessionID,omitempty"`
+	Status            string            `json:"status,omitempty"`
+	CompletedCount    int               `json:"completedCount"`
+	TotalCount        int               `json:"totalCount"`
+	RetryCount        int               `json:"retryCount"`
+	AutoApprovedCount int               `json:"autoApprovedCount"`
+	DeepLink          string            `json:"deepLink"`
+}
+
+// BuildAutopilotSummaryAPNsMessage constructs a redacted AUTOPILOT_SUMMARY push with active interruption level.
+func BuildAutopilotSummaryAPNsMessage(in AutopilotSummaryAPNsInput) (APNsOutboundMessage, error) {
+	runID := strings.TrimSpace(in.RunID)
+	if runID == "" {
+		return APNsOutboundMessage{}, errors.New("runID is required")
+	}
+	title := proto.RedactPreview(in.Title, apnsMaxTitleRunes)
+	if title == "" {
+		title = "Autopilot Run Summary"
+	}
+	body := proto.RedactPreview(in.Summary, apnsMaxPreviewRunes)
+	if body == "" {
+		body = fmt.Sprintf("%d/%d subtasks completed", in.CompletedCount, in.TotalCount)
+	}
+	wsID := strings.TrimSpace(in.WorkspaceID)
+	sessID := strings.TrimSpace(in.SessionID)
+	threadID := ""
+	deepLink := proto.BrandURLScheme + "://workspace/" + wsID
+	if wsID != "" {
+		threadID = "ws_" + wsID
+	} else if sessID != "" {
+		threadID = "sess_" + sessID
+		deepLink = proto.BrandURLScheme + "://session/" + sessID
+	} else {
+		deepLink = proto.BrandURLScheme + "://run/" + runID
+	}
+
+	payload := APNsAutopilotSummaryPayload{
+		APS: APNsActionableAPS{
+			Alert: &apnsAlertBody{
+				Title: title,
+				Body:  body,
+			},
+			Sound:             "default",
+			Category:          APNsCategoryAutopilotSummary,
+			ThreadID:          threadID,
+			MutableContent:    1,
+			InterruptionLevel: "active",
+		},
+		RunID:             runID,
+		WorkspaceID:       wsID,
+		NodeID:            strings.TrimSpace(in.NodeID),
+		SessionID:         sessID,
+		Status:            proto.RedactPreview(in.Status, 32),
+		CompletedCount:    in.CompletedCount,
+		TotalCount:        in.TotalCount,
+		RetryCount:        in.RetryCount,
+		AutoApprovedCount: in.AutoApprovedCount,
+		DeepLink:          deepLink,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	if err := ValidateAPNsPayloadNoRawSecrets(raw); err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	return APNsOutboundMessage{
+		PushType:   apnsPushTypeAlert,
+		Priority:   "10",
+		CollapseID: boundAPNsCollapseID("run_" + runID),
+		TokenKind:  PushTokenKindAlert,
+		Payload:    raw,
+	}, nil
+}
+
+// APNsApprovalDismissPayload is the silent background withdrawal payload clearing resolved approvals across devices.
+type APNsApprovalDismissPayload struct {
+	APS         APNsActionableAPS `json:"aps"`
+	ApprovalID  string            `json:"approvalID"`
+	SessionID   string            `json:"sessionID,omitempty"`
+	WorkspaceID string            `json:"workspaceID,omitempty"`
+	Status      string            `json:"status"`
+	Dismiss     bool              `json:"dismiss"`
+}
+
+// BuildApprovalDismissAPNsMessage builds a silent background push sharing apns-collapse-id apr_<id>.
+func BuildApprovalDismissAPNsMessage(approvalID, sessionID, workspaceID, status string) (APNsOutboundMessage, error) {
+	id := strings.TrimSpace(approvalID)
+	if id == "" {
+		return APNsOutboundMessage{}, errors.New("approvalID is required")
+	}
+	payload := APNsApprovalDismissPayload{
+		APS: APNsActionableAPS{
+			ContentAvailable: 1,
+		},
+		ApprovalID:  id,
+		SessionID:   strings.TrimSpace(sessionID),
+		WorkspaceID: strings.TrimSpace(workspaceID),
+		Status:      strings.TrimSpace(status),
+		Dismiss:     true,
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	return APNsOutboundMessage{
+		PushType:   apnsPushTypeBackground,
+		Priority:   "5",
+		CollapseID: ApprovalCollapseID(id),
+		TokenKind:  PushTokenKindAlert,
+		Payload:    raw,
+	}, nil
+}
+
+// LiveActivityContentState is the redacted dynamic state pushed to iOS ActivityKit Live Activities.
+type LiveActivityContentState struct {
+	SessionID     string `json:"sessionID"`
+	TitleRedacted string `json:"titleRedacted"`
+	AgentKind     string `json:"agentKind"`
+	TurnState     string `json:"turnState,omitempty"`
+	WaitingCount  int    `json:"waitingCount"`
+	ActiveCount   int    `json:"activeCount,omitempty"`
+	StaleAt       int64  `json:"staleAt,omitempty"`
+}
+
+// APNsLiveActivityAPS encodes Apple's ActivityKit push envelope under "aps".
+type APNsLiveActivityAPS struct {
+	Timestamp     int64                    `json:"timestamp"`
+	Event         string                   `json:"event"` // "update" | "end"
+	ContentState  LiveActivityContentState `json:"content-state"`
+	StaleDate     int64                    `json:"stale-date,omitempty"`
+	DismissalDate int64                    `json:"dismissal-date,omitempty"`
+}
+
+// APNsLiveActivityPayload is the top-level JSON body for ActivityKit remote pushes.
+type APNsLiveActivityPayload struct {
+	APS APNsLiveActivityAPS `json:"aps"`
+}
+
+// LiveActivityAPNsInput parameterizes BuildLiveActivityAPNsMessage.
+type LiveActivityAPNsInput struct {
+	ActivityID    string
+	Event         string // "update" | "end"
+	Timestamp     int64  // Unix seconds (defaults to now if <= 0)
+	StaleDate     int64  // Optional Unix seconds
+	DismissalDate int64  // Optional Unix seconds (for "end")
+	Priority      string // "10" (default) or "5"
+	ContentState  LiveActivityContentState
+}
+
+// BuildLiveActivityAPNsMessage constructs a validated ActivityKit remote push using
+// apns-push-type: liveactivity and topic suffix .push-type.liveactivity.
+func BuildLiveActivityAPNsMessage(in LiveActivityAPNsInput, now time.Time) (APNsOutboundMessage, error) {
+	ev := strings.ToLower(strings.TrimSpace(in.Event))
+	if ev != "update" && ev != "end" {
+		return APNsOutboundMessage{}, fmt.Errorf("invalid live activity event %q (expected update or end)", in.Event)
+	}
+	ts := in.Timestamp
+	if ts <= 0 {
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		ts = now.UTC().Unix()
+	}
+	prio := strings.TrimSpace(in.Priority)
+	if prio != "5" && prio != "10" {
+		prio = "10"
+	}
+
+	state := in.ContentState
+	state.SessionID = strings.TrimSpace(state.SessionID)
+	state.TitleRedacted = proto.RedactPreview(state.TitleRedacted, apnsMaxPreviewRunes)
+	state.AgentKind = strings.TrimSpace(state.AgentKind)
+	state.TurnState = strings.TrimSpace(state.TurnState)
+
+	payload := APNsLiveActivityPayload{
+		APS: APNsLiveActivityAPS{
+			Timestamp:     ts,
+			Event:         ev,
+			ContentState:  state,
+			StaleDate:     in.StaleDate,
+			DismissalDate: in.DismissalDate,
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return APNsOutboundMessage{}, err
+	}
+	if err := ValidateAPNsPayloadNoRawSecrets(raw); err != nil {
+		return APNsOutboundMessage{}, err
+	}
+
+	actID := strings.TrimSpace(in.ActivityID)
+	collapseID := ""
+	if actID != "" {
+		collapseID = boundAPNsCollapseID("la_" + actID)
+	}
+	return APNsOutboundMessage{
+		PushType:    apnsPushTypeLiveActivity,
+		Priority:    prio,
+		CollapseID:  collapseID,
+		TopicSuffix: apnsLiveActivityTopicSuffix,
+		TokenKind:   PushTokenKindLiveActivityUpdate,
+		ActivityID:  actID,
+		Payload:     raw,
+	}, nil
+}
+
+// ValidateAPNsPayloadNoRawSecrets performs defense-in-depth inspection on an encoded APNs payload
+// to guarantee no raw private keys, bearer credentials, JWTs, URL passwords, or API key prefixes escape.
+func ValidateAPNsPayloadNoRawSecrets(payloadBytes []byte) error {
+	s := string(payloadBytes)
+	switch {
+	case apnsSecretPEMRegex.MatchString(s):
+		return errors.New("apns payload contains raw private key material")
+	case apnsSecretBearerRegex.MatchString(s):
+		return errors.New("apns payload contains raw authorization credential")
+	case apnsSecretJWTRegex.MatchString(s):
+		return errors.New("apns payload contains raw JWT token")
+	case apnsSecretPrefixRegex.MatchString(s):
+		return errors.New("apns payload contains raw API key prefix")
+	case apnsSecretURLRegex.MatchString(s):
+		return errors.New("apns payload contains raw URL credentials")
+	default:
+		return nil
+	}
+}
 
 type apnsAlertBody struct {
 	Title string `json:"title"`
@@ -212,27 +724,21 @@ func (n *APNsNotifier) providerToken(teamID, keyID, privateKeyPEM string) (strin
 	return signed, nil
 }
 
+// IsConfigured reports whether official APNs delivery is enabled and credentials are present.
+func (n *APNsNotifier) IsConfigured() bool {
+	if n == nil || n.srv == nil || n.srv.db == nil {
+		return false
+	}
+	st := n.srv.getSettings()
+	return st.APNsEnabled &&
+		strings.TrimSpace(st.APNsTeamID) != "" &&
+		strings.TrimSpace(st.APNsKeyID) != "" &&
+		strings.TrimSpace(st.APNsPrivateKeyPEM) != ""
+}
+
 func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotification) error {
 	if n.srv == nil || n.srv.db == nil || userID == "" {
 		return nil
-	}
-
-	st := n.srv.getSettings()
-	teamID := strings.TrimSpace(st.APNsTeamID)
-	keyID := strings.TrimSpace(st.APNsKeyID)
-	privPEM := strings.TrimSpace(st.APNsPrivateKeyPEM)
-	if !st.APNsEnabled || teamID == "" || keyID == "" || privPEM == "" {
-		return nil
-	}
-
-	var devices []PushDeviceTokenModel
-	if err := n.srv.db.Where("user_id = ?", userID).Find(&devices).Error; err != nil || len(devices) == 0 {
-		return err
-	}
-
-	jwtToken, err := n.providerToken(teamID, keyID, privPEM)
-	if err != nil {
-		return err
 	}
 
 	payload := APNsPushPayload{
@@ -254,6 +760,87 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 		return err
 	}
 
+	return n.SendMessage(ctx, userID, APNsOutboundMessage{
+		PushType:  apnsPushTypeAlert,
+		Priority:  "10",
+		TokenKind: PushTokenKindAlert,
+		Payload:   bodyBytes,
+	})
+}
+
+// SendOutboxRecord decodes a persisted NotificationOutboxModel payload and dispatches it via APNs.
+func (n *APNsNotifier) SendOutboxRecord(ctx context.Context, rec NotificationOutboxModel) error {
+	if strings.TrimSpace(rec.UserID) == "" {
+		return nil
+	}
+	var msg APNsOutboundMessage
+	if err := json.Unmarshal([]byte(rec.PayloadJSON), &msg); err != nil {
+		return fmt.Errorf("decode outbox APNs message %s: %w", rec.ID, err)
+	}
+	if len(msg.Payload) == 0 {
+		return fmt.Errorf("empty APNs payload in outbox record %s", rec.ID)
+	}
+	if msg.CollapseID == "" && strings.TrimSpace(rec.CollapseID) != "" {
+		msg.CollapseID = boundAPNsCollapseID(rec.CollapseID)
+	}
+	return n.SendMessage(ctx, rec.UserID, msg)
+}
+
+// SendLiveActivityPush builds and sends an ActivityKit Live Activity remote push to a user's registered tokens.
+func (n *APNsNotifier) SendLiveActivityPush(ctx context.Context, userID string, in LiveActivityAPNsInput) error {
+	n.mu.Lock()
+	now := n.nowFn()
+	n.mu.Unlock()
+	msg, err := BuildLiveActivityAPNsMessage(in, now)
+	if err != nil {
+		return err
+	}
+	return n.SendMessage(ctx, userID, msg)
+}
+
+// SendMessage delivers a structured APNs HTTP/2 message (alert, background withdrawal, or liveactivity)
+// to all matching device tokens owned by userID, auto-pruning 410 Unregistered tokens.
+func (n *APNsNotifier) SendMessage(ctx context.Context, userID string, msg APNsOutboundMessage) error {
+	if n == nil || n.srv == nil || n.srv.db == nil || userID == "" {
+		return nil
+	}
+
+	st := n.srv.getSettings()
+	teamID := strings.TrimSpace(st.APNsTeamID)
+	keyID := strings.TrimSpace(st.APNsKeyID)
+	privPEM := strings.TrimSpace(st.APNsPrivateKeyPEM)
+	if !st.APNsEnabled || teamID == "" || keyID == "" || privPEM == "" {
+		return nil
+	}
+
+	if err := ValidateAPNsPayloadNoRawSecrets(msg.Payload); err != nil {
+		return err
+	}
+
+	tokenKind := strings.ToLower(strings.TrimSpace(msg.TokenKind))
+	if tokenKind == "" {
+		tokenKind = PushTokenKindAlert
+	}
+
+	q := n.srv.readerDB().Where("user_id = ?", userID)
+	if tokenKind == PushTokenKindAlert {
+		q = q.Where("(token_kind = '' OR token_kind = ?)", PushTokenKindAlert)
+	} else {
+		q = q.Where("token_kind = ?", tokenKind)
+		if actID := strings.TrimSpace(msg.ActivityID); actID != "" {
+			q = q.Where("activity_id = ?", actID)
+		}
+	}
+	var devices []PushDeviceTokenModel
+	if err := q.Find(&devices).Error; err != nil || len(devices) == 0 {
+		return err
+	}
+
+	jwtToken, err := n.providerToken(teamID, keyID, privPEM)
+	if err != nil {
+		return err
+	}
+
 	n.mu.Lock()
 	client := n.httpClient
 	prodBase := n.prodBaseURL
@@ -265,6 +852,24 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 		defaultBundle = proto.DefaultIOSBundleID
 	}
 	defaultEnv := strings.ToLower(strings.TrimSpace(st.APNsEnvironment))
+
+	pushType := strings.TrimSpace(msg.PushType)
+	if pushType == "" {
+		pushType = apnsPushTypeAlert
+	}
+	priority := strings.TrimSpace(msg.Priority)
+	if priority == "" {
+		if pushType == apnsPushTypeBackground {
+			priority = "5"
+		} else {
+			priority = "10"
+		}
+	}
+	collapseID := ""
+	if strings.TrimSpace(msg.CollapseID) != "" {
+		collapseID = boundAPNsCollapseID(msg.CollapseID)
+	}
+	topicSuffix := strings.TrimSpace(msg.TopicSuffix)
 
 	var firstErr error
 	for i := range devices {
@@ -282,9 +887,12 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 		if topic == "" {
 			topic = defaultBundle
 		}
+		if topicSuffix != "" && !strings.HasSuffix(topic, topicSuffix) {
+			topic += topicSuffix
+		}
 
 		reqURL := baseURL + "/3/device/" + dev.DeviceToken
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(bodyBytes))
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(msg.Payload))
 		if rerr != nil {
 			if firstErr == nil {
 				firstErr = rerr
@@ -292,10 +900,16 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 			continue
 		}
 		req.Header.Set("authorization", "bearer "+jwtToken)
-		req.Header.Set("apns-push-type", "alert")
-		req.Header.Set("apns-priority", "10")
+		req.Header.Set("apns-push-type", pushType)
+		req.Header.Set("apns-priority", priority)
 		req.Header.Set("apns-topic", topic)
 		req.Header.Set("content-type", "application/json")
+		if collapseID != "" {
+			req.Header.Set("apns-collapse-id", collapseID)
+		}
+		if msg.Expiration > 0 {
+			req.Header.Set("apns-expiration", strconv.FormatInt(msg.Expiration, 10))
+		}
 
 		resp, derr := client.Do(req)
 		if derr != nil {
@@ -308,7 +922,7 @@ func (n *APNsNotifier) Notify(ctx context.Context, userID string, ev AlertNotifi
 		_ = resp.Body.Close()
 
 		if resp.StatusCode == http.StatusGone {
-			// Auto-clean 410 Unregistered device tokens immediately.
+			// Auto-clean 410 Unregistered device tokens immediately on the writer pool.
 			_ = n.srv.db.Delete(&PushDeviceTokenModel{}, "id = ?", dev.ID).Error
 			continue
 		}

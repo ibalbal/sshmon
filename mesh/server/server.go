@@ -27,6 +27,7 @@ import (
 type Server struct {
 	cfg           Config
 	db            *gorm.DB
+	readDB        *gorm.DB
 	serverPubKey  ed25519.PublicKey
 	serverPrivKey ed25519.PrivateKey
 	serverPubB64  string
@@ -42,9 +43,14 @@ type Server struct {
 	snapshots      *SnapshotPool
 	alerts         *AlertEngine
 	apns           *APNsNotifier
+	outbox         *NotificationOutboxDispatcher
+	license        *LicenseVerifier
 	authLimiter    *AuthRateLimiter
 	webauthn       *WebAuthnChallengeStore
 	trustedProxies []netip.Prefix
+
+	clockMu sync.RWMutex
+	nowFn   func() time.Time
 
 	httpHandler http.Handler
 	httpServer  *http.Server
@@ -56,27 +62,37 @@ type Server struct {
 // New initializes the database, persistent Ed25519 signing key, Dual-Port STUN listeners,
 // Signaling Hub, Relay Hub, and HTTP router.
 func New(cfg Config) (*Server, error) {
-	db, err := OpenDB(cfg.DBDriver, cfg.DBDSN)
+	db, readDB, err := OpenDBPools(cfg.DBDriver, cfg.DBDSN)
 	if err != nil {
 		return nil, err
+	}
+	closePools := func() {
+		if readDB != nil && readDB != db {
+			closeGormDB(readDB)
+		}
+		closeGormDB(db)
 	}
 
 	pub, priv, err := loadOrCreateServerKey(db)
 	if err != nil {
+		closePools()
 		return nil, err
 	}
 
 	settings, err := ensureDefaultSettings(db, cfg)
 	if err != nil {
+		closePools()
 		return nil, err
 	}
 
 	if err := seedBootstrapAdmin(db, cfg.AdminUser, cfg.AdminPass, settings); err != nil {
+		closePools()
 		return nil, fmt.Errorf("seed bootstrap admin: %w", err)
 	}
 
 	stunSrv, err := StartDualSTUN("", cfg.STUNPort1, cfg.STUNPort2)
 	if err != nil {
+		closePools()
 		return nil, err
 	}
 
@@ -91,31 +107,81 @@ func New(cfg Config) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:           cfg,
-		db:            db,
-		serverPubKey:  pub,
-		serverPrivKey: priv,
-		serverPubB64:  base64.StdEncoding.EncodeToString(pub),
+		cfg:            cfg,
+		db:             db,
+		readDB:         readDB,
+		serverPubKey:   pub,
+		serverPrivKey:  priv,
+		serverPubB64:   base64.StdEncoding.EncodeToString(pub),
 		stun:           stunSrv,
 		snapshots:      NewSnapshotPool(),
 		alerts:         NewAlertEngine(db, true),
+		license:        NewLicenseVerifier(cfg.LicenseKey, cfg.LicensePublicKey),
 		authLimiter:    newAuthRateLimiter(),
 		webauthn:       NewWebAuthnChallengeStore(),
 		trustedProxies: parseTrustedProxies(cfg.TrustedProxies),
 		relayRegions:   sanitizeRelayRegions(cfg.RelayRegions),
+		nowFn:          func() time.Time { return time.Now().UTC() },
 	}
 	s.apns = NewAPNsNotifier(s)
+	s.outbox = NewNotificationOutboxDispatcher(db, s.apns.SendOutboxRecord)
+	s.outbox.SetShouldAutoDispatch(s.apns.IsConfigured)
+	s.outbox.Start()
 	s.alerts.RegisterNotifier(s.apns)
 	s.signal = newSignalHub(s)
 	s.relay = newRelayHub(s)
 	if udpRelay, uerr := StartUDPRelay(s, "", cfg.UDPRelayPort); uerr == nil {
 		s.udpRelay = udpRelay
 	} else {
+		s.outbox.Close()
+		s.alerts.Close()
 		_ = stunSrv.Close()
+		closePools()
 		return nil, uerr
 	}
 	s.httpHandler = s.buildHandler()
 	return s, nil
+}
+
+func (s *Server) readerDB() *gorm.DB {
+	if s != nil && s.readDB != nil {
+		return s.readDB
+	}
+	if s == nil {
+		return nil
+	}
+	return s.db
+}
+
+func (s *Server) nowUTC() time.Time {
+	s.clockMu.RLock()
+	fn := s.nowFn
+	s.clockMu.RUnlock()
+	if fn != nil {
+		return fn().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// SetClockForTest overrides the clock used by inbox expiry and approval signature skew checks.
+func (s *Server) SetClockForTest(fn func() time.Time) {
+	s.clockMu.Lock()
+	if fn != nil {
+		s.nowFn = fn
+	} else {
+		s.nowFn = func() time.Time { return time.Now().UTC() }
+	}
+	s.clockMu.Unlock()
+}
+
+// Outbox returns the persistent notification outbox dispatcher.
+func (s *Server) Outbox() *NotificationOutboxDispatcher {
+	return s.outbox
+}
+
+// LicenseVerifier returns the offline Ed25519 license verifier.
+func (s *Server) LicenseVerifier() *LicenseVerifier {
+	return s.license
 }
 
 // SnapshotPool returns the in-memory multi-host snapshot store.
@@ -333,8 +399,23 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if s.httpServer != nil {
 		_ = s.httpServer.Shutdown(ctx)
 	}
+	if s.outbox != nil {
+		s.outbox.Close()
+	}
 	if s.alerts != nil {
 		s.alerts.Close()
+	}
+	if s.readDB != nil && s.readDB != s.db {
+		readSQL, rerr := s.readDB.DB()
+		var writeSQL any
+		if s.db != nil {
+			if ws, werr := s.db.DB(); werr == nil {
+				writeSQL = ws
+			}
+		}
+		if rerr == nil && readSQL != nil && any(readSQL) != writeSQL {
+			_ = readSQL.Close()
+		}
 	}
 	if s.db != nil {
 		if sqlDB, err := s.db.DB(); err == nil {
@@ -404,6 +485,18 @@ func (s *Server) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/v1/alerts/rules", s.withAuth(s.handleGetAlertRules))
 	mux.HandleFunc("PUT /api/v1/alerts/rules", s.withAuth(s.handlePutAlertRules))
 	mux.HandleFunc("GET /api/v1/alerts/events", s.withAuth(s.handleGetAlertEvents))
+
+	// Cross-Device Task / Approval Event Inbox & Node Command Delivery Endpoints
+	mux.HandleFunc("GET /api/v1/workspaces", s.withAuth(s.handleListWorkspaces))
+	mux.HandleFunc("POST /api/v1/workspaces/sync", s.withAuth(s.handleSyncWorkspace))
+	mux.HandleFunc("POST /api/v1/events/ingest", s.withAuth(s.handleIngestEvent))
+	mux.HandleFunc("GET /api/v1/inbox/pending", s.withAuth(s.handleGetInboxPending))
+	mux.HandleFunc("POST /api/v1/approvals/{id}/decide", s.withAuth(s.handleDecideApproval))
+	mux.HandleFunc("GET /api/v1/nodes/{id}/inbox", s.withAuth(s.handleGetNodeInbox))
+	mux.HandleFunc("POST /api/v1/nodes/{id}/inbox/{cmdId}/ack", s.withAuth(s.handleAckNodeInboxCommand))
+
+	// Offline Ed25519 License Status (Admin-Only, N5)
+	mux.HandleFunc("GET /api/v1/license/status", s.withAdmin(s.handleGetLicenseStatus))
 
 	// 2.5 Admin-Only Endpoints
 	mux.HandleFunc("GET /api/v1/admin/stats", s.withAdmin(s.handleAdminStats))

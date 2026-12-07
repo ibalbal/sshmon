@@ -833,7 +833,11 @@ func normalizeHexDeviceToken(raw string) (string, error) {
 }
 
 func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request, user *UserModel) {
-	var req proto.PushTokenRegisterRequest
+	var req struct {
+		proto.PushTokenRegisterRequest
+		TokenKind  string `json:"tokenKind"`
+		ActivityID string `json:"activityId"`
+	}
 	if err := decodeJSONBody(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -841,6 +845,19 @@ func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request,
 	devToken, err := normalizeHexDeviceToken(req.DeviceToken)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tokenKind := strings.ToLower(strings.TrimSpace(req.TokenKind))
+	if tokenKind == "" {
+		tokenKind = PushTokenKindAlert
+	}
+	if !isValidPushTokenKind(tokenKind) {
+		writeError(w, http.StatusBadRequest, "invalid tokenKind (expected alert, live_activity_update, or live_activity_start)")
+		return
+	}
+	activityID := strings.TrimSpace(req.ActivityID)
+	if len(activityID) > 128 {
+		writeError(w, http.StatusBadRequest, "activityId cannot exceed 128 characters")
 		return
 	}
 
@@ -877,6 +894,8 @@ func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request,
 		existing.Platform = platform
 		existing.Environment = env
 		existing.DeviceName = devName
+		existing.TokenKind = tokenKind
+		existing.ActivityID = activityID
 		existing.UpdatedAt = now
 		if saveErr := s.db.Save(&existing).Error; saveErr != nil {
 			writeError(w, http.StatusInternalServerError, "failed to update push token")
@@ -898,6 +917,8 @@ func (s *Server) handleRegisterPushToken(w http.ResponseWriter, r *http.Request,
 		Platform:    platform,
 		Environment: env,
 		DeviceName:  devName,
+		TokenKind:   tokenKind,
+		ActivityID:  activityID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}

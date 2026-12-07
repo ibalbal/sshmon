@@ -28,11 +28,13 @@ type Config struct {
 	AdminUser           string
 	AdminPass           string
 	PublicServerURL     string
-	TrustedProxies      []string // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
-	AllowedOrigins      []string // Extra allowed browser origins (e.g. https://sshmon.com) from SSHMON_ALLOWED_ORIGINS
+	TrustedProxies      []string      // CIDR or IP list from SSHMON_TRUSTED_PROXIES; empty = trust none
+	AllowedOrigins      []string      // Extra allowed browser origins (e.g. https://sshmon.com) from SSHMON_ALLOWED_ORIGINS
 	MinPasswordLength   int           // Default 8 characters
 	RequireNodeApproval bool          // Opt-in quarantine for subsequent new devices (SSHMON_REQUIRE_NODE_APPROVAL=1); default false
 	GrantTicketTTL      time.Duration // Finite short TTL for signed offline GrantTickets (default 12h, hard cap 24h)
+	LicenseKey          string        // Optional Ed25519-signed offline AirTTY license key (AIRTTY_LICENSE_KEY)
+	LicensePublicKey    string        // Optional base64 Ed25519 public key for offline license verification (AIRTTY_LICENSE_PUBKEY)
 }
 
 // DefaultConfig returns production-ready defaults controllable by environment variables.
@@ -58,6 +60,8 @@ func DefaultConfig() Config {
 		MinPasswordLength:   envIntOrDefault("SSHMON_MIN_PASSWORD_LEN", defaultMinPasswordLength),
 		RequireNodeApproval: envBoolOrDefault("SSHMON_REQUIRE_NODE_APPROVAL", false),
 		GrantTicketTTL:      proto.DefaultGrantTicketTTL,
+		LicenseKey:          envOrDefault("AIRTTY_LICENSE_KEY", envOrDefault("SSHMON_LICENSE_KEY", "")),
+		LicensePublicKey:    envOrDefault("AIRTTY_LICENSE_PUBKEY", envOrDefault("SSHMON_LICENSE_PUBKEY", "")),
 	}
 }
 

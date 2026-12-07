@@ -7,14 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/ncruces/go-sqlite3/gormlite"
 	_ "github.com/ncruces/go-sqlite3/embed"
+	"github.com/ncruces/go-sqlite3/gormlite"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -422,6 +423,8 @@ type PushDeviceTokenModel struct {
 	Platform    string    `gorm:"type:varchar(32);not null;default:'ios'"`
 	Environment string    `gorm:"type:varchar(32);not null;default:'production'"`
 	DeviceName  string    `gorm:"type:varchar(128)"`
+	TokenKind   string    `gorm:"type:varchar(32);not null;default:'alert';index"`
+	ActivityID  string    `gorm:"type:varchar(128);not null;default:'';index"`
 	CreatedAt   time.Time `gorm:"not null"`
 	UpdatedAt   time.Time `gorm:"not null"`
 }
@@ -468,17 +471,17 @@ func (e *AlertEventModel) ToProto() proto.AlertEventInfo {
 }
 
 type PasskeyCredentialModel struct {
-	ID             string     `gorm:"primaryKey;type:varchar(64)"`
-	UserID         string     `gorm:"type:varchar(64);not null;index"`
-	CredentialID   string     `gorm:"type:varchar(512);uniqueIndex;not null"`
-	Name           string     `gorm:"type:varchar(128);not null"`
-	Algorithm      int        `gorm:"not null"`
-	PublicKeyB64   string     `gorm:"type:text;not null"`
-	SignCount      uint32     `gorm:"not null;default:0"`
-	AAGUID         string     `gorm:"type:varchar(64)"`
-	TransportsJSON string     `gorm:"type:text"`
-	BackupEligible bool       `gorm:"not null;default:false"`
-	BackupState    bool       `gorm:"not null;default:false"`
+	ID             string `gorm:"primaryKey;type:varchar(64)"`
+	UserID         string `gorm:"type:varchar(64);not null;index"`
+	CredentialID   string `gorm:"type:varchar(512);uniqueIndex;not null"`
+	Name           string `gorm:"type:varchar(128);not null"`
+	Algorithm      int    `gorm:"not null"`
+	PublicKeyB64   string `gorm:"type:text;not null"`
+	SignCount      uint32 `gorm:"not null;default:0"`
+	AAGUID         string `gorm:"type:varchar(64)"`
+	TransportsJSON string `gorm:"type:text"`
+	BackupEligible bool   `gorm:"not null;default:false"`
+	BackupState    bool   `gorm:"not null;default:false"`
 	LastUsedAt     *time.Time
 	LastUsedIP     string    `gorm:"type:varchar(64)"`
 	CreatedAt      time.Time `gorm:"not null"`
@@ -521,6 +524,136 @@ func (p *PasskeyCredentialModel) ToProto() proto.PasskeyInfo {
 		LastUsedIP:     p.LastUsedIP,
 		CreatedAt:      p.CreatedAt,
 	}
+}
+
+const sqliteReadPoolMaxOpenConns = 4
+
+func isSQLiteMemoryDSN(dsn string) bool {
+	trimmed := strings.TrimSpace(dsn)
+	lower := strings.ToLower(trimmed)
+	if trimmed == ":memory:" || strings.HasPrefix(lower, "file::memory:") {
+		return true
+	}
+	if strings.HasPrefix(lower, "file:") {
+		if qIdx := strings.IndexByte(trimmed, '?'); qIdx >= 0 {
+			if q, err := url.ParseQuery(trimmed[qIdx+1:]); err == nil {
+				if strings.EqualFold(q.Get("mode"), "memory") {
+					return true
+				}
+			}
+		}
+		if strings.Contains(lower, "mode=memory") {
+			return true
+		}
+	}
+	return false
+}
+
+func sqliteReadOnlyDSN(dsn string) string {
+	trimmed := strings.TrimSpace(dsn)
+	pragmas := []string{"busy_timeout(5000)", "query_only(ON)"}
+	if strings.HasPrefix(strings.ToLower(trimmed), "file:") {
+		base := trimmed
+		var q url.Values
+		if qIdx := strings.IndexByte(trimmed, '?'); qIdx >= 0 {
+			base = trimmed[:qIdx]
+			parsed, err := url.ParseQuery(trimmed[qIdx+1:])
+			if err == nil {
+				q = parsed
+			}
+		}
+		if q == nil {
+			q = url.Values{}
+		}
+		existing := q["_pragma"]
+		for _, p := range pragmas {
+			found := false
+			for _, ex := range existing {
+				if strings.EqualFold(ex, p) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				q.Add("_pragma", p)
+			}
+		}
+		return base + "?" + q.Encode()
+	}
+
+	slashPath := filepath.ToSlash(trimmed)
+	u := &url.URL{
+		Scheme: "file",
+		Path:   slashPath,
+	}
+	q := url.Values{}
+	for _, p := range pragmas {
+		q.Add("_pragma", p)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func closeGormDB(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
+		_ = sqlDB.Close()
+	}
+}
+
+// OpenDBPools opens the primary read/write database pool and, for SQLite file DSNs
+// (excluding :memory: and mode=memory), a dedicated read-only connection pool with
+// MaxOpenConns(4) and PRAGMA query_only = ON applied on every connection.
+// For MySQL or in-memory SQLite DSNs, readDB aliases writeDB.
+func OpenDBPools(dbDriver, dbDSN string) (writeDB *gorm.DB, readDB *gorm.DB, err error) {
+	driver := strings.ToLower(strings.TrimSpace(dbDriver))
+	if driver == "" {
+		driver = "sqlite"
+	}
+	effectiveDSN := dbDSN
+	if (driver == "sqlite" || driver == "sqlite3") && effectiveDSN == "" {
+		effectiveDSN = "./data/" + proto.DefaultDBFileName
+	}
+
+	writeDB, err = OpenDB(driver, effectiveDSN)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if (driver != "sqlite" && driver != "sqlite3") || isSQLiteMemoryDSN(effectiveDSN) {
+		return writeDB, writeDB, nil
+	}
+
+	gormCfg := &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	}
+	roDSN := sqliteReadOnlyDSN(effectiveDSN)
+	readDB, err = gorm.Open(gormlite.Open(roDSN), gormCfg)
+	if err != nil {
+		closeGormDB(writeDB)
+		return nil, nil, fmt.Errorf("open sqlite read-only pool: %w", err)
+	}
+	readSQLDB, sqlErr := readDB.DB()
+	if sqlErr != nil {
+		closeGormDB(readDB)
+		closeGormDB(writeDB)
+		return nil, nil, fmt.Errorf("sqlite read-only sql.DB: %w", sqlErr)
+	}
+	readSQLDB.SetMaxOpenConns(sqliteReadPoolMaxOpenConns)
+	readSQLDB.SetMaxIdleConns(sqliteReadPoolMaxOpenConns)
+	if err := readDB.Exec("PRAGMA query_only = ON;").Error; err != nil {
+		closeGormDB(readDB)
+		closeGormDB(writeDB)
+		return nil, nil, fmt.Errorf("sqlite read-only pragma query_only: %w", err)
+	}
+	if err := readDB.Exec("PRAGMA busy_timeout = 5000;").Error; err != nil {
+		closeGormDB(readDB)
+		closeGormDB(writeDB)
+		return nil, nil, fmt.Errorf("sqlite read-only pragma busy_timeout: %w", err)
+	}
+	return writeDB, readDB, nil
 }
 
 // OpenDB opens SQLite (with WAL + busy_timeout) or MySQL based strictly on dbDriver,
@@ -618,6 +751,11 @@ func OpenDB(dbDriver, dbDSN string) (*gorm.DB, error) {
 		&PushDeviceTokenModel{},
 		&AlertRuleConfigModel{},
 		&AlertEventModel{},
+		&WorkspaceModel{},
+		&SessionEventModel{},
+		&ApprovalModel{},
+		&NodeInboxCommandModel{},
+		&NotificationOutboxModel{},
 	); err != nil {
 		return nil, fmt.Errorf("auto-migrate schema: %w", err)
 	}

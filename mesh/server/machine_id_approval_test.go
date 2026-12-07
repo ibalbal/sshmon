@@ -70,6 +70,7 @@ func mustSignedRegister(t *testing.T, req proto.RegisterNodeRequest, priv ed2551
 
 func TestMachineID_DeduplicationLegacyCleanupCrossUserAndKeyRotation(t *testing.T) {
 	env := newTestEnv(t)
+	installTestTeamLicense(t, env.srv, 20)
 
 	// Register Alice (admin) and Bob (user)
 	var aliceAuth, bobAuth proto.AuthResponse

@@ -1,0 +1,64 @@
+# syntax=docker/dockerfile:1
+#
+# AirTTY Control Plane (airtty-server) — Self-Hosted Closed-Source Container Image (N5 / N9)
+#
+# Target footprint: 1 vCPU / 1 GB RAM (default P2P QUIC data plane; server handles auth,
+# signaling WS, dual-port STUN, redacted event inbox, APNs push outbox, and fallback E2EE relay).
+#
+# Build from repository root:
+#   docker build -f deploy/docker/Dockerfile.server -t airtty/server:latest .
+#
+# Runtime notes:
+#   - Mount a persistent volume at /data for SQLite (WAL with 1 writer + 4 read-only connections)
+#     or configure SSHMON_DB_DRIVER=mysql with SSHMON_DB_DSN for Team/Enterprise deployments.
+#   - Pass AIRTTY_LICENSE_KEY (+ AIRTTY_LICENSE_PUBKEY if overridden) to unlock > 5 nodes.
+#   - Listening directly on 443 as nonroot requires CAP_NET_BIND_SERVICE and TLS cert/key files
+#     (SSHMON_TLS_CERT / SSHMON_TLS_KEY), or terminate TLS at a reverse proxy (e.g. Caddy on 443).
+
+FROM --platform=$BUILDPLATFORM golang:1.24 AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG AIRTTY_VERSION=dev
+
+WORKDIR /src/mesh
+
+COPY mesh/go.mod mesh/go.sum ./
+RUN go mod download
+
+COPY mesh/ ./
+
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -mod=readonly -trimpath -ldflags="-s -w" \
+    -o /out/airtty-server ./server/cmd/sshmon-server && \
+    mkdir -p /out/data && chmod 0700 /out/data
+
+FROM gcr.io/distroless/static:nonroot
+
+LABEL org.opencontainers.image.title="airtty-server" \
+      org.opencontainers.image.description="AirTTY lightweight mesh control plane (1 vCPU / 1 GB RAM footprint)" \
+      org.opencontainers.image.licenses="LicenseRef-AirTTY-Proprietary" \
+      com.airtty.min-resources="1 vCPU, 1 GiB RAM"
+
+COPY --from=builder /out/airtty-server /usr/local/bin/airtty-server
+COPY --from=builder --chown=65532:65532 /out/data /data
+COPY THIRD_PARTY_NOTICES.md /usr/share/doc/airtty/THIRD_PARTY_NOTICES.md
+
+ENV SSHMON_LISTEN=:443 \
+    SSHMON_DB_DRIVER=sqlite \
+    SSHMON_DB_DSN=/data/airtty.db \
+    SSHMON_STUN_PORT_1=3478 \
+    SSHMON_STUN_PORT_2=3479 \
+    SSHMON_UDP_RELAY_PORT=3480
+
+VOLUME ["/data"]
+
+# 443/tcp  : HTTPS API, /ws/signal, /relay (fallback WSS relay)
+# 3478/udp : Primary STUN port (RFC 5389)
+# 3479/udp : Secondary STUN port (dual-port NAT mapping detection)
+# 3480/udp : Optional stateless SMUR UDP fallback relay
+EXPOSE 443/tcp 3478/udp 3479/udp 3480/udp
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/usr/local/bin/airtty-server"]

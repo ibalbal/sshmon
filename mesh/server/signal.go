@@ -27,11 +27,19 @@ func (h *SignalHub) newUpgrader() websocket.Upgrader {
 	}
 }
 
+type signalApprovalDecisionEnvelope struct {
+	Type      string                 `json:"type"`
+	ToNodeID  string                 `json:"toNodeId"`
+	CommandID string                 `json:"commandId"`
+	Decision  ApprovalCommandPayload `json:"decision"`
+	Timestamp int64                  `json:"timestamp"`
+}
+
 type signalConn struct {
 	nodeID    string
 	userID    string
 	ws        *websocket.Conn
-	sendCh    chan proto.SignalEnvelope
+	sendCh    chan any
 	closeCh   chan struct{}
 	closeOnce sync.Once
 
@@ -47,7 +55,7 @@ func newSignalConn(nodeID, userID, nodeName string, allowHostMetrics bool, pendi
 		nodeID:           nodeID,
 		userID:           userID,
 		ws:               ws,
-		sendCh:           make(chan proto.SignalEnvelope, 128),
+		sendCh:           make(chan any, 128),
 		closeCh:          make(chan struct{}),
 		nodeName:         nodeName,
 		allowHostMetrics: allowHostMetrics,
@@ -106,13 +114,17 @@ func (c *signalConn) setMetricsRateIfChanged(rate int) bool {
 }
 
 func (c *signalConn) Send(env proto.SignalEnvelope) bool {
+	return c.SendRaw(env)
+}
+
+func (c *signalConn) SendRaw(msg any) bool {
 	select {
 	case <-c.closeCh:
 		return false
 	default:
 	}
 	select {
-	case c.sendCh <- env:
+	case c.sendCh <- msg:
 		return true
 	case <-c.closeCh:
 		return false
@@ -223,6 +235,23 @@ func (h *SignalHub) SendToNode(nodeID string, env proto.SignalEnvelope) bool {
 		return false
 	}
 	return c.Send(env)
+}
+
+// SendApprovalDecision pushes a signed approval decision envelope to an online approved node.
+func (h *SignalHub) SendApprovalDecision(nodeID, commandID string, decision ApprovalCommandPayload, now time.Time) bool {
+	h.mu.RLock()
+	c := h.conns[nodeID]
+	h.mu.RUnlock()
+	if c == nil || c.isPendingApproval() {
+		return false
+	}
+	return c.SendRaw(signalApprovalDecisionEnvelope{
+		Type:      "approval_decision",
+		ToNodeID:  nodeID,
+		CommandID: commandID,
+		Decision:  decision,
+		Timestamp: now.UTC().Unix(),
+	})
 }
 
 func (h *SignalHub) DisconnectNode(nodeID string) {
@@ -359,6 +388,9 @@ func (h *SignalHub) ServeWS(w http.ResponseWriter, r *http.Request) {
 				IntervalSeconds: recRate,
 			})
 		}
+	}
+	if !node.PendingApproval {
+		h.srv.flushNodeInboxToWS(user.ID, nodeID, sc, now)
 	}
 
 	h.mu.Lock()

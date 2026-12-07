@@ -372,6 +372,16 @@ func (s *Server) handleRegisterNode(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 
+	var totalActiveNodes int64
+	if err := s.db.Model(&NodeModel{}).Count(&totalActiveNodes).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "database error")
+		return
+	}
+	if err := s.CheckLicenseNodeQuota(int(totalActiveNodes)); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return
+	}
+
 	// Default PendingApproval = false; quarantine subsequent new devices ONLY when opt-in
 	// server flag/env (SSHMON_REQUIRE_NODE_APPROVAL=1) or per-user RequireNodeApproval is enabled,
 	// and never re-quarantine a PoP-verified replacement of an already-approved same-machineId node.
@@ -705,6 +715,9 @@ func (s *Server) deleteNodeAndCascade(node *NodeModel) error {
 			return err
 		}
 		if err := tx.Where("node_id = ?", node.ID).Delete(&ShareCodeModel{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("target_node_id = ?", node.ID).Delete(&NodeInboxCommandModel{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&NodeModel{}, "id = ?", node.ID).Error
