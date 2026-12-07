@@ -1,0 +1,7 @@
+{
+  "session_id": "sess-claude-001",
+  "transcript_path": "/Users/dev/.claude/projects/airtty/sess-claude-001.jsonl",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Implement the Claude Code thin adapter under mesh/agent/adapters/claude/"
+}

@@ -1,0 +1,20 @@
+{
+  "session_id": "sess-claude-001",
+  "transcript_path": "/Users/dev/.claude/projects/airtty/sess-claude-001.jsonl",
+  "cwd": "/Users/dev/workspace/airtty",
+  "permission_mode": "default",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_01BashPush987654",
+  "tool_input": {
+    "command": "git push origin feature/m1a-claude-adapter",
+    "description": "Push branch to remote origin"
+  },
+  "permission_suggestions": [
+    {
+      "type": "toolAlwaysAllow",
+      "tool": "Bash",
+      "ruleContent": "git push:*"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "session_id": "sess-claude-001",
+  "transcript_path": "/Users/dev/.claude/projects/airtty/sess-claude-001.jsonl",
+  "cwd": "/Users/dev/workspace/airtty",
+  "permission_mode": "plan",
+  "hook_event_name": "PermissionRequest",
+  "tool_name": "ExitPlanMode",
+  "tool_use_id": "toolu_01ExitPlan123456",
+  "tool_input": {
+    "plan": "# Implement Claude Code Adapter\n\n1. Embed manifest.json\n2. Isolate settings via --settings tmpfile\n3. Run offline -race tests",
+    "allowedPrompts": [
+      {
+        "tool": "Bash",
+        "prompt": "run go test in mesh/"
+      },
+      {
+        "tool": "Bash",
+        "prompt": "run gofmt on adapter files"
+      }
+    ],
+    "launchSwarm": false,
+    "teammateCount": 0
+  }
+}

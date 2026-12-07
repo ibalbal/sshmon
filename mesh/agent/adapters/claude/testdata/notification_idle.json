@@ -1,0 +1,9 @@
+{
+  "session_id": "sess-claude-001",
+  "transcript_path": "/Users/dev/.claude/projects/airtty/sess-claude-001.jsonl",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "Notification",
+  "title": "Claude Code",
+  "message": "Claude is waiting for your input",
+  "notification_type": "idle_prompt"
+}

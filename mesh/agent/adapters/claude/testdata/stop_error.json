@@ -1,0 +1,7 @@
+{
+  "session_id": "sess-claude-001",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "error": "Upstream request aborted after rate limit with token sk-ant-api03-FAKEKEY1234567890"
+}

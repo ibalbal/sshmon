@@ -1,0 +1,14 @@
+{
+  "session_id": "sess-claude-001",
+  "transcript_path": "/Users/dev/.claude/projects/airtty/sess-claude-001.jsonl",
+  "cwd": "/Users/dev/workspace/airtty",
+  "permission_mode": "default",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Edit",
+  "tool_use_id": "toolu_01EditFile444555",
+  "tool_input": {
+    "file_path": "/Users/dev/workspace/airtty/mesh/agent/adapters/claude/adapter.go",
+    "old_string": "const proprietarySourceLine = \"DO_NOT_LEAK_OLD_SOURCE\"",
+    "new_string": "const proprietarySourceLine = \"DO_NOT_LEAK_NEW_SOURCE\""
+  }
+}

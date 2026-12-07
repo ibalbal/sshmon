@@ -1,0 +1,72 @@
+{
+  "id": "claude",
+  "agentKind": "claude",
+  "displayName": "Claude Code",
+  "binaryName": "claude",
+  "minVersion": "2.1.0",
+  "probeArgs": ["--version"],
+  "versionRegex": "v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)",
+  "transportMode": "http_hook",
+  "timeoutUnit": "s",
+  "defaultTimeoutSec": 600,
+  "timeoutCeilingSec": 600,
+  "isolationMethod": "cli_settings_tmpfile",
+  "capabilities": {
+    "blockingApproval": true,
+    "readOnlyEvents": true,
+    "supportsWorkspaceScope": true,
+    "supportsSessionResume": true,
+    "failModeOnTimeout": "fail_open"
+  },
+  "defaultRiskRules": [
+    {
+      "ruleId": "claude.read",
+      "toolPattern": "Read",
+      "actionKind": "read",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "claude.search",
+      "toolPattern": "Glob|Grep|LS",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "claude.edit",
+      "toolPattern": "Edit|MultiEdit|Write|NotebookEdit",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "claude.bash",
+      "toolPattern": "Bash",
+      "actionKind": "shell",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "claude.plan_exit",
+      "toolPattern": "ExitPlanMode",
+      "actionKind": "plan",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "claude.web",
+      "toolPattern": "WebFetch|WebSearch",
+      "actionKind": "network",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "claude.mcp",
+      "toolPattern": "mcp__*",
+      "actionKind": "mcp",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    }
+  ]
+}
