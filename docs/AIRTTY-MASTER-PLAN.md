@@ -1,6 +1,6 @@
 # AirTTY（原 SSHMon）vNext 重启总方案：本机优先、跨机原生的终端与 AI 多智能体工作台
 
-> **文档状态**：权威总规划 **v4.1（AirTTY 终稿基线）**（2026-12-07，**已锁定 D1–D5 + N1–N10 全部 15 项决策**）｜**审计基线**：`main` @ `71173fb`（`0.7.0` / Build 28，见 [Base.xcconfig](../Config/Base.xcconfig#L2-L6)）  
+> **文档状态**：权威总规划 **v4.1（AirTTY 终稿基线）**（2026-12-07，**已锁定 D1–D5 + N1–N11 全部 16 项决策**）｜**审计基线**：`main` @ `71173fb`（`0.7.0` / Build 28，见 [Base.xcconfig](../Config/Base.xcconfig#L2-L6)）  
 > **命名约定**：产品启用全新独立**暂定品牌名 `AirTTY`（Provisional）** — 产品/目录名 `AirTTY`、CLI/Bundle ID/配置/协议前缀 `airtty`、环境变量前缀 `AIRTTY`、共享码前缀 `AT-XXXX-XXXX`（npm 存在邻近包 `airtty-mcp` 黄灯预警，详见第 8.2 节）。所有品牌标识符在 M0 集中收口至 `xcconfig` 与 Go 常量，若 M2 公开前商标/域名核查受阻可低成本机械切换；涉及基线 `71173fb` 既有源码路径、符号与旧协议字面量时保留 `sshmon` / `SSHMon` / `SM-XXXX-XXXX`。  
 > **替代声明**：本文正式**统一并取代**仓库内四份过时或冲突的规划文档 — [SSHMON-MASTER-PLAN.md](archive/planning/SSHMON-MASTER-PLAN.md)、[ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md)（**已废弃/归档，不再作为活跃依赖，不进行任何 Orca 集成**）、[SSHMON-ROADMAP.html](archive/planning/SSHMON-ROADMAP.html) 与 [PRODUCT.md](archive/legacy-0.6/PRODUCT.md)。  
 > **代码规模基线**：Go 核心 `mesh/` 非测试源码 **50,212 LOC**（106 文件；含 `*_test.go` 共 152 文件 / **73,281 LOC**，Go 1.24 / `quic-go v0.50.0`）；Swift 源码 **693 文件 / 151,024 LOC**（含自定义 `SwiftTerm` **38,899 LOC**）；主仓 Windows 客户端 `windows/src/` 非测试 **45,849 LOC** C#（75 文件；含 `tests/` 共 86 文件 / **48,303 LOC**，.NET 8 WPF）。
@@ -50,6 +50,7 @@
 | **N8 · `AirTTY Autopilot` 与分级自动审批** | **一句话自动编排 + 分级自动审批免守候** | M1a 合入**分级自动审批引擎**（`+0.5w`）；M2 前移 **`Autopilot Lite`**（`+0.5–1w`：拆任务 + 摘要交接 + 2–3 次自愈重试 + 统一验收卡）；M4 聚焦可视化 DAG / 热交接 / AIOps（`-0.5–1w`） |
 | **N9 · 三层零强制安装远程连接** | **SSH 零安装 + 局域网 `SMLD` + 跨网单文件 `airtty-netd`** | 局域网/公网/跳板机远程免装（Mac 在线经 SSH `-R` 回传审批）；跨网/NAT 仅装单文件静态 Go 二进制；`airtty-server` 极轻（1 vCPU / 1 GB RAM） |
 | **N10 · 零系统网络侵入** | **AI 流量 100% 原生直出，绝不建 TUN / 改系统网络** | 所有 Agent CLI 原生复用宿主网络、系统代理、Clash/sing-box 或企业 VPN（绝不劫持/修改 `HTTP_PROXY`/`HTTPS_PROXY`）；`airtty-netd` 仅承载加密应用层链路，仅 `airtty hook-bridge` 自身 `127.0.0.1` HTTP 客户端绕过代理 |
+| **N11 · 暂缓 Windows GUI** | **专注 Apple 端 + Go 核心；`windows/` 移入 Post-M5 Backlog** | `windows/` WPF GUI 保留完整但**冻结**，移出活跃 M5 路线图；**不以 Windows 实机 TUN Bypass 测试阻塞 M0/M1/M2 门控**；100% 聚焦 macOS + iOS/iPadOS + Go `airtty-netd`/`airtty-server`（仅在低成本时顺手保持 `GOOS=windows` 编译通过） |
 
 ### 1.2 为什么此前三版规划都不够打？
 
@@ -994,7 +995,7 @@ sequenceDiagram
 | **M3 · 原生轻量 Diff 审查 + 行级批注 + PR/CI（`1.2`）** | 3–4 周 | 2.5–3 周 | 2.5–3 周 | **2.5–3 周** | `0` | **`-0.5 ~ -1 周`** | 砍掉 Orca 只读 CLI 适配器；原生 Diff 视图无缝承接 `Autopilot` 统一验收摘要合并 Diff |
 | **M4 · 可视化跨机 DAG + 热交接 + AIOps Bots（`1.5`）** | 4–5 周 | 3.5–4.5 周 | 3.5–4.5 周 | **3–3.5 周** | **`-0.5 ~ -1 周`** | **`-1 ~ -1.5 周`** | 核心 Planner / 上游交接 / 自愈重试已前移 M2；**M4 收窄聚焦**完整可视化跨机 DAG 图、长任务跨机热交接、Cron/Webhook/告警触发 AIOps Bots；N4 左栏底部默认折叠区 + 顶栏切换开关 |
 | **合计 `M0–M4`（完整多机编排闭环）** | **16–19 周** | **14–16 周** | **15–17.5 周** | **15.5–18 周** | **`+0.5 周`** | **`-0.5 ~ -1 周`** | 精确核算：`2 + (4–5) + (4–4.5) + (2.5–3) + (3–3.5) = 15.5–18 周`；M2/M4 前移精确抵消，净增仅 M1a 分级自动审批与契约测试 `+0.5 周` |
-| **M5 · Windows GUI + 可选 ACP 视图 + Team（`2.0`）** | 持续迭代 | 持续迭代 | 持续迭代 | **持续迭代** | — | — | ACP 仍仅作 `AirTTY Agent Protocol v1` 背后可选底层传输，上层零耦合 |
+| **M5 · 可选 ACP 视图 + Team（`2.0`）** | 持续迭代 | 持续迭代 | 持续迭代 | **持续迭代** | — | — | ACP 仍仅作 `AirTTY Agent Protocol v1` 背后可选底层传输，上层零耦合；**`windows/` WPF GUI 按 N11 冻结并移入 Post-M5 Backlog** |
 
 *工期假设与缓冲说明：1 名熟悉本仓库的主程 + AI 编程辅助，实际以每阶段 Go/No-Go 门控为准。若 M1b 中 `codex` / `gemini` 实机冒烟遇 Hook 阻断缺陷需在适配器内部提前切换官方 `codex app-server` 或 `gemini --acp` 底层传输，M1b 上界可能延长 `+0.5 周`（对应 M1 `4–5.5 周`、`M0–M2` `10–12 周`、`M0–M4` `15.5–18.5 周`）；且 M1a（3 个本机已装 CLI + 分级自动审批引擎）验收后即可解除 M2 联调阻塞。*
 
@@ -1003,7 +1004,7 @@ sequenceDiagram
 #### **M0 · 底座安全、测试收口与品牌标识切换（2 周｜发布 `0.8.0` 稳定基线）**
 - **核心改动**：
   - **P0 安全修复**：[daemon.go](../mesh/netd/daemon.go#L771-L773) `AllowHostPTY` 关闭补全 `ptyManager.CloseAll()`；实现 `revocations.json` 持久化与 `GrantTicket` 短 TTL 自动续签（[server.go](../mesh/server/server.go#L630)）。
-  - **稳定与测试收口**：根治 [HANDOFF.md](../HANDOFF.md#L21-L43) 5 项 `netd` 竞态失败与 `SSHMonSSHMacTests` `SIGPIPE(141)`；补齐 Windows TUN Bypass 三场景实机验收记录。
+  - **稳定与测试收口**：根治 [HANDOFF.md](../HANDOFF.md#L21-L43) 5 项 `netd` 竞态失败与 `SSHMonSSHMacTests` `SIGPIPE(141)`（**按 N11 锁定，Windows 实机 TUN Bypass 三场景测试不阻塞 M0/M1/M2 门控**）。
   - **一次性暂定品牌标识切换与集中常量化（D1 + D4 + N1 锁定）**：按第 8.2 节清单切换为暂定品牌 **`AirTTY`** — 显示名 `AirTTY`、Bundle ID（`com.airtty.*`）、App Group（`$(TEAM_ID).com.airtty.shared` / `group.com.airtty.ios`）、Keychain（`$(AppIdentifierPrefix)com.airtty.ios.shared`）、URL scheme（`airtty://`）、共享码前缀（`AT-XXXX-XXXX`）、`Application Support/AirTTY/`、Bonjour `_airtty-mesh._udp`、ALPN `airtty-mesh/1`、CLI/Daemon 二进制名（`airtty` / `airtty-netd` / `airtty-server`）及 `AIRTTY_*` 环境变量；**全部集中定义于 `Config/Base.xcconfig` 与 `mesh/proto/brand.go`**，确保 M2 公开前如需换名仅需低成本机械替换；移除 [MacInProcessCoreBridge.swift](../App/macOS/App/MacInProcessCoreBridge.swift#L36-L39) 旧路径迁移代码（`migrateLegacyMeshStateIfNeeded`）。
   - **去重与存储骨架**：在 `SSHMonCore` 合并重复的 `TerminalSnippetStore`（移除 `MobileSnippetVault`）与共享 `TerminalScreenActivityProbe`（移除 `MobileAICLIActivityDetector` 并修复 5 项缺陷）；在 `SSHMonPersistence` 新建 `WorkspaceStore.sqlite`（零旧数据迁移代码）；保留并重命名仍在活跃使用的 `WatchCatalog.swift` → **`HostSnapshotCatalog.swift`**（详见第 8.4 节）。
   - **仓库瘦身与脱敏（N2 锁定方案 A）**：先打 **`archive/pre-vnext-legacy`** git tag，随后彻底删除 `channel-core/`（14,837 LOC）、`watch-agent/`（418 LOC）、`experiments/`（17 文件）、`assets/watch/`（**2.74 MiB**），并将本地 `.gitignore` 嵌套仓 `sshmon-windows/`（`src/` 6,114 LOC / 含测试 6,295 LOC）移出工作树；清理根目录 21 份文档至 `docs/archive/`（`ORCA-INTEGRATION-PLAN.md` 标为废弃归档）；脱敏 `IOS-WATCH-REDESIGN.md` 及 8 个已跟踪测试/部署文件中的 `139.224/16` 公网 IP（含 `WINDOWS-TUN-BYPASS-REVIEW.md`）；更新 `mesh/CONTRACT.md`、清理 `mesh/go.mod` 残留驱动。
@@ -1064,9 +1065,9 @@ sequenceDiagram
   - **定时（Cron）/ Webhook / 告警驱动 AIOps 只读排障 Bots**：双向 Webhook（出站 Slack/飞书/钉钉/通用 + 入站 GitHub/Sentry HMAC 触发器）+ 定时巡检触发 + 平面 `SOUL.md` / `MEMORY.md`；严格 `NodeSelfPolicy.AllowReadOnlyTriageAgent` 签名授权与只读命令白名单。
 - **量化验收 & Go/No-Go**：5 节点跨机可视化 DAG 跑通（含 1 个手机 DecisionGate 放行）；长任务 Mac → 远端 Tier 3 节点热交接成功续跑；AIOps 排障 Agent 注入写命令/危险命令被白名单 **100% 拦截**；同一告警持续抖动 1 小时仅触发 **1 次**自动排障（冷却去重生效）。
 
-#### **M5 · 生态深化、Windows 对齐与 Team 治理（持续迭代｜`2.0`）**
+#### **M5 · 生态深化与 Team 治理（持续迭代｜`2.0`）**
 - **核心改动**：
-  - Windows `windows/`（WPF）工作台 GUI 对齐（统一节点/工作区/终端树、多端 PTY 协议帧、脱离 `--watch-ppid`、ConPTY `AgentAdapter`）。
+  - **（已移入 Post-M5 Backlog｜N11 锁定）** `windows/` WPF 桌面 GUI 客户端保持原样**完整冻结**，退出活跃 M5 路线图；当前 100% 聚焦 macOS + iOS/iPadOS + Go `airtty-netd`/`airtty-server`（仅在低成本时顺手保持 `GOOS=windows` 编译检查）。待 Post-M5 视需求再启动 GUI 对齐（统一节点/工作区/终端树、多端 PTY 协议帧、脱离 `--watch-ppid`、ConPTY `AgentAdapter`）。
   - 渐进评估可选结构化只读视图与 Headless 调度后端：在 `AgentAdapter` 内部按需启用官方二进制原生内置的开放标准 **ACP（`gemini --acp` / `agy acp` / `opencode acp`）**、`codex app-server` 与 Claude `stream-json` 作为底层传输 — **始终通过 `AirTTY Agent Protocol v1` 隔离，绝不让上层核心直接耦合 ACP**，保持终端为主的一体化体验。
   - 团队版能力：RBAC 审计日志、共享码会话只读围观/协作审批、私有中继多区域集群部署包、MySQL 高可用指南。
   - 可选沙箱容器/VM 后端（Docker / Devcontainer / Apple `Virtualization.framework`）与 Slack/Linear 双工连接器。
@@ -1202,7 +1203,7 @@ sequenceDiagram
 | **远程审批 / 分级自动审批误放行与安全责任** | 中 | 极高 | 默认 Approve-first + 硬编码不可绕过的 **Tier C 高危红线**（`git push`/破坏性 `rm`/部署发布/密钥生产配置/超预算，推 `AI_APPROVAL_HIGH_RISK` 锁屏无 `APPROVE_ONCE`）；仓库 `airtty.yaml` 的 `autoApproval.allow` 变更必须经 SHA-256 `TrustedConfigHash` 确认（高危通配符标红）；超时 5min 主动显式拒绝（早于 CLI fail-open）；Ed25519 私钥签名 + 完整 `ApprovalLog`（含 `auto_policy` 规则 ID） |
 | **`Autopilot` 自愈重试失控（死循环烧 Token）** | 中 | 中 | **N8 有界重试与熔断**：单子任务默认 `maxRetries = 2–3` 次、单 Run 默认 `maxRunMinutes = 45` 分钟与可选预算上限；连续相同错误指纹提前终止重试并转人工 `DecisionGate` 通知 |
 | **官方中继带宽滥用与合规成本** | 中 | 高 | 已有 P2P CGNAT 优先打洞（绝大部分流量不走中继）+ 每用户无锁 GCRA 令牌桶（`SMUR`）与 `DefaultRelayKbpsCap`（[models.go](../mesh/server/models.go#L351)）；Free 档限低速兜底中继，Pro/Team 按档位配额 |
-| **单人/小团队战线过长（四端+后端+5 CLI）** | 高 | 高 | 严格顺序执行 M0–M5 门控，M1 拆 **M1a（3 个已装 CLI）+ M1b（2 个待装 CLI）** 隔离风险；**M1–M3 聚焦 macOS Direct + iOS/iPadOS + Go `netd`/server**；Windows GUI 延至 M5（先享 `netd.exe` 被控能力）；已砍掉 Orca 集成与老版本兼容分支；坚决拒绝 Monaco / Chromium / 插件市场 / Watch |
+| **单人/小团队战线过长（多端+后端+5 CLI）** | 高 | 高 | 严格顺序执行 M0–M5 门控，M1 拆 **M1a（3 个已装 CLI）+ M1b（2 个待装 CLI）** 隔离风险；**按 N11 100% 聚焦 macOS Direct + iOS/iPadOS + Go `netd`/server**，`windows/` WPF GUI 保持完整冻结并移入 Post-M5 Backlog（不以 Windows 实机测试阻塞 M0/M1/M2）；已砍掉 Orca 集成与老版本兼容分支；坚决拒绝 Monaco / Chromium / 插件市场 / Watch |
 | **热点文件贴顶与 Swift 6 / 测试负债** | 中 | 中 | M0 先清 `HANDOFF.md` 竞态与 `SIGPIPE`；M1 前对 490+ 行热点文件做纯机械拆分；用 `check-apple-standards.sh` 自动卡控新代码 |
 | **暂定品牌 `AirTTY` 撞名与 `sun_path` 上限** | 中 | 中 | 公开快查发现 npm 邻近包 **`airtty-mcp` v0.3.11**（黄灯）；M0 将全部标识符集中至 `xcconfig` / Go 常量，M2 公开前完成 WHOIS/App Store/商标核查，受阻即可低成本切换备选短名单；`AirTTY` 仅 `6B`（固定 `53B`，用户名余量 `50B`）且含 `< 100B` 自动路径降级 |
 | **国际化本地化缺口（面向海外市场）** | 高 | 中 | 现网 macOS 缺 187 条 `en`、iOS 仅 73 个 key；M2 公开首发前将双语覆盖率作为硬门禁（`en` 缺失 = 0） |
@@ -1237,7 +1238,7 @@ sequenceDiagram
 
 ### 9.3 决策归档与 M0 开工前置动作
 
-#### 9.3.1 统一决策归档表（D1–D5 + N1–N10，全部 15 项已锁定）
+#### 9.3.1 统一决策归档表（D1–D5 + N1–N11，全部 16 项已锁定）
 
 | # | 决策项 | 最终锁定结论 | 生效阶段 | 状态 |
 | :-: | --- | --- | :---: | :---: |
@@ -1256,11 +1257,12 @@ sequenceDiagram
 | **N8** | **`AirTTY Autopilot` 与分级自动审批** | **“人用 AI，不是 AI 用人”默认零摩擦编排**：一句话目标 → 简单直跑 / 多模块 **1 张紧凑计划卡** → 自动建 Worktree 与上游摘要+diff+测试输出交接 → **2–3 次有界自愈重试** → **1 份统一验收摘要**（单终端为逃生舱，手动分屏保留）；配套 **分级自动审批策略引擎**（常规只读/搜索/格式化/单测/白名单构建自动放行并审计，仅高危/歧义升级）。**工期前移**：M1a 加自动审批（`+0.5w`）、M2 前移 `Autopilot Lite`（`+0.5–1w`）、M4 收窄聚焦可视化 DAG / 热交接 / AIOps（`-0.5–1w`），`M0–M2 = 10–11.5w`、`M0–M4 = 15.5–18w` | M1a / M2 / M4 | **已锁定** |
 | **N9** | **三层零强制安装远程连接** | **Tier 1** 局域网/公网/跳板机 **远程零安装**（SSH 直连 + Mac 在线经 SSH `-R` 反向隧道回传审批）；**Tier 2** 局域网双端已装 AirTTY 走 **零服务端 `SMLD` 组播自动发现**（`lan_discovery.go`）；**Tier 3** 跨局域网/NAT 仅装 **单文件静态 Go `airtty-netd`**（零 Node/Python/Docker 依赖，解锁 CGNAT 打洞/0ms 热迁移/12h PTY/GPU/合盖离线续跑/APNs）；**`airtty-server` 极轻**（单文件 Go + SQLite/MySQL，默认 P2P 直连，**1 vCPU / 1 GB RAM** 可跑） | M1–M2 | **已锁定** |
 | **N10** | **零系统网络侵入 / AI 流量原生直出** | 所有 Agent CLI **100% 沿用宿主原生网络 / 系统代理 / Clash / sing-box / 企业 VPN**（`HTTP_PROXY`/`HTTPS_PROXY` 绝不修改或劫持）；AirTTY **永不创建系统级 TUN / 虚拟网卡，永不修改 OS 路由表、DNS、系统代理或防火墙规则**（`tun_bypass*.go` 仅只读探测物理网卡并仅绑定 `airtty-netd` 自身 P2P UDP 打洞 socket 以与 Clash/sing-box TUN 共存）；`airtty-netd` 严格仅承载加密 app-to-app 链路（PTY、SFTP、Hook 审批/事件、遥测快照、显式单端口转发）；**仅 `airtty hook-bridge` 自身 `127.0.0.1` HTTP 客户端禁用 `http.ProxyFromEnvironment`**，避免本地回调被代理劫持且不篡改 Agent CLI 环境变量 | 全局 | **已锁定** |
+| **N11** | **暂缓 Windows GUI，专注 Apple 端** | 将 `windows/` WPF GUI 客户端**移出活跃 M5 路线图、转入 Post-M5 Backlog**（保留 `windows/` 目录完整但冻结，不删代码、不做同步 GUI 改版）；**绝不以 Windows 实机 TUN Bypass 测试阻塞 M0/M1/M2 门控**；全队 100% 聚焦 **macOS + iOS/iPadOS + Go `airtty-netd`/`airtty-server`**（仅在改动极低成本时顺手保持 `GOOS=windows` 编译通过） | 全局（Post-M5） | **已锁定** |
 
 #### 9.3.2 M0 开工前仅剩的 3 个轻量确认 / 实机前置动作
 
 *（全部架构与产品决策已拍板收口，无需继续讨论即可启动 M0 第一批 PR。）*
 
 1. **确认 Apple 签名与 Team ID 凭据**：准备 `com.airtty.*`（及 `$(TEAM_ID).com.airtty.shared` / `group.com.airtty.ios`）对应的 Developer ID 公证证书与 iOS APNs/App Group 配置，随 M0 集中写入 `Config/Base.xcconfig` 与 `mesh/proto/brand.go`。
-2. **补齐 2 个待装 CLI 与 Windows 实机测试环境（不阻塞 M0 启动）**：本机 `claude 2.1.337`、`agy 1.5.25`、`opencode 1.18.15` 已就绪；在进入 M1b 前安装 `codex` 与 `gemini` 并确认登录态，同时安排 Windows 实机勾选 TUN Bypass 三场景（PPPoE / Clash TUN / sing-box `strict_route`）。
+2. **补齐 2 个待装 CLI（不阻塞 M0 启动）**：本机 `claude 2.1.337`、`agy 1.5.25`、`opencode 1.18.15` 已就绪；在进入 M1b 前安装 `codex` 与 `gemini` 并确认登录态（**按 N11 锁定，Windows 实机 TUN Bypass 三场景测试已降级为非阻塞项，随 `windows/` GUI 冻结至 Post-M5 Backlog**）。
 3. **安排 `AirTTY` 公开前品牌终验（不阻塞 M0/M1，最晚 M2 首发前）**：人工直查 `airtty-mcp` 活跃度、`airtty.{dev,app,io,com}` WHOIS、`github.com/airtty`、App Store Connect 名称与 USPTO/CNIPA 商标；若存在不可接受冲突，通过集中常量一键切至第 8.2 节备选短名单。
