@@ -25,7 +25,7 @@ final class AppModel {
     var restoreHostIDs: Set<UUID> = []
     var credentialMessage = ""
     var isUpdatingServers = false
-    var stripVisible = true
+    var stripVisible = false
     var stripOpacity: Double = 0.96
     var stripAppearance: PanelAppearance = .dark
     var appAppearance: PanelAppearance = .dark
@@ -46,7 +46,6 @@ final class AppModel {
     @ObservationIgnored let presenter = AuthenticationPresenter()
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
-    @ObservationIgnored var panels: [UUID: FloatingPanelController] = [:]
     var workspaceWindows: [WorkspaceWindowController] = []
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [UUID: SSHSFTPSession] = [:]
@@ -152,7 +151,7 @@ final class AppModel {
         let savedDock = isDemo ? nil : defaults.data(forKey: "dock.preferences.v1")
         dockPreferences = savedDock.flatMap { try? JSONDecoder().decode(MonitorDockPreferences.self, from: $0) } ?? MonitorDockPreferences()
         dockPreferences.sanitize()
-        stripVisible = isDemo || savedDock == nil || (defaults.object(forKey: "strip.visible.v1") as? Bool ?? true)
+        stripVisible = defaults.object(forKey: "strip.visible.v1") as? Bool ?? false
         if !isDemo {
             detachedHostIDs = Set((defaults.stringArray(forKey: "panel.detached.v2") ?? []).compactMap(UUID.init(uuidString:)))
                 .intersection(Set(servers.map(\.id)))
@@ -302,25 +301,8 @@ final class AppModel {
                 self?.portForwardStatusesByServer[serverID] = statuses
             }
         )
-        let panel = FloatingPanelController(model: state)
-        panel.hostStateProvider = { [weak self] hostID in self?.states[hostID] }
-        panel.availableServersProvider = { [weak self] in self?.orderedDockServers ?? [] }
-        panel.createAdditionalTabProvider = { [weak self] hostID in self?.createAdditionalTerminalSession(for: hostID) }
-        panel.openServerTabProvider = { [weak self] hostID in self?.terminalSession(for: hostID) }
-        panel.sftpSessionProvider = { [weak self] hostID in self?.sftpSession(for: hostID) }
-        panel.activateTabProvider = { [weak self] tabID in self?.setActiveTerminalTab(tabID) }
-        panel.removeUnusedTabProvider = { [weak self] tabID in self?.removeIdleDuplicateSessionIfUnused(tabID) }
-        panel.onTerminalCollapsed = { [weak self] in self?.strip?.collapseTerminal(for: server.id) }
-        panel.onSFTPCollapsed = { [weak self] in self?.strip?.collapseSFTP(for: server.id) }
-        if !isDemo, defaults.string(forKey: "panel.frame.\(server.id).v1") == nil, let screen = NSScreen.main?.visibleFrame {
-            let offset = CGFloat(states.count % 5) * 24
-            var frame = panel.panel.frame
-            frame.origin = CGPoint(x: screen.maxX - frame.width - 22 - offset, y: screen.maxY - frame.height - 20 - offset)
-            panel.panel.setFrame(PanelLayout.clampedFrame(frame, visibleFrames: NSScreen.screens.map(\.visibleFrame)), display: false)
-        }
         states[server.id] = state
         connections[server.id] = connection
-        panels[server.id] = panel
         state.availableServers = { [weak self] in self?.servers ?? [] }
         state.jumpHostProvider = { [weak self, weak state] in
             guard let state else { return nil }
@@ -341,11 +323,10 @@ final class AppModel {
         state.runInTerminal = { [weak self] command, execute in
             self?.runTerminalCommand(for: server.id, command: command, execute: execute)
         }
-        state.applyPanelPreferences = { [weak self, weak panel] in
-            panel?.applyPreferences()
+        state.applyPanelPreferences = { [weak self] in
             self?.strip?.refreshPreview(for: server.id)
         }
-        state.resetPosition = { [weak self] in self?.panels[server.id]?.resetPosition(show: false); self?.showPanel(for: server.id) }
+        state.resetPosition = { [weak self] in self?.showPanel(for: server.id) }
         state.hidePanel = { [weak self] in self?.hidePanel(for: server.id) }
         state.resetHostTrust = { [weak self] in
             guard let self, let current = self.states[server.id]?.server else { return }
@@ -389,6 +370,7 @@ final class AppModel {
         idleSleepController.releaseForTermination()
         GlobalHotKeyCenter.shared.unregister()
         strip?.shutdown()
+        workbenchWindowController?.detachAndClose()
         let openWorkspaces = workspaceWindows
         workspaceWindows.removeAll()
         workspaceRevision &+= 1

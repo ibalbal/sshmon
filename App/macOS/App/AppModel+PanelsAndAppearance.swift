@@ -319,7 +319,7 @@ extension AppModel {
     }
 
     func writeSelectedSnapshot(to url: URL) throws {
-        // Per-host FloatingPanelController windows were retired in N3; render active workbench window if visible.
+        // Per-host floating monitor windows were retired in N3; render active workbench window if visible.
         guard let contentView = workbenchWindowController?.window.contentView ?? primaryWorkspaceWindow?.window.contentView else {
             return
         }

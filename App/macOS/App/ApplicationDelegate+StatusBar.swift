@@ -281,7 +281,10 @@ extension ApplicationDelegate {
     @objc func collectPanels() { model?.collectPanels() }
     @objc func restoreInteraction() { model?.restoreInteraction() }
     @objc func resetPanels() { model?.resetAllPositions() }
-    @objc func quit() { NSApp.terminate(nil) }
+    @objc func quit() {
+        model?.stopBackgroundDaemonOnNextShutdown = false
+        NSApp.terminate(nil)
+    }
     @objc func addServer() { model?.selectServer(nil); openSettings() }
 
     @objc func openFleetConsole() {

@@ -66,10 +66,6 @@ extension ApplicationDelegate {
             return
         }
         guard let keyWindow = effectiveKeyWindow else { return }
-        if let model, let panelEntry = model.panels.first(where: { $0.value.panel === keyWindow }) {
-            model.hidePanel(for: panelEntry.key)
-            return
-        }
         keyWindow.performClose(sender)
     }
 
@@ -137,7 +133,6 @@ extension ApplicationDelegate {
             if let keyWindow = effectiveKeyWindow {
                 menuItem.title = tr("关闭窗口")
                 return keyWindow.styleMask.contains(.closable)
-                    || (model?.panels.values.contains { $0.panel === keyWindow } ?? false)
             }
             menuItem.title = tr("关闭标签页 / 窗口")
             return false
