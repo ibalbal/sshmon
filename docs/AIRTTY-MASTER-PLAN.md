@@ -2,7 +2,7 @@
 
 > **文档状态**：权威总规划 **v4.1（AirTTY 终稿基线）**（2026-12-07，**已锁定 D1–D5 + N1–N9 全部 14 项决策**）｜**审计基线**：`main` @ `71173fb`（`0.7.0` / Build 28，见 [Base.xcconfig](../Config/Base.xcconfig#L2-L6)）  
 > **命名约定**：产品启用全新独立**暂定品牌名 `AirTTY`（Provisional）** — 产品/目录名 `AirTTY`、CLI/Bundle ID/配置/协议前缀 `airtty`、环境变量前缀 `AIRTTY`、共享码前缀 `AT-XXXX-XXXX`（npm 存在邻近包 `airtty-mcp` 黄灯预警，详见第 8.2 节）。所有品牌标识符在 M0 集中收口至 `xcconfig` 与 Go 常量，若 M2 公开前商标/域名核查受阻可低成本机械切换；涉及基线 `71173fb` 既有源码路径、符号与旧协议字面量时保留 `sshmon` / `SSHMon` / `SM-XXXX-XXXX`。  
-> **替代声明**：本文正式**统一并取代**仓库内四份过时或冲突的规划文档 — [SSHMON-MASTER-PLAN.md](../SSHMON-MASTER-PLAN.md)、[ORCA-INTEGRATION-PLAN.md](../ORCA-INTEGRATION-PLAN.md)（**已废弃/归档，不再作为活跃依赖，不进行任何 Orca 集成**）、[SSHMON-ROADMAP.html](../SSHMON-ROADMAP.html) 与 [PRODUCT.md](../PRODUCT.md)。  
+> **替代声明**：本文正式**统一并取代**仓库内四份过时或冲突的规划文档 — [SSHMON-MASTER-PLAN.md](archive/planning/SSHMON-MASTER-PLAN.md)、[ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md)（**已废弃/归档，不再作为活跃依赖，不进行任何 Orca 集成**）、[SSHMON-ROADMAP.html](archive/planning/SSHMON-ROADMAP.html) 与 [PRODUCT.md](archive/legacy-0.6/PRODUCT.md)。  
 > **代码规模基线**：Go 核心 `mesh/` 非测试源码 **50,212 LOC**（106 文件；含 `*_test.go` 共 152 文件 / **73,281 LOC**，Go 1.24 / `quic-go v0.50.0`）；Swift 源码 **693 文件 / 151,024 LOC**（含自定义 `SwiftTerm` **38,899 LOC**）；主仓 Windows 客户端 `windows/src/` 非测试 **45,849 LOC** C#（75 文件；含 `tests/` 共 86 文件 / **48,303 LOC**，.NET 8 WPF）。
 
 ---
@@ -54,9 +54,9 @@
 
 | 规划版本 | 代表文档 | 核心问题 | 战略后果 |
 | --- | --- | --- | --- |
-| **旧版（0.4–0.6 时代）** | [PRODUCT.md](../PRODUCT.md#L3-L10)、[DESIGN.md](../DESIGN.md#L3-L62) | 定位为“菜单栏悬浮监控工具”，声称不做文件管理、云端同步、服务器 Agent；实际 `71173fb` 早已落地 Mesh、Metal 终端、SFTP、iOS App | 产品叙事天花板极低，客单价受限，且让 5.0 万行非测试 Go 核心（含测试 7.3 万行）与 3.9 万行原生终端引擎被藏在 `28×76 pt` 边缘把手后面 |
-| **2026-12-04 版** | [ORCA-INTEGRATION-PLAN.md](../ORCA-INTEGRATION-PLAN.md#L5-L7) | 强调“远程开发机优先 + Orca CLI 适配器”，源码判断扎实（准确发现 `pty_sessions.go` 公钥拒接与 Watch 移除） | 缺少本机 Mac 一等体验与独立 Worktree/编排主线，且被外部工具协议牵制，易沦为附属查看器 |
-| **2026-12-05 版** | [SSHMON-MASTER-PLAN.md](../SSHMON-MASTER-PLAN.md#L6-L12)、[SSHMON-ROADMAP.html](../SSHMON-ROADMAP.html#L147-L160) | **顺序严重倒挂**：把前 4–5 个月收窄为“纯单机 Mac 复刻”，把服务器运行位置、SFTP、任务交接、告警触发 Bot 雪藏进候选池；并含 11+ 处（含标题共 12 处功能引用）已禁用的 Apple Watch 僵尸规划、进程内保活物理矛盾、Live Activity 误标“不做” | 在 Electron 免费开源 ADE 最成熟的单机腹地硬碰硬 4 个月，却把自家最值钱的 **Mesh + SSH + BDP SFTP + 12h PTY + 硬件遥测** 护城河锁在仓库里 |
+| **旧版（0.4–0.6 时代）** | [PRODUCT.md](archive/legacy-0.6/PRODUCT.md#L3-L10)、[DESIGN.md](archive/legacy-0.6/DESIGN.md#L3-L62) | 定位为“菜单栏悬浮监控工具”，声称不做文件管理、云端同步、服务器 Agent；实际 `71173fb` 早已落地 Mesh、Metal 终端、SFTP、iOS App | 产品叙事天花板极低，客单价受限，且让 5.0 万行非测试 Go 核心（含测试 7.3 万行）与 3.9 万行原生终端引擎被藏在 `28×76 pt` 边缘把手后面 |
+| **2026-12-04 版** | [ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md#L8-L10) | 强调“远程开发机优先 + Orca CLI 适配器”，源码判断扎实（准确发现 `pty_sessions.go` 公钥拒接与 Watch 移除） | 缺少本机 Mac 一等体验与独立 Worktree/编排主线，且被外部工具协议牵制，易沦为附属查看器 |
+| **2026-12-05 版** | [SSHMON-MASTER-PLAN.md](archive/planning/SSHMON-MASTER-PLAN.md#L8-L14)、[SSHMON-ROADMAP.html](archive/planning/SSHMON-ROADMAP.html#L148-L161) | **顺序严重倒挂**：把前 4–5 个月收窄为“纯单机 Mac 复刻”，把服务器运行位置、SFTP、任务交接、告警触发 Bot 雪藏进候选池；并含 11+ 处（含标题共 12 处功能引用）已禁用的 Apple Watch 僵尸规划、进程内保活物理矛盾、Live Activity 误标“不做” | 在 Electron 免费开源 ADE 最成熟的单机腹地硬碰硬 4 个月，却把自家最值钱的 **Mesh + SSH + BDP SFTP + 12h PTY + 硬件遥测** 护城河锁在仓库里 |
 
 > [!IMPORTANT]
 > **v4.1 终稿基线核心纠偏**：既不在「纯本机」和「纯远程」之间二选一，也不在「普通终端」和「AI 模式」之间切开关，更不背负 Orca 互通、老版本迁移与“手动守候 20 次 `y/n`”的摩擦包袱。Day 1 建立统一的 `Node (This Mac | SSH | Mesh | Jump) → Project → Workspace/Worktree → Session(PTY ± Agent)` 模型，以自研 **`AirTTY Agent Protocol v1` + 零第三方依赖薄 `AgentAdapter`（N7）** 覆盖 **5 大主流 Agent CLI**（Claude Code / Codex / Gemini / Antigravity `agy` / OpenCode），提供 **三层零强制安装远程连接（N9）**，并在 **M1a** 即上线 **分级自动审批策略引擎**、在 **M2（第 10–11.5 周）** 首发交付「120Hz 原生多机并行 + **`AirTTY Autopilot Lite` 一句话自动编排（N8）** + 5-CLI 阻塞审批 + 免公网 CGNAT 直连 + 手机锁屏审批/验收摘要 + BDP 高速 SFTP 续传」独立 `1.0` 闭环（`M0–M4` 总计 **`15.5–18 周`**）。
@@ -162,7 +162,7 @@ flowchart TB
 
 1. **零外部 Runtime / 协议绑定**：
    - 不开发、不维护 `orca.yaml` 导入器、`.worktreeinclude` 兼容层或 Orca 只读 CLI 发现适配器；
-   - 不读取、不接管任何第三方 ADE 的数据库或 `node-pty` 进程；[ORCA-INTEGRATION-PLAN.md](../ORCA-INTEGRATION-PLAN.md) 在 M0 正式归档废弃。
+   - 不读取、不接管任何第三方 ADE 的数据库或 `node-pty` 进程；[ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md) 在 M0 正式归档废弃。
 2. **自有唯一声明式配置 `airtty.yaml`**：
    - 仅用**单个仓库根目录文件** `airtty.yaml`（完整 schema 见第 5.4 节）统一描述 `defaultBranch`、`defaultAgent`、`copyFiles`、`apfsCloneDirs`、`setup`/`archive` 生命周期钩子、**`autoApproval` 分级自动审批规则**与 **`autopilot` 默认重试/自动启动参数**，减少碎片 dotfile；
    - 未提供 `airtty.yaml` 的仓库零配置开箱即用（自动识别 `git symbolic-ref` 默认分支，沿用内置安全默认自动审批策略直接创建 Worktree 或启动普通终端）。
@@ -863,11 +863,11 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | **P0 安全** | 关闭 `AllowHostPTY` 自策略 kill-switch 时只终止了 `StreamPeerSFTP`，**遗漏调用 `d.ptyManager.CloseAll()`**，已存活的远程 Shell/Agent PTY 会继续运行 | [daemon.go](../mesh/netd/daemon.go#L771-L773)（`CloseAll` 仅在 [daemon.go](../mesh/netd/daemon.go#L602) 停进程时调用） | 在 `L771` 分支中无条件增加 `if d.ptyManager != nil { d.ptyManager.CloseAll() }` 并补单测 |
 | **P0 安全** | `revokedGrants` / `revokedShares` **仅存内存 map**；且 `GrantTicket` 在 `grant.ExpiresAt == nil` 时签出 `ExpiresAt = 0`（永不过期），节点重启或离线错过撤销通知后可在零服务端 `SMLD` 局域网直连下被重放 | [daemon.go](../mesh/netd/daemon.go#L283-L284)、[daemon.go](../mesh/netd/daemon.go#L1292)、[server.go](../mesh/server/server.go#L630) | ① `netd` 原子持久化 `revocations.json`（`0600`）并在 `/ws/signal` `peers_snapshot` 增量同步撤销表；② `GrantTicket` 强制 **1–24h 短 TTL**，在线随节点列表自动续签 |
-| **P0 隐私** | 未跟踪文档及 8 个已 git 跟踪文件明文暴露同前缀公网 IP（`139.224.*.*`） | 未跟踪：[IOS-WATCH-REDESIGN.md](../IOS-WATCH-REDESIGN.md#L35)（`L35, L73`）；已跟踪：[WINDOWS-TUN-BYPASS-REVIEW.md](../WINDOWS-TUN-BYPASS-REVIEW.md)、`deploy/caddy/` [README.md](../deploy/caddy/README.md)、[MobileSettingsPreviews.swift](../App/iOS/Settings/MobileSettingsPreviews.swift)、[tun_bypass_test.go](../mesh/netd/tun_bypass_test.go)、[tun_bypass_windows_test.go](../mesh/netd/tun_bypass_windows_test.go)、[TunBypassAndMigrationTests.cs](../windows/tests/SSHMon.Tests/TunBypassAndMigrationTests.cs)、[SSHMonitorArgumentsTests.swift](../Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHMonitorArgumentsTests.swift)、[WatchTransportTests.swift](../Packages/SSHMonKit/Tests/SSHMonSharedTests/WatchTransportTests.swift) | M0 统一替换为 RFC 5737 示例 IP（`203.0.113.10` / `198.51.100.10`）并补单测回归；若仓库对外公开，须额外评估 git history scrub 与源站防火墙策略 |
+| **P0 隐私** | 未跟踪文档及 8 个已 git 跟踪文件明文暴露同前缀公网 IP（`139.224/16`） | 未跟踪：[IOS-WATCH-REDESIGN.md](archive/ios-watch/IOS-WATCH-REDESIGN.md#L35)（`L35, L73`）；已跟踪：[WINDOWS-TUN-BYPASS-REVIEW.md](archive/reviews/WINDOWS-TUN-BYPASS-REVIEW.md)、`deploy/caddy/` [README.md](../deploy/caddy/README.md)、[MobileSettingsPreviews.swift](../App/iOS/Settings/MobileSettingsPreviews.swift)、[tun_bypass_test.go](../mesh/netd/tun_bypass_test.go)、[tun_bypass_windows_test.go](../mesh/netd/tun_bypass_windows_test.go)、[TunBypassAndMigrationTests.cs](../windows/tests/SSHMon.Tests/TunBypassAndMigrationTests.cs)、[SSHMonitorArgumentsTests.swift](../Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHMonitorArgumentsTests.swift)、[WatchTransportTests.swift](../Packages/SSHMonKit/Tests/SSHMonSharedTests/WatchTransportTests.swift) | M0 统一替换为 RFC 5737 示例 IP（`203.0.113.10` / `198.51.100.10`）并补单测回归；若仓库对外公开，须额外评估 git history scrub 与源站防火墙策略 |
 | **P1 稳定** | `HANDOFF.md` 挂起 **5 项 `netd` 全量竞态偶发失败**（超时与 `unauthorized caller`）及 SwiftPM `SSHMonSSHMacTests` **`SIGPIPE`（退出码 141）** | [HANDOFF.md](../HANDOFF.md#L21-L22)、[HANDOFF.md](../HANDOFF.md#L42-L43) | 定位竞态根因（避免仅靠重试掩盖），在 Go/Swift 测试 harness 中排查管道 `SO_NOSIGPIPE`/`SIG_IGN`，跑通完整 `-race` 与 `swift test` / `xcodebuild test` / iOS `--run-ios-unit-tests` |
 | **P1 启动** | [macOS-Info.plist](../Config/macOS-Info.plist#L25-L26) 硬编码 **`LSUIElement = true`**（与 `ApplicationDelegate.swift#L84` 双重隐藏 Dock） | [macOS-Info.plist](../Config/macOS-Info.plist#L25-L26) | M1 翻转主工作台时同步移除或设为 `<false/>`，避免冷启动闪现隐身态 |
 | **P1 治理** | **双 Windows 目录 + 多个已废弃实验目录并存**易造成 AI/协作者误改：`sshmon-windows/`（`src/` 非测试 6,114 LOC / 20 `.cs`；含 `tests/` 6,295 LOC / 21 `.cs`，`.gitignore` 嵌套仓）、`watch-agent/`（418 LOC）、`assets/watch/`（2 PNG / **2.74 MiB**）、`channel-core/`（14,837 LOC 暂停原型）、`experiments/`（17 文件） | 见第 8.4 节精确路径表 | **N2 已锁定方案 A**：明确 `windows/`（45,849 LOC 非测试）为唯一主仓 Windows 客户端；M0 打 `archive/pre-vnext-legacy` tag 后删除上述死目录并移出本地 `sshmon-windows/`（保留并重命名 `WatchCatalog.swift` → `HostSnapshotCatalog.swift`） |
-| **P2 文档** | `WINDOWS-TUN-BYPASS-REVIEW.md` R1+R2 代码**已全部合入 HEAD**（见 [tun_bypass_windows.go](../mesh/netd/tun_bypass_windows.go#L30-L218)、[tun_bypass.go](../mesh/netd/tun_bypass.go#L589-L601)、[magicsock.go](../mesh/netd/magicsock.go#L557-L575)、[daemon.go](../mesh/netd/daemon.go#L2970)）但文档仍称“未改代码”；`mesh/CONTRACT.md` 严重滞后 | [WINDOWS-TUN-BYPASS-REVIEW.md](../WINDOWS-TUN-BYPASS-REVIEW.md)、[CONTRACT.md](../mesh/CONTRACT.md#L100-L127) | **脱敏 IP 后**标记已修复并归档，补完 Windows 三场景实机验收（PPPoE / Clash TUN / sing-box `strict_route`）；同步更新 `CONTRACT.md`；清理 [go.mod](../mesh/go.mod#L17-L28) 残留未用的 `mattn/go-sqlite3` |
+| **P2 文档** | `WINDOWS-TUN-BYPASS-REVIEW.md` R1+R2 代码**已全部合入 HEAD**（见 [tun_bypass_windows.go](../mesh/netd/tun_bypass_windows.go#L30-L218)、[tun_bypass.go](../mesh/netd/tun_bypass.go#L589-L601)、[magicsock.go](../mesh/netd/magicsock.go#L557-L575)、[daemon.go](../mesh/netd/daemon.go#L2970)）但文档仍称“未改代码”；`mesh/CONTRACT.md` 严重滞后 | [WINDOWS-TUN-BYPASS-REVIEW.md](archive/reviews/WINDOWS-TUN-BYPASS-REVIEW.md)、[CONTRACT.md](../mesh/CONTRACT.md#L100-L127) | **脱敏 IP 后**标记已修复并归档，补完 Windows 三场景实机验收（PPPoE / Clash TUN / sing-box `strict_route`）；同步更新 `CONTRACT.md`；清理 [go.mod](../mesh/go.mod#L17-L28) 残留未用的 `mattn/go-sqlite3` |
 
 ---
 
@@ -993,7 +993,7 @@ sequenceDiagram
   - **稳定与测试收口**：根治 [HANDOFF.md](../HANDOFF.md#L21-L43) 5 项 `netd` 竞态失败与 `SSHMonSSHMacTests` `SIGPIPE(141)`；补齐 Windows TUN Bypass 三场景实机验收记录。
   - **一次性暂定品牌标识切换与集中常量化（D1 + D4 + N1 锁定）**：按第 8.2 节清单切换为暂定品牌 **`AirTTY`** — 显示名 `AirTTY`、Bundle ID（`com.airtty.*`）、App Group（`$(TEAM_ID).com.airtty.shared` / `group.com.airtty.ios`）、Keychain（`$(AppIdentifierPrefix)com.airtty.ios.shared`）、URL scheme（`airtty://`）、共享码前缀（`AT-XXXX-XXXX`）、`Application Support/AirTTY/`、Bonjour `_airtty-mesh._udp`、ALPN `airtty-mesh/1`、CLI/Daemon 二进制名（`airtty` / `airtty-netd` / `airtty-server`）及 `AIRTTY_*` 环境变量；**全部集中定义于 `Config/Base.xcconfig` 与 `mesh/proto/brand.go`**，确保 M2 公开前如需换名仅需低成本机械替换；移除 [MacInProcessCoreBridge.swift](../App/macOS/App/MacInProcessCoreBridge.swift#L36-L39) 旧路径迁移代码（`migrateLegacyMeshStateIfNeeded`）。
   - **去重与存储骨架**：在 `SSHMonCore` 合并重复的 `TerminalSnippetStore`（移除 `MobileSnippetVault`）与共享 `TerminalScreenActivityProbe`（移除 `MobileAICLIActivityDetector` 并修复 5 项缺陷）；在 `SSHMonPersistence` 新建 `WorkspaceStore.sqlite`（零旧数据迁移代码）；保留并重命名仍在活跃使用的 `WatchCatalog.swift` → **`HostSnapshotCatalog.swift`**（详见第 8.4 节）。
-  - **仓库瘦身与脱敏（N2 锁定方案 A）**：先打 **`archive/pre-vnext-legacy`** git tag，随后彻底删除 `channel-core/`（14,837 LOC）、`watch-agent/`（418 LOC）、`experiments/`（17 文件）、`assets/watch/`（**2.74 MiB**），并将本地 `.gitignore` 嵌套仓 `sshmon-windows/`（`src/` 6,114 LOC / 含测试 6,295 LOC）移出工作树；清理根目录 21 份文档至 `docs/archive/`（`ORCA-INTEGRATION-PLAN.md` 标为废弃归档）；脱敏 `IOS-WATCH-REDESIGN.md` 及 8 个已跟踪测试/部署文件中的 `139.224.*.*` 公网 IP（含 `WINDOWS-TUN-BYPASS-REVIEW.md`）；更新 `mesh/CONTRACT.md`、清理 `mesh/go.mod` 残留驱动。
+  - **仓库瘦身与脱敏（N2 锁定方案 A）**：先打 **`archive/pre-vnext-legacy`** git tag，随后彻底删除 `channel-core/`（14,837 LOC）、`watch-agent/`（418 LOC）、`experiments/`（17 文件）、`assets/watch/`（**2.74 MiB**），并将本地 `.gitignore` 嵌套仓 `sshmon-windows/`（`src/` 6,114 LOC / 含测试 6,295 LOC）移出工作树；清理根目录 21 份文档至 `docs/archive/`（`ORCA-INTEGRATION-PLAN.md` 标为废弃归档）；脱敏 `IOS-WATCH-REDESIGN.md` 及 8 个已跟踪测试/部署文件中的 `139.224/16` 公网 IP（含 `WINDOWS-TUN-BYPASS-REVIEW.md`）；更新 `mesh/CONTRACT.md`、清理 `mesh/go.mod` 残留驱动。
 - **工程门禁注意项**：扩展 [check-apple-standards.sh](../scripts/check-apple-standards.sh#L65-L132) 补齐 4 个盲区 — 纳入 `App/iOS/Resources/Localizable.xcstrings` 检查、全仓 `@Observable` 纯度扫描、iOS View 与 `CommandPalette` 行数告警、macOS `Localizable.xcstrings` 缺 `en` 翻译计数检查。
 - **量化验收 & Go/No-Go**：`go test -race -p 1 -count=3 ./sshcore ./mobile ./netd` **100% 连续 3 轮通过**；`swift test` 零 SIGPIPE；`check-apple-standards.sh` PASS；2 项安全单测绿灯；`archive/pre-vnext-legacy` tag 已推送/核验；`com.airtty.*` / `AT-XXXX-XXXX` 干净安装通过。
 
@@ -1140,23 +1140,23 @@ sequenceDiagram
 | **保留并重写** | [README.md](../README.md) | 199 | 重写为 `AirTTY` 新定位（`0.8.0+`），删除停留在 `0.6.0–0.6.1` 的过期段落（`L16` 旧 Phase 6 状态表行、`L187` `0.6.0` 标题、`L199` 声称“未实现 P2P/多跳”） |
 | **已落仓 / 取代** | `docs/AIRTTY-MASTER-PLAN.md`（M0 可选根 `ROADMAP.md` 索引） | — | 仓库唯一权威产品与技术总纲（由本文同步落仓） |
 | **保留（临时）** | [HANDOFF.md](../HANDOFF.md) | 112 | 清空 5 项 `netd` 竞态与 `SIGPIPE` 验收后迁入 `docs/archive/` |
-| **归档（已取代）** | [SSHMON-MASTER-PLAN.md](../SSHMON-MASTER-PLAN.md) | 450 | 移至 `docs/archive/planning/`，顶部加 `SUPERSEDED by docs/AIRTTY-MASTER-PLAN.md` 横幅 |
-| **归档（已取代）** | [SSHMON-ROADMAP.html](../SSHMON-ROADMAP.html) | 499 | 同上 |
-| **归档（已废弃）** | [ORCA-INTEGRATION-PLAN.md](../ORCA-INTEGRATION-PLAN.md) | 170 | **严格标记 `DEPRECATED / ARCHIVED`**：D5 已锁定独立产品路线、不做 Orca 集成，不再作为活跃依赖，移至 `docs/archive/planning/` |
-| **归档（已过时）** | [PRODUCT.md](../PRODUCT.md) | 127 | 移至 `docs/archive/legacy-0.6/`，修复/标注 `L126` 断链 `WATCH.md` |
-| **归档（已过时）** | [PLAN.md](../PLAN.md) | 281 | 移至 `docs/archive/legacy-0.6/` |
-| **归档（已过时）** | [DESIGN.md](../DESIGN.md) | 165 | 移至 `docs/archive/legacy-0.6/`（旧 `252×40` 胶囊已删） |
-| **归档（已过时）** | [CAPSULE-DESIGN.md](../CAPSULE-DESIGN.md) | 24 | 移至 `docs/archive/legacy-0.6/` |
-| **归档（已过时）** | [MACOS-OPTIMIZATION.md](../MACOS-OPTIMIZATION.md) | 205 | 移至 `docs/archive/legacy-0.6/` |
-| **归档（已过时）** | [VERIFICATION.md](../VERIFICATION.md) | 360 | 移至 `docs/archive/legacy-0.6/`（有效验收项并入 `docs/testing.md`） |
-| **脱敏后归档** | [IOS-WATCH-REDESIGN.md](../IOS-WATCH-REDESIGN.md) | 346 | **先脱敏 `L35, L73` 明文公网 IP**，再移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-PROTOTYPE.html](../IOS-WATCH-PROTOTYPE.html) | 332 | 移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-EXECUTION.md](../IOS-WATCH-EXECUTION.md) | 274 | 移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-REPORT.md](../IOS-WATCH-REPORT.md) | 161 | 移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-REDESIGN-REPORT.md](../IOS-WATCH-REDESIGN-REPORT.md) | 139 | 移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-EXECUTION-REPORT.md](../IOS-WATCH-EXECUTION-REPORT.md) | 136 | 移至 `docs/archive/ios-watch/` |
-| **归档（Watch 已删）** | [IOS-WATCH-OPTIMIZATION.md](../IOS-WATCH-OPTIMIZATION.md) | 114 | 移至 `docs/archive/ios-watch/` |
-| **脱敏后归档（已修复）** | [WINDOWS-TUN-BYPASS-REVIEW.md](../WINDOWS-TUN-BYPASS-REVIEW.md) | 290 | **归档前同步脱敏（见 5.7 节）**；顶部标注「R1+R2 已于 `71173fb` 前合入，待实机三场景勾选」，移至 `docs/archive/reviews/` |
+| **归档（已取代）** | [SSHMON-MASTER-PLAN.md](archive/planning/SSHMON-MASTER-PLAN.md) | 450 | 移至 `docs/archive/planning/`，顶部加 `SUPERSEDED by docs/AIRTTY-MASTER-PLAN.md` 横幅 |
+| **归档（已取代）** | [SSHMON-ROADMAP.html](archive/planning/SSHMON-ROADMAP.html) | 499 | 同上 |
+| **归档（已废弃）** | [ORCA-INTEGRATION-PLAN.md](archive/planning/ORCA-INTEGRATION-PLAN.md) | 170 | **严格标记 `DEPRECATED / ARCHIVED`**：D5 已锁定独立产品路线、不做 Orca 集成，不再作为活跃依赖，移至 `docs/archive/planning/` |
+| **归档（已过时）** | [PRODUCT.md](archive/legacy-0.6/PRODUCT.md) | 127 | 移至 `docs/archive/legacy-0.6/`，修复/标注 `L126` 断链 `WATCH.md` |
+| **归档（已过时）** | [PLAN.md](archive/legacy-0.6/PLAN.md) | 281 | 移至 `docs/archive/legacy-0.6/` |
+| **归档（已过时）** | [DESIGN.md](archive/legacy-0.6/DESIGN.md) | 165 | 移至 `docs/archive/legacy-0.6/`（旧 `252×40` 胶囊已删） |
+| **归档（已过时）** | [CAPSULE-DESIGN.md](archive/legacy-0.6/CAPSULE-DESIGN.md) | 24 | 移至 `docs/archive/legacy-0.6/` |
+| **归档（已过时）** | [MACOS-OPTIMIZATION.md](archive/legacy-0.6/MACOS-OPTIMIZATION.md) | 205 | 移至 `docs/archive/legacy-0.6/` |
+| **归档（已过时）** | [VERIFICATION.md](archive/legacy-0.6/VERIFICATION.md) | 360 | 移至 `docs/archive/legacy-0.6/`（有效验收项并入 `docs/testing.md`） |
+| **脱敏后归档** | [IOS-WATCH-REDESIGN.md](archive/ios-watch/IOS-WATCH-REDESIGN.md) | 346 | **先脱敏 `L35, L73` 明文公网 IP**，再移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-PROTOTYPE.html](archive/ios-watch/IOS-WATCH-PROTOTYPE.html) | 332 | 移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-EXECUTION.md](archive/ios-watch/IOS-WATCH-EXECUTION.md) | 274 | 移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-REPORT.md](archive/ios-watch/IOS-WATCH-REPORT.md) | 161 | 移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-REDESIGN-REPORT.md](archive/ios-watch/IOS-WATCH-REDESIGN-REPORT.md) | 139 | 移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-EXECUTION-REPORT.md](archive/ios-watch/IOS-WATCH-EXECUTION-REPORT.md) | 136 | 移至 `docs/archive/ios-watch/` |
+| **归档（Watch 已删）** | [IOS-WATCH-OPTIMIZATION.md](archive/ios-watch/IOS-WATCH-OPTIMIZATION.md) | 114 | 移至 `docs/archive/ios-watch/` |
+| **脱敏后归档（已修复）** | [WINDOWS-TUN-BYPASS-REVIEW.md](archive/reviews/WINDOWS-TUN-BYPASS-REVIEW.md) | 290 | **归档前同步脱敏（见 5.7 节）**；顶部标注「R1+R2 已于 `71173fb` 前合入，待实机三场景勾选」，移至 `docs/archive/reviews/` |
 | **归档（专题笔记）** | [claude-local-identity.md](../claude-local-identity.md) | 363 | 移至 `docs/notes/` 或 `docs/archive/` |
 | **直接删除** | [Untitled.rtf](../Untitled.rtf) | 8 | 无用草稿，删除 |
 
@@ -1168,11 +1168,11 @@ sequenceDiagram
 
 | 目录 / 文件 | 实测规模 | 现状与引用关系 | 已锁定 M0/M1 处置 |
 | --- | --- | --- | --- |
-| `watch-agent/`（[README.md](../watch-agent/README.md#L1-L31)） | 3 文件 / 418 LOC（`sshmon_agent.py` 258L、`test_agent.py` 107L、`README.md` 53L） | 专为已删除的 Apple Watch 直连 HTTPS `/v1/snapshots` 编写的 Python `/proc` 采集脚本 | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
+| `watch-agent/`（原 `watch-agent/README.md`，见 tag `archive/pre-vnext-legacy`） | 3 文件 / 418 LOC（`sshmon_agent.py` 258L、`test_agent.py` 107L、`README.md` 53L） | 专为已删除的 Apple Watch 直连 HTTPS `/v1/snapshots` 编写的 Python `/proc` 采集脚本 | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
 | `assets/watch/` | 2 张 PNG（**2.74 MiB** / `2,869,795` B：`approved-instrument-a.png`、`reference-flow-b.png`） | Apple Watch 历史视觉稿 | **M0 已锁定（N2）**：打 tag 后直接删除，减小仓库体积 |
 | [WatchCatalog.swift](../Packages/SSHMonKit/Sources/SSHMonShared/WatchCatalog.swift) & [WatchTransportTests.swift](../Packages/SSHMonKit/Tests/SSHMonSharedTests/WatchTransportTests.swift) | 130 + 376 = 506 LOC | ⚠️ **切勿误删！** `WatchCatalog` 仍被 [MobileAppGroupCache.swift](../App/Shared/iOS/MobileAppGroupCache.swift#L35-L45)、[MobileServerAPIClient.swift](../App/iOS/MobileServerAPIClient.swift#L251) 与 [MobileAppModel.swift](../App/iOS/MobileAppModel.swift#L127) 用于 iOS App Group Widget 快照缓存 | **M0 已锁定（N2）**：**保留逻辑，重命名为 `HostSnapshotCatalog.swift`**，并对 [WatchTransportTests.swift](../Packages/SSHMonKit/Tests/SSHMonSharedTests/WatchTransportTests.swift) 脱敏 IP |
-| `channel-core/`（[README.md](../channel-core/README.md#L1-L5)） | **14,837 LOC** Go | Cisco IPSec IKEv1 实验原型；自述“暂停此 Go 实验路线，不属于 Swift Package 或 Xcode 应用目标，也未接入” | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
-| `experiments/`（[README.md](../experiments/SSHNetworkChannels/README.md#L1-L4)） | 17 文件（`AppleVPNProbe/`、`SSHNetworkChannels/`） | 早期 VPN/通道调研原型，已被 `mesh/` QUIC + `sshcore` 取代 | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
+| `channel-core/`（原 `channel-core/README.md`，见 tag `archive/pre-vnext-legacy`） | **14,837 LOC** Go | Cisco IPSec IKEv1 实验原型；自述“暂停此 Go 实验路线，不属于 Swift Package 或 Xcode 应用目标，也未接入” | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
+| `experiments/`（原 `experiments/SSHNetworkChannels/README.md`，见 tag `archive/pre-vnext-legacy`） | 17 文件（`AppleVPNProbe/`、`SSHNetworkChannels/`） | 早期 VPN/通道调研原型，已被 `mesh/` QUIC + `sshcore` 取代 | **M0 已锁定（N2）**：打 `archive/pre-vnext-legacy` tag 后删除 |
 | `sshmon-windows/` | `src/` 非测试 6,114 LOC（20 `.cs`）；含 `tests/` 共 6,295 LOC（21 `.cs`，`.gitignore` 嵌套 `.git` 仓） | 早期 M1 监控坞；与主仓 `windows/`（45,849 LOC 非测试 / 48,303 含测试）并存极易改错 | **M0 已锁定（N2）**：移出工作树至仓库外本地归档 |
 | `FloatingPanelController*.swift`（vs 基类 [FloatingMonitorPanel.swift](../App/macOS/MonitorPanels/Panels/FloatingMonitorPanel.swift)） | 可直删控制器 **491 LOC**（294 + 197）；基类 **80 LOC**（含 `MultiHostStripController*.swift` 711 LOC 共 **1,282 LOC**） | 独立每主机悬浮监控窗（[FloatingPanelController.swift](../App/macOS/MonitorPanels/Panels/FloatingPanelController.swift#L6-L20)），与主工作台及边缘把手三套窗口重叠；⚠️ **[DockPanel.swift](../App/macOS/MonitorPanels/Panels/DockPanel.swift#L4) 继承 `FloatingMonitorPanel`** 并驱动边缘胶囊（`MultiHostStripController` `#L8-L9`） | **M1 已锁定（N3）**：删除 `FloatingPanelController*.swift`（**491 LOC**）；**保留或合并 `FloatingMonitorPanel.swift`（80 LOC）** 供 `DockPanel` 继承，仅留 `WorkbenchWindow` + 1 个可选 `28×76 pt` 边缘审批胶囊 |
 

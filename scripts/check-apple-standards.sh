@@ -8,7 +8,7 @@
 #    actionable warnings for pre-existing App/iOS SwiftUI views & CommandPalette files > 350 lines
 # 5. Pure @Observable state management across App/ and Packages/SSHMonKit/Sources/
 #    (zero legacy ObservableObject / @Published / @StateObject / @ObservedObject; excludes Packages/SwiftTerm/)
-# 6. Non-fatal warning scan for tracked exposed 139.224.*.* addresses (RFC 5737 hygiene)
+# 6. Hard-fail scan for tracked exposed 139.224.*.* addresses / Go byte tuples (RFC 5737 hygiene)
 # 7. Dual-track macOS distribution invariants (Direct Developer ID default + MAS opt-in),
 #    zero Apple Watch targets/configs, & plist integrity
 
@@ -286,25 +286,25 @@ if grep -rnE --include='*.swift' '(^|[^[:alnum:]_])(ObservableObject|@ObservedOb
     failures=$((failures + 1))
 fi
 
-echo "==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses (advisory warning)..."
+echo "==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples..."
 exposed_ip_files=0
 exposed_ip_hits=0
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    ip_matches="$(git grep -c '139\.224\.' -- . ':(exclude)scripts/check-apple-standards.sh' 2>/dev/null || true)"
+    ip_matches="$(git grep -cE '139\.224\.|139, *224' -- . ':(exclude)scripts/check-apple-standards.sh' 2>/dev/null || true)"
     if [[ -n "$ip_matches" ]]; then
         while IFS=: read -r match_file match_count; do
             [[ -z "$match_file" ]] && continue
             exposed_ip_files=$((exposed_ip_files + 1))
             exposed_ip_hits=$((exposed_ip_hits + match_count))
         done <<< "$ip_matches"
-        echo "WARN: Found $exposed_ip_hits tracked occurrence(s) of exposed 139.224.*.* across $exposed_ip_files file(s) (non-fatal during M0; replace with RFC 5737 test IPs):"
+        echo "FAIL: Found $exposed_ip_hits tracked occurrence(s) of exposed 139.224.*.* across $exposed_ip_files file(s) (replace with RFC 5737 test IPs, e.g. 203.0.113.10 / 198.51.100.10):"
         while IFS=: read -r match_file match_count; do
             [[ -z "$match_file" ]] && continue
             echo "      - $match_file ($match_count match(es))"
         done <<< "$ip_matches"
-        warnings=$((warnings + 1))
+        failures=$((failures + 1))
     else
-        echo "    OK: 0 tracked occurrences of exposed 139.224.*.* found"
+        echo "    OK: 0 tracked occurrences of exposed 139.224.*.* or (139, 224, ...) tuples found"
     fi
 else
     echo "WARN: Not inside a git worktree; skipping tracked 139.224.*.* scan"
@@ -449,6 +449,6 @@ fi
 echo "  - Dual-track check: ${SSHMON_TRACK_LABEL}"
 echo "  - Missing 'en' l10n: $l10n_summary"
 echo "  - Advisory >350-line warnings: iOS SwiftUI views=$ios_view_over, CommandPalette=$palette_over"
-echo "  - Tracked 139.224.*.* warnings: $exposed_ip_hits match(es) across $exposed_ip_files file(s)"
+echo "  - Tracked 139.224.*.* / tuple check: $exposed_ip_hits match(es) across $exposed_ip_files file(s) (hard-fail)"
 echo "  - Largest App Swift file: $max_app"
 echo "  - Largest SSHMonKit file: $max_pkg"

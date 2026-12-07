@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SSH Mon · 分阶段功能与界面</title>
+<style>
+:root{
+  --ink:#1C1F21; --ink2:#2A2F35; --sub:#4A5057; --mute:#5A6168; --line:#D5D9DD; --paper:#F2F4F5;
+  --g0:#111416; --g1:#1C1F21; --g2:#23272B; --g3:#2A2F35; --g4:#3A3F45; --tx:#F2F4F5; --tx2:#A4ABB1;
+  --mint:#3DDC97; --mintd:#0B7A4B; --amber:#F5A524; --red:#FF6B5E; --blue:#6FA8FF;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#E6E9EC;color:var(--ink);font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+.wrap{max-width:1880px;margin:0 auto;padding:48px 40px 96px;display:flex;flex-direction:column;gap:72px}
+h1,h2,h3,p{margin:0}
+ol,ul{margin:0;padding-left:20px} li{margin:0 0 6px}
+.mono{font-family:"SF Mono",Menlo,monospace}
+.tag{font-size:12px;font-weight:600;border-radius:6px;padding:2px 8px}
+.t-green{color:var(--mintd);background:#DDF5EA}.t-gray{color:var(--mute);background:#E8EBEE}.t-amber{color:#8A4B00;background:#FDEBCB}
+/* overview */
+.hero{background:var(--paper);border-radius:20px;padding:48px 56px;display:flex;flex-direction:column;gap:28px}
+.eyebrow{font-size:14px;font-weight:600;letter-spacing:.08em;color:var(--mintd)}
+.hero h1{font-size:42px;line-height:1.15}
+.lead{font-size:18px;line-height:1.55;color:var(--sub);max-width:1300px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.mini{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px}
+.mini .row{display:flex;justify-content:space-between;align-items:center}
+.mini .k{font-size:13px;font-weight:600;color:var(--mute)}
+.mini .n{font-size:22px;font-weight:700}
+.mini ul,.hero ul,.hero ol{font-size:14px;line-height:1.5;color:var(--ink2)}
+.h5{font-size:15px;font-weight:700;margin-bottom:8px}
+/* stage */
+.stage{display:flex;flex-direction:column;gap:24px}
+.stage>h2{font-size:34px}
+.stage-row{display:flex;gap:32px;align-items:flex-start;flex-wrap:wrap}
+.card{width:540px;flex:none;background:#fff;border:1px solid var(--line);border-radius:16px;padding:32px 36px;display:flex;flex-direction:column;gap:18px}
+.card h3{font-size:28px}
+.card .desc{font-size:15px;line-height:1.5;color:var(--sub)}
+.card .sec{font-size:14px;font-weight:700;margin-bottom:6px}
+.card ol,.card p.b{font-size:14px;line-height:1.5;color:var(--ink2)}
+.accept{background:var(--paper);border-radius:10px;padding:14px 16px}
+.accept .sec{font-size:13px;color:var(--sub)}
+.accept ul{font-size:13px;line-height:1.5;color:var(--ink2)}
+.cap{font-size:13px;color:var(--mute);margin-top:10px}
+/* mac window */
+.mac{width:1200px;height:760px;flex:none;background:var(--g1);border-radius:12px;border:1px solid #000;box-shadow:0 20px 60px rgba(0,0,0,.25);overflow:hidden;display:flex;flex-direction:column;color:var(--tx);font-size:13px}
+.titlebar{height:44px;flex:none;background:var(--g2);border-bottom:1px solid #000;display:flex;align-items:center;gap:14px;padding:0 16px}
+.dots{display:flex;gap:8px}.dots i{width:12px;height:12px;border-radius:50%;display:block}
+.search{flex:1;max-width:420px;margin:0 auto;height:28px;background:var(--g3);border-radius:7px;color:var(--tx2);display:flex;align-items:center;padding:0 10px;font-size:12px}
+.pill{font-size:12px;font-weight:600;padding:3px 9px;border-radius:999px}
+.p-amber{background:rgba(245,165,36,.16);color:var(--amber)}
+.body{flex:1;display:flex;min-height:0}
+.side{width:210px;flex:none;background:var(--g2);border-right:1px solid #000;padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.side .lbl{font-size:11px;font-weight:600;color:var(--tx2);padding:12px 10px 6px;letter-spacing:.04em}
+.side .it{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:6px;color:var(--tx)}
+.side .it.on{background:var(--g4)}
+.side .it .c{margin-left:auto;font-size:11px;color:var(--tx2)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.mid{width:300px;flex:none;border-right:1px solid #000;display:flex;flex-direction:column}
+.midhead{padding:14px 16px;border-bottom:1px solid var(--g4);display:flex;justify-content:space-between;align-items:center}
+.midhead b{font-size:14px}
+.btn{font-size:12px;font-weight:600;border-radius:6px;padding:5px 10px;border:1px solid var(--g4);background:var(--g3);color:var(--tx)}
+.btn.pri{background:var(--mint);border-color:var(--mint);color:#06281A}
+.btn.warn{background:transparent;border-color:var(--red);color:var(--red)}
+.task{padding:12px 16px;border-bottom:1px solid var(--g3);display:flex;flex-direction:column;gap:5px}
+.task.on{background:var(--g3)}
+.task .t1{display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:600}
+.task .t2{font-size:12px;color:var(--tx2)}
+.st{font-size:11px;font-weight:600;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.s-wait{background:rgba(245,165,36,.16);color:var(--amber)}
+.s-run{background:rgba(111,168,255,.16);color:var(--blue)}
+.s-done{background:rgba(61,220,151,.14);color:var(--mint)}
+.s-err{background:rgba(255,107,94,.15);color:var(--red)}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.mhead{padding:14px 20px;border-bottom:1px solid var(--g4);display:flex;flex-direction:column;gap:6px}
+.mhead .ttl{display:flex;justify-content:space-between;align-items:center}
+.mhead .ttl b{font-size:16px}
+.meta{font-size:12px;color:var(--tx2);display:flex;gap:14px}
+.tabs{display:flex;gap:4px;padding:8px 16px 0;border-bottom:1px solid var(--g4)}
+.tabs span{padding:7px 12px;border-radius:6px 6px 0 0;color:var(--tx2)}
+.tabs span.on{background:var(--g0);color:var(--tx)}
+.term{flex:1;background:var(--g0);padding:16px 20px;font-family:"SF Mono",Menlo,monospace;font-size:12.5px;line-height:1.7;color:#C9CFD4;overflow:hidden}
+.term .g{color:var(--mint)}.term .y{color:var(--amber)}.term .m{color:var(--tx2)}
+.approve{margin:0 16px 12px;background:#2B2416;border:1px solid rgba(245,165,36,.5);border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:14px}
+.approve .q{flex:1;display:flex;flex-direction:column;gap:4px}
+.approve code{font-family:"SF Mono",Menlo,monospace;font-size:12.5px;color:#fff;background:#000;border-radius:5px;padding:3px 7px;align-self:flex-start}
+.res{height:38px;flex:none;border-top:1px solid #000;background:var(--g2);display:flex;align-items:center;gap:18px;padding:0 16px;font-size:12px;color:var(--tx2)}
+.res b{color:var(--tx);font-weight:600}
+/* menu bar */
+.menu{width:340px;flex:none;background:rgba(36,40,44,.98);border:1px solid #000;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.35);color:var(--tx);font-size:13px;padding:8px}
+.menu .sep{height:1px;background:var(--g4);margin:6px 4px}
+.menu .hd{padding:6px 10px;font-size:11px;color:var(--tx2);font-weight:600}
+.menu .ap{padding:10px;border-radius:8px;background:var(--g3);margin:4px 0;display:flex;flex-direction:column;gap:8px}
+.menu .ap .r{display:flex;gap:8px;justify-content:flex-end}
+.menu .li{padding:7px 10px;display:flex;justify-content:space-between;align-items:center}
+/* diff */
+.files{width:260px;flex:none;border-right:1px solid #000;background:var(--g2);display:flex;flex-direction:column}
+.files .f{padding:7px 14px;display:flex;justify-content:space-between;font-family:"SF Mono",Menlo,monospace;font-size:12px}
+.files .f.on{background:var(--g4)}
+.add{color:var(--mint)}.del{color:var(--red)}
+.diff{flex:1;background:var(--g0);font-family:"SF Mono",Menlo,monospace;font-size:12.5px;line-height:1.75;overflow:hidden;position:relative}
+.dl{display:flex;padding-right:16px}
+.dl .n{width:44px;flex:none;text-align:right;padding-right:10px;color:#5A6168}
+.dl.a{background:rgba(61,220,151,.10)}.dl.a .s{color:var(--mint)}
+.dl.d{background:rgba(255,107,94,.10)}.dl.d .s{color:var(--red)}
+.dl .s{width:18px;flex:none}
+.dl.sel{outline:1px solid var(--blue);outline-offset:-1px}
+.comment{margin:6px 16px 8px 62px;background:var(--g3);border:1px solid var(--blue);border-radius:10px;padding:12px;font-family:-apple-system,"PingFang SC",sans-serif;font-size:13px;display:flex;flex-direction:column;gap:10px}
+.comment .r{display:flex;gap:8px;justify-content:flex-end}
+/* phone */
+.phone{width:390px;height:844px;flex:none;background:#000;border-radius:48px;padding:12px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.scr{width:100%;height:100%;background:var(--g1);border-radius:38px;overflow:hidden;color:var(--tx);display:flex;flex-direction:column;font-size:14px}
+.ptop{padding:54px 20px 12px;display:flex;flex-direction:column;gap:10px}
+.ptop h4{margin:0;font-size:30px}
+.macst{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--tx2);background:var(--g3);border-radius:10px;padding:8px 12px}
+.pbody{flex:1;padding:4px 16px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
+.pc{background:var(--g3);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.pc .h{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.pc .s{font-size:12px;color:var(--tx2)}
+.pc code{font-family:"SF Mono",Menlo,monospace;font-size:12px;background:#000;border-radius:6px;padding:6px 8px;color:#fff}
+.pc .r{display:flex;gap:8px}.pc .r .btn{flex:1;text-align:center;padding:10px;font-size:14px;border-radius:10px}
+.tabbar{height:84px;flex:none;border-top:1px solid #000;background:var(--g2);display:grid;grid-template-columns:repeat(4,1fr);padding-top:10px;font-size:10px;color:var(--tx2);text-align:center}
+.tabbar .on{color:var(--mint)}
+.tabbar i{display:block;width:24px;height:24px;margin:0 auto 4px;border-radius:7px;background:currentColor;opacity:.85}
+.nav{padding:54px 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--g4)}
+.nav .back{color:var(--mint);font-size:15px}
+.nav .tt{flex:1;display:flex;flex-direction:column}
+.nav .tt b{font-size:16px}.nav .tt span{font-size:11px;color:var(--tx2)}
+.pterm{flex:1;background:var(--g0);padding:12px 14px;font-family:"SF Mono",Menlo,monospace;font-size:11.5px;line-height:1.7;color:#C9CFD4;overflow:hidden}
+.chips{display:flex;gap:8px;padding:10px 12px 0;overflow:hidden}
+.chips span{white-space:nowrap;font-size:13px;background:var(--g3);border:1px solid var(--g4);border-radius:999px;padding:7px 12px}
+.input{margin:10px 12px 28px;height:44px;border-radius:22px;background:var(--g3);display:flex;align-items:center;padding:0 6px 0 16px;color:var(--tx2);gap:8px}
+.input .mic{margin-left:auto;width:34px;height:34px;border-radius:50%;background:var(--mint)}
+.kv{display:flex;justify-content:space-between;font-size:13px;padding:10px 0;border-bottom:1px solid var(--g4)}
+.kv span:first-child{color:var(--tx2)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div style="background:#FDEBCB;color:#8A4B00;padding:12px 18px;border-radius:10px;font-weight:600">SUPERSEDED / ARCHIVED — Replaced by <a href="../../AIRTTY-MASTER-PLAN.md">docs/AIRTTY-MASTER-PLAN.md</a> (AirTTY v4.1 reboot master plan).</div>
+
+<!-- ================= 总览 ================= -->
+<section class="hero">
+  <div style="display:flex;flex-direction:column;gap:10px">
+    <div class="eyebrow">SSH MON · 收窄版路线 · 2026-12-05</div>
+    <h1>本机优先的 AI 开发工作台：4 个阶段，约 4 个月</h1>
+    <p class="lead">只做一条主线：在 Mac 上并行跑 Claude Code / Codex，审完 diff 再交付；离开电脑时用 iPhone 接管。服务器运行位置、Bot、编排全部推后，看前三个阶段的使用数据再决定。</p>
+  </div>
+  <div class="grid4">
+    <div class="mini"><div class="row"><span class="k">阶段 0 · 2–3 周</span><span class="tag t-green">发布 1.0</span></div><div class="n">底座收口</div><ul><li>签名公证，真实服务器验收</li><li>Mesh 真网验收、iOS HTTPS</li><li>监控坞加入「这台 Mac」</li></ul></div>
+    <div class="mini"><div class="row"><span class="k">阶段 1 · 4 周</span><span class="tag t-gray">AI 内测</span></div><div class="n">本机 Agent 任务</div><ul><li>拖入仓库，一键启动 Agent</li><li>任务状态一眼可见</li><li>Mac 上审批，重启可接回</li></ul></div>
+    <div class="mini"><div class="row"><span class="k">阶段 2 · 4–5 周</span><span class="tag t-green">发布 2.0</span></div><div class="n">隔离与审查</div><ul><li>每任务独立 worktree，可并行</li><li>审 diff、行批注发回 Agent</li><li>提交、推送、开 PR</li></ul></div>
+    <div class="mini"><div class="row"><span class="k">阶段 3 · 4 周</span><span class="tag t-amber">开始收费</span></div><div class="n">手机接管你的 Mac</div><ul><li>4G 下免公网直连 Mac</li><li>推送、锁屏审批、快速回复</li><li>接入 Agent 终端</li></ul></div>
+  </div>
+  <div class="grid3">
+    <div><div class="h5">三条边界</div><ul><li>只支持 Claude Code 和 Codex</li><li>只做 macOS + iPhone；iPad、Watch、Windows 不动</li><li>不改用户全局配置，hooks 只写项目级，可撤销</li></ul></div>
+    <div><div class="h5">这一版不做</div><ul><li>服务器运行位置、任务交接、Bot、编排</li><li>结构化聊天、同题竞赛、CI 修复</li><li>编辑器、内置浏览器、插件</li></ul></div>
+    <div><div class="h5">之后的候选池（按顺序，看数据再开）</div><ol><li>服务器运行位置与任务交接</li><li>用量限额、Watch、Live Activity</li><li>Bots（含监控告警触发）→ 编排</li></ol></div>
+  </div>
+</section>
+
+<!-- ================= 阶段 0 ================= -->
+<section class="stage">
+  <h2>阶段 0 · 底座收口</h2>
+  <div class="stage-row">
+    <div class="card">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;gap:8px;align-items:center"><span class="tag t-gray">2–3 周</span><span class="tag t-green">发布 1.0</span></div>
+        <h3>底座收口</h3>
+        <p class="desc">现有终端、SFTP、监控、Mesh 真正可用、可分发。不加新功能，只补一个阶段 1 要用的本机指标。</p>
+      </div>
+      <div><div class="sec">要做</div><ol>
+        <li>Developer ID 签名与公证；App Group 与 Widget 真机验证</li>
+        <li>真实服务器验收：多机并发、跳板、休眠唤醒</li>
+        <li>Mesh 打洞与中继真网验收；Windows TUN 旁路第二轮修复</li>
+        <li>iOS 改走 HTTPS（api.sshmon.com），修复手机连接</li>
+        <li>监控坞置顶「这台 Mac」：进程、温度、内存压力、电量</li>
+      </ol></div>
+      <div><div class="sec">完成后用户能</div><p class="b">下载 1.0，监控本机和服务器，打开终端和 SFTP，在没有公网 IP 的情况下连上家里或公司的机器。</p></div>
+      <div class="accept"><div class="sec">验收</div><ul><li>3 台 Linux + 1 台 NAT 后主机连续 72 小时无崩溃</li><li>公证通过；TestFlight 可安装</li></ul></div>
+    </div>
+    <div style="width:540px;flex:none;display:flex;flex-direction:column;gap:12px">
+      <div style="background:var(--g1);border-radius:14px;border:1px solid #000;color:var(--tx);padding:12px;font-size:12px;display:flex;flex-direction:column;gap:2px;width:300px">
+        <div style="display:flex;justify-content:space-between;color:var(--tx2);font-size:11px;padding:4px 8px 8px"><span>服务器</span><span>网络</span><span>资源</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;background:var(--g3)"><span class="dot" style="background:var(--mint)"></span><b style="flex:1">这台 Mac</b><span class="mono" style="color:var(--tx2)">CPU 64%</span><span class="mono" style="color:var(--tx2)">内存 71%</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:8px"><span class="dot" style="background:var(--mint)"></span><span style="flex:1">dev-box</span><span class="mono" style="color:var(--tx2)">CPU 34%</span><span class="mono" style="color:var(--tx2)">内存 58%</span></div>
+        <div style="display:flex;align-items:center;gap:8px;padding:8px"><span class="dot" style="background:var(--amber)"></span><span style="flex:1">nas · Mesh</span><span class="mono" style="color:var(--tx2)">CPU 12%</span><span class="mono" style="color:var(--amber)">磁盘 91%</span></div>
+      </div>
+      <p class="cap">监控坞示意：「这台 Mac」固定在第一行，阶段 1 的本机资源条复用这份数据。其余监控坞、浮窗、终端、SFTP 保持现状。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 阶段 1 ================= -->
+<section class="stage">
+  <h2>阶段 1 · 本机 Agent 任务</h2>
+  <div class="stage-row">
+    <div class="card">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;gap:8px;align-items:center"><span class="tag t-gray">4 周</span><span class="tag t-gray">AI 内测</span></div>
+        <h3>本机 Agent 任务</h3>
+        <p class="desc">在 Mac 上用 SSH Mon 启动和管理 Agent，要比在终端里直接跑更好用。</p>
+      </div>
+      <div><div class="sec">要做（7 项）</div><ol>
+        <li><b>项目</b>：拖入本机 Git 文件夹即建项目</li>
+        <li><b>新建任务</b>：标题 + 需求 + Agent（Claude Code / Codex），在项目目录启动</li>
+        <li><b>状态</b>：工作中 / 等你输入 / 待审批 / 完成 / 出错，来自 Agent hooks</li>
+        <li><b>任务详情</b>：Agent 终端 + 状态条 + 本机资源条</li>
+        <li><b>Mac 审批</b>：应用内横幅 + 系统通知按钮，允许或拒绝</li>
+        <li><b>菜单栏</b>：待处理数，下拉直接审批</li>
+        <li><b>会话保活</b>：Agent 跑在 helper 进程（sshmon-netd），App 重启可接回；有任务时阻止空闲休眠</li>
+      </ol></div>
+      <div><div class="sec">不做</div><p class="b">worktree（同一项目同时开两个任务时只提示冲突）、diff、Git 提交、手机端、服务器、Bot。</p></div>
+      <div><div class="sec">完成后用户能</div><p class="b">拖入仓库，点「新任务」启动 Claude Code；在不同项目同时跑几个任务，侧边栏看到谁在等你；Agent 要跑危险命令时 Mac 弹出审批；看得到哪个 Agent 在吃 CPU。</p></div>
+      <div class="accept"><div class="sec">验收</div><ul><li>App 重启 20 次，任务全部接回且不串线</li><li>hooks 只写项目级配置，一键撤销后不留痕迹</li><li>只用监控和终端的用户无回归</li></ul></div>
+    </div>
+
+    <div>
+    <div class="mac">
+      <div class="titlebar">
+        <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+        <div class="search">搜索任务、项目、命令　⌘K</div>
+        <span class="pill p-amber">2 待处理</span>
+      </div>
+      <div class="body">
+        <div class="side">
+          <div class="it"><span class="dot" style="background:var(--amber)"></span>待处理<span class="c">2</span></div>
+          <div class="lbl">项目</div>
+          <div class="it on">api-server<span class="c">3</span></div>
+          <div class="it">web-app<span class="c">1</span></div>
+          <div class="it" style="color:var(--tx2)">＋ 拖入文件夹</div>
+          <div class="lbl">这台 MAC</div>
+          <div class="it"><span class="dot" style="background:var(--mint)"></span>资源<span class="c">64%</span></div>
+          <div class="it">终端</div>
+          <div class="lbl">服务器</div>
+          <div class="it"><span class="dot" style="background:var(--mint)"></span>dev-box</div>
+          <div class="it"><span class="dot" style="background:var(--amber)"></span>nas</div>
+          <div style="flex:1"></div>
+          <div class="it" style="color:var(--tx2)">设置</div>
+        </div>
+        <div class="mid">
+          <div class="midhead"><b>api-server</b><span class="btn pri">＋ 新任务</span></div>
+          <div class="task on"><div class="t1">接入 OAuth 登录<span class="st s-wait">待审批</span></div><div class="t2">Claude Code · 18 分钟</div></div>
+          <div class="task"><div class="t1">修复分页越界<span class="st s-wait">等你输入</span></div><div class="t2">Codex · 6 分钟</div></div>
+          <div class="task"><div class="t1">补充单元测试<span class="st s-run">工作中</span></div><div class="t2">Claude Code · 2 分钟</div></div>
+          <div class="task"><div class="t1">日志格式统一<span class="st s-done">完成</span></div><div class="t2">Codex · 今天 10:42</div></div>
+          <div class="task"><div class="t1">迁移脚本<span class="st s-err">出错</span></div><div class="t2">Claude Code · 退出码 1</div></div>
+        </div>
+        <div class="main">
+          <div class="mhead">
+            <div class="ttl"><b>接入 OAuth 登录</b><div style="display:flex;gap:8px"><span class="btn">停止</span><span class="btn">归档</span></div></div>
+            <div class="meta"><span>本机</span><span>~/code/api-server</span><span>Claude Code</span><span>第 4 轮</span></div>
+          </div>
+          <div class="term">
+            <div class="m">› 给 /auth 接入 GitHub OAuth，回调地址读环境变量</div>
+            <div><span class="g">●</span> 读取 src/auth/router.ts</div>
+            <div><span class="g">●</span> 读取 package.json</div>
+            <div><span class="g">●</span> 计划：安装 passport-github2，新增 /auth/github 与回调路由</div>
+            <div><span class="g">●</span> 编辑 src/auth/router.ts　<span class="g">+42</span> <span style="color:var(--red)">−3</span></div>
+            <div><span class="y">●</span> 需要执行命令：npm install passport-github2</div>
+          </div>
+          <div class="approve">
+            <div class="q"><span style="font-weight:600;color:var(--amber)">Claude Code 想执行命令</span><code>npm install passport-github2</code></div>
+            <span class="btn warn">拒绝</span><span class="btn">本任务总是允许</span><span class="btn pri">允许</span>
+          </div>
+          <div class="res"><span>本任务 <b>CPU 23%</b> · <b>410 MB</b></span><span>本机 <b>CPU 64%</b> · 内存 <b>71%</b> · <b>68°C</b> · 接电</span><span style="margin-left:auto;color:var(--mint)">因 3 个任务保持唤醒</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Mac 工作台：左栏项目 → 中栏任务与状态 → 右栏 Agent 终端；审批横幅贴在终端下方，底部是本任务与本机资源。</p>
+    </div>
+
+    <div>
+    <div class="menu">
+      <div class="hd">SSH MON · 2 待处理</div>
+      <div class="ap">
+        <div style="display:flex;justify-content:space-between"><b>接入 OAuth 登录</b><span class="st s-wait">待审批</span></div>
+        <code class="mono" style="font-size:12px;background:#000;border-radius:5px;padding:4px 7px">npm install passport-github2</code>
+        <div class="r"><span class="btn warn">拒绝</span><span class="btn pri">允许</span></div>
+      </div>
+      <div class="ap">
+        <div style="display:flex;justify-content:space-between"><b>修复分页越界</b><span class="st s-wait">等你输入</span></div>
+        <span style="font-size:12px;color:var(--tx2)">「页码为 0 时返回空还是报错？」</span>
+        <div class="r"><span class="btn">打开任务</span></div>
+      </div>
+      <div class="sep"></div>
+      <div class="li"><span>运行中任务</span><span style="color:var(--tx2)">3</span></div>
+      <div class="li"><span>这台 Mac</span><span class="mono" style="color:var(--tx2)">CPU 64% · 内存 71%</span></div>
+      <div class="li"><span>监控坞</span><span style="color:var(--tx2)">⌥⌘M</span></div>
+      <div class="sep"></div>
+      <div class="li"><span>打开工作台</span></div>
+    </div>
+    <p class="cap">菜单栏下拉：不打开主窗口也能审批。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 阶段 2 ================= -->
+<section class="stage">
+  <h2>阶段 2 · 隔离与审查</h2>
+  <div class="stage-row">
+    <div class="card">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;gap:8px;align-items:center"><span class="tag t-gray">4–5 周</span><span class="tag t-green">发布 2.0</span></div>
+        <h3>隔离与审查</h3>
+        <p class="desc">同一仓库也能并行跑多个任务，每个任务的改动在 App 里审完再交付。</p>
+      </div>
+      <div><div class="sec">要做（8 项）</div><ol>
+        <li><b>worktree</b>：每任务独立分支和目录，起点为当前分支或指定分支</li>
+        <li><b>忽略文件拷贝</b>：.env 等按规则复制进新 worktree</li>
+        <li><b>Diff 审查</b>：文件树 + 逐文件 diff（统一 / 并排）</li>
+        <li><b>行批注</b>：选中行写意见，一键发给该任务的 Agent</li>
+        <li><b>提交与推送</b>：生成提交信息，确认后提交、推送</li>
+        <li><b>开 PR</b>：经 gh，自动生成标题与描述</li>
+        <li><b>归档清理</b>：保护未提交改动和未合并分支</li>
+        <li><b>外部编辑器</b>：在 VS Code / Cursor / Xcode 打开 worktree</li>
+      </ol></div>
+      <div><div class="sec">不做</div><p class="b">按块暂存、图片 diff、合并冲突界面、CI 状态、同题竞赛。</p></div>
+      <div><div class="sec">完成后用户能</div><p class="b">同一仓库并行跑 3 个任务，各自一个分支；逐个看 diff，在不满意的行上写批注让 Agent 改；满意后一键提交并开 PR。</p></div>
+      <div class="accept"><div class="sec">验收</div><ul><li>同仓库 3 个并行任务互不干扰</li><li>文件名含空格、大 diff、二进制文件正确显示</li><li>归档不丢任何未提交改动</li></ul></div>
+    </div>
+
+    <div>
+    <div class="mac">
+      <div class="titlebar">
+        <div class="dots"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+        <div class="search">搜索任务、项目、命令　⌘K</div>
+        <span class="pill p-amber">1 待处理</span>
+      </div>
+      <div class="body">
+        <div class="mid" style="width:240px">
+          <div class="midhead"><b>api-server</b><span class="btn pri">＋ 新任务</span></div>
+          <div class="task on"><div class="t1">接入 OAuth 登录<span class="st s-done">完成</span></div><div class="t2">task/oauth-login · 12 个文件</div></div>
+          <div class="task"><div class="t1">修复分页越界<span class="st s-run">工作中</span></div><div class="t2">task/fix-pagination</div></div>
+          <div class="task"><div class="t1">补充单元测试<span class="st s-wait">等你输入</span></div><div class="t2">task/more-tests</div></div>
+        </div>
+        <div class="main">
+          <div class="mhead">
+            <div class="ttl"><b>接入 OAuth 登录</b><div style="display:flex;gap:8px"><span class="btn">在 Cursor 中打开</span><span class="btn">提交并推送…</span><span class="btn pri">开 PR</span></div></div>
+            <div class="meta"><span class="mono">task/oauth-login ← main</span><span>12 个文件</span><span class="add">+318</span><span class="del">−41</span></div>
+          </div>
+          <div class="tabs"><span>终端</span><span class="on">改动 12</span></div>
+          <div style="flex:1;display:flex;min-height:0">
+            <div class="files">
+              <div style="padding:10px 14px;font-size:11px;color:var(--tx2);font-weight:600">src/auth</div>
+              <div class="f on"><span>router.ts</span><span><span class="add">+42</span> <span class="del">−3</span></span></div>
+              <div class="f"><span>github.ts</span><span class="add">+88</span></div>
+              <div class="f"><span>session.ts</span><span><span class="add">+12</span> <span class="del">−8</span></span></div>
+              <div style="padding:10px 14px;font-size:11px;color:var(--tx2);font-weight:600">src/config</div>
+              <div class="f"><span>env.ts</span><span><span class="add">+6</span> <span class="del">−1</span></span></div>
+              <div style="padding:10px 14px;font-size:11px;color:var(--tx2);font-weight:600">test</div>
+              <div class="f"><span>auth.test.ts</span><span class="add">+120</span></div>
+              <div class="f"><span>…另 7 个文件</span><span></span></div>
+            </div>
+            <div class="diff">
+              <div style="padding:8px 16px;color:var(--tx2);font-size:12px;border-bottom:1px solid var(--g3)">src/auth/router.ts</div>
+              <div class="dl"><span class="n">12</span><span class="s"> </span><span>import { Router } from "express";</span></div>
+              <div class="dl a"><span class="n">13</span><span class="s">+</span><span>import passport from "passport";</span></div>
+              <div class="dl a"><span class="n">14</span><span class="s">+</span><span>import { GitHubStrategy } from "./github";</span></div>
+              <div class="dl"><span class="n">15</span><span class="s"> </span><span></span></div>
+              <div class="dl d"><span class="n">16</span><span class="s">−</span><span>router.get("/login", legacyLogin);</span></div>
+              <div class="dl a"><span class="n">16</span><span class="s">+</span><span>router.get("/auth/github", passport.authenticate("github"));</span></div>
+              <div class="dl a sel"><span class="n">17</span><span class="s">+</span><span>const callback = "http://localhost:3000/auth/github/callback";</span></div>
+              <div class="comment">
+                <span style="font-size:12px;color:var(--tx2)">你的批注 · 第 17 行</span>
+                <span>回调地址不要写死，改成读 env.OAUTH_CALLBACK_URL，并在 env.ts 里加校验。</span>
+                <div class="r"><span class="btn">再加一条</span><span class="btn pri">发送给 Agent（1 条批注）</span></div>
+              </div>
+              <div class="dl a"><span class="n">18</span><span class="s">+</span><span>router.get("/auth/github/callback",</span></div>
+              <div class="dl a"><span class="n">19</span><span class="s">+</span><span>  passport.authenticate("github", { failureRedirect: "/login" }),</span></div>
+              <div class="dl a"><span class="n">20</span><span class="s">+</span><span>  issueSession);</span></div>
+              <div class="dl"><span class="n">21</span><span class="s"> </span><span></span></div>
+              <div class="dl"><span class="n">22</span><span class="s"> </span><span>export default router;</span></div>
+            </div>
+          </div>
+          <div class="res"><span>worktree <b class="mono">~/.sshmon/worktrees/api-server/oauth-login</b></span><span style="margin-left:auto">未提交 12 个文件</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Diff 审查：任务完成后切到「改动」，左侧文件树、右侧 diff；在行上写批注，攒够一起发回 Agent。右上角提交、开 PR、在编辑器打开。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 阶段 3 ================= -->
+<section class="stage">
+  <h2>阶段 3 · 手机接管你的 Mac</h2>
+  <div class="stage-row">
+    <div class="card">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <div style="display:flex;gap:8px;align-items:center"><span class="tag t-gray">4 周</span><span class="tag t-amber">开始收费</span></div>
+        <h3>手机接管你的 Mac</h3>
+        <p class="desc">离开电脑也能放心让 Mac 上的 Agent 跑。手机走 Mesh 直连你的 Mac，不需要公网 IP。</p>
+      </div>
+      <div><div class="sec">要做（8 项）</div><ol>
+        <li><b>直连</b>：Mac 作为 Mesh 节点，iPhone 在 4G 下 P2P 直连，失败走中继</li>
+        <li><b>待处理页</b>：待审批 / 等你输入 / 完成 / 出错</li>
+        <li><b>推送</b>：APNs，锁屏通知直接允许或拒绝</li>
+        <li><b>审批详情</b>：完整命令、目录、所属任务；任一端处理后其他端同步消失</li>
+        <li><b>快速回复</b>：继续 / 停止 / 常用回复 + 系统听写</li>
+        <li><b>接入终端</b>：打开 Mac 上的 Agent 终端，看上下文、直接输入</li>
+        <li><b>改动列表</b>：只读，看改了哪些文件</li>
+        <li><b>Mac 状态</b>：在线 / 休眠 / 离线 + 最后更新时间</li>
+      </ol></div>
+      <div><div class="sec">不做</div><p class="b">手机新建任务、Watch、Live Activity、手机看完整 diff、预览 dev server。</p></div>
+      <div><div class="sec">完成后用户能</div><p class="b">让 Mac 跑着 3 个任务出门；地铁上收到「接入 OAuth 想执行 npm install」，看清后允许；另一个任务在等输入，按住说话回复；回家打开 Mac，diff 都在等你审。</p></div>
+      <div class="accept"><div class="sec">验收</div><ul><li>4G、公司 Wi-Fi、家庭 NAT 下都能连上 Mac</li><li>前台、后台、冷启动都能收到推送并打开正确任务</li><li>过期审批作废；推送和日志不含源码</li></ul></div>
+    </div>
+
+    <div>
+    <div class="phone"><div class="scr">
+      <div class="ptop">
+        <h4>待处理</h4>
+        <div class="macst"><span class="dot" style="background:var(--mint)"></span>MacBook Pro 在线 · 直连 · 刚刚更新</div>
+      </div>
+      <div class="pbody">
+        <div class="pc">
+          <div class="h"><span>接入 OAuth 登录</span><span class="st s-wait">待审批</span></div>
+          <span class="s">api-server · Claude Code · 1 分钟前</span>
+          <code>npm install passport-github2</code>
+          <div class="r"><span class="btn warn">拒绝</span><span class="btn pri">允许</span></div>
+        </div>
+        <div class="pc">
+          <div class="h"><span>修复分页越界</span><span class="st s-wait">等你输入</span></div>
+          <span class="s">api-server · Codex · 4 分钟前</span>
+          <span>「页码为 0 时返回空列表还是报错？」</span>
+          <div class="r"><span class="btn">回复</span></div>
+        </div>
+        <div class="pc">
+          <div class="h"><span>日志格式统一</span><span class="st s-done">完成</span></div>
+          <span class="s">api-server · 改动 5 个文件 · 回到 Mac 审查</span>
+        </div>
+        <div class="pc">
+          <div class="h"><span>迁移脚本</span><span class="st s-err">出错</span></div>
+          <span class="s">web-app · 退出码 1 · 12 分钟前</span>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div class="on"><i></i>待处理</div><div><i></i>任务</div><div><i></i>设备</div><div><i></i>设置</div>
+      </div>
+    </div></div>
+    <p class="cap">待处理：顶部常驻 Mac 状态；卡片上直接审批。</p>
+    </div>
+
+    <div>
+    <div class="phone"><div class="scr">
+      <div class="nav">
+        <span class="back">‹ 任务</span>
+        <div class="tt"><b>修复分页越界</b><span>MacBook Pro · Codex · 等你输入</span></div>
+      </div>
+      <div class="pterm">
+        <div style="color:var(--tx2)">› 修复 /users 分页越界</div>
+        <div><span style="color:var(--mint)">●</span> 读取 src/users/list.ts</div>
+        <div><span style="color:var(--mint)">●</span> 发现 page=0 时 offset 为负</div>
+        <div><span style="color:var(--mint)">●</span> 已添加边界检查</div>
+        <div><span style="color:var(--amber)">?</span> 页码为 0 时返回空列表</div>
+        <div>&nbsp;&nbsp;还是返回 400 错误？</div>
+        <div style="color:var(--tx2)">&nbsp;</div>
+        <div style="color:var(--tx2)">改动 2 个文件 ›</div>
+      </div>
+      <div class="chips"><span>返回 400</span><span>返回空列表</span><span>继续</span><span>停止</span></div>
+      <div class="input">输入或按住说话…<span class="mic"></span></div>
+    </div></div>
+    <p class="cap">任务详情：实时看 Mac 上的 Agent 终端，常用回复一点即发，也可以语音输入。</p>
+    </div>
+
+    <div>
+    <div class="phone"><div class="scr">
+      <div class="nav">
+        <span class="back">‹ 待处理</span>
+        <div class="tt"><b>审批</b><span>来自 MacBook Pro</span></div>
+      </div>
+      <div class="pbody" style="padding-top:16px;gap:16px">
+        <div style="font-size:13px;color:var(--amber);font-weight:600">Claude Code 想执行命令</div>
+        <code class="mono" style="font-size:14px;background:#000;border-radius:10px;padding:14px;color:#fff;display:block">npm install passport-github2</code>
+        <div>
+          <div class="kv"><span>任务</span><span>接入 OAuth 登录</span></div>
+          <div class="kv"><span>项目</span><span>api-server</span></div>
+          <div class="kv"><span>目录</span><span class="mono" style="font-size:12px">~/code/api-server</span></div>
+          <div class="kv"><span>轮次</span><span>第 4 轮</span></div>
+          <div class="kv"><span>请求时间</span><span>1 分钟前 · 10 分钟后自动拒绝</span></div>
+        </div>
+        <div style="flex:1"></div>
+        <div style="display:flex;flex-direction:column;gap:10px;padding-bottom:30px">
+          <span class="btn pri" style="text-align:center;padding:14px;font-size:16px;border-radius:12px">允许</span>
+          <span class="btn" style="text-align:center;padding:14px;font-size:16px;border-radius:12px">本任务总是允许 npm install</span>
+          <span class="btn warn" style="text-align:center;padding:14px;font-size:16px;border-radius:12px">拒绝</span>
+        </div>
+      </div>
+    </div></div>
+    <p class="cap">审批详情：从推送点进来，看清命令、目录和超时，再决定。</p>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

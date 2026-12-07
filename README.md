@@ -1,5 +1,7 @@
 # SSH Mon
 
+> **AirTTY M0 Reboot in Progress**: This repository is transitioning from SSH Mon to **AirTTY** (provisional name). The authoritative v4.1 product and architecture plan is [docs/AIRTTY-MASTER-PLAN.md](docs/AIRTTY-MASTER-PLAN.md). Historical planning and 0.6 docs have been archived under `docs/archive/`.
+
 原生 macOS 15+ 桌面悬浮工具，通过系统 SSH 连接 Linux，服务器无需安装 Agent。
 
 默认使用一个监控坞管理全部服务器，展开看列表，收起自动轮播；悬停查看 CPU、温度、内存、网络、磁盘、容器和进程。需要常驻的服务器可以单独显示浮窗。设置窗口仅用于连接与外观配置。
@@ -15,7 +17,7 @@
 | Phase 5：原生 WidgetKit 小组件 | 已实现，三 target Xcode 构建通过；有效 Team/App Group 与系统组件库待验证 |
 | Phase 6：全面目标机验收、正式分发 | 174 项测试、双架构 Release 开发包和签名检查通过；目标机与正式公证待完成 |
 
-当前是开发版本。本轮已通过桌面自动化检查隔离演示版的监控坞、详情和设置；真实服务器连接仍受工具网络限制，采集性能、多屏和系统签名权限尚待目标机验证。具体证据见 [VERIFICATION.md](VERIFICATION.md)。
+当前是开发版本。本轮已通过桌面自动化检查隔离演示版的监控坞、详情和设置；真实服务器连接仍受工具网络限制，采集性能、多屏和系统签名权限尚待目标机验证。具体证据见 [VERIFICATION.md](docs/archive/legacy-0.6/VERIFICATION.md)。
 
 ## 分发模式与本地构建
 
@@ -174,7 +176,7 @@ open "build/SSH Mon Demo.app"
 - `Packages/SwiftTerm`：本地锁定的终端仿真引擎 Swift Package。
 - `Config`：`Base.xcconfig`、`Local.xcconfig` 签名配置与各平台 `Info.plist` / `*.entitlements`（说明见 [Config/README.md](Config/README.md)）。
 - `scripts/check-apple-standards.sh`：工程规范自动化门禁脚本（校验 Buildable Folders、资源目录、单文件行数上限与 `@Observable` 纯度）。
-- [PRODUCT.md](PRODUCT.md)、[DESIGN.md](DESIGN.md)、[PLAN.md](PLAN.md)：产品、视觉与分阶段约定。
+- [PRODUCT.md](docs/archive/legacy-0.6/PRODUCT.md)、[DESIGN.md](docs/archive/legacy-0.6/DESIGN.md)、[PLAN.md](docs/archive/legacy-0.6/PLAN.md)：历史产品、视觉与分阶段约定（已归档）。
 
 实现依据包括 [Apple NSPanel](https://developer.apple.com/documentation/appkit/nspanel)、[OpenSSH 手册](https://man.openbsd.org/ssh) 和 [Linux proc 文档](https://docs.kernel.org/filesystems/proc.html)。
 
