@@ -1,0 +1,19 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "AfterTool",
+  "timestamp": "2026-12-07T04:45:12.000Z",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+    "command": "go test ./..."
+  },
+  "tool_response": {
+    "llmContent": "Command exited with status 1",
+    "returnDisplay": "Execution failed",
+    "error": {
+      "type": "execution_failed",
+      "message": "auth failed with Bearer super-secret-bearer-token and key AIzaSyDummyGoogleApiKey1234567890abcd"
+    }
+  }
+}

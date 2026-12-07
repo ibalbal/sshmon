@@ -1,0 +1,12 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "BeforeTool",
+  "timestamp": "2026-12-07T04:45:02.000Z",
+  "tool_name": "write_file",
+  "tool_input": {
+    "file_path": "/Users/dev/workspace/airtty/mesh/internal/hello.go",
+    "content": "package internal\n\nconst SECRET_BODY_MUST_NOT_LEAK = \"top-secret-source-line\"\n"
+  }
+}

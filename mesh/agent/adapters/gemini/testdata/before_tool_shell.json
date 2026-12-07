@@ -1,0 +1,14 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "BeforeTool",
+  "timestamp": "2026-12-07T04:45:00.000Z",
+  "tool_name": "run_shell_command",
+  "tool_input": {
+    "command": "npm install express@4.21.0",
+    "description": "Install express dependency",
+    "dir_path": "/Users/dev/workspace/airtty",
+    "is_background": false
+  }
+}

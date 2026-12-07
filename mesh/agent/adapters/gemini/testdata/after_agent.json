@@ -1,0 +1,10 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "AfterAgent",
+  "timestamp": "2026-12-07T04:45:25.000Z",
+  "prompt": "Run the Go unit tests",
+  "prompt_response": "All unit tests passed across mesh/agent.",
+  "stop_hook_active": false
+}

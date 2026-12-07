@@ -1,0 +1,15 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "Notification",
+  "timestamp": "2026-12-07T04:45:14.000Z",
+  "notification_type": "ToolPermission",
+  "message": "Tool Confirm Shell Command requires execution",
+  "details": {
+    "type": "exec",
+    "title": "Confirm Shell Command",
+    "command": "git push origin main --token=ghp_1234567890abcdef1234567890abcdef",
+    "rootCommand": "git"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "session_id": "gem-sess-01",
+  "transcript_path": "/Users/dev/.gemini/tmp/project/chats/session-01.json",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "AfterTool",
+  "timestamp": "2026-12-07T04:45:10.000Z",
+  "tool_name": "read_file",
+  "tool_input": {
+    "file_path": "/Users/dev/workspace/airtty/README.md",
+    "start_line": 1,
+    "end_line": 40
+  },
+  "tool_response": {
+    "llmContent": "RAW_FILE_BODY_MUST_NOT_LEAK_TOKEN=sk-live-secret1234567890",
+    "returnDisplay": "Read 40 lines from README.md"
+  }
+}

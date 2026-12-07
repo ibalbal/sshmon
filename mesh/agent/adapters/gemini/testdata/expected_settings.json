@@ -1,0 +1,101 @@
+{
+  "hooks": {
+    "AfterAgent": [
+      {
+        "hooks": [
+          {
+            "name": "airtty-after-agent",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event turn.completed --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY turn completion observer"
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "airtty-after-tool",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event turn.working --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY post-tool observer"
+          }
+        ]
+      }
+    ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "name": "airtty-before-agent",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event turn.working --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY turn start observer"
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "*",
+        "sequential": true,
+        "hooks": [
+          {
+            "name": "airtty-before-tool",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event approval.requested --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 600s",
+            "timeout": 600000,
+            "description": "AirTTY blocking remote approval gate (timeout in ms; runs before Policy Engine)"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "airtty-notification",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event turn.working --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY system notification observer (e.g. ToolPermission)"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "airtty-session-end",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event turn.completed --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY session end observer"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "airtty-session-start",
+            "type": "command",
+            "command": "'/usr/local/bin/airtty-hook-bridge' --cli gemini --event session.started --endpoint 'http://127.0.0.1:41900' --token-env AIRTTY_HOOK_TOKEN --timeout 10s",
+            "timeout": 10000,
+            "description": "AirTTY session start observer"
+          }
+        ]
+      }
+    ]
+  }
+}

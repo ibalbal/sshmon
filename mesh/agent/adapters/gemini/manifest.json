@@ -1,0 +1,79 @@
+{
+  "id": "gemini",
+  "agentKind": "gemini",
+  "displayName": "Gemini CLI (Homebrew disabled 2026-12-18; replaced by antigravity-cli/agy)",
+  "binaryName": "gemini",
+  "minVersion": "0.60.0",
+  "probeArgs": ["--version"],
+  "versionRegex": "(?m)^(?:gemini(?:-cli)?\\s+)?v?(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?)(?:\\s|$)",
+  "transportMode": "command_shim",
+  "timeoutUnit": "ms",
+  "defaultTimeoutSec": 60,
+  "timeoutCeilingSec": 600,
+  "isolationMethod": "env_system_settings_tmpfile",
+  "capabilities": {
+    "blockingApproval": true,
+    "readOnlyEvents": true,
+    "supportsWorkspaceScope": true,
+    "supportsSessionResume": true,
+    "failModeOnTimeout": "fail_open"
+  },
+  "defaultRiskRules": [
+    {
+      "ruleId": "gemini.read",
+      "toolPattern": "read_file|read_many_files|list_directory|read_mcp_resource|get_internal_docs",
+      "actionKind": "read",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "gemini.search",
+      "toolPattern": "glob|grep_search|search_file_content|list_mcp_resources",
+      "actionKind": "search",
+      "riskLevel": "low",
+      "policyTier": "tier_a_auto"
+    },
+    {
+      "ruleId": "gemini.edit",
+      "toolPattern": "write_file|replace",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "gemini.shell",
+      "toolPattern": "run_shell_command|shell",
+      "actionKind": "shell",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "gemini.web",
+      "toolPattern": "google_web_search|web_fetch",
+      "actionKind": "network",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "gemini.plan",
+      "toolPattern": "enter_plan_mode|exit_plan_mode",
+      "actionKind": "plan",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "gemini.memory_skill",
+      "toolPattern": "activate_skill|save_memory",
+      "actionKind": "edit",
+      "riskLevel": "medium",
+      "policyTier": "tier_b_ask"
+    },
+    {
+      "ruleId": "gemini.mcp",
+      "toolPattern": "mcp_*",
+      "actionKind": "mcp",
+      "riskLevel": "high",
+      "policyTier": "tier_b_ask"
+    }
+  ]
+}

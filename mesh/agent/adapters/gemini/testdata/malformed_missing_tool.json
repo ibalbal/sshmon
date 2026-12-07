@@ -1,0 +1,8 @@
+{
+  "session_id": "gem-sess-01",
+  "cwd": "/Users/dev/workspace/airtty",
+  "hook_event_name": "BeforeTool",
+  "tool_input": {
+    "command": "echo hi"
+  }
+}
