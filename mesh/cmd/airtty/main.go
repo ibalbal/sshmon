@@ -280,6 +280,14 @@ func run(ctx context.Context, args []string, deps cliDeps) int {
 		return runSFTP(ctx, subArgs, g, deps)
 	case "skills":
 		return runSkills(subArgs, g, deps)
+	case "transcript":
+		return runTranscript(ctx, subArgs, g, deps)
+	case "sandbox":
+		return runSandbox(ctx, subArgs, g, deps)
+	case "audit":
+		return runAudit(ctx, subArgs, g, deps)
+	case "team":
+		return runTeam(ctx, subArgs, g, deps)
 	default:
 		return writeFailure(deps, g.jsonOut, exitUsage, "unknown_command", fmt.Sprintf("unknown command %q (run `airtty --help`)", cmd))
 	}

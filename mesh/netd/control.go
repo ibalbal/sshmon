@@ -144,6 +144,9 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 
 	// M4 cross-machine DAG orchestration, scoring, hot handoff, and read-only AIOps endpoints
 	d.registerOrchestrationControlRoutes(mux)
+
+	// M5 agent structured transports, transcript ring, and opt-in sandbox planner endpoints
+	d.registerM5ControlRoutes(mux)
 }
 
 func writeControlJSON(w http.ResponseWriter, code int, v any) {
