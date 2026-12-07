@@ -683,6 +683,34 @@ func TestGrantTicketFiniteShortTTLAndSnapshotRevocations(t *testing.T) {
 		t.Fatal("expected error signing GrantTicket for already-expired grant")
 	}
 
+	// Negative GrantTicketTTL defaults safely to 12h; sub-second positive TTL clamps to 1s (no spurious expiry).
+	sampleGrant.ExpiresAt = nil
+	env.srv.cfg.GrantTicketTTL = -10 * time.Minute
+	negTok, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow)
+	if err != nil {
+		t.Fatalf("signGrantTicketForGrant negative TTL: %v", err)
+	}
+	negPayload, err := proto.VerifyGrantTicket(negTok, serverPub, baseNow)
+	if err != nil {
+		t.Fatalf("verify negative-TTL ticket: %v", err)
+	}
+	if got := time.Duration(negPayload.ExpiresAt-negPayload.IssuedAt) * time.Second; got != proto.DefaultGrantTicketTTL {
+		t.Fatalf("expected negative TTL to fall back to %v, got %v", proto.DefaultGrantTicketTTL, got)
+	}
+	env.srv.cfg.GrantTicketTTL = 250 * time.Millisecond
+	subSecTok, err := env.srv.signGrantTicketForGrant(sampleGrant, []string{granteeNode.PublicKey}, baseNow)
+	if err != nil {
+		t.Fatalf("signGrantTicketForGrant sub-second TTL: %v", err)
+	}
+	subSecPayload, err := proto.VerifyGrantTicket(subSecTok, serverPub, baseNow)
+	if err != nil {
+		t.Fatalf("verify sub-second-TTL ticket: %v", err)
+	}
+	if got := time.Duration(subSecPayload.ExpiresAt-subSecPayload.IssuedAt) * time.Second; got != time.Second {
+		t.Fatalf("expected sub-second TTL clamped to 1s, got %v", got)
+	}
+	env.srv.cfg.GrantTicketTTL = proto.DefaultGrantTicketTTL
+
 	// 3. Revoke grant + share while owner's node is OFFLINE; reconnecting /ws/signal peers_snapshot MUST carry them.
 	if st := env.doJSON(http.MethodPost, "/api/v1/grants/"+grant.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
 		t.Fatalf("revoke grant: %d", st)
@@ -726,5 +754,146 @@ func TestGrantTicketFiniteShortTTLAndSnapshotRevocations(t *testing.T) {
 	}
 	if !foundShare {
 		t.Fatalf("expected revoked share %s with future expiresAt in peers_snapshot, got %+v", shareOnly.ID, snap.RevokedShares)
+	}
+
+	// 4. Multi-use share: single-grant revoke sets ShareRevoked=false (preserving ShareID metadata for compat),
+	// re-redeem allocates a brand-new grant ID leaving old grant revoked, and share revoke sets ShareRevoked=true.
+	var multiShare proto.ShareCodeInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares", ownerAuth.AccessToken, proto.CreateShareRequest{
+		NodeID:           ownerNode.ID,
+		AllowHostMetrics: true,
+		MaxUses:          5,
+	}, &multiShare); st != http.StatusOK {
+		t.Fatalf("create multi-use share: %d", st)
+	}
+	var firstGrant proto.ShareGrantInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares/redeem", granteeAuth.AccessToken, proto.RedeemShareRequest{
+		Code: multiShare.Code,
+	}, &firstGrant); st != http.StatusOK {
+		t.Fatalf("redeem multi-use share #1: %d", st)
+	}
+	if st := env.doJSON(http.MethodPost, "/api/v1/grants/"+firstGrant.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
+		t.Fatalf("revoke firstGrant: %d", st)
+	}
+	_ = ownerWS.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var singleRev proto.SignalEnvelope
+	for {
+		if err := ownerWS.ReadJSON(&singleRev); err != nil {
+			t.Fatalf("read single-grant grant_revoked: %v", err)
+		}
+		if singleRev.Type == "grant_revoked" && singleRev.GrantID == firstGrant.ID {
+			break
+		}
+	}
+	if singleRev.ShareID != multiShare.ID || singleRev.ShareRevoked || singleRev.RevokedExpiresAt <= time.Now().Unix() {
+		t.Fatalf("unexpected single-grant revoke envelope: %+v", singleRev)
+	}
+
+	var reGrant proto.ShareGrantInfo
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares/redeem", granteeAuth.AccessToken, proto.RedeemShareRequest{
+		Code: multiShare.Code,
+	}, &reGrant); st != http.StatusOK {
+		t.Fatalf("re-redeem multi-use share #2: %d", st)
+	}
+	if reGrant.ID == firstGrant.ID {
+		t.Fatalf("expected re-redeem after revocation to allocate a fresh grant ID, reused %s", reGrant.ID)
+	}
+
+	if st := env.doJSON(http.MethodPost, "/api/v1/shares/"+multiShare.ID+"/revoke", ownerAuth.AccessToken, nil, nil); st != http.StatusOK {
+		t.Fatalf("revoke multiShare: %d", st)
+	}
+	_ = ownerWS.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var cascadeRev proto.SignalEnvelope
+	for {
+		if err := ownerWS.ReadJSON(&cascadeRev); err != nil {
+			t.Fatalf("read cascade grant_revoked: %v", err)
+		}
+		if cascadeRev.Type == "grant_revoked" && cascadeRev.GrantID == reGrant.ID {
+			break
+		}
+	}
+	if cascadeRev.ShareID != multiShare.ID || !cascadeRev.ShareRevoked || cascadeRev.RevokedExpiresAt <= time.Now().Unix() {
+		t.Fatalf("expected cascade revoke with ShareRevoked=true and future RevokedExpiresAt, got %+v", cascadeRev)
+	}
+}
+
+func TestBuildRevocationsForNodeFiltersExpiredBeforeLimit(t *testing.T) {
+	env := newTestEnv(t)
+	now := time.Now().UTC()
+	nodeID := "node-limit-filter"
+
+	olderRevAt := now.Add(-2 * time.Hour)
+	activeGrant := ShareGrantModel{
+		ID:            "grant-active-older",
+		ShareCodeID:   "share-active-older",
+		Code:          "SM-ACTV-0001",
+		NodeID:        nodeID,
+		OwnerUserID:   "u-owner",
+		GranteeUserID: "u-grantee",
+		ExpiresAt:     nil,
+		RevokedAt:     &olderRevAt,
+		CreatedAt:     olderRevAt,
+		UpdatedAt:     olderRevAt,
+	}
+	if err := env.srv.db.Create(&activeGrant).Error; err != nil {
+		t.Fatalf("create activeGrant: %v", err)
+	}
+	activeShare := ShareCodeModel{
+		ID:          "share-active-older",
+		Code:        "SM-SHAR-ACTV",
+		NodeID:      nodeID,
+		OwnerUserID: "u-owner",
+		ExpiresAt:   nil,
+		RevokedAt:   &olderRevAt,
+		CreatedAt:   olderRevAt,
+		UpdatedAt:   olderRevAt,
+	}
+	if err := env.srv.db.Create(&activeShare).Error; err != nil {
+		t.Fatalf("create activeShare: %v", err)
+	}
+
+	// Insert 1,050 newer revoked-but-already-expired grants & shares (> LIMIT 1024).
+	newerRevAt := now.Add(-5 * time.Minute)
+	alreadyExp := now.Add(-(proto.GrantTicketRevocationSkew + time.Minute))
+	const floodCount = 1050
+	expiredGrants := make([]ShareGrantModel, floodCount)
+	expiredShares := make([]ShareCodeModel, floodCount)
+	for i := 0; i < floodCount; i++ {
+		expiredGrants[i] = ShareGrantModel{
+			ID:            fmt.Sprintf("grant-exp-%04d", i),
+			ShareCodeID:   fmt.Sprintf("share-exp-%04d", i),
+			Code:          fmt.Sprintf("SM-EXPG-%04d", i),
+			NodeID:        nodeID,
+			OwnerUserID:   "u-owner",
+			GranteeUserID: "u-grantee",
+			ExpiresAt:     &alreadyExp,
+			RevokedAt:     &newerRevAt,
+			CreatedAt:     newerRevAt,
+			UpdatedAt:     newerRevAt,
+		}
+		expiredShares[i] = ShareCodeModel{
+			ID:          fmt.Sprintf("share-exp-%04d", i),
+			Code:        fmt.Sprintf("SM-EXPS-%04d", i),
+			NodeID:      nodeID,
+			OwnerUserID: "u-owner",
+			ExpiresAt:   &alreadyExp,
+			RevokedAt:   &newerRevAt,
+			CreatedAt:   newerRevAt,
+			UpdatedAt:   newerRevAt,
+		}
+	}
+	if err := env.srv.db.CreateInBatches(expiredGrants, 200).Error; err != nil {
+		t.Fatalf("insert expired grants: %v", err)
+	}
+	if err := env.srv.db.CreateInBatches(expiredShares, 200).Error; err != nil {
+		t.Fatalf("insert expired shares: %v", err)
+	}
+
+	grants, shares := env.srv.buildRevocationsForNode(nodeID, now)
+	if len(grants) != 1 || grants[0].ID != "grant-active-older" {
+		t.Fatalf("expected only grant-active-older after SQL expiry filter before LIMIT, got len=%d first=%+v", len(grants), grants)
+	}
+	if len(shares) != 1 || shares[0].ID != "share-active-older" {
+		t.Fatalf("expected only share-active-older after SQL expiry filter before LIMIT, got len=%d first=%+v", len(shares), shares)
 	}
 }

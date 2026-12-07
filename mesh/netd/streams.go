@@ -495,6 +495,17 @@ func checkSelfPolicyForStream(policy proto.NodeSelfPolicy, kind proto.StreamKind
 	return nil
 }
 
+func watchInboundPTYCancel(ctx context.Context, bs *BufferedStream, ptyH ptyHandle, childDone <-chan struct{}) {
+	select {
+	case <-ctx.Done():
+		bs.CancelRead(quicErrRevoked)
+		bs.CancelWrite(quicErrRevoked)
+		ptyH.Terminate()
+		_ = bs.Close()
+	case <-childDone:
+	}
+}
+
 func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, cancelStream context.CancelFunc, req proto.StreamOpenRequest, linkType proto.LinkType) {
 	regID := d.registerHostPTYStream(cancelStream)
 	defer d.unregisterHostPTYStream(regID)
@@ -545,14 +556,8 @@ func (d *Daemon) serveInboundPTY(ctx context.Context, bs *BufferedStream, cancel
 		_ = bs.Close()
 	}()
 
-	// Watch stream cancellation (e.g. grant_revoked or daemon stop)
-	go func() {
-		select {
-		case <-ctx.Done():
-			ptyH.Terminate()
-		case <-childDone:
-		}
-	}()
+	// Watch stream cancellation (e.g. grant_revoked, AllowHostPTY kill-switch, or daemon stop)
+	go watchInboundPTYCancel(ctx, bs, ptyH, childDone)
 
 	// Inbound client frames -> PTY master
 	go func() {

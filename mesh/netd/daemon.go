@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -291,6 +292,10 @@ type Daemon struct {
 	resumableManager *resumableSessionManager
 	forwardManager   *MeshForwardManager
 	sshManager       *NativeSSHManager
+
+	ticketRefreshMu     sync.Mutex // leaf lock (never held across network I/O or other Daemon locks)
+	ticketRefreshFlight *ticketRefreshCall
+	ticketRefreshNextAt map[string]time.Time
 
 	sigMu               sync.Mutex
 	sigWriteMu          sync.Mutex
@@ -1094,6 +1099,13 @@ func (d *Daemon) SyncPeersFromList(nodes []proto.NodeInfo) {
 	for _, rid := range removedIDs {
 		d.closePeerConnImmediate(rid)
 	}
+	if len(removedIDs) > 0 {
+		d.ticketRefreshMu.Lock()
+		for _, rid := range removedIDs {
+			delete(d.ticketRefreshNextAt, rid)
+		}
+		d.ticketRefreshMu.Unlock()
+	}
 	if pinnedChanged {
 		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
 	}
@@ -1300,7 +1312,9 @@ func (d *Daemon) persistRevocations() {
 	snap := snapshotRevocationsLocked(d.revokedGrants, d.revokedShares)
 	d.aclMu.Unlock()
 
-	_ = saveRevocations(d.cfg.StateDir, snap)
+	if err := saveRevocations(d.cfg.StateDir, snap); err != nil {
+		log.Printf("netd: warning: failed to persist %s: %v", revocationsFile, err)
+	}
 }
 
 func (d *Daemon) registerGrantStream(payload *proto.GrantTicketPayload, stream quic.Stream, cancel context.CancelFunc) (*activeGrantStream, error) {
@@ -1352,9 +1366,10 @@ func (d *Daemon) unregisterGrantStream(id uint64) {
 }
 
 // RevokeGrantOrShare records revocation locally (persisted atomically to revocations.json when StateDir is set)
-// and immediately force-closes any active QUIC streams, PTY sessions, and resumable streams using it.
+// with a bounded expiry horizon (MaxGrantTicketTTL + GrantTicketRevocationSkew) and immediately force-closes
+// any active QUIC streams, PTY sessions, and resumable streams using it.
 func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
-	return d.revokeGrantOrShareWithExpiry(grantID, shareID, 0)
+	return d.revokeGrantOrShareWithExpiry(grantID, shareID, proto.RevocationExpiryUnix(time.Now(), nil))
 }
 
 func (d *Daemon) revokeGrantOrShareWithExpiry(grantID, shareID string, expiresAt int64) int {
@@ -1459,20 +1474,24 @@ func (d *Daemon) ReconcileRevocations(grants, shares []proto.RevocationRecord) {
 	}
 	for _, rec := range grants {
 		id := strings.TrimSpace(rec.ID)
-		if id == "" || (rec.ExpiresAt > 0 && nowUnix > rec.ExpiresAt) {
+		if id == "" {
 			continue
 		}
-		activeGrantIDs = append(activeGrantIDs, id)
+		if rec.ExpiresAt == 0 || nowUnix <= rec.ExpiresAt {
+			activeGrantIDs = append(activeGrantIDs, id)
+		}
 		if mergeRevocationEntryLocked(d.revokedGrants, id, nowUnix, rec.ExpiresAt) {
 			changed = true
 		}
 	}
 	for _, rec := range shares {
 		id := strings.TrimSpace(rec.ID)
-		if id == "" || (rec.ExpiresAt > 0 && nowUnix > rec.ExpiresAt) {
+		if id == "" {
 			continue
 		}
-		activeShareIDs = append(activeShareIDs, id)
+		if rec.ExpiresAt == 0 || nowUnix <= rec.ExpiresAt {
+			activeShareIDs = append(activeShareIDs, id)
+		}
 		if mergeRevocationEntryLocked(d.revokedShares, id, nowUnix, rec.ExpiresAt) {
 			changed = true
 		}
@@ -1528,6 +1547,102 @@ func (d *Daemon) ReconcileRevocations(grants, shares []proto.RevocationRecord) {
 	if changed {
 		d.persistRevocations()
 	}
+}
+
+const (
+	grantTicketRefreshCooldown    = 5 * time.Minute
+	grantTicketRefreshErrCooldown = 30 * time.Second
+)
+
+type ticketRefreshCall struct {
+	done chan struct{}
+	err  error
+}
+
+var errTicketRefreshCooldown = errors.New("grant ticket refresh cooling down")
+
+func (d *Daemon) recordTicketRefreshCooldownLocked(peerID string, updated proto.NodeInfo, exists bool, err error, doneAt time.Time) {
+	if d.ticketRefreshNextAt == nil {
+		d.ticketRefreshNextAt = make(map[string]time.Time)
+	}
+	if err != nil {
+		d.ticketRefreshNextAt[peerID] = doneAt.Add(grantTicketRefreshErrCooldown)
+	} else if !exists {
+		delete(d.ticketRefreshNextAt, peerID)
+	} else if updated.IsSharedWithMe && updated.GrantTicket != "" &&
+		proto.GrantTicketNeedsRefresh(updated.GrantTicket, doneAt, proto.GrantTicketRefreshLeadTime) {
+		// Underlying grant is itself within the refresh lead window and cannot be extended past grant.ExpiresAt.
+		d.ticketRefreshNextAt[peerID] = doneAt.Add(grantTicketRefreshCooldown)
+	} else {
+		delete(d.ticketRefreshNextAt, peerID)
+	}
+}
+
+func (d *Daemon) refreshSharedPeerTicket(ctx context.Context, peerID string) (proto.NodeInfo, bool, error) {
+	now := time.Now()
+	d.ticketRefreshMu.Lock()
+	if flight := d.ticketRefreshFlight; flight != nil {
+		d.ticketRefreshMu.Unlock()
+		select {
+		case <-flight.done:
+		case <-ctx.Done():
+			return proto.NodeInfo{}, false, ctx.Err()
+		}
+		var updated proto.NodeInfo
+		var exists bool
+		if flight.err == nil {
+			d.stateMu.RLock()
+			updated, exists = d.peers[peerID]
+			d.stateMu.RUnlock()
+		}
+		d.ticketRefreshMu.Lock()
+		d.recordTicketRefreshCooldownLocked(peerID, updated, exists, flight.err, time.Now())
+		d.ticketRefreshMu.Unlock()
+		if flight.err != nil {
+			return proto.NodeInfo{}, false, flight.err
+		}
+		return updated, exists, nil
+	}
+	if d.ticketRefreshNextAt != nil {
+		if nextAt := d.ticketRefreshNextAt[peerID]; !nextAt.IsZero() && now.Before(nextAt) {
+			d.ticketRefreshMu.Unlock()
+			return proto.NodeInfo{}, false, errTicketRefreshCooldown
+		}
+	}
+	flight := &ticketRefreshCall{done: make(chan struct{})}
+	d.ticketRefreshFlight = flight
+	d.ticketRefreshMu.Unlock()
+
+	baseCtx := d.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	refreshCtx, cancelRefresh := context.WithTimeout(baseCtx, 5*time.Second)
+	err := d.refreshDirectoryFromServer(refreshCtx)
+	cancelRefresh()
+
+	var updated proto.NodeInfo
+	var exists bool
+	if err == nil {
+		d.stateMu.RLock()
+		updated, exists = d.peers[peerID]
+		d.stateMu.RUnlock()
+	}
+
+	doneAt := time.Now()
+	d.ticketRefreshMu.Lock()
+	d.recordTicketRefreshCooldownLocked(peerID, updated, exists, err, doneAt)
+	flight.err = err
+	if d.ticketRefreshFlight == flight {
+		d.ticketRefreshFlight = nil
+	}
+	close(flight.done)
+	d.ticketRefreshMu.Unlock()
+
+	if err != nil {
+		return proto.NodeInfo{}, false, err
+	}
+	return updated, exists, nil
 }
 
 func (d *Daemon) hasSharedPeerTicketNeedingRefresh(now time.Time, lead time.Duration) bool {
@@ -1755,15 +1870,16 @@ func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto
 	}
 	if peer.IsSharedWithMe && req.GrantTicket == "" && peer.GrantTicket != "" {
 		if d.signalConnected.Load() && proto.GrantTicketNeedsRefresh(peer.GrantTicket, time.Now(), proto.GrantTicketRefreshLeadTime) {
-			refreshCtx, cancelRefresh := context.WithTimeout(ctx, 5*time.Second)
-			if rerr := d.refreshDirectoryFromServer(refreshCtx); rerr == nil {
-				d.stateMu.RLock()
-				if updated, exists := d.peers[peerID]; exists {
-					peer = updated
+			refreshed, exists, rerr := d.refreshSharedPeerTicket(ctx, peerID)
+			if rerr == nil {
+				if !exists {
+					return nil, proto.StreamOpenResponse{}, fmt.Errorf("shared peer %q access has been revoked or expired", peerID)
 				}
-				d.stateMu.RUnlock()
+				peer = refreshed
+				if peer.IsSharedWithMe && peer.GrantTicket == "" {
+					return nil, proto.StreamOpenResponse{}, fmt.Errorf("shared peer %q grant ticket unavailable", peerID)
+				}
 			}
-			cancelRefresh()
 		}
 		req.GrantTicket = peer.GrantTicket
 	}
@@ -3791,21 +3907,16 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 	}
 	d.stateMu.Unlock()
 	var snapshotRevokedGrants, snapshotRevokedShares []proto.RevocationRecord
-	nowUnix := time.Now().UTC().Unix()
 	for _, sc := range sharesResp.Created {
 		if sc.NodeID == selfID && sc.RevokedAt != nil && strings.TrimSpace(sc.ID) != "" {
 			expUnix := proto.RevocationExpiryUnix(*sc.RevokedAt, sc.ExpiresAt)
-			if expUnix == 0 || nowUnix <= expUnix {
-				snapshotRevokedShares = append(snapshotRevokedShares, proto.RevocationRecord{ID: sc.ID, ExpiresAt: expUnix})
-			}
+			snapshotRevokedShares = append(snapshotRevokedShares, proto.RevocationRecord{ID: sc.ID, ExpiresAt: expUnix})
 		}
 	}
 	for _, g := range sharesResp.GrantsGiven {
 		if g.NodeID == selfID && g.RevokedAt != nil && strings.TrimSpace(g.ID) != "" {
 			expUnix := proto.RevocationExpiryUnix(*g.RevokedAt, g.ExpiresAt)
-			if expUnix == 0 || nowUnix <= expUnix {
-				snapshotRevokedGrants = append(snapshotRevokedGrants, proto.RevocationRecord{ID: g.ID, ExpiresAt: expUnix})
-			}
+			snapshotRevokedGrants = append(snapshotRevokedGrants, proto.RevocationRecord{ID: g.ID, ExpiresAt: expUnix})
 		}
 	}
 	if len(snapshotRevokedGrants) > 0 || len(snapshotRevokedShares) > 0 {
@@ -3813,6 +3924,13 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 	}
 	for _, rid := range removedIDs {
 		d.closePeerConnImmediate(rid)
+	}
+	if len(removedIDs) > 0 {
+		d.ticketRefreshMu.Lock()
+		for _, rid := range removedIDs {
+			delete(d.ticketRefreshNextAt, rid)
+		}
+		d.ticketRefreshMu.Unlock()
 	}
 	if pinnedChanged {
 		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
@@ -4352,7 +4470,18 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 		}
 
 	case "grant_revoked":
-		d.RevokeGrantOrShare(env.GrantID, env.ShareID)
+		grantID := strings.TrimSpace(env.GrantID)
+		shareID := strings.TrimSpace(env.ShareID)
+		// Single-grant revoke frames carry ShareID as metadata for callers/tests; only blacklist
+		// ShareID when the share code itself was revoked (ShareRevoked=true or GrantID is empty).
+		if grantID != "" && !env.ShareRevoked {
+			shareID = ""
+		}
+		expUnix := env.RevokedExpiresAt
+		if expUnix <= 0 {
+			expUnix = proto.RevocationExpiryUnix(time.Now(), nil)
+		}
+		d.revokeGrantOrShareWithExpiry(grantID, shareID, expUnix)
 
 	case "policy_updated":
 		if env.Node != nil {

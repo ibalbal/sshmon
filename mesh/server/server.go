@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -628,6 +629,9 @@ func (s *Server) effectiveGrantTicketTTL() time.Duration {
 	if ttl <= 0 {
 		return proto.DefaultGrantTicketTTL
 	}
+	if ttl < time.Second {
+		return time.Second
+	}
 	if ttl > proto.MaxGrantTicketTTL {
 		return proto.MaxGrantTicketTTL
 	}
@@ -904,13 +908,16 @@ func (s *Server) buildRevocationsForNode(nodeID string, now time.Time) ([]proto.
 	nowUTC := now.UTC()
 	nowUnix := nowUTC.Unix()
 	cutoff := nowUTC.Add(-(proto.MaxGrantTicketTTL + proto.GrantTicketRevocationSkew))
+	minExpiresAt := nowUTC.Add(-proto.GrantTicketRevocationSkew)
 
 	var revokedGrantRows []ShareGrantModel
-	_ = s.db.Select("id, revoked_at, expires_at").
-		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ?", nodeID, cutoff).
+	if err := s.db.Select("id, revoked_at, expires_at").
+		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ? AND (expires_at IS NULL OR expires_at >= ?)", nodeID, cutoff, minExpiresAt).
 		Order("revoked_at DESC").
 		Limit(maxSnapshotRevocations).
-		Find(&revokedGrantRows).Error
+		Find(&revokedGrantRows).Error; err != nil {
+		log.Printf("server: warning: query revoked grants for node %s: %v", nodeID, err)
+	}
 	var grants []proto.RevocationRecord
 	for _, g := range revokedGrantRows {
 		if g.RevokedAt == nil || strings.TrimSpace(g.ID) == "" {
@@ -927,11 +934,13 @@ func (s *Server) buildRevocationsForNode(nodeID string, now time.Time) ([]proto.
 	}
 
 	var revokedShareRows []ShareCodeModel
-	_ = s.db.Select("id, revoked_at, expires_at").
-		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ?", nodeID, cutoff).
+	if err := s.db.Select("id, revoked_at, expires_at").
+		Where("node_id = ? AND revoked_at IS NOT NULL AND revoked_at >= ? AND (expires_at IS NULL OR expires_at >= ?)", nodeID, cutoff, minExpiresAt).
 		Order("revoked_at DESC").
 		Limit(maxSnapshotRevocations).
-		Find(&revokedShareRows).Error
+		Find(&revokedShareRows).Error; err != nil {
+		log.Printf("server: warning: query revoked shares for node %s: %v", nodeID, err)
+	}
 	var shares []proto.RevocationRecord
 	for _, sc := range revokedShareRows {
 		if sc.RevokedAt == nil || strings.TrimSpace(sc.ID) == "" {

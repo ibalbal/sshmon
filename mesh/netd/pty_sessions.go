@@ -207,6 +207,20 @@ func (m *ptySessionManager) TerminateSession(sessionID string) {
 	}
 }
 
+func (m *ptySessionManager) closeSessionClean(sessionID string, target *managedPTYSession) {
+	m.mu.Lock()
+	sess := m.sessions[sessionID]
+	if sess != nil && (target == nil || sess == target) {
+		delete(m.sessions, sessionID)
+	} else {
+		sess = nil
+	}
+	m.mu.Unlock()
+	if sess != nil {
+		sess.terminateWithRevoke(false)
+	}
+}
+
 func (m *ptySessionManager) RevokeByGrantOrShare(grantID, shareID string) int {
 	var victims []*managedPTYSession
 	m.mu.Lock()
@@ -470,6 +484,10 @@ readLoop:
 }
 
 func (s *managedPTYSession) terminate() {
+	s.terminateWithRevoke(true)
+}
+
+func (s *managedPTYSession) terminateWithRevoke(revoked bool) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -497,7 +515,7 @@ func (s *managedPTYSession) terminate() {
 		}
 		if active.stream != nil {
 			if bs, ok := active.stream.(*BufferedStream); ok {
-				if exited {
+				if !revoked || exited {
 					bs.CancelRead(0)
 				} else {
 					bs.CancelRead(quicErrRevoked)
@@ -642,7 +660,7 @@ func (s *managedPTYSession) attach(
 			case proto.PTYFramePing:
 				_ = fw.WritePong()
 			case proto.PTYFrameClose:
-				s.manager.TerminateSession(s.id)
+				s.manager.closeSessionClean(s.id, s)
 				return
 			}
 		}
@@ -758,7 +776,9 @@ func (d *Daemon) servePersistentInboundPTY(
 		shareID = ticketPayload.ShareCodeID
 	}
 
+	regID := d.registerHostPTYStream(cancelStream)
 	sess, resumed, err := d.ptyManager.getOrCreate(sessionID, callerPub, grantID, shareID, cols, rows, termEnv)
+	d.unregisterHostPTYStream(regID)
 	if err != nil {
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
 			OK:       false,
@@ -768,12 +788,20 @@ func (d *Daemon) servePersistentInboundPTY(
 		_ = bs.Close()
 		return
 	}
-	// Close the TOCTOU window if AllowHostPTY was disabled while the PTY was being started.
-	if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
-		d.ptyManager.TerminateSession(sessionID)
+	// Close the TOCTOU window (including true -> false -> true AllowHostPTY toggles during startPTY).
+	policyDisabled := d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY
+	if ctx.Err() != nil || policyDisabled {
+		if policyDisabled || !resumed {
+			d.ptyManager.remove(sessionID, sess)
+			sess.terminate()
+		}
+		errMsg := "host PTY shell disabled by target node self-policy"
+		if !policyDisabled {
+			errMsg = "stream cancelled"
+		}
 		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
 			OK:       false,
-			Error:    "host PTY shell disabled by target node self-policy",
+			Error:    errMsg,
 			LinkType: linkType,
 		})
 		_ = bs.Close()

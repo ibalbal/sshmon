@@ -711,25 +711,27 @@ type NodeMetricsPayload struct {
 
 // SignalEnvelope is exchanged over WSS /ws/signal.
 type SignalEnvelope struct {
-	Type            string              `json:"type"` // "hello", "peers_snapshot", "peer_update", "punch_request", "punch_start", "grant_revoked", "policy_updated", "ping", "pong", "metrics", "metrics_rate"
-	FromNodeID      string              `json:"fromNodeId,omitempty"`
-	ToNodeID        string              `json:"toNodeId,omitempty"`
-	NATType         NATType             `json:"natType,omitempty"`
-	HomeRelayID     string              `json:"homeRelayId,omitempty"`
-	Endpoints       []CandidateEndpoint `json:"endpoints,omitempty"`
-	LANSubnets      []string            `json:"lanSubnets,omitempty"`
-	Peers           []NodeInfo          `json:"peers,omitempty"`
-	Node            *NodeInfo           `json:"node,omitempty"`
-	GrantID         string              `json:"grantId,omitempty"`
-	ShareID         string              `json:"shareId,omitempty"`
-	RevokedGrants   []RevocationRecord  `json:"revokedGrants,omitempty"`
-	RevokedShares   []RevocationRecord  `json:"revokedShares,omitempty"`
-	Metrics         *NodeMetricsPayload `json:"metrics,omitempty"`
-	IntervalSeconds int                 `json:"intervalSeconds,omitempty"`
-	UDPRelayPort    int                 `json:"udpRelayPort,omitempty"`
-	UDPRelayToken   string              `json:"udpRelayToken,omitempty"`
-	RelayRegions    []RelayRegion       `json:"relayRegions,omitempty"`
-	Timestamp       int64               `json:"timestamp,omitempty"`
+	Type             string              `json:"type"` // "hello", "peers_snapshot", "peer_update", "punch_request", "punch_start", "grant_revoked", "policy_updated", "ping", "pong", "metrics", "metrics_rate"
+	FromNodeID       string              `json:"fromNodeId,omitempty"`
+	ToNodeID         string              `json:"toNodeId,omitempty"`
+	NATType          NATType             `json:"natType,omitempty"`
+	HomeRelayID      string              `json:"homeRelayId,omitempty"`
+	Endpoints        []CandidateEndpoint `json:"endpoints,omitempty"`
+	LANSubnets       []string            `json:"lanSubnets,omitempty"`
+	Peers            []NodeInfo          `json:"peers,omitempty"`
+	Node             *NodeInfo           `json:"node,omitempty"`
+	GrantID          string              `json:"grantId,omitempty"`
+	ShareID          string              `json:"shareId,omitempty"`
+	ShareRevoked     bool                `json:"shareRevoked,omitempty"`     // true on grant_revoked when the share code itself was revoked (not a single-grant revoke)
+	RevokedExpiresAt int64               `json:"revokedExpiresAt,omitempty"` // optional Unix-second revocation expiry horizon for live grant_revoked
+	RevokedGrants    []RevocationRecord  `json:"revokedGrants,omitempty"`
+	RevokedShares    []RevocationRecord  `json:"revokedShares,omitempty"`
+	Metrics          *NodeMetricsPayload `json:"metrics,omitempty"`
+	IntervalSeconds  int                 `json:"intervalSeconds,omitempty"`
+	UDPRelayPort     int                 `json:"udpRelayPort,omitempty"`
+	UDPRelayToken    string              `json:"udpRelayToken,omitempty"`
+	RelayRegions     []RelayRegion       `json:"relayRegions,omitempty"`
+	Timestamp        int64               `json:"timestamp,omitempty"`
 }
 
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.

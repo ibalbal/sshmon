@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -345,27 +346,49 @@ func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {
 }
 
 func mergeRevocationEntryLocked(m map[string]persistedRevocationEntry, id string, nowUnix, expiresAt int64) bool {
+	return mergeRevocationEntryWithTimestampLocked(m, id, nowUnix, nowUnix, expiresAt, true)
+}
+
+func mergeRevocationEntryWithTimestampLocked(
+	m map[string]persistedRevocationEntry,
+	id string,
+	revokedAt, nowUnix, expiresAt int64,
+	pruneLegacyIfExpired bool,
+) bool {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return false
 	}
 	if expiresAt > 0 && nowUnix > expiresAt {
+		if pruneLegacyIfExpired {
+			if existing, ok := m[id]; ok && existing.ExpiresAt == 0 {
+				delete(m, id)
+				return true
+			}
+		}
 		return false
 	}
 	existing, ok := m[id]
 	if !ok {
 		m[id] = persistedRevocationEntry{
-			RevokedAt: nowUnix,
+			RevokedAt: revokedAt,
 			ExpiresAt: expiresAt,
 		}
 		return true
 	}
+	changed := false
 	if expiresAt > 0 && (existing.ExpiresAt == 0 || expiresAt > existing.ExpiresAt) {
 		existing.ExpiresAt = expiresAt
-		m[id] = existing
-		return true
+		changed = true
 	}
-	return false
+	if revokedAt > 0 && (existing.RevokedAt == 0 || revokedAt < existing.RevokedAt) {
+		existing.RevokedAt = revokedAt
+		changed = true
+	}
+	if changed {
+		m[id] = existing
+	}
+	return changed
 }
 
 func pruneRevocationMapLocked(m map[string]persistedRevocationEntry, nowUnix int64, maxEntries int) bool {
@@ -383,12 +406,29 @@ func pruneRevocationMapLocked(m map[string]persistedRevocationEntry, nowUnix int
 		type item struct {
 			id        string
 			revokedAt int64
+			expiresAt int64
 		}
 		items := make([]item, 0, len(m))
 		for id, entry := range m {
-			items = append(items, item{id: id, revokedAt: entry.RevokedAt})
+			items = append(items, item{
+				id:        id,
+				revokedAt: entry.RevokedAt,
+				expiresAt: entry.ExpiresAt,
+			})
 		}
 		sort.Slice(items, func(i, j int) bool {
+			iUnknown := items[i].expiresAt <= 0
+			jUnknown := items[j].expiresAt <= 0
+			if iUnknown != jUnknown {
+				// Always evict unknown-expiry (ExpiresAt == 0) entries before active finite entries,
+				// even when an unknown entry carries a forward-skewed RevokedAt timestamp.
+				return iUnknown
+			}
+			if !iUnknown && items[i].expiresAt != items[j].expiresAt {
+				// Among active finite entries (only reached if active finite count > maxEntries),
+				// drop earliest-expiring entries first to minimize any remaining replay window.
+				return items[i].expiresAt < items[j].expiresAt
+			}
 			if items[i].revokedAt != items[j].revokedAt {
 				return items[i].revokedAt < items[j].revokedAt
 			}
@@ -432,31 +472,16 @@ func loadRevocations(stateDir string, now time.Time) (map[string]persistedRevoca
 	_ = secureFilePermissions(path)
 	var stored persistedRevocations
 	if err := json.Unmarshal(raw, &stored); err != nil {
+		log.Printf("netd: warning: failed to parse %s: %v (starting with empty revocation store)", path, err)
 		return grants, shares
 	}
-	nowUnix := now.Unix()
-	pruned := false
-	for id, entry := range stored.Grants {
-		clean := strings.TrimSpace(id)
-		if clean == "" {
-			pruned = true
-			continue
-		}
-		if clean != id {
-			pruned = true
-		}
-		grants[clean] = entry
+	if stored.Version != 0 && stored.Version != revocationsSchemaVersion {
+		log.Printf("netd: warning: unsupported %s schema version %d (expected %d); loading best-effort", path, stored.Version, revocationsSchemaVersion)
 	}
-	for id, entry := range stored.Shares {
-		clean := strings.TrimSpace(id)
-		if clean == "" {
-			pruned = true
-			continue
-		}
-		if clean != id {
-			pruned = true
-		}
-		shares[clean] = entry
+	nowUnix := now.Unix()
+	pruned := loadRevocationMapDeterministic(stored.Grants, grants, nowUnix)
+	if loadRevocationMapDeterministic(stored.Shares, shares, nowUnix) {
+		pruned = true
 	}
 	if pruneRevocationMapLocked(grants, nowUnix, maxPersistedRevokedEntries) {
 		pruned = true
@@ -465,13 +490,47 @@ func loadRevocations(stateDir string, now time.Time) (map[string]persistedRevoca
 		pruned = true
 	}
 	if pruned {
-		_ = saveRevocations(stateDir, persistedRevocations{
+		if serr := saveRevocations(stateDir, persistedRevocations{
 			Version: revocationsSchemaVersion,
 			Grants:  grants,
 			Shares:  shares,
-		})
+		}); serr != nil {
+			log.Printf("netd: warning: failed to rewrite pruned %s: %v", path, serr)
+		}
 	}
 	return grants, shares
+}
+
+func loadRevocationMapDeterministic(src, dst map[string]persistedRevocationEntry, nowUnix int64) bool {
+	if len(src) == 0 {
+		return false
+	}
+	keys := make([]string, 0, len(src))
+	for id := range src {
+		keys = append(keys, id)
+	}
+	sort.Strings(keys)
+	pruned := false
+	for _, id := range keys {
+		entry := src[id]
+		clean := strings.TrimSpace(id)
+		if clean == "" {
+			pruned = true
+			continue
+		}
+		if clean != id {
+			pruned = true
+		}
+		if entry.ExpiresAt > 0 && nowUnix > entry.ExpiresAt {
+			pruned = true
+			continue
+		}
+		if _, dup := dst[clean]; dup {
+			pruned = true
+		}
+		mergeRevocationEntryWithTimestampLocked(dst, clean, entry.RevokedAt, nowUnix, entry.ExpiresAt, false)
+	}
+	return pruned
 }
 
 func saveRevocations(stateDir string, snap persistedRevocations) error {

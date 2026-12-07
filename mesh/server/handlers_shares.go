@@ -362,7 +362,9 @@ func (s *Server) handleRedeemShare(w http.ResponseWriter, r *http.Request, user 
 			return err
 		}
 
-		err := tx.Where("share_code_id = ? AND grantee_user_id = ?", sc.ID, user.ID).First(&grant).Error
+		// Match only an active (non-revoked) grant so re-redeeming after a revocation allocates a fresh
+		// grant ID while leaving the old revoked row intact to invalidate previously signed tickets.
+		err := tx.Where("share_code_id = ? AND grantee_user_id = ? AND revoked_at IS NULL", sc.ID, user.ID).First(&grant).Error
 		if err == nil {
 			grant.Code = sc.Code
 			grant.NodeID = sc.NodeID
@@ -484,7 +486,7 @@ func (s *Server) handleRevokeGrant(w http.ResponseWriter, r *http.Request, user 
 	}
 
 	s.relay.InvalidateAuthCache()
-	s.notifyGrantRevoked(grant.NodeID, grant.GranteeUserID, grant.ID, grant.ShareCodeID, now)
+	s.notifyGrantRevokedWithScope(grant.NodeID, grant.GranteeUserID, grant.ID, grant.ShareCodeID, false, grant.ExpiresAt, now)
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -525,28 +527,41 @@ func (s *Server) revokeShareCodeAndCascade(sc *ShareCodeModel) error {
 	if len(affectedGrants) == 0 {
 		// Still notify owner's node that the share code itself was revoked.
 		s.signal.SendToNode(sc.NodeID, proto.SignalEnvelope{
-			Type:      "grant_revoked",
-			ToNodeID:  sc.NodeID,
-			ShareID:   sc.ID,
-			Timestamp: now.Unix(),
+			Type:             "grant_revoked",
+			ToNodeID:         sc.NodeID,
+			ShareID:          sc.ID,
+			ShareRevoked:     true,
+			RevokedExpiresAt: proto.RevocationExpiryUnix(now, sc.ExpiresAt),
+			Timestamp:        now.Unix(),
 		})
 	} else {
 		for i := range affectedGrants {
 			g := &affectedGrants[i]
-			s.notifyGrantRevoked(sc.NodeID, g.GranteeUserID, g.ID, sc.ID, now)
+			expRef := sc.ExpiresAt
+			if expRef != nil && (g.ExpiresAt == nil || g.ExpiresAt.After(*expRef)) {
+				expRef = g.ExpiresAt
+			}
+			s.notifyGrantRevokedWithScope(sc.NodeID, g.GranteeUserID, g.ID, sc.ID, true, expRef, now)
 		}
 	}
 	return nil
 }
 
 func (s *Server) notifyGrantRevoked(ownerNodeID, granteeUserID, grantID, shareID string, now time.Time) {
+	s.notifyGrantRevokedWithScope(ownerNodeID, granteeUserID, grantID, shareID, false, nil, now)
+}
+
+func (s *Server) notifyGrantRevokedWithScope(ownerNodeID, granteeUserID, grantID, shareID string, shareRevoked bool, expiresAt *time.Time, now time.Time) {
+	revExpUnix := proto.RevocationExpiryUnix(now, expiresAt)
 	// Push grant_revoked immediately to owner's online node so active streams terminate immediately.
 	s.signal.SendToNode(ownerNodeID, proto.SignalEnvelope{
-		Type:      "grant_revoked",
-		ToNodeID:  ownerNodeID,
-		GrantID:   grantID,
-		ShareID:   shareID,
-		Timestamp: now.Unix(),
+		Type:             "grant_revoked",
+		ToNodeID:         ownerNodeID,
+		GrantID:          grantID,
+		ShareID:          shareID,
+		ShareRevoked:     shareRevoked,
+		RevokedExpiresAt: revExpUnix,
+		Timestamp:        now.Unix(),
 	})
 
 	// Also push grant_revoked to all online nodes belonging to the grantee.
@@ -556,11 +571,13 @@ func (s *Server) notifyGrantRevoked(ownerNodeID, granteeUserID, grantID, shareID
 		for i := range granteeNodes {
 			gnID := granteeNodes[i].ID
 			s.signal.SendToNode(gnID, proto.SignalEnvelope{
-				Type:      "grant_revoked",
-				ToNodeID:  gnID,
-				GrantID:   grantID,
-				ShareID:   shareID,
-				Timestamp: now.Unix(),
+				Type:             "grant_revoked",
+				ToNodeID:         gnID,
+				GrantID:          grantID,
+				ShareID:          shareID,
+				ShareRevoked:     shareRevoked,
+				RevokedExpiresAt: revExpUnix,
+				Timestamp:        now.Unix(),
 			})
 		}
 	}

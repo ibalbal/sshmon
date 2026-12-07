@@ -115,8 +115,12 @@ func (d *Daemon) serveInboundSFTP(
 			return
 		}
 		if ctx.Err() != nil || d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
-			d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
-			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: "host PTY shell disabled by target node self-policy", LinkType: linkType})
+			sess.terminate()
+			errMsg := "host PTY shell disabled by target node self-policy"
+			if !d.cfg.SandboxInProcess && d.GetSelfPolicy().AllowHostPTY && ctx.Err() != nil {
+				errMsg = "stream cancelled"
+			}
+			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: errMsg, LinkType: linkType})
 			_ = bs.Close()
 			return
 		}
