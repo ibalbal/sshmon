@@ -1,0 +1,184 @@
+import Foundation
+
+// MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
+
+/// 连接层冻结错误码全集（19 项，对应 Go `conn.ErrorCode`）。
+public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
+    case authRequired
+    case authFailed
+    case hostKeyUnknown
+    case hostKeyChanged
+    case hostKeyRevoked
+    case cancelled
+    case timedOut
+    case unreachable
+    case routeUnavailable
+    case policyDenied
+    case maxSessions
+    case opensshRequired
+    case opensshUnsupported
+    case outputLimitExceeded
+    case scriptTooLarge
+    case sessionNotFound
+    case trustReadOnly
+    case invalidRequest
+    case `internal`
+
+    /// 冻结默认重试分类（严格对齐 P1-00 §8 Q10 与 Go `ErrorCode.Retryable()`）。
+    public var isRetryableByDefault: Bool {
+        switch self {
+        case .authRequired,
+             .authFailed,
+             .hostKeyUnknown,
+             .hostKeyChanged,
+             .hostKeyRevoked,
+             .invalidRequest,
+             .opensshRequired,
+             .opensshUnsupported,
+             .scriptTooLarge,
+             .outputLimitExceeded,
+             .cancelled,
+             .trustReadOnly,
+             .policyDenied:
+            return false
+        case .timedOut,
+             .unreachable,
+             .routeUnavailable,
+             .maxSessions,
+             .sessionNotFound,
+             .internal:
+            return true
+        }
+    }
+}
+
+/// 连接错误发生阶段（对应 Go `conn.ErrorStage`，P1-00 §8 Q10）。
+public enum AirTTYConnectionErrorStage: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
+    case route
+    case tcp
+    case handshake
+    case hostIdentity
+    case auth
+    case channel
+}
+
+/// 连接层结构化错误响应（对应 Go `conn.APIError`，P1-00 §7 #11/#15 & §8 Q10）。
+public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendable, Equatable {
+    public var code: AirTTYConnectionErrorCode
+    public var message: String
+    public var retryable: Bool
+    public var stage: AirTTYConnectionErrorStage?
+
+    public init(
+        code: AirTTYConnectionErrorCode,
+        message: String,
+        retryable: Bool? = nil,
+        stage: AirTTYConnectionErrorStage? = nil
+    ) {
+        self.code = code
+        self.message = message
+        self.retryable = retryable ?? code.isRetryableByDefault
+        self.stage = stage
+    }
+
+    public var errorDescription: String? {
+        message
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case code
+        case message
+        case retryable
+        case stage
+    }
+}
+
+// MARK: - Lifecycle Reconnect Policy
+
+/// 统一重连退避策略（P1-00 §7 #13 & §8 Q9：1/2/4/8/16s 后持续每 16s 重试，稳定 30s 重置）。
+public struct AirTTYReconnectPolicy: Codable, Hashable, Sendable, Equatable {
+    public static let `default` = AirTTYReconnectPolicy(
+        backoffSeconds: [1, 2, 4, 8, 16],
+        stableResetSeconds: 30
+    )
+
+    public var backoffSeconds: [Int]
+    public var stableResetSeconds: Int
+
+    public init(
+        backoffSeconds: [Int] = [1, 2, 4, 8, 16],
+        stableResetSeconds: Int = 30
+    ) {
+        self.backoffSeconds = backoffSeconds
+        self.stableResetSeconds = stableResetSeconds
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case backoffSeconds
+        case stableResetSeconds
+    }
+}
+
+// MARK: - RFC3339 JSON Coding Helpers
+
+/// 连接层契约统一的 JSON 编解码工厂（兼容 Go `time.Time` RFC3339 与 RFC3339Nano）。
+public enum AirTTYConnectionJSON {
+    public static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let container = try decoder.singleValueContainer()
+            let raw = try container.decode(String.self)
+            if let date = parseRFC3339(raw) {
+                return date
+            }
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Invalid RFC3339 timestamp: \(raw)"
+            )
+        }
+        return decoder
+    }
+
+    public static func makeEncoder(
+        includeFractionalSeconds: Bool = false,
+        sortedKeys: Bool = false
+    ) -> JSONEncoder {
+        let encoder = JSONEncoder()
+        if sortedKeys {
+            encoder.outputFormatting = [.sortedKeys]
+        }
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            let formatted = formatRFC3339(date, includeFractionalSeconds: includeFractionalSeconds)
+            try container.encode(formatted)
+        }
+        return encoder
+    }
+
+    public static func parseRFC3339(_ raw: String) -> Date? {
+        let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        if let parsed = try? fractionalStyle.parse(raw) {
+            return parsed
+        }
+        let wholeStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        if let parsed = try? wholeStyle.parse(raw) {
+            return parsed
+        }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = formatter.date(from: raw) {
+            return parsed
+        }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: raw)
+    }
+
+    public static func formatRFC3339(_ date: Date, includeFractionalSeconds: Bool = false) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.formatOptions = includeFractionalSeconds
+            ? [.withInternetDateTime, .withFractionalSeconds]
+            : [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+}
