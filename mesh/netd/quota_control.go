@@ -46,15 +46,18 @@ type persistedQuotaState struct {
 }
 
 type daemonQuotaStore struct {
-	stateDir   string
-	stopWatch  func() bool
-	refreshMu  sync.Mutex
-	mu         sync.Mutex
-	entries    map[quotaStoreKey]*agent.QuotaSnapshot
-	lastCodex  time.Time
-	codexHome  string
-	nowFunc    func() time.Time
-	loadedOnce bool
+	stateDir         string
+	stopWatch        func() bool
+	refreshMu        sync.Mutex
+	persistMu        sync.Mutex
+	persistedVersion uint64
+	mu               sync.Mutex
+	version          uint64
+	entries          map[quotaStoreKey]*agent.QuotaSnapshot
+	lastCodex        time.Time
+	codexHome        string
+	nowFunc          func() time.Time
+	loadedOnce       bool
 }
 
 func newDaemonQuotaStore(stateDir string) *daemonQuotaStore {
@@ -83,17 +86,24 @@ func (d *Daemon) ensureQuotaStore() (*daemonQuotaStore, error) {
 	}
 	quotaStoresMu.Lock()
 	defer quotaStoresMu.Unlock()
+	if d.ctx != nil && d.ctx.Err() != nil {
+		if existing, ok := quotaStores[d]; ok {
+			delete(quotaStores, d)
+			if existing.stopWatch != nil {
+				existing.stopWatch()
+			}
+		}
+		return nil, d.ctx.Err()
+	}
 	if existing, ok := quotaStores[d]; ok {
 		return existing, nil
 	}
 	created := newDaemonQuotaStore(d.cfg.StateDir)
 	quotaStores[d] = created
 	if d.ctx != nil {
-		if d.ctx.Err() == nil {
-			created.stopWatch = context.AfterFunc(d.ctx, func() {
-				cleanupQuotaStore(d, created)
-			})
-		}
+		created.stopWatch = context.AfterFunc(d.ctx, func() {
+			cleanupQuotaStore(d, created)
+		})
 	}
 	return created, nil
 }
@@ -419,13 +429,11 @@ func (s *daemonQuotaStore) maybeRefreshLocalCodex(force bool) {
 	}
 	merged := agent.MergeQuotaSnapshot(prev, snap)
 	s.putLocked(key, merged)
-	data, merr := s.marshalLocked()
-	stateDir := s.stateDir
+	s.version++
+	ver := s.version
 	s.mu.Unlock()
 
-	if merr == nil && stateDir != "" {
-		_ = WriteSecureFile(filepath.Join(stateDir, quotaStateFileName), data)
-	}
+	_ = s.persistIfNeeded(ver)
 }
 
 func (s *daemonQuotaStore) upsert(incoming *agent.QuotaSnapshot) (*agent.QuotaSnapshot, error) {
@@ -434,20 +442,42 @@ func (s *daemonQuotaStore) upsert(incoming *agent.QuotaSnapshot) (*agent.QuotaSn
 	prev := s.entries[key]
 	merged := agent.MergeQuotaSnapshot(prev, incoming)
 	s.putLocked(key, merged)
-	data, merr := s.marshalLocked()
-	stateDir := s.stateDir
+	s.version++
+	ver := s.version
 	result := merged.Clone()
 	s.mu.Unlock()
 
-	if merr != nil {
-		return result, merr
-	}
-	if stateDir != "" {
-		if err := WriteSecureFile(filepath.Join(stateDir, quotaStateFileName), data); err != nil {
-			return result, err
-		}
+	if err := s.persistIfNeeded(ver); err != nil {
+		return result, err
 	}
 	return result, nil
+}
+
+// persistIfNeeded serializes disk persistence with persistMu (ordered outside s.mu)
+// and tracks a monotonic version so concurrent reports never overwrite newer snapshots.
+func (s *daemonQuotaStore) persistIfNeeded(targetVersion uint64) error {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if targetVersion <= s.persistedVersion {
+		return nil
+	}
+	s.mu.Lock()
+	stateDir := s.stateDir
+	ver := s.version
+	if stateDir == "" || ver <= s.persistedVersion {
+		s.mu.Unlock()
+		return nil
+	}
+	data, err := s.marshalLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if err := WriteSecureFile(filepath.Join(stateDir, quotaStateFileName), data); err != nil {
+		return err
+	}
+	s.persistedVersion = ver
+	return nil
 }
 
 func (s *daemonQuotaStore) putLocked(key quotaStoreKey, snap *agent.QuotaSnapshot) {

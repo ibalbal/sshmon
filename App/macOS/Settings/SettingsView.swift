@@ -77,6 +77,7 @@ struct SettingsView: View {
         case .global:
             switch globalPage {
             case .panels, .strip: pane = lang.tr("工作区与外观")
+            case .autonomy: pane = lang.tr("AI 与续跑")
             case .monitoring: pane = lang.tr("告警与历史")
             case .system: pane = lang.tr("通用与跨端")
             }

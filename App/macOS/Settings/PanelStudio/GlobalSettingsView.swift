@@ -8,6 +8,8 @@ struct GlobalSettingsView: View {
         switch model.globalSettingsPage {
         case .panels, .strip:
             WorkspaceStudioView(model: model)
+        case .autonomy:
+            AutonomyAndQuotaSettingsView(model: model, meshController: model.meshController)
         case .monitoring:
             AlertsAndHistoryPageView(services: model.services, options: model.services.options)
         case .system:

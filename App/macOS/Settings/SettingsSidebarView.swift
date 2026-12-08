@@ -82,6 +82,17 @@ struct SettingsSidebarView: View {
                     onSelectGlobalPage(model.globalSettingsPage == .strip ? .strip : .panels)
                 }
 
+                let autonomyActive = model.settingsRoute == .global && model.globalSettingsPage == .autonomy
+                sidebarRow(
+                    symbol: "sparkles",
+                    title: "AI 与续跑",
+                    count: nil,
+                    selected: autonomyActive,
+                    hasAlert: false
+                ) {
+                    onSelectGlobalPage(.autonomy)
+                }
+
                 let alertsActive = model.settingsRoute == .global && model.globalSettingsPage == .monitoring
                 sidebarRow(
                     symbol: "bell",
