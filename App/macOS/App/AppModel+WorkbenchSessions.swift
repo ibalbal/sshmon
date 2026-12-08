@@ -66,6 +66,17 @@ extension AppModel {
         session.onOpenCommandPaletteRequested = { [weak self] in
             self?.presentCommandPalette(preferredSession: nil)
         }
+        session.onOutputChunk = { [weak self, weak session] text in
+            guard let self, let session else { return }
+            let botEngine = self.workbenchState.botStore?.bot(owningSession: sessionID)?.canonicalAgentKind
+            let kind = botEngine ?? session.agentKind?.canonicalKind ?? .claude
+            self.workbenchQuotaCoordinator.ingestTerminalText(
+                text,
+                agentKind: kind,
+                nodeID: "local",
+                sessionID: sessionID
+            )
+        }
         wb.localPTYSessions[sessionID] = session
         wb.localSessions.append(session.toSessionItem())
         wb.selectedSessionID = sessionID
@@ -124,6 +135,7 @@ extension AppModel {
         let wb = workbenchState
         wb.localPTYSessions.removeValue(forKey: sessionID)?.stop()
         wb.localSessions.removeAll { $0.id == sessionID }
+        wb.botStore?.removeClosedSession(sessionID)
         let fallback = wb.localSessions.last?.id
         if wb.selectedSessionID == sessionID {
             wb.selectedSessionID = fallback
@@ -137,6 +149,7 @@ extension AppModel {
     func shutdownWorkbenchResources() {
         let wb = workbenchState
         wb.brokerCoordinator?.stop()
+        wb.quotaCoordinator?.stop()
         let sessions = Array(wb.localPTYSessions.values)
         wb.localPTYSessions.removeAll()
         for session in sessions { session.stop() }
@@ -149,6 +162,7 @@ extension AppModel {
         let resolvedController = controller ?? workbenchWindowController
         let targetState = resolvedController?.state ?? workbenchState
         let shared = workbenchState
+        targetState.selectedBotID = nil
         targetState.selectedNodeID = request.nodeID
         targetState.expandedNodeIDs.insert(request.nodeID)
 

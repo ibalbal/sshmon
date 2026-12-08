@@ -112,6 +112,7 @@ struct WorkbenchLaunchRequest: Equatable, Sendable {
 @MainActor
 @Observable
 final class WorkbenchState {
+    var selectedBotID: UUID?
     var selectedNodeID: UUID = WorkbenchNodeItem.localMacNodeID
     var selectedSessionID: UUID?
     var sidebarVisible = true
@@ -122,11 +123,17 @@ final class WorkbenchState {
     var inspectorDiffWidth: CGFloat = WorkbenchLayoutMetrics.inspectorDiffDefaultWidth
     var sessionSortMode: WorkbenchSessionSortMode = .byStatus
     var isFullScreen = false
-    var localSpriteID: String?
     var inboxExpanded = true
     var expandedNodeIDs: Set<UUID> = [WorkbenchNodeItem.localMacNodeID]
     var quickLauncherPresented = false
     var quickLauncherNodeID: UUID = WorkbenchNodeItem.localMacNodeID
+    var accountSheetPresented = false
+    var quotaPopoverPresented = false
+    var botComposerVisible = true
+    var terminalCmdKBarVisible = false
+    var pinTerminalAIBar = false
+    var botComposerFocusRevision = 0
+    var botRenameTargetID: UUID?
     var auditSheetPresented = false
     var autopilotVisible = false
     var worktreeSheetPresented = false
@@ -154,6 +161,8 @@ final class WorkbenchState {
     @ObservationIgnored var worktreeStore: WorktreeWorkbenchStore?
     @ObservationIgnored var orchestrationStore: OrchestrationWorkbenchStore?
     @ObservationIgnored var ecosystemStore: EcosystemWorkbenchStore?
+    @ObservationIgnored var botStore: WorkbenchBotStore?
+    @ObservationIgnored var quotaCoordinator: WorkbenchQuotaCoordinator?
     @ObservationIgnored var defaultHooksInstalled = false
     @ObservationIgnored var layoutLoaded = false
     /// Tracks the remote `SSHTerminalSession.id` currently presented inside this window
@@ -265,10 +274,12 @@ final class WorkbenchState {
            let parsed = WorkbenchSessionSortMode(rawValue: rawSort) {
             sessionSortMode = parsed
         }
-        if let savedSprite = defaults.string(forKey: WorkbenchLayoutMetrics.localSpriteIDDefaultsKey) {
-            let trimmed = savedSprite.trimmingCharacters(in: .whitespacesAndNewlines)
-            localSpriteID = trimmed.isEmpty ? nil : trimmed
-        }
+        pinTerminalAIBar = defaults.bool(forKey: WorkbenchLayoutMetrics.pinTerminalAIBarDefaultsKey)
+    }
+
+    func persistPinTerminalAIBar(to defaults: UserDefaults, isDemo: Bool) {
+        guard !isDemo else { return }
+        defaults.set(pinTerminalAIBar, forKey: WorkbenchLayoutMetrics.pinTerminalAIBarDefaultsKey)
     }
 
     func persistColumnWidths(to defaults: UserDefaults, isDemo: Bool) {

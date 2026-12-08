@@ -1,8 +1,9 @@
-import SwiftUI
 import SSHMonCore
+import SwiftUI
 
 extension WorkbenchRootView {
     func mainStage(
+        bot: WorkbenchBot?,
         orchStore: OrchestrationWorkbenchStore,
         sidebarShown: Bool,
         stageHeight: CGFloat
@@ -16,7 +17,48 @@ extension WorkbenchRootView {
         let autopilotCap = WorkbenchLayoutMetrics.autopilotMaxHeight(
             forStageHeight: max(0, stageHeight - WorkbenchLayoutMetrics.footerBarHeight)
         )
+        let primaryQuota = quotaCoordinator.primarySnapshot(
+            preferredEngine: bot?.activeEngine,
+            activeAgent: activeSessionItem?.agentKind
+        )
+        let healthy = quotaCoordinator.healthyEngines(excluding: bot?.activeEngine)
+        let suggestedAlt = bot.map { botStore.suggestedAlternateEngine(for: $0, healthyEngines: healthy) }
+
         return VStack(spacing: 0) {
+            if let bot {
+                WorkbenchBotHeaderBar(
+                    bot: bot,
+                    machineTabs: buildMachineTabs(for: bot),
+                    availableNodes: nodes,
+                    onSelectSession: { sid in
+                        model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
+                    },
+                    onAttachNode: { nodeID in
+                        botStore.attachNode(nodeID, to: bot.id)
+                        model.selectWorkbenchBot(bot.id, in: ownerWindow)
+                    },
+                    onOpenStepsGraph: {
+                        model.openWorkbenchOrchestration(.dagCanvas)
+                    },
+                    onOpenDiff: {
+                        model.openWorkbenchCompanionTab(activeNode.isLocal ? .diff : .timeline, in: ownerWindow)
+                    },
+                    onArchiveBot: {
+                        botStore.archiveBot(bot.id)
+                        if state.selectedBotID == bot.id { state.selectedBotID = nil }
+                    },
+                    onRetryNow: {
+                        botStore.retryBotNow(bot.id)
+                    },
+                    onSwitchEngine: { engine in
+                        botStore.switchBotEngineNow(bot.id, to: engine)
+                    },
+                    onCancelResume: {
+                        botStore.cancelResumeTask(bot.id)
+                    }
+                )
+            }
+
             if handoffActive {
                 WorkbenchHandoffBanner(
                     store: orchStore,
@@ -25,7 +67,7 @@ extension WorkbenchRootView {
                 )
             }
 
-            if state.autopilotVisible {
+            if bot == nil && state.autopilotVisible {
                 WorkbenchAutopilotOverlayStrip(
                     store: model.workbenchAutopilotStore,
                     nodes: nodes,
@@ -34,78 +76,87 @@ extension WorkbenchRootView {
             }
 
             if let approval = activePendingApproval {
-                WorkbenchInlineApprovalBar(approval: approval) { decision in
+                WorkbenchInlineApprovalBar(
+                    approval: approval,
+                    isBotContext: bot != nil,
+                    onEnableBotAutonomous: bot != nil ? {
+                        model.enableBotAutonomousAndApprove(approval)
+                    } : nil
+                ) { decision in
                     model.resolveWorkbenchApproval(approval, decision: decision)
                 }
             }
 
-            if let remoteSession = activeRemoteTerminal, let hostState = activeHostState {
-                WorkbenchRemoteTerminalStageHost(
-                    session: remoteSession,
-                    hostState: hostState,
-                    tabs: model.sessions(for: hostState.server.id),
-                    availableServers: model.orderedDockServers,
-                    toggleSFTP: {
-                        model.workbenchRouter.toggleInspectorTab(.files, in: ownerWindow)
-                    },
-                    selectTab: { tabID in
-                        model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: tabID, in: ownerWindow)
-                    },
-                    closeTab: { tabID in
-                        model.requestCloseWorkbenchRemoteTab(tabID, in: ownerWindow)
-                    },
-                    addSameServerTab: {
-                        model.workbenchRouter.openInstantShell(on: hostState.server.id, in: ownerWindow)
-                    },
-                    openTabInCurrentDirectory: { sourceID in
-                        model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow, fromSessionID: sourceID)
-                    },
-                    openServerTab: { serverID in
-                        model.selectWorkbenchNode(serverID, in: ownerWindow)
-                    },
-                    stepSession: { delta in
-                        model.workbenchRouter.stepActiveSession(by: delta, in: ownerWindow)
-                    },
-                    selectSessionIndex: { digit in
-                        model.workbenchRouter.selectSession(atShortcutIndex: digit, in: ownerWindow)
-                    },
-                    connect: {
-                        if let window = ownerWindow?.window ?? state.windowController?.window {
-                            remoteSession.activate(in: window, focus: true)
+            if let banner = inlineReconnectBanner {
+                WorkbenchTerminalInlineReconnectBanner(
+                    message: banner.message,
+                    isError: banner.isError,
+                    onReconnect: banner.reconnect
+                )
+            }
+
+            terminalCanvasSlot(bot: bot)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if let bot {
+                if state.botComposerVisible {
+                    WorkbenchBotInstructionBar(
+                        bot: bot,
+                        globalDefaults: botStore.globalDefaults,
+                        focusRevision: state.botComposerFocusRevision,
+                        onSend: { text in
+                            _ = botStore.dispatchInstruction(
+                                text,
+                                for: bot.id,
+                                preferredNodeID: activeNode.id,
+                                directory: activeWorkingDirectory
+                            )
+                            model.selectWorkbenchBot(bot.id, in: ownerWindow)
+                        },
+                        onChangeApprovalMode: { mode in
+                            botStore.updateApprovalMode(mode, for: bot.id)
+                        },
+                        onChangeQuotaStrategy: { strategy in
+                            botStore.updateQuotaStrategy(strategy, for: bot.id)
+                        },
+                        onChangePreferredEngine: { engine in
+                            botStore.updateQuotaStrategy(
+                                bot.policy.quotaStrategy,
+                                preferredEngine: engine,
+                                for: bot.id
+                            )
+                            botStore.updateActiveEngine(engine, for: bot.id)
+                        },
+                        onCollapse: {
+                            state.botComposerVisible = false
                         }
-                    }
-                )
-                .equatable()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let localPTY = activeLocalPTYSession {
-                WorkbenchLocalTerminalPane(
-                    activeSession: localPTY,
-                    onRestartSession: {
-                        model.restartLocalPTYSession(localPTY.id)
-                    }
-                )
-                .equatable()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                WorkbenchNodeLandingView(
-                    node: activeNode,
-                    localSession: activeLocalSession,
-                    isDemo: model.isDemo,
-                    launchNotice: state.lastLaunchNotice ?? sharedState.lastLaunchNotice,
-                    onPrimaryConnect: {
-                        model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow)
-                    },
-                    onLaunchPreset: { preset in
-                        model.launchWorkbenchSession(
-                            WorkbenchLaunchRequest(nodeID: activeNode.id, directory: "~", preset: preset, customCommand: ""),
+                    )
+                }
+            } else if state.terminalCmdKBarVisible || state.pinTerminalAIBar {
+                WorkbenchTerminalSummonBar(
+                    nodeName: activeNode.name,
+                    workingDirectory: activeWorkingDirectory,
+                    isPinned: state.pinTerminalAIBar,
+                    focusRevision: state.botComposerFocusRevision,
+                    onSummon: { goal in
+                        _ = model.summonWorkbenchBotFromTerminal(
+                            goal: goal,
+                            nodeID: activeNode.id,
+                            directory: activeWorkingDirectory,
                             in: ownerWindow
                         )
                     },
-                    onOpenQuickLauncher: {
-                        model.presentWorkbenchQuickLauncher(for: activeNode.id, in: ownerWindow)
+                    onTogglePin: {
+                        state.pinTerminalAIBar.toggle()
+                        state.persistPinTerminalAIBar(to: model.defaults, isDemo: model.isDemo)
+                        if state.pinTerminalAIBar {
+                            state.terminalCmdKBarVisible = true
+                        }
+                    },
+                    onDismiss: {
+                        state.terminalCmdKBarVisible = false
                     }
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
             WorkbenchTelemetryFooterBar(
@@ -115,7 +166,24 @@ extension WorkbenchRootView {
                 sidebarVisible: sidebarShown,
                 activeRemoteTerminal: activeRemoteTerminal,
                 activeLocalPTY: activeLocalPTYSession,
-                quotaSnapshot: sharedState.activeQuotaSnapshot,
+                primaryQuotaSnapshot: primaryQuota,
+                allQuotaSnapshots: quotaCoordinator.orderedSnapshots,
+                isRefreshingQuota: quotaCoordinator.isRefreshing,
+                activeBot: bot,
+                globalAutonomyDefaults: botStore.globalDefaults,
+                suggestedAlternateEngine: suggestedAlt,
+                quotaPopoverPresented: $state.quotaPopoverPresented,
+                onRefreshQuota: {
+                    Task { @MainActor in
+                        await quotaCoordinator.refresh(nodeID: activeNode.isLocal ? "local" : activeNode.id.uuidString, force: true)
+                    }
+                },
+                onChangeBotQuotaStrategy: bot.map { currentBot in
+                    { strategy in botStore.updateQuotaStrategy(strategy, for: currentBot.id) }
+                },
+                onSwitchBotEngineNow: bot.map { currentBot in
+                    { engine in botStore.switchBotEngineNow(currentBot.id, to: engine) }
+                },
                 onTapTelemetryDrawer: activeNode.isLocal ? nil : {
                     model.workbenchRouter.toggleInspectorTab(.telemetry, in: ownerWindow)
                 }
@@ -123,147 +191,126 @@ extension WorkbenchRootView {
         }
     }
 
-    func sidebarResizer(cols: ResolvedWorkbenchColumns, totalWidth: CGFloat) -> some View {
-        WorkspaceColumnResizerLine(
-            isDragging: draggingSidebar,
-            onDragStart: {
-                draggingSidebar = true
-                dragStartWidth = cols.sidebarWidth
-                setTerminalDividerResizing(true)
-            },
-            onDragDelta: { deltaX in
-                let dividers = CGFloat(cols.dividerCount) * WorkbenchLayoutMetrics.dividerWidth
-                let maxAllowed = min(
-                    WorkbenchLayoutMetrics.sidebarMaxWidth,
-                    max(WorkbenchLayoutMetrics.sidebarMinWidth, totalWidth - cols.inspectorWidth - WorkbenchLayoutMetrics.minimumTerminalWidth - dividers)
-                )
-                var tx = Transaction(); tx.disablesAnimations = true
-                withTransaction(tx) {
-                    state.sidebarWidth = min(maxAllowed, max(WorkbenchLayoutMetrics.sidebarMinWidth, (dragStartWidth + deltaX).rounded()))
+    @ViewBuilder
+    private func terminalCanvasSlot(bot: WorkbenchBot?) -> some View {
+        if let remoteSession = activeRemoteTerminal, let hostState = activeHostState {
+            WorkbenchRemoteTerminalStageHost(
+                session: remoteSession,
+                hostState: hostState,
+                tabs: model.sessions(for: hostState.server.id),
+                availableServers: model.orderedDockServers,
+                toggleSFTP: {
+                    model.workbenchRouter.toggleInspectorTab(.files, in: ownerWindow)
+                },
+                selectTab: { tabID in
+                    model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: tabID, in: ownerWindow)
+                },
+                closeTab: { tabID in
+                    model.requestCloseWorkbenchRemoteTab(tabID, in: ownerWindow)
+                },
+                addSameServerTab: {
+                    model.workbenchRouter.openInstantShell(on: hostState.server.id, in: ownerWindow)
+                },
+                openTabInCurrentDirectory: { sourceID in
+                    model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow, fromSessionID: sourceID)
+                },
+                openServerTab: { serverID in
+                    model.selectWorkbenchNode(serverID, in: ownerWindow)
+                },
+                stepSession: { delta in
+                    model.workbenchRouter.stepActiveSession(by: delta, in: ownerWindow)
+                },
+                selectSessionIndex: { digit in
+                    model.workbenchRouter.selectSession(atShortcutIndex: digit, in: ownerWindow)
+                },
+                connect: {
+                    if let window = ownerWindow?.window ?? state.windowController?.window {
+                        remoteSession.activate(in: window, focus: true)
+                    }
                 }
-            },
-            onDragEnd: {
-                draggingSidebar = false
-                setTerminalDividerResizing(false)
-                state.persistColumnWidths(to: model.defaults, isDemo: model.isDemo)
-            },
-            onDoubleClickReset: {
-                var tx = Transaction(); tx.disablesAnimations = true
-                withTransaction(tx) { state.resetSidebarWidth() }
-                setTerminalDividerResizing(false)
-                state.persistColumnWidths(to: model.defaults, isDemo: model.isDemo)
-            }
-        )
-        .zIndex(5)
-    }
-
-    func inspectorResizer(cols: ResolvedWorkbenchColumns, totalWidth: CGFloat) -> some View {
-        WorkspaceColumnResizerLine(
-            isDragging: draggingInspector,
-            onDragStart: {
-                draggingInspector = true
-                dragStartWidth = cols.inspectorWidth
-                setTerminalDividerResizing(true)
-            },
-            onDragDelta: { deltaX in
-                let dividers = CGFloat(cols.dividerCount) * WorkbenchLayoutMetrics.dividerWidth
-                let maxAllowed = min(
-                    WorkbenchLayoutMetrics.inspectorMaxWidth,
-                    max(WorkbenchLayoutMetrics.inspectorMinWidth, totalWidth - cols.sidebarWidth - WorkbenchLayoutMetrics.minimumTerminalWidth - dividers)
-                )
-                var tx = Transaction(); tx.disablesAnimations = true
-                withTransaction(tx) {
-                    let next = min(maxAllowed, max(WorkbenchLayoutMetrics.inspectorMinWidth, (dragStartWidth - deltaX).rounded()))
-                    state.setPreferredInspectorWidth(next)
+            )
+            .equatable()
+        } else if let localPTY = activeLocalPTYSession {
+            WorkbenchLocalTerminalPane(
+                activeSession: localPTY,
+                onRestartSession: {
+                    model.restartLocalPTYSession(localPTY.id)
                 }
-            },
-            onDragEnd: {
-                draggingInspector = false
-                setTerminalDividerResizing(false)
-                state.persistColumnWidths(to: model.defaults, isDemo: model.isDemo)
-            },
-            onDoubleClickReset: {
-                var tx = Transaction(); tx.disablesAnimations = true
-                withTransaction(tx) { state.resetInspectorWidth() }
-                setTerminalDividerResizing(false)
-                state.persistColumnWidths(to: model.defaults, isDemo: model.isDemo)
-            }
-        )
-        .zIndex(5)
-    }
-
-    func setTerminalDividerResizing(_ resizing: Bool) {
-        if let remote = activeRemoteTerminal {
-            for pane in remote.splitContainer.panes {
-                pane.terminal.isInteractiveDividerResizing = resizing
-                if !resizing { pane.terminal.flushPendingWindowSizeIfNeeded() }
-            }
-            if !resizing { remote.splitContainer.refreshAllPaneDimensions() }
-        }
-        if let local = activeLocalPTYSession {
-            local.terminal.isInteractiveDividerResizing = resizing
-            if !resizing { local.terminal.flushPendingWindowSizeIfNeeded() }
-        }
-    }
-
-    func closeSession(nodeID: UUID, sessionID: UUID) {
-        if nodeID == WorkbenchNodeItem.localMacNodeID {
-            model.requestCloseLocalPTYSession(sessionID, in: ownerWindow)
+            )
+            .equatable()
+        } else if let bot {
+            let names = bot.targetNodeIDs.compactMap { nid in nodes.first(where: { $0.id == nid })?.name }
+            WorkbenchBotEmptyCanvasView(
+                bot: bot,
+                targetNodeNames: names,
+                onFocusComposer: {
+                    state.botComposerVisible = true
+                    state.botComposerFocusRevision &+= 1
+                },
+                onOpenFirstTerminal: {
+                    let target = bot.targetNodeIDs.first ?? activeNode.id
+                    botStore.attachNode(target, to: bot.id)
+                    model.selectWorkbenchBot(bot.id, in: ownerWindow)
+                }
+            )
         } else {
-            model.requestCloseWorkbenchRemoteTab(sessionID, in: ownerWindow)
+            WorkbenchPureTerminalEmptyView(
+                node: activeNode,
+                onOpenTerminal: {
+                    model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow)
+                }
+            )
         }
     }
-}
 
-/// Equatable isolation host so 1Hz telemetry publications from other servers never re-evaluate
-/// the live remote Metal terminal hierarchy inside `WorkbenchRootView`.
-struct WorkbenchRemoteTerminalStageHost: View, Equatable {
-    let session: SSHTerminalSession
-    let hostState: HostState
-    let tabs: [SSHTerminalSession]
-    let availableServers: [ServerDefinition]
-    let toggleSFTP: () -> Void
-    let selectTab: (UUID) -> Void
-    let closeTab: (UUID) -> Void
-    let addSameServerTab: () -> Void
-    let openTabInCurrentDirectory: (UUID) -> Void
-    let openServerTab: (UUID) -> Void
-    let stepSession: (Int) -> Void
-    let selectSessionIndex: (Int) -> Void
-    let connect: () -> Void
-
-    nonisolated static func == (lhs: WorkbenchRemoteTerminalStageHost, rhs: WorkbenchRemoteTerminalStageHost) -> Bool {
-        guard lhs.session === rhs.session,
-              lhs.hostState === rhs.hostState,
-              lhs.tabs.count == rhs.tabs.count,
-              lhs.availableServers.count == rhs.availableServers.count else {
-            return false
+    private var inlineReconnectBanner: (message: String, isError: Bool, reconnect: () -> Void)? {
+        if let remote = activeRemoteTerminal, !remote.isDemo {
+            let pane = remote.splitContainer.displaySession
+            if pane.tabState.status == .failed {
+                let detail = pane.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (
+                    detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)",
+                    true,
+                    { pane.start(focusOnConnect: true) }
+                )
+            }
+            if pane.canvasState.hasStarted && pane.tabState.status == .ended {
+                return (
+                    "\(activeNode.name) 终端会话已断开",
+                    false,
+                    { pane.start(focusOnConnect: true) }
+                )
+            }
         }
-        for (a, b) in zip(lhs.tabs, rhs.tabs) where a !== b {
-            return false
-        }
-        for (a, b) in zip(lhs.availableServers, rhs.availableServers)
-            where a.id != b.id || a.name != b.name || a.spriteID != b.spriteID {
-            return false
-        }
-        return true
+        return nil
     }
 
-    var body: some View {
-        TerminalStageView(
-            session: session,
-            hostState: hostState,
-            tabs: tabs,
-            availableServers: availableServers,
-            toggleSFTP: toggleSFTP,
-            selectTab: selectTab,
-            closeTab: closeTab,
-            addSameServerTab: addSameServerTab,
-            openTabInCurrentDirectory: openTabInCurrentDirectory,
-            openServerTab: openServerTab,
-            stepSession: stepSession,
-            selectSessionIndex: selectSessionIndex,
-            connect: connect
-        )
+    private func buildMachineTabs(for bot: WorkbenchBot) -> [WorkbenchBotMachineTab] {
+        let selectedID = bot.activeSessionID ?? bot.sessionIDs.first
+        return bot.sessionIDs.compactMap { sid in
+            guard let nid = model.nodeID(forSessionID: sid) else { return nil }
+            let nodeName = nodes.first(where: { $0.id == nid })?.name ?? "终端"
+            var isRunning = false
+            var isCompleted = false
+            var isFailed = false
+            if let remote = model.session(byTabID: sid) {
+                isRunning = remote.tabActivityState == .runningCommand || remote.tabActivityState == .connecting
+                isCompleted = remote.splitContainer.anyCompletedUnreadTask || (!isRunning && remote.status == .connected)
+                isFailed = remote.status == .failed || remote.tabActivityState == .abnormal
+            } else if let local = sharedState.localSessions.first(where: { $0.id == sid }) {
+                isRunning = local.turnState == .working
+                isCompleted = local.turnState == .completed || local.hasCompletedUnreadTask
+                isFailed = local.turnState == .failed
+            }
+            return WorkbenchBotMachineTab(
+                id: sid,
+                nodeID: nid,
+                nodeName: nodeName,
+                isRunning: isRunning,
+                isCompleted: isCompleted,
+                isFailed: isFailed,
+                isSelected: sid == selectedID
+            )
+        }
     }
 }

@@ -96,16 +96,11 @@ struct WorkbenchQuickLauncherSheet: View {
                             selectedNodeID = node.id
                         } label: {
                             HStack(spacing: 6) {
-                                PixelSpriteView(
-                                    rawSpriteID: node.spriteID,
-                                    pose: node.aggregatedSpritePose,
-                                    size: 20,
-                                    isLocal: node.isLocal,
-                                    isPeerDirect: node.isPeerDirect,
-                                    isJump: node.isJump,
-                                    nameHint: node.nameHint,
-                                    isDecorative: true
-                                )
+                                Image(systemName: node.nodeSymbolName)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(active ? MonitorColor.mint : MonitorColor.secondary)
+                                    .frame(width: 20, height: 20)
+                                    .accessibilityHidden(true)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(verbatim: node.name)
                                         .font(.system(size: 12, weight: .semibold))

@@ -361,20 +361,18 @@ final class PixelSpriteKitTests: XCTestCase {
         XCTAssertEqual(PixelSpritePose.pausedQuota.localizedStatusLabel(languageCode: "en"), "Paused waiting for quota")
     }
 
-    func testServerDefinitionBackwardCompatibilityResolvesLegacyAliases() throws {
+    func testServerDefinitionBackwardCompatibilityIgnoresLegacySpriteID() throws {
         let id = UUID()
         let legacyJSON = """
-        {"id":"\(id.uuidString)","name":"prod-web-01","host":"10.0.0.12","port":22,"username":"deploy"}
+        {"id":"\(id.uuidString)","name":"prod-web-01","host":"10.0.0.12","port":22,"username":"deploy","spriteID":"cat"}
         """
         let decodedLegacy = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyJSON.utf8))
-        XCTAssertNil(decodedLegacy.spriteID)
-        XCTAssertEqual(decodedLegacy.effectiveSpriteID(), .cobalt)
-
-        var withLegacyCat = decodedLegacy
-        withLegacyCat.spriteID = "cat"
-        let roundTripped = try JSONDecoder().decode(ServerDefinition.self, from: try JSONEncoder().encode(withLegacyCat))
-        XCTAssertEqual(roundTripped.spriteID, "cat")
-        XCTAssertEqual(roundTripped.effectiveSpriteID(), .amber)
+        XCTAssertEqual(decodedLegacy.id, id)
+        XCTAssertEqual(decodedLegacy.name, "prod-web-01")
+        XCTAssertEqual(decodedLegacy.host, "10.0.0.12")
+        let reEncoded = try XCTUnwrap(String(data: JSONEncoder().encode(decodedLegacy), encoding: .utf8))
+        XCTAssertFalse(reEncoded.contains("spriteID"), "Re-encoded ServerDefinition must omit retired spriteID key")
+        XCTAssertEqual(PixelSpriteID.cat.canonicalBuiltInID(), .amber)
     }
 
     func testPixelRGBAHexParsingAndWCAGContrast() {

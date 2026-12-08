@@ -29,28 +29,14 @@ struct FleetServerRowView: View {
         return DemoServerProfile.resolve(for: server, demoMaximum: model.demoMaximum)
     }
     private var online: Bool { state.isMonitoring || (demoProfile?.online == true) }
-    private var hasRunningTerminal: Bool {
-        model.sessions(for: server.id).contains { $0.tabActivityState.showsActiveSpinner }
-    }
-    private var spritePose: PixelSpritePose {
-        Self.spritePose(
-            online: online,
-            connecting: state.connecting,
-            upgrading: upgradePhase == .upgrading,
-            hasRunningTerminal: hasRunningTerminal
-        )
+    private var nodeSymbolName: String {
+        Self.symbolName(for: server)
     }
 
-    static func spritePose(
-        online: Bool,
-        connecting: Bool,
-        upgrading: Bool,
-        hasRunningTerminal: Bool
-    ) -> PixelSpritePose {
-        if connecting || upgrading || hasRunningTerminal {
-            return .working
-        }
-        return online ? .idle : .offline
+    static func symbolName(for server: ServerDefinition) -> String {
+        if server.isPeerDirect { return "point.3.connected.trianglepath.dotted" }
+        if server.jumpChannelID != nil || server.peerNodeID != nil { return "network" }
+        return "server.rack"
     }
     private var cpuPercent: Double? { state.snapshot?.cpu?.overallPercent ?? demoProfile?.cpu }
     private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
@@ -136,21 +122,28 @@ struct FleetServerRowView: View {
             Button(action: onEdit) {
                 HStack(spacing: FleetServerTable.spacing) {
                     HStack(spacing: 10) {
-                        PixelSpriteView(
-                            server: server,
-                            pose: spritePose,
-                            size: 22,
-                            isDecorative: true
-                        )
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(SettingsPalette.subtleFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(SettingsPalette.cardBorder.opacity(0.8), lineWidth: 0.75)
-                        )
+                        ZStack(alignment: .bottomTrailing) {
+                            Image(systemName: nodeSymbolName)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(online ? MonitorColor.text.opacity(0.85) : MonitorColor.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(SettingsPalette.subtleFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(SettingsPalette.cardBorder.opacity(0.8), lineWidth: 0.75)
+                                )
+                            Circle()
+                                .fill(statusDotColor)
+                                .frame(width: 7, height: 7)
+                                .overlay {
+                                    Circle().strokeBorder(SettingsPalette.canvas, lineWidth: 1.4)
+                                }
+                                .offset(x: 2, y: 2)
+                        }
+                        .accessibilityHidden(true)
 
                         VStack(alignment: .leading, spacing: 3) {
                             Text(verbatim: cleanLabel(server.displayName))

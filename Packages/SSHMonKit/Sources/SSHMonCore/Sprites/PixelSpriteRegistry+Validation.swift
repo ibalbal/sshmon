@@ -179,23 +179,3 @@ extension PixelSpriteRegistry {
         return false
     }
 }
-
-public extension ServerDefinition {
-    /// Legacy default sprite ID inferred from node metadata (retained until Wave 2 session migration).
-    var resolvedDefaultSpriteID: PixelSpriteID {
-        PixelSpriteRegistry.defaultSpriteID(
-            isLocal: false,
-            isPeerDirect: isPeerDirect,
-            isJump: jumpChannelID != nil,
-            nameHint: "\(name) \(host)"
-        )
-    }
-
-    /// Legacy effective sprite ID honoring any valid explicit `spriteID` (including Wave-1 aliases).
-    func effectiveSpriteID(in registry: PixelSpriteRegistry = .shared) -> PixelSpriteID {
-        if let explicit = registry.sprite(forRawID: spriteID) {
-            return explicit.id
-        }
-        return resolvedDefaultSpriteID
-    }
-}

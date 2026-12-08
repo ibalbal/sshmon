@@ -17,6 +17,8 @@ struct WorkbenchInlineApprovalBar: View {
     static let denyShortcutLabel = "⌃⌥⌫"
 
     let approval: WorkbenchPendingApproval
+    var isBotContext: Bool = false
+    var onEnableBotAutonomous: (() -> Void)? = nil
     let onDecision: (WorkbenchApprovalDecision) -> Void
 
     @Environment(\.controlActiveState) private var controlActiveState
@@ -140,14 +142,19 @@ struct WorkbenchInlineApprovalBar: View {
 
             if approval.allowsWorkspaceGrant {
                 Button {
-                    onDecision(.allowWorkspace)
+                    if isBotContext, let onEnableBotAutonomous {
+                        onEnableBotAutonomous()
+                    } else {
+                        onDecision(.allowWorkspace)
+                    }
                 } label: {
-                    Text("本工作区放行")
+                    Text(isBotContext ? "本 Bot 放手跑" : "本工作区放行")
                         .font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(expired)
+                .help(isBotContext ? "将此 Bot 切换为放手跑模式（Tier C 高危操作仍强制确认）" : "本工作区内自动放行同类非高危工具")
             }
 
             Button(role: .destructive) {
@@ -162,9 +169,11 @@ struct WorkbenchInlineApprovalBar: View {
 
             Spacer()
 
-            Text(isTierC ? "高危操作仅支持手动单次确认" : "\(Self.approveShortcutLabel) 允许 · \(Self.denyShortcutLabel) 拒绝")
-                .font(.system(size: 10))
-                .foregroundStyle(isTierC ? MonitorColor.coral : AirTTYPalette.Ink.tertiary)
+            if isTierC {
+                Text("高危操作仅支持手动单次确认")
+                    .font(.system(size: 10))
+                    .foregroundStyle(MonitorColor.coral)
+            }
         }
     }
 

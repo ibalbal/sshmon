@@ -136,7 +136,11 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
             window.title = BrandConstants.displayName
             return
         }
-        if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
+        if let botID = state.selectedBotID,
+           let bot = model.workbenchBotStore.bot(id: botID),
+           !bot.status.isArchived {
+            window.title = "\(bot.name) — \(BrandConstants.displayName)"
+        } else if state.selectedNodeID == WorkbenchNodeItem.localMacNodeID {
             window.title = "This Mac — \(BrandConstants.displayName)"
         } else if let host = model.states[state.selectedNodeID] {
             window.title = "\(cleanLabel(host.title)) — \(BrandConstants.displayName)"

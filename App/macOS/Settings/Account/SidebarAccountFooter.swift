@@ -1,8 +1,10 @@
 import SwiftUI
 import SSHMonCore
+import SSHMonShared
 
 struct SidebarAccountFooter: View {
     var mesh: MeshDaemonController
+    var compact: Bool = false
     let onOpenAccount: () -> Void
     @State private var hovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -52,15 +54,16 @@ struct SidebarAccountFooter: View {
             mesh.presentAccountSheet(registerMode: false)
             onOpenAccount()
         } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: compact ? 7 : 9) {
+                let avatarSize: CGFloat = compact ? 24 : 28
                 ZStack(alignment: .bottomTrailing) {
                     if mesh.status.loggedIn {
                         Circle()
                             .fill(MonitorColor.mint.opacity(0.16))
-                            .frame(width: 28, height: 28)
+                            .frame(width: avatarSize, height: avatarSize)
                             .overlay {
                                 Text(initialLetter)
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.system(size: compact ? 11 : 12, weight: .semibold))
                                     .foregroundStyle(MonitorColor.mint)
                             }
                             .overlay {
@@ -69,28 +72,29 @@ struct SidebarAccountFooter: View {
                             }
                         Circle()
                             .fill(mesh.status.signalConnected ? MonitorColor.mint : MonitorColor.copper)
-                            .frame(width: 7.5, height: 7.5)
+                            .frame(width: compact ? 6.5 : 7.5, height: compact ? 6.5 : 7.5)
                             .overlay {
-                                Circle().strokeBorder(SettingsPalette.sidebar, lineWidth: 1.5)
+                                Circle().strokeBorder(SettingsPalette.sidebar, lineWidth: 1.4)
                             }
                             .offset(x: 1, y: 1)
                     } else {
                         Circle()
                             .fill(SettingsPalette.subtleFill)
-                            .frame(width: 28, height: 28)
+                            .frame(width: avatarSize, height: avatarSize)
                             .overlay {
                                 Image(systemName: "person.crop.circle.badge.plus")
-                                    .font(.system(size: 13.5, weight: .medium))
+                                    .font(.system(size: compact ? 12.5 : 13.5, weight: .medium))
                                     .foregroundStyle(MonitorColor.secondary)
                             }
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: compact ? 0.5 : 1.5) {
                     (mesh.status.loggedIn ? Text(verbatim: displayName) : Text("登录 / 注册账号"))
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: compact ? 11.5 : 12, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
+                        .truncationMode(.tail)
 
                     HStack(spacing: 4) {
                         if mesh.status.loggedIn, case .syncing = mesh.serverSyncState {
@@ -103,31 +107,36 @@ struct SidebarAccountFooter: View {
                             .font(.system(size: 10))
                             .foregroundStyle(subtitleColor)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Image(systemName: mesh.status.loggedIn ? "chevron.up.chevron.down" : "arrow.right")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(SettingsPalette.tertiaryText)
+                if !compact {
+                    Image(systemName: mesh.status.loggedIn ? "chevron.up.chevron.down" : "arrow.right")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(SettingsPalette.tertiaryText)
+                }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.horizontal, compact ? 6 : 9)
+            .padding(.vertical, compact ? 4 : 7)
             .background(
-                hovered ? SettingsPalette.selectedSidebar : SettingsPalette.subtleFill,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                hovered ? SettingsPalette.selectedSidebar : (compact ? Color.clear : SettingsPalette.subtleFill),
+                in: RoundedRectangle(cornerRadius: compact ? 6 : 8, style: .continuous)
             )
             .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(hovered ? SettingsPalette.fieldBorder : SettingsPalette.cardBorder, lineWidth: 0.75)
+                if !compact {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(hovered ? SettingsPalette.fieldBorder : SettingsPalette.cardBorder, lineWidth: 0.75)
+                }
             }
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: compact ? 6 : 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: mesh.serverSyncState)
-        .help(mesh.status.loggedIn ? "查看账号状态、同步或退出登录" : "点击登录或注册 SSH Mon 组网与云同步账号")
+        .help(mesh.status.loggedIn ? "查看账号状态、同步或退出登录" : "点击登录或注册 \(BrandConstants.displayName) 组网与云同步账号")
         .accessibilityLabel(mesh.status.loggedIn ? "当前已登录账号 \(displayName)" : "登录或注册账号")
     }
 }

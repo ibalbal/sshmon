@@ -68,6 +68,17 @@ enum WorkbenchAgentKind: String, CaseIterable, Equatable, Sendable {
         case .other: return "Agent"
         }
     }
+
+    var canonicalKind: CanonicalAgentKind {
+        switch self {
+        case .claude: return .claude
+        case .codex: return .codex
+        case .gemini: return .gemini
+        case .agy: return .agy
+        case .opencode: return .opencode
+        case .other: return .other
+        }
+    }
 }
 
 /// Canonical turn state surfaced progressively inside terminal rows and status pills.
@@ -161,13 +172,12 @@ struct WorkbenchSessionItem: Identifiable, Equatable, Sendable {
         !isWaitingApproval && turnState != .working && (turnState == .completed || hasCompletedUnreadTask)
     }
 
-    /// Maps real terminal activity / turn state directly to a `PixelSpritePose`.
-    var spritePose: PixelSpritePose {
-        if isWaitingApproval { return .waiting }
-        if turnState == .working { return .working }
-        if isCompletedUnread { return .completed }
-        if isOffline || turnState == .failed { return .offline }
-        return .idle
+    var localizedStatusLabel: String {
+        if isWaitingApproval { return "等待审批" }
+        if turnState == .working { return "运行中" }
+        if isCompletedUnread { return "已完成" }
+        if isOffline || turnState == .failed { return "已断开" }
+        return isConnected ? "空闲" : "就绪"
     }
 
     /// Deterministic rank for default `按状态` sidebar sorting:
@@ -198,7 +208,6 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
     let rttMillis: Int?
     let sessions: [WorkbenchSessionItem]
     var username: String = ""
-    var spriteID: String? = nil
     var isPeerDirect: Bool = false
     var isJump: Bool = false
     var isRelayFallback: Bool = false
@@ -208,35 +217,15 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
         sessions.filter(\.isWaitingApproval).count
     }
 
-    var nameHint: String {
-        "\(name) \(subtitle)"
+    /// Calm semantic SF Symbol representing this infrastructure node (sprites live strictly on Bots).
+    var nodeSymbolName: String {
+        if isLocal { return "laptopcomputer" }
+        if isPeerDirect { return "point.3.connected.trianglepath.dotted" }
+        if isJump || tier == .tier3Mesh { return "network" }
+        return "server.rack"
     }
 
-    /// Aggregated sprite pose across all sessions hosted on this node.
-    /// Animates `.working` whenever ANY session is working; otherwise strictly static (0% CPU).
-    var aggregatedSpritePose: PixelSpritePose {
-        if sessions.contains(where: \.isWaitingApproval) { return .waiting }
-        if sessions.contains(where: { $0.turnState == .working }) { return .working }
-        if sessions.contains(where: \.isCompletedUnread) { return .completed }
-        if !isLocal && !isOnline && !sessions.contains(where: \.isConnected) {
-            return .offline
-        }
-        return .idle
-    }
-
-    /// Resolves the raw sprite identifier for a session running on this node.
-    /// Uses explicit node `spriteID` if customized; otherwise uses `.bot` for active AI agent sessions.
-    func effectiveRawSpriteID(for session: WorkbenchSessionItem) -> String? {
-        if let explicit = spriteID?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            return explicit
-        }
-        if session.agentKind != nil {
-            return PixelSpriteID.bot.rawValue
-        }
-        return nil
-    }
-
-    /// Concise landing page subtitle (`user@host · 直连就绪` / `localhost · 本机`).
+    /// Concise node endpoint subtitle (`user@host · 直连就绪` / `localhost · 本机`).
     var landingSubtitle: String {
         if isLocal {
             let host = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -287,10 +276,22 @@ struct WorkbenchSidebarSessionEntry: Identifiable, Equatable, Sendable {
     let node: WorkbenchNodeItem
 
     var id: UUID { session.id }
-    var pose: PixelSpritePose { session.spritePose }
 
-    var effectiveRawSpriteID: String? {
-        node.effectiveRawSpriteID(for: session)
+    var compactSingleLineTitle: String {
+        let cmd = session.launchCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = session.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let dir = session.directory.trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail: String
+        if !title.isEmpty && title != node.name {
+            detail = title
+        } else if !cmd.isEmpty {
+            detail = cmd
+        } else if !dir.isEmpty {
+            detail = dir
+        } else {
+            return node.name
+        }
+        return "\(node.name) · \(detail)"
     }
 
     var compactSubtitle: String {
@@ -303,14 +304,17 @@ struct WorkbenchSidebarSessionEntry: Identifiable, Equatable, Sendable {
 }
 
 enum WorkbenchSidebarOrdering {
-    /// Produces the flat 1-level session list (zero tree indentation) sorted by status or by node.
+    /// Produces the flat 1-level standalone terminal list (zero tree indentation),
+    /// excluding Bot-owned sessions by default so Bots never spam the `终端` section.
     static func sortedSessions(
         from nodes: [WorkbenchNodeItem],
+        excludingSessionIDs: Set<UUID> = [],
         mode: WorkbenchSessionSortMode
     ) -> [WorkbenchSidebarSessionEntry] {
         let indexed: [(nodeIndex: Int, sessionIndex: Int, entry: WorkbenchSidebarSessionEntry)] = nodes.enumerated().flatMap { nodeIdx, node in
-            node.sessions.enumerated().map { sessIdx, session in
-                (nodeIdx, sessIdx, WorkbenchSidebarSessionEntry(session: session, node: node))
+            node.sessions.enumerated().compactMap { sessIdx, session in
+                guard !excludingSessionIDs.contains(session.id) else { return nil }
+                return (nodeIdx, sessIdx, WorkbenchSidebarSessionEntry(session: session, node: node))
             }
         }
         switch mode {

@@ -42,10 +42,9 @@ private struct WorkbenchWindowDragArea: NSViewRepresentable {
 /// - Adaptive traffic-light leading inset (`0pt` in full-screen, `68pt` windowed).
 /// - Trailing controls are strictly borderless monochrome SF Symbols (`28×28pt` hit targets).
 struct WorkbenchTopBar: View {
+    let activeBot: WorkbenchBot?
     let activeNode: WorkbenchNodeItem
     let activeSessionContext: String?
-    let activeSessionPose: PixelSpritePose
-    let activeSessionRawSpriteID: String?
     let activeNodeSessions: [WorkbenchSidebarSessionEntry]
     let allSessions: [WorkbenchSidebarSessionEntry]
     let selectedSessionID: UUID?
@@ -57,20 +56,18 @@ struct WorkbenchTopBar: View {
     let hasTierCApproval: Bool
     let sidebarVisible: Bool
     let companionVisible: Bool
-    let autopilotVisible: Bool
-    var orchestrationStore: OrchestrationWorkbenchStore? = nil
     let onToggleSidebar: () -> Void
     let onToggleCompanion: () -> Void
     let onOpenInbox: () -> Void
     let onSelectSession: (UUID, UUID) -> Void
     let onCloseSession: (UUID, UUID) -> Void
     let onInstantNewShell: () -> Void
-    let onLaunchPreset: (WorkbenchCommandPreset) -> Void
+    let onCreateNewBot: () -> Void
     let onNewTabInCurrentDirectory: () -> Void
     let onNewWindow: () -> Void
     let onOpenQuickLauncher: () -> Void
     let onOpenCommandPalette: () -> Void
-    let onToggleAutopilot: () -> Void
+    let onToggleCommandBar: () -> Void
     let onOpenWorktrees: () -> Void
     let onOpenOrchestration: () -> Void
     let onOpenSandboxPlanner: () -> Void
@@ -80,6 +77,7 @@ struct WorkbenchTopBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var displayedTabs: [WorkbenchSidebarSessionEntry] {
+        guard activeBot == nil else { return [] }
         if !sidebarVisible {
             return allSessions
         }
@@ -149,32 +147,53 @@ struct WorkbenchTopBar: View {
 
     private var activeSessionTitleView: some View {
         HStack(spacing: 7) {
-            PixelSpriteView(
-                rawSpriteID: activeSessionRawSpriteID,
-                pose: activeSessionPose,
-                size: 18,
-                isLocal: activeNode.isLocal,
-                isPeerDirect: activeNode.isPeerDirect,
-                isJump: activeNode.isJump,
-                nameHint: activeNode.nameHint,
-                isDecorative: true
-            )
+            if let bot = activeBot {
+                PixelSpriteView(
+                    spriteID: bot.spriteID,
+                    pose: bot.spritePose,
+                    size: 18,
+                    isDecorative: true
+                )
 
-            Text(verbatim: activeNode.name)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(MonitorColor.text)
-                .lineLimit(1)
-                .layoutPriority(1)
-
-            if let ctx = activeSessionContext, !ctx.isEmpty, ctx != activeNode.name {
-                Text(verbatim: "·")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                Text(verbatim: ctx)
-                    .font(.system(size: 12, weight: .regular))
-                    .foregroundStyle(MonitorColor.secondary)
+                Text(verbatim: bot.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(MonitorColor.text)
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .layoutPriority(1)
+
+                let subtitle = bot.displayHeadline()
+                if !subtitle.isEmpty && subtitle != bot.name {
+                    Text(verbatim: "·")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                    Text(verbatim: subtitle)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(bot.status == .pausedQuota ? MonitorColor.copper : MonitorColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            } else {
+                Image(systemName: activeNode.nodeSymbolName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .accessibilityHidden(true)
+
+                Text(verbatim: activeNode.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(MonitorColor.text)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+
+                if let ctx = activeSessionContext, !ctx.isEmpty, ctx != activeNode.name {
+                    Text(verbatim: "·")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                    Text(verbatim: ctx)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(MonitorColor.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
         }
         .padding(.leading, 4)
@@ -229,7 +248,7 @@ struct WorkbenchTopBar: View {
     }
 }
 
-/// Compact session tab chip used in `WorkbenchTopBar` (strictly sprite + name + `20×20pt` `×`, ZERO `ms`).
+/// Compact standalone terminal tab chip used in `WorkbenchTopBar` (status dot + name + `20×20pt` `×`, ZERO sprites / `ms`).
 private struct WorkbenchTopBarTabChip: View {
     let entry: WorkbenchSidebarSessionEntry
     let isSelected: Bool
@@ -246,21 +265,21 @@ private struct WorkbenchTopBarTabChip: View {
         return entry.session.title
     }
 
+    private var dotTint: Color {
+        if entry.session.isWaitingApproval { return MonitorColor.copper }
+        if entry.session.isOffline || entry.session.turnState == .failed { return MonitorColor.coral }
+        return entry.session.isConnected ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
+    }
+
     var body: some View {
         let showClose = isHovered || isSelected
         HStack(spacing: 2) {
             Button(action: onSelect) {
                 HStack(spacing: 5) {
-                    PixelSpriteView(
-                        rawSpriteID: entry.effectiveRawSpriteID,
-                        pose: entry.pose,
-                        size: 16,
-                        isLocal: entry.node.isLocal,
-                        isPeerDirect: entry.node.isPeerDirect,
-                        isJump: entry.node.isJump,
-                        nameHint: entry.node.nameHint,
-                        isDecorative: true
-                    )
+                    Circle()
+                        .fill(dotTint)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
                     Text(verbatim: labelText)
                         .font(.system(size: 11.5, weight: isSelected ? .semibold : .regular))
                         .foregroundStyle(isSelected ? MonitorColor.text : MonitorColor.secondary)

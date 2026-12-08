@@ -272,8 +272,12 @@ struct TerminalStageView: View {
 
     private func unstartedEmptyState(for target: SSHTerminalSession) -> some View {
         let server = hostState.server.id == target.server.id ? hostState.server : target.server
+        let symbol = server.isPeerDirect ? "point.3.connected.trianglepath.dotted" : (server.jumpChannelID != nil || server.peerNodeID != nil ? "network" : "server.rack")
         return VStack(spacing: 14) {
-            PixelSpriteView(server: server, pose: .idle, size: 48, isDecorative: true)
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(secondary)
+                .accessibilityHidden(true)
             VStack(spacing: 4) {
                 Text(cleanLabel(server.displayName))
                     .font(.system(size: 18, weight: .semibold))

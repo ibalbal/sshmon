@@ -34,57 +34,42 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
         let dbNode = WorkbenchNodeItem(
             id: dbID, serverID: dbID, name: "mysql-01", subtitle: "203.0.113.20",
             tier: .tier1SSH, isLocal: false, isOnline: false, cpuPercent: nil, rttMillis: nil,
-            sessions: [offlineDB], username: "dba", spriteID: "cat"
+            sessions: [offlineDB], username: "dba"
         )
 
         let byStatus = WorkbenchSidebarOrdering.sortedSessions(from: [localNode, prodNode, dbNode], mode: .byStatus)
         XCTAssertEqual(byStatus.map(\.session.title), ["codex", "claude", "deploy.sh", "psql", "zsh"])
-        XCTAssertEqual(byStatus.map(\.pose), [.waiting, .working, .completed, .offline, .idle])
 
-        // AI agent session uses `bot` when node uses default auto-sprite; explicit node sprite wins.
-        XCTAssertEqual(localNode.effectiveRawSpriteID(for: workingLocal), PixelSpriteID.bot.rawValue)
-        XCTAssertNil(localNode.effectiveRawSpriteID(for: idleLocal))
-        XCTAssertEqual(dbNode.effectiveRawSpriteID(for: offlineDB), "cat")
-
-        // Aggregated node poses reflect highest-priority active child session or offline state.
-        XCTAssertEqual(localNode.aggregatedSpritePose, .working)
-        XCTAssertEqual(prodNode.aggregatedSpritePose, .waiting)
-        XCTAssertEqual(dbNode.aggregatedSpritePose, .offline)
+        // Nodes expose calm SF Symbols (pixel sprites belong exclusively to Bots).
+        XCTAssertEqual(localNode.nodeSymbolName, "laptopcomputer")
+        XCTAssertEqual(prodNode.nodeSymbolName, "point.3.connected.trianglepath.dotted")
+        XCTAssertEqual(dbNode.nodeSymbolName, "server.rack")
 
         let byNode = WorkbenchSidebarOrdering.sortedSessions(from: [localNode, prodNode, dbNode], mode: .byNode)
         XCTAssertEqual(byNode.map(\.session.title), ["zsh", "claude", "deploy.sh", "codex", "psql"])
     }
 
     @MainActor
-    func testUpdatingNodeSpritePersistsWithoutDiscardingLiveTerminal() async throws {
+    func testUpdatingBotSpritePersistsWithoutDiscardingLiveTerminal() async throws {
         _ = NSApplication.shared
-        let suiteName = "com.airtty.tests.sprite.save.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("at-bot-sprite-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let storeURL = tempDir.appendingPathComponent("workbench_bots.json")
 
         let server = ServerDefinition(name: "prod-01", host: "203.0.113.10", username: "ops")
-        let model = AppModel(
-            isDemo: false,
-            autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
-            initialServers: [server]
-        )
+        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, initialServers: [server])
         let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
         session.tabState.status = .connected
 
-        model.updateWorkbenchNodeSprite(nodeID: server.id, spriteID: PixelSpriteID.cat.rawValue)
-        XCTAssertEqual(model.servers.first?.spriteID, "cat")
-        XCTAssertEqual(model.states[server.id]?.server.spriteID, "cat")
-        XCTAssertEqual(model.workbenchNodes.first(where: { $0.id == server.id })?.spriteID, "cat")
+        let botStore = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL))
+        let bot = botStore.createBot(name: "API Ops", targetNodeIDs: [server.id], initialSessionID: session.id)
+        botStore.updateSprite(.cat, for: bot.id) // Legacy alias canonicalizes to `.amber`.
+        XCTAssertEqual(botStore.bot(id: bot.id)?.spriteID, .amber)
         XCTAssertTrue(model.existingTerminalSession(for: server.id) === session, "Sprite update must never discard live terminal")
         XCTAssertEqual(session.status, .connected)
-
-        model.updateWorkbenchNodeSprite(nodeID: WorkbenchNodeItem.localMacNodeID, spriteID: PixelSpriteID.captain.rawValue)
-        XCTAssertEqual(model.workbenchState.localSpriteID, "captain")
-        XCTAssertEqual(defaults.string(forKey: WorkbenchLayoutMetrics.localSpriteIDDefaultsKey), "captain")
-
-        model.updateWorkbenchNodeSprite(nodeID: server.id, spriteID: nil)
-        XCTAssertNil(model.servers.first?.spriteID)
+        let reloaded = WorkbenchBotStore(persistence: WorkbenchBotPersistence(fileURL: storeURL))
+        XCTAssertEqual(reloaded.bot(id: bot.id)?.spriteID, .amber)
         await model.shutdown()
     }
 
@@ -92,16 +77,16 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
 
     @MainActor
     func testColumnResolutionEnforcesNarrowMutexAnd420ptTerminalFloor() {
-        // Wide window (1280pt): both sidebar and inspector fit comfortably.
+        // Wide window (1280pt): both sidebar (default 256pt) and inspector fit comfortably.
         let wide = WorkbenchLayoutMetrics.resolveColumns(
             windowWidth: 1280, sidebarVisible: true, inspectorVisible: true,
-            preferredSidebar: 220, preferredInspector: 300
+            preferredSidebar: 256, preferredInspector: 300
         )
         XCTAssertTrue(wide.showSidebar)
         XCTAssertTrue(wide.showInspector)
-        XCTAssertEqual(wide.sidebarWidth, 220)
+        XCTAssertEqual(wide.sidebarWidth, 256)
         XCTAssertEqual(wide.inspectorWidth, 300)
-        XCTAssertEqual(wide.terminalWidth, 758)
+        XCTAssertEqual(wide.terminalWidth, 722)
         XCTAssertEqual(wide.totalWidth, 1280)
 
         // Diff inspector at 1040pt clamps gracefully while keeping terminal >= 420pt.

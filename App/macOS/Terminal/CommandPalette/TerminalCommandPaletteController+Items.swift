@@ -396,5 +396,31 @@ extension TerminalCommandPaletteController {
                 )
             )
         }
+        if let model = context.model {
+            items.append(
+                TerminalPaletteItem(
+                    id: "action.bot.new", category: .action,
+                    title: "新建 Bot 并派发任务", subtitle: "创建跨机智能 Bot 并用一句话下发任务",
+                    icon: "sparkles", shortcutHint: "⇧⌘B",
+                    searchKeywords: "bot new agent ai autopilot 新建 智能 派发 任务",
+                    perform: { [weak self, weak model] _ in
+                        self?.dismiss()
+                        _ = model?.createAndSelectWorkbenchBot()
+                    }
+                )
+            )
+            items.append(
+                TerminalPaletteItem(
+                    id: "action.orchestration.dag", category: .action,
+                    title: "打开 DAG 步骤图与编排画布…", subtitle: "查看多步骤执行图与触发条件",
+                    icon: "point.3.connected.trianglepath.dotted", shortcutHint: "⌥⌘G",
+                    searchKeywords: "dag orchestration graph workflow 编排 步骤图 触发",
+                    perform: { [weak self, weak model] _ in
+                        self?.dismiss()
+                        model?.openWorkbenchOrchestration(.dagCanvas)
+                    }
+                )
+            )
+        }
     }
 }

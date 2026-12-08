@@ -45,6 +45,7 @@ final class LocalPTYSession: Identifiable {
     @ObservationIgnored var onSwitchTabByDeltaRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onSelectTabIndexRequested: (@MainActor (Int) -> Void)?
     @ObservationIgnored var onOpenCommandPaletteRequested: (@MainActor () -> Void)?
+    @ObservationIgnored var onOutputChunk: (@MainActor (String) -> Void)?
 
     var childPID: pid_t? { childSlot.activePID }
 
@@ -295,6 +296,12 @@ final class LocalPTYSession: Identifiable {
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
                     self.terminal.receiveInProcessOutput(bytes)
+                    if let onOutputChunk = self.onOutputChunk, bytes.count >= 6 {
+                        let text = String(decoding: bytes, as: UTF8.self)
+                        if WorkbenchQuotaCoordinator.containsQuotaHint(text) {
+                            onOutputChunk(text)
+                        }
+                    }
                 }
             },
             onExit: { [weak self, weak handle] tailBytes, code in

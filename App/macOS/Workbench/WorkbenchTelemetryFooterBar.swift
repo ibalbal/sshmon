@@ -17,7 +17,16 @@ struct WorkbenchTelemetryFooterBar: View {
     let sidebarVisible: Bool
     let activeRemoteTerminal: SSHTerminalSession?
     let activeLocalPTY: LocalPTYSession?
-    var quotaSnapshot: AgentQuotaSnapshot? = nil
+    var primaryQuotaSnapshot: AgentQuotaSnapshot? = nil
+    var allQuotaSnapshots: [AgentQuotaSnapshot] = []
+    var isRefreshingQuota: Bool = false
+    var activeBot: WorkbenchBot? = nil
+    var globalAutonomyDefaults: GlobalAutonomyDefaults = .lockedDefault
+    var suggestedAlternateEngine: String? = nil
+    @Binding var quotaPopoverPresented: Bool
+    var onRefreshQuota: () -> Void = {}
+    var onChangeBotQuotaStrategy: ((QuotaExhaustedStrategy?) -> Void)? = nil
+    var onSwitchBotEngineNow: ((String) -> Void)? = nil
     var onTapTelemetryDrawer: (() -> Void)? = nil
 
     private var focusedRemotePane: SSHTerminalSession? {
@@ -43,19 +52,37 @@ struct WorkbenchTelemetryFooterBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            leftLinkSegment
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: 8) {
+                leftLinkSegment
+                    .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
-            telemetrySegment
+                telemetrySegment
 
-            Spacer(minLength: 8)
+                AirTTYPalette.Border.divider
+                    .frame(width: 1, height: 11)
+                    .opacity(0.7)
 
-            rightDimensionsSegment
-                .fixedSize(horizontal: true, vertical: false)
-        }
+                QuotaFooterSlotView(
+                    primarySnapshot: primaryQuotaSnapshot,
+                    allSnapshots: allQuotaSnapshots,
+                    isRefreshing: isRefreshingQuota,
+                    activeBot: activeBot,
+                    globalDefaults: globalAutonomyDefaults,
+                    suggestedAlternateEngine: suggestedAlternateEngine,
+                    isPopoverPresented: $quotaPopoverPresented,
+                    onRefresh: onRefreshQuota,
+                    onChangeBotQuotaStrategy: onChangeBotQuotaStrategy,
+                    onSwitchBotEngineNow: onSwitchBotEngineNow
+                )
+                .layoutPriority(1)
+
+                Spacer(minLength: 6)
+
+                rightDimensionsSegment
+                    .fixedSize(horizontal: true, vertical: false)
+            }
         .font(.system(size: 10.5))
         .padding(.horizontal, 12)
         .frame(height: WorkbenchLayoutMetrics.footerBarHeight)
@@ -101,35 +128,21 @@ struct WorkbenchTelemetryFooterBar: View {
         if node.isLocal { return MonitorColor.mint }
         if let pane = focusedRemotePane {
             switch pane.tabState.status {
-            case .connected, .preview:
-                return pane.isRelayFallback ? MonitorColor.copper : MonitorColor.mint
-            case .connecting:
-                return MonitorColor.copper
-            case .failed, .ended:
-                return MonitorColor.coral
-            case .idle:
-                return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
+            case .connected, .preview: return pane.isRelayFallback ? MonitorColor.copper : MonitorColor.mint
+            case .connecting: return MonitorColor.copper
+            case .failed, .ended: return MonitorColor.coral
+            case .idle: return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
             }
         }
-        if node.hasAlert { return MonitorColor.copper }
-        return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
+        return node.hasAlert ? MonitorColor.copper : (node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary)
     }
 
     private var resolvedRTTMillis: Int? {
-        if node.isLocal { return nil }
-        if let paneRTT = focusedRemotePane?.tabState.latencyMilliseconds, paneRTT > 0 {
-            return paneRTT
-        }
-        if let live = hostState?.liveRTTMillis, live > 0 {
-            return live
-        }
-        if let fallback = node.rttMillis, fallback > 0 {
-            return fallback
-        }
-        if hostState?.isDemo == true {
-            return node.isPeerDirect ? 12 : 18
-        }
-        return nil
+        guard !node.isLocal else { return nil }
+        if let paneRTT = focusedRemotePane?.tabState.latencyMilliseconds, paneRTT > 0 { return paneRTT }
+        if let live = hostState?.liveRTTMillis, live > 0 { return live }
+        if let fallback = node.rttMillis, fallback > 0 { return fallback }
+        return hostState?.isDemo == true ? (node.isPeerDirect ? 12 : 18) : nil
     }
 
     private var linkAndRTTText: String {
@@ -137,12 +150,9 @@ struct WorkbenchTelemetryFooterBar: View {
         let label: String
         if let pane = focusedRemotePane {
             switch pane.tabState.status {
-            case .connecting:
-                return "连接中…"
-            case .failed:
-                return "连接失败"
-            case .ended:
-                return "已断开"
+            case .connecting: return "连接中…"
+            case .failed: return "连接失败"
+            case .ended: return "已断开"
             case .connected, .preview, .idle:
                 switch pane.linkDisplayKind {
                 case .meshDirect: label = "直连"
@@ -155,32 +165,19 @@ struct WorkbenchTelemetryFooterBar: View {
             return "离线"
         } else if node.isPeerDirect {
             label = node.isRelayFallback ? "中继" : "直连"
-        } else if node.isJump {
-            label = "跳板 SSH"
         } else {
-            label = "SSH"
+            label = node.isJump ? "跳板 SSH" : "SSH"
         }
-
-        if let ms = resolvedRTTMillis {
-            return "\(label) \(min(ms, 9999))ms"
-        }
-        return label
+        return resolvedRTTMillis.map { "\(label) \(min($0, 9999))ms" } ?? label
     }
 
     private var linkTextTint: Color {
         if node.isLocal { return MonitorColor.secondary }
         if let pane = focusedRemotePane {
-            if pane.tabState.status == .failed || pane.tabState.status == .ended {
-                return MonitorColor.coral
-            }
-            if pane.isRelayFallback || pane.tabState.status == .connecting {
-                return MonitorColor.copper
-            }
+            if pane.tabState.status == .failed || pane.tabState.status == .ended { return MonitorColor.coral }
+            if pane.isRelayFallback || pane.tabState.status == .connecting { return MonitorColor.copper }
         }
-        if let ms = resolvedRTTMillis, ms >= 150 {
-            return MonitorColor.copper
-        }
-        return MonitorColor.secondary
+        return (resolvedRTTMillis ?? 0) >= 150 ? MonitorColor.copper : MonitorColor.secondary
     }
 
     // MARK: - Middle: Concise Telemetry (`CPU · RAM · Disk`)
@@ -321,12 +318,6 @@ struct WorkbenchTelemetryFooterBar: View {
                 .foregroundStyle(MonitorColor.secondary)
             }
 
-            if let quotaSnapshot {
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    quotaBadge(quotaSnapshot, now: context.date)
-                }
-            }
-
             if let pane = focusedRemotePane, pane.canvasState.hasStarted {
                 FooterRemoteDimensionsText(dimensionsState: pane.dimensionsState)
             } else if let local = activeLocalPTY {
@@ -336,23 +327,6 @@ struct WorkbenchTelemetryFooterBar: View {
                     .foregroundStyle(AirTTYPalette.Ink.tertiary)
             }
         }
-    }
-
-    private func quotaBadge(_ snapshot: AgentQuotaSnapshot, now: Date) -> some View {
-        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
-        let countdown = snapshot.formattedResetCountdown(nowUnixMs: nowMs)
-        let label = countdown.map { "\(snapshot.shortBadgeText) · \($0)" } ?? snapshot.shortBadgeText
-        let remaining = snapshot.remainingPercent ?? 100
-        let tint: Color = remaining <= 0 ? MonitorColor.coral : (remaining <= 20 ? MonitorColor.copper : MonitorColor.blue)
-
-        return Text(verbatim: label)
-            .font(.system(size: 10, weight: .medium))
-            .monospacedDigit()
-            .foregroundStyle(tint)
-            .padding(.horizontal, 6)
-            .frame(height: 18)
-            .background(tint.opacity(0.12), in: Capsule())
-            .lineLimit(1)
     }
 }
 

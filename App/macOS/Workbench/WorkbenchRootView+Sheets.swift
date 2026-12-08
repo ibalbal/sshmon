@@ -24,6 +24,42 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
         let ecoStore = model.workbenchEcosystemStore
 
         content
+            .sheet(isPresented: $state.accountSheetPresented, onDismiss: {
+                if model.meshController.isAccountSheetPresented {
+                    model.meshController.dismissAccountSheet()
+                }
+            }) {
+                SidebarAccountModalSheet(
+                    model: model,
+                    mesh: model.meshController,
+                    onClose: {
+                        model.meshController.dismissAccountSheet()
+                        state.accountSheetPresented = false
+                    }
+                )
+                .frame(width: 440)
+                .fixedSize(horizontal: true, vertical: true)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .presentationBackground(.clear)
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { state.botRenameTargetID != nil },
+                set: { if !$0 { state.botRenameTargetID = nil } }
+            )) {
+                if let targetID = state.botRenameTargetID,
+                   let bot = model.workbenchBotStore.bot(id: targetID) {
+                    WorkbenchBotRenameSheet(
+                        initialName: bot.name,
+                        onCancel: { state.botRenameTargetID = nil },
+                        onSave: { newName in
+                            model.workbenchBotStore.renameBot(targetID, name: newName)
+                            state.botRenameTargetID = nil
+                        }
+                    )
+                    .withAppLanguageEnvironment()
+                }
+            }
             .sheet(isPresented: $state.quickLauncherPresented) {
                 WorkbenchQuickLauncherSheet(
                     nodes: nodes,

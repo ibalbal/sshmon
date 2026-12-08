@@ -101,6 +101,7 @@ struct WorkbenchCommandRouter {
         }
 
         let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
+        controller.state.selectedBotID = nil
         controller.state.selectedNodeID = hostID
         controller.state.selectedSessionID = session.id
         controller.state.reconcileCompanionTab(isLocal: false)
@@ -135,6 +136,7 @@ struct WorkbenchCommandRouter {
         }
 
         let controller = ensureWindow(selecting: hostID, preferred: preferred, inNewWindow: inNewWindow, focus: false)
+        controller.state.selectedBotID = nil
         controller.state.selectedNodeID = hostID
         controller.state.companionTab = .files
         controller.state.setCompanionVisible(true, windowWidth: controller.window.frame.width)
@@ -298,7 +300,11 @@ struct WorkbenchCommandRouter {
     // MARK: - Session Switching (`⇧⌘[`, `⇧⌘]`, `⌘1..9`) & Smart `⌘W`
 
     func orderedSessions(for state: WorkbenchState) -> [WorkbenchSidebarSessionEntry] {
-        WorkbenchSidebarOrdering.sortedSessions(from: model.workbenchNodes, mode: state.sessionSortMode)
+        WorkbenchSidebarOrdering.sortedSessions(
+            from: model.workbenchNodes,
+            excludingSessionIDs: model.workbenchBotStore.ownedSessionIDs,
+            mode: state.sessionSortMode
+        )
     }
 
     func stepActiveSession(by delta: Int, in preferred: WorkbenchWindowController? = nil) {

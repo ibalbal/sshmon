@@ -59,6 +59,18 @@ extension ApplicationDelegate {
         model.workbenchRouter.openQuickLauncher(in: keyWorkbenchController())
     }
 
+    @objc func createNewWorkbenchBot(_ sender: Any?) {
+        guard let model, !model.isUpdatingServers else { return }
+        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        _ = model.createAndSelectWorkbenchBot(targetNodeID: target.state.selectedNodeID, in: target)
+    }
+
+    @objc func toggleWorkbenchCommandBar(_ sender: Any?) {
+        guard let model, !model.isUpdatingServers else { return }
+        let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
+        model.toggleWorkbenchCommandBar(in: target)
+    }
+
     @objc func newTerminalTabInCurrentDirectory(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
         if let workspace = keyWorkspaceController() {
@@ -226,6 +238,8 @@ extension ApplicationDelegate {
              #selector(openHostSFTP(_:)),
              #selector(newWorkbenchWindow(_:)),
              #selector(openWorkbenchQuickLauncher(_:)),
+             #selector(createNewWorkbenchBot(_:)),
+             #selector(toggleWorkbenchCommandBar(_:)),
              #selector(openCommandPalette(_:)):
             return model.map { !$0.isUpdatingServers } ?? false
         case #selector(toggleHost(_:)):

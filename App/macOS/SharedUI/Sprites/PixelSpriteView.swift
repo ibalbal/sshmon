@@ -88,31 +88,6 @@ struct PixelSpriteView: View {
         self.renderer = renderer
     }
 
-    init(
-        server: ServerDefinition,
-        pose: PixelSpritePose,
-        size: CGFloat = 24,
-        adaptiveRim: Bool = true,
-        isDecorative: Bool = false,
-        clock: PixelSpriteClock = .shared,
-        registry: PixelSpriteRegistry = .shared,
-        renderer: PixelSpriteRenderer = .shared
-    ) {
-        self.rawSpriteID = server.spriteID
-        self.pose = pose
-        self.size = size
-        self.isLocal = false
-        self.isPeerDirect = server.isPeerDirect
-        self.isJump = server.jumpChannelID != nil
-        self.nameHint = "\(server.name) \(server.host)"
-        self.sessionFallbackIndex = nil
-        self.adaptiveRim = adaptiveRim
-        self.isDecorative = isDecorative
-        self.clock = clock
-        self.registry = registry
-        self.renderer = renderer
-    }
-
     /// Session-first initializer resolving optional `sessionSpriteID` with round-robin fallback.
     init(
         sessionSpriteID: String?,

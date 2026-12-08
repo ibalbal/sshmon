@@ -198,8 +198,7 @@ extension AppModel {
             isOnline: true,
             cpuPercent: nil,
             rttMillis: 0,
-            sessions: localSessions,
-            spriteID: wb.localSpriteID
+            sessions: localSessions
         )
 
         let remoteNodes = orderedDockServers.map { server -> WorkbenchNodeItem in
@@ -261,7 +260,6 @@ extension AppModel {
                 rttMillis: rtt,
                 sessions: mappedSessions,
                 username: resolvedUser,
-                spriteID: server.spriteID,
                 isPeerDirect: server.isPeerDirect,
                 isJump: server.jumpChannelID != nil,
                 isRelayFallback: isRelay,

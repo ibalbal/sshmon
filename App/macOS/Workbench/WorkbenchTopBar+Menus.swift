@@ -21,28 +21,6 @@ extension WorkbenchTopBar {
 
             moreActionsMenu
 
-            if let orchStore = orchestrationStore, orchStore.entryPlacement == .topbarPopover {
-                Button {
-                    orchStore.topbarPopoverPresented.toggle()
-                } label: {
-                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(orchStore.topbarPopoverPresented ? MonitorColor.text : MonitorColor.secondary)
-                }
-                .buttonStyle(MonitorControlStyle(icon: true))
-                .help("编排与触发 (⌥⌘G)")
-                .accessibilityLabel("编排与触发")
-                .popover(
-                    isPresented: Binding(
-                        get: { orchStore.topbarPopoverPresented },
-                        set: { orchStore.topbarPopoverPresented = $0 }
-                    ),
-                    arrowEdge: .bottom
-                ) {
-                    OrchestrationTopbarPopoverView(store: orchStore)
-                }
-            }
-
             Button(action: onToggleCompanion) {
                 Image(systemName: "sidebar.right")
                     .font(.system(size: 13, weight: .regular))
@@ -65,8 +43,8 @@ extension WorkbenchTopBar {
                     .contentShape(Rectangle())
             }
             .buttonStyle(WorkbenchPressableStyle(cornerRadius: 5, minWidth: 24, minHeight: 28))
-            .help("在 \(activeNode.name) 新建 Shell (⌘T)")
-            .accessibilityLabel("新建 Shell")
+            .help("在 \(activeNode.name) 新建纯终端 (⌘T)")
+            .accessibilityLabel("新建终端")
 
             AirTTYPalette.Border.divider
                 .frame(width: 1, height: 12)
@@ -74,39 +52,35 @@ extension WorkbenchTopBar {
 
             Menu {
                 Button(action: onInstantNewShell) {
-                    Label("新建 Shell  ⌘T", systemImage: "terminal")
+                    Label("新建终端  ⌘T", systemImage: "terminal")
                 }
                 Button(action: onNewTabInCurrentDirectory) {
                     Label("在当前路径新建标签页  ⇧⌘T", systemImage: "plus.rectangle.on.folder")
                 }
                 .disabled(activeRemoteTerminal == nil && activeLocalPTY == nil)
-                Button(action: onOpenQuickLauncher) {
-                    Label("快速启动器（预设 / 目录）…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
-                }
                 Divider()
-                Section("AI Agent 预设") {
-                    ForEach([WorkbenchCommandPreset.claudeCode, .codexCLI, .geminiCLI, .antigravity, .openCode]) { preset in
-                        Button { onLaunchPreset(preset) } label: {
-                            Label(preset.title, systemImage: preset.symbolName)
-                        }
-                    }
+                Button(action: onCreateNewBot) {
+                    Label("新建 Bot  ⇧⌘B", systemImage: "sparkles")
+                }
+                Button(action: onOpenQuickLauncher) {
+                    Label("自定义目录与命令…  ⌥⌘T", systemImage: "slider.horizontal.below.rectangle")
                 }
                 Divider()
                 Button(action: onNewWindow) {
-                    Label("新建工作台窗口  ⌘N", systemImage: "macwindow.badge.plus")
+                    Label("新窗口  ⌘N", systemImage: "macwindow.badge.plus")
                 }
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(MonitorColor.secondary)
-                    .frame(width: 16, height: 28)
+                    .frame(width: 20, height: 28)
                     .contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .help("更多新建与 AI 预设 (⌥⌘T)")
-            .accessibilityLabel("新建会话预设菜单")
+            .help("新建终端 / 新建 Bot / 新窗口")
+            .accessibilityLabel("更多新建选项")
         }
         .padding(.trailing, 2)
     }
@@ -192,17 +166,21 @@ extension WorkbenchTopBar {
 
     private var moreActionsMenu: some View {
         Menu {
-            Button(action: onToggleAutopilot) {
+            Button(action: onCreateNewBot) {
+                Label("新建 Bot…  ⇧⌘B", systemImage: "sparkles")
+            }
+            Button(action: onToggleCommandBar) {
                 Label(
-                    autopilotVisible ? "隐藏 Autopilot 目标栏  ⇧⌘A" : "显示 Autopilot 目标栏  ⇧⌘A",
-                    systemImage: autopilotVisible ? "checkmark.circle" : "sparkles"
+                    activeBot != nil ? "聚焦 Bot 指令栏  ⌘K" : "召唤 Bot 接手当前目录  ⌘K",
+                    systemImage: "text.bubble"
                 )
             }
+            Divider()
             Button(action: onOpenWorktrees) {
                 Label("Git Worktrees…  ⌥⌘W", systemImage: "arrow.triangle.branch")
             }
             Button(action: onOpenOrchestration) {
-                Label("DAG 编排与触发…  ⌥⌘G", systemImage: "point.3.connected.trianglepath.dotted")
+                Label("查看 DAG 步骤图…  ⌥⌘G", systemImage: "point.3.connected.trianglepath.dotted")
             }
             Button(action: onOpenSandboxPlanner) {
                 Label("沙盒隔离计划…", systemImage: "shippingbox.and.arrow.backward")
@@ -305,6 +283,6 @@ extension WorkbenchTopBar {
             Toggle("编程字体连字", isOn: ligatures)
         }
         Divider()
-        Button("清屏  ⌘K", action: onClear)
+        Button("清屏  ⌥⌘K", action: onClear)
     }
 }

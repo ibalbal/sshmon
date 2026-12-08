@@ -129,7 +129,7 @@ extension AppModel {
 
     /// Returns `true` only when connection-defining transport/auth/route/tunnel fields changed.
     /// Editing display metadata (`name`, disabled forward rules or labels, panel preferences, or future fields
-    /// such as `group`, `notes`, and `spriteID`) returns `false` so live SSH/SFTP sessions stay alive.
+    /// such as `group` and `notes`) returns `false` so live SSH/SFTP sessions stay alive.
     static func connectionParametersChanged(from previous: ServerDefinition, to updated: ServerDefinition) -> Bool {
         if !previous.hasSameAuthenticationTarget(as: updated) {
             return true
@@ -192,9 +192,7 @@ extension AppModel {
     ) {
         _ = reveal // Saving a host never resurrects the retired floating edge DockPanel (`strip.visible.v1`).
         guard !isUpdatingServers, !isShuttingDown else { return }
-        var normalizedServer = rawServer
-        normalizedServer.spriteID = ServerEditorSheet.normalizedSpriteID(rawServer.spriteID)
-        let server = normalizedServer
+        let server = rawServer
         if (server.isPeerSelfHost || server.usesPeerHostSSH), let peerID = server.peerNodeID, isSelfPeerNodeID(peerID) {
             return
         }

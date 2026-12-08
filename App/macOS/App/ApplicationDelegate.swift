@@ -108,6 +108,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         #endif
         let appModel = AppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
         model = appModel
+        if appModel.isDemo {
+            appModel.seedDemoBotsIfNeeded()
+        }
         if appModel.isDemo && CommandLine.arguments.contains("--management-preview") {
             SSHMonCLIRenderer.populateDemoIdentitiesAndChannels(on: appModel)
         }

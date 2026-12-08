@@ -1,8 +1,9 @@
 import AppKit
-import SwiftUI
 import SSHMonCore
+import SwiftUI
 
-/// Flat 1-level active session row rendered inside the top `会话` sidebar group (zero tree indentation).
+/// Compact single-line (`28pt`) standalone manual terminal row inside the `终端` sidebar section.
+/// Calm, pure terminal aesthetic — crisp status dot + `nodeName · cwd/cmd` + hover `×` (NO pixel sprite!).
 struct WorkbenchSidebarSessionRow: View {
     let entry: WorkbenchSidebarSessionEntry
     let isSelected: Bool
@@ -12,68 +13,61 @@ struct WorkbenchSidebarSessionRow: View {
     @State private var isHovered = false
     @State private var isCloseHovered = false
 
-    private var waitingTint: Color {
-        entry.session.pendingApproval?.riskTier == .tierC ? MonitorColor.coral : MonitorColor.copper
+    private var statusDotTint: Color {
+        if entry.session.isWaitingApproval {
+            return entry.session.pendingApproval?.riskTier == .tierC ? MonitorColor.coral : MonitorColor.copper
+        }
+        if entry.session.turnState == .working { return MonitorColor.mint }
+        if entry.session.isOffline || entry.session.turnState == .failed { return MonitorColor.coral }
+        if entry.session.isCompletedUnread { return MonitorColor.mint }
+        if entry.session.isConnected { return MonitorColor.mint.opacity(0.75) }
+        return AirTTYPalette.Ink.tertiary
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            PixelSpriteView(
-                rawSpriteID: entry.effectiveRawSpriteID,
-                pose: entry.pose,
-                size: 20,
-                isLocal: entry.node.isLocal,
-                isPeerDirect: entry.node.isPeerDirect,
-                isJump: entry.node.isJump,
-                nameHint: entry.node.nameHint,
-                isDecorative: true
-            )
+        HStack(spacing: 7) {
+            Circle()
+                .fill(statusDotTint)
+                .frame(width: 6, height: 6)
+                .padding(.leading, 2)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: entry.session.title)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(MonitorColor.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Text(verbatim: entry.compactSubtitle)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .layoutPriority(1)
+            Text(verbatim: entry.compactSingleLineTitle)
+                .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? MonitorColor.text : MonitorColor.text.opacity(0.92))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
 
             Spacer(minLength: 4)
 
             trailingSlot
                 .frame(width: 20, height: 20)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(minHeight: 38)
+        .padding(.horizontal, 7)
+        .frame(height: 28)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isSelected ? AirTTYPalette.Surface.selectedSidebar : (isHovered ? AirTTYPalette.Surface.hover : Color.clear))
         )
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onTapGesture(perform: onSelect)
         .onHover { hovering in
             isHovered = hovering
             if !hovering { isCloseHovered = false }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(entry.session.title)，\(entry.node.name)")
-        .accessibilityValue(entry.pose.localizedStatusLabel())
+        .accessibilityLabel(entry.compactSingleLineTitle)
+        .accessibilityValue(entry.session.localizedStatusLabel)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .help("\(entry.session.title) · \(entry.compactSubtitle) · \(entry.pose.localizedStatusLabel())")
+        .help("\(entry.compactSingleLineTitle) · \(entry.session.localizedStatusLabel)")
         .contextMenu {
             Button(action: onSelect) {
-                Label("切换到此会话", systemImage: "terminal")
+                Label("切换到此终端", systemImage: "terminal")
             }
             Divider()
             Button(role: .destructive, action: onClose) {
-                Label("关闭会话", systemImage: "xmark.circle")
+                Label("关闭终端", systemImage: "xmark.circle")
             }
         }
     }
@@ -93,52 +87,58 @@ struct WorkbenchSidebarSessionRow: View {
             }
             .buttonStyle(.plain)
             .onHover { isCloseHovered = $0 }
-            .help("关闭会话 (⌘W)")
-            .accessibilityLabel("关闭会话 \(entry.session.title)")
+            .help("关闭终端 (⌘W)")
+            .accessibilityLabel("关闭终端 \(entry.compactSingleLineTitle)")
         } else if entry.session.isWaitingApproval {
             Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(waitingTint)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(statusDotTint)
                 .accessibilityHidden(true)
         } else if entry.session.isCompletedUnread {
             Image(systemName: "checkmark")
-                .font(.system(size: 10.5, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(MonitorColor.mint)
                 .accessibilityHidden(true)
         } else if entry.session.hasUnreadOutput {
             Circle()
                 .fill(MonitorColor.blue)
-                .frame(width: 6, height: 6)
+                .frame(width: 5.5, height: 5.5)
                 .accessibilityHidden(true)
         }
     }
 }
 
-/// Flat host directory row rendered inside the bottom `节点` sidebar group.
+/// Calm single-line (`28pt`) infrastructure directory row inside the bottom `节点` sidebar section.
 ///
 /// Design invariants:
-/// - Zero `T1 SSH` / `T2 SMLD` / `T3 Mesh` capsule pills.
-/// - Zero ticking `ms` RTT or CPU% digits (exact latency lives in hover tooltip & bottom status bar).
-/// - Single-click selects node (focusing most recent active session if any, else landing page).
-/// - Double-click instantly opens a new shell on this node.
+/// - Calm SF Symbols (`laptopcomputer`, `point.3.connected.trianglepath.dotted`, `network`, `server.rack`)
+///   + small online/offline status dot. ZERO pixel sprites!
+/// - ZERO `T1/T2/T3` pills and ZERO ticking `ms` RTT digits (latency lives in hover tooltip & bottom bar).
+/// - Single-click directly switches to latest standalone terminal OR creates & connects a pure terminal!
 struct WorkbenchSidebarNodeRow: View {
     let node: WorkbenchNodeItem
+    let standaloneSessionCount: Int
     let isSelected: Bool
     let onSelectNode: () -> Void
     let onInstantNewShell: () -> Void
-    let onOpenQuickLauncher: () -> Void
+    let onDispatchBot: () -> Void
     let onOpenSFTP: () -> Void
-    let onChangeSprite: (String?) -> Void
     let onEditNode: () -> Void
     let onOpenInNewWindow: () -> Void
 
     @State private var isHovered = false
     @State private var isAddHovered = false
 
-    private var pose: PixelSpritePose { node.aggregatedSpritePose }
+    private var statusDotTint: Color {
+        if node.isLocal { return MonitorColor.mint }
+        if node.hasAlert { return MonitorColor.copper }
+        return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary.opacity(0.65)
+    }
 
-    private var showsSubtleStatusDot: Bool {
-        !node.isLocal && (node.hasAlert || !node.isOnline)
+    private var statusAccessibilityValue: String {
+        if node.isLocal { return "本机在线" }
+        if node.hasAlert { return "异常" }
+        return node.isOnline ? "在线" : "离线"
     }
 
     private var tooltipSummary: String {
@@ -158,38 +158,35 @@ struct WorkbenchSidebarNodeRow: View {
                 parts.append("离线")
             }
         }
-        if !node.sessions.isEmpty {
-            parts.append("\(node.sessions.count) 个活跃会话")
+        if standaloneSessionCount > 0 {
+            parts.append("\(standaloneSessionCount) 个活跃终端")
         }
         return parts.joined(separator: " · ")
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            PixelSpriteView(
-                rawSpriteID: node.spriteID,
-                pose: pose,
-                size: 20,
-                isLocal: node.isLocal,
-                isPeerDirect: node.isPeerDirect,
-                isJump: node.isJump,
-                nameHint: node.nameHint,
-                isDecorative: true
-            )
+        HStack(spacing: 7) {
+            ZStack(alignment: .bottomTrailing) {
+                Image(systemName: node.nodeSymbolName)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle((node.isLocal || node.isOnline) ? MonitorColor.secondary : AirTTYPalette.Ink.tertiary)
+                    .frame(width: 17, height: 17)
+                Circle()
+                    .fill(statusDotTint)
+                    .frame(width: 5.5, height: 5.5)
+                    .overlay {
+                        Circle().strokeBorder(AirTTYPalette.Surface.sidebar, lineWidth: 1.1)
+                    }
+                    .offset(x: 2, y: 1.5)
+            }
+            .accessibilityHidden(true)
 
             Text(verbatim: node.name)
-                .font(.system(size: 12.5, weight: (isSelected || node.isLocal) ? .semibold : .regular))
-                .foregroundStyle(MonitorColor.text)
+                .font(.system(size: 12.5, weight: (isSelected || node.isLocal) ? .medium : .regular))
+                .foregroundStyle((node.isLocal || node.isOnline) ? MonitorColor.text : MonitorColor.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
-
-            if showsSubtleStatusDot {
-                Circle()
-                    .fill(node.hasAlert ? MonitorColor.copper : AirTTYPalette.Ink.tertiary.opacity(0.75))
-                    .frame(width: 5.5, height: 5.5)
-                    .accessibilityHidden(true)
-            }
 
             Spacer(minLength: 4)
 
@@ -207,26 +204,23 @@ struct WorkbenchSidebarNodeRow: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { isAddHovered = $0 }
-                .help("在 \(node.name) 新建终端 (⌘T)")
+                .help("在 \(node.name) 新建纯终端 (⌘T)")
                 .accessibilityLabel("在 \(node.name) 新建终端")
-            } else if !node.sessions.isEmpty {
-                Text("\(node.sessions.count)")
+            } else if standaloneSessionCount > 0 {
+                Text("\(standaloneSessionCount)")
                     .font(.system(size: 10, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(MonitorColor.secondary)
-                    .padding(.horizontal, 5.5)
-                    .frame(minWidth: 18, minHeight: 16)
-                    .background(AirTTYPalette.Surface.subtleFill, in: Capsule())
+                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                    .frame(minWidth: 16, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(minHeight: 30)
+        .padding(.horizontal, 7)
+        .frame(height: 28)
         .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isSelected ? AirTTYPalette.Surface.selectedSidebar : (isHovered ? AirTTYPalette.Surface.hover : Color.clear))
         )
-        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         .onTapGesture {
             if NSApp.currentEvent?.clickCount == 2 {
                 onInstantNewShell()
@@ -241,62 +235,29 @@ struct WorkbenchSidebarNodeRow: View {
         .help(tooltipSummary)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(node.name)
-        .accessibilityValue(pose.localizedStatusLabel())
+        .accessibilityValue(statusAccessibilityValue)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .contextMenu {
-            nodeContextMenu
-        }
-    }
-
-    @ViewBuilder
-    private var nodeContextMenu: some View {
-        Button(action: onInstantNewShell) {
-            Label("新建终端  ⌘T", systemImage: "terminal")
-        }
-        Button(action: onOpenQuickLauncher) {
-            Label("快速启动预设…  ⌥⌘T", systemImage: "sparkles")
-        }
-        if !node.isLocal {
-            Button(action: onOpenSFTP) {
-                Label("打开文件 (SFTP)", systemImage: "folder")
+            Button(action: onInstantNewShell) {
+                Label("新建终端  ⌘T", systemImage: "terminal")
             }
-        }
-        Divider()
-        Menu {
-            Button {
-                onChangeSprite(nil)
-            } label: {
-                HStack {
-                    Text("自动（按节点特征）")
-                    if node.spriteID == nil {
-                        Image(systemName: "checkmark")
-                    }
+            Button(action: onDispatchBot) {
+                Label("派 Bot 到此节点…  ⇧⌘B", systemImage: "sparkles")
+            }
+            if !node.isLocal {
+                Button(action: onOpenSFTP) {
+                    Label("打开文件 (SFTP)", systemImage: "folder")
                 }
             }
             Divider()
-            ForEach(PixelSpriteRegistry.shared.allSprites) { sprite in
-                Button {
-                    onChangeSprite(sprite.id.rawValue)
-                } label: {
-                    HStack {
-                        Text(verbatim: sprite.displayName.localized())
-                        if node.spriteID == sprite.id.rawValue {
-                            Image(systemName: "checkmark")
-                        }
-                    }
+            if !node.isLocal {
+                Button(action: onEditNode) {
+                    Label("编辑节点…", systemImage: "pencil")
                 }
             }
-        } label: {
-            Label("更换像素小人", systemImage: "face.smiling")
-        }
-        Divider()
-        if !node.isLocal {
-            Button(action: onEditNode) {
-                Label("编辑节点…", systemImage: "pencil")
+            Button(action: onOpenInNewWindow) {
+                Label("在新窗口打开", systemImage: "macwindow.badge.plus")
             }
-        }
-        Button(action: onOpenInNewWindow) {
-            Label("在新窗口打开", systemImage: "macwindow.badge.plus")
         }
     }
 }

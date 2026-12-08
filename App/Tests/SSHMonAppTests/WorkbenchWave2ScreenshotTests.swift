@@ -19,11 +19,11 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
 
         let servers = [
-            ServerDefinition(name: "prod-api-01", host: "203.0.113.10", username: "ops", peerNodeID: "peer-prod", isPeerSelfHost: true, spriteID: nil),
-            ServerDefinition(name: "gpu-build-02", host: "203.0.113.11", username: "ci", spriteID: nil),
-            ServerDefinition(name: "mysql-primary", host: "203.0.113.12", username: "dba", spriteID: nil),
-            ServerDefinition(name: "bastion-tokyo", host: "203.0.113.13", username: "admin", spriteID: "captain"),
-            ServerDefinition(name: "staging-cat", host: "203.0.113.14", username: "dev", spriteID: "cat"),
+            ServerDefinition(name: "prod-api-01", host: "203.0.113.10", username: "ops", peerNodeID: "peer-prod", isPeerSelfHost: true),
+            ServerDefinition(name: "gpu-build-02", host: "203.0.113.11", username: "ci"),
+            ServerDefinition(name: "mysql-primary", host: "203.0.113.12", username: "dba"),
+            ServerDefinition(name: "bastion-tokyo", host: "203.0.113.13", username: "admin"),
+            ServerDefinition(name: "staging-cat", host: "203.0.113.14", username: "dev"),
         ]
         let model = AppModel(isDemo: true, initialServers: servers)
         let now = Date()

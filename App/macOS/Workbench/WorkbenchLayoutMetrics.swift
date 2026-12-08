@@ -23,6 +23,9 @@ struct ResolvedWorkbenchColumns: Equatable, Sendable {
 enum WorkbenchLayoutMetrics {
     static let topBarHeight: CGFloat = 38
     static let footerBarHeight: CGFloat = 26
+    static let sidebarFooterHeight: CGFloat = 44
+    static let botHeaderHeight: CGFloat = 32
+    static let botInstructionBarHeight: CGFloat = 36
     static let dividerWidth: CGFloat = 1
     static let trafficLightLeadingInset: CGFloat = 68
 
@@ -31,20 +34,20 @@ enum WorkbenchLayoutMetrics {
     static let minimumTerminalWidth: CGFloat = 420
     static let narrowMutexThreshold: CGFloat = 960
 
-    static let sidebarDefaultWidth: CGFloat = 220
-    static let sidebarMinWidth: CGFloat = 180
-    static let sidebarMaxWidth: CGFloat = 340
+    static let sidebarDefaultWidth: CGFloat = 256
+    static let sidebarMinWidth: CGFloat = 210
+    static let sidebarMaxWidth: CGFloat = 360
 
     static let inspectorDefaultWidth: CGFloat = 300
     static let inspectorDiffDefaultWidth: CGFloat = 480
     static let inspectorMinWidth: CGFloat = 260
     static let inspectorMaxWidth: CGFloat = 680
 
-    static let sidebarWidthDefaultsKey = "workbench.sidebarWidth.v2"
+    static let sidebarWidthDefaultsKey = "workbench.sidebarWidth.v3"
     static let inspectorWidthDefaultsKey = "workbench.inspectorWidth.v2"
     static let inspectorDiffWidthDefaultsKey = "workbench.inspectorDiffWidth.v2"
     static let sessionSortModeDefaultsKey = "workbench.sessionSortMode.v1"
-    static let localSpriteIDDefaultsKey = "workbench.localSpriteID.v1"
+    static let pinTerminalAIBarDefaultsKey = "workbench.pinTerminalAIBar.v1"
 
     static func clampSidebarWidth(_ width: CGFloat) -> CGFloat {
         min(sidebarMaxWidth, max(sidebarMinWidth, width.rounded()))
