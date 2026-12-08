@@ -110,7 +110,13 @@ extension WorkbenchRootView {
                 activeLocalPTY: activeLocalPTYSession,
                 primaryQuotaSnapshot: primaryQuota,
                 allQuotaSnapshots: quotaCoordinator.orderedSnapshots,
+                detectedCLIs: activeNode.isLocal
+                    ? quotaCoordinator.localDetectedCLIs
+                    : botStore.detectedCLIs(for: activeNode.id),
                 isRefreshingQuota: quotaCoordinator.isRefreshing,
+                isProbingCLIs: activeNode.isLocal
+                    ? quotaCoordinator.isProbingCLIs
+                    : botStore.probingNodeIDs.contains(activeNode.id),
                 activeBot: bot,
                 globalAutonomyDefaults: botStore.globalDefaults,
                 suggestedAlternateEngine: suggestedAlt,
@@ -118,6 +124,9 @@ extension WorkbenchRootView {
                 onRefreshQuota: {
                     Task { @MainActor in
                         await quotaCoordinator.refresh(nodeID: activeNode.isLocal ? "local" : activeNode.id.uuidString, force: true)
+                        if !activeNode.isLocal {
+                            await botStore.refreshDiscovery(for: activeNode.id, force: true)
+                        }
                     }
                 },
                 onChangeBotQuotaStrategy: bot.map { currentBot in

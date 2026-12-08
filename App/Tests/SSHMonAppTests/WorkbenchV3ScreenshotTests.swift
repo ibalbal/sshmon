@@ -100,6 +100,49 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
             to: outURL.appendingPathComponent("v3-dark-bot-stage.png")
         )
 
+        // 1b. Dark: Bot conversation + `◫ 分屏` child CLI terminal side-by-side.
+        state.botStageMode = .conversation
+        state.botSplitTerminalVisible = true
+        try await renderView(
+            WorkbenchRootView(model: model, state: state)
+                .ignoresSafeArea(.container, edges: .top)
+                .withAppLanguageEnvironment(),
+            size: CGSize(width: 1280, height: 780),
+            appearance: .darkAqua,
+            model: model,
+            to: outURL.appendingPathComponent("v31-dark-bot-split.png")
+        )
+        state.botSplitTerminalVisible = false
+
+        // 1c. Dark: CreateBotSheet (primary node picker, 5-CLI badges, sprite & engine selector).
+        let createSheet = CreateBotSheet(
+            nodes: model.workbenchNodes,
+            initialNodeID: WorkbenchNodeItem.localMacNodeID,
+            initialDirectory: "~/data/ios/sshmon",
+            globalDefaults: .lockedDefault,
+            usedSprites: model.workbenchBotStore.activeBots.map(\.spriteID),
+            detectedCLIsForNode: { nid in WorkbenchBotStore.makeDemoDiscovery(for: nid) },
+            isProbingNode: { _ in false },
+            onProbeNode: { _ in },
+            onCancel: {},
+            onCreate: { _ in }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(AirTTYPalette.Border.card, lineWidth: 1)
+        }
+        .padding(16)
+        .background(Color(red: 0.08, green: 0.09, blue: 0.11))
+        .withAppLanguageEnvironment()
+        try await renderView(
+            createSheet,
+            size: CGSize(width: 560, height: 680),
+            appearance: .darkAqua,
+            model: model,
+            to: outURL.appendingPathComponent("v31-dark-create-bot-sheet.png")
+        )
+
         // 2. Dark: Pure standalone `终端` selected (ZERO Bot header, ZERO AI input bar clutter, clean 64pt chrome).
         model.selectWorkbenchSession(nodeID: servers[0].id, sessionID: standaloneRemote.id)
         state.terminalCmdKBarVisible = false
@@ -126,9 +169,10 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
             to: outURL.appendingPathComponent("v3-dark-terminal-cmdk.png")
         )
 
-        // 4. Dark: QuotaPopoverView (Claude + Codex + Gemini stale dual-window remaining/used % bars, provenance & Bot failover).
+        // 4. Dark: QuotaPopoverView (5 detected CLIs + dual-window remaining % bars & Bot failover).
         let popoverCard = QuotaPopoverView(
             snapshots: model.workbenchQuotaCoordinator.orderedSnapshots,
+            detectedCLIs: model.workbenchQuotaCoordinator.localDetectedCLIs,
             isRefreshing: false,
             activeBot: pausedBot,
             globalDefaults: .lockedDefault,
@@ -149,7 +193,7 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
 
         try await renderView(
             popoverCard,
-            size: CGSize(width: 416, height: 520),
+            size: CGSize(width: 416, height: 620),
             appearance: .darkAqua,
             model: model,
             to: outURL.appendingPathComponent("v3-dark-quota-popover.png")

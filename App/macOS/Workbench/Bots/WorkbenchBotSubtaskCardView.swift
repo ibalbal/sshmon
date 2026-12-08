@@ -44,17 +44,22 @@ struct WorkbenchBotSubtaskCardView: View {
                 Text(verbatim: sourceTag)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(isPrimaryNode ? MonitorColor.secondary : MonitorColor.blue)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1.5)
                     .background(
                         (isPrimaryNode ? SettingsPalette.subtleFill : MonitorColor.blue.opacity(0.12)),
                         in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                     )
+                    .layoutPriority(0.8)
 
                 if message.isManualTerminalSync {
                     Text("手动终端同步")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(AirTTYPalette.Signal.tier2Teal)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)
                         .background(AirTTYPalette.Signal.tier2Teal.opacity(0.13), in: Capsule())
@@ -65,11 +70,14 @@ struct WorkbenchBotSubtaskCardView: View {
                     .foregroundStyle(MonitorColor.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .layoutPriority(0.5)
 
                 if let code = message.exitCode {
                     Text(verbatim: "exit \(code)")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(code == 0 ? MonitorColor.mint : MonitorColor.coral)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background((code == 0 ? MonitorColor.mint : MonitorColor.coral).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
@@ -163,8 +171,11 @@ struct WorkbenchBotSubtaskCardView: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 10, weight: .medium))
-                Text(verbatim: title).font(.system(size: 10.5, weight: .medium))
+                Text(verbatim: title)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .lineLimit(1)
             }
+            .fixedSize(horizontal: true, vertical: false)
             .foregroundStyle(MonitorColor.secondary)
             .padding(.horizontal, 6)
             .frame(height: 22)
