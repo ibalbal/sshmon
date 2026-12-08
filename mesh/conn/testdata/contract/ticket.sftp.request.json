@@ -1,0 +1,14 @@
+{
+  "target": {
+    "serverId": "airtty-mesh-subnet",
+    "host": "10.24.0.15",
+    "port": 22,
+    "username": "example",
+    "authMethod": "automatic",
+    "timeoutSeconds": 15,
+    "bypassOverride": "inherit",
+    "peerNodeId": "peer-example",
+    "peerService": "subnet"
+  },
+  "kind": "sftp"
+}

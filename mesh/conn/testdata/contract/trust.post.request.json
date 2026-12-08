@@ -1,0 +1,6 @@
+{
+  "host": "192.0.2.10",
+  "port": 22,
+  "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+  "replace": true
+}

@@ -74,18 +74,18 @@ type RelayRegion struct {
 
 // LocalForwardStatus describes one daemon-managed local loopback port forward (`127.0.0.1:<localPort> -> peer 127.0.0.1:<remotePort>`).
 type LocalForwardStatus struct {
-	ID                string    `json:"id"`
-	PeerNodeID        string    `json:"peerNodeId"`
-	LocalPort         int       `json:"localPort"`
-	RemotePort        int       `json:"remotePort"`
-	BindAddr          string    `json:"bindAddr"`
-	LocalURL          string    `json:"localUrl"`
-	ActiveConnections int       `json:"activeConnections"`
-	BytesTX           int64     `json:"bytesTx"`
-	BytesRX           int64     `json:"bytesRx"`
-	LinkType          LinkType  `json:"linkType,omitempty"`
-	LastError         string    `json:"lastError,omitempty"`
-	CreatedAt         time.Time `json:"createdAt"`
+	ID                string     `json:"id"`
+	PeerNodeID        string     `json:"peerNodeId"`
+	LocalPort         int        `json:"localPort"`
+	RemotePort        int        `json:"remotePort"`
+	BindAddr          string     `json:"bindAddr"`
+	LocalURL          string     `json:"localUrl"`
+	ActiveConnections int        `json:"activeConnections"`
+	BytesTX           int64      `json:"bytesTx"`
+	BytesRX           int64      `json:"bytesRx"`
+	Route             *RouteInfo `json:"route,omitempty"`
+	LastError         string     `json:"lastError,omitempty"`
+	CreatedAt         time.Time  `json:"createdAt"`
 }
 
 const DefaultHostSSHPort = 22

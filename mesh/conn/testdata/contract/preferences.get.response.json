@@ -1,0 +1,9 @@
+{
+  "bypassTUN": true,
+  "perHost": {
+    "airtty-enabled": "on",
+    "airtty-example": "off",
+    "airtty-inherited": "inherit"
+  },
+  "bypassTUNSupported": true
+}

@@ -1,0 +1,25 @@
+{
+  "serverId": "airtty-example",
+  "target": {
+    "serverId": "airtty-example",
+    "host": "192.0.2.10",
+    "port": 22,
+    "username": "example",
+    "authMethod": "automatic",
+    "timeoutSeconds": 15,
+    "bypassOverride": "inherit"
+  },
+  "rules": [
+    {
+      "id": "fwd-web",
+      "enabled": true,
+      "label": "Web UI",
+      "kind": "local",
+      "bindHost": "127.0.0.1",
+      "bindPort": 8080,
+      "targetHost": "127.0.0.1",
+      "targetPort": 80
+    }
+  ],
+  "sessionId": "session-example"
+}

@@ -1,0 +1,25 @@
+{
+  "promptId": "prompt-challenge",
+  "sessionId": "session-example",
+  "kind": "challenge",
+  "host": "192.0.2.10",
+  "port": 22,
+  "username": "example",
+  "algorithm": "",
+  "fingerprint": "",
+  "title": "Verification",
+  "instruction": "Answer the server questions",
+  "promptText": "",
+  "echo": false,
+  "serverId": "airtty-example",
+  "questions": [
+    {
+      "text": "Verification code: ",
+      "echo": false
+    },
+    {
+      "text": "Device name: ",
+      "echo": true
+    }
+  ]
+}

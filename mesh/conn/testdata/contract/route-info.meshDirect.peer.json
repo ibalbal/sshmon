@@ -1,0 +1,11 @@
+{
+  "kind": "meshDirect",
+  "engine": "netd",
+  "via": [
+    "peer-example"
+  ],
+  "rttMs": 12,
+  "bypassTUN": false,
+  "peerService": "peer",
+  "observedAt": "2026-12-08T00:00:00Z"
+}

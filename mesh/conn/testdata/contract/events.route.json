@@ -1,0 +1,11 @@
+{
+  "sessionId": "session-example",
+  "route": {
+    "kind": "direct",
+    "engine": "sshcore",
+    "rttMs": 12,
+    "bypassTUN": true,
+    "interface": "en0",
+    "observedAt": "2026-12-08T00:00:00Z"
+  }
+}

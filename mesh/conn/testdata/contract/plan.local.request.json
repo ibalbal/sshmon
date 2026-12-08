@@ -1,0 +1,10 @@
+{
+  "serverId": "airtty-local",
+  "local": true,
+  "host": "",
+  "port": 0,
+  "username": "",
+  "authMethod": "",
+  "timeoutSeconds": 0,
+  "bypassOverride": "inherit"
+}

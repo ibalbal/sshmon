@@ -1,0 +1,18 @@
+{
+  "target": {
+    "serverId": "airtty-example",
+    "host": "192.0.2.10",
+    "port": 22,
+    "username": "example",
+    "authMethod": "automatic",
+    "timeoutSeconds": 15,
+    "bypassOverride": "inherit"
+  },
+  "kind": "monitor",
+  "monitor": {
+    "script": "echo basic",
+    "basicScript": "echo basic",
+    "slowScript": "echo slow",
+    "detailInitiallyActive": true
+  }
+}

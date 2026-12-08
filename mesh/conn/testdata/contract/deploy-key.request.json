@@ -1,0 +1,13 @@
+{
+  "target": {
+    "serverId": "airtty-example",
+    "host": "192.0.2.10",
+    "port": 22,
+    "username": "example",
+    "authMethod": "automatic",
+    "timeoutSeconds": 15,
+    "bypassOverride": "inherit"
+  },
+  "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+  "sessionId": "session-example"
+}

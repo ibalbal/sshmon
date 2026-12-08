@@ -1,0 +1,12 @@
+{
+  "sessionId": "session-example",
+  "state": "reconnecting",
+  "error": {
+    "code": "unreachable",
+    "message": "Connection lost",
+    "retryable": true,
+    "stage": "tcp"
+  },
+  "attempt": 3,
+  "retryInSeconds": 4
+}

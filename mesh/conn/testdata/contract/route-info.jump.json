@@ -1,0 +1,11 @@
+{
+  "kind": "jump",
+  "engine": "sshcore",
+  "via": [
+    "bastion-outer",
+    "bastion-inner"
+  ],
+  "rttMs": 25,
+  "bypassTUN": false,
+  "observedAt": "2026-12-08T00:00:00Z"
+}

@@ -19,6 +19,7 @@ const (
 	PromptPassword       = "password"
 	PromptPassphrase     = "passphrase"
 	PromptOneTimeCode    = "oneTimeCode"
+	PromptChallenge      = "challenge"
 	PromptExternalSign   = "externalSign"
 )
 
@@ -69,11 +70,46 @@ var (
 	ErrPassphraseRequired = errors.New("SSH private key passphrase required")
 	ErrHostKeyUnknown     = errors.New("Host key verification failed: unknown host key")
 	ErrHostKeyChanged     = errors.New("REMOTE HOST IDENTIFICATION HAS CHANGED")
+	ErrHostKeyRevoked     = errors.New("Host key verification failed: host key revoked")
 	ErrHostTrustRejected  = errors.New("Host key verification failed")
 	ErrPromptCancelled    = errors.New("interactive SSH prompt cancelled")
 	ErrPromptTimedOut     = errors.New("interactive SSH prompt timed out")
 	ErrNotConnected       = errors.New("no active SSH connection")
 )
+
+// PromptAsker is the minimal interactive prompt contract consumed by sshcore.
+// mesh/conn.Broker implements it directly without creating an import cycle.
+type PromptAsker interface {
+	Ask(ctx context.Context, item PromptItem) (PromptResponse, error)
+}
+
+// PromptFunc adapts a plain function to PromptAsker (primarily for unit tests).
+type PromptFunc func(ctx context.Context, item PromptItem) (PromptResponse, error)
+
+// Ask invokes f, returning ErrPromptCancelled when f is nil.
+func (f PromptFunc) Ask(ctx context.Context, item PromptItem) (PromptResponse, error) {
+	if f == nil {
+		return PromptResponse{}, ErrPromptCancelled
+	}
+	return f(ctx, item)
+}
+
+// HostKeyCheckInfo carries per-hop identity for host-key verification.
+type HostKeyCheckInfo struct {
+	ServerID string
+	IsJump   bool
+	JumpHop  *int // nil = target host; 0..n-1 = index in JumpChain
+	Host     string
+	Port     int
+	Username string
+	Hostname string
+	Remote   net.Addr
+	Key      ssh.PublicKey
+}
+
+// HostKeyCallbackFunc verifies one SSH hop's server host key.
+// Provided by mesh/conn.FileTrustStore; when nil sshcore fails closed.
+type HostKeyCallbackFunc func(ctx context.Context, info HostKeyCheckInfo) error
 
 // ExternalSignFunc performs hardware-bound signing (e.g. Apple Secure Enclave P-256 or FIDO2 sk-*).
 type ExternalSignFunc func(
@@ -131,7 +167,6 @@ type ConnectionRequest struct {
 	BypassTUN             bool              `json:"bypassTUN"`
 	PeerNodeID            string            `json:"peerNodeId,omitempty"`
 	PeerRoute             string            `json:"peerRoute,omitempty"` // "" / "SUBNET_TCP" (default) | "HOST_SSH"
-	MeshControlSocket     string            `json:"meshControlSocket,omitempty"`
 	Jump                  *JumpConfig       `json:"jump,omitempty"`
 	JumpChain             []JumpConfig      `json:"jumpChain,omitempty"` // Ordered outermost hop -> innermost hop
 	PoolLane              string            `json:"poolLane,omitempty"`  // ""/"interactive" | "bulk"
@@ -212,7 +247,7 @@ type PortForwardStatus struct {
 type PromptItem struct {
 	PromptID    string `json:"promptId"`
 	SessionID   string `json:"sessionId"`
-	Kind        string `json:"kind"` // "hostKeyUnknown" | "hostKeyChanged" | "password" | "passphrase" | "oneTimeCode" | "externalSign"
+	Kind        string `json:"kind"` // "hostKeyUnknown" | "hostKeyChanged" | "password" | "passphrase" | "oneTimeCode" | "challenge" | "externalSign"
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	Username    string `json:"username"`
@@ -223,6 +258,19 @@ type PromptItem struct {
 	Instruction string `json:"instruction"`
 	PromptText  string `json:"promptText"`
 	Echo        bool   `json:"echo"`
+
+	ServerID            string           `json:"serverId,omitempty"`
+	JumpHop             *int             `json:"jumpHop,omitempty"`   // nil = target host; n = index into JumpChain
+	PublicKey           string           `json:"publicKey,omitempty"` // authorized_keys text (host-key prompts)
+	PreviousAlgorithm   string           `json:"previousAlgorithm,omitempty"`
+	PreviousFingerprint string           `json:"previousFingerprint,omitempty"`
+	Questions           []PromptQuestion `json:"questions,omitempty"` // kind "challenge"
+}
+
+// PromptQuestion is one keyboard-interactive question of a "challenge" prompt.
+type PromptQuestion struct {
+	Text string `json:"text"`
+	Echo bool   `json:"echo"`
 }
 
 // PromptResponse carries the user's answer (or hardware signature) to a pending PromptItem.
@@ -231,29 +279,26 @@ type PromptResponse struct {
 	Accepted bool   `json:"accepted"`
 	Secret   string `json:"secret,omitempty"`
 	Remember bool   `json:"remember,omitempty"`
+	// Answers holds one reply per question for kind "challenge".
+	Answers []string `json:"answers,omitempty"`
+	// Reason is "" or "cancelled" when Accepted is false.
+	Reason string `json:"reason,omitempty"`
 }
 
 // DialOptions injects platform-specific transport dialers, host-key verification, external signers, and prompt brokering.
 type DialOptions struct {
-	// DirectDial dials standard TCP (defaults to net.Dialer).
-	DirectDial func(ctx context.Context, addr string) (net.Conn, error)
-	// BypassTUNDial dials bypassing proxy TUN interfaces on desktop platforms.
-	BypassTUNDial func(ctx context.Context, addr string) (net.Conn, error)
-	// MeshSubnetDial opens a fail-closed Mesh SUBNET_TCP stream through peerNodeID.
-	MeshSubnetDial func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error)
-	// MeshHostSSHDial opens a fail-closed Mesh HOST_SSH stream to peerNodeID's local loopback sshd.
-	MeshHostSSHDial func(ctx context.Context, peerNodeID string) (net.Conn, error)
-	// CustomHostKeyCallback overrides known_hosts handling with platform trust policy.
-	// Prompt-brokered implementations use the current dial context and a non-nil broker.
-	CustomHostKeyCallback func(
-		ctx context.Context, isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey,
-		broker *PromptBroker, promptSessionID string,
-	) error
+	// Transport opens the first-hop stream for each SSH hop. Provided by
+	// mesh/conn.NetDialer; when nil only plain direct TCP works and Mesh routes fail closed.
+	Transport TransportFunc
+	// HostKeyCallback verifies each hop's server host key. Provided by
+	// mesh/conn.FileTrustStore; when nil sshcore fails closed with ErrHostKeyUnknown.
+	HostKeyCallback HostKeyCallbackFunc
 	// ExternalSign invokes platform hardware crypto (e.g. Apple Secure Enclave or FIDO2 bridge).
 	ExternalSign ExternalSignFunc
-	// Broker handles interactive host key, passphrase, password, 2FA/OTP, and externalSign prompts.
-	Broker *PromptBroker
-	// PromptSessionID routes Broker prompts to a specific caller polling session.
+	// Broker handles interactive passphrase, password, 2FA/OTP, challenge, and externalSign prompts.
+	// mesh/conn.Broker satisfies PromptAsker directly.
+	Broker PromptAsker
+	// PromptSessionID routes Broker prompts to a specific caller session.
 	PromptSessionID string
 }
 

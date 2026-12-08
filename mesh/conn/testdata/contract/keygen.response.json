@@ -1,0 +1,8 @@
+{
+  "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+  "privateKeyPEM": "example-private-key-not-a-secret",
+  "privateKeyPath": "/example/id_ed25519",
+  "publicKeyPath": "/example/id_ed25519.pub",
+  "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "comment": "airtty-example"
+}

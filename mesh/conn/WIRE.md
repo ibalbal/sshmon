@@ -1,0 +1,290 @@
+# AirTTY 连接层 Wire 协议规格（`/v1/conn/*`）
+
+## 1. 概述与冻结依据
+
+本文件定义 AirTTY 连接层控制面与数据流的 wire 协议，冻结依据为 [`docs/refactor/cards/P1-00-interface.md`](../../docs/refactor/cards/P1-00-interface.md) 第 7 节（**裁定 1–15**，2026-12-08 冻结）。类型定义以 [`mesh/proto/route.go`](../proto/route.go)、[`mesh/conn/target.go`](./target.go)、[`mesh/conn/interfaces.go`](./interfaces.go)、[`mesh/conn/wire.go`](./wire.go) 及 [`mesh/proto/models.go`](../proto/models.go) 为唯一事实来源。
+
+- **统一前缀**：macOS 直装通过 `netd` 本地 Unix domain socket 暴露 `/v1/conn/*`；iOS / MAS 通过 `cbridge`（`mesh/mobile`）导出语义等价函数。
+- **旧路由已删除**：原 `/v1/ssh/*` 全部路由（含 `/v1/ssh/rtt`、`/v1/ssh/ticket`、`/v1/ssh/bridge/*`、`/v1/ssh/prompts/*`、`/v1/ssh/disconnect`、`/v1/ssh/forwards/*`、`/v1/ssh/{test,keygen,deploy-key,cwd,agents}`）均已删除，**不得双份存在**。
+- **JSON 编码**：UTF-8，字段名一律 `lowerCamelCase`，时间戳采用 RFC3339（如 `2026-12-08T00:00:00Z`），严格校验枚举（拒绝非 JSON 字符串与未知值）并拒绝未知请求字段。
+- **网络约束**：TUN 绕过仅允许单 socket 绑定，严禁修改系统路由表、DNS、系统代理或防火墙。
+
+---
+
+## 2. 完整 HTTP 路由表与状态码
+
+共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `mesh/conn/testdata/contract/` 下全部 **53 份** golden 文件（通用与路由样例见第 6 节）。
+
+| # | 方法与路径 | Path / Query 参数 | 请求体 → 响应体 | 成功码 | 典型错误码 | Golden 文件 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `POST /v1/conn/plan` | — | `Target` → `RoutePlan` | `200` | `400` / `405` | `plan.request.json`, `plan.response.json` |
+| 2 | `POST /v1/conn/ticket` | — | `TicketRequest`（`kind`: `pty\|exec\|monitor\|sftp`）→ `TicketResponse` | `200` | `400` / `405` | `ticket.{pty,exec,monitor,sftp}.request.json`, `ticket.response.json` |
+| 3 | `GET /v1/conn/stream/{kind}` | path: `kind`；query: `ticket` | 无请求体 → 升级双向流 | `101` | `400` / `405` / `502` | `stream.request.json`, `stream.{exec,pty,monitor}.route.json` |
+| 4 | `GET /v1/conn/events` | header: `Last-Event-ID`（可选） | 无请求体 → SSE 事件流 | `200` | `405` | `events.request.json`, `events.{prompt,route,state}.json` |
+| 5 | `POST /v1/conn/prompts/{id}` | path: `id`（权威） | `PromptRespondRequest` → 空响应体 | `204` | `400` / `405` / `409` | `prompts.request.json`, `prompts.response.json` |
+| 6a | `GET /v1/conn/trust` | — | 无请求体 → `[]TrustEntry` | `200` | `405` | `trust.get.request.json`, `trust.get.response.json` |
+| 6b | `POST /v1/conn/trust` | — | `TrustAcceptRequest` → 空响应体 | `204` | `400` / `405` / `409` | `trust.post.request.json`, `trust.post.response.json` |
+| 6c | `DELETE /v1/conn/trust` | query: `host`, `port` | 无请求体 → 空响应体 | `204` | `400` / `405` / `409` | `trust.delete.request.json`, `trust.delete.response.json` |
+| 7 | `POST /v1/conn/environment` | — | `EnvironmentRequest` → 空响应体 | `204` | `400` / `405` | `environment.request.json`, `environment.response.json` |
+| 8a | `GET /v1/conn/preferences` | — | 无请求体 → `Preferences` | `200` | `405` | `preferences.get.request.json`, `preferences.get.response.json` |
+| 8b | `PUT /v1/conn/preferences` | — | `Preferences` → `Preferences`（归一化后） | `200` | `400` / `405` | `preferences.put.request.json`, `preferences.put.response.json` |
+| 9 | `GET /v1/conn/forwards/status` | query: `serverId`（可选） | 无请求体 → `ForwardsStatusResponse` | `200` | `400` / `405` | `forwards.status.request.json`, `forwards.status.response.json` |
+| 10 | `POST /v1/conn/forwards/sync` | — | `ForwardsSyncRequest` → `ForwardsSyncResponse` | `200` | `400` / `405` / `502` | `forwards.sync.request.json`, `forwards.sync.response.json` |
+| 11 | `POST /v1/conn/sessions/{sessionId}/close` | path: `sessionId` | 无请求体 → `SessionCloseResponse` | `200` | `400` / `405` | `sessions.close.request.json`, `sessions.close.response.json` |
+| 12 | `POST /v1/conn/test` | — | `TestRequest` → `sshcore.ProbeReport` | `200` | `400` / `405` | `test.request.json`, `test.response.json` |
+| 13 | `POST /v1/conn/keygen` | — | `KeygenRequest` → `sshcore.GeneratedKeyPair` | `200` | `400` / `405` | `keygen.request.json`, `keygen.response.json` |
+| 14 | `POST /v1/conn/deploy-key` | — | `DeployKeyRequest` → `sshcore.DeployKeyResult` | `200` | `400` / `405` | `deploy-key.request.json`, `deploy-key.response.json` |
+| 15 | `POST /v1/conn/cwd` | — | `CWDRequest` → `CWDResponse` | `200` | `400` / `405` | `cwd.request.json`, `cwd.response.json` |
+| 16 | `GET /v1/conn/agents` | — | 无请求体 → `AgentsResponse` | `200` | `405` | `agents.request.json`, `agents.response.json` |
+
+### 2.1 错误响应体与状态码语义
+
+所有非 `2xx` / `101` HTTP 响应统一返回 `APIError` JSON（对应 `error.response.json`）：
+
+```json
+{"code":"invalidRequest","message":"invalid bypassOverride \"maybe\"","retryable":false}
+```
+
+- `400 Bad Request`：JSON 语法错误、未知字段、非法 `bypassOverride`（非字符串或非 `""`/`"inherit"`/`"on"`/`"off"`）、非法枚举（如旧 `route kind="hostSSH"`、`ticket.kind="forward"`、非法 `event`、非法 `prompt reason`）、缺失/过期/已消费/kind 不匹配的 `ticket`，以及 `POST /v1/conn/prompts/{id}` 中请求体 `promptId` 非空且与路径 `{id}` 不一致（`ErrPromptIDMismatch`）。
+- `405 Method Not Allowed`：HTTP 方法不匹配。
+- `409 Conflict`：重复回答同一 `prompt`（`ErrPromptAlreadyAnswered`，与 §7 #9 一致）；`POST /v1/conn/trust` 在密钥为 `changed` 且 `replace=false` 时拒绝覆盖（`ErrTrustHostChanged`）；`DELETE /v1/conn/trust` 尝试删除只读 `source="user"`（`~/.ssh/known_hosts`）或 `hashed` 信任记录（`trustReadOnly`，§8 Q14）。
+- `502 Bad Gateway`：流升级前建连或启动远端会话 / 子系统失败。
+
+### 2.2 关键字段与迁移约束（裁定 1–7、13）
+
+- **统一请求字段，禁止旧字段回流**：`test`、`deploy-key`、`forwards/sync` 迁入 `/v1/conn/*` 后统一使用 `target`（`conn.Target`）、`sessionId` 与 `publicKey`（替代旧 `/v1/ssh/*` 的 `connection`、`promptSessionId`、`publicKeyLine`）。已删除的旧传输字段 `bypassTUN`、`peerRoute`、`poolLane`、`meshControlSocket`、`knownHostsPath` 及单跳 `jump` **不得**回流到 `Target`（跳板链统一使用外→内排序的 `jumpChain`，上限 16 跳；`Target` 新增可选 `sshConfigAlias`）。
+- **6 种 `RouteKind` 与 `PeerService`**：已删除 `RouteKind = "hostSSH"`，`RouteKind` 仅描述传输路径：`local`、`direct`、`lan`、`meshDirect`、`meshRelay`、`jump`。Mesh 服务意图与结果由 `peerService`（`"hostSSH" | "subnet"`）单独承载，仅 Mesh 目标填写：`subnet` 时 `host` 为对端子网地址；`hostSSH` 时 `host` 可空，主机密钥信任别名沿用 `sshcore.HostSSHKnownHostAlias(peerNodeId)`（`mesh-host-ssh-<lower(peerNodeId)>`）。`direct` 不得设置 `peerService`。`RouteStep` 字段一律 `lowerCamelCase`：`kind`、`engine`（`omitempty`）、`via`（`omitempty`，外→内）、`bypassTUN`、`peerService`（`omitempty`）。`RouteInfo.rttMs` 为 `-1` 表示未知，禁止 `< -1`。
+- **`RouteLocal` 的 `engine` 省略**：`RouteLocal` 的 `engine` 为空字符串 `""`，序列化 JSON 时以 `omitempty` 省略（Go 解码同时兼容省略与 `""`，Swift 侧对应 `AirTTYEngine?` 为 `nil`）；且 `local` 不得设置 `bypassTUN=true`、`interface`、`via` 或 `peerService`。合法 `(kind, engine)` 组合：`local` 仅配 `""`；`sshcore` 与 `openssh` 均可配 `direct | lan | meshDirect | meshRelay | jump`（`Dialer.Dial` 仅处理 `engine="sshcore"`，遇到 `local` 或 `openssh` 返回 `ErrNotDialable`）。
+- **`BypassOverride` 优先级与归一化**：`Target.BypassOverride` → `preferences.perHost[serverId]` → `preferences.bypassTUN`（全局）。JSON 中空串 `""` 归一化为 `"inherit"`；非 JSON 字符串（`null` / 布尔 / 数字等）或非法枚举值一律返回 `400`。`Planner` 负责计算最终 `RouteStep.bypassTUN`，转换函数 `Target.ToConnectionRequest(step)` 只复制该结果。
+- **`preferences` 响应**：`GET /v1/conn/preferences` 与 `PUT /v1/conn/preferences` 均返回 `200 OK` 及归一化后的 `Preferences` JSON（`{"bypassTUN":bool,"perHost":{serverId:override}}`）。
+- **`sessions/{sessionId}/close`**：取代旧 `/v1/ssh/disconnect`，**无请求体**，`sessionId` 位于 URL 路径中，响应 `200 OK` 返回 `{"ok":bool,"closed":bool}`。
+- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, resume?{ptySessionId, resumeOffset}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
+
+---
+
+## 3. Stream 升级与帧格式（裁定 8、10）
+
+### 3.1 HTTP/1.1 101 升级握手
+
+客户端先通过 `POST /v1/conn/ticket` 获取**单次有效、TTL = 60 s**（`sshTicketTTL`）的 `ticket`（消费即删除，不可复用），随后发起升级请求（`kind` 仅限 `pty | exec | sftp | monitor`）：
+
+```http
+GET /v1/conn/stream/{kind}?ticket=<token> HTTP/1.1
+Host: localhost
+Connection: Upgrade
+Upgrade: sshmon-bridge
+
+HTTP/1.1 101 Switching Protocols
+Upgrade: sshmon-bridge
+Connection: Upgrade
+
+```
+
+握手完成（`\r\n\r\n`）后（参见 `mesh/netd/control.go` `upgradeUnixConn`），连接立即切换为对应 `kind` 的流协议。除 `sftp` 外，**每个流启动时先发送一次 `route` 通知，链路切换时再发送一次**。
+
+### 3.2 通用 5 字节二进制帧头（`pty` 与 `exec`）
+
+参见 `mesh/netd/streams.go`：
+
+```text
++------------+----------------------------+------------------+
+| type (1 B) | length (4 B, big-endian)   | payload (len B)  |
++------------+----------------------------+------------------+
+```
+
+- `type`：1 字节无符号整数。
+- `length`：4 字节大端无符号整数（`uint32`），表示后续 `payload` 字节数；`length == 0` 时无 payload。
+- **单帧上限**：`maxPTYFrameBytes = 1048576`（1 MiB，`1024 * 1024`）。读写任一侧超过上限必须报错并关闭流。
+
+### 3.3 `exec` 流（单向二进制帧，服务端 → 客户端）
+
+| `type` | 常量 | Payload 格式 | 说明 |
+| --- | --- | --- | --- |
+| `1` | `ExecFrameStdout` | 原始字节 | 远端 stdout |
+| `2` | `ExecFrameStderr` | 原始字节 | 远端 stderr |
+| `3` | `ExecFrameExit` | UTF-8 JSON `{"exitCode":int,"error"?:string}` | 结束帧（超时默认 60 s，上限 600 s，超时 `exitCode=124`，§8 Q6–8） |
+| `4` | `ExecFrameRoute`（**新增**） | UTF-8 JSON `RouteInfo` | 首帧先发一次，链路切换时再发 |
+
+stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4 MiB）；超限时服务端关闭远端会话并发送 `ExecFrameExit`（`exitCode=1`，`error="command output exceeded limit"`）。
+
+**字节示例**（route 首帧 118 B + stdout 6 B + exit 14 B）：
+
+```text
+# 1) type=0x04 (route), length=0x00000076 (118)
+04 00 00 00 76  {"kind":"direct","engine":"sshcore","rttMs":12,"bypassTUN":true,"interface":"en0","observedAt":"2026-12-08T00:00:00Z"}
+
+# 2) type=0x01 (stdout), length=0x00000006 (6)
+01 00 00 00 06  68 65 6c 6c 6f 0a   ("hello\n")
+
+# 3) type=0x03 (exit), length=0x0000000e (14)
+03 00 00 00 0e  {"exitCode":0}
+```
+
+### 3.4 `pty` 流（双向二进制帧）
+
+沿用 `proto.PTYFrame*`（`mesh/proto/models.go`）：
+
+| `type` | 常量 | 方向 | Payload 格式 | 说明 |
+| --- | --- | --- | --- | --- |
+| `1` | `PTYFrameData` | 双向 | 原始终端字节 | 写入按 32 KiB 分片 |
+| `2` | `PTYFrameResize` | C → S | JSON `{"cols":uint16,"rows":uint16,"force"?:bool}` | 窗口尺寸变更 |
+| `3` | `PTYFrameExit` | S → C | JSON `{"exitCode":int}` | 远端 PTY 退出 |
+| `4` | `PTYFrameClose` | C → S | 空（`length=0`） | **结束远端 PTY 会话**（controller only） |
+| `5` | `PTYFramePing` | 双向 | 空（`length=0`） | 应用层保活探测 |
+| `6` | `PTYFramePong` | 双向 | 空（`length=0`） | 应用层保活应答 |
+| `7` | `PTYFrameMigrate` | S → C | 迁移提示 | Relay → Direct 无缝路径升级提示 |
+| `8` | `PTYFrameControl` | 双向 | UTF-8 JSON | 现有 `action` 控制消息 **+ 新增 `route` 通知** |
+| `9` | `PTYFrameDetach` | C → S | 空（`length=0`） | **仅断开当前附着，保留远端 PTY 会话** |
+
+- **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 显式终止远端 PTY 进程；`PTYFrameDetach` 仅卸载当前客户端附着，远端会话继续存活并可后续续连。
+- **新增 `session` 与 `route` 控制消息**：经 `PTYFrameControl`（`type = 8`）发送 UTF-8 JSON，与现有以 `"action"` 区分的多端控制消息（`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`）共存：
+  - `{"type":"session","ptySessionId"?:string,"resumed":bool}`（`PTYSessionControlMessage`，§9 Q21）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。
+  - `{"type":"route","route":<RouteInfo>}`（`PTYRouteControlMessage`）：紧随 `session` 发送一次，链路切换时再发。
+  - 解码器收到 `type=8` 时先按 `"type"` 分流 `"session"` / `"route"`，否则按 `PTYControlPayload` 解码。
+  - `resumeOffset` 由客户端自行累计（起点为续连成功时的 `resume.resumeOffset`，否则为 `0`，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
+
+```text
+# type=0x08 (control), length=0x0000008f (143)
+08 00 00 00 8f  {"type":"route","route":{"kind":"direct","engine":"sshcore","rttMs":12,"bypassTUN":true,"interface":"en0","observedAt":"2026-12-08T00:00:00Z"}}
+```
+
+- **续连语义（`pty.resume`）**：在 `POST /v1/conn/ticket` 的 `pty.resume` 中传入 `{"ptySessionId":"<id>","resumeOffset":<uint64>}`，附着既有托管持久化 PTY 并从指定字节偏移增量补发缓冲输出。远端会话包装策略（`persistentSessionMode`: `none|tmux|zellij|auto` 与 `persistentSessionName`）保留在 `Target` 中。
+
+### 3.5 `monitor` 流（双向行分隔文本协议）
+
+参见 `mesh/netd/native_ssh_bridge.go`：
+
+- **服务端 → 客户端**：每条消息为单行紧凑文本，以 LF（`\n`，`0x0A`）结尾，单行上限 **2 MiB**（`2097152` 字节；读取端剥离尾部 `\r\n`）。前缀固定为 4 字节 **`SM2\t`**（`0x53 0x4D 0x32 0x09`）。
+- **客户端 → 服务端控制行**（单行上限 64 KiB，忽略首尾空白与大小写）：
+  - `detail\n`：启动慢采集脚本 `slowScript`（仅转发 `SM2\t` 前缀行）。
+  - `basic\n`：停止慢采集脚本 `slowScript`。
+- **新增 `route` 消息**：单行紧凑 JSON（禁止内嵌换行），流启动时先发一次，链路切换时再发：
+
+```text
+SM2\t{"kind":"route","route":{"kind":"lan","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-08T00:00:00Z"}}\n
+```
+
+> **解码顺序要求**：解码器去掉 `SM2\t` 前缀后，**必须**在校验指标帧的 `uptime`、`sequence`、`bootID` 等字段之前先按 `kind == "route"` 分流，避免将路由通知误判为损坏的指标行。
+
+### 3.6 `sftp` 流（裸字节流）
+
+升级 `101` 后直接双向透传 SSH `sftp` 子系统原始字节流，**不加任何 5 字节帧头、文本前缀或首帧 `route`**。路由信息仅通过 `POST /v1/conn/ticket` 响应中的 `plan` 以及 `GET /v1/conn/events` SSE 的 `route` 事件获取。
+
+---
+
+## 4. SSE 事件流格式（裁定 9、11、13）
+
+- **端点**：`GET /v1/conn/events`
+- **响应头**：`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`
+- **文本帧格式**（UTF-8，每条事件以空行 `\n\n` 结束，`data` 为单行紧凑 JSON）：
+
+```text
+id: <单调递增无符号十进制整数>
+event: prompt|promptClosed|route|state
+data: <单行 UTF-8 JSON>
+
+```
+
+四种事件的 `data` **均必带 `sessionId`**：
+
+1. **`prompt`**（`PromptEvent` = `sshcore.PromptItem`）：
+   - `kind` ∈ `hostKeyUnknown | hostKeyChanged | password | passphrase | oneTimeCode | challenge | externalSign`（`revoked` 不发 prompt，直接以 `hostKeyRevoked` 失败）。
+   - `externalSign` 的 `promptText` 为 **base64 编码**的待签 challenge；客户端通过 `POST /v1/conn/prompts/{id}` 提交 **base64 编码**的 `secret` 签名。
+   - 默认等待超时 **120 s**（`DefaultPromptTimeout` → `ErrPromptTimedOut`）；会话关闭时其全部待答提示立即取消。
+   - `PromptBroker.Subscribe` 广播给所有订阅者，每订阅者缓冲 **64** 条（`PromptSubscriberBuffer`）；缓冲满则服务端断开该慢订阅者，客户端须重新订阅。
+   - `POST /v1/conn/prompts/{id}` 的 `reason` 仅允许 `""` 或 `"cancelled"`；重复回答返回 `409 Conflict`（`ErrPromptAlreadyAnswered`）。
+2. **`promptClosed`**（`PromptClosedEvent`）：`{"promptId":"...","sessionId":"...","reason":"answered|timedOut|cancelled"}`（§8 Q3）。
+3. **`route`**（`RouteEvent`）：`{"sessionId":"...","route":<RouteInfo>}`。链路切换时立即推送，并每 **10 s**（`RouteRTTRefreshInterval`）刷新推送一次 `rttMs`（取代已删除的 `/v1/ssh/rtt`）。
+4. **`state`**（`StateEvent`）：`{"sessionId":"...","state":"connecting|connected|reconnecting|failed|closed","error"?:<APIError>,"attempt"?:int,"retryInSeconds"?:int,"exitCode"?:int}`。
+
+**补发与初始快照**：
+- 支持请求头 `Last-Event-ID`，服务端按环形缓冲补发最近 **256** 条事件（`SSEReplayCapacity`）。
+- 新连接建立时先补发**全部当前待答 `prompt`**，以及**每个活跃会话的当前 `state`**。
+
+**完整 SSE 文本帧示例**：
+
+```text
+id: 41
+event: prompt
+data: {"promptId":"prompt-example","sessionId":"session-example","kind":"externalSign","host":"192.0.2.10","port":22,"username":"example","keyRef":"example-hardware-key","algorithm":"ssh-ed25519","fingerprint":"SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA","title":"Approve hardware signing","instruction":"example-hardware-key","promptText":"ZXhhbXBsZS1jaGFsbGVuZ2U=","echo":false}
+
+id: 42
+event: route
+data: {"sessionId":"session-example","route":{"kind":"meshDirect","engine":"sshcore","rttMs":18,"bypassTUN":true,"interface":"en0","peerService":"hostSSH","observedAt":"2026-12-08T00:00:00Z"}}
+
+id: 43
+event: state
+data: {"sessionId":"session-example","state":"failed","error":{"code":"authFailed","message":"Authentication failed","retryable":false,"stage":"auth"}}
+
+```
+
+---
+
+## 5. 信任与生命周期 Wire 补充（裁定 12、13、14）
+
+- **主机信任（`TrustStore` / `/v1/conn/trust`）**：
+  - `Check(host, port, key) (TrustResult, error)` 返回 `known | unknown | changed | revoked`，完整保留 `knownhosts_ops` 现有的 CA（`@cert-authority`）、`@revoked` 与哈希主机名语义。
+  - `TrustEntry` 字段：`host`、`port`、`algorithm`、`fingerprintSHA256`、`publicKey`（OpenSSH `authorized_keys` 文本编码）、`source`（`"app" | "user"`）、`addedAt`（RFC3339）。
+  - `source = "user"` 来自 `~/.ssh/known_hosts`，**只读**，不得经 `DELETE /v1/conn/trust` 或 `Reset` 删除（返回 `ErrTrustReadOnly`）。
+  - `POST /v1/conn/trust` 请求体为 `{host, port, publicKey, replace}`：若当前记录为 `changed` 且 `replace = false`，必须返回错误（`ErrTrustHostChanged`）；UI 仅在用户二次确认后才发送 `replace = true`。
+- **重连策略与环境事件（`Lifecycle`）**：
+  - Wire JSON（`reconnect-policy.json`）：`{"backoffSeconds":[1,2,4,8,16],"stableResetSeconds":30}`（整数秒；Go 侧通过 `BackoffDurations()` / `StableResetDuration()` 转换为 `time.Duration`）。
+  - 错误分类（`ErrorClass`）：`transient` 按退避重试；**`auth` 与 `hostIdentity` 绝不自动重试**。
+  - 环境事件（`POST /v1/conn/environment`）：`sleep` 暂停保活、`wake` 立即探活、`networkChanged` 通知网络切换并重评估链路。
+- **OpenSSH 平台能力（裁定 14）**：
+  - `Planner` 注入 `SSHConfigResolver`（macOS 调用 `ssh -G`，iOS / MAS 为 `nil`）与 `PlatformCaps{openSSH: bool}`。
+  - 目标主机需要系统 OpenSSH 特性（如 `ProxyCommand`、FIDO2/`sk-*` 密钥、GSSAPI、PKCS#11）且 `PlatformCaps.OpenSSH == false` 时，返回 `ErrOpenSSHUnsupported`，`Reason` 固定为：
+    `此主机需要系统 OpenSSH（ProxyCommand/FIDO2…），当前平台不支持`
+
+---
+
+## 6. Golden 契约文件约定与清单（裁定 15）
+
+所有 golden 文件存放于 `mesh/conn/testdata/contract/*.json`，由 Go（`mesh/conn/contract_test.go`）与 Swift（`SSHMonCoreTests/ConnectionContractTests.swift`）共同校验。
+
+### 6.1 特殊占位与快照约定
+
+1. **`null` 占位（共 9 份）**：真实 HTTP 传输**绝不发送**字面量 `null`！
+   - **无请求体**（5 份）：`events.request.json`、`trust.get.request.json`、`preferences.get.request.json`、`sessions.close.request.json`、`agents.request.json`。
+   - **`HTTP 204 No Content` 空响应体**（4 份）：`prompts.response.json`、`trust.post.response.json`、`trust.delete.response.json`、`environment.response.json`。
+2. **URL 路径 / Query 参数快照（共 3 份）**：真实 HTTP **无请求体**，JSON 仅作契约测试的参数名与类型快照。
+   - `stream.request.json`：`kind` 在路径（`/v1/conn/stream/{kind}`），`ticket` 在 query（`?ticket=`）。
+   - `trust.delete.request.json`：`host`、`port` 在 query（`?host=&port=`）。
+   - `forwards.status.request.json`：`serverId` 在 query（`?serverId=`）。
+3. **SSE 与流帧 payload（共 6 份）**：`stream.exec.route.json`、`stream.pty.route.json`、`stream.monitor.route.json`、`events.prompt.json`、`events.route.json`、`events.state.json` **仅覆盖 JSON payload**，不包含 SSE `id:` / `event:` / `data:` 前缀、5 字节二进制帧头或 `SM2\t` 前缀与尾部 `\n`。
+
+### 6.2 全部 53 份 Golden 文件名
+
+| 分类 | 数量 | 文件名 |
+| --- | --- | --- |
+| 规划与票据 | 7 | `plan.request.json`, `plan.response.json`, `ticket.pty.request.json`, `ticket.exec.request.json`, `ticket.monitor.request.json`, `ticket.sftp.request.json`, `ticket.response.json` |
+| 流升级与流内路由 | 4 | `stream.request.json`, `stream.exec.route.json`, `stream.pty.route.json`, `stream.monitor.route.json` |
+| SSE 事件与提示 | 6 | `events.request.json`, `events.prompt.json`, `events.route.json`, `events.state.json`, `prompts.request.json`, `prompts.response.json` |
+| 信任管理 | 6 | `trust.get.request.json`, `trust.get.response.json`, `trust.post.request.json`, `trust.post.response.json`, `trust.delete.request.json`, `trust.delete.response.json` |
+| 环境与偏好 | 6 | `environment.request.json`, `environment.response.json`, `preferences.get.request.json`, `preferences.get.response.json`, `preferences.put.request.json`, `preferences.put.response.json` |
+| 端口转发与会话 | 6 | `forwards.status.request.json`, `forwards.status.response.json`, `forwards.sync.request.json`, `forwards.sync.response.json`, `sessions.close.request.json`, `sessions.close.response.json` |
+| 迁移辅助路由 | 10 | `test.request.json`, `test.response.json`, `keygen.request.json`, `keygen.response.json`, `deploy-key.request.json`, `deploy-key.response.json`, `cwd.request.json`, `cwd.response.json`, `agents.request.json`, `agents.response.json` |
+| 通用错误与策略 | 2 | `error.response.json`, `reconnect-policy.json` |
+| 路由观测样例 | 6 | `route-info.local.json`, `route-info.direct.json`, `route-info.lan.json`, `route-info.meshDirect.json`, `route-info.meshRelay.json`, `route-info.jump.json` |
+
+## §8 增补（2026-12-08）
+
+| 方法 | 路径 | 请求 | 响应 |
+| --- | --- | --- | --- |
+| POST | `/v1/conn/sessions/{sessionId}/reconnect` | 无（`null`） | 204（`null`） |
+| POST | `/v1/conn/servers/{serverId}/evict` | 无（`null`） | `EvictResponse` |
+| POST | `/v1/conn/cwd` | `{sessionId}` | `{ok, sessionId, cwd, error}` |
+
+- SSE 新事件 `promptClosed`：`{promptId, sessionId, reason: answered|timedOut|cancelled}`。
+- `state` 事件可带 `attempt`、`retryInSeconds`（reconnecting）与 `exitCode`（closed）。
+- `error.code` 取值见 `ErrorCode` 常量；可带 `stage`。
+- ticket、test、deploy-key、forwards/sync 可带 `interactive:false`。
+- `Engine=netd` + `PeerService=peer`：对端 netd 原生服务，Dialer 返回 `ErrNotDialable`。
+- golden 共 68 份（§7 53 份 + §8 14 份 + §9 `pty-session-control.json` 1 份）。
+
+## §9 增补（2026-12-08）
+
+- **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的 PTY 字节累计。
+- **Q22**：`sessionNotFound` 为不可重试错误（`retryable: false`）。
+- **Q23**：`GET /v1/conn/agents` 无请求体、无 `target` 参数。
+- **Q26**：增删 `mesh/conn/testdata/contract/*.json` 须在同一提交中同步更新 Swift `ConnectionContractTestHelpers.swift` 注册表与计数。

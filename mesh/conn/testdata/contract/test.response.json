@@ -1,0 +1,34 @@
+{
+  "ok": true,
+  "tcpConnectMs": 8,
+  "jumpConnectMs": 0,
+  "sshHandshakeMs": 24,
+  "totalMs": 42,
+  "serverVersion": "SSH-2.0-OpenSSH_9.8",
+  "hostKeyAlgorithm": "ssh-ed25519",
+  "hostKeyFingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "availableAuthMethods": [
+    "publickey",
+    "password"
+  ],
+  "authenticated": true,
+  "remoteSystemSummary": "Linux 6.8 x86_64",
+  "failedStage": "",
+  "error": "",
+  "stages": [
+    {
+      "name": "tcp",
+      "label": "TCP Connect",
+      "status": "ok",
+      "durationMs": 8,
+      "detail": "192.0.2.10:22"
+    },
+    {
+      "name": "ssh",
+      "label": "SSH Handshake",
+      "status": "ok",
+      "durationMs": 24,
+      "detail": "SSH-2.0-OpenSSH_9.8"
+    }
+  ]
+}

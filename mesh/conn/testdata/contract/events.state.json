@@ -1,0 +1,10 @@
+{
+  "sessionId": "session-example",
+  "state": "failed",
+  "error": {
+    "code": "authFailed",
+    "message": "Authentication failed",
+    "retryable": false,
+    "stage": "auth"
+  }
+}

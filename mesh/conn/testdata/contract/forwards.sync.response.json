@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "serverId": "airtty-example",
+  "statuses": [
+    {
+      "ruleId": "fwd-web",
+      "state": "active",
+      "boundAddress": "127.0.0.1:8080",
+      "activeConnections": 1,
+      "error": ""
+    }
+  ],
+  "error": ""
+}

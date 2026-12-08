@@ -1,0 +1,15 @@
+{
+  "promptId": "prompt-example",
+  "sessionId": "session-example",
+  "kind": "externalSign",
+  "host": "192.0.2.10",
+  "port": 22,
+  "username": "example",
+  "keyRef": "example-hardware-key",
+  "algorithm": "ssh-ed25519",
+  "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "title": "Approve hardware signing",
+  "instruction": "example-hardware-key",
+  "promptText": "ZXhhbXBsZS1jaGFsbGVuZ2U=",
+  "echo": false
+}

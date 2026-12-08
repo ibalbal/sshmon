@@ -1,0 +1,19 @@
+{
+  "promptId": "prompt-hostkey",
+  "sessionId": "session-example",
+  "kind": "hostKeyChanged",
+  "host": "10.0.0.5",
+  "port": 22,
+  "username": "example",
+  "algorithm": "ssh-ed25519",
+  "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "title": "Host key changed",
+  "instruction": "",
+  "promptText": "",
+  "echo": false,
+  "serverId": "airtty-example",
+  "jumpHop": 0,
+  "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
+  "previousAlgorithm": "ecdsa-sha2-nistp256",
+  "previousFingerprint": "SHA256:92JdxjLFoAyn8ODCmcF0GRGj0e9rY7V34Q2XAh7CrUI"
+}

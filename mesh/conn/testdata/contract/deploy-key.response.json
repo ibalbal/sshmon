@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "alreadyInstalled": false,
+  "fingerprint": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
+  "message": "Public key installed in ~/.ssh/authorized_keys"
+}

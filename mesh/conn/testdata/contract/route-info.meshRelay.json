@@ -1,0 +1,12 @@
+{
+  "kind": "meshRelay",
+  "engine": "sshcore",
+  "via": [
+    "relay-example",
+    "peer-example"
+  ],
+  "rttMs": 42,
+  "bypassTUN": false,
+  "peerService": "subnet",
+  "observedAt": "2026-12-08T00:00:00Z"
+}

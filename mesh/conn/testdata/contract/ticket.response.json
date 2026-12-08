@@ -1,0 +1,24 @@
+{
+  "ticket": "example-single-use-ticket",
+  "sessionId": "session-example",
+  "expiresAt": "2026-12-08T00:01:00Z",
+  "plan": {
+    "target": {
+      "serverId": "airtty-example",
+      "host": "192.0.2.10",
+      "port": 22,
+      "username": "example",
+      "authMethod": "automatic",
+      "timeoutSeconds": 15,
+      "bypassOverride": "inherit"
+    },
+    "candidates": [
+      {
+        "kind": "direct",
+        "engine": "sshcore",
+        "bypassTUN": true
+      }
+    ],
+    "reason": "Use direct TCP."
+  }
+}

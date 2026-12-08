@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "agents": [
+    {
+      "kind": "system",
+      "path": "/example/agent.sock"
+    }
+  ]
+}

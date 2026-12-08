@@ -1,0 +1,5 @@
+{
+  "code": "invalidRequest",
+  "message": "bypassOverride must be inherit, on, or off",
+  "retryable": false
+}

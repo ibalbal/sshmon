@@ -1,0 +1,19 @@
+{
+  "target": {
+    "serverId": "airtty-mesh-host",
+    "host": "",
+    "port": 22,
+    "username": "example",
+    "authMethod": "automatic",
+    "timeoutSeconds": 15,
+    "bypassOverride": "inherit",
+    "peerNodeId": "peer-example",
+    "peerService": "hostSSH"
+  },
+  "kind": "exec",
+  "exec": {
+    "command": "uname -a",
+    "timeoutSeconds": 30
+  },
+  "interactive": false
+}
