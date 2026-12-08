@@ -21,11 +21,30 @@ type PolicyVerdict struct {
 	Reason    string           `json:"reason"`
 }
 
+// Policy preset constants for WorkspacePolicyRules.Preset.
+const (
+	PolicyPresetBalanced   = "balanced"
+	PolicyPresetAutonomous = "autonomous"
+	PolicyPresetStrict     = "strict"
+)
+
+// IsValidPolicyPreset reports whether preset is empty (meaning default balanced)
+// or one of the canonical presets: "balanced", "autonomous", or "strict".
+// Unrecognized values (such as "yolo") are rejected fail-closed.
+func IsValidPolicyPreset(preset string) bool {
+	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "", PolicyPresetBalanced, PolicyPresetAutonomous, PolicyPresetStrict:
+		return true
+	default:
+		return false
+	}
+}
+
 // WorkspacePolicyRules represents optional per-workspace policy overlays
 // (e.g. parsed from airtty.yaml autoApproval). Hardcoded Tier C blocks can
-// NEVER be weakened or bypassed by these rules.
+// NEVER be weakened or bypassed by these rules, even under the "autonomous" preset.
 type WorkspacePolicyRules struct {
-	Preset         string   `json:"preset,omitempty"` // balanced (default) | strict
+	Preset         string   `json:"preset,omitempty"` // balanced (default) | autonomous | strict
 	Allow          []string `json:"allow,omitempty"`
 	Ask            []string `json:"ask,omitempty"`
 	AlwaysEscalate []string `json:"alwaysEscalate,omitempty"`
@@ -220,13 +239,20 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 	}
 
 	// Step 4: Base classification (Tier A or Tier B).
-	strict := workspaceRules != nil && strings.EqualFold(strings.TrimSpace(workspaceRules.Preset), "strict")
+	// Empty or unrecognized presets always default fail-closed to "balanced".
+	preset := ""
+	if workspaceRules != nil {
+		preset = strings.ToLower(strings.TrimSpace(workspaceRules.Preset))
+	}
+	strict := preset == PolicyPresetStrict
+	autonomous := preset == PolicyPresetAutonomous
 	base := classifyDefaultTier(category, tool, cmd, target, root, strict)
 	if base.AllowAuto {
 		return base
 	}
 
-	// Step 5: Workspace Allow overlay and runtime grants (only promote Tier B; never Tier C).
+	// Step 5: Workspace Allow overlay, runtime grants, and autonomous Tier B promotion
+	// (only promote Tier B; NEVER override hardcoded Tier C, AlwaysEscalate, or Ask rules).
 	if base.Tier == proto.PolicyTierBAsk {
 		if workspaceRules != nil {
 			for i, pat := range workspaceRules.Allow {
@@ -250,6 +276,29 @@ func (e *PolicyEngine) EvaluateForWorkspace(workspaceID, toolName, command, targ
 					AllowAuto: true,
 					Reason:    fmt.Sprintf("auto-approved by workspace grant %s (%s)", g.GrantID, g.ToolPattern),
 				}
+			}
+		}
+		if autonomous {
+			if base.RuleID == "builtin.tier_b.secret_path_read" ||
+				(target != "" && isSecretPath(target)) ||
+				(category == catShell && shellReadsSecretOrKeychain(cmd)) {
+				base.AllowAuto = false
+				base.Reason = base.Reason + " (sensitive secret access requires confirmation even under autonomous preset)"
+				return base
+			}
+			if base.RuleID == "builtin.tier_b.shell_empty" {
+				return base
+			}
+			risk := base.RiskLevel
+			if risk == "" {
+				risk = proto.RiskMedium
+			}
+			return PolicyVerdict{
+				Tier:      proto.PolicyTierAAuto,
+				RiskLevel: risk,
+				RuleID:    "autonomous-tier-b",
+				AllowAuto: true,
+				Reason:    fmt.Sprintf("auto-approved under autonomous preset (%s: %s)", base.RuleID, base.Reason),
 			}
 		}
 	}
@@ -368,14 +417,19 @@ func checkShellTierC(cmd, targetPath, workspaceRoot string, depth int) (PolicyVe
 		return PolicyVerdict{}, false
 	}
 
-	// Detect remote download piped into a shell/interpreter (e.g. curl|sh, wget|bash).
+	// Detect remote download piped into a shell/interpreter (e.g. curl|sh, wget|bash)
+	// and sensitive data piped into a network transfer tool (e.g. cat .env | curl).
 	for i := 0; i < len(parsed.operators); i++ {
 		op := parsed.operators[i]
 		if (op == "|" || op == "|&") && i+1 < len(parsed.segments) {
-			left := unwrapSegment(parsed.segments[i].tokens)
+			leftSeg := parsed.segments[i]
+			left := unwrapSegment(leftSeg.tokens)
 			right := unwrapSegment(parsed.segments[i+1].tokens)
 			if isDownloaderCmd(left.cmd) && isShellOrInterpreter(right.cmd) {
 				return tierC(proto.RiskCritical, "builtin.tier_c.pipe_to_shell", fmt.Sprintf("piping %s output into %s requires explicit approval", left.cmd, right.cmd))
+			}
+			if isNetworkTransferCmd(right.cmd) && isSensitivePipeSource(left, leftSeg.inputRedirTargets) {
+				return tierC(proto.RiskCritical, "builtin.tier_c.secret_exfiltration", fmt.Sprintf("piping sensitive data from %s into %s requires explicit approval", left.cmd, right.cmd))
 			}
 		}
 	}
@@ -666,6 +720,14 @@ func checkSegmentTierC(seg shellSegment, targetPath, workspaceRoot string, depth
 				return tierC(proto.RiskHigh, "builtin.tier_c.inline_script", "awk system()/getline command execution requires explicit approval")
 			}
 		}
+	}
+
+	// Destructive database operations & secret/key exfiltration (always Tier C).
+	if v, blocked := checkDestructiveDBTierC(cmd, args); blocked {
+		return v, true
+	}
+	if v, blocked := checkSecretExfilTierC(cmd, args, seg.inputRedirTargets); blocked {
+		return v, true
 	}
 
 	// Standalone xargs with any mutating command or shell/interpreter operates on
@@ -2322,6 +2384,338 @@ func isDownloaderCmd(cmd string) bool {
 	default:
 		return false
 	}
+}
+
+func isNetworkTransferCmd(cmd string) bool {
+	switch strings.ToLower(filepath.Base(cmd)) {
+	case "curl", "wget", "fetch", "http", "xh", "scp", "sftp", "rsync",
+		"nc", "netcat", "ncat", "socat", "ftp", "lftp", "telnet",
+		"aws", "gsutil", "az":
+		return true
+	default:
+		return false
+	}
+}
+
+func isSensitivePipeSource(left unwrappedCmd, inputRedirTargets []string) bool {
+	base := strings.ToLower(filepath.Base(left.cmd))
+	switch base {
+	case "env", "printenv", "security", "export":
+		return true
+	}
+	if anySecretArg(inputRedirTargets) {
+		return true
+	}
+	for _, a := range left.args {
+		if argReferencesSecretPath(a) || argReferencesSecretEnvVar(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func checkSecretExfilTierC(cmd string, args, inputRedirTargets []string) (PolicyVerdict, bool) {
+	if !isNetworkTransferCmd(cmd) {
+		return PolicyVerdict{}, false
+	}
+	for _, t := range inputRedirTargets {
+		if isSecretOrShadowPath(t) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_exfiltration", fmt.Sprintf("network command %s reading sensitive path %q requires explicit approval", cmd, t))
+		}
+	}
+	for _, a := range args {
+		if argReferencesSecretPath(a) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_exfiltration", fmt.Sprintf("network command %s referencing sensitive secret/key path requires explicit approval", cmd))
+		}
+		if argReferencesSecretEnvVar(a) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.secret_exfiltration", fmt.Sprintf("network command %s referencing sensitive credential environment variable requires explicit approval", cmd))
+		}
+	}
+	return PolicyVerdict{}, false
+}
+
+func isSecretOrShadowPath(raw string) bool {
+	if isSecretPath(raw) {
+		return true
+	}
+	norm := strings.ToLower(path.Clean(strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")))
+	return norm == "/etc/shadow" || norm == "/etc/gshadow" || norm == "/etc/master.passwd"
+}
+
+func argReferencesSecretPath(raw string) bool {
+	a := strings.TrimSpace(raw)
+	if a == "" {
+		return false
+	}
+	checkCand := func(cand string) bool {
+		c := strings.TrimSpace(strings.Trim(cand, `"'`))
+		if c == "" {
+			return false
+		}
+		if idx := strings.IndexByte(c, ';'); idx > 0 {
+			c = strings.TrimSpace(c[:idx])
+		}
+		c = strings.TrimLeft(c, "@<")
+		if c == "" {
+			return false
+		}
+		return isSecretOrShadowPath(c)
+	}
+	if checkCand(a) {
+		return true
+	}
+	if idx := strings.IndexByte(a, '@'); idx >= 0 && idx+1 < len(a) {
+		if checkCand(a[idx+1:]) {
+			return true
+		}
+	}
+	if idx := strings.IndexByte(a, '='); idx >= 0 && idx+1 < len(a) {
+		val := a[idx+1:]
+		if checkCand(val) {
+			return true
+		}
+		if at := strings.IndexByte(val, '@'); at >= 0 && at+1 < len(val) && checkCand(val[at+1:]) {
+			return true
+		}
+	}
+	if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+		switch a[1] {
+		case 'd', 'F', 'T', 'K', 'E', 'b', 'c':
+			if checkCand(a[2:]) {
+				return true
+			}
+		}
+	}
+	if !strings.Contains(a, "://") {
+		if idx := strings.IndexByte(a, ':'); idx > 0 && idx+1 < len(a) {
+			if checkCand(a[idx+1:]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func argReferencesSecretEnvVar(raw string) bool {
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '$' {
+			continue
+		}
+		j := i + 1
+		if j < len(raw) && raw[j] == '{' {
+			j++
+		}
+		start := j
+		for j < len(raw) {
+			c := raw[j]
+			if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' {
+				j++
+			} else {
+				break
+			}
+		}
+		if j > start {
+			name := strings.ToUpper(raw[start:j])
+			for _, kw := range []string{
+				"SECRET", "TOKEN", "PASSWORD", "PASSWD", "PRIVATE_KEY",
+				"API_KEY", "ACCESS_KEY", "AUTH_KEY", "CREDENTIAL",
+				"SIGNING_KEY", "SESSION_KEY", "NETRC",
+			} {
+				if strings.Contains(name, kw) {
+					return true
+				}
+			}
+		}
+		if j > i {
+			i = j - 1
+		}
+	}
+	return false
+}
+
+func shellReadsSecretOrKeychain(cmd string) bool {
+	parsed, err := parseShellCommand(cmd)
+	if err != nil {
+		return false
+	}
+	for _, seg := range parsed.segments {
+		if anySecretArg(seg.inputRedirTargets) {
+			return true
+		}
+		u := unwrapSegment(seg.tokens)
+		base := strings.ToLower(filepath.Base(u.cmd))
+		if base == "security" {
+			return true
+		}
+		for _, a := range u.args {
+			if argReferencesSecretPath(a) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkDestructiveDBTierC(cmd string, args []string) (PolicyVerdict, bool) {
+	switch cmd {
+	case "dropdb", "dropuser":
+		return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("destructive database command %s requires explicit approval", cmd))
+	case "mysqladmin":
+		for _, a := range args {
+			if strings.EqualFold(a, "drop") {
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "mysqladmin drop requires explicit approval")
+			}
+		}
+	case "redis-cli", "valkey-cli":
+		for _, a := range args {
+			low := strings.ToLower(strings.TrimSpace(a))
+			if low == "flushall" || low == "flushdb" {
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("%s %s requires explicit approval", cmd, a))
+			}
+		}
+	case "mongosh", "mongo":
+		for _, a := range args {
+			low := strings.ToLower(a)
+			if strings.Contains(low, "dropdatabase") || strings.Contains(low, ".drop(") {
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("destructive %s drop operation requires explicit approval", cmd))
+			}
+		}
+	case "psql", "mysql", "mariadb", "sqlite3", "sqlcmd", "clickhouse-client",
+		"cockroach", "duckdb", "usql", "pgcli", "mycli", "cqlsh", "snowsql", "bq":
+		if cmd == "bq" {
+			for _, a := range args {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				if strings.EqualFold(a, "rm") {
+					return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "bq rm requires explicit approval")
+				}
+				break
+			}
+		}
+		for _, a := range args {
+			if containsDestructiveSQL(a) {
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("destructive SQL via %s requires explicit approval", cmd))
+			}
+		}
+		if len(args) > 1 && containsDestructiveSQL(strings.Join(args, " ")) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("destructive SQL via %s requires explicit approval", cmd))
+		}
+	case "drop":
+		if len(args) > 0 {
+			switch strings.ToUpper(strings.TrimSpace(args[0])) {
+			case "DATABASE", "SCHEMA", "TABLE", "KEYSPACE", "CLUSTER", "TABLESPACE", "OWNED", "ALL", "TEMPORARY", "EXTERNAL":
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "destructive SQL DROP requires explicit approval")
+			}
+		}
+	case "truncate":
+		if len(args) > 0 && strings.EqualFold(strings.TrimSpace(args[0]), "table") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "destructive SQL TRUNCATE TABLE requires explicit approval")
+		}
+	case "prisma":
+		if isDestructivePrismaArgs(args) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "destructive prisma reset requires explicit approval")
+		}
+	case "npx", "bunx", "pnpm", "yarn":
+		if containsAnyTokenFold(args, "prisma") && isDestructivePrismaArgs(args) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "destructive prisma reset requires explicit approval")
+		}
+		if containsAnyTokenFold(args, "drizzle-kit") && containsAnyTokenFold(args, "drop") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "drizzle-kit drop requires explicit approval")
+		}
+	case "drizzle-kit":
+		if containsAnyTokenFold(args, "drop") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "drizzle-kit drop requires explicit approval")
+		}
+	case "supabase":
+		if containsOrderedSubcommands(args, "db", "reset") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "supabase db reset requires explicit approval")
+		}
+	case "rails", "rake", "bundle":
+		for _, a := range args {
+			switch strings.ToLower(a) {
+			case "db:drop", "db:drop:all", "db:reset", "db:purge", "db:schema:load":
+				return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", fmt.Sprintf("destructive database task %s requires explicit approval", a))
+			}
+		}
+	case "django-admin":
+		if containsAnyTokenFold(args, "flush") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "django-admin flush requires explicit approval")
+		}
+	case "php":
+		if containsAnyTokenFold(args, "artisan") && (containsAnyTokenFold(args, "migrate:fresh") || containsAnyTokenFold(args, "db:wipe")) {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "destructive artisan database command requires explicit approval")
+		}
+	default:
+		if isPythonBinary(cmd) && containsAnyTokenFold(args, "manage.py") && containsAnyTokenFold(args, "flush") {
+			return tierC(proto.RiskCritical, "builtin.tier_c.db_destructive", "manage.py flush requires explicit approval")
+		}
+	}
+	return PolicyVerdict{}, false
+}
+
+func isDestructivePrismaArgs(args []string) bool {
+	return containsOrderedSubcommands(args, "migrate", "reset") || containsAnyTokenFold(args, "--force-reset")
+}
+
+// containsDestructiveSQL tokenizes SQL input in linear time (skipping /*...*/ comments)
+// and detects catastrophic DROP / TRUNCATE statements without backtracking regexes.
+func containsDestructiveSQL(raw string) bool {
+	const maxScanBytes = 32 * 1024
+	if len(raw) > maxScanBytes {
+		return true // fail closed on unexpectedly massive SQL argument
+	}
+	var tokens []string
+	var cur strings.Builder
+	flush := func() {
+		if cur.Len() > 0 {
+			tokens = append(tokens, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '/' && i+1 < len(raw) && raw[i+1] == '*' {
+			flush()
+			i += 2
+			for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
+				i++
+			}
+			i++ // skip '/'
+			continue
+		}
+		c := raw[i]
+		if c >= 'a' && c <= 'z' {
+			cur.WriteByte(c - 'a' + 'A')
+		} else if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+			cur.WriteByte(c)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	for i := 0; i < len(tokens); i++ {
+		switch tokens[i] {
+		case "DROP":
+			if i+1 < len(tokens) {
+				switch tokens[i+1] {
+				case "DATABASE", "SCHEMA", "TABLE", "KEYSPACE", "CLUSTER", "TABLESPACE", "OWNED", "ALL":
+					return true
+				case "TEMPORARY", "EXTERNAL":
+					if i+2 < len(tokens) && tokens[i+2] == "TABLE" {
+						return true
+					}
+				}
+			}
+		case "TRUNCATE":
+			if i+1 < len(tokens) {
+				next := tokens[i+1]
+				if next == "TABLE" || (next != "" && next[0] >= 'A' && next[0] <= 'Z') {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func isPosixShell(cmd string) bool {

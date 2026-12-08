@@ -460,8 +460,16 @@ func (d *Daemon) agentHookAllowed() bool {
 }
 
 func (d *Daemon) initAgentBroker() error {
-	_, err := d.ensureAgentBroker()
-	return err
+	if _, err := d.ensureAgentBroker(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(d.cfg.StateDir) != "" {
+		if _, err := d.ensureResumeScheduler(); err != nil {
+			d.closeAgentBroker()
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Daemon) ensureAgentBroker() (*agentBrokerRuntime, error) {
@@ -502,6 +510,7 @@ func (d *Daemon) closeAgentBroker() {
 	if rt != nil {
 		rt.close()
 	}
+	d.closeResumeScheduler()
 }
 
 // AgentBroker returns the daemon-managed canonical Approval & Event Broker.
@@ -563,6 +572,7 @@ func (d *Daemon) registerAgentBrokerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/agent/audit", d.handleControlAgentAudit)
 	mux.HandleFunc("/v1/agent/local-pty", d.handleControlAgentLocalPTY)
 	mux.HandleFunc("/v1/agent/local-pty/", d.handleControlAgentLocalPTYByID)
+	d.registerResumeControlRoutes(mux)
 }
 
 type agentBrokerStatusResponse struct {
