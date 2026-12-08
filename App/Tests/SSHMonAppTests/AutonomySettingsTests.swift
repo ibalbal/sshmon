@@ -105,7 +105,7 @@ final class AutonomySettingsTests: XCTestCase {
         XCTAssertEqual(initial.approvalMode, .balanced)
         XCTAssertEqual(initial.quotaStrategy, .sameEngineResume)
         XCTAssertEqual(initial.defaultEngine, "auto")
-        XCTAssertEqual(initial.fallbackOrder, ["claude", "codex", "gemini"])
+        XCTAssertEqual(initial.fallbackOrder, ["claude", "codex", "gemini", "agy", "opencode"])
         XCTAssertEqual(initial.maxAutoRetries, 5)
         XCTAssertEqual(initial.fallbackBackoffSec, 900)
 
@@ -127,18 +127,18 @@ final class AutonomySettingsTests: XCTestCase {
         XCTAssertEqual(loaded.approvalMode, .autonomous)
         XCTAssertEqual(loaded.quotaStrategy, .failoverChain)
         XCTAssertEqual(loaded.defaultEngine, "auto")
-        XCTAssertEqual(loaded.fallbackOrder, ["gemini", "claude", "codex"])
+        XCTAssertEqual(loaded.fallbackOrder, ["gemini", "claude", "codex", "agy", "opencode"])
         XCTAssertEqual(loaded.maxAutoRetries, 20)
         XCTAssertEqual(loaded.fallbackBackoffSec, 30)
     }
 
     func testFallbackOrderReorderingAndBackoffMinuteClamping() {
-        let base = ["claude", "codex", "gemini"]
+        let base = ["claude", "codex", "gemini", "agy", "opencode"]
         XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 0, delta: -1), base)
-        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 2, delta: 1), base)
-        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 0, delta: 1), ["codex", "claude", "gemini"])
-        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 2, delta: -1), ["claude", "gemini", "codex"])
-        XCTAssertEqual(AutonomyDefaultsStore.normalizedFallbackOrder(["codex"]), ["codex", "claude", "gemini"])
+        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 4, delta: 1), base)
+        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 0, delta: 1), ["codex", "claude", "gemini", "agy", "opencode"])
+        XCTAssertEqual(AutonomyDefaultsStore.moveFallbackEngine(in: base, at: 4, delta: -1), ["claude", "codex", "gemini", "opencode", "agy"])
+        XCTAssertEqual(AutonomyDefaultsStore.normalizedFallbackOrder(["codex"]), ["codex", "claude", "gemini", "agy", "opencode"])
 
         XCTAssertEqual(AutonomyDefaultsStore.backoffMinutes(from: 30), 1)
         XCTAssertEqual(AutonomyDefaultsStore.backoffMinutes(from: 900), 15)
@@ -154,7 +154,7 @@ final class AutonomySettingsTests: XCTestCase {
             approvalMode: .autonomous,
             quotaStrategy: .failoverChain,
             defaultEngine: "codex",
-            fallbackOrder: ["codex", "gemini", "claude"],
+            fallbackOrder: ["codex", "gemini", "claude", "agy", "opencode"],
             maxAutoRetries: 8,
             fallbackBackoffSec: 1800
         )
@@ -292,7 +292,11 @@ final class AutonomySettingsTests: XCTestCase {
             .deletingLastPathComponent()
         let files = [
             "macOS/MonitorPanels/Dock/DockTableHeader.swift",
-            "macOS/Settings/General/AutonomyAndQuotaSettingsView.swift"
+            "macOS/Settings/General/AutonomyAndQuotaSettingsView.swift",
+            "macOS/Settings/General/DetectedAgentCLISectionView.swift",
+            "macOS/Workbench/Quota/QuotaPopoverView.swift",
+            "macOS/Workbench/Quota/QuotaPopoverCLIRow.swift",
+            "macOS/Workbench/Quota/QuotaFooterSlotView.swift"
         ]
         let regex = try NSRegularExpression(pattern: #"\.system\(\s*size:\s*([0-9]+(?:\.[0-9]+)?)"#)
         for rel in files {
@@ -304,5 +308,160 @@ final class AutonomySettingsTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testLegacyThreeEngineJSONUpgradesToCanonicalFiveEngines() {
+        let legacyJSON = """
+        {
+          "approvalMode": "balanced",
+          "quotaStrategy": "failover_chain",
+          "defaultEngine": "codex",
+          "fallbackOrder": ["gemini", "codex", "claude"],
+          "maxAutoRetries": 5,
+          "fallbackBackoffSec": 900
+        }
+        """
+        defaults.set(Data(legacyJSON.utf8), forKey: AutonomyDefaultsStore.defaultsKey)
+        let upgraded = AutonomyDefaultsStore.loadLocal(from: defaults)
+        XCTAssertEqual(upgraded.defaultEngine, "codex")
+        XCTAssertEqual(upgraded.fallbackOrder, ["gemini", "codex", "claude", "agy", "opencode"])
+
+        XCTAssertEqual(
+            AutonomyDefaultsStore.selectablePrimaryEngines,
+            ["auto", "claude", "codex", "gemini", "agy", "opencode"]
+        )
+        XCTAssertEqual(AutonomyDefaultsStore.engineDisplayName("agy"), "Antigravity (agy)")
+        XCTAssertEqual(AutonomyDefaultsStore.engineDisplayName("opencode"), "OpenCode")
+        XCTAssertEqual(AutonomyDefaultsStore.compactEngineName("agy"), "agy")
+    }
+
+    func testAutonomyStoreCLIDiscoveryCachingAndDemoFixtures() async {
+        actor ProbeCounter {
+            var count = 0
+            func next() -> Int { count += 1; return count }
+            func value() -> Int { count }
+        }
+        let counter = ProbeCounter()
+        let store = AutonomyDefaultsStore(
+            storage: defaults,
+            cliDiscoveryLoader: {
+                _ = await counter.next()
+                return AgentCLICatalog.all.map { desc in
+                    DetectedAgentCLI.from(
+                        descriptor: desc,
+                        nodeID: "local",
+                        isInstalled: desc.engine == "claude" || desc.engine == "agy",
+                        binaryPath: "/opt/homebrew/bin/\(desc.binaryName)",
+                        version: "1.0.0",
+                        hasConfigDir: true,
+                        configPath: "~/\(desc.relativeConfigDir)",
+                        probedAtUnixMs: 1_700_000_000_000
+                    )
+                }
+            }
+        )
+
+        await store.refreshDetectedCLIs(force: false)
+        await store.refreshDetectedCLIs(force: false)
+        let afterCached = await counter.value()
+        XCTAssertEqual(afterCached, 1)
+        XCTAssertEqual(store.detectedCLIs.filter(\.isInstalled).map(\.engine), ["claude", "agy"])
+
+        await store.refreshDetectedCLIs(force: true)
+        let afterForced = await counter.value()
+        XCTAssertEqual(afterForced, 2)
+
+        let demoStore = AutonomyDefaultsStore(storage: defaults, isDemo: true)
+        await demoStore.refreshDetectedCLIs(force: false)
+        XCTAssertEqual(demoStore.detectedCLIs.count, 5)
+        XCTAssertTrue(demoStore.detectedCLIs.allSatisfy(\.isInstalled))
+    }
+
+    func testQuotaCoordinatorFiveEngineDiscoveryTTLAndPriority() async {
+        actor ProbeCounter {
+            var count = 0
+            func bump() { count += 1 }
+            func value() -> Int { count }
+        }
+        let counter = ProbeCounter()
+        let tempCodexHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("airtty-empty-codex-\(UUID().uuidString)", isDirectory: true)
+        let coordinator = WorkbenchQuotaCoordinator(
+            isDemo: false,
+            localCodexHomeURL: tempCodexHome,
+            localCLIDiscoveryLoader: {
+                await counter.bump()
+                return AgentCLICatalog.all.map { desc in
+                    let installed = desc.engine == "codex" || desc.engine == "agy" || desc.engine == "opencode"
+                    return DetectedAgentCLI.from(
+                        descriptor: desc,
+                        nodeID: "local",
+                        isInstalled: installed,
+                        binaryPath: installed ? "/usr/local/bin/\(desc.binaryName)" : nil,
+                        version: installed ? "2.0.1" : nil,
+                        hasConfigDir: installed,
+                        configPath: installed ? "~/\(desc.relativeConfigDir)" : nil,
+                        probedAtUnixMs: 1_700_000_000_000
+                    )
+                }
+            }
+        )
+
+        await coordinator.refreshLocalDetectedCLIs(force: false)
+        await coordinator.refreshLocalDetectedCLIs(force: false)
+        let countAfterTTL = await counter.value()
+        XCTAssertEqual(countAfterTTL, 1, "Expected 120s TTL to deduplicate non-forced local CLI probe")
+        XCTAssertEqual(coordinator.localDetectedCLIs.count, 5)
+        XCTAssertEqual(coordinator.detectedCLIs(forNodeID: "local").count, 5)
+        XCTAssertEqual(coordinator.installedEngines(forNodeID: "local"), ["codex", "agy", "opencode"])
+
+        await coordinator.refresh(nodeID: "remote-node-1", force: true)
+        let countAfterRemote = await counter.value()
+        XCTAssertEqual(countAfterRemote, 1, "Remote node refresh must not force-reprobe local CLIs")
+
+        await coordinator.refresh(nodeID: "local", force: true)
+        let countAfterLocalForce = await counter.value()
+        XCTAssertEqual(countAfterLocalForce, 2, "Local forced refresh should re-probe local CLIs")
+
+        // Verify 5-engine snapshot ordering & primary selection includes agy and opencode.
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let agySnap = AgentQuotaSnapshot(
+            agentKind: .agy,
+            updatedAtUnixMs: nowMs,
+            fiveHour: .fromRemainingPercent(75, windowMinutes: 300),
+            source: .terminalUsage,
+            nodeID: "local"
+        )
+        let opencodeSnap = AgentQuotaSnapshot(
+            agentKind: .opencode,
+            updatedAtUnixMs: nowMs,
+            fiveHour: .fromRemainingPercent(90, windowMinutes: 300),
+            source: .terminalUsage,
+            nodeID: "local"
+        )
+        coordinator.merge(opencodeSnap)
+        coordinator.merge(agySnap)
+        XCTAssertEqual(coordinator.orderedSnapshots.map(\.agentKind), [.agy, .opencode])
+        XCTAssertEqual(coordinator.primarySnapshot()?.agentKind, .agy)
+
+        // Demo mode populates all 5 realistic detected CLIs.
+        let demoCoordinator = WorkbenchQuotaCoordinator(isDemo: true)
+        demoCoordinator.seedDemoSnapshots()
+        XCTAssertEqual(demoCoordinator.localDetectedCLIs.count, 5)
+        XCTAssertEqual(
+            demoCoordinator.installedEngines(forNodeID: "local"),
+            ["claude", "codex", "gemini", "agy", "opencode"]
+        )
+
+        // Footer formatting covers all 5 engines and calm zero-quota indicator.
+        XCTAssertEqual(QuotaFooterFormatting.enginePopoverLabel(.agy), "Antigravity (agy)")
+        XCTAssertEqual(QuotaFooterFormatting.enginePopoverLabel(.opencode), "OpenCode")
+        XCTAssertEqual(QuotaFooterFormatting.engineShortInitial(.claude), "C")
+        XCTAssertEqual(QuotaFooterFormatting.engineShortInitial(.codex), "X")
+        XCTAssertEqual(QuotaFooterFormatting.engineShortInitial(.gemini), "G")
+        XCTAssertEqual(QuotaFooterFormatting.engineShortInitial(.agy), "A")
+        XCTAssertEqual(QuotaFooterFormatting.engineShortInitial(.opencode), "O")
+        XCTAssertEqual(QuotaFooterFormatting.noQuotaIndicatorText(installedCount: 5), "AI 5 · 待采集")
+        XCTAssertNil(QuotaFooterFormatting.noQuotaIndicatorText(installedCount: 0))
     }
 }

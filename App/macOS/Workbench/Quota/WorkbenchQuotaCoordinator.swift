@@ -15,19 +15,25 @@ import SSHMonSSHMac
 @Observable
 final class WorkbenchQuotaCoordinator {
     static let pollIntervalSeconds: TimeInterval = 60
+    static let cliDiscoveryTTLSeconds: TimeInterval = 120
     static let debounceNanoseconds: UInt64 = 350_000_000
+    static let canonicalEnginePriority: [CanonicalAgentKind] = [.claude, .codex, .gemini, .agy, .opencode]
 
     nonisolated private static let hintTokens: [String] = [
         "limit", "quota", "usage", "429", "resets", "reset ", "left", "remaining", "used", "exhausted", "retry"
     ]
 
     var snapshotsByAgent: [CanonicalAgentKind: AgentQuotaSnapshot] = [:]
+    var detectedCLIsByNode: [String: [DetectedAgentCLI]] = [:]
     var lastRefreshedAt: Date?
     var isRefreshing = false
+    var isProbingCLIs = false
 
     @ObservationIgnored let isDemo: Bool
     @ObservationIgnored private let daemonClient: MeshIPCClient?
     @ObservationIgnored private let localCodexHomeURL: URL?
+    @ObservationIgnored private let localCLIDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])?
+    @ObservationIgnored private var lastLocalCLIProbeAt: Date?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var pendingBuffers: [UUID: PendingChunk] = [:]
     @ObservationIgnored private var debounceTasks: [UUID: Task<Void, Never>] = [:]
@@ -43,17 +49,34 @@ final class WorkbenchQuotaCoordinator {
     init(
         isDemo: Bool = false,
         daemonClient: MeshIPCClient? = nil,
-        localCodexHomeURL: URL? = nil
+        localCodexHomeURL: URL? = nil,
+        localCLIDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])? = nil
     ) {
         self.isDemo = isDemo
         self.daemonClient = isDemo ? nil : daemonClient
         self.localCodexHomeURL = localCodexHomeURL
+        self.localCLIDiscoveryLoader = isDemo ? nil : localCLIDiscoveryLoader
     }
 
     // MARK: - Queries
 
+    var localDetectedCLIs: [DetectedAgentCLI] {
+        detectedCLIs(forNodeID: "local")
+    }
+
+    func detectedCLIs(forNodeID nodeID: String) -> [DetectedAgentCLI] {
+        let key = Self.normalizedNodeKey(nodeID)
+        return detectedCLIsByNode[key] ?? []
+    }
+
+    func installedEngines(forNodeID nodeID: String) -> [String] {
+        let detected = detectedCLIs(forNodeID: nodeID)
+        let installedSet = Set(detected.filter(\.isInstalled).map { $0.engine.lowercased() })
+        return GlobalAutonomyDefaults.concreteEngines.filter { installedSet.contains($0) }
+    }
+
     var orderedSnapshots: [AgentQuotaSnapshot] {
-        let priority: [CanonicalAgentKind] = [.claude, .codex, .gemini, .agy, .opencode, .other]
+        let priority = Self.canonicalEnginePriority + [.other]
         return priority.compactMap { snapshotsByAgent[$0] }
     }
 
@@ -70,7 +93,7 @@ final class WorkbenchQuotaCoordinator {
         if let activeAgent, let match = snapshotsByAgent[activeAgent.canonicalKind] {
             return match
         }
-        for kind in [CanonicalAgentKind.claude, .codex, .gemini] {
+        for kind in Self.canonicalEnginePriority {
             if let snap = snapshotsByAgent[kind], snap.hasRateLimitWindows {
                 return snap
             }
@@ -116,12 +139,51 @@ final class WorkbenchQuotaCoordinator {
         pendingBuffers.removeAll()
     }
 
+    func refreshLocalDetectedCLIs(force: Bool = false) async {
+        if isDemo {
+            if force || (detectedCLIsByNode["local"]?.isEmpty ?? true) {
+                detectedCLIsByNode["local"] = Self.demoDetectedCLIs()
+            }
+            lastLocalCLIProbeAt = Date()
+            return
+        }
+        let now = Date()
+        if !force,
+           let last = lastLocalCLIProbeAt,
+           now.timeIntervalSince(last) < Self.cliDiscoveryTTLSeconds,
+           !(detectedCLIsByNode["local"]?.isEmpty ?? true) {
+            return
+        }
+        if isProbingCLIs && !force {
+            return
+        }
+        isProbingCLIs = true
+        defer { isProbingCLIs = false }
+
+        let loader = localCLIDiscoveryLoader
+        let probed: [DetectedAgentCLI] = await Task.detached(priority: .utility) {
+            if let loader {
+                return await loader()
+            }
+            return await LocalAgentDiscovery.detectAll(nodeID: "local", probeVersions: true)
+        }.value
+        detectedCLIsByNode["local"] = probed
+        lastLocalCLIProbeAt = Date()
+    }
+
     func refresh(nodeID: String? = nil, force: Bool = true) async {
+        let shouldProbeLocalCLIs = nodeID == nil || Self.normalizedNodeKey(nodeID!) == "local"
         guard !isDemo else {
+            if shouldProbeLocalCLIs {
+                await refreshLocalDetectedCLIs(force: force)
+            }
             lastRefreshedAt = Date()
             return
         }
         if !force, let last = lastRefreshedAt, Date().timeIntervalSince(last) < Self.pollIntervalSeconds - 1 {
+            if shouldProbeLocalCLIs {
+                await refreshLocalDetectedCLIs(force: false)
+            }
             return
         }
         isRefreshing = true
@@ -131,10 +193,13 @@ final class WorkbenchQuotaCoordinator {
         }
 
         let codexHome = localCodexHomeURL
-        let localCodex: AgentQuotaSnapshot? = await Task.detached(priority: .utility) {
+        async let localCodexTask: AgentQuotaSnapshot? = Task.detached(priority: .utility) {
             LocalCodexQuotaReader.readLatest(codexHomeURL: codexHome, nodeID: "local")
         }.value
-        if let localCodex {
+        if shouldProbeLocalCLIs {
+            await refreshLocalDetectedCLIs(force: force)
+        }
+        if let localCodex = await localCodexTask {
             merge(localCodex)
         }
 
@@ -149,6 +214,11 @@ final class WorkbenchQuotaCoordinator {
                 }
             }
         }
+    }
+
+    private static func normalizedNodeKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "local" : trimmed
     }
 
     func merge(_ snapshot: AgentQuotaSnapshot) {
@@ -306,6 +376,33 @@ final class WorkbenchQuotaCoordinator {
             nodeID: "local"
         )
         snapshotsByAgent = [.claude: claude, .codex: codex, .gemini: gemini]
+        detectedCLIsByNode["local"] = Self.demoDetectedCLIs(now: now)
+        lastLocalCLIProbeAt = now
         lastRefreshedAt = now
+    }
+
+    /// Realistic 5-engine installed CLI catalog used strictly when `isDemo == true`.
+    static func demoDetectedCLIs(now: Date = Date()) -> [DetectedAgentCLI] {
+        let nowMs = Int64((now.timeIntervalSince1970 * 1000.0).rounded())
+        let fixtures: [String: (path: String, version: String)] = [
+            "claude": ("/opt/homebrew/bin/claude", "2.1.112"),
+            "codex": ("/opt/homebrew/bin/codex", "0.118.0"),
+            "gemini": ("/opt/homebrew/bin/gemini", "0.36.0"),
+            "agy": ("/Applications/Antigravity.app/Contents/Resources/app/bin/agy", "1.20.4"),
+            "opencode": ("/opt/homebrew/bin/opencode", "0.15.8"),
+        ]
+        return AgentCLICatalog.all.map { descriptor in
+            let fixture = fixtures[descriptor.engine]
+            return DetectedAgentCLI.from(
+                descriptor: descriptor,
+                nodeID: "local",
+                isInstalled: fixture != nil,
+                binaryPath: fixture?.path,
+                version: fixture?.version,
+                hasConfigDir: fixture != nil,
+                configPath: fixture != nil ? "~/\(descriptor.relativeConfigDir)" : nil,
+                probedAtUnixMs: nowMs
+            )
+        }
     }
 }

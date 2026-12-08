@@ -1,14 +1,19 @@
+import AppKit
 import Foundation
 import SSHMonCore
+import SSHMonSSHMac
 import SwiftUI
 
 /// Native macOS `.popover` opened from the `26pt` bottom status-bar quota readout.
-/// Lists every detected engine (`Claude`, `Codex`, `Gemini`) with `5小时窗口` & `本周窗口`
-/// remaining/used % bars, exact reset countdown + local clock time, context tokens + cost,
-/// source provenance, stale badge (`> 30m`), and per-Bot policy / quick failover when viewing a Bot.
+/// Clearly separates installed AI CLIs (with live dual-window **remaining %** bars or honest
+/// unconfigured guidance) from collapsed uninstalled CLIs, plus per-Bot policy quick-switch.
 struct QuotaPopoverView: View {
     let snapshots: [AgentQuotaSnapshot]
+    var detectedCLIs: [DetectedAgentCLI] = []
     let isRefreshing: Bool
+    var isProbingCLIs: Bool = false
+    var isLocalNode: Bool = true
+    var isDemo: Bool = false
     let activeBot: WorkbenchBot?
     let globalDefaults: GlobalAutonomyDefaults
     let suggestedAlternateEngine: String?
@@ -16,23 +21,61 @@ struct QuotaPopoverView: View {
     let onRefresh: () -> Void
     let onChangeBotQuotaStrategy: ((QuotaExhaustedStrategy?) -> Void)?
     let onSwitchBotEngineNow: ((String) -> Void)?
+    var onOpenAutonomySettings: (() -> Void)? = nil
+    var onCopyClaudeSetupCommand: (() -> Void)? = nil
+
+    @State private var fallbackLocalCLIs: [DetectedAgentCLI] = []
+    @State private var isProbingFallback = false
+    @State private var showUninstalled = false
+    @State private var copiedClaudeHook = false
 
     private var nowMs: Int64 {
         Int64((now.timeIntervalSince1970 * 1000.0).rounded())
     }
 
+    private var effectiveCLIs: [DetectedAgentCLI] {
+        if !detectedCLIs.isEmpty { return detectedCLIs }
+        if isDemo && isLocalNode { return WorkbenchQuotaCoordinator.demoDetectedCLIs(now: now) }
+        return isLocalNode ? fallbackLocalCLIs : []
+    }
+
+    private var installedCLIs: [DetectedAgentCLI] {
+        effectiveCLIs.filter(\.isInstalled)
+    }
+
+    private var uninstalledCLIs: [DetectedAgentCLI] {
+        effectiveCLIs.filter { !$0.isInstalled }
+    }
+
+    private var snapshotByKind: [CanonicalAgentKind: AgentQuotaSnapshot] {
+        Dictionary(snapshots.map { ($0.agentKind, $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private var unmatchedSnapshots: [AgentQuotaSnapshot] {
+        let installedKinds = Set(installedCLIs.map(\.canonicalAgentKind))
+        return snapshots.filter { !installedKinds.contains($0.agentKind) }
+    }
+
+    private var busyRefreshing: Bool {
+        isRefreshing || isProbingCLIs || isProbingFallback
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             header
 
-            if snapshots.isEmpty {
-                emptyExplanationCard
-            } else {
-                VStack(spacing: 8) {
+            if !effectiveCLIs.isEmpty {
+                detectedCLISection
+            } else if !snapshots.isEmpty {
+                VStack(spacing: 7) {
                     ForEach(snapshots, id: \.agentKind) { snapshot in
-                        engineCard(snapshot)
+                        standaloneSnapshotCard(snapshot)
                     }
                 }
+            } else if busyRefreshing {
+                scanningCard
+            } else {
+                emptyExplanationCard
             }
 
             if let bot = activeBot {
@@ -41,8 +84,11 @@ struct QuotaPopoverView: View {
             }
         }
         .padding(14)
-        .frame(width: 376)
+        .frame(width: 392)
         .background(AirTTYPalette.Surface.canvas)
+        .task(id: "\(isLocalNode)-\(detectedCLIs.isEmpty)-\(isDemo)") {
+            await probeFallbackIfNeeded(force: false)
+        }
     }
 
     private var header: some View {
@@ -57,9 +103,14 @@ struct QuotaPopoverView: View {
 
             Spacer()
 
-            Button(action: onRefresh) {
+            Button {
+                onRefresh()
+                if detectedCLIs.isEmpty && isLocalNode && !isDemo {
+                    Task { await probeFallbackIfNeeded(force: true) }
+                }
+            } label: {
                 HStack(spacing: 4) {
-                    if isRefreshing {
+                    if busyRefreshing {
                         ProgressView()
                             .controlSize(.mini)
                             .scaleEffect(0.75)
@@ -76,32 +127,129 @@ struct QuotaPopoverView: View {
                 .frame(height: 22)
             }
             .buttonStyle(WorkbenchPressableStyle(cornerRadius: 5, minHeight: 22))
-            .disabled(isRefreshing)
-            .help("重新读取本地 Codex 日志并刷新守护进程缓存")
-            .accessibilityLabel("刷新额度数据")
+            .disabled(busyRefreshing)
+            .help("重新扫描已安装 AI CLI，读取本地 Codex 日志并刷新守护进程缓存")
+            .accessibilityLabel("刷新额度与 CLI 数据")
         }
     }
 
-    private func engineCard(_ snap: AgentQuotaSnapshot) -> some View {
-        let stale = snap.isStale(nowUnixMs: nowMs)
-        let provenance = QuotaFooterFormatting.provenanceLabel(for: snap)
-
-        return VStack(alignment: .leading, spacing: 8) {
+    private var detectedCLISection: some View {
+        let total = max(effectiveCLIs.count, AgentCLICatalog.all.count)
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Text(verbatim: QuotaFooterFormatting.engineName(snap.agentKind))
+                Text(verbatim: "已识别 AI CLI (\(installedCLIs.count)/\(total))")
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(MonitorColor.secondary)
+                Spacer()
+                if isProbingCLIs || isProbingFallback {
+                    Text("扫描中…")
+                        .font(.system(size: 10))
+                        .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                }
+            }
+
+            if installedCLIs.isEmpty {
+                emptyExplanationCard
+            } else {
+                VStack(spacing: 6) {
+                    ForEach(installedCLIs) { cli in
+                        QuotaPopoverCLIRow(
+                            cli: cli,
+                            snapshot: snapshotByKind[cli.canonicalAgentKind],
+                            nowMs: nowMs,
+                            copiedClaudeHook: copiedClaudeHook,
+                            onCopyClaudeHook: copyClaudeHook,
+                            onOpenAutonomySettings: onOpenAutonomySettings
+                        )
+                    }
+                    ForEach(unmatchedSnapshots, id: \.agentKind) { snapshot in
+                        standaloneSnapshotCard(snapshot)
+                    }
+                }
+            }
+
+            if !uninstalledCLIs.isEmpty {
+                uninstalledSection
+            }
+        }
+    }
+
+    private var uninstalledSection: some View {
+        let names = uninstalledCLIs
+            .map { QuotaFooterFormatting.engineName($0.canonicalAgentKind) }
+            .joined(separator: " · ")
+
+        return VStack(alignment: .leading, spacing: 5) {
+            Button {
+                showUninstalled.toggle()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showUninstalled ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                    Text(verbatim: "未安装 (\(uninstalledCLIs.count))")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(MonitorColor.secondary)
+                    if !showUninstalled {
+                        Text(verbatim: names)
+                            .font(.system(size: 10))
+                            .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 6)
+                .frame(height: 22)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("未安装 AI CLI，共 \(uninstalledCLIs.count) 个")
+
+            if showUninstalled {
+                VStack(spacing: 4) {
+                    ForEach(uninstalledCLIs) { cli in
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(AirTTYPalette.Ink.tertiary.opacity(0.45))
+                                .frame(width: 5, height: 5)
+                            Text(verbatim: QuotaFooterFormatting.enginePopoverLabel(cli.canonicalAgentKind))
+                                .font(.system(size: 11))
+                                .foregroundStyle(MonitorColor.secondary)
+                            Text(verbatim: cli.binaryName)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                            Spacer(minLength: 4)
+                            Text("未安装")
+                                .font(.system(size: 10))
+                                .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(AirTTYPalette.Surface.subtleFill.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .help("未在常见 PATH 中找到可执行文件 \(cli.binaryName)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func standaloneSnapshotCard(_ snap: AgentQuotaSnapshot) -> some View {
+        let stale = snap.isStale(nowUnixMs: nowMs)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text(verbatim: QuotaFooterFormatting.enginePopoverLabel(snap.agentKind))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(MonitorColor.text)
-
                 if !snap.modelName.isEmpty {
                     Text(verbatim: snap.modelName)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(AirTTYPalette.Ink.tertiary)
                         .lineLimit(1)
-                        .truncationMode(.tail)
                 }
-
                 Spacer(minLength: 4)
-
                 if stale {
                     Text("已过期")
                         .font(.system(size: 10, weight: .medium))
@@ -110,104 +258,29 @@ struct QuotaPopoverView: View {
                         .padding(.vertical, 1)
                         .background(MonitorColor.copper.opacity(0.14), in: Capsule())
                 }
-
-                Text(verbatim: provenance)
+                Text(verbatim: QuotaFooterFormatting.provenanceLabel(for: snap))
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
+                    .foregroundStyle(MonitorColor.secondary)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1)
                     .background(AirTTYPalette.Surface.subtleFill, in: Capsule())
             }
-
-            if let fiveHour = snap.fiveHour {
-                windowBarRow(title: "5小时窗口", window: fiveHour, isStale: stale)
-            }
-            if let weekly = snap.weekly {
-                windowBarRow(title: "本周窗口", window: weekly, isStale: stale)
-            }
-
-            if snap.contextUsedTokens != nil || snap.sessionCostUSD != nil {
-                HStack(spacing: 10) {
-                    if let tokens = snap.formattedTokenUsage() {
-                        HStack(spacing: 3) {
-                            Text("上下文")
-                                .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                            Text(verbatim: tokens)
-                                .monospacedDigit()
-                                .foregroundStyle(MonitorColor.secondary)
-                        }
-                    }
-                    if let cost = snap.sessionCostUSD {
-                        HStack(spacing: 3) {
-                            Text("本次费用")
-                                .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                            Text(verbatim: String(format: "$%.2f", locale: Locale(identifier: "en_US_POSIX"), cost))
-                                .monospacedDigit()
-                                .foregroundStyle(MonitorColor.secondary)
-                        }
-                    }
-                    Spacer()
-                }
-                .font(.system(size: 10))
-                .padding(.top, 1)
-            }
+            QuotaPopoverSnapshotDetails(snapshot: snap, nowMs: nowMs, isStale: stale)
         }
         .padding(10)
         .modifier(WorkbenchSolidCard(cornerRadius: 8))
     }
 
-    private func windowBarRow(title: String, window: AgentQuotaWindow, isStale: Bool) -> some View {
-        let tier = QuotaRemainingTier.classify(remainingPercent: window.remainingPercent)
-        let countdown = QuotaFooterFormatting.compactCountdown(window, nowUnixMs: nowMs)
-        let clock = QuotaFooterFormatting.localClockText(unixMs: window.resetAtUnixMs)
-        let resetDetail: String? = {
-            switch (countdown, clock) {
-            case let (cd?, clk?): return "\(cd) · \(clk) 重置"
-            case let (cd?, nil): return "\(cd) 后重置"
-            case let (nil, clk?): return "\(clk) 重置"
-            default: return nil
-            }
-        }()
-
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(MonitorColor.secondary)
-
-                Text(verbatim: "剩 \(window.remainingPercent)%")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isStale ? MonitorColor.secondary : tier.tint)
-
-                Text(verbatim: "已用 \(window.usedPercent)%")
-                    .font(.system(size: 10))
-                    .monospacedDigit()
-                    .foregroundStyle(AirTTYPalette.Ink.tertiary)
-
-                Spacer(minLength: 4)
-
-                if let resetDetail {
-                    Text(verbatim: resetDetail)
-                        .font(.system(size: 10))
-                        .monospacedDigit()
-                        .foregroundStyle(AirTTYPalette.Ink.tertiary)
-                        .lineLimit(1)
-                }
-            }
-
-            GeometryReader { geo in
-                let fraction = min(1.0, max(0.0, window.remainingFraction))
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AirTTYPalette.Surface.subtleFill)
-                    Capsule()
-                        .fill(isStale ? AirTTYPalette.Ink.tertiary.opacity(0.6) : tier.tint)
-                        .frame(width: fraction <= 0 ? 0 : max(4, geo.size.width * fraction))
-                }
-            }
-            .frame(height: 6)
+    private var scanningCard: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("正在扫描本机已安装的 AI CLI…")
+                .font(.system(size: 11.5))
+                .foregroundStyle(MonitorColor.secondary)
+            Spacer()
         }
+        .padding(11)
+        .modifier(WorkbenchSolidCard(cornerRadius: 8))
     }
 
     private var emptyExplanationCard: some View {
@@ -224,11 +297,10 @@ struct QuotaPopoverView: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(MonitorColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-
             VStack(alignment: .leading, spacing: 4) {
                 Text("• Codex CLI：自动低频尾读 ~/.codex/sessions/*.jsonl（零配置）")
                 Text("• Claude Code：启用官方 statusLine hook（见 设置 → AI 与续跑）")
-                Text("• 任意引擎：在终端内执行 /usage 或遇到限流提示时自动被动解析")
+                Text("• Gemini / agy / OpenCode：终端 /usage 或限流提示被动识别")
             }
             .font(.system(size: 10.5))
             .foregroundStyle(AirTTYPalette.Ink.tertiary)
@@ -246,13 +318,13 @@ struct QuotaPopoverView: View {
                 switch globalDefaults.quotaStrategy {
                 case .sameEngineResume: return "跟随默认 (同引擎续跑)"
                 case .failoverChain: return "跟随默认 (切备用引擎)"
-                case .manual: return "跟随默认 (暂不续跑)"
+                case .manual: return "跟随默认 (仅提醒)"
                 }
             }
             switch effective.quotaStrategy {
             case .sameEngineResume: return "同引擎到点自动续跑"
-            case .failoverChain: return "自动切备用引擎"
-            case .manual: return "暂不续跑 (手动)"
+            case .failoverChain: return "按顺序切备用引擎"
+            case .manual: return "仅提醒"
             }
         }()
 
@@ -261,15 +333,13 @@ struct QuotaPopoverView: View {
                 Text("当前 Bot 额度策略")
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(MonitorColor.secondary)
-
                 Spacer()
-
                 Menu {
                     strategyItem("跟随默认", strategy: nil, current: bot.policy.quotaStrategy)
                     Divider()
                     strategyItem("同引擎到点自动续跑", strategy: .sameEngineResume, current: bot.policy.quotaStrategy)
-                    strategyItem("自动切备用引擎", strategy: .failoverChain, current: bot.policy.quotaStrategy)
-                    strategyItem("暂不续跑 (手动)", strategy: .manual, current: bot.policy.quotaStrategy)
+                    strategyItem("按顺序切备用引擎", strategy: .failoverChain, current: bot.policy.quotaStrategy)
+                    strategyItem("仅提醒", strategy: .manual, current: bot.policy.quotaStrategy)
                 } label: {
                     HStack(spacing: 4) {
                         Text(verbatim: currentTitle)
@@ -318,13 +388,37 @@ struct QuotaPopoverView: View {
         strategy: QuotaExhaustedStrategy?,
         current: QuotaExhaustedStrategy?
     ) -> some View {
-        Button {
-            onChangeBotQuotaStrategy?(strategy)
-        } label: {
+        Button { onChangeBotQuotaStrategy?(strategy) } label: {
             HStack {
                 Text(verbatim: title)
                 if current == strategy { Image(systemName: "checkmark") }
             }
         }
+    }
+
+    private func copyClaudeHook() {
+        if let onCopyClaudeSetupCommand {
+            onCopyClaudeSetupCommand()
+        } else {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(
+                AutonomyDefaultsStore.claudeSetupCommand(socketPath: MeshIPCClient.defaultSocketPath()),
+                forType: .string
+            )
+        }
+        copiedClaudeHook = true
+    }
+
+    private func probeFallbackIfNeeded(force: Bool) async {
+        guard detectedCLIs.isEmpty, isLocalNode, !isDemo else { return }
+        if !force && !fallbackLocalCLIs.isEmpty { return }
+        guard !isProbingFallback else { return }
+        isProbingFallback = true
+        defer { isProbingFallback = false }
+        let probed = await Task.detached(priority: .utility) {
+            await LocalAgentDiscovery.detectAll(nodeID: "local", probeVersions: true)
+        }.value
+        fallbackLocalCLIs = probed
     }
 }

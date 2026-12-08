@@ -21,7 +21,7 @@ enum AutonomySyncState: Equatable, Sendable {
 final class AutonomyDefaultsStore {
     static let defaultsKey = "airtty.autonomy.defaults.v1"
     static let pendingSyncKey = "airtty.autonomy.defaults.pending-sync.v1"
-    static let selectablePrimaryEngines = ["auto", "claude", "codex", "gemini"]
+    static let selectablePrimaryEngines = ["auto", "claude", "codex", "gemini", "agy", "opencode"]
     static let claudeStatusLineSnippet = """
     {
       "statusLine": { "type": "command", "command": "$HOME/.config/airtty/claude-quota-hook.sh" },
@@ -30,7 +30,18 @@ final class AutonomyDefaultsStore {
       }
     }
     """
-    private static let engineLabels = ["auto": "自动检测", "claude": "Claude", "codex": "Codex", "gemini": "Gemini"]
+    private static let engineLabels = [
+        "auto": "自动检测",
+        "claude": "Claude",
+        "codex": "Codex",
+        "gemini": "Gemini",
+        "agy": "Antigravity (agy)",
+        "opencode": "OpenCode"
+    ]
+    private static let compactEngineLabels = [
+        "auto": "自动", "claude": "Claude", "codex": "Codex",
+        "gemini": "Gemini", "agy": "agy", "opencode": "OpenCode"
+    ]
     private static let sourceLabels: [AgentQuotaSource: String] = [
         .officialHook: "hook", .cliStatusLine: "statusLine", .localSessionLog: "session log",
         .remoteSessionLog: "remote log", .terminalUsage: "/usage", .terminalRateLimit: "限额提示"
@@ -39,17 +50,21 @@ final class AutonomyDefaultsStore {
     var defaults: GlobalAutonomyDefaults
     var syncState: AutonomySyncState
     var quotas: [AgentQuotaSnapshot] = []
+    var detectedCLIs: [DetectedAgentCLI] = []
     var hasPendingLocalSync: Bool
-    var isLoadingQuotas = false; var copiedSetupCommand = false
+    var isLoadingQuotas = false; var isProbingCLIs = false; var copiedSetupCommand = false
     private let storage: UserDefaults; private let isDemo: Bool
     private let ipcClient: (any AutonomyIPCClientProtocol)?
     private let quotaLoader: (@Sendable (Bool) async -> [AgentQuotaSnapshot])?
+    private let cliDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])?
     @ObservationIgnored private var mutationGeneration = 0; @ObservationIgnored private var syncTask: Task<Void, Never>?
 
     init(storage: UserDefaults = .standard, ipcClient: (any AutonomyIPCClientProtocol)? = nil,
-         quotaLoader: (@Sendable (Bool) async -> [AgentQuotaSnapshot])? = nil, isDemo: Bool = false) {
+         quotaLoader: (@Sendable (Bool) async -> [AgentQuotaSnapshot])? = nil,
+         cliDiscoveryLoader: (@Sendable () async -> [DetectedAgentCLI])? = nil, isDemo: Bool = false) {
         self.storage = storage; self.isDemo = isDemo
         self.ipcClient = isDemo ? nil : ipcClient; self.quotaLoader = isDemo ? nil : quotaLoader
+        self.cliDiscoveryLoader = isDemo ? nil : cliDiscoveryLoader
         self.defaults = Self.loadLocal(from: storage)
         self.hasPendingLocalSync = isDemo ? false : storage.bool(forKey: Self.pendingSyncKey)
         self.syncState = isDemo ? .demo : .idle
@@ -60,6 +75,10 @@ final class AutonomyDefaultsStore {
         return AutonomyDefaultsStore(storage: .standard, ipcClient: client, quotaLoader: { force in
             if let resp = try? await client.fetchAgentQuotas(refresh: force, timeout: 3) { return resp.quotas }
             return await Task.detached(priority: .utility) { LocalCodexQuotaReader.readLatest().map { [$0] } ?? [] }.value
+        }, cliDiscoveryLoader: {
+            await Task.detached(priority: .utility) {
+                await LocalAgentDiscovery.detectAll(nodeID: "local", probeVersions: true)
+            }.value
         }, isDemo: isDemo)
     }
 
@@ -84,6 +103,7 @@ final class AutonomyDefaultsStore {
     static func backoffMinutes(from seconds: Int) -> Int { min(max(Int((Double(seconds) / 60.0).rounded()), 1), 1440) }
     static func backoffSeconds(from minutes: Int) -> Int { min(max(minutes, 1), 1440) * 60 }
     static func engineDisplayName(_ raw: String) -> String { engineLabels[raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? raw }
+    static func compactEngineName(_ raw: String) -> String { compactEngineLabels[raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()] ?? raw }
     static func sourceDisplayName(_ source: AgentQuotaSource) -> String { sourceLabels[source] ?? "未知来源" }
     static func quotaTint(remainingPercent: Int) -> Color { remainingPercent > 30 ? MonitorColor.mint : (remainingPercent > 0 ? MonitorColor.copper : MonitorColor.coral) }
 
@@ -124,6 +144,7 @@ final class AutonomyDefaultsStore {
 
     func syncWithDaemon(forceQuotaRefresh: Bool = false) async {
         await refreshQuotas(force: forceQuotaRefresh)
+        await refreshDetectedCLIs(force: forceQuotaRefresh)
         guard !isDemo else { syncState = .demo; return }
         guard let ipcClient else { syncState = .offline("airtty-netd 未运行 · 已使用本机配置"); return }
         let startGen = mutationGeneration
@@ -148,6 +169,12 @@ final class AutonomyDefaultsStore {
     func refreshQuotas(force: Bool = true) async {
         guard let quotaLoader else { quotas = []; return }
         isLoadingQuotas = true; defer { isLoadingQuotas = false }; quotas = await quotaLoader(force)
+    }
+    func refreshDetectedCLIs(force: Bool = false) async {
+        if isDemo { detectedCLIs = WorkbenchQuotaCoordinator.demoDetectedCLIs(); return }
+        if !force && !detectedCLIs.isEmpty { return }
+        guard let cliDiscoveryLoader else { return }
+        isProbingCLIs = true; defer { isProbingCLIs = false }; detectedCLIs = await cliDiscoveryLoader()
     }
     func copyClaudeSetupCommand(socketPath: String, pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents(); pasteboard.setString(Self.claudeSetupCommand(socketPath: socketPath), forType: .string); copiedSetupCommand = true
@@ -196,7 +223,20 @@ struct AutonomyAndQuotaSettingsView: View {
                                   selected: store.defaults.quotaStrategy, note: nil) { s in store.apply { $0.quotaStrategy = s } }
                     enginePrioritySection
                     retrySection
-                    quotaCollectionSection
+                    DetectedAgentCLISectionView(
+                        detectedCLIs: store.detectedCLIs,
+                        quotas: store.quotas,
+                        isProbing: store.isProbingCLIs,
+                        copiedSetupCommand: store.copiedSetupCommand,
+                        onRescan: { Task { await store.refreshDetectedCLIs(force: true) } },
+                        onCopyClaudeSetup: { store.copyClaudeSetupCommand(socketPath: meshController.controlSocketPath) }
+                    )
+                    QuotaCollectionGuideSectionView(
+                        quotas: store.quotas,
+                        isLoadingQuotas: store.isLoadingQuotas,
+                        copiedSetupCommand: store.copiedSetupCommand,
+                        onCopyClaudeSetup: { store.copyClaudeSetupCommand(socketPath: meshController.controlSocketPath) }
+                    )
                 }
                 .frame(maxWidth: SettingsMetrics.maxContentWidth, alignment: .leading)
                 .padding(.horizontal, SettingsMetrics.pageHorizontalPadding).padding(.bottom, 24)
@@ -233,20 +273,22 @@ struct AutonomyAndQuotaSettingsView: View {
 
     private var enginePrioritySection: some View {
         let order = AutonomyDefaultsStore.normalizedFallbackOrder(store.defaults.fallbackOrder)
-        return SettingsSection(title: "主力引擎与备用接力顺序", subtitle: "自动切换备用引擎时按以下优先级依次尝试", badge: order.map(AutonomyDefaultsStore.engineDisplayName).joined(separator: " → ")) {
+        let badge = order.map(AutonomyDefaultsStore.compactEngineName).joined(separator: " → ")
+        return SettingsSection(title: "主力引擎与备用接力顺序", subtitle: "自动切换备用引擎时按以下 5 引擎优先级依次尝试", badge: badge) {
             SettingsInspectorRow("主力引擎", subtitle: "新建 Bot 默认使用的 CLI 引擎") {
                 Picker("主力引擎", selection: Binding(get: { store.defaults.defaultEngine }, set: { v in store.apply { $0.defaultEngine = v } })) {
                     ForEach(AutonomyDefaultsStore.selectablePrimaryEngines, id: \.self) { Text(AutonomyDefaultsStore.engineDisplayName($0)).tag($0) }
-                }.labelsHidden().pickerStyle(.menu).frame(width: 156, height: 28)
+                }.labelsHidden().pickerStyle(.menu).frame(width: 184, height: 28)
             }
             SettingsCardDivider()
             ForEach(Array(order.enumerated()), id: \.element) { idx, engine in
                 let name = AutonomyDefaultsStore.engineDisplayName(engine)
+                let rankLabel = idx == 0 ? "首选" : (idx == 1 ? "次选" : (idx == order.count - 1 ? "兜底" : "备选 \(idx + 1)"))
                 HStack(spacing: 10) {
                     Text("\(idx + 1)").font(.system(size: 11.5, weight: .semibold, design: .monospaced)).foregroundStyle(MonitorColor.secondary)
                         .frame(width: 22, height: 22).background(SettingsPalette.subtleFill, in: Circle())
                     Text(name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(MonitorColor.text)
-                    Text(idx == 0 ? "首选" : (idx == 1 ? "次选" : "兜底")).font(.system(size: 11)).foregroundStyle(MonitorColor.secondary)
+                    Text(rankLabel).font(.system(size: 11)).foregroundStyle(MonitorColor.secondary)
                     Spacer(minLength: 8)
                     reorderButton("chevron.up", "上移 \(name)", idx > 0) { store.apply { $0.fallbackOrder = AutonomyDefaultsStore.moveFallbackEngine(in: $0.fallbackOrder, at: idx, delta: -1) } }
                     reorderButton("chevron.down", "下移 \(name)", idx < order.count - 1) { store.apply { $0.fallbackOrder = AutonomyDefaultsStore.moveFallbackEngine(in: $0.fallbackOrder, at: idx, delta: 1) } }
@@ -280,43 +322,6 @@ struct AutonomyAndQuotaSettingsView: View {
         }
     }
 
-    private var quotaCollectionSection: some View {
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        return SettingsSection(title: "额度采集说明与状态", subtitle: "仅使用官方公开 CLI 日志、statusLine 与 hook，零非官方抓包", badge: "剩余 %") {
-            if store.quotas.isEmpty {
-                Label(store.isLoadingQuotas ? "正在读取额度快照…" : "尚未采集到数据", systemImage: "gauge.with.dots.needle.0percent")
-                    .font(.system(size: 12)).foregroundStyle(MonitorColor.secondary).frame(minHeight: 28)
-            } else {
-                ForEach(Array(store.quotas.enumerated()), id: \.offset) { idx, snap in
-                    if idx > 0 { SettingsCardDivider() }
-                    HStack(spacing: 10) {
-                        Text(AutonomyDefaultsStore.engineDisplayName(snap.agentKind.rawValue)).font(.system(size: 12.5, weight: .semibold))
-                        if let node = snap.nodeID, node != "local" { SettingsTagPill(verbatim: node) }
-                        Spacer(minLength: 8)
-                        if let h = snap.fiveHour { windowBadge("5h", h, nowMs: nowMs) }
-                        if let w = snap.weekly { windowBadge("周", w, nowMs: nowMs) }
-                        if !snap.hasRateLimitWindows { Text("无窗口数据").font(.system(size: 11)).foregroundStyle(MonitorColor.secondary) }
-                        SettingsTagPill(verbatim: AutonomyDefaultsStore.sourceDisplayName(snap.source))
-                        if snap.isStale(nowUnixMs: nowMs) { SettingsTagPill(text: "已过期", tint: MonitorColor.copper) }
-                    }.frame(minHeight: 28)
-                }
-            }
-            SettingsCardDivider()
-            SettingsRow(title: "Codex CLI", subtitle: "自动低频尾读 ~/.codex/sessions/*.jsonl（开箱即用，零配置）", icon: "doc.text.magnifyingglass") { SettingsTagPill(text: "零配置", tint: MonitorColor.mint) }
-            SettingsCardDivider()
-            SettingsRow(title: "Claude Code 官方 statusLine / hook", subtitle: "将 ~/.claude/settings.json 接入 airtty-hook-bridge 与 POST /v1/agent/quotas/report", icon: "terminal") {
-                Button { store.copyClaudeSetupCommand(socketPath: meshController.controlSocketPath) } label: {
-                    Label(store.copiedSetupCommand ? "已复制" : "复制配置命令", systemImage: store.copiedSetupCommand ? "checkmark" : "doc.on.doc")
-                }.buttonStyle(SettingsNeutralButtonStyle())
-            }
-            Text(verbatim: AutonomyDefaultsStore.claudeStatusLineSnippet).font(.system(size: 10.5, design: .monospaced)).foregroundStyle(MonitorColor.secondary)
-                .textSelection(.enabled).padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(SettingsPalette.field, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(SettingsPalette.fieldBorder) }
-            SettingsNote(text: "零非官方抓包：绝不拦截 API 密钥、Cookie 或内部私有接口；无真实数据时诚实留空。", icon: "hand.raised")
-        }
-    }
-
     private var approvalOptions: [(ApprovalMode, String, String)] {
         [(.balanced, "需要审批 (推荐 · 默认)", "常规只读自动放行，修改文件或外部操作前征求确认"),
          (.autonomous, "放手跑 (自动执行常规修改/测试/发布)", "自动批准常规开发变更；高危 Tier C 操作与显式 Ask 规则仍强制拦截"),
@@ -328,10 +333,6 @@ struct AutonomyAndQuotaSettingsView: View {
          (.manual, "暂停等待手动处理", "保留现场并暂停任务，不自动重试或切换引擎")]
     }
 
-    private func windowBadge(_ title: String, _ win: AgentQuotaWindow, nowMs: Int64) -> some View {
-        Text("\(title) 剩 \(win.remainingPercent)%\(win.formattedResetCountdown(nowUnixMs: nowMs).map { " (\($0))" } ?? "")")
-            .font(.system(size: 11, weight: .medium)).monospacedDigit().foregroundStyle(AutonomyDefaultsStore.quotaTint(remainingPercent: win.remainingPercent))
-    }
     private func reorderButton(_ symbol: String, _ label: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 11, weight: .semibold)).frame(width: 28, height: 28)

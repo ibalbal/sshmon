@@ -19,7 +19,9 @@ struct WorkbenchTelemetryFooterBar: View {
     let activeLocalPTY: LocalPTYSession?
     var primaryQuotaSnapshot: AgentQuotaSnapshot? = nil
     var allQuotaSnapshots: [AgentQuotaSnapshot] = []
+    var detectedCLIs: [DetectedAgentCLI] = []
     var isRefreshingQuota: Bool = false
+    var isProbingCLIs: Bool = false
     var activeBot: WorkbenchBot? = nil
     var globalAutonomyDefaults: GlobalAutonomyDefaults = .lockedDefault
     var suggestedAlternateEngine: String? = nil
@@ -67,7 +69,11 @@ struct WorkbenchTelemetryFooterBar: View {
                 QuotaFooterSlotView(
                     primarySnapshot: primaryQuotaSnapshot,
                     allSnapshots: allQuotaSnapshots,
+                    detectedCLIs: detectedCLIs,
                     isRefreshing: isRefreshingQuota,
+                    isProbingCLIs: isProbingCLIs,
+                    isLocalNode: node.isLocal,
+                    isDemo: hostState?.isDemo == true,
                     activeBot: activeBot,
                     globalDefaults: globalAutonomyDefaults,
                     suggestedAlternateEngine: suggestedAlternateEngine,

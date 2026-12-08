@@ -1,5 +1,6 @@
 import Foundation
 import SSHMonCore
+import SSHMonSSHMac
 import SwiftUI
 
 /// Color severity tier derived strictly from **remaining** quota percentage (`0...100`).
@@ -36,6 +37,17 @@ enum QuotaFooterFormatting {
         }
     }
 
+    static func enginePopoverLabel(_ kind: CanonicalAgentKind) -> String {
+        switch kind {
+        case .claude: return "Claude"
+        case .codex: return "Codex"
+        case .gemini: return "Gemini"
+        case .agy: return "Antigravity (agy)"
+        case .opencode: return "OpenCode"
+        case .other, .none: return "Agent"
+        }
+    }
+
     static func engineShortInitial(_ kind: CanonicalAgentKind) -> String {
         switch kind {
         case .claude: return "C"
@@ -45,6 +57,11 @@ enum QuotaFooterFormatting {
         case .opencode: return "O"
         case .other, .none: return "A"
         }
+    }
+
+    static func noQuotaIndicatorText(installedCount: Int) -> String? {
+        guard installedCount > 0 else { return nil }
+        return "AI \(installedCount) · 待采集"
     }
 
     static func provenanceLabel(for snapshot: AgentQuotaSnapshot) -> String {
@@ -99,7 +116,11 @@ enum QuotaFooterFormatting {
 struct QuotaFooterSlotView: View {
     let primarySnapshot: AgentQuotaSnapshot?
     let allSnapshots: [AgentQuotaSnapshot]
+    var detectedCLIs: [DetectedAgentCLI] = []
     let isRefreshing: Bool
+    var isProbingCLIs: Bool = false
+    var isLocalNode: Bool = true
+    var isDemo: Bool = false
     let activeBot: WorkbenchBot?
     let globalDefaults: GlobalAutonomyDefaults
     let suggestedAlternateEngine: String?
@@ -107,6 +128,20 @@ struct QuotaFooterSlotView: View {
     let onRefresh: () -> Void
     let onChangeBotQuotaStrategy: ((QuotaExhaustedStrategy?) -> Void)?
     let onSwitchBotEngineNow: ((String) -> Void)?
+    var onOpenAutonomySettings: (() -> Void)? = nil
+
+    @State private var fallbackLocalCLIs: [DetectedAgentCLI] = []
+    @State private var isProbingFallback = false
+
+    private var effectiveDetectedCLIs: [DetectedAgentCLI] {
+        if !detectedCLIs.isEmpty { return detectedCLIs }
+        if isDemo && isLocalNode { return WorkbenchQuotaCoordinator.demoDetectedCLIs() }
+        return isLocalNode ? fallbackLocalCLIs : []
+    }
+
+    private var installedCLIs: [DetectedAgentCLI] {
+        effectiveDetectedCLIs.filter(\.isInstalled)
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -123,18 +158,31 @@ struct QuotaFooterSlotView: View {
             .popover(isPresented: $isPopoverPresented, arrowEdge: .top) {
                 QuotaPopoverView(
                     snapshots: allSnapshots,
+                    detectedCLIs: effectiveDetectedCLIs,
                     isRefreshing: isRefreshing,
+                    isProbingCLIs: isProbingCLIs || isProbingFallback,
+                    isLocalNode: isLocalNode,
+                    isDemo: isDemo,
                     activeBot: activeBot,
                     globalDefaults: globalDefaults,
                     suggestedAlternateEngine: suggestedAlternateEngine,
                     now: context.date,
-                    onRefresh: onRefresh,
+                    onRefresh: {
+                        onRefresh()
+                        if detectedCLIs.isEmpty && isLocalNode && !isDemo {
+                            Task { await probeFallbackCLIsIfNeeded(force: true) }
+                        }
+                    },
                     onChangeBotQuotaStrategy: onChangeBotQuotaStrategy,
-                    onSwitchBotEngineNow: onSwitchBotEngineNow
+                    onSwitchBotEngineNow: onSwitchBotEngineNow,
+                    onOpenAutonomySettings: onOpenAutonomySettings
                 )
             }
             .help(tooltipText)
             .accessibilityLabel(accessibilityText)
+        }
+        .task(id: "\(isLocalNode)-\(detectedCLIs.isEmpty)-\(isDemo)") {
+            await probeFallbackCLIsIfNeeded(force: false)
         }
     }
 
@@ -149,6 +197,28 @@ struct QuotaFooterSlotView: View {
                 narrowRow(snap, lowest: lowest, isStale: isStale)
             }
             .lineLimit(1)
+        } else if let pendingText = QuotaFooterFormatting.noQuotaIndicatorText(installedCount: installedCLIs.count) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(MonitorColor.mint.opacity(0.85))
+                        .frame(width: 5, height: 5)
+                        .accessibilityHidden(true)
+                    Text(verbatim: pendingText)
+                        .foregroundStyle(MonitorColor.secondary)
+                }
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .fixedSize(horizontal: true, vertical: false)
+
+                Text(verbatim: "AI \(installedCLIs.count)")
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(MonitorColor.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                Color.clear.frame(width: 1, height: 1)
+            }
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 3) {
@@ -275,17 +345,43 @@ struct QuotaFooterSlotView: View {
     }
 
     private var tooltipText: String {
-        guard let snap = primarySnapshot else {
+        let installedCount = installedCLIs.count
+        let total = max(effectiveDetectedCLIs.count, AgentCLICatalog.all.count)
+        guard let snap = primarySnapshot, snap.hasRateLimitWindows else {
+            if installedCount > 0 {
+                let names = installedCLIs
+                    .map { QuotaFooterFormatting.engineName($0.canonicalAgentKind) }
+                    .joined(separator: "、")
+                return "已识别 \(installedCount)/\(total) 个 AI CLI（\(names)）· 尚无实时额度数据，点击查看详情"
+            }
             return "暂未采集到 Agent 额度 · 点击查看配置说明"
         }
-        return "\(QuotaFooterFormatting.engineName(snap.agentKind)) 剩余额度：\(QuotaFooterFormatting.narrowSummary(snap))（点击查看全部引擎详情）"
+        let discoveredSuffix = installedCount > 0 ? " · 已识别 \(installedCount)/\(total) AI CLI" : ""
+        return "\(QuotaFooterFormatting.enginePopoverLabel(snap.agentKind)) 剩余额度：\(QuotaFooterFormatting.narrowSummary(snap))\(discoveredSuffix)（点击查看全部引擎详情）"
     }
 
     private var accessibilityText: String {
-        guard let snap = primarySnapshot else { return "Agent 额度暂无数据" }
-        var parts = [QuotaFooterFormatting.engineName(snap.agentKind)]
+        guard let snap = primarySnapshot, snap.hasRateLimitWindows else {
+            if !installedCLIs.isEmpty {
+                return "已识别 \(installedCLIs.count) 个 AI CLI，额度待采集"
+            }
+            return "Agent 额度暂无数据"
+        }
+        var parts = [QuotaFooterFormatting.enginePopoverLabel(snap.agentKind)]
         if let h = snap.fiveHour { parts.append("5小时剩余 \(h.remainingPercent)%") }
         if let w = snap.weekly { parts.append("本周剩余 \(w.remainingPercent)%") }
         return parts.joined(separator: "，")
+    }
+
+    private func probeFallbackCLIsIfNeeded(force: Bool) async {
+        guard detectedCLIs.isEmpty, isLocalNode, !isDemo else { return }
+        if !force && !fallbackLocalCLIs.isEmpty { return }
+        guard !isProbingFallback else { return }
+        isProbingFallback = true
+        defer { isProbingFallback = false }
+        let probed = await Task.detached(priority: .utility) {
+            await LocalAgentDiscovery.detectAll(nodeID: "local", probeVersions: true)
+        }.value
+        fallbackLocalCLIs = probed
     }
 }
