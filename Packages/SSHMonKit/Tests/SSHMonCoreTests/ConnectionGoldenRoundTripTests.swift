@@ -1,0 +1,309 @@
+import Foundation
+import XCTest
+@testable import SSHMonCore
+
+final class ConnectionGoldenRoundTripTests: XCTestCase {
+    // MARK: - Harness Self-Checks
+
+    func testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment() {
+        let path = ConnectionContractHarness.contractDirectoryURL.standardizedFileURL.path
+        XCTAssertTrue(path.hasSuffix("/mesh/conn/testdata/contract"), "Unexpected path: \(path)")
+        XCTAssertFalse(path.contains("/Packages/"), "Path did not ascend to repo root: \(path)")
+
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue,
+            "Contract fixture directory does not exist at \(path)"
+        )
+    }
+
+    func testContractJSONValueDistinguishesBoolIntAndDouble() throws {
+        XCTAssertEqual(try ContractJSONValue.parse(Data("true".utf8)), .bool(true))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("false".utf8)), .bool(false))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("1".utf8)), .int(1))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("0".utf8)), .int(0))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("-1".utf8)), .int(-1))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("1.5".utf8)), .double(1.5))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("1.0".utf8)), .double(1.0))
+        XCTAssertEqual(try ContractJSONValue.parse(Data("null".utf8)), .null)
+
+        XCTAssertNotEqual(try ContractJSONValue.parse(Data("1".utf8)), .bool(true))
+        XCTAssertNotEqual(try ContractJSONValue.parse(Data("0".utf8)), .bool(false))
+        XCTAssertNotEqual(try ContractJSONValue.parse(Data("1".utf8)), .double(1.0))
+
+        XCTAssertNotNil(ConnectionContractHarness.firstSemanticMismatch(actual: .int(1), expected: .bool(true)))
+        XCTAssertNotNil(ConnectionContractHarness.firstSemanticMismatch(actual: .int(0), expected: .bool(false)))
+        XCTAssertNotNil(ConnectionContractHarness.firstSemanticMismatch(actual: .int(1), expected: .double(1.0)))
+    }
+
+    // MARK: - Exhaustive 68 Golden Contract Fixtures
+
+    func testAll67GoldenContractFilesAreRegisteredAndRoundTrip() throws {
+        let diskFiles = try ConnectionContractHarness.diskGoldenFilenames()
+        let registry = ConnectionContractHarness.goldenFixtureRegistry
+        let registeredFiles = registry.map(\.filename)
+
+        var seen = Set<String>()
+        let duplicates = registeredFiles.filter { !seen.insert($0).inserted }
+        XCTAssertTrue(duplicates.isEmpty, "Duplicate entries in goldenFixtureRegistry: \(duplicates)")
+
+        let diskSet = Set(diskFiles)
+        let registeredSet = Set(registeredFiles)
+        let unmapped = diskSet.subtracting(registeredSet).sorted()
+        let stale = registeredSet.subtracting(diskSet).sorted()
+        XCTAssertEqual(
+            diskSet,
+            registeredSet,
+            "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
+        )
+
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 68)
+        XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
+
+        let nullCount = registry.filter(\.isNullPlaceholder).count
+        XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 12)
+        XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
+        XCTAssertEqual(registry.count - nullCount, 56)
+
+        for entry in registry {
+            let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
+            try entry.verifyRoundTrip(data, #filePath, #line)
+        }
+    }
+
+    func testSection8NewGoldenFixturesAreAllPresentAndRoundTrip() throws {
+        let section8Files = [
+            "plan.local.request.json",
+            "route-info.meshDirect.peer.json",
+            "events.prompt.hostKeyChanged.json",
+            "events.prompt.challenge.json",
+            "events.promptClosed.json",
+            "events.state.reconnecting.json",
+            "events.state.closed.json",
+            "prompts.challenge.request.json",
+            "prompts.cancel.request.json",
+            "preferences.get.ios.response.json",
+            "sessions.reconnect.request.json",
+            "sessions.reconnect.response.json",
+            "servers.evict.request.json",
+            "servers.evict.response.json",
+        ]
+        let expectedNullPlaceholders: Set<String> = [
+            "sessions.reconnect.request.json",
+            "sessions.reconnect.response.json",
+            "servers.evict.request.json",
+        ]
+        XCTAssertEqual(section8Files.count, 14)
+
+        let diskSet = Set(try ConnectionContractHarness.diskGoldenFilenames())
+        let registryByName = Dictionary(
+            uniqueKeysWithValues: ConnectionContractHarness.goldenFixtureRegistry.map { ($0.filename, $0) }
+        )
+
+        for filename in section8Files {
+            XCTAssertTrue(diskSet.contains(filename), "Missing §8 golden file on disk: \(filename)")
+            let entry = try XCTUnwrap(
+                registryByName[filename],
+                "Missing §8 golden file in goldenFixtureRegistry: \(filename)"
+            )
+            XCTAssertEqual(
+                entry.isNullPlaceholder,
+                expectedNullPlaceholders.contains(filename),
+                "Unexpected null placeholder flag for \(filename)"
+            )
+            let data = try ConnectionContractHarness.loadContractFixture(named: filename)
+            try entry.verifyRoundTrip(data, #filePath, #line)
+        }
+    }
+
+    // MARK: - RFC3339, Policy, Errors & Omit-Empty Booleans
+
+    func testRFC3339DateParsingFractionalAndWholeSeconds() throws {
+        let whole = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T06:00:00Z"))
+        let fractional = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T06:00:00.123456Z"))
+        let zeroFractional = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T06:00:00.000000Z"))
+        let offsetWhole = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T14:00:00+08:00"))
+        let offsetFractional = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T14:00:00.123456+08:00"))
+
+        XCTAssertEqual(whole.timeIntervalSince1970, offsetWhole.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(whole.timeIntervalSince1970, zeroFractional.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertEqual(fractional.timeIntervalSince(whole), 0.123456, accuracy: 0.001)
+        XCTAssertEqual(fractional.timeIntervalSince1970, offsetFractional.timeIntervalSince1970, accuracy: 0.001)
+        XCTAssertNil(AirTTYConnectionJSON.parseRFC3339("not-a-date"))
+        XCTAssertNil(AirTTYConnectionJSON.parseRFC3339(""))
+
+        // Semantic equality tolerates equivalent RFC3339 representations within 1 ms.
+        ConnectionContractHarness.assertSemanticallyEqual(
+            .string("2026-12-08T06:00:00.000Z"),
+            .string("2026-12-08T14:00:00+08:00")
+        )
+        ConnectionContractHarness.assertSemanticallyEqual(
+            .string("2026-12-08T06:00:00.123Z"),
+            .string("2026-12-08T06:00:00.123456Z")
+        )
+        XCTAssertNotNil(
+            ConnectionContractHarness.firstSemanticMismatch(
+                actual: .string("2026-12-08T06:00:00.000Z"),
+                expected: .string("2026-12-08T06:00:00.005Z")
+            )
+        )
+
+        let routeJSON = Data(
+            #"{"kind":"lan","engine":"sshcore","rttMs":3,"bypassTUN":true,"observedAt":"2026-12-08T06:00:00.123456Z"}"#
+                .utf8
+        )
+        let route = try ConnectionContractHarness.assertStrictRoundTrip(AirTTYRoute.self, data: routeJSON)
+        XCTAssertEqual(route.observedAt.timeIntervalSince(fractional), 0, accuracy: 0.001)
+    }
+
+    func testReconnectPolicyAndConnErrorRoundTrip() throws {
+        XCTAssertEqual(AirTTYReconnectPolicy.default.backoffSeconds, [1, 2, 4, 8, 16])
+        XCTAssertEqual(AirTTYReconnectPolicy.default.stableResetSeconds, 30)
+        XCTAssertEqual(AirTTYReconnectPolicy(), .default)
+
+        let policyJSON = Data(#"{"backoffSeconds":[1,2,4,8,16],"stableResetSeconds":30}"#.utf8)
+        let decodedPolicy = try ConnectionContractHarness.assertStrictRoundTrip(
+            AirTTYReconnectPolicy.self,
+            data: policyJSON
+        )
+        XCTAssertEqual(decodedPolicy, .default)
+
+        let policyFixture = try ConnectionContractHarness.loadContractFixture(named: "reconnect-policy.json")
+        XCTAssertEqual(
+            try ConnectionContractHarness.assertStrictRoundTrip(AirTTYReconnectPolicy.self, data: policyFixture),
+            .default
+        )
+
+        // AirTTYConnError without stage.
+        let withoutStageJSON = Data(
+            #"{"code":"invalidRequest","message":"bypassOverride must be inherit, on, or off","retryable":false}"#
+                .utf8
+        )
+        let withoutStage = try ConnectionContractHarness.assertStrictRoundTrip(
+            AirTTYConnError.self,
+            data: withoutStageJSON
+        )
+        XCTAssertEqual(withoutStage.code, .invalidRequest)
+        XCTAssertEqual(withoutStage.message, "bypassOverride must be inherit, on, or off")
+        XCTAssertFalse(withoutStage.retryable)
+        XCTAssertNil(withoutStage.stage)
+        XCTAssertEqual(withoutStage.errorDescription, withoutStage.message)
+        XCTAssertEqual(withoutStage.localizedDescription, withoutStage.message)
+
+        let encodedWithoutStage = try AirTTYConnectionJSON.makeEncoder(sortedKeys: true).encode(withoutStage)
+        if case let .object(dict) = try ContractJSONValue.parse(encodedWithoutStage) {
+            XCTAssertNil(dict["stage"])
+        } else {
+            XCTFail("Expected JSON object for encoded AirTTYConnError")
+        }
+
+        // AirTTYConnError with stage.
+        let withStageJSON = Data(
+            #"{"code":"hostKeyChanged","message":"Host key verification failed","retryable":false,"stage":"hostIdentity"}"#
+                .utf8
+        )
+        let withStage = try ConnectionContractHarness.assertStrictRoundTrip(
+            AirTTYConnError.self,
+            data: withStageJSON
+        )
+        XCTAssertEqual(withStage.code, .hostKeyChanged)
+        XCTAssertEqual(withStage.message, "Host key verification failed")
+        XCTAssertFalse(withStage.retryable)
+        XCTAssertEqual(withStage.stage, .hostIdentity)
+        XCTAssertEqual(withStage.errorDescription, withStage.message)
+        XCTAssertEqual(withStage.localizedDescription, withStage.message)
+    }
+
+    func testOptionalOmitEmptyBooleansRoundTripFaithfully() throws {
+        let encoder = AirTTYConnectionJSON.makeEncoder(sortedKeys: true)
+        let decoder = AirTTYConnectionJSON.makeDecoder()
+
+        // 1. AirTTYTarget.local (`omitempty`: false omitted, true encoded, absent decodes false).
+        let remoteTarget = AirTTYTarget(
+            serverID: "srv-remote",
+            local: false,
+            host: "192.0.2.10",
+            port: 22,
+            username: "ops"
+        )
+        let remoteData = try encoder.encode(remoteTarget)
+        guard case let .object(remoteObj) = try ContractJSONValue.parse(remoteData) else {
+            return XCTFail("Expected object for remote AirTTYTarget")
+        }
+        XCTAssertNil(remoteObj["local"], "local == false must be omitted when encoded")
+        XCTAssertFalse(try decoder.decode(AirTTYTarget.self, from: remoteData).local)
+
+        let localTarget = AirTTYTarget(serverID: "srv-local", local: true, host: "", port: 0, username: "")
+        let localData = try encoder.encode(localTarget)
+        guard case let .object(localObj) = try ContractJSONValue.parse(localData) else {
+            return XCTFail("Expected object for local AirTTYTarget")
+        }
+        XCTAssertEqual(localObj["local"], .bool(true))
+        XCTAssertTrue(try ConnectionContractHarness.assertStrictRoundTrip(AirTTYTarget.self, data: localData).local)
+
+        // 2. AirTTYTrustEntry.hashed (`omitempty`: false omitted, true encoded, absent decodes false).
+        let addedAt = try XCTUnwrap(AirTTYConnectionJSON.parseRFC3339("2026-12-08T00:00:00Z"))
+        let plainTrust = AirTTYTrustEntry(
+            host: "192.0.2.10",
+            port: 22,
+            algorithm: "ssh-ed25519",
+            fingerprintSHA256: "SHA256:testPlainKey",
+            publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestPlainKey",
+            source: .app,
+            addedAt: addedAt,
+            hashed: false
+        )
+        let plainTrustData = try encoder.encode(plainTrust)
+        guard case let .object(plainTrustObj) = try ContractJSONValue.parse(plainTrustData) else {
+            return XCTFail("Expected object for plain AirTTYTrustEntry")
+        }
+        XCTAssertNil(plainTrustObj["hashed"], "hashed == false must be omitted when encoded")
+        XCTAssertFalse(try decoder.decode(AirTTYTrustEntry.self, from: plainTrustData).hashed)
+
+        var hashedTrust = plainTrust
+        hashedTrust.host = "(hashed)"
+        hashedTrust.source = .user
+        hashedTrust.hashed = true
+        let hashedTrustData = try encoder.encode(hashedTrust)
+        guard case let .object(hashedTrustObj) = try ContractJSONValue.parse(hashedTrustData) else {
+            return XCTFail("Expected object for hashed AirTTYTrustEntry")
+        }
+        XCTAssertEqual(hashedTrustObj["hashed"], .bool(true))
+        XCTAssertTrue(
+            try ConnectionContractHarness.assertStrictRoundTrip(AirTTYTrustEntry.self, data: hashedTrustData).hashed
+        )
+
+        // 3. AirTTYTicketRequest.interactive (`Bool?`: nil omitted, false/true preserved verbatim).
+        let omittedReq = AirTTYTicketRequest(target: remoteTarget, kind: .sftp, interactive: nil)
+        let omittedReqData = try encoder.encode(omittedReq)
+        guard case let .object(omittedObj) = try ContractJSONValue.parse(omittedReqData) else {
+            return XCTFail("Expected object for nil-interactive AirTTYTicketRequest")
+        }
+        XCTAssertNil(omittedObj["interactive"])
+        XCTAssertNil(try decoder.decode(AirTTYTicketRequest.self, from: omittedReqData).interactive)
+
+        let nonInteractiveReq = AirTTYTicketRequest(target: remoteTarget, kind: .sftp, interactive: false)
+        let nonInteractiveData = try encoder.encode(nonInteractiveReq)
+        guard case let .object(falseObj) = try ContractJSONValue.parse(nonInteractiveData) else {
+            return XCTFail("Expected object for false-interactive AirTTYTicketRequest")
+        }
+        XCTAssertEqual(falseObj["interactive"], .bool(false))
+        XCTAssertEqual(
+            try ConnectionContractHarness.assertStrictRoundTrip(AirTTYTicketRequest.self, data: nonInteractiveData)
+                .interactive,
+            false
+        )
+
+        let interactiveReq = AirTTYTicketRequest(target: remoteTarget, kind: .sftp, interactive: true)
+        let interactiveData = try encoder.encode(interactiveReq)
+        guard case let .object(trueObj) = try ContractJSONValue.parse(interactiveData) else {
+            return XCTFail("Expected object for true-interactive AirTTYTicketRequest")
+        }
+        XCTAssertEqual(trueObj["interactive"], .bool(true))
+        XCTAssertEqual(
+            try ConnectionContractHarness.assertStrictRoundTrip(AirTTYTicketRequest.self, data: interactiveData)
+                .interactive,
+            true
+        )
+    }
+}
