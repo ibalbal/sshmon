@@ -118,6 +118,7 @@ func (d *Daemon) registerM5ControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/sandbox/backends", d.handleControlSandboxBackends)
 	mux.HandleFunc("/v1/sandbox/plan", d.handleControlSandboxPlan)
 	mux.HandleFunc("/v1/sandbox/instances", d.handleControlSandboxInstances)
+	d.registerQuotaRoutes(mux)
 }
 
 type m5AgentTransportsResponse struct {
