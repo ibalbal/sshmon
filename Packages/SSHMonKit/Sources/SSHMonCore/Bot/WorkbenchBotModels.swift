@@ -48,7 +48,7 @@ public enum WorkbenchBotStatus: String, Codable, CaseIterable, Equatable, Hashab
     }
 }
 
-/// Execution state for one concise human-readable step inside a `WorkbenchBot`.
+/// Execution state for one concise human-readable step, message card, or terminal link inside a `WorkbenchBot`.
 public enum WorkbenchBotStepStatus: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case pending
     case running
@@ -84,20 +84,20 @@ public struct WorkbenchBotStep: Identifiable, Codable, Equatable, Hashable, Send
     }
 }
 
-/// First-class unified intelligent worker (`Bot`) absorbing Autopilot, DAG Orchestration runs,
-/// and AIOps triage into a single entity.
-///
-/// Ownership invariants:
-/// - Chunky colorful `12×12` `PixelSpriteID` sprites belong **exclusively** to `WorkbenchBot`s.
-/// - A Bot can target **1 or N** execution nodes (`targetNodeIDs`) and own **1 or N** underlying
-///   real Metal PTY terminal sessions (`sessionIDs`), scoped inside the Bot by default.
-/// - Per-Bot policy (`SessionAutonomyPolicy`) leaves fields `nil` by default so each Bot inherits
-///   `GlobalAutonomyDefaults` (`balanced` ask + `same_engine_resume`), while allowing instant overrides.
-/// - Supports both one-shot archivable tasks and persistent reusable Bots via follow-up instructions.
+/// First-class unified intelligent worker (`Bot`) running in hybrid mode:
+/// - Explicit `primaryNodeID` + `workingDirectory` where the main structured CLI conversation runs.
+/// - Optional `connectedNodeIDs` (deduplicated, never duplicating `primaryNodeID`) for worker nodes.
+/// - Persistent bounded `messages` stream (`<= 200` items) with credential redaction and `4000`-char excerpts.
+/// - Scoped `terminalLinks` binding real Metal PTY child terminals back into the Bot's conversation.
+/// - Seamless legacy v3 JSON decoding (`targetNodeIDs` -> `primaryNodeID` + `connectedNodeIDs`).
 public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable {
     /// Shared `UserDefaults` key aligned with the `AI 与续跑` Global Settings page.
     public static let sharedAutonomyDefaultsKey = "airtty.autonomy.defaults.v1"
-    public static let supportedEngines: [String] = ["auto", "claude", "codex", "gemini"]
+    /// Stable UUID aligned with `WorkbenchNodeItem.localMacNodeID` ("This Mac").
+    public static let defaultLocalNodeID = UUID(uuidString: "00000000-0000-4000-8000-000000000001")!
+    public static let supportedEngines: [String] = ["auto", "claude", "codex", "gemini", "agy", "opencode"]
+    public static let maxPersistedMessages = 200
+    public static let maxExcerptCharacters = 4_000
 
     public var id: UUID
     public var name: String
@@ -105,10 +105,29 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
     public var currentStep: String
     public var spriteID: PixelSpriteID
     public var status: WorkbenchBotStatus
-    public var targetNodeIDs: [UUID]
+    public var primaryNodeID: UUID {
+        didSet {
+            let cleaned = Self.deduplicated(connectedNodeIDs, excluding: primaryNodeID)
+            if cleaned != connectedNodeIDs {
+                connectedNodeIDs = cleaned
+            }
+        }
+    }
+    public var workingDirectory: String
+    public var connectedNodeIDs: [UUID] {
+        didSet {
+            let cleaned = Self.deduplicated(connectedNodeIDs, excluding: primaryNodeID)
+            if cleaned != connectedNodeIDs {
+                connectedNodeIDs = cleaned
+            }
+        }
+    }
     public var sessionIDs: [UUID]
     public var activeSessionID: UUID?
     public var activeEngine: String
+    public var primaryCLISessionRef: String?
+    public var terminalLinks: [WorkbenchBotTerminalLink]
+    public var messages: [WorkbenchBotMessage]
     public var policy: SessionAutonomyPolicy
     public var resumeTask: ScheduledResumeTask?
     public var lastCompletion: TaskCompletionSummary?
@@ -118,6 +137,25 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
     public var createdAtUnixMs: Int64
     public var updatedAtUnixMs: Int64
 
+    /// Ordered deduplicated list of all execution nodes (`[primaryNodeID] + connectedNodeIDs`).
+    public var allNodeIDs: [UUID] {
+        [primaryNodeID] + connectedNodeIDs
+    }
+
+    /// Backwards-compatible computed view over `[primaryNodeID] + connectedNodeIDs`.
+    public var targetNodeIDs: [UUID] {
+        get { allNodeIDs }
+        set {
+            let dedup = Self.deduplicated(newValue)
+            if let first = dedup.first {
+                primaryNodeID = first
+                connectedNodeIDs = Array(dedup.dropFirst())
+            } else {
+                connectedNodeIDs = []
+            }
+        }
+    }
+
     public init(
         id: UUID = UUID(),
         name: String,
@@ -125,10 +163,16 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         currentStep: String = "",
         spriteID: PixelSpriteID = .mint,
         status: WorkbenchBotStatus = .idle,
+        primaryNodeID: UUID? = nil,
+        workingDirectory: String = "~",
+        connectedNodeIDs: [UUID] = [],
         targetNodeIDs: [UUID] = [],
         sessionIDs: [UUID] = [],
         activeSessionID: UUID? = nil,
         activeEngine: String = "auto",
+        primaryCLISessionRef: String? = nil,
+        terminalLinks: [WorkbenchBotTerminalLink] = [],
+        messages: [WorkbenchBotMessage] = [],
         policy: SessionAutonomyPolicy? = nil,
         resumeTask: ScheduledResumeTask? = nil,
         lastCompletion: TaskCompletionSummary? = nil,
@@ -144,7 +188,17 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         self.currentStep = currentStep.trimmingCharacters(in: .whitespacesAndNewlines)
         self.spriteID = spriteID.canonicalBuiltInID()
         self.status = status
-        self.targetNodeIDs = Self.deduplicated(targetNodeIDs)
+
+        let dedupLegacy = Self.deduplicated(targetNodeIDs)
+        let resolvedPrimary = primaryNodeID ?? dedupLegacy.first ?? Self.defaultLocalNodeID
+        let rawConnected = primaryNodeID != nil
+            ? connectedNodeIDs + dedupLegacy
+            : connectedNodeIDs + Array(dedupLegacy.dropFirst())
+        self.primaryNodeID = resolvedPrimary
+        let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.workingDirectory = trimmedDir.isEmpty ? "~" : trimmedDir
+        self.connectedNodeIDs = Self.deduplicated(rawConnected, excluding: resolvedPrimary)
+
         let dedupSessions = Self.deduplicated(sessionIDs)
         self.sessionIDs = dedupSessions
         if let activeSessionID, dedupSessions.contains(activeSessionID) {
@@ -153,6 +207,10 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
             self.activeSessionID = dedupSessions.first
         }
         self.activeEngine = Self.normalizedEngine(activeEngine)
+        let trimmedRef = primaryCLISessionRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.primaryCLISessionRef = (trimmedRef?.isEmpty == false) ? trimmedRef : nil
+        self.terminalLinks = Self.deduplicatedTerminalLinks(terminalLinks)
+        self.messages = Self.sanitizedMessages(messages)
         self.policy = policy ?? SessionAutonomyPolicy(
             sessionId: id.uuidString.lowercased(),
             approvalMode: nil,
@@ -170,6 +228,81 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         self.updatedAtUnixMs = updatedAtUnixMs ?? createdAtUnixMs
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, goal, currentStep, spriteID, status
+        case primaryNodeID, workingDirectory, connectedNodeIDs, targetNodeIDs
+        case sessionIDs, activeSessionID, activeEngine
+        case primaryCLISessionRef, terminalLinks, messages
+        case policy, resumeTask, lastCompletion, steps
+        case hasUnreadCompletion, isPinned, createdAtUnixMs, updatedAtUnixMs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try c.decode(UUID.self, forKey: .id)
+        let created = try c.decodeIfPresent(Int64.self, forKey: .createdAtUnixMs) ?? Self.nowUnixMs()
+        let updated = try c.decodeIfPresent(Int64.self, forKey: .updatedAtUnixMs) ?? created
+        let explicitPrimary = try c.decodeIfPresent(UUID.self, forKey: .primaryNodeID)
+        let explicitConnected = try c.decodeIfPresent([UUID].self, forKey: .connectedNodeIDs) ?? []
+        let legacyTargets = try c.decodeIfPresent([UUID].self, forKey: .targetNodeIDs) ?? []
+
+        self.init(
+            id: id,
+            name: try c.decode(String.self, forKey: .name),
+            goal: try c.decodeIfPresent(String.self, forKey: .goal) ?? "",
+            currentStep: try c.decodeIfPresent(String.self, forKey: .currentStep) ?? "",
+            spriteID: try c.decodeIfPresent(PixelSpriteID.self, forKey: .spriteID) ?? .mint,
+            status: try c.decodeIfPresent(WorkbenchBotStatus.self, forKey: .status) ?? .idle,
+            primaryNodeID: explicitPrimary,
+            workingDirectory: try c.decodeIfPresent(String.self, forKey: .workingDirectory) ?? "~",
+            connectedNodeIDs: explicitConnected,
+            targetNodeIDs: legacyTargets,
+            sessionIDs: try c.decodeIfPresent([UUID].self, forKey: .sessionIDs) ?? [],
+            activeSessionID: try c.decodeIfPresent(UUID.self, forKey: .activeSessionID),
+            activeEngine: try c.decodeIfPresent(String.self, forKey: .activeEngine) ?? "auto",
+            primaryCLISessionRef: try c.decodeIfPresent(String.self, forKey: .primaryCLISessionRef),
+            terminalLinks: try c.decodeIfPresent([WorkbenchBotTerminalLink].self, forKey: .terminalLinks) ?? [],
+            messages: try c.decodeIfPresent([WorkbenchBotMessage].self, forKey: .messages) ?? [],
+            policy: try c.decodeIfPresent(SessionAutonomyPolicy.self, forKey: .policy),
+            resumeTask: try c.decodeIfPresent(ScheduledResumeTask.self, forKey: .resumeTask),
+            lastCompletion: try c.decodeIfPresent(TaskCompletionSummary.self, forKey: .lastCompletion),
+            steps: try c.decodeIfPresent([WorkbenchBotStep].self, forKey: .steps) ?? [],
+            hasUnreadCompletion: try c.decodeIfPresent(Bool.self, forKey: .hasUnreadCompletion) ?? false,
+            isPinned: try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false,
+            createdAtUnixMs: created,
+            updatedAtUnixMs: updated
+        )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(goal, forKey: .goal)
+        try c.encode(currentStep, forKey: .currentStep)
+        try c.encode(spriteID, forKey: .spriteID)
+        try c.encode(status, forKey: .status)
+        try c.encode(primaryNodeID, forKey: .primaryNodeID)
+        try c.encode(workingDirectory, forKey: .workingDirectory)
+        try c.encode(connectedNodeIDs, forKey: .connectedNodeIDs)
+        try c.encode(sessionIDs, forKey: .sessionIDs)
+        try c.encodeIfPresent(activeSessionID, forKey: .activeSessionID)
+        try c.encode(activeEngine, forKey: .activeEngine)
+        try c.encodeIfPresent(primaryCLISessionRef, forKey: .primaryCLISessionRef)
+        try c.encode(terminalLinks, forKey: .terminalLinks)
+        try c.encode(Self.sanitizedMessages(messages), forKey: .messages)
+        try c.encode(policy, forKey: .policy)
+        try c.encodeIfPresent(resumeTask, forKey: .resumeTask)
+        try c.encodeIfPresent(lastCompletion, forKey: .lastCompletion)
+        try c.encode(steps, forKey: .steps)
+        try c.encode(hasUnreadCompletion, forKey: .hasUnreadCompletion)
+        try c.encode(isPinned, forKey: .isPinned)
+        try c.encode(createdAtUnixMs, forKey: .createdAtUnixMs)
+        try c.encode(updatedAtUnixMs, forKey: .updatedAtUnixMs)
+    }
+
+    // MARK: - Formatting & Sorting
+
     public static func nowUnixMs(_ date: Date = Date()) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000.0).rounded())
     }
@@ -182,20 +315,12 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
     /// Maps Bot status cleanly to its `PixelSpritePose` (`0% CPU` static except `.working`).
     public var spritePose: PixelSpritePose {
         switch status {
-        case .working:
-            return .working
-        case .pausedQuota:
-            return .pausedQuota
-        case .waitingApproval:
-            return .waiting
-        case .completed:
-            return hasUnreadCompletion ? .completed : .idle
-        case .idle:
-            return .idle
-        case .failed:
-            return .waiting
-        case .archived:
-            return .offline
+        case .working: return .working
+        case .pausedQuota: return .pausedQuota
+        case .waitingApproval, .failed: return .waiting
+        case .completed: return hasUnreadCompletion ? .completed : .idle
+        case .idle: return .idle
+        case .archived: return .offline
         }
     }
 
@@ -211,24 +336,18 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         timeZone: TimeZone = .current
     ) -> String {
         if status == .pausedQuota {
-            if let clock = formattedResumeClock(timeZone: timeZone) {
-                return "\(clock) 自动续跑"
-            }
-            if let countdown = formattedResumeCountdown(now: now) {
-                return "\(countdown) 后自动续跑"
-            }
+            if let clock = formattedResumeClock(timeZone: timeZone) { return "\(clock) 自动续跑" }
+            if let countdown = formattedResumeCountdown(now: now) { return "\(countdown) 后自动续跑" }
             return "等待额度重置"
         }
-        if status == .completed, hasUnreadCompletion {
-            if let summary = lastCompletion?.summary.trimmingCharacters(in: .whitespacesAndNewlines),
-               !summary.isEmpty {
-                return summary
-            }
+        if status == .completed, hasUnreadCompletion,
+           let summary = lastCompletion?.summary.trimmingCharacters(in: .whitespacesAndNewlines),
+           !summary.isEmpty {
+            return summary
         }
         let step = currentStep.trimmingCharacters(in: .whitespacesAndNewlines)
         if !step.isEmpty { return step }
-        if let cmd = activeForegroundCommand?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !cmd.isEmpty {
+        if let cmd = activeForegroundCommand?.trimmingCharacters(in: .whitespacesAndNewlines), !cmd.isEmpty {
             return cmd
         }
         return name.isEmpty ? "Bot" : name
@@ -243,11 +362,11 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
 
     /// Concise tertiary machine label for the bottom-right of the sidebar Bot row (NO pill chrome).
     public func machineSummary(nodeNameResolver: (UUID) -> String?) -> String {
-        if targetNodeIDs.count > 1 {
-            return "\(targetNodeIDs.count) 台机"
+        let nodes = allNodeIDs
+        if nodes.count > 1 {
+            return "\(nodes.count) 台机"
         }
-        if let first = targetNodeIDs.first,
-           let resolved = nodeNameResolver(first)?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if let resolved = nodeNameResolver(primaryNodeID)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !resolved.isEmpty {
             return resolved
         }
@@ -267,13 +386,12 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
     /// Compact countdown (`2h14m`, `18m`, `即将`) for a queued quota resume task.
     public func formattedResumeCountdown(now: Date = Date()) -> String? {
         guard let task = resumeTask, task.resumeAtUnixMs > 0 else { return nil }
-        let nowMs = Self.nowUnixMs(now)
         let dummyWindow = AgentQuotaWindow(
             windowMinutes: AgentQuotaWindow.fiveHourMinutes,
             remainingFraction: 0,
             resetAtUnixMs: task.resumeAtUnixMs
         )
-        guard let formatted = dummyWindow?.formattedResetCountdown(nowUnixMs: nowMs) else { return nil }
+        guard let formatted = dummyWindow?.formattedResetCountdown(nowUnixMs: Self.nowUnixMs(now)) else { return nil }
         return formatted == "now" ? "即将" : formatted
     }
 
@@ -294,6 +412,8 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         case "claude": return "Claude"
         case "codex": return "Codex"
         case "gemini": return "Gemini"
+        case "agy": return "agy"
+        case "opencode": return "OpenCode"
         default: return "自动"
         }
     }
@@ -304,6 +424,8 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         case "claude": return .claude
         case "codex": return .codex
         case "gemini": return .gemini
+        case "agy": return .agy
+        case "opencode": return .opencode
         default: return nil
         }
     }
@@ -320,13 +442,37 @@ public struct WorkbenchBot: Identifiable, Codable, Equatable, Hashable, Sendable
         }
     }
 
-    private static func deduplicated(_ ids: [UUID]) -> [UUID] {
+    private static func deduplicated(_ ids: [UUID], excluding excluded: UUID? = nil) -> [UUID] {
         var seen = Set<UUID>()
+        if let excluded { seen.insert(excluded) }
         var result: [UUID] = []
         result.reserveCapacity(ids.count)
         for id in ids where seen.insert(id).inserted {
             result.append(id)
         }
         return result
+    }
+
+    private static func deduplicatedTerminalLinks(_ links: [WorkbenchBotTerminalLink]) -> [WorkbenchBotTerminalLink] {
+        var order: [UUID] = []
+        var bySession: [UUID: WorkbenchBotTerminalLink] = [:]
+        for link in links {
+            if bySession[link.sessionID] == nil {
+                order.append(link.sessionID)
+            }
+            bySession[link.sessionID] = link
+        }
+        var result = order.compactMap { bySession[$0] }
+        if let lastPrimaryIdx = result.lastIndex(where: { $0.isPrimary }) {
+            for idx in result.indices where idx != lastPrimaryIdx {
+                result[idx].isPrimary = false
+            }
+        }
+        return result
+    }
+
+    private static func sanitizedMessages(_ raw: [WorkbenchBotMessage]) -> [WorkbenchBotMessage] {
+        let slice = raw.count > maxPersistedMessages ? raw.suffix(maxPersistedMessages) : raw[...]
+        return slice.map { $0.redacted(maxExcerptCharacters: maxExcerptCharacters) }
     }
 }

@@ -3,7 +3,7 @@ import Foundation
 
 /// Envelope persisted on disk inside `workbench_bots.json` for forward-compatible schema evolution.
 public struct WorkbenchBotSnapshotEnvelope: Codable, Equatable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var savedAtUnixMs: Int64
@@ -39,7 +39,7 @@ public enum WorkbenchBotPersistenceError: Error, LocalizedError, Equatable, Send
 /// Supports custom injectable `fileURL` for deterministic unit tests and refuses symlink writes.
 public struct WorkbenchBotPersistence: Sendable {
     public static let defaultFileName = "workbench_bots.json"
-    public static let maxFileBytes = 8 * 1024 * 1024
+    public static let maxFileBytes = 16 * 1024 * 1024
 
     public let fileURL: URL
 
@@ -73,10 +73,17 @@ public struct WorkbenchBotPersistence: Sendable {
         let data = try Data(contentsOf: fileURL)
         guard !data.isEmpty else { return [] }
         let decoder = JSONDecoder()
+        let decoded: [WorkbenchBot]
         if let envelope = try? decoder.decode(WorkbenchBotSnapshotEnvelope.self, from: data) {
-            return envelope.bots
+            decoded = envelope.bots
+        } else {
+            decoded = try decoder.decode([WorkbenchBot].self, from: data)
         }
-        return try decoder.decode([WorkbenchBot].self, from: data)
+        return decoded.map { bot in
+            var copy = bot
+            copy.clearTransientStreamingState()
+            return copy
+        }
     }
 
     /// Atomically writes `bots` with `0600` file permissions inside a `0700` parent directory.
@@ -98,9 +105,14 @@ public struct WorkbenchBotPersistence: Sendable {
             throw WorkbenchBotPersistenceError.symlinkParentOrTarget(fileURL.path)
         }
 
+        let sanitizedBots = bots.map { bot in
+            var copy = bot
+            copy.clearTransientStreamingState()
+            return copy
+        }
         let envelope = WorkbenchBotSnapshotEnvelope(
             savedAtUnixMs: WorkbenchBot.nowUnixMs(now),
-            bots: bots
+            bots: sanitizedBots
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
