@@ -2,10 +2,13 @@ import SSHMonCore
 import SwiftUI
 
 extension WorkbenchRootView {
+    static let minimumBotSplitStageWidth: CGFloat = 860
+
     func mainStage(
         bot: WorkbenchBot?,
         orchStore: OrchestrationWorkbenchStore,
         sidebarShown: Bool,
+        stageWidth: CGFloat,
         stageHeight: CGFloat
     ) -> some View {
         let activeNodePressure = WorkbenchHandoffBanner.matchingPressure(
@@ -23,40 +26,11 @@ extension WorkbenchRootView {
         )
         let healthy = quotaCoordinator.healthyEngines(excluding: bot?.activeEngine)
         let suggestedAlt = bot.map { botStore.suggestedAlternateEngine(for: $0, healthyEngines: healthy) }
+        let canSplit = stageWidth >= Self.minimumBotSplitStageWidth
 
         return VStack(spacing: 0) {
             if let bot {
-                WorkbenchBotHeaderBar(
-                    bot: bot,
-                    machineTabs: buildMachineTabs(for: bot),
-                    availableNodes: nodes,
-                    onSelectSession: { sid in
-                        model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
-                    },
-                    onAttachNode: { nodeID in
-                        botStore.attachNode(nodeID, to: bot.id)
-                        model.selectWorkbenchBot(bot.id, in: ownerWindow)
-                    },
-                    onOpenStepsGraph: {
-                        model.openWorkbenchOrchestration(.dagCanvas)
-                    },
-                    onOpenDiff: {
-                        model.openWorkbenchCompanionTab(activeNode.isLocal ? .diff : .timeline, in: ownerWindow)
-                    },
-                    onArchiveBot: {
-                        botStore.archiveBot(bot.id)
-                        if state.selectedBotID == bot.id { state.selectedBotID = nil }
-                    },
-                    onRetryNow: {
-                        botStore.retryBotNow(bot.id)
-                    },
-                    onSwitchEngine: { engine in
-                        botStore.switchBotEngineNow(bot.id, to: engine)
-                    },
-                    onCancelResume: {
-                        botStore.cancelResumeTask(bot.id)
-                    }
-                )
+                botHeader(for: bot, canSplit: canSplit)
             }
 
             if handoffActive {
@@ -87,7 +61,7 @@ extension WorkbenchRootView {
                 }
             }
 
-            if let banner = inlineReconnectBanner {
+            if bot == nil || !state.botStageMode.isConversation, let banner = inlineReconnectBanner {
                 WorkbenchTerminalInlineReconnectBanner(
                     message: banner.message,
                     isError: banner.isError,
@@ -95,44 +69,15 @@ extension WorkbenchRootView {
                 )
             }
 
-            terminalCanvasSlot(bot: bot)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
             if let bot {
-                if state.botComposerVisible {
-                    WorkbenchBotInstructionBar(
-                        bot: bot,
-                        globalDefaults: botStore.globalDefaults,
-                        focusRevision: state.botComposerFocusRevision,
-                        onSend: { text in
-                            _ = botStore.dispatchInstruction(
-                                text,
-                                for: bot.id,
-                                preferredNodeID: activeNode.id,
-                                directory: activeWorkingDirectory
-                            )
-                            model.selectWorkbenchBot(bot.id, in: ownerWindow)
-                        },
-                        onChangeApprovalMode: { mode in
-                            botStore.updateApprovalMode(mode, for: bot.id)
-                        },
-                        onChangeQuotaStrategy: { strategy in
-                            botStore.updateQuotaStrategy(strategy, for: bot.id)
-                        },
-                        onChangePreferredEngine: { engine in
-                            botStore.updateQuotaStrategy(
-                                bot.policy.quotaStrategy,
-                                preferredEngine: engine,
-                                for: bot.id
-                            )
-                            botStore.updateActiveEngine(engine, for: bot.id)
-                        },
-                        onCollapse: {
-                            state.botComposerVisible = false
-                        }
-                    )
-                }
-            } else if state.terminalCmdKBarVisible || state.pinTerminalAIBar {
+                botMainBody(bot: bot, stageWidth: stageWidth, canSplit: canSplit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                terminalCanvasSlot(sessionID: activeSessionItem?.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            if bot == nil && (state.terminalCmdKBarVisible || state.pinTerminalAIBar) {
                 WorkbenchTerminalSummonBar(
                     nodeName: activeNode.name,
                     workingDirectory: activeWorkingDirectory,
@@ -143,19 +88,16 @@ extension WorkbenchRootView {
                             goal: goal,
                             nodeID: activeNode.id,
                             directory: activeWorkingDirectory,
+                            existingSessionID: activeSessionItem?.id,
                             in: ownerWindow
                         )
                     },
                     onTogglePin: {
                         state.pinTerminalAIBar.toggle()
                         state.persistPinTerminalAIBar(to: model.defaults, isDemo: model.isDemo)
-                        if state.pinTerminalAIBar {
-                            state.terminalCmdKBarVisible = true
-                        }
+                        if state.pinTerminalAIBar { state.terminalCmdKBarVisible = true }
                     },
-                    onDismiss: {
-                        state.terminalCmdKBarVisible = false
-                    }
+                    onDismiss: { state.terminalCmdKBarVisible = false }
                 )
             }
 
@@ -191,38 +133,171 @@ extension WorkbenchRootView {
         }
     }
 
+    private func botHeader(for bot: WorkbenchBot, canSplit: Bool) -> some View {
+        WorkbenchBotHeaderBar(
+            bot: bot,
+            stageMode: state.botStageMode,
+            unreadConversationCount: botStore.unreadConversationCount(for: bot.id),
+            isSplitVisible: state.botSplitTerminalVisible && canSplit,
+            canSplit: canSplit,
+            machineTabs: buildMachineTabs(for: bot),
+            availableNodes: nodes,
+            detectedCLIsForNode: { botStore.detectedCLIs(for: $0) },
+            onProbeNode: { nid in
+                Task { @MainActor in await botStore.refreshDiscovery(for: nid) }
+            },
+            onSelectConversation: {
+                model.switchBotToConversation(botID: bot.id, in: ownerWindow)
+            },
+            onSelectSession: { sid in
+                model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
+            },
+            onOpenChildCLI: { draft in
+                let targetName = model.nodeName(for: draft.nodeID)
+                if let sid = botStore.openChildCLITerminal(
+                    for: bot.id,
+                    nodeID: draft.nodeID,
+                    engine: draft.engine,
+                    workingDirectory: draft.workingDirectory,
+                    initialPrompt: draft.initialPrompt,
+                    resumePrimaryRef: draft.resumePrimaryRef,
+                    nodeName: targetName
+                ) {
+                    model.switchBotActiveSession(botID: bot.id, sessionID: sid, in: ownerWindow)
+                }
+            },
+            onToggleSplit: {
+                model.toggleBotSplitTerminal(for: bot.id, in: ownerWindow)
+            },
+            onOpenStepsGraph: { model.openWorkbenchOrchestration(.dagCanvas) },
+            onOpenDiff: {
+                model.openWorkbenchCompanionTab(activeNode.isLocal ? .diff : .timeline, in: ownerWindow)
+            },
+            onRequestEditDirectory: { state.botDirectoryEditTargetID = bot.id },
+            onRequestRename: { state.botRenameTargetID = bot.id },
+            onArchiveBot: {
+                botStore.archiveBot(bot.id)
+                if state.selectedBotID == bot.id { state.selectedBotID = nil }
+            },
+            onRetryNow: { botStore.retryBotNow(bot.id) },
+            onSwitchEngine: { botStore.switchBotEngineNow(bot.id, to: $0) },
+            onCancelResume: { botStore.cancelResumeTask(bot.id) }
+        )
+    }
+
     @ViewBuilder
-    private func terminalCanvasSlot(bot: WorkbenchBot?) -> some View {
-        if let remoteSession = activeRemoteTerminal, let hostState = activeHostState {
+    private func botMainBody(bot: WorkbenchBot, stageWidth: CGFloat, canSplit: Bool) -> some View {
+        switch state.botStageMode {
+        case .conversation:
+            if state.botSplitTerminalVisible, canSplit,
+               let splitSID = bot.activeSessionID ?? bot.sessionIDs.first {
+                let leftWidth = max(380, floor(stageWidth * 0.52))
+                HStack(spacing: 0) {
+                    botConversationColumn(bot: bot, canSplit: canSplit)
+                        .frame(width: leftWidth)
+                        .clipped()
+                    AirTTYPalette.Border.divider.frame(width: 1)
+                    botChildTerminalPane(bot: bot, sessionID: splitSID, isSplitPane: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                }
+            } else {
+                botConversationColumn(bot: bot, canSplit: canSplit)
+            }
+
+        case .terminal(let sid):
+            if bot.sessionIDs.contains(sid) {
+                botChildTerminalPane(bot: bot, sessionID: sid, isSplitPane: false)
+            } else {
+                botConversationColumn(bot: bot, canSplit: canSplit)
+                    .onAppear { state.botStageMode = .conversation }
+            }
+        }
+    }
+
+    private func botConversationColumn(bot: WorkbenchBot, canSplit: Bool) -> some View {
+        let primaryName = model.nodeName(for: bot.primaryNodeID)
+        let primaryCLIs = botStore.detectedCLIs(for: bot.primaryNodeID)
+        return VStack(spacing: 0) {
+            WorkbenchBotConversationView(
+                bot: bot,
+                primaryNodeName: primaryName,
+                detectedCLIs: primaryCLIs,
+                isProbingPrimary: botStore.probingNodeIDs.contains(bot.primaryNodeID),
+                nodeNameResolver: { model.nodeName(for: $0) },
+                canSplit: canSplit,
+                onSendSuggestion: { text in
+                    _ = botStore.sendConversationMessage(text, for: bot.id)
+                },
+                onOpenInteractiveCLI: {
+                    model.openOrFocusBotChildCLI(botID: bot.id, openInSplit: false, in: ownerWindow)
+                },
+                onViewTerminal: { sid in
+                    model.openOrFocusBotChildCLI(botID: bot.id, preferredSessionID: sid, openInSplit: false, in: ownerWindow)
+                },
+                onSplitTerminal: { sid in
+                    model.openOrFocusBotChildCLI(botID: bot.id, preferredSessionID: sid, openInSplit: true, in: ownerWindow)
+                },
+                onOpenRemoteTerminal: {
+                    _ = model.workbenchRouter.openTerminal(for: bot.primaryNodeID, in: ownerWindow)
+                },
+                onRetryQuota: { botStore.retryBotNow(bot.id) },
+                onSwitchEngineQuota: { botStore.switchBotEngineNow(bot.id, to: $0) },
+                onCancelQuota: { botStore.cancelResumeTask(bot.id) },
+                onOpenDiff: {
+                    model.openWorkbenchCompanionTab(activeNode.isLocal ? .diff : .timeline, in: ownerWindow)
+                },
+                onArchiveBot: {
+                    botStore.archiveBot(bot.id)
+                    if state.selectedBotID == bot.id { state.selectedBotID = nil }
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if state.botComposerVisible {
+                WorkbenchBotInstructionBar(
+                    bot: bot,
+                    primaryNodeName: primaryName,
+                    detectedCLIs: primaryCLIs,
+                    globalDefaults: botStore.globalDefaults,
+                    isRunningTurn: botStore.isRunningTurn(bot.id),
+                    focusRevision: state.botComposerFocusRevision,
+                    onSend: { text in
+                        _ = botStore.sendConversationMessage(text, for: bot.id)
+                    },
+                    onStop: { botStore.cancelActiveTurn(for: bot.id) },
+                    onChangeApprovalMode: { botStore.updateApprovalMode($0, for: bot.id) },
+                    onChangeQuotaStrategy: { botStore.updateQuotaStrategy($0, for: bot.id) },
+                    onChangePreferredEngine: { engine in
+                        botStore.updateQuotaStrategy(bot.policy.quotaStrategy, preferredEngine: engine, for: bot.id)
+                        botStore.updateActiveEngine(engine, for: bot.id)
+                    },
+                    onCollapse: { state.botComposerVisible = false }
+                )
+            }
+        }
+        .task(id: bot.primaryNodeID) {
+            await botStore.refreshDiscovery(for: bot.primaryNodeID)
+        }
+    }
+
+    @ViewBuilder
+    func terminalCanvasSlot(sessionID: UUID?) -> some View {
+        if let sid = sessionID, let remoteSession = model.session(byTabID: sid),
+           let hostState = model.states[remoteSession.server.id] {
             WorkbenchRemoteTerminalStageHost(
                 session: remoteSession,
                 hostState: hostState,
                 tabs: model.sessions(for: hostState.server.id),
                 availableServers: model.orderedDockServers,
-                toggleSFTP: {
-                    model.workbenchRouter.toggleInspectorTab(.files, in: ownerWindow)
-                },
-                selectTab: { tabID in
-                    model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: tabID, in: ownerWindow)
-                },
-                closeTab: { tabID in
-                    model.requestCloseWorkbenchRemoteTab(tabID, in: ownerWindow)
-                },
-                addSameServerTab: {
-                    model.workbenchRouter.openInstantShell(on: hostState.server.id, in: ownerWindow)
-                },
-                openTabInCurrentDirectory: { sourceID in
-                    model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow, fromSessionID: sourceID)
-                },
-                openServerTab: { serverID in
-                    model.selectWorkbenchNode(serverID, in: ownerWindow)
-                },
-                stepSession: { delta in
-                    model.workbenchRouter.stepActiveSession(by: delta, in: ownerWindow)
-                },
-                selectSessionIndex: { digit in
-                    model.workbenchRouter.selectSession(atShortcutIndex: digit, in: ownerWindow)
-                },
+                toggleSFTP: { model.workbenchRouter.toggleInspectorTab(.files, in: ownerWindow) },
+                selectTab: { model.selectWorkbenchSession(nodeID: hostState.server.id, sessionID: $0, in: ownerWindow) },
+                closeTab: { model.requestCloseWorkbenchRemoteTab($0, in: ownerWindow) },
+                addSameServerTab: { model.workbenchRouter.openInstantShell(on: hostState.server.id, in: ownerWindow) },
+                openTabInCurrentDirectory: { model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow, fromSessionID: $0) },
+                openServerTab: { model.selectWorkbenchNode($0, in: ownerWindow) },
+                stepSession: { model.workbenchRouter.stepActiveSession(by: $0, in: ownerWindow) },
+                selectSessionIndex: { model.workbenchRouter.selectSession(atShortcutIndex: $0, in: ownerWindow) },
                 connect: {
                     if let window = ownerWindow?.window ?? state.windowController?.window {
                         remoteSession.activate(in: window, focus: true)
@@ -230,35 +305,16 @@ extension WorkbenchRootView {
                 }
             )
             .equatable()
-        } else if let localPTY = activeLocalPTYSession {
+        } else if let sid = sessionID, let localPTY = model.localPTYSession(for: sid) {
             WorkbenchLocalTerminalPane(
                 activeSession: localPTY,
-                onRestartSession: {
-                    model.restartLocalPTYSession(localPTY.id)
-                }
+                onRestartSession: { model.restartLocalPTYSession(localPTY.id) }
             )
             .equatable()
-        } else if let bot {
-            let names = bot.targetNodeIDs.compactMap { nid in nodes.first(where: { $0.id == nid })?.name }
-            WorkbenchBotEmptyCanvasView(
-                bot: bot,
-                targetNodeNames: names,
-                onFocusComposer: {
-                    state.botComposerVisible = true
-                    state.botComposerFocusRevision &+= 1
-                },
-                onOpenFirstTerminal: {
-                    let target = bot.targetNodeIDs.first ?? activeNode.id
-                    botStore.attachNode(target, to: bot.id)
-                    model.selectWorkbenchBot(bot.id, in: ownerWindow)
-                }
-            )
         } else {
             WorkbenchPureTerminalEmptyView(
                 node: activeNode,
-                onOpenTerminal: {
-                    model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow)
-                }
+                onOpenTerminal: { model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow) }
             )
         }
     }
@@ -268,49 +324,12 @@ extension WorkbenchRootView {
             let pane = remote.splitContainer.displaySession
             if pane.tabState.status == .failed {
                 let detail = pane.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                return (
-                    detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)",
-                    true,
-                    { pane.start(focusOnConnect: true) }
-                )
+                return (detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)", true, { pane.start(focusOnConnect: true) })
             }
             if pane.canvasState.hasStarted && pane.tabState.status == .ended {
-                return (
-                    "\(activeNode.name) 终端会话已断开",
-                    false,
-                    { pane.start(focusOnConnect: true) }
-                )
+                return ("\(activeNode.name) 终端会话已断开", false, { pane.start(focusOnConnect: true) })
             }
         }
         return nil
-    }
-
-    private func buildMachineTabs(for bot: WorkbenchBot) -> [WorkbenchBotMachineTab] {
-        let selectedID = bot.activeSessionID ?? bot.sessionIDs.first
-        return bot.sessionIDs.compactMap { sid in
-            guard let nid = model.nodeID(forSessionID: sid) else { return nil }
-            let nodeName = nodes.first(where: { $0.id == nid })?.name ?? "终端"
-            var isRunning = false
-            var isCompleted = false
-            var isFailed = false
-            if let remote = model.session(byTabID: sid) {
-                isRunning = remote.tabActivityState == .runningCommand || remote.tabActivityState == .connecting
-                isCompleted = remote.splitContainer.anyCompletedUnreadTask || (!isRunning && remote.status == .connected)
-                isFailed = remote.status == .failed || remote.tabActivityState == .abnormal
-            } else if let local = sharedState.localSessions.first(where: { $0.id == sid }) {
-                isRunning = local.turnState == .working
-                isCompleted = local.turnState == .completed || local.hasCompletedUnreadTask
-                isFailed = local.turnState == .failed
-            }
-            return WorkbenchBotMachineTab(
-                id: sid,
-                nodeID: nid,
-                nodeName: nodeName,
-                isRunning: isRunning,
-                isCompleted: isCompleted,
-                isFailed: isFailed,
-                isSelected: sid == selectedID
-            )
-        }
     }
 }

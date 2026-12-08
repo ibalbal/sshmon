@@ -62,7 +62,7 @@ extension ApplicationDelegate {
     @objc func createNewWorkbenchBot(_ sender: Any?) {
         guard let model, !model.isUpdatingServers else { return }
         let target = keyWorkbenchController() ?? model.openPrimaryWorkbenchWindow(focus: true)
-        _ = model.createAndSelectWorkbenchBot(targetNodeID: target.state.selectedNodeID, in: target)
+        model.workbenchRouter.openCreateBotSheet(for: target.state.selectedNodeID, in: target)
     }
 
     @objc func toggleWorkbenchCommandBar(_ sender: Any?) {

@@ -56,6 +56,10 @@ extension WorkbenchBotStore {
         persistBestEffort(now: now)
     }
 
+    func syncPolicyOverrideIfNeeded(_ policy: SessionAutonomyPolicy) {
+        syncPolicyToDaemon(policy)
+    }
+
     private func syncPolicyToDaemon(_ policy: SessionAutonomyPolicy) {
         guard !isDemo, let ipcClient else { return }
         let isAllNil = policy.approvalMode == nil
@@ -136,16 +140,17 @@ extension WorkbenchBotStore {
         }
 
         let taskStatus: TaskResumeStatus = effective.quotaStrategy == .manual ? .pausedManual : .queued
+        let scheduledResumeAtMs: Int64 = effective.quotaStrategy == .manual ? 0 : resetAtMs
         let resumeTask = ScheduledResumeTask(
             id: "resume-\(bot.id.uuidString.lowercased().prefix(8))-\(nowMs)",
             sessionId: bot.id.uuidString.lowercased(),
-            nodeId: bot.targetNodeIDs.first?.uuidString.lowercased(),
+            nodeId: bot.primaryNodeID.uuidString.lowercased(),
             engine: exhaustedEngine,
             taskGoal: bot.goal,
             currentStep: bot.currentStep,
             reason: reason,
             status: taskStatus,
-            resumeAtUnixMs: resetAtMs,
+            resumeAtUnixMs: scheduledResumeAtMs,
             createdAtUnixMs: nowMs,
             updatedAtUnixMs: nowMs,
             attemptCount: 0,
@@ -153,6 +158,19 @@ extension WorkbenchBotStore {
         )
         bot.status = .pausedQuota
         bot.resumeTask = resumeTask
+        bot.appendMessage(WorkbenchBotMessage(
+            role: .quota,
+            title: "\(WorkbenchBot.engineDisplayName(exhaustedEngine)) 额度已耗尽",
+            text: effective.quotaStrategy == .manual
+                ? "已按当前 Bot 策略暂停，等待你手动重试或切换引擎继续。"
+                : "已排入自动续跑队列，额度重置后会自动恢复；你也可以立即重试或切换引擎继续。",
+            nodeID: bot.primaryNodeID,
+            sessionID: sessionID,
+            engine: exhaustedEngine,
+            status: .paused,
+            createdAtUnixMs: nowMs,
+            updatedAtUnixMs: nowMs
+        ))
         bot.updatedAtUnixMs = nowMs
         for sIdx in bot.steps.indices where bot.steps[sIdx].status == .running {
             bot.steps[sIdx].status = .paused
@@ -164,10 +182,103 @@ extension WorkbenchBotStore {
             bot: bot,
             engine: exhaustedEngine,
             reason: reason,
-            resetAtMs: resetAtMs,
+            resetAtMs: scheduledResumeAtMs,
             healthyEngines: healthyEngines
         )
         return bot
+    }
+
+    /// Routes a `.quotaLimitHit` event emitted directly by `BotCLIRunner` during a conversation turn.
+    func pauseBotForQuota(
+        botID: UUID,
+        engine: String,
+        resetAtUnixMs: Int64?,
+        message: String,
+        healthyEngines: [String],
+        now: Date = Date()
+    ) {
+        guard let idx = bots.firstIndex(where: { $0.id == botID }) else { return }
+        let nowMs = WorkbenchBot.nowUnixMs(now)
+        var bot = bots[idx]
+        let effective = bot.effectivePolicy(defaults: globalDefaults)
+        let concrete = BotCLIInvocationBuilder.resolveConcreteEngine(engine)
+        let resetAtMs = resetAtUnixMs ?? (nowMs + Int64(effective.fallbackBackoffSec) * 1000)
+
+        for mIdx in bot.messages.indices where bot.messages[mIdx].isStreaming {
+            bot.messages[mIdx].isStreaming = false
+            bot.messages[mIdx].status = .paused
+            bot.messages[mIdx].updatedAtUnixMs = nowMs
+        }
+
+        if effective.quotaStrategy == .failoverChain,
+           let nextEngine = pickNextHealthyEngine(
+               excluding: concrete,
+               order: effective.fallbackOrder,
+               preferredTarget: effective.targetFailoverEngine,
+               healthy: healthyEngines
+           ) {
+            bot.activeEngine = nextEngine
+            bot.status = .working
+            bot.resumeTask = nil
+            bot.currentStep = "已切至 \(WorkbenchBot.engineDisplayName(nextEngine)) 继续"
+            bot.appendMessage(WorkbenchBotMessage(
+                role: .quota,
+                title: "\(WorkbenchBot.engineDisplayName(concrete)) 额度耗尽，已自动切换至 \(WorkbenchBot.engineDisplayName(nextEngine))",
+                text: message,
+                nodeID: bot.primaryNodeID,
+                engine: nextEngine,
+                status: .completed,
+                createdAtUnixMs: nowMs,
+                updatedAtUnixMs: nowMs
+            ))
+            bot.updatedAtUnixMs = nowMs
+            bots[idx] = bot
+            persistBestEffort(now: now)
+            return
+        }
+
+        let taskStatus: TaskResumeStatus = effective.quotaStrategy == .manual ? .pausedManual : .queued
+        let scheduledResumeAtMs: Int64 = effective.quotaStrategy == .manual ? 0 : resetAtMs
+        bot.status = .pausedQuota
+        bot.resumeTask = ScheduledResumeTask(
+            id: "resume-\(bot.id.uuidString.lowercased().prefix(8))-\(nowMs)",
+            sessionId: bot.id.uuidString.lowercased(),
+            nodeId: bot.primaryNodeID.uuidString.lowercased(),
+            engine: concrete,
+            taskGoal: bot.goal,
+            currentStep: bot.currentStep,
+            reason: .rateLimit,
+            status: taskStatus,
+            resumeAtUnixMs: scheduledResumeAtMs,
+            createdAtUnixMs: nowMs,
+            updatedAtUnixMs: nowMs,
+            attemptCount: 0,
+            maxAttempts: effective.maxAutoRetries
+        )
+        bot.appendMessage(WorkbenchBotMessage(
+            role: .quota,
+            title: "\(WorkbenchBot.engineDisplayName(concrete)) 额度已耗尽",
+            text: message.isEmpty ? "等待额度重置后自动续跑。" : message,
+            nodeID: bot.primaryNodeID,
+            engine: concrete,
+            status: .paused,
+            createdAtUnixMs: nowMs,
+            updatedAtUnixMs: nowMs
+        ))
+        for sIdx in bot.steps.indices where bot.steps[sIdx].status == .running {
+            bot.steps[sIdx].status = .paused
+            bot.steps[sIdx].updatedAtUnixMs = nowMs
+        }
+        bot.updatedAtUnixMs = nowMs
+        bots[idx] = bot
+        persistBestEffort(now: now)
+        reportExhaustionToDaemon(
+            bot: bot,
+            engine: concrete,
+            reason: .rateLimit,
+            resetAtMs: scheduledResumeAtMs,
+            healthyEngines: healthyEngines
+        )
     }
 
     func retryBotNow(_ botID: UUID, now: Date = Date()) {

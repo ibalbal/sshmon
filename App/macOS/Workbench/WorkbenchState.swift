@@ -108,11 +108,33 @@ struct WorkbenchLaunchRequest: Equatable, Sendable {
     }
 }
 
+/// Active main-stage view mode when a `WorkbenchBot` is selected.
+enum WorkbenchBotStageMode: Equatable, Hashable, Sendable {
+    case conversation
+    case terminal(UUID)
+
+    var terminalSessionID: UUID? {
+        if case .terminal(let id) = self { return id }
+        return nil
+    }
+
+    var isConversation: Bool {
+        if case .conversation = self { return true }
+        return false
+    }
+}
+
 /// Pure `@Observable` state container for the unified macOS `Sidebar | MainStage | Inspector` shell.
 @MainActor
 @Observable
 final class WorkbenchState {
     var selectedBotID: UUID?
+    var botStageMode: WorkbenchBotStageMode = .conversation
+    var botSplitTerminalVisible = false
+    var createBotSheetPresented = false
+    var createBotInitialNodeID: UUID = WorkbenchNodeItem.localMacNodeID
+    var createBotInitialDirectory: String = "~"
+    var botDirectoryEditTargetID: UUID?
     var selectedNodeID: UUID = WorkbenchNodeItem.localMacNodeID
     var selectedSessionID: UUID?
     var sidebarVisible = true

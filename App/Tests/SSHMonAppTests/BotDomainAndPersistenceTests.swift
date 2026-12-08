@@ -81,8 +81,12 @@ final class BotDomainAndPersistenceTests: XCTestCase {
         let loaded = try persistence.load()
         XCTAssertEqual(loaded.count, 1)
         XCTAssertEqual(loaded[0], bot)
+        XCTAssertEqual(loaded[0].primaryNodeID, nodeA)
+        XCTAssertEqual(loaded[0].connectedNodeIDs, [nodeB])
+        XCTAssertEqual(loaded[0].workingDirectory, "~")
         XCTAssertEqual(loaded[0].targetNodeIDs, [nodeA, nodeB])
         XCTAssertEqual(loaded[0].sessionIDs, [sessA])
+        XCTAssertEqual(WorkbenchBot.supportedEngines, ["auto", "claude", "codex", "gemini", "agy", "opencode"])
 
         // Symlink target MUST be refused for both read and write.
         let outside = dir.appendingPathComponent("outside.json")
@@ -198,22 +202,33 @@ final class BotDomainAndPersistenceTests: XCTestCase {
         XCTAssertEqual(store.bot(id: targetID)?.status, .completed)
         XCTAssertTrue(store.bot(id: targetID)?.hasUnreadCompletion == true)
 
-        var delivered: [(UUID, String)] = []
-        let fakeSession = UUID()
-        store.onEnsureSession = { _, _ in fakeSession }
-        store.onDeliverInstruction = { sid, text in delivered.append((sid, text)); return true }
+        var deliveredToShell: [(UUID, String)] = []
+        var capturedPrompts: [(String, String)] = []
+        store.onDeliverInstruction = { sid, text in deliveredToShell.append((sid, text)); return true }
+        store.onCustomTurnStream = { _, engine, prompt, _ in
+            capturedPrompts.append((engine, prompt))
+            return AsyncStream { continuation in
+                continuation.yield(.assistantDelta(text: "已更新 CHANGELOG.md。"))
+                continuation.yield(.completed(summary: "已更新 CHANGELOG.md", exitCode: 0, cliSessionRef: "sess-1"))
+                continuation.finish()
+            }
+        }
 
         _ = store.dispatchInstruction("顺便把 changelog 也更新一下", for: targetID)
         let reused = store.bot(id: targetID)
         XCTAssertEqual(reused?.status, .working)
         XCTAssertEqual(reused?.hasUnreadCompletion, false)
-        XCTAssertEqual(reused?.activeSessionID, fakeSession)
-        XCTAssertEqual(delivered.count, 1)
-        XCTAssertEqual(delivered.first?.1, "顺便把 changelog 也更新一下")
+        XCTAssertEqual(reused?.primaryNodeID, WorkbenchNodeItem.localMacNodeID)
+        XCTAssertEqual(reused?.messages.first?.role, .user)
+        XCTAssertEqual(reused?.messages.first?.text, "顺便把 changelog 也更新一下")
+        XCTAssertEqual(reused?.messages.last?.role, .assistant)
+        XCTAssertTrue(reused?.messages.last?.isStreaming == true)
+        XCTAssertTrue(deliveredToShell.isEmpty, "Bot chat MUST NEVER paste raw Chinese prose into bare zsh")
 
-        // One-shot archive moves Bot out of activeBots.
+        // One-shot archive cancels turn and moves Bot out of activeBots.
         store.archiveBot(targetID)
         XCTAssertFalse(store.activeBots.contains(where: { $0.id == targetID }))
         XCTAssertTrue(store.archivedBots.contains(where: { $0.id == targetID }))
+        _ = capturedPrompts
     }
 }

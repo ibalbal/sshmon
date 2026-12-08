@@ -204,6 +204,7 @@ final class WorkbenchBrokerCoordinator {
                 )
                 touched = true
             }
+            state.botStore?.syncBrokerEvent(event, sessionID: sid)
         }
         if touched { state.localPTYRevision &+= 1 }
     }

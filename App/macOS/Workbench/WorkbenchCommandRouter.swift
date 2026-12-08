@@ -185,6 +185,16 @@ struct WorkbenchCommandRouter {
         model.presentWorkbenchQuickLauncher(for: resolvedNode, in: controller)
     }
 
+    func openCreateBotSheet(
+        for nodeID: UUID? = nil,
+        directory: String? = nil,
+        in preferred: WorkbenchWindowController? = nil
+    ) {
+        let controller = ensureWindow(preferred: preferred, focus: true)
+        let resolvedNode = nodeID ?? controller.state.selectedNodeID
+        model.presentCreateBotSheet(for: resolvedNode, directory: directory, in: controller)
+    }
+
     func openTabInCurrentDirectory(
         in preferred: WorkbenchWindowController? = nil,
         fromSessionID: UUID? = nil

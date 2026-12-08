@@ -41,10 +41,10 @@ struct WorkbenchRootView: View {
 
     var activeNode: WorkbenchNodeItem {
         if let bot = activeBot {
-            let sid = bot.activeSessionID ?? bot.sessionIDs.first
+            let sid = state.botStageMode.terminalSessionID
+                ?? (state.botSplitTerminalVisible ? (bot.activeSessionID ?? bot.sessionIDs.first) : nil)
             let targetNodeID = sid.flatMap { model.nodeID(forSessionID: $0) }
-                ?? bot.targetNodeIDs.first
-                ?? state.selectedNodeID
+                ?? bot.primaryNodeID
             if let match = nodes.first(where: { $0.id == targetNodeID }) {
                 return match
             }
@@ -240,7 +240,13 @@ struct WorkbenchRootView: View {
                     onSelectSession: { model.selectWorkbenchSession(nodeID: $0, sessionID: $1, in: ownerWindow) },
                     onCloseSession: { closeSession(nodeID: $0, sessionID: $1) },
                     onInstantNewShell: { model.workbenchRouter.openInstantShell(on: activeNode.id, in: ownerWindow) },
-                    onCreateNewBot: { _ = model.createAndSelectWorkbenchBot(targetNodeID: activeNode.id, in: ownerWindow) },
+                    onCreateNewBot: {
+                        model.presentCreateBotSheet(
+                            for: activeNode.id,
+                            directory: activeWorkingDirectory,
+                            in: ownerWindow
+                        )
+                    },
                     onNewTabInCurrentDirectory: { model.workbenchRouter.openTabInCurrentDirectory(in: ownerWindow) },
                     onNewWindow: { _ = model.workbenchRouter.openNewWorkbenchWindow(selecting: activeNode.id, focus: true) },
                     onOpenQuickLauncher: { model.presentWorkbenchQuickLauncher(for: activeNode.id, in: ownerWindow) },
@@ -270,6 +276,7 @@ struct WorkbenchRootView: View {
                         bot: currentBot,
                         orchStore: orchStore,
                         sidebarShown: cols.showSidebar,
+                        stageWidth: cols.terminalWidth,
                         stageHeight: bodyHeight
                     )
                     .frame(width: cols.terminalWidth, height: bodyHeight)
@@ -317,7 +324,10 @@ struct WorkbenchRootView: View {
             localTelemetrySampler.setActive(activeNode.isLocal)
             botStore.refreshGlobalDefaultsFromStorage()
             quotaCoordinator.start()
-            Task { @MainActor in await botStore.syncDefaultsFromDaemon() }
+            Task { @MainActor in
+                await botStore.syncDefaultsFromDaemon()
+                await botStore.refreshDiscovery(for: WorkbenchNodeItem.localMacNodeID)
+            }
         }
         .onDisappear { localTelemetrySampler.stop() }
         .onChange(of: activeNode.isLocal) { _, isLocal in

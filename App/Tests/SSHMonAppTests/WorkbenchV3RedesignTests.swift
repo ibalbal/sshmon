@@ -104,9 +104,22 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         reloadedState.loadPersistedLayoutIfNeeded(from: defaults, isDemo: false)
         XCTAssertTrue(reloadedState.pinTerminalAIBar)
 
-        // Inside a Bot stage, ⌘K restores & focuses the 36pt Bot instruction bar.
-        let bot = model.createAndSelectWorkbenchBot(goal: "检查磁盘空间")
+        // CreateBotSheet trigger pre-selects the active node and working directory without spawning bare Bots.
+        model.presentCreateBotSheet(for: WorkbenchNodeItem.localMacNodeID, directory: "~/projects")
+        XCTAssertTrue(state.createBotSheetPresented)
+        XCTAssertEqual(state.createBotInitialNodeID, WorkbenchNodeItem.localMacNodeID)
+        XCTAssertEqual(state.createBotInitialDirectory, "~/projects")
+        state.createBotSheetPresented = false
+
+        // Inside a Bot stage, default view is `.conversation` and ⌘K restores & focuses the composer.
+        model.workbenchBotStore.onCustomTurnStream = { _, _, _, _ in
+            AsyncStream { $0.finish() }
+        }
+        let bot = model.createAndSelectWorkbenchBot(workingDirectory: "~/projects", engine: "claude", goal: "检查磁盘空间")
         XCTAssertEqual(state.selectedBotID, bot.id)
+        XCTAssertEqual(state.botStageMode, .conversation)
+        XCTAssertEqual(bot.primaryNodeID, WorkbenchNodeItem.localMacNodeID)
+        XCTAssertEqual(bot.workingDirectory, "~/projects")
         state.botComposerVisible = false
         let prevRev = state.botComposerFocusRevision
         model.toggleWorkbenchCommandBar()
@@ -207,6 +220,19 @@ final class WorkbenchV3RedesignTests: XCTestCase {
         realCoord.ingestTerminalText(banner, agentKind: .claude, sessionID: sidFailover, immediate: true)
         XCTAssertEqual(store.bot(id: botFailover.id)?.status, .working)
         XCTAssertEqual(store.bot(id: botFailover.id)?.activeEngine, "codex")
+
+        // v3 Low fix #1: offline `.manual` strategy placeholder sets `resumeAtUnixMs == 0`.
+        let sidManual = UUID()
+        let botManual = store.createBot(
+            name: "Manual", goal: "手动排查",
+            primaryNodeID: WorkbenchNodeItem.localMacNodeID,
+            engine: "agy", initialSessionID: sidManual
+        )
+        store.updateQuotaStrategy(.manual, for: botManual.id)
+        realCoord.ingestTerminalText(banner, agentKind: .agy, sessionID: sidManual, immediate: true)
+        XCTAssertEqual(store.bot(id: botManual.id)?.status, .pausedQuota)
+        XCTAssertEqual(store.bot(id: botManual.id)?.resumeTask?.status, .pausedManual)
+        XCTAssertEqual(store.bot(id: botManual.id)?.resumeTask?.resumeAtUnixMs, 0)
     }
 
     func testSidebarMetricsMatchV3CompactDefaultsAnd760ptFloor() {

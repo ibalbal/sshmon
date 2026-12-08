@@ -22,6 +22,7 @@ struct WorkbenchInlineApprovalBar: View {
     let onDecision: (WorkbenchApprovalDecision) -> Void
 
     @Environment(\.controlActiveState) private var controlActiveState
+    @Environment(\.colorScheme) private var colorScheme
 
     private var isTierC: Bool { approval.riskTier == .tierC }
 
@@ -125,6 +126,33 @@ struct WorkbenchInlineApprovalBar: View {
                 .tint(MonitorColor.coral)
                 .controlSize(.small)
                 .disabled(expired)
+            } else if colorScheme == .light {
+                Button {
+                    onDecision(.allowOnce)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(MonitorColor.mint)
+                        Text("允许本次 \(Self.approveShortcutLabel)")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(MonitorColor.text)
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .background(
+                        MonitorColor.mint.opacity(controlActiveState == .key ? 0.16 : 0.12),
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(MonitorColor.mint.opacity(0.55), lineWidth: 0.9)
+                    }
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(Self.approveKey, modifiers: Self.approveModifiers)
+                .disabled(expired)
+                .opacity(expired ? 0.5 : 1)
             } else {
                 Button {
                     onDecision(.allowOnce)

@@ -43,6 +43,56 @@ struct WorkbenchRootSheetsModifier: ViewModifier {
                 .presentationBackground(.clear)
                 .withAppLanguageEnvironment()
             }
+            .sheet(isPresented: $state.createBotSheetPresented) {
+                let store = model.workbenchBotStore
+                CreateBotSheet(
+                    nodes: nodes,
+                    initialNodeID: state.createBotInitialNodeID,
+                    initialDirectory: state.createBotInitialDirectory,
+                    globalDefaults: store.globalDefaults,
+                    usedSprites: store.activeBots.map(\.spriteID),
+                    detectedCLIsForNode: { store.detectedCLIs(for: $0) },
+                    isProbingNode: { store.probingNodeIDs.contains($0) },
+                    onProbeNode: { nodeID in
+                        Task { @MainActor in await store.refreshDiscovery(for: nodeID) }
+                    },
+                    onCancel: { state.createBotSheetPresented = false },
+                    onCreate: { draft in
+                        state.createBotSheetPresented = false
+                        _ = model.createAndSelectWorkbenchBot(
+                            name: draft.name,
+                            targetNodeID: draft.primaryNodeID,
+                            workingDirectory: draft.workingDirectory,
+                            engine: draft.engine,
+                            spriteID: draft.spriteID,
+                            approvalMode: draft.approvalMode,
+                            quotaStrategy: draft.quotaStrategy,
+                            goal: draft.initialPrompt,
+                            in: ownerWindow
+                        )
+                    }
+                )
+                .withAppLanguageEnvironment()
+            }
+            .sheet(isPresented: Binding(
+                get: { state.botDirectoryEditTargetID != nil },
+                set: { if !$0 { state.botDirectoryEditTargetID = nil } }
+            )) {
+                if let targetID = state.botDirectoryEditTargetID,
+                   let bot = model.workbenchBotStore.bot(id: targetID) {
+                    WorkbenchBotDirectorySheet(
+                        nodeName: model.nodeName(for: bot.primaryNodeID),
+                        isLocalNode: bot.primaryNodeID == WorkbenchNodeItem.localMacNodeID,
+                        initialDirectory: bot.workingDirectory,
+                        onCancel: { state.botDirectoryEditTargetID = nil },
+                        onSave: { newDir in
+                            model.workbenchBotStore.updateWorkingDirectory(newDir, for: targetID)
+                            state.botDirectoryEditTargetID = nil
+                        }
+                    )
+                    .withAppLanguageEnvironment()
+                }
+            }
             .sheet(isPresented: Binding(
                 get: { state.botRenameTargetID != nil },
                 set: { if !$0 { state.botRenameTargetID = nil } }

@@ -18,9 +18,7 @@ extension AppModel {
             return nil
             #else
             guard !isDemo else { return nil }
-            if let conforming = meshController.client as? any AutonomyIPCClientProtocol {
-                return conforming
-            }
+            if let conforming = meshController.client as? any AutonomyIPCClientProtocol { return conforming }
             if !meshController.usesInProcessEngine {
                 return MeshIPCClient(socketPath: meshController.controlSocketPath)
             }
@@ -33,11 +31,46 @@ extension AppModel {
             ipcClient: autonomyIPC,
             isDemo: isDemo
         )
+        wireBotStoreCallbacks(store)
+        wb.botStore = store
+        return store
+    }
+
+    private func wireBotStoreCallbacks(_ store: WorkbenchBotStore) {
         store.onEnsureSession = { [weak self] nodeID, directory in
             self?.spawnOwnedBotSession(on: nodeID, directory: directory)
         }
+        store.onSpawnChildTerminal = { [weak self] nodeID, directory, engine, command in
+            self?.spawnOwnedBotSession(on: nodeID, directory: directory, engine: engine, command: command)
+        }
         store.onDeliverInstruction = { [weak self] sessionID, instruction in
             self?.deliverInstruction(instruction, toSessionID: sessionID) ?? false
+        }
+        store.onRunRemoteShell = { [weak self] nodeID, shellCommand in
+            guard let self else { throw SSHError.localPreparationFailed("应用上下文已释放。") }
+            return try await self.executeBotRemoteShell(on: nodeID, script: shellCommand, timeout: 300)
+        }
+        store.onRunRemoteProbe = { [weak self] nodeID, probeCommand in
+            guard let self else { throw SSHError.localPreparationFailed("应用上下文已释放。") }
+            let result = try await self.executeBotRemoteShell(on: nodeID, script: probeCommand, timeout: 12)
+            return result.stdout
+        }
+        store.onFetchBrokerEnv = { [weak self] sessionID, workspaceRoot in
+            guard let self, !self.isDemo, !self.meshController.usesInProcessEngine else { return [:] }
+            return await self.workbenchBrokerCoordinator.fetchSessionEnv(
+                sessionID: sessionID, workspaceRoot: workspaceRoot, timeout: 0.2
+            )
+        }
+        store.onCaptureTerminalExcerpt = { [weak self] sessionID in
+            self?.captureSanitizedTerminalExcerpt(for: sessionID)
+        }
+        store.onIsViewingConversation = { [weak self] botID in
+            guard let self else { return false }
+            let states = self.workbenchState.windowControllers.map(\.state) + [self.workbenchState]
+            return states.contains { $0.selectedBotID == botID && $0.botStageMode.isConversation }
+        }
+        store.onHealthyEngines = { [weak self] excluded in
+            self?.workbenchQuotaCoordinator.healthyEngines(excluding: excluded) ?? []
         }
         store.onDidPromoteSession = { [weak self] sessionID in
             guard let self else { return }
@@ -46,12 +79,9 @@ extension AppModel {
             }
             self.notifyWorkspaceSessionsChanged()
         }
-        wb.botStore = store
-        return store
     }
 
     /// Lazy shared `WorkbenchQuotaCoordinator` (60s local Codex JSONL + daemon IPC + passive parser).
-    /// Seeds realistic sample dual-window snapshots ONLY when `isDemo == true`.
     var workbenchQuotaCoordinator: WorkbenchQuotaCoordinator {
         let wb = workbenchState
         if let existing = wb.quotaCoordinator { return existing }
@@ -60,9 +90,7 @@ extension AppModel {
             return nil
             #else
             guard !isDemo else { return nil }
-            if let ipc = meshController.client as? MeshIPCClient {
-                return ipc
-            }
+            if let ipc = meshController.client as? MeshIPCClient { return ipc }
             if !meshController.usesInProcessEngine {
                 return MeshIPCClient(socketPath: meshController.controlSocketPath)
             }
@@ -73,116 +101,76 @@ extension AppModel {
         coordinator.onQuotaExhausted = { [weak self] sessionID, snapshot, healthyEngines in
             guard let self else { return }
             _ = self.workbenchBotStore.handleQuotaExhausted(
-                sessionID: sessionID,
-                snapshot: snapshot,
-                healthyEngines: healthyEngines
+                sessionID: sessionID, snapshot: snapshot, healthyEngines: healthyEngines
             )
             self.notifyWorkspaceSessionsChanged()
         }
-        if isDemo {
-            coordinator.seedDemoSnapshots()
-        }
+        if isDemo { coordinator.seedDemoSnapshots() }
         wb.quotaCoordinator = coordinator
         return coordinator
     }
 
-    /// Looks up the execution node hosting a given terminal session UUID (local or remote).
     func nodeID(forSessionID sessionID: UUID) -> UUID? {
         if workbenchState.localSessions.contains(where: { $0.id == sessionID }) {
             return WorkbenchNodeItem.localMacNodeID
         }
-        if let remote = session(byTabID: sessionID) {
-            return remote.server.id
-        }
-        return nil
+        return session(byTabID: sessionID)?.server.id
     }
 
-    /// Spawns a real PTY session scoped inside a Bot (without clearing `selectedBotID`).
-    @discardableResult
-    func spawnOwnedBotSession(on nodeID: UUID, directory: String? = nil) -> UUID? {
-        installDefaultWorkbenchHooksIfNeeded()
-        let dir = directory?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedDir = (dir?.isEmpty == false) ? dir! : "~"
-        let request = WorkbenchLaunchRequest(
-            nodeID: nodeID,
-            directory: resolvedDir,
-            preset: .loginShell,
-            customCommand: ""
-        )
-        let shared = workbenchState
-        if nodeID == WorkbenchNodeItem.localMacNodeID {
-            if let spawnedID = shared.onSpawnLocalPTYSession?(request) {
-                return spawnedID
+    func nodeName(for nodeID: UUID) -> String {
+        if nodeID == WorkbenchNodeItem.localMacNodeID { return "This Mac" }
+        return states[nodeID]?.server.name ?? servers.first(where: { $0.id == nodeID })?.name ?? "远端节点"
+    }
+
+    // MARK: - Navigation, Sheet Trigger & Hybrid Stage Mode
+
+    func presentCreateBotSheet(
+        for nodeID: UUID? = nil,
+        directory: String? = nil,
+        in controller: WorkbenchWindowController? = nil
+    ) {
+        let resolvedController = controller ?? workbenchWindowController
+        let wb = resolvedController?.state ?? workbenchState
+        let targetNode = nodeID ?? wb.selectedNodeID
+        let cleanDir = directory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        wb.createBotInitialNodeID = targetNode
+        wb.createBotInitialDirectory = (cleanDir?.isEmpty == false) ? cleanDir! : "~"
+        wb.createBotSheetPresented = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.workbenchBotStore.refreshDiscovery(for: WorkbenchNodeItem.localMacNodeID)
+            if targetNode != WorkbenchNodeItem.localMacNodeID {
+                await self.workbenchBotStore.refreshDiscovery(for: targetNode)
             }
-            let item = WorkbenchSessionItem(
-                id: UUID(),
-                nodeID: WorkbenchNodeItem.localMacNodeID,
-                title: "zsh",
-                directory: resolvedDir,
-                statusText: isDemo ? "演示模式（本地终端预览）" : "本地终端已就绪",
-                isConnected: true,
-                isDetached: false,
-                hasUnreadOutput: false,
-                isLocalScaffold: true,
-                launchCommand: nil,
-                agentKind: nil,
-                turnState: .idle,
-                pendingApproval: nil
-            )
-            shared.localSessions.append(item)
-            shared.localPTYRevision &+= 1
-            return item.id
         }
-        guard states[nodeID] != nil,
-              let created = createAdditionalTerminalSession(for: nodeID) else {
-            return nil
-        }
-        if resolvedDir != "~" {
-            created.queueInitialDirectory(resolvedDir)
-        }
-        if isDemo {
-            created.showPreview()
-        }
-        notifyWorkspaceSessionsChanged()
-        return created.id
     }
 
-    /// Sends a sanitized single/multi-line instruction string into a specific Bot terminal session.
-    @discardableResult
-    func deliverInstruction(_ rawText: String, toSessionID sessionID: UUID) -> Bool {
-        let safe = DiffAgentNoteFormatter.sanitizeForTerminal(rawText, allowNewlines: false)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !safe.isEmpty else { return false }
-        if let pty = localPTYSession(for: sessionID), pty.isRunning, pty.isConnected, !pty.isDemo,
-           pty.terminal.acceptsShellInput {
-            return WorkbenchReviewPaste.deliver(safe, to: pty.terminal)
-        }
-        if let remote = session(byTabID: sessionID) {
-            let target = remote.splitContainer.displaySession
-            guard target.status == .connected, !target.isDemo, target.terminal.acceptsShellInput else {
-                return false
-            }
-            return WorkbenchReviewPaste.deliver(safe, to: target.terminal)
-        }
-        return false
-    }
-
-    // MARK: - Navigation & Unified Actions
-
-    func selectWorkbenchBot(_ botID: UUID, in controller: WorkbenchWindowController? = nil) {
+    func selectWorkbenchBot(
+        _ botID: UUID,
+        stageMode: WorkbenchBotStageMode = .conversation,
+        in controller: WorkbenchWindowController? = nil
+    ) {
         let resolvedController = controller ?? workbenchWindowController
         let wb = resolvedController?.state ?? workbenchState
         let store = workbenchBotStore
         guard let bot = store.bot(id: botID) else { return }
 
-        store.markRead(botID)
         wb.selectedBotID = botID
+        wb.botStageMode = stageMode
         wb.botComposerVisible = true
         wb.terminalCmdKBarVisible = false
 
+        if stageMode.isConversation {
+            store.markRead(botID)
+        }
+
         let visibleWin = (resolvedController?.window.isVisible == true) ? resolvedController?.window : nil
-        if let sid = bot.activeSessionID ?? bot.sessionIDs.first,
-           let hostNodeID = nodeID(forSessionID: sid) {
+        let activePTYSessionID: UUID? = switch stageMode {
+        case .terminal(let sid): sid
+        case .conversation: wb.botSplitTerminalVisible ? (bot.activeSessionID ?? bot.sessionIDs.first) : nil
+        }
+
+        if let sid = activePTYSessionID, let hostNodeID = nodeID(forSessionID: sid) {
             wb.selectedNodeID = hostNodeID
             wb.selectedSessionID = sid
             let isLocal = (hostNodeID == WorkbenchNodeItem.localMacNodeID)
@@ -190,67 +178,125 @@ extension AppModel {
             if isLocal {
                 syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
                 syncWorkbenchPresentedSFTP(for: nil, in: wb)
+                if !stageMode.isConversation { localPTYSession(for: sid)?.focus(in: visibleWin) }
             } else {
                 selectedID = hostNodeID
                 setActiveTerminalTab(sid)
                 syncWorkbenchPresentedRemoteSession(
-                    to: visibleWin != nil ? sid : nil,
-                    in: wb,
-                    activateIn: visibleWin,
-                    focus: false
+                    to: visibleWin != nil ? sid : nil, in: wb,
+                    activateIn: visibleWin, focus: !stageMode.isConversation
                 )
             }
-        } else if let targetNode = bot.targetNodeIDs.first {
-            wb.selectedNodeID = targetNode
-            wb.selectedSessionID = nil
-            wb.reconcileCompanionTab(isLocal: targetNode == WorkbenchNodeItem.localMacNodeID)
+        } else {
+            let primary = bot.primaryNodeID
+            wb.selectedNodeID = primary
+            wb.selectedSessionID = bot.activeSessionID ?? bot.sessionIDs.first
+            wb.reconcileCompanionTab(isLocal: primary == WorkbenchNodeItem.localMacNodeID)
             syncWorkbenchPresentedRemoteSession(to: nil, in: wb)
         }
         resolvedController?.updateWindowTitle()
         refreshDetailVisibility()
     }
 
+    func switchBotToConversation(botID: UUID, in controller: WorkbenchWindowController? = nil) {
+        selectWorkbenchBot(botID, stageMode: .conversation, in: controller)
+    }
+
     func switchBotActiveSession(botID: UUID, sessionID: UUID, in controller: WorkbenchWindowController? = nil) {
         workbenchBotStore.selectBotSession(sessionID, in: botID)
-        selectWorkbenchBot(botID, in: controller)
+        selectWorkbenchBot(botID, stageMode: .terminal(sessionID), in: controller)
+    }
+
+    func openOrFocusBotChildCLI(
+        botID: UUID,
+        preferredSessionID: UUID? = nil,
+        openInSplit: Bool = false,
+        in controller: WorkbenchWindowController? = nil
+    ) {
+        let resolvedController = controller ?? workbenchWindowController
+        let wb = resolvedController?.state ?? workbenchState
+        let store = workbenchBotStore
+        guard let bot = store.bot(id: botID) else { return }
+
+        let targetSessionID: UUID?
+        if let preferred = preferredSessionID, bot.sessionIDs.contains(preferred) {
+            targetSessionID = preferred
+        } else if let existing = bot.activeSessionID ?? bot.sessionIDs.first {
+            targetSessionID = existing
+        } else {
+            let primaryName = nodeName(for: bot.primaryNodeID)
+            targetSessionID = store.openChildCLITerminal(
+                for: bot.id,
+                nodeID: bot.primaryNodeID,
+                engine: bot.activeEngine,
+                workingDirectory: bot.workingDirectory,
+                resumePrimaryRef: bot.primaryCLISessionRef != nil,
+                nodeName: primaryName
+            )
+        }
+        guard let sid = targetSessionID else { return }
+        store.selectBotSession(sid, in: bot.id)
+        if openInSplit {
+            wb.botSplitTerminalVisible = true
+            selectWorkbenchBot(bot.id, stageMode: .conversation, in: resolvedController)
+        } else {
+            selectWorkbenchBot(bot.id, stageMode: .terminal(sid), in: resolvedController)
+        }
+    }
+
+    func toggleBotSplitTerminal(for botID: UUID, in controller: WorkbenchWindowController? = nil) {
+        let resolvedController = controller ?? workbenchWindowController
+        let wb = resolvedController?.state ?? workbenchState
+        if wb.botSplitTerminalVisible {
+            wb.botSplitTerminalVisible = false
+            selectWorkbenchBot(botID, stageMode: .conversation, in: resolvedController)
+        } else {
+            openOrFocusBotChildCLI(botID: botID, openInSplit: true, in: resolvedController)
+        }
     }
 
     @discardableResult
     func createAndSelectWorkbenchBot(
+        name: String = "",
         targetNodeID: UUID? = nil,
+        workingDirectory: String = "~",
+        engine: String = "auto",
+        spriteID: PixelSpriteID? = nil,
+        approvalMode: ApprovalMode? = nil,
+        quotaStrategy: QuotaExhaustedStrategy? = nil,
         goal: String = "",
         in controller: WorkbenchWindowController? = nil
     ) -> WorkbenchBot {
         let resolvedController = controller ?? workbenchWindowController
         let wb = resolvedController?.state ?? workbenchState
         let node = targetNodeID ?? wb.selectedNodeID
-        let bot = workbenchBotStore.createBot(goal: goal, targetNodeIDs: [node])
+        let bot = workbenchBotStore.createBot(
+            name: name, goal: goal, primaryNodeID: node, workingDirectory: workingDirectory,
+            engine: engine, approvalMode: approvalMode, quotaStrategy: quotaStrategy, spriteID: spriteID
+        )
+        selectWorkbenchBot(bot.id, stageMode: .conversation, in: resolvedController)
         if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            _ = workbenchBotStore.dispatchInstruction(goal, for: bot.id, preferredNodeID: node)
+            _ = workbenchBotStore.sendConversationMessage(goal, for: bot.id)
         }
-        selectWorkbenchBot(bot.id, in: resolvedController)
         wb.botComposerFocusRevision &+= 1
         return workbenchBotStore.bot(id: bot.id) ?? bot
     }
 
-    /// `⌘K` handler: inside a Bot stage toggles/focuses the 36pt Bot instruction bar;
-    /// inside a pure `终端` stage toggles/focuses the sleek `"召唤 Bot 接手当前目录"` inline bar.
     func toggleWorkbenchCommandBar(in controller: WorkbenchWindowController? = nil) {
         let resolvedController = controller ?? workbenchWindowController
         let wb = resolvedController?.state ?? workbenchState
-        if wb.selectedBotID != nil {
+        if let botID = wb.selectedBotID {
+            if !wb.botStageMode.isConversation {
+                switchBotToConversation(botID: botID, in: resolvedController)
+            }
             wb.botComposerVisible = true
             wb.botComposerFocusRevision &+= 1
+        } else if wb.pinTerminalAIBar {
+            wb.terminalCmdKBarVisible = true
+            wb.botComposerFocusRevision &+= 1
         } else {
-            if wb.pinTerminalAIBar {
-                wb.terminalCmdKBarVisible = true
-                wb.botComposerFocusRevision &+= 1
-            } else {
-                wb.terminalCmdKBarVisible.toggle()
-                if wb.terminalCmdKBarVisible {
-                    wb.botComposerFocusRevision &+= 1
-                }
-            }
+            wb.terminalCmdKBarVisible.toggle()
+            if wb.terminalCmdKBarVisible { wb.botComposerFocusRevision &+= 1 }
         }
     }
 
@@ -259,6 +305,7 @@ extension AppModel {
         goal: String,
         nodeID: UUID,
         directory: String?,
+        existingSessionID: UUID? = nil,
         in controller: WorkbenchWindowController? = nil
     ) -> WorkbenchBot? {
         let trimmed = goal.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,17 +313,13 @@ extension AppModel {
         let resolvedController = controller ?? workbenchWindowController
         let wb = resolvedController?.state ?? workbenchState
         let bot = workbenchBotStore.summonBot(
-            goal: trimmed,
-            nodeID: nodeID,
-            directory: directory,
-            existingSessionID: nil
+            goal: trimmed, nodeID: nodeID, directory: directory, existingSessionID: existingSessionID
         )
         wb.terminalCmdKBarVisible = false
-        selectWorkbenchBot(bot.id, in: resolvedController)
+        selectWorkbenchBot(bot.id, stageMode: .conversation, in: resolvedController)
         return bot
     }
 
-    /// Latest standalone session ID on `nodeID` (strictly excluding Bot-owned sessions).
     func latestStandaloneSessionID(for nodeID: UUID) -> UUID? {
         let owned = workbenchBotStore.ownedSessionIDs
         if nodeID == WorkbenchNodeItem.localMacNodeID {
@@ -285,7 +328,6 @@ extension AppModel {
         return sessions(for: nodeID).last(where: { !owned.contains($0.id) })?.id
     }
 
-    /// Standalone (non-Bot-owned) session count on `nodeID` for the calm `节点` sidebar badge.
     func standaloneSessionCount(for nodeID: UUID) -> Int {
         let owned = workbenchBotStore.ownedSessionIDs
         if nodeID == WorkbenchNodeItem.localMacNodeID {
@@ -294,8 +336,6 @@ extension AppModel {
         return sessions(for: nodeID).filter { !owned.contains($0.id) }.count
     }
 
-    /// Enables `.autonomous` ("本 Bot 放手跑") for the Bot owning an approval without weakening Tier C,
-    /// then resolves the pending non-Tier-C approval immediately.
     func enableBotAutonomousAndApprove(_ approval: WorkbenchPendingApproval) {
         guard approval.allowsWorkspaceGrant else {
             resolveWorkbenchApproval(approval, decision: .allowOnce)

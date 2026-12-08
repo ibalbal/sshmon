@@ -405,7 +405,7 @@ extension TerminalCommandPaletteController {
                     searchKeywords: "bot new agent ai autopilot 新建 智能 派发 任务",
                     perform: { [weak self, weak model] _ in
                         self?.dismiss()
-                        _ = model?.createAndSelectWorkbenchBot()
+                        model?.workbenchRouter.openCreateBotSheet()
                     }
                 )
             )

@@ -159,6 +159,23 @@ struct WorkbenchSidebarBotRow: View {
         }
 
         Menu {
+            ForEach(WorkbenchBot.supportedEngines, id: \.self) { engine in
+                Button {
+                    onSwitchEngine(engine)
+                } label: {
+                    HStack {
+                        Text(verbatim: engine == "agy" ? "Antigravity (agy)" : WorkbenchBot.engineDisplayName(engine))
+                        if bot.activeEngine == engine {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+            }
+        } label: {
+            Label("执行引擎", systemImage: "cpu")
+        }
+
+        Menu {
             approvalMenuItem("跟随默认 (\(defaultApprovalShortLabel))", mode: nil)
             Divider()
             approvalMenuItem("需要审批", mode: .balanced)

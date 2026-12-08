@@ -21,13 +21,23 @@ extension WorkbenchRootView {
             foregroundCommandForBot: foregroundCommand(for:),
             onSelectApproval: { model.focusWorkbenchApproval($0, in: ownerWindow) },
             onCreateBot: { nodeID in
-                _ = model.createAndSelectWorkbenchBot(targetNodeID: nodeID ?? activeNode.id, in: ownerWindow)
+                model.presentCreateBotSheet(
+                    for: nodeID ?? activeNode.id,
+                    directory: nodeID == nil || nodeID == activeNode.id ? activeWorkingDirectory : "~",
+                    in: ownerWindow
+                )
             },
             onSelectBot: { botID in
                 model.selectWorkbenchBot(botID, in: ownerWindow)
             },
             onRetryBotNow: { botStore.retryBotNow($0) },
-            onSwitchBotEngine: { botID, engine in botStore.switchBotEngineNow(botID, to: engine) },
+            onSwitchBotEngine: { botID, engine in
+                if botStore.bot(id: botID)?.status == .pausedQuota && engine != "auto" {
+                    botStore.switchBotEngineNow(botID, to: engine)
+                } else {
+                    botStore.updateActiveEngine(engine, for: botID)
+                }
+            },
             onChangeBotApprovalMode: { botID, mode in botStore.updateApprovalMode(mode, for: botID) },
             onChangeBotQuotaStrategy: { botID, strategy in botStore.updateQuotaStrategy(strategy, for: botID) },
             onChangeBotSprite: { botID, sprite in botStore.updateSprite(sprite, for: botID) },

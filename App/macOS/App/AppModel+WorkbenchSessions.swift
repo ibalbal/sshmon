@@ -150,6 +150,7 @@ extension AppModel {
         let wb = workbenchState
         wb.brokerCoordinator?.stop()
         wb.quotaCoordinator?.stop()
+        wb.botStore?.shutdownAllTurns()
         let sessions = Array(wb.localPTYSessions.values)
         wb.localPTYSessions.removeAll()
         for session in sessions { session.stop() }

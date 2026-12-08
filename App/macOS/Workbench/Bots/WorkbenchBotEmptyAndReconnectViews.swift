@@ -1,3 +1,4 @@
+import AppKit
 import SSHMonCore
 import SwiftUI
 
@@ -243,5 +244,79 @@ struct WorkbenchBotAcceptancePopover: View {
         }
         .padding(12)
         .frame(width: 320)
+    }
+}
+
+/// Compact native macOS sheet for updating a `WorkbenchBot`'s primary node working directory.
+struct WorkbenchBotDirectorySheet: View {
+    let nodeName: String
+    let isLocalNode: Bool
+    let initialDirectory: String
+    let onCancel: () -> Void
+    let onSave: (String) -> Void
+
+    @State private var directory: String
+
+    init(
+        nodeName: String,
+        isLocalNode: Bool,
+        initialDirectory: String,
+        onCancel: @escaping () -> Void,
+        onSave: @escaping (String) -> Void
+    ) {
+        self.nodeName = nodeName
+        self.isLocalNode = isLocalNode
+        self.initialDirectory = initialDirectory
+        self.onCancel = onCancel
+        self.onSave = onSave
+        self._directory = State(initialValue: initialDirectory)
+    }
+
+    private var trimmed: String { directory.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("切换主节点工作目录")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(MonitorColor.text)
+                Text(verbatim: "主节点：\(nodeName)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(MonitorColor.secondary)
+            }
+
+            HStack(spacing: 8) {
+                TextField("~ 或 /path/to/workspace", text: $directory)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                    .onSubmit { onSave(trimmed.isEmpty ? "~" : trimmed) }
+                if isLocalNode {
+                    Button("选择…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = false
+                        panel.canChooseDirectories = true
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            let home = FileManager.default.homeDirectoryForCurrentUser.path
+                            directory = url.path.hasPrefix(home + "/")
+                                ? "~/" + url.path.dropFirst(home.count + 1)
+                                : (url.path == home ? "~" : url.path)
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
+                Button("保存") { onSave(trimmed.isEmpty ? "~" : trimmed) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(MonitorColor.mint)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(18)
+        .frame(width: 380)
     }
 }
