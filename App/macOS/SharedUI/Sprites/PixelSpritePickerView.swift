@@ -2,11 +2,12 @@ import SSHMonCore
 import SSHMonShared
 import SwiftUI
 
-/// Compact 4×2 grid selector for choosing a node's colorful pixel worker sprite.
+/// Compact 4×2 grid selector for choosing a colorful `12×12` session pixel character sprite.
 ///
-/// - Supports an `Auto (按节点特征)` option binding to `nil` (previewing the inferred default).
+/// - Supports an `Auto` option binding to `nil` (previewing the matched default or session slot).
 /// - Hovering a sprite tile animates its `.working` pose as a live preview (automatically
 ///   honoring macOS Reduce Motion and immediately stopping the shared clock on exit).
+/// - Renders previews at exact integer multiples of `12×12` (`24pt = 2×`, `36pt = 3×`).
 /// - Automatically expands below row 2 when additional JSON sprite packs are registered.
 struct PixelSpritePickerView: View {
     @Binding var selection: String?
@@ -15,6 +16,7 @@ struct PixelSpritePickerView: View {
     var isPeerDirect: Bool = false
     var isJump: Bool = false
     var nameHint: String = ""
+    var sessionFallbackIndex: Int? = nil
     var allowsAutoSelection: Bool = true
     var registry: PixelSpriteRegistry = .shared
 
@@ -37,7 +39,10 @@ struct PixelSpritePickerView: View {
     }
 
     private var autoDefaultID: PixelSpriteID {
-        PixelSpriteRegistry.defaultSpriteID(
+        if let index = sessionFallbackIndex {
+            return PixelSpriteRegistry.sessionSpriteID(for: index)
+        }
+        return PixelSpriteRegistry.defaultSpriteID(
             isLocal: isLocal,
             isPeerDirect: isPeerDirect,
             isJump: isJump,
@@ -46,7 +51,7 @@ struct PixelSpritePickerView: View {
     }
 
     private var autoDefaultSprite: PixelSpriteDefinition {
-        registry.sprite(for: autoDefaultID) ?? PixelSpriteCatalog.coder
+        registry.sprite(for: autoDefaultID) ?? PixelSpriteCatalog.mint
     }
 
     var body: some View {
@@ -70,7 +75,12 @@ struct PixelSpritePickerView: View {
     private var autoOptionButton: some View {
         let isSelected = normalizedSelection == nil
         let previewSprite = autoDefaultSprite
-        let autoTitle = isChinese ? "Auto（按节点特征）" : "Auto (by node)"
+        let autoTitle: String = {
+            if sessionFallbackIndex != nil {
+                return isChinese ? "Auto（自动分配）" : "Auto (assign color)"
+            }
+            return isChinese ? "Auto（自动匹配）" : "Auto (matched)"
+        }()
         let autoSubtitle = isChinese
             ? "当前匹配：\(previewSprite.displayName.localized())"
             : "Matched: \(previewSprite.displayName.localized())"
@@ -138,7 +148,11 @@ struct PixelSpritePickerView: View {
     }
 
     private func spriteTile(for sprite: PixelSpriteDefinition) -> some View {
-        let isSelected = normalizedSelection == sprite.id.rawValue
+        let isSelected: Bool = {
+            guard let raw = normalizedSelection else { return false }
+            if raw == sprite.id.rawValue { return true }
+            return registry.sprite(forRawID: raw)?.id == sprite.id
+        }()
         let isHovered = hoveredID == sprite.id
         let accent = spriteAccentColor(for: sprite)
         let title = sprite.displayName.localized()
@@ -152,11 +166,11 @@ struct PixelSpritePickerView: View {
                     PixelSpriteView(
                         spriteID: sprite.id,
                         pose: isHovered ? .working : .idle,
-                        size: 32,
+                        size: 36,
                         isDecorative: true,
                         registry: registry
                     )
-                    .frame(width: 36, height: 36)
+                    .frame(width: 40, height: 40)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .fill(tilePreviewWellFill(selected: isSelected, accent: accent))

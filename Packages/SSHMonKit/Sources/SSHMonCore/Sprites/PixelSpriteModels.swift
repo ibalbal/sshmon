@@ -20,8 +20,7 @@ public struct PixelSpriteID: RawRepresentable, Codable, Hashable, Sendable, Expr
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
-        let raw = try container.decode(String.self)
-        self.rawValue = raw
+        self.rawValue = try container.decode(String.self)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -31,32 +30,62 @@ public struct PixelSpriteID: RawRepresentable, Codable, Hashable, Sendable, Expr
 
     public var description: String { rawValue }
 
-    // MARK: - Built-in Worker IDs
+    // MARK: - Canonical Session Worker IDs (v3)
+
+    public static let mint = PixelSpriteID("mint")
+    public static let cobalt = PixelSpriteID("cobalt")
+    public static let coral = PixelSpriteID("coral")
+    public static let amber = PixelSpriteID("amber")
+    public static let violet = PixelSpriteID("violet")
+    public static let cyan = PixelSpriteID("cyan")
+    public static let gold = PixelSpriteID("gold")
+    public static let rose = PixelSpriteID("rose")
+
+    /// Deterministic display & round-robin order across the 8 colorful session workers.
+    public static let builtInOrder: [PixelSpriteID] = [
+        .mint, .cobalt, .coral, .amber, .violet, .cyan, .gold, .rose
+    ]
+
+    // MARK: - Legacy Wave-1 Alias IDs (rawValues preserved for persisted data & Wave-0 callers)
 
     public static let coder = PixelSpriteID("coder")
     public static let mechanic = PixelSpriteID("mechanic")
+    public static let bot = PixelSpriteID("bot")
+    public static let cat = PixelSpriteID("cat")
+    public static let archivist = PixelSpriteID("archivist")
     public static let courier = PixelSpriteID("courier")
     public static let smith = PixelSpriteID("smith")
-    public static let archivist = PixelSpriteID("archivist")
-    public static let bot = PixelSpriteID("bot")
     public static let captain = PixelSpriteID("captain")
-    public static let cat = PixelSpriteID("cat")
 
-    public static let builtInOrder: [PixelSpriteID] = [
-        .coder, .mechanic, .courier, .smith, .archivist, .bot, .captain, .cat
+    /// Seamless mapping from legacy Wave-1 worker IDs to canonical v3 session worker IDs.
+    public static let legacyAliases: [PixelSpriteID: PixelSpriteID] = [
+        .coder: .mint,
+        .mechanic: .cobalt,
+        .bot: .coral,
+        .cat: .amber,
+        .archivist: .violet,
+        .courier: .cyan,
+        .smith: .gold,
+        .captain: .rose
     ]
+
+    /// Resolves legacy Wave-1 IDs to their canonical v3 built-in ID; returns `self` otherwise.
+    public func canonicalBuiltInID() -> PixelSpriteID {
+        Self.legacyAliases[self] ?? self
+    }
 }
 
-/// Visual state pose for a pixel worker character.
+/// Visual state pose for a session pixel character.
 ///
 /// Motion invariant:
-/// - Only `.working` loops at 4 Hz (`250ms` per frame).
-/// - `.idle`, `.completed`, and `.offline` are strictly static 1-frame poses.
-/// - `.waiting` uses a distinct raised-arm silhouette plus high-contrast `!` alert bubble
-///   so status is readable without relying on color alone.
+/// - ONLY `.working` loops (~3.85 Hz / `260ms` per frame).
+/// - `.idle`, `.pausedQuota`, `.waiting`, `.completed`, and `.offline` are strictly static
+///   1-frame poses (`0% CPU`).
+/// - Status is always communicated with distinct shapes/badges, never color alone.
 public enum PixelSpritePose: String, Codable, CaseIterable, Hashable, Sendable {
     case idle
     case working
+    case pausedQuota
     case waiting
     case completed
     case offline
@@ -69,12 +98,10 @@ public enum PixelSpritePose: String, Codable, CaseIterable, Hashable, Sendable {
     /// Valid frame count range enforced during sprite pack validation.
     public var allowedFrameCount: ClosedRange<Int> {
         switch self {
-        case .idle, .completed, .offline:
-            return 1...1
         case .working:
             return 1...8
-        case .waiting:
-            return 1...2
+        case .idle, .pausedQuota, .waiting, .completed, .offline:
+            return 1...1
         }
     }
 
@@ -86,6 +113,8 @@ public enum PixelSpritePose: String, Codable, CaseIterable, Hashable, Sendable {
             return isChinese ? "待机" : "Idle"
         case .working:
             return isChinese ? "运行中" : "Working"
+        case .pausedQuota:
+            return isChinese ? "等待额度重置" : "Paused waiting for quota"
         case .waiting:
             return isChinese ? "等待输入" : "Waiting for input"
         case .completed:
@@ -132,7 +161,7 @@ public struct PixelRGBA: Codable, Hashable, Sendable {
     public init?(hex: String) {
         let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         let raw = trimmed.hasPrefix("#") ? String(trimmed.dropFirst()) : trimmed
-        guard raw.allSatisfy({ $0.isHexDigit }) else { return nil }
+        guard raw.allSatisfy(\.isHexDigit) else { return nil }
 
         switch raw.count {
         case 3:
@@ -187,7 +216,7 @@ public struct PixelRGBA: Codable, Hashable, Sendable {
 }
 
 /// Clean bilingual label supporting both structured JSON (`{"en": "...", "zh-Hans": "..."}`)
-/// and shorthand plain strings (`"My Worker"`) for third-party packs.
+/// and shorthand plain strings (`"My Buddy"`) for third-party packs.
 public struct PixelSpriteLocalizedText: Codable, Hashable, Sendable {
     public let en: String
     public let zhHans: String
@@ -198,10 +227,8 @@ public struct PixelSpriteLocalizedText: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case en
-        case zhHans
+        case en, zhHans, zh
         case zhHyphen = "zh-Hans"
-        case zh
     }
 
     public init(from decoder: Decoder) throws {
@@ -237,12 +264,17 @@ public struct PixelSpriteLocalizedText: Codable, Hashable, Sendable {
     }
 }
 
-/// Dimensions of a pixel sprite frame (`16×16` standard).
+/// Dimensions of a pixel sprite frame (`12×12` standard; custom JSON packs allow square `8...16`).
 public struct PixelSpriteGridSize: Codable, Hashable, Sendable {
     public let width: Int
     public let height: Int
 
-    public static let standard = PixelSpriteGridSize(width: 16, height: 16)
+    public static let standard = PixelSpriteGridSize(width: 12, height: 12)
+    public static let supportedDimensionRange: ClosedRange<Int> = 8...16
+
+    public var isSupportedCustomGrid: Bool {
+        width == height && Self.supportedDimensionRange.contains(width)
+    }
 
     public init(width: Int, height: Int) {
         self.width = width
@@ -266,158 +298,5 @@ public struct PixelSpriteFrame: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rows)
-    }
-}
-
-/// Complete data-driven definition for one pixel worker character.
-public struct PixelSpriteDefinition: Identifiable, Codable, Hashable, Sendable {
-    public let id: PixelSpriteID
-    public let displayName: PixelSpriteLocalizedText
-    public let roleSummary: PixelSpriteLocalizedText
-    public let gridSize: PixelSpriteGridSize
-    public let accentHex: String
-    public let palette: [String: String]
-    public let darkPaletteOverrides: [String: String]
-    public let lightPaletteOverrides: [String: String]
-    public let poses: [PixelSpritePose: [PixelSpriteFrame]]
-    /// Frame index displayed for `.working` when macOS Reduce Motion is enabled.
-    public let reducedMotionWorkingFrameIndex: Int
-
-    public init(
-        id: PixelSpriteID,
-        displayName: PixelSpriteLocalizedText,
-        roleSummary: PixelSpriteLocalizedText,
-        gridSize: PixelSpriteGridSize = .standard,
-        accentHex: String,
-        palette: [String: String],
-        darkPaletteOverrides: [String: String] = [:],
-        lightPaletteOverrides: [String: String] = [:],
-        poses: [PixelSpritePose: [PixelSpriteFrame]],
-        reducedMotionWorkingFrameIndex: Int = 1
-    ) {
-        self.id = id
-        self.displayName = displayName
-        self.roleSummary = roleSummary
-        self.gridSize = gridSize
-        self.accentHex = accentHex
-        self.palette = palette
-        self.darkPaletteOverrides = darkPaletteOverrides
-        self.lightPaletteOverrides = lightPaletteOverrides
-        self.poses = poses
-        self.reducedMotionWorkingFrameIndex = reducedMotionWorkingFrameIndex
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, displayName, roleSummary, gridSize, accentHex
-        case palette, darkPaletteOverrides, lightPaletteOverrides
-        case poses, reducedMotionWorkingFrameIndex
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(PixelSpriteID.self, forKey: .id)
-        displayName = try c.decode(PixelSpriteLocalizedText.self, forKey: .displayName)
-        roleSummary = try c.decode(PixelSpriteLocalizedText.self, forKey: .roleSummary)
-        gridSize = try c.decodeIfPresent(PixelSpriteGridSize.self, forKey: .gridSize) ?? .standard
-        accentHex = try c.decode(String.self, forKey: .accentHex)
-        palette = try c.decode([String: String].self, forKey: .palette)
-        darkPaletteOverrides = try c.decodeIfPresent([String: String].self, forKey: .darkPaletteOverrides) ?? [:]
-        lightPaletteOverrides = try c.decodeIfPresent([String: String].self, forKey: .lightPaletteOverrides) ?? [:]
-        let rawPoses = try c.decode([String: [PixelSpriteFrame]].self, forKey: .poses)
-        var mapped: [PixelSpritePose: [PixelSpriteFrame]] = [:]
-        for (rawKey, frames) in rawPoses {
-            guard let pose = PixelSpritePose(rawValue: rawKey) else {
-                throw DecodingError.dataCorruptedError(
-                    forKey: .poses,
-                    in: c,
-                    debugDescription: "Unknown sprite pose '\(rawKey)'."
-                )
-            }
-            mapped[pose] = frames
-        }
-        poses = mapped
-        reducedMotionWorkingFrameIndex = try c.decodeIfPresent(Int.self, forKey: .reducedMotionWorkingFrameIndex) ?? 1
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(id, forKey: .id)
-        try c.encode(displayName, forKey: .displayName)
-        try c.encode(roleSummary, forKey: .roleSummary)
-        try c.encode(gridSize, forKey: .gridSize)
-        try c.encode(accentHex, forKey: .accentHex)
-        try c.encode(palette, forKey: .palette)
-        if !darkPaletteOverrides.isEmpty {
-            try c.encode(darkPaletteOverrides, forKey: .darkPaletteOverrides)
-        }
-        if !lightPaletteOverrides.isEmpty {
-            try c.encode(lightPaletteOverrides, forKey: .lightPaletteOverrides)
-        }
-        var rawPoses: [String: [PixelSpriteFrame]] = [:]
-        for (pose, frames) in poses {
-            rawPoses[pose.rawValue] = frames
-        }
-        try c.encode(rawPoses, forKey: .poses)
-        if reducedMotionWorkingFrameIndex != 1 {
-            try c.encode(reducedMotionWorkingFrameIndex, forKey: .reducedMotionWorkingFrameIndex)
-        }
-    }
-
-    /// Returns the deterministic frame index for `pose` at `tick`.
-    /// `.idle`, `.completed`, and `.offline` ALWAYS resolve to `0`.
-    public func frameIndex(
-        for pose: PixelSpritePose,
-        tick: Int,
-        reduceMotion: Bool = false
-    ) -> Int {
-        guard let frames = poses[pose], !frames.isEmpty else { return 0 }
-        switch pose {
-        case .working:
-            if reduceMotion {
-                return min(max(0, reducedMotionWorkingFrameIndex), frames.count - 1)
-            }
-            let count = frames.count
-            let mod = tick % count
-            return mod >= 0 ? mod : mod + count
-        case .idle, .waiting, .completed, .offline:
-            return 0
-        }
-    }
-
-    /// Resolves the active `PixelSpriteFrame` for `pose`, `tick`, and Reduce Motion preference.
-    public func frame(
-        for pose: PixelSpritePose,
-        tick: Int = 0,
-        reduceMotion: Bool = false
-    ) -> PixelSpriteFrame? {
-        let resolvedFrames = poses[pose] ?? poses[.idle]
-        guard let frames = resolvedFrames, !frames.isEmpty else { return nil }
-        let idx = frameIndex(for: pose, tick: tick, reduceMotion: reduceMotion)
-        return frames[min(idx, frames.count - 1)]
-    }
-}
-
-/// Extensible collection of `PixelSpriteDefinition` entries loaded from built-in data or JSON.
-public struct PixelSpritePack: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 1
-
-    public let schemaVersion: Int
-    public let packID: String
-    public let displayName: PixelSpriteLocalizedText
-    public let author: String?
-    public let sprites: [PixelSpriteDefinition]
-
-    public init(
-        schemaVersion: Int = PixelSpritePack.currentSchemaVersion,
-        packID: String,
-        displayName: PixelSpriteLocalizedText,
-        author: String? = nil,
-        sprites: [PixelSpriteDefinition]
-    ) {
-        self.schemaVersion = schemaVersion
-        self.packID = packID
-        self.displayName = displayName
-        self.author = author
-        self.sprites = sprites
     }
 }

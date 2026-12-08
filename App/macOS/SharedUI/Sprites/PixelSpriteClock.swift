@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Single shared 4 Hz (`250ms`) animation clock driving all actively `.working` pixel sprites.
+/// Single shared ~3.85 Hz (`260ms`) animation clock driving all actively `.working` pixel sprites.
 ///
 /// Energy invariant: the underlying `Timer` is allocated lazily when `workingCount` transitions
 /// from `0 -> 1` and is synchronously invalidated and set to `nil` (`0% CPU`) the instant
@@ -9,8 +9,8 @@ import Observation
 @MainActor
 @Observable
 final class PixelSpriteClock {
-    /// 4 Hz cadence (`250ms` per frame = 1.0 s full 4-frame work loop).
-    static let tickInterval: TimeInterval = 0.25
+    /// ~3.85 Hz cadence (`260ms` per frame = 1.04 s full 4-frame bouncy work loop).
+    static let tickInterval: TimeInterval = 0.26
 
     static let shared = PixelSpriteClock()
 
@@ -45,7 +45,7 @@ final class PixelSpriteClock {
 
     // MARK: - Count-based Registration
 
-    /// Registers one actively working sprite and starts the shared 4 Hz timer if needed.
+    /// Registers one actively working sprite and starts the shared animation timer if needed.
     func registerWorking() {
         manualWorkingCount += 1
         syncTimerState()

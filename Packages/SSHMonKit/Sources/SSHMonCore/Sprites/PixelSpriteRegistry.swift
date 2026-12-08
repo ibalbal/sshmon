@@ -14,12 +14,16 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
     private var orderedIDs: [PixelSpriteID] = []
     private var spritesByID: [PixelSpriteID: PixelSpriteDefinition] = [:]
     private var _revision: UInt64 = 1
-    private let builtInIDs: Set<PixelSpriteID>
+    private let reservedBuiltInIDs: Set<PixelSpriteID>
     private let builtInPackID: String
 
     public init(builtInPack: PixelSpritePack = PixelSpriteCatalog.builtInPack) {
         self.builtInPackID = builtInPack.packID
-        self.builtInIDs = Set(builtInPack.sprites.map(\.id))
+        let primaryIDs = Set(builtInPack.sprites.map(\.id))
+        let aliasIDs = PixelSpriteID.legacyAliases.compactMap { alias, target in
+            primaryIDs.contains(target) ? alias : nil
+        }
+        self.reservedBuiltInIDs = primaryIDs.union(aliasIDs)
         installUnlocked(builtInPack)
     }
 
@@ -47,15 +51,26 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         return packs
     }
 
-    /// Looks up a sprite by strongly typed identifier.
+    /// Looks up a sprite by strongly typed identifier, seamlessly resolving legacy Wave-1 aliases.
     public func sprite(for id: PixelSpriteID?) -> PixelSpriteDefinition? {
         guard let id else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        return spritesByID[id]
+        if let direct = spritesByID[id] {
+            return direct
+        }
+        if let canonical = PixelSpriteID.legacyAliases[id] {
+            return spritesByID[canonical]
+        }
+        return nil
     }
 
-    /// Looks up a sprite by raw string identifier.
+    /// Alias of `sprite(for:)` matching session-first naming.
+    public func definition(for id: PixelSpriteID?) -> PixelSpriteDefinition? {
+        sprite(for: id)
+    }
+
+    /// Looks up a sprite by raw string identifier, resolving legacy Wave-1 aliases seamlessly.
     public func sprite(forRawID rawID: String?) -> PixelSpriteDefinition? {
         guard let trimmed = rawID?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
@@ -63,8 +78,22 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         return sprite(for: PixelSpriteID(trimmed))
     }
 
-    /// Resolves an explicit optional `spriteID`, falling back to `defaultSpriteID(...)`
-    /// and finally the built-in `coder` character if an unknown pack ID is referenced.
+    /// Alias of `sprite(forRawID:)` matching session-first naming.
+    public func definition(forRawID rawID: String?) -> PixelSpriteDefinition? {
+        sprite(forRawID: rawID)
+    }
+
+    /// Resolves an explicit session `spriteID`, falling back to deterministic round-robin by `fallbackIndex`.
+    public func resolveSessionSprite(id: String?, fallbackIndex: Int = 0) -> PixelSpriteDefinition {
+        if let explicit = sprite(forRawID: id) {
+            return explicit
+        }
+        let fallbackID = Self.sessionSpriteID(for: fallbackIndex)
+        return sprite(for: fallbackID) ?? sprite(for: .mint) ?? PixelSpriteCatalog.mint
+    }
+
+    /// Legacy compatibility resolver: resolves explicit `spriteID` (or legacy alias),
+    /// falling back to `defaultSpriteID(...)` and finally built-in `.mint`.
     public func resolveSprite(
         id: String?,
         isLocal: Bool = false,
@@ -81,9 +110,62 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
             isJump: isJump,
             nameHint: nameHint
         )
-        return sprite(for: fallbackID)
-            ?? sprite(for: .coder)
-            ?? PixelSpriteCatalog.coder
+        return sprite(for: fallbackID) ?? sprite(for: .mint) ?? PixelSpriteCatalog.mint
+    }
+
+    // MARK: - Session-First Assignment Helpers
+
+    /// Deterministic round-robin assignment across the 8 colorful built-in session characters.
+    public static func sessionSpriteID(for index: Int) -> PixelSpriteID {
+        let order = PixelSpriteID.builtInOrder
+        let count = order.count
+        guard count > 0 else { return .mint }
+        let mod = index % count
+        return order[mod >= 0 ? mod : mod + count]
+    }
+
+    /// Instance forwarder for `sessionSpriteID(for:)`.
+    public func sessionSpriteID(for index: Int) -> PixelSpriteID {
+        Self.sessionSpriteID(for: index)
+    }
+
+    /// Picks the least-used built-in colorful character so concurrent sidebar sessions look distinct.
+    /// Legacy alias IDs in `used` are canonicalized before counting, and when tied for lowest usage,
+    /// avoids repeating `used.last` so adjacent rows stay visually separated.
+    public static func nextSessionSpriteID(avoiding used: [PixelSpriteID]) -> PixelSpriteID {
+        let order = PixelSpriteID.builtInOrder
+        guard !order.isEmpty else { return .mint }
+        var counts: [PixelSpriteID: Int] = Dictionary(uniqueKeysWithValues: order.map { ($0, 0) })
+        var lastCanonical: PixelSpriteID?
+        for id in used {
+            let canonical = id.canonicalBuiltInID()
+            if counts[canonical] != nil {
+                counts[canonical, default: 0] += 1
+                lastCanonical = canonical
+            }
+        }
+        let minCount = counts.values.min() ?? 0
+        let candidates = order.filter { counts[$0] == minCount }
+        if let last = lastCanonical, let distinct = candidates.first(where: { $0 != last }) {
+            return distinct
+        }
+        return candidates.first ?? .mint
+    }
+
+    /// Instance forwarder for `nextSessionSpriteID(avoiding:)`.
+    public func nextSessionSpriteID(avoiding used: [PixelSpriteID]) -> PixelSpriteID {
+        Self.nextSessionSpriteID(avoiding: used)
+    }
+
+    /// Convenience variant accepting optional raw string identifiers.
+    public static func nextSessionSpriteID(avoidingRawIDs used: [String?]) -> PixelSpriteID {
+        let ids: [PixelSpriteID] = used.compactMap { raw in
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+                return nil
+            }
+            return PixelSpriteID(trimmed)
+        }
+        return nextSessionSpriteID(avoiding: ids)
     }
 
     // MARK: - Extensible Pack Loading
@@ -122,12 +204,11 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         }
 
         if !allowOverridingBuiltIn {
-            for sprite in pack.sprites where builtInIDs.contains(sprite.id) {
+            for sprite in pack.sprites where reservedBuiltInIDs.contains(sprite.id) {
                 throw PixelSpriteValidationError.cannotOverrideBuiltInSprite(sprite.id.rawValue)
             }
         }
 
-        // Replace existing pack with the same packID cleanly.
         if let existingIndex = packs.firstIndex(where: { $0.packID == pack.packID }) {
             packs[existingIndex] = pack
             rebuildIndexUnlocked()
@@ -164,242 +245,12 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         }
     }
 
-    // MARK: - Validation
-
-    public static func validate(pack: PixelSpritePack) throws {
-        guard pack.schemaVersion == PixelSpritePack.currentSchemaVersion else {
-            throw PixelSpriteValidationError.unsupportedSchemaVersion(pack.schemaVersion)
-        }
-        guard isValidIdentifier(pack.packID) else {
-            throw PixelSpriteValidationError.invalidPackID(pack.packID)
-        }
-        guard !pack.sprites.isEmpty else {
-            throw PixelSpriteValidationError.emptyPack
-        }
-        guard pack.sprites.count <= maxSpritesPerPack else {
-            throw PixelSpriteValidationError.tooManySprites(count: pack.sprites.count, maxCount: maxSpritesPerPack)
-        }
-
-        var seenIDs = Set<PixelSpriteID>()
-        for sprite in pack.sprites {
-            guard isValidIdentifier(sprite.id.rawValue) else {
-                throw PixelSpriteValidationError.invalidSpriteID(sprite.id.rawValue)
-            }
-            guard seenIDs.insert(sprite.id).inserted else {
-                throw PixelSpriteValidationError.duplicateSpriteID(sprite.id.rawValue)
-            }
-            try validate(sprite: sprite)
-        }
-    }
-
-    public static func validate(sprite: PixelSpriteDefinition) throws {
-        let id = sprite.id.rawValue
-        guard sprite.gridSize == .standard else {
-            throw PixelSpriteValidationError.unsupportedGridSize(
-                spriteID: id,
-                width: sprite.gridSize.width,
-                height: sprite.gridSize.height
-            )
-        }
-        guard PixelRGBA(hex: sprite.accentHex) != nil else {
-            throw PixelSpriteValidationError.invalidAccentHex(spriteID: id, value: sprite.accentHex)
-        }
-
-        try validatePalette(sprite.palette, spriteID: id)
-        try validatePalette(sprite.darkPaletteOverrides, spriteID: id)
-        try validatePalette(sprite.lightPaletteOverrides, spriteID: id)
-
-        let combinedKeys = Set(sprite.palette.keys)
-            .union(sprite.darkPaletteOverrides.keys)
-            .union(sprite.lightPaletteOverrides.keys)
-        guard combinedKeys.count <= maxPaletteColorsPerSprite else {
-            throw PixelSpriteValidationError.tooManyPaletteColors(
-                spriteID: id,
-                count: combinedKeys.count,
-                maxCount: maxPaletteColorsPerSprite
-            )
-        }
-
-        let validChars = Set(sprite.palette.keys.compactMap(\.first))
-        for pose in PixelSpritePose.allCases {
-            guard let frames = sprite.poses[pose] else {
-                throw PixelSpriteValidationError.missingRequiredPose(spriteID: id, pose: pose)
-            }
-            let allowed = pose.allowedFrameCount
-            guard allowed.contains(frames.count) else {
-                throw PixelSpriteValidationError.invalidFrameCount(
-                    spriteID: id,
-                    pose: pose,
-                    count: frames.count,
-                    allowed: allowed
-                )
-            }
-            for (frameIndex, frame) in frames.enumerated() {
-                guard frame.rows.count == sprite.gridSize.height else {
-                    throw PixelSpriteValidationError.invalidFrameHeight(
-                        spriteID: id,
-                        pose: pose,
-                        frameIndex: frameIndex,
-                        actual: frame.rows.count,
-                        expected: sprite.gridSize.height
-                    )
-                }
-                for (rowIndex, row) in frame.rows.enumerated() {
-                    guard row.count == sprite.gridSize.width else {
-                        throw PixelSpriteValidationError.invalidFrameWidth(
-                            spriteID: id,
-                            pose: pose,
-                            frameIndex: frameIndex,
-                            rowIndex: rowIndex,
-                            actual: row.count,
-                            expected: sprite.gridSize.width
-                        )
-                    }
-                    for (colIndex, ch) in row.enumerated() {
-                        if ch == "." || ch == " " { continue }
-                        guard validChars.contains(ch) else {
-                            throw PixelSpriteValidationError.unknownPaletteKey(
-                                spriteID: id,
-                                pose: pose,
-                                frameIndex: frameIndex,
-                                rowIndex: rowIndex,
-                                columnIndex: colIndex,
-                                key: String(ch)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static func validatePalette(_ map: [String: String], spriteID: String) throws {
-        for (key, value) in map {
-            guard key.count == 1,
-                  key.unicodeScalars.count == 1,
-                  let ch = key.first,
-                  ch != ".",
-                  !ch.isWhitespace,
-                  !ch.isNewline else {
-                throw PixelSpriteValidationError.invalidPaletteKey(spriteID: spriteID, key: key)
-            }
-            guard PixelRGBA(hex: value) != nil else {
-                throw PixelSpriteValidationError.invalidPaletteHex(spriteID: spriteID, key: key, value: value)
-            }
-        }
-    }
-
-    private static func isValidIdentifier(_ value: String) -> Bool {
-        guard !value.isEmpty, value.count <= maxIdentifierLength else { return false }
-        guard let first = value.unicodeScalars.first,
-              CharacterSet.alphanumerics.contains(first),
-              first.isASCII else {
-            return false
-        }
-        return value.unicodeScalars.allSatisfy { scalar in
-            scalar.isASCII && (
-                (scalar >= "a" && scalar <= "z") ||
-                (scalar >= "0" && scalar <= "9") ||
-                scalar == "-" || scalar == "_" || scalar == "."
-            )
-        }
-    }
-
-    // MARK: - Smart Role Defaults
-
-    private static let smithTokens: Set<String> = [
-        "gpu", "cuda", "build", "builder", "ci", "runner", "forge", "compile", "jenkins", "gitlab"
-    ]
-    private static let archivistTokens: Set<String> = [
-        "db", "database", "pg", "postgres", "postgresql", "mysql", "mariadb",
-        "redis", "mongo", "mongodb", "s3", "minio", "nas", "storage", "backup", "vault"
-    ]
-    private static let botTokens: Set<String> = [
-        "bot", "ai", "agent", "llm", "ml", "inference", "ollama", "vllm", "claude", "codex", "copilot", "mcp"
-    ]
-    private static let captainTokens: Set<String> = [
-        "gw", "gateway", "jump", "jumphost", "bastion", "edge", "proxy", "relay", "router", "ingress", "vpn", "nat"
-    ]
-
-    /// Assigns a smart default character based on hostname/display-name keywords and transport role.
-    public static func defaultSpriteID(
-        isLocal: Bool = false,
-        isPeerDirect: Bool = false,
-        isJump: Bool = false,
-        nameHint: String = ""
-    ) -> PixelSpriteID {
-        let tokens = tokenizeHint(nameHint)
-        if !tokens.isEmpty {
-            if matches(tokens, exact: smithTokens, substrings: ["build", "cuda", "jenkins", "gitlab"]) {
-                return .smith
-            }
-            if matches(tokens, exact: archivistTokens, substrings: ["postgres", "mysql", "mariadb", "redis", "mongo", "minio", "storage", "backup", "database"]) {
-                return .archivist
-            }
-            if matches(tokens, exact: botTokens, substrings: ["agent", "ollama", "inference", "copilot", "claude", "codex"]) {
-                return .bot
-            }
-            if matches(tokens, exact: captainTokens, substrings: ["gateway", "jumphost", "bastion", "ingress", "router", "proxy"]) {
-                return .captain
-            }
-        }
-        if isJump {
-            return .captain
-        }
-        if isLocal {
-            return .coder
-        }
-        if isPeerDirect {
-            return .courier
-        }
-        return .mechanic
-    }
-
-    private static func tokenizeHint(_ hint: String) -> [String] {
-        guard !hint.isEmpty else { return [] }
-        // Split camelCase boundaries as well as punctuation/whitespace (e.g. "prodGPU01" -> ["prod", "gpu01"]).
-        var normalized = String()
-        normalized.reserveCapacity(hint.count + 4)
-        var prevWasLower = false
-        for ch in hint {
-            if ch.isLetter && ch.isUppercase && prevWasLower {
-                normalized.append(" ")
-            }
-            if ch.isASCII && (ch.isLetter || ch.isNumber) {
-                normalized.append(ch.lowercased())
-                prevWasLower = ch.isLetter && ch.isLowercase
-            } else {
-                normalized.append(" ")
-                prevWasLower = false
-            }
-        }
-        return normalized.split(separator: " ").map(String.init)
-    }
-
-    private static func matches(_ tokens: [String], exact: Set<String>, substrings: [String]) -> Bool {
-        for token in tokens {
-            if exact.contains(token) {
-                return true
-            }
-            let stripped = String(token.reversed().drop(while: \.isNumber).reversed())
-            if !stripped.isEmpty && exact.contains(stripped) {
-                return true
-            }
-            for sub in substrings where token.contains(sub) {
-                return true
-            }
-        }
-        return false
-    }
-
     // MARK: - Internal Mutation
 
     private func installUnlocked(_ pack: PixelSpritePack) {
         packs.append(pack)
         for sprite in pack.sprites {
-            if spritesByID[sprite.id] == nil {
-                orderedIDs.append(sprite.id)
-            }
+            if spritesByID[sprite.id] == nil { orderedIDs.append(sprite.id) }
             spritesByID[sprite.id] = sprite
         }
     }
@@ -409,32 +260,9 @@ public final class PixelSpriteRegistry: @unchecked Sendable {
         spritesByID.removeAll(keepingCapacity: true)
         for pack in packs {
             for sprite in pack.sprites {
-                if spritesByID[sprite.id] == nil {
-                    orderedIDs.append(sprite.id)
-                }
+                if spritesByID[sprite.id] == nil { orderedIDs.append(sprite.id) }
                 spritesByID[sprite.id] = sprite
             }
         }
-    }
-}
-
-public extension ServerDefinition {
-    /// Smart default sprite ID inferred from this node's name, host, and route type.
-    var resolvedDefaultSpriteID: PixelSpriteID {
-        let combinedHint = "\(name) \(host)"
-        return PixelSpriteRegistry.defaultSpriteID(
-            isLocal: false,
-            isPeerDirect: isPeerDirect,
-            isJump: jumpChannelID != nil,
-            nameHint: combinedHint
-        )
-    }
-
-    /// Effective sprite ID honoring any valid explicit `spriteID` override before falling back to auto-assignment.
-    func effectiveSpriteID(in registry: PixelSpriteRegistry = .shared) -> PixelSpriteID {
-        if let explicit = registry.sprite(forRawID: spriteID) {
-            return explicit.id
-        }
-        return resolvedDefaultSpriteID
     }
 }

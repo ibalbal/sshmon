@@ -46,7 +46,7 @@ public enum PixelSpriteValidationError: Error, LocalizedError, Equatable, Sendab
         case let .invalidSpriteID(id):
             return "Invalid sprite identifier '\(id)'."
         case let .unsupportedGridSize(spriteID, width, height):
-            return "Sprite '\(spriteID)' uses unsupported grid size \(width)×\(height) (expected 16×16)."
+            return "Sprite '\(spriteID)' uses unsupported grid size \(width)×\(height) (expected square 8×8...16×16, standard 12×12)."
         case let .invalidAccentHex(spriteID, value):
             return "Sprite '\(spriteID)' has invalid accent hex '\(value)'."
         case let .tooManyPaletteColors(spriteID, count, maxCount):

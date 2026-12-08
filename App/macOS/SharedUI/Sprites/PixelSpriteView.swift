@@ -2,12 +2,13 @@ import SSHMonCore
 import SSHMonShared
 import SwiftUI
 
-/// Renders a crisp, nearest-neighbor scaled `16×16` pixel worker sprite.
+/// Renders a crisp, nearest-neighbor scaled `12×12` session pixel character sprite
+/// (exact `2×` integer scale at `24×24pt` sidebar size).
 ///
 /// Performance & accessibility guarantees:
 /// - Subscribes to `PixelSpriteClock` **ONLY** when `pose == .working && !reduceMotion`.
-/// - Static poses (`.idle`, `.waiting`, `.completed`, `.offline`) never read `clock.tick`,
-///   so active siblings never trigger needless SwiftUI body re-evaluations.
+/// - Static poses (`.idle`, `.pausedQuota`, `.waiting`, `.completed`, `.offline`) never read
+///   `clock.tick`, so active siblings never trigger needless SwiftUI body re-evaluations.
 /// - Under macOS Reduce Motion, `.working` renders the sprite's peak-action static frame
 ///   (`reducedMotionWorkingFrameIndex`), keeping working vs. idle visually distinct without motion.
 struct PixelSpriteView: View {
@@ -18,6 +19,7 @@ struct PixelSpriteView: View {
     let isPeerDirect: Bool
     let isJump: Bool
     let nameHint: String
+    let sessionFallbackIndex: Int?
     let adaptiveRim: Bool
     let isDecorative: Bool
     let clock: PixelSpriteClock
@@ -49,6 +51,7 @@ struct PixelSpriteView: View {
         self.isPeerDirect = isPeerDirect
         self.isJump = isJump
         self.nameHint = nameHint
+        self.sessionFallbackIndex = nil
         self.adaptiveRim = adaptiveRim
         self.isDecorative = isDecorative
         self.clock = clock
@@ -77,6 +80,7 @@ struct PixelSpriteView: View {
         self.isPeerDirect = isPeerDirect
         self.isJump = isJump
         self.nameHint = nameHint
+        self.sessionFallbackIndex = nil
         self.adaptiveRim = adaptiveRim
         self.isDecorative = isDecorative
         self.clock = clock
@@ -101,6 +105,34 @@ struct PixelSpriteView: View {
         self.isPeerDirect = server.isPeerDirect
         self.isJump = server.jumpChannelID != nil
         self.nameHint = "\(server.name) \(server.host)"
+        self.sessionFallbackIndex = nil
+        self.adaptiveRim = adaptiveRim
+        self.isDecorative = isDecorative
+        self.clock = clock
+        self.registry = registry
+        self.renderer = renderer
+    }
+
+    /// Session-first initializer resolving optional `sessionSpriteID` with round-robin fallback.
+    init(
+        sessionSpriteID: String?,
+        fallbackIndex: Int = 0,
+        pose: PixelSpritePose,
+        size: CGFloat = 24,
+        adaptiveRim: Bool = true,
+        isDecorative: Bool = false,
+        clock: PixelSpriteClock = .shared,
+        registry: PixelSpriteRegistry = .shared,
+        renderer: PixelSpriteRenderer = .shared
+    ) {
+        self.rawSpriteID = sessionSpriteID
+        self.pose = pose
+        self.size = size
+        self.isLocal = false
+        self.isPeerDirect = false
+        self.isJump = false
+        self.nameHint = ""
+        self.sessionFallbackIndex = fallbackIndex
         self.adaptiveRim = adaptiveRim
         self.isDecorative = isDecorative
         self.clock = clock
@@ -121,13 +153,18 @@ struct PixelSpriteView: View {
     }
 
     var body: some View {
-        let definition = registry.resolveSprite(
-            id: rawSpriteID,
-            isLocal: isLocal,
-            isPeerDirect: isPeerDirect,
-            isJump: isJump,
-            nameHint: nameHint
-        )
+        let definition: PixelSpriteDefinition = {
+            if let fallbackIndex = sessionFallbackIndex {
+                return registry.resolveSessionSprite(id: rawSpriteID, fallbackIndex: fallbackIndex)
+            }
+            return registry.resolveSprite(
+                id: rawSpriteID,
+                isLocal: isLocal,
+                isPeerDirect: isPeerDirect,
+                isJump: isJump,
+                nameHint: nameHint
+            )
+        }()
         let revision = registry.revision
 
         Group {

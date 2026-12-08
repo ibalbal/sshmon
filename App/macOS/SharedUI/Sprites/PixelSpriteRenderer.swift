@@ -3,13 +3,14 @@ import CoreGraphics
 import Foundation
 import SSHMonCore
 
-/// Thread-safe bounded cache rasterizing `16×16` RGBA `CGImage` frames with zero antialiasing
-/// and adaptive dark/light edge contrast rims.
+/// Thread-safe bounded cache rasterizing crisp nearest-neighbor `12×12` (or custom `8...16`)
+/// RGBA `CGImage` frames with zero antialiasing and adaptive dark/light edge contrast rims.
 final class PixelSpriteRenderer: @unchecked Sendable {
     static let shared = PixelSpriteRenderer()
 
     private struct CacheKey: Hashable {
         let spriteID: PixelSpriteID
+        let gridSize: PixelSpriteGridSize
         let pose: PixelSpritePose
         let frameIndex: Int
         let appearance: PixelSpriteAppearance
@@ -34,7 +35,7 @@ final class PixelSpriteRenderer: @unchecked Sendable {
         self.colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     }
 
-    /// Returns a cached crisp `16×16` RGBA `CGImage` for the given sprite frame and appearance.
+    /// Returns a cached crisp RGBA `CGImage` (`12×12` standard) for the given sprite frame and appearance.
     func cgImage(
         for definition: PixelSpriteDefinition,
         pose: PixelSpritePose,
@@ -47,6 +48,7 @@ final class PixelSpriteRenderer: @unchecked Sendable {
         let clampedIndex = max(0, frameIndex)
         let key = CacheKey(
             spriteID: definition.id,
+            gridSize: definition.gridSize,
             pose: pose,
             frameIndex: clampedIndex,
             appearance: appearance,
