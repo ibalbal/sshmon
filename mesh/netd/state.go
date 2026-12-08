@@ -25,6 +25,7 @@ const (
 	sessionFile      = "session.json"
 	knownPeersFile   = "known_peers.json"
 	netPrefsFile     = "net_prefs.json"
+	connPrefsFile    = "conn_prefs.json"
 	revocationsFile  = "revocations.json"
 	controlTokenFile = "control.token"
 
@@ -343,6 +344,63 @@ func saveNetPreferences(stateDir string, prefs proto.NetPreferences) error {
 		return err
 	}
 	return WriteSecureFile(filepath.Join(stateDir, netPrefsFile), raw)
+}
+
+type persistedConnPreferences struct {
+	PerHost map[string]proto.BypassOverride `json:"perHost,omitempty"`
+}
+
+func normalizePerHostBypass(in map[string]proto.BypassOverride, strict bool) (map[string]proto.BypassOverride, error) {
+	out := make(map[string]proto.BypassOverride)
+	for rawKey, val := range in {
+		id := strings.TrimSpace(rawKey)
+		if id == "" {
+			if strict {
+				return nil, errors.New("perHost serverId must not be empty")
+			}
+			continue
+		}
+		if !val.Valid() {
+			if strict {
+				return nil, fmt.Errorf("invalid bypassOverride %q for server %q", val, id)
+			}
+			continue
+		}
+		if eff := val.Effective(); eff != proto.BypassInherit {
+			out[id] = eff
+		}
+	}
+	return out, nil
+}
+
+func loadPerHostBypass(stateDir string) map[string]proto.BypassOverride {
+	if strings.TrimSpace(stateDir) == "" {
+		return make(map[string]proto.BypassOverride)
+	}
+	path := filepath.Join(stateDir, connPrefsFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return make(map[string]proto.BypassOverride)
+	}
+	_ = secureFilePermissions(path)
+	var stored persistedConnPreferences
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return make(map[string]proto.BypassOverride)
+	}
+	out, _ := normalizePerHostBypass(stored.PerHost, false)
+	return out
+}
+
+func savePerHostBypass(stateDir string, perHost map[string]proto.BypassOverride) error {
+	if strings.TrimSpace(stateDir) == "" {
+		return nil
+	}
+	clean, _ := normalizePerHostBypass(perHost, false)
+	raw, err := json.MarshalIndent(persistedConnPreferences{PerHost: clean}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteSecureFile(filepath.Join(stateDir, connPrefsFile), raw)
 }
 
 func mergeRevocationEntryLocked(m map[string]persistedRevocationEntry, id string, nowUnix, expiresAt int64) bool {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,11 +24,15 @@ import (
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
 func TestMobileMeshCallGenerateTestAndPromptFlow(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newMockSSHServer(t, "mobileops", "mobpass", nil, router)
 	router.register("10.20.0.8:22", srv.serveConn)
@@ -399,6 +404,7 @@ func startPromptAutoApprover(mgr *BridgeManager, sessionID string) (stop func())
 }
 
 func TestInProcessCollectorSetCollectorDetailLiveToggle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newInProcMockSSHServer(t, "ops", "secret123", router)
 	router.register("10.30.0.10:22", srv.serveConn)
@@ -523,6 +529,7 @@ func TestInProcessCollectorSetCollectorDetailLiveToggle(t *testing.T) {
 }
 
 func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newInProcMockSSHServer(t, "macops", "macpass", router)
 	router.register("10.30.0.11:22", srv.serveConn)
@@ -621,7 +628,7 @@ func TestInProcessExecScriptAndOpenSFTPFDOverSocketpair(t *testing.T) {
 		t.Fatalf("expected second OpenSFTPFD to reuse pooled bulk SSH connection (total 1), got %d", srv.connCount.Load())
 	}
 	// Interactive acquire must still open a dedicated PoolLaneInteractive connection isolated from bulk.
-	intPC, intErr := mgr.sshPool().Acquire(context.Background(), connReq, mgr.buildMobileSSHCoreDialOpts(mgr.getEngineOrNil(), connReq, promptSID))
+	intPC, intErr := mgr.sshPool().Acquire(context.Background(), connReq, mgr.sshDialOptions(mgr.getEngineOrNil(), connReq, promptSID))
 	if intErr != nil {
 		t.Fatalf("interactive Acquire failed: %v", intErr)
 	}
@@ -725,6 +732,7 @@ func (l *memTestListener) dialInMemory() (net.Conn, error) {
 }
 
 func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolicy(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newInProcMockSSHServer(t, "ops", "pass99", router)
 	router.register("10.30.0.12:22", srv.serveConn)
@@ -761,7 +769,7 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 		return memLn, nil
 	}
 
-	// Warm pooled connection & persist host key into BOTH HostKeyTrustStore and OpenSSH known_hosts file.
+	// Warm pooled connection & persist host key into unified conn.FileTrustStore (OpenSSH known_hosts file).
 	promptSID := "ops-full-1"
 	stopApprover := startPromptAutoApprover(mgr, promptSID)
 	connReq := sshcore.ConnectionRequest{
@@ -882,11 +890,11 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 		t.Fatalf("expected 0 port forwards after disconnectSSH, got %s", listAfterRaw)
 	}
 
-	// 4. listKnownHosts + resetKnownHost (both HostKeyTrustStore AND plain+hashed OpenSSH known_hosts file, zero ssh-keygen!)
+	// 4. listKnownHosts + resetKnownHost (unified FileTrustStore: removes plain pin, lists & preserves hashed |1| entry per P1-00 §8 Q14)
 	listKHRaw := mgr.MeshCall(`{"action":"listKnownHosts"}`)
 	var listKHResp struct {
-		OK      bool             `json:"ok"`
-		Entries []TrustedHostKey `json:"entries"`
+		OK      bool              `json:"ok"`
+		Entries []conn.TrustEntry `json:"entries"`
 	}
 	if err := json.Unmarshal([]byte(listKHRaw), &listKHResp); err != nil || !listKHResp.OK || len(listKHResp.Entries) != 1 {
 		t.Fatalf("listKnownHosts expected 1 entry, got raw=%s err=%v", listKHRaw, err)
@@ -909,28 +917,56 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 		OK      bool `json:"ok"`
 		Removed int  `json:"removed"`
 	}
-	if err := json.Unmarshal([]byte(resetRaw), &resetResp); err != nil || !resetResp.OK || resetResp.Removed < 2 {
-		t.Fatalf("resetKnownHost failed: raw=%s err=%v", resetRaw, err)
+	if err := json.Unmarshal([]byte(resetRaw), &resetResp); err != nil || !resetResp.OK || resetResp.Removed != 1 {
+		t.Fatalf("resetKnownHost expected 1 plain entry removed, got raw=%s err=%v", resetRaw, err)
 	}
 
-	// TrustStore must be empty now
+	// listKnownHosts must list the preserved hashed entry (hashed: true, host: "(hashed)") and keep.example.com,
+	// with no plain 10.30.0.12 entry remaining.
 	listKHRaw2 := mgr.MeshCall(`{"action":"listKnownHosts"}`)
 	var listKHResp2 struct {
-		OK      bool             `json:"ok"`
-		Entries []TrustedHostKey `json:"entries"`
+		OK      bool              `json:"ok"`
+		Entries []conn.TrustEntry `json:"entries"`
 	}
-	_ = json.Unmarshal([]byte(listKHRaw2), &listKHResp2)
-	if len(listKHResp2.Entries) != 0 {
-		t.Fatalf("expected 0 entries in trust store after resetKnownHost, got %+v", listKHResp2.Entries)
+	if err := json.Unmarshal([]byte(listKHRaw2), &listKHResp2); err != nil || !listKHResp2.OK {
+		t.Fatalf("listKnownHosts after reset failed: raw=%s err=%v", listKHRaw2, err)
+	}
+	var sawHashed, sawKeep bool
+	for _, entry := range listKHResp2.Entries {
+		if entry.Host == "10.30.0.12" {
+			t.Fatalf("plain 10.30.0.12 entry should have been removed, got %+v", listKHResp2.Entries)
+		}
+		if entry.Hashed && entry.Host == "(hashed)" {
+			sawHashed = true
+		}
+		if !entry.Hashed && entry.Host == "keep.example.com" {
+			sawKeep = true
+		}
+	}
+	if !sawHashed || !sawKeep || len(listKHResp2.Entries) != 2 {
+		t.Fatalf("expected preserved hashed entry + keep.example.com, got %+v", listKHResp2.Entries)
 	}
 
-	// known_hosts file must have removed both plain and hashed 10.30.0.12 lines while preserving keep.example.com!
+	// Resetting again when only the hashed |1| entry remains must report ok=false (non-deletable per P1-00 §8 Q14).
+	resetAgainRaw := mgr.MeshCall(`{"action":"resetKnownHost","host":"10.30.0.12","port":22}`)
+	var resetAgain struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(resetAgainRaw), &resetAgain); err != nil || resetAgain.OK {
+		t.Fatalf("expected ok=false when only hashed entry matches, got raw=%s err=%v", resetAgainRaw, err)
+	}
+
+	// known_hosts file must have removed the plain 10.30.0.12 line while preserving the hashed |1| line and keep.example.com!
 	afterKH, err := os.ReadFile(khPath)
 	if err != nil {
 		t.Fatalf("read known_hosts after reset: %v", err)
 	}
-	if strings.Contains(string(afterKH), "10.30.0.12") || strings.Contains(string(afterKH), hashedToken) {
-		t.Fatalf("resetKnownHost left target entry in known_hosts:\n%s", string(afterKH))
+	if strings.Contains(string(afterKH), "10.30.0.12") {
+		t.Fatalf("resetKnownHost left plain target entry in known_hosts:\n%s", string(afterKH))
+	}
+	if !strings.Contains(string(afterKH), hashedToken) {
+		t.Fatalf("resetKnownHost should preserve hashed |1| entry per P1-00 §8 Q14:\n%s", string(afterKH))
 	}
 	if !strings.Contains(string(afterKH), "keep.example.com") {
 		t.Fatalf("resetKnownHost accidentally removed unrelated host:\n%s", string(afterKH))
@@ -975,6 +1011,7 @@ func TestInProcessMeshCallRTTPortForwardsDisconnectResetKnownHostAndSandboxPolic
 }
 
 func TestInProcessMonitorAndExecScriptUseBulkLaneIsolatedFromInteractivePTY(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newInProcMockSSHServer(t, "ops", "secret", router)
 	router.register("10.30.0.21:22", srv.serveConn)
@@ -1103,13 +1140,13 @@ func TestInProcessMonitorAndExecScriptUseBulkLaneIsolatedFromInteractivePTY(t *t
 
 	// 4. Legacy/iOS req.SSH collector branch also defaults to PoolLaneBulk (reuses bulk conn, total stays 2).
 	iosColReq, _ := json.Marshal(CollectorStartRequest{
-		Transport: TransportDirect,
+		Transport: "direct",
 		SSH: SSHConnectConfig{
 			Identifier:     "srv-lane-iso",
 			Host:           "10.30.0.21",
 			Port:           22,
 			TimeoutSeconds: 10,
-			Transport:      TransportDirect,
+			Transport:      "direct",
 			Auth: SSHAuthConfig{
 				Method:   "password",
 				Username: "ops",
@@ -1145,6 +1182,7 @@ func TestInProcessMonitorAndExecScriptUseBulkLaneIsolatedFromInteractivePTY(t *t
 }
 
 func TestExecScriptOpenChannelErrorDoesNotInvalidateLivePooledClient(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	router := newMemRouter()
 	srv := newInProcMockSSHServer(t, "ops", "secret", router)
 	router.register("10.30.0.22:22", srv.serveConn)
@@ -1260,3 +1298,194 @@ func TestExecScriptOpenChannelErrorDoesNotInvalidateLivePooledClient(t *testing.
 	}
 }
 
+func TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stateDir := t.TempDir()
+
+	mgr := &BridgeManager{}
+	if err := mgr.Init(stateDir); err != nil {
+		t.Fatalf("BridgeManager.Init: %v", err)
+	}
+	eng := mgr.getEngineOrNil()
+	if eng == nil {
+		t.Fatal("expected initialized MeshMobileEngine")
+	}
+
+	wantSupported := runtime.GOOS != "ios"
+	if got := eng.connPreferences().BypassTUNSupported; got != wantSupported {
+		t.Fatalf("connPreferences (nil daemon) BypassTUNSupported=%v, want %v", got, wantSupported)
+	}
+
+	d, err := netd.NewDaemon(netd.Config{
+		StateDir:         stateDir,
+		SandboxInProcess: true,
+		LANMulticastPort: -1,
+	})
+	if err != nil {
+		t.Fatalf("netd.NewDaemon: %v", err)
+	}
+	eng.mu.Lock()
+	eng.daemon = d
+	eng.mu.Unlock()
+	defer func() { _ = eng.Close() }()
+
+	if got := eng.connPreferences().BypassTUNSupported; got != wantSupported {
+		t.Fatalf("connPreferences (with daemon) BypassTUNSupported=%v, want %v", got, wantSupported)
+	}
+
+	ctx := context.Background()
+	if _, _, err := planSSHConnectConfig(ctx, nil, SSHConnectConfig{
+		Identifier: "srv-nil-planner",
+		Host:       "203.0.113.10",
+		Port:       22,
+		Auth:       SSHAuthConfig{Method: "password", Username: "ops", Password: "secret"},
+	}, conn.StreamKindPTY); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for nil planner, got %v", err)
+	}
+
+	cases := []struct {
+		name      string
+		prefs     conn.Preferences
+		serverID  string
+		wantOnMac bool
+	}{
+		{
+			name:      "global-off",
+			prefs:     conn.Preferences{BypassTUN: false},
+			serverID:  "srv-bypass-1",
+			wantOnMac: false,
+		},
+		{
+			name:      "global-on",
+			prefs:     conn.Preferences{BypassTUN: true},
+			serverID:  "srv-bypass-1",
+			wantOnMac: true,
+		},
+		{
+			name: "global-on-per-host-off",
+			prefs: conn.Preferences{
+				BypassTUN: true,
+				PerHost:   map[string]proto.BypassOverride{"srv-override-off": proto.BypassOff},
+			},
+			serverID:  "srv-override-off",
+			wantOnMac: false,
+		},
+		{
+			name: "global-off-per-host-on",
+			prefs: conn.Preferences{
+				BypassTUN: false,
+				PerHost:   map[string]proto.BypassOverride{"srv-override-on": proto.BypassOn},
+			},
+			serverID:  "srv-override-on",
+			wantOnMac: true,
+		},
+		{
+			name: "global-on-other-host-unaffected",
+			prefs: conn.Preferences{
+				BypassTUN: true,
+				PerHost:   map[string]proto.BypassOverride{"srv-override-off": proto.BypassOff},
+			},
+			serverID:  "srv-bypass-1",
+			wantOnMac: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := d.UpdateConnPreferences(ctx, tc.prefs); err != nil {
+				t.Fatalf("UpdateConnPreferences: %v", err)
+			}
+			wantBypass := tc.wantOnMac && runtime.GOOS != "ios"
+			planner := mgr.planner(eng)
+
+			for _, rawClientBypass := range []bool{false, true} {
+				baseConn := func(lane string) sshcore.ConnectionRequest {
+					return sshcore.ConnectionRequest{
+						ServerID:       tc.serverID,
+						Host:           "203.0.113.10",
+						Port:           22,
+						Username:       "ops",
+						AuthMethod:     "password",
+						Password:       "secret",
+						TimeoutSeconds: 15,
+						PoolLane:       lane,
+						BypassTUN:      rawClientBypass, // must be ignored in favor of netPrefs + perHost
+					}
+				}
+				baseSSH := func(lane string) SSHConnectConfig {
+					return SSHConnectConfig{
+						Identifier:     tc.serverID,
+						Host:           "203.0.113.10",
+						Port:           22,
+						TimeoutSeconds: 15,
+						PoolLane:       lane,
+						Auth: SSHAuthConfig{
+							Method:   "password",
+							Username: "ops",
+							Password: "secret",
+						},
+					}
+				}
+
+				_, ptyConn, err := mgr.planSSHRequest(ctx, eng, baseConn(sshcore.PoolLaneInteractive), "", conn.StreamKindPTY)
+				if err != nil {
+					t.Fatalf("planSSHRequest PTY (rawBypass=%v): %v", rawClientBypass, err)
+				}
+				_, execConn, err := mgr.planSSHRequest(ctx, eng, baseConn(sshcore.PoolLaneBulk), "", conn.StreamKindExec)
+				if err != nil {
+					t.Fatalf("planSSHRequest Exec (rawBypass=%v): %v", rawClientBypass, err)
+				}
+				_, sftpConn, err := mgr.planSSHRequest(ctx, eng, baseConn(sshcore.PoolLaneBulk), "", conn.StreamKindSFTP)
+				if err != nil {
+					t.Fatalf("planSSHRequest SFTP (rawBypass=%v): %v", rawClientBypass, err)
+				}
+
+				_, ptySSH, err := planSSHConnectConfig(ctx, planner, baseSSH(sshcore.PoolLaneInteractive), conn.StreamKindPTY)
+				if err != nil {
+					t.Fatalf("planSSHConnectConfig PTY: %v", err)
+				}
+				_, execSSH, err := planSSHConnectConfig(ctx, planner, baseSSH(sshcore.PoolLaneBulk), conn.StreamKindExec)
+				if err != nil {
+					t.Fatalf("planSSHConnectConfig Exec: %v", err)
+				}
+				_, sftpSSH, err := planSSHConnectConfig(ctx, planner, baseSSH(sshcore.PoolLaneBulk), conn.StreamKindSFTP)
+				if err != nil {
+					t.Fatalf("planSSHConnectConfig SFTP: %v", err)
+				}
+
+				for label, got := range map[string]bool{
+					"conn.pty":  ptyConn.BypassTUN,
+					"conn.exec": execConn.BypassTUN,
+					"conn.sftp": sftpConn.BypassTUN,
+					"ssh.pty":   ptySSH.BypassTUN,
+					"ssh.exec":  execSSH.BypassTUN,
+					"ssh.sftp":  sftpSSH.BypassTUN,
+				} {
+					if got != wantBypass {
+						t.Fatalf("rawBypass=%v %s BypassTUN=%v, want %v", rawClientBypass, label, got, wantBypass)
+					}
+				}
+
+				// Exec and SFTP (bulk lane) must share the exact same ConnectionFingerprint across both input shapes.
+				fpExecConn := sshcore.ConnectionFingerprint(execConn)
+				fpSFTPConn := sshcore.ConnectionFingerprint(sftpConn)
+				fpExecSSH := sshcore.ConnectionFingerprint(execSSH)
+				fpSFTPSSH := sshcore.ConnectionFingerprint(sftpSSH)
+				if fpExecConn != fpSFTPConn || fpExecConn != fpExecSSH || fpExecConn != fpSFTPSSH {
+					t.Fatalf("bulk fingerprint mismatch (rawBypass=%v): execConn=%s sftpConn=%s execSSH=%s sftpSSH=%s",
+						rawClientBypass, fpExecConn, fpSFTPConn, fpExecSSH, fpSFTPSSH)
+				}
+
+				// PTY matches across input shapes on interactive lane, and matches bulk fingerprint on the same lane.
+				if sshcore.ConnectionFingerprint(ptyConn) != sshcore.ConnectionFingerprint(ptySSH) {
+					t.Fatalf("PTY fingerprint mismatch across ConnectionRequest vs SSHConnectConfig (rawBypass=%v)", rawClientBypass)
+				}
+				ptyOnBulk := ptyConn
+				ptyOnBulk.PoolLane = sshcore.PoolLaneBulk
+				if got := sshcore.ConnectionFingerprint(ptyOnBulk); got != fpExecConn {
+					t.Fatalf("PTY fingerprint on bulk lane (%s) != Exec/SFTP fingerprint (%s) (rawBypass=%v)", got, fpExecConn, rawClientBypass)
+				}
+			}
+		})
+	}
+}

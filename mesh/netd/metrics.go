@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
+
 	"sshmon/mesh/proto"
 )
 
@@ -2106,7 +2108,7 @@ func sumNonLoopbackNetworkBytes(lines []string) (rxTotal uint64, txTotal uint64,
 			strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") || strings.HasPrefix(lower, "anpi") ||
 			strings.HasPrefix(lower, "gif") || strings.HasPrefix(lower, "stf") || strings.HasPrefix(lower, "pktap") ||
 			strings.HasPrefix(lower, "ipsec") || strings.HasPrefix(lower, "feth") || strings.HasPrefix(lower, "xhc") ||
-			isVirtualInterfaceName(iface) {
+			bypass.IsVirtualInterfaceName(iface) {
 			continue
 		}
 		fields := strings.Fields(line[colon+1:])

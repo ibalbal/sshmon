@@ -12,6 +12,8 @@ import (
 	"time"
 	"unsafe"
 
+	"sshmon/mesh/conn/bypass"
+
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -465,7 +467,7 @@ func collectWindowsNetworkLines() []string {
 		if alias == "" {
 			continue
 		}
-		if isVirtualInterfaceName(alias) || isVirtualInterfaceName(desc) {
+		if bypass.IsVirtualInterfaceName(alias) || bypass.IsVirtualInterfaceName(desc) {
 			continue
 		}
 		name := sanitizeInterfaceToken(alias)

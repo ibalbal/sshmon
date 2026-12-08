@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sshmon/mesh/conn/bypass"
 
 	"sshmon/mesh/proto"
 )
@@ -118,7 +121,7 @@ func TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect(t *testing.T) {
 	}
 
 	// 3. Verify RFC 4193 IPv6 ULA (fc00::/7) is classified as private/LAN candidate.
-	if !isPrivateTarget(netip.MustParseAddr("fd12:3456:789a::1")) {
+	if !bypass.IsPrivateTarget(netip.MustParseAddr("fd12:3456:789a::1")) {
 		t.Fatal("expected IPv6 ULA fd12:3456:789a::1 to be classified as private/LAN")
 	}
 }
@@ -216,6 +219,26 @@ func TestLocalForwardPolicyIsolationForwardManagerAndHibernation(t *testing.T) {
 	listed := peerA.ListLocalForwards(peerB.SelfNodeID())
 	if len(listed) != 1 || listed[0].ID != fwd.ID || listed[0].BytesRX == 0 {
 		t.Fatalf("expected 1 active forward with BytesRX>0, got %+v", listed)
+	}
+	if listed[0].Route == nil {
+		t.Fatalf("expected non-nil Route on LocalForwardStatus, got %+v", listed[0])
+	}
+	if err := listed[0].Route.Validate(); err != nil {
+		t.Fatalf("invalid Route on LocalForwardStatus: %v (%+v)", err, listed[0].Route)
+	}
+	rawFwd, err := json.Marshal(listed[0])
+	if err != nil {
+		t.Fatalf("marshal LocalForwardStatus: %v", err)
+	}
+	var fwdJSON map[string]json.RawMessage
+	if err := json.Unmarshal(rawFwd, &fwdJSON); err != nil {
+		t.Fatalf("unmarshal LocalForwardStatus JSON: %v", err)
+	}
+	if _, hasRoute := fwdJSON["route"]; !hasRoute {
+		t.Fatalf("expected JSON key %q in LocalForwardStatus: %s", "route", string(rawFwd))
+	}
+	if _, hasLegacy := fwdJSON["linkType"]; hasLegacy {
+		t.Fatalf("unexpected legacy JSON key %q in LocalForwardStatus: %s", "linkType", string(rawFwd))
 	}
 
 	if err := peerA.StopLocalForward(fwd.ID, 0); err != nil {

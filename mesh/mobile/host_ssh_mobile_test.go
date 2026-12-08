@@ -19,6 +19,7 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
@@ -162,6 +163,7 @@ func startLoopbackMockSSHDForMobile(t *testing.T, user, pass string) int {
 }
 
 func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	sshPort1 := startLoopbackMockSSHDForMobile(t, "macuser", "macpass1")
 	sshPort2 := startLoopbackMockSSHDForMobile(t, "macuser", "macpass2")
 
@@ -351,17 +353,36 @@ func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
 		t.Fatalf("testSSH host2 over HOST_SSH failed (possible host key collision): %+v", rep2)
 	}
 
-	// Verify HostKeyTrustStore keys are mesh-host-ssh:<lowercased-nodeId> (NEVER 127.0.0.1:22)
+	// Verify FileTrustStore keys are mesh-host-ssh-<lowercased-nodeId> (NEVER 127.0.0.1:22)
 	expectedScope1 := "mesh-host-ssh:" + strings.ToLower(host1.SelfNodeID())
-	expectedScope2 := "mesh-host-ssh:" + strings.ToLower(host2.SelfNodeID())
-	if _, ok := eng.TrustStore().Lookup(expectedScope1); !ok {
-		t.Fatalf("expected trust store scope %q, got %+v", expectedScope1, eng.TrustStore().List())
+	expectedAlias1 := sshcore.HostSSHKnownHostAlias(host1.SelfNodeID())
+	expectedAlias2 := sshcore.HostSSHKnownHostAlias(host2.SelfNodeID())
+	hasAlias := func(alias string) bool {
+		entries, lerr := eng.TrustStore().List()
+		if lerr != nil {
+			t.Fatalf("TrustStore.List: %v", lerr)
+		}
+		for _, entry := range entries {
+			if strings.EqualFold(entry.Host, alias) {
+				return true
+			}
+		}
+		return false
 	}
-	if _, ok := eng.TrustStore().Lookup(expectedScope2); !ok {
-		t.Fatalf("expected trust store scope %q, got %+v", expectedScope2, eng.TrustStore().List())
+	if !hasAlias(expectedAlias1) {
+		entries, _ := eng.TrustStore().List()
+		t.Fatalf("expected trust store alias %q, got %+v", expectedAlias1, entries)
 	}
-	for _, entry := range eng.TrustStore().List() {
-		if strings.Contains(entry.ScopeKey, "127.0.0.1") {
+	if !hasAlias(expectedAlias2) {
+		entries, _ := eng.TrustStore().List()
+		t.Fatalf("expected trust store alias %q, got %+v", expectedAlias2, entries)
+	}
+	allEntries, err := eng.TrustStore().List()
+	if err != nil {
+		t.Fatalf("TrustStore.List: %v", err)
+	}
+	for _, entry := range allEntries {
+		if strings.Contains(entry.Host, "127.0.0.1") {
 			t.Fatalf("SECURITY FAILURE: TrustStore keyed HOST_SSH entry on 127.0.0.1: %+v", entry)
 		}
 	}
@@ -389,14 +410,14 @@ func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
 
 	// 4. OpenTerminal over transport: "mesh_host_ssh" (legacy iOS SSHConnectConfig path too!)
 	termReq, _ := json.Marshal(TerminalOpenRequest{
-		Transport:  TransportMeshHostSSH,
+		Transport:  "mesh_host_ssh",
 		PeerNodeID: host1.SelfNodeID(),
 		SSH: SSHConnectConfig{
 			Identifier:     "srv-mac-1-term",
 			Host:           "127.0.0.1",
 			Port:           22,
 			TimeoutSeconds: 10,
-			Transport:      TransportMeshHostSSH,
+			Transport:      "mesh_host_ssh",
 			PeerNodeID:     host1.SelfNodeID(),
 			Auth: SSHAuthConfig{
 				Method:   "password",
@@ -436,7 +457,7 @@ func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
 
 	// 5. OpenSFTPFD over transport: "mesh_host_ssh" (must open SSH SFTP subsystem, NOT zero-sshd PEER_SFTP!)
 	sftpReq, _ := json.Marshal(SFTPOpenRequest{
-		Transport:  TransportMeshHostSSH,
+		Transport:  "mesh_host_ssh",
 		PeerNodeID: host1.SelfNodeID(),
 		Connection: &sshcore.ConnectionRequest{
 			ServerID:       "srv-mac-1",
@@ -483,7 +504,7 @@ func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
 
 	// 6. StartCollector over transport: "mesh_host_ssh" (runs SM2 collector script over SSH, NOT PEER_METRICS)
 	colReq, _ := json.Marshal(CollectorStartRequest{
-		Transport:  TransportMeshHostSSH,
+		Transport:  "mesh_host_ssh",
 		PeerNodeID: host1.SelfNodeID(),
 		Connection: &sshcore.ConnectionRequest{
 			ServerID:       "srv-mac-1",
@@ -536,11 +557,11 @@ func TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation(t *testing.T) {
 	if !resetResp.OK || resetResp.Removed != 1 {
 		t.Fatalf("resetKnownHost for %q failed: %+v", expectedScope1, resetResp)
 	}
-	if _, ok := eng.TrustStore().Lookup(expectedScope1); ok {
-		t.Fatalf("expected %q to be removed", expectedScope1)
+	if hasAlias(expectedAlias1) {
+		t.Fatalf("expected %q to be removed", expectedAlias1)
 	}
-	if _, ok := eng.TrustStore().Lookup(expectedScope2); !ok {
-		t.Fatalf("expected %q to remain after removing host1", expectedScope2)
+	if !hasAlias(expectedAlias2) {
+		t.Fatalf("expected %q to remain after removing host1", expectedAlias2)
 	}
 	_ = context.Background()
 }

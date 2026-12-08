@@ -16,14 +16,15 @@ func TestJumpProbeSplitsJumpAuthAndJumpForwardStages(t *testing.T) {
 	tHost, tPort := targetSrv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	approveAllHostKeys := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	approveAllHostKeys := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		if item.Kind == PromptHostKeyUnknown || item.Kind == PromptHostKeyChanged {
 			return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 		}
 		return PromptResponse{PromptID: item.PromptID, Accepted: false}, nil
 	})
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, approveAllHostKeys, "jump-probe-test"),
 		Broker:          approveAllHostKeys,
 		PromptSessionID: "jump-probe-test",
 	}

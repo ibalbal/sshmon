@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"sshmon/mesh/conn/bypass"
 )
 
 func TestWindowsMetricsStructLayouts(t *testing.T) {
@@ -149,7 +151,7 @@ func TestWindowsVirtualInterfaceFilterAndDockerNamedPipe(t *testing.T) {
 		"Hyper-V Virtual Ethernet Adapter",
 	}
 	for _, name := range shouldFilter {
-		if !isVirtualInterfaceName(name) {
+		if !bypass.IsVirtualInterfaceName(name) {
 			t.Fatalf("expected Windows virtual NIC %q to be filtered", name)
 		}
 	}
@@ -162,7 +164,7 @@ func TestWindowsVirtualInterfaceFilterAndDockerNamedPipe(t *testing.T) {
 		"Intel(R) Ethernet Controller (3) I225-V",
 	}
 	for _, name := range shouldKeep {
-		if isVirtualInterfaceName(name) {
+		if bypass.IsVirtualInterfaceName(name) {
 			t.Fatalf("expected physical Windows NIC %q NOT to be filtered", name)
 		}
 	}

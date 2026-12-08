@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
+
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 )
@@ -259,7 +261,7 @@ func runDirectDialCmd(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	return netd.RunDirectDial(ctx, *target, *timeout, os.Stdin, os.Stdout)
+	return bypass.RunDirectDial(ctx, *target, *timeout, os.Stdin, os.Stdout)
 }
 
 func runStreamMetricsCmd(args []string) error {

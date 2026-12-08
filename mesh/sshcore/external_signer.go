@@ -68,12 +68,24 @@ func (s *externalSSHSigner) SignWithAlgorithm(_ io.Reader, data []byte, algorith
 	return sig, nil
 }
 
-// BrokerExternalSignFunc routes hardware signing challenges over PromptBroker (`kind: "externalSign"`)
+// BrokerExternalSignFunc routes hardware signing challenges over PromptAsker (`kind: "externalSign"`)
 // so Swift CryptoKit.SecureEnclave (macOS & iOS) can sign challenges in-memory with TouchID/FaceID
 // without any private key material ever leaving the Secure Enclave.
 func BrokerExternalSignFunc(
-	broker *PromptBroker,
+	broker PromptAsker,
 	sessionID string,
+	host string,
+	port int,
+	username string,
+) ExternalSignFunc {
+	return brokerExternalSignFuncWithMeta(broker, sessionID, "", nil, host, port, username)
+}
+
+func brokerExternalSignFuncWithMeta(
+	broker PromptAsker,
+	sessionID string,
+	serverID string,
+	jumpHop *int,
 	host string,
 	port int,
 	username string,
@@ -81,6 +93,8 @@ func BrokerExternalSignFunc(
 	if broker == nil {
 		return nil
 	}
+	sid := strings.TrimSpace(serverID)
+	hopCopy := cloneIntPtr(jumpHop)
 	return func(ctx context.Context, keyRef string, pub ssh.PublicKey, data []byte, algorithm string) (*ssh.Signature, error) {
 		algo := strings.TrimSpace(algorithm)
 		if algo == "" {
@@ -88,6 +102,8 @@ func BrokerExternalSignFunc(
 		}
 		resp, err := broker.Ask(ctx, PromptItem{
 			SessionID:   sessionID,
+			ServerID:    sid,
+			JumpHop:     cloneIntPtr(hopCopy),
 			Kind:        PromptExternalSign,
 			Host:        host,
 			Port:        port,

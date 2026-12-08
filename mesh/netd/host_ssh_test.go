@@ -522,14 +522,21 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	// 7. End-to-end NativeSSH over StreamHostSSH (TestConnection + Pool exec + SFTP + known_hosts scope)
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 	promptSID := "hostssh-probe"
+	promptCh, unsubPrompts := peerA.NativeSSH().Prompts().Subscribe()
+	defer unsubPrompts()
 	go func() {
 		for {
-			items := peerA.NativeSSH().prompts.Poll(ctx, promptSID, 150*time.Millisecond)
-			for _, it := range items {
-				peerA.NativeSSH().prompts.Respond(sshcore.PromptResponse{PromptID: it.PromptID, Accepted: true})
-			}
-			if ctx.Err() != nil {
+			select {
+			case <-ctx.Done():
 				return
+			case it, ok := <-promptCh:
+				if !ok {
+					return
+				}
+				if it.SessionID != promptSID {
+					continue
+				}
+				_ = peerA.NativeSSH().Prompts().Respond(it.PromptID, sshcore.PromptResponse{PromptID: it.PromptID, Accepted: true})
 			}
 		}
 	}()
@@ -547,7 +554,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		PeerRoute:      sshcore.PeerRouteHostSSH,
 	}
 
-	report := sshcore.TestConnection(ctx, connReq, peerA.sshDialOptions(promptSID))
+	report := sshcore.TestConnection(ctx, connReq, peerA.sshDialOptions(connReq, promptSID))
 	if !report.OK || !report.Authenticated || report.ServerVersion != "SSH-2.0-MacHostSSHD_1.0" || !strings.Contains(report.RemoteSystemSummary, "Darwin") {
 		t.Fatalf("expected HOST_SSH TestConnection OK, got %+v", report)
 	}
@@ -563,7 +570,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	}
 
 	// Pooled exec + SFTP over HOST_SSH without interactive prompts (already trusted in known_hosts)
-	pc, err := peerA.NativeSSH().pool.Acquire(ctx, connReq, peerA.sshDialOptions(""))
+	pc, err := peerA.NativeSSH().pool.Acquire(ctx, connReq, peerA.sshDialOptions(connReq, ""))
 	if err != nil {
 		t.Fatalf("pool Acquire over HOST_SSH: %v", err)
 	}

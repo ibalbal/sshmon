@@ -7,12 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
 
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
@@ -37,33 +42,147 @@ type sshSessionTicket struct {
 }
 
 // NativeSSHManager owns the daemon's multiplexed SSH pool, port forward manager,
-// interactive prompt broker, and single-use session ticket store.
+// unified mesh/conn runtime (trust store, prompt broker, planner, lifecycle),
+// and single-use session ticket store.
 type NativeSSHManager struct {
-	pool     *sshcore.Pool
-	forwards *sshcore.ForwardManager
-	prompts  *sshcore.PromptBroker
+	pool      *sshcore.Pool
+	forwards  *sshcore.ForwardManager
+	prompts   *conn.Broker
+	trust     *conn.FileTrustStore
+	planner   *conn.RoutePlanner
+	lifecycle *conn.SessionLifecycle
+	poller    *LegacyPromptPoller
 
 	directDialOverride func(ctx context.Context, addr string) (net.Conn, error)
+	tcpDialOverride    func(ctx context.Context, network, addr string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error)
 
 	ticketMu sync.Mutex
 	tickets  map[string]*sshSessionTicket
 }
 
-// NewNativeSSHManager initializes a standalone NativeSSHManager.
+// NewNativeSSHManager initializes a standalone NativeSSHManager with an in-memory trust store.
 func NewNativeSSHManager() *NativeSSHManager {
+	return newNativeSSHManager("", conn.PlannerConfig{})
+}
+
+func newDaemonNativeSSHManager(d *Daemon) *NativeSSHManager {
+	if d == nil {
+		return NewNativeSSHManager()
+	}
+	return newNativeSSHManager(d.cfg.StateDir, conn.PlannerConfig{
+		Preferences: d.ConnPreferences,
+		SelfNodeID: func() string {
+			d.stateMu.RLock()
+			defer d.stateMu.RUnlock()
+			if d.identity == nil {
+				return ""
+			}
+			return d.identity.NodeID
+		},
+		PeerLookup: d.PeerRouteState,
+	})
+}
+
+func newNativeSSHManager(stateDir string, plannerCfg conn.PlannerConfig) *NativeSSHManager {
 	pool := sshcore.NewPool()
+	var trust *conn.FileTrustStore
+	if dir := strings.TrimSpace(stateDir); dir != "" {
+		khPath := filepath.Join(dir, "known_hosts")
+		var err error
+		trust, err = conn.NewFileTrustStore(khPath)
+		if err != nil {
+			log.Printf("netd: warning: initialize known_hosts trust store %s: %v (falling back to in-memory)", khPath, err)
+		}
+	}
+	if trust == nil {
+		trust, _ = conn.NewFileTrustStore("", conn.WithUserKnownHostsPath(""))
+	}
+
+	caps := platformCaps()
+	plannerCfg.Caps = caps
+	if caps.OpenSSH && plannerCfg.SSHConfig == nil {
+		plannerCfg.SSHConfig = conn.NewOpenSSHConfigResolver()
+	}
+
+	lifecycle := conn.NewLifecycle(conn.LifecycleConfig{
+		OnSleep: func() {
+			pool.SetKeepalivePaused(true)
+		},
+		OnWake: func() {
+			pool.SetKeepalivePaused(false)
+			pool.TriggerProbeNow()
+		},
+		OnNetworkChanged: func() {
+			pool.TriggerProbeNow()
+		},
+	})
+	prompts := conn.NewPromptBroker()
+
 	return &NativeSSHManager{
-		pool:     pool,
-		forwards: sshcore.NewForwardManager(pool),
-		prompts:  sshcore.NewPromptBroker(),
-		tickets:  make(map[string]*sshSessionTicket),
+		pool:      pool,
+		forwards:  sshcore.NewForwardManager(pool, sshcore.WithForwardReconnectPolicy(lifecycle.ForwardReconnectPolicy())),
+		prompts:   prompts,
+		trust:     trust,
+		planner:   conn.NewPlanner(plannerCfg),
+		lifecycle: lifecycle,
+		poller:    NewLegacyPromptPoller(prompts),
+		tickets:   make(map[string]*sshSessionTicket),
 	}
 }
 
-// Close shuts down all active tunnels, pooled SSH connections, and pending tickets.
+// Trust returns the unified FileTrustStore owned by this manager.
+func (m *NativeSSHManager) Trust() *conn.FileTrustStore {
+	if m == nil {
+		return nil
+	}
+	return m.trust
+}
+
+// Prompts returns the unified interactive prompt Broker owned by this manager.
+func (m *NativeSSHManager) Prompts() *conn.Broker {
+	if m == nil {
+		return nil
+	}
+	return m.prompts
+}
+
+// Planner returns the unified RoutePlanner owned by this manager.
+func (m *NativeSSHManager) Planner() *conn.RoutePlanner {
+	if m == nil {
+		return nil
+	}
+	return m.planner
+}
+
+// Lifecycle returns the unified SessionLifecycle owned by this manager.
+func (m *NativeSSHManager) Lifecycle() *conn.SessionLifecycle {
+	if m == nil {
+		return nil
+	}
+	return m.lifecycle
+}
+
+// Pool returns the multiplexed sshcore.Pool owned by this manager.
+func (m *NativeSSHManager) Pool() *sshcore.Pool {
+	if m == nil {
+		return nil
+	}
+	return m.pool
+}
+
+// Close shuts down prompt brokering, lifecycle timers, active tunnels, pooled SSH connections, and pending tickets.
 func (m *NativeSSHManager) Close() {
 	if m == nil {
 		return
+	}
+	if m.poller != nil {
+		m.poller.Close()
+	}
+	if m.prompts != nil {
+		m.prompts.Close()
+	}
+	if m.lifecycle != nil {
+		m.lifecycle.Close()
 	}
 	if m.forwards != nil {
 		m.forwards.CloseAll()
@@ -76,15 +195,25 @@ func (m *NativeSSHManager) Close() {
 	m.ticketMu.Unlock()
 }
 
-// SetDirectDialForTest overrides outbound direct TCP dialing for in-process unit tests.
-func (m *NativeSSHManager) SetDirectDialForTest(fn func(ctx context.Context, addr string) (net.Conn, error)) {
-	m.directDialOverride = fn
+func (d *Daemon) existingNativeSSH() *NativeSSHManager {
+	if d == nil {
+		return nil
+	}
+	d.sshManagerMu.Lock()
+	mgr := d.sshManager
+	d.sshManagerMu.Unlock()
+	return mgr
 }
 
 // NativeSSH returns the daemon's NativeSSHManager (initializes lazily if nil).
 func (d *Daemon) NativeSSH() *NativeSSHManager {
+	if d == nil {
+		return NewNativeSSHManager()
+	}
+	d.sshManagerMu.Lock()
+	defer d.sshManagerMu.Unlock()
 	if d.sshManager == nil {
-		d.sshManager = NewNativeSSHManager()
+		d.sshManager = newDaemonNativeSSHManager(d)
 	}
 	return d.sshManager
 }
@@ -151,22 +280,47 @@ func (c *peerSubnetNetConn) MeshLinkType() string {
 	return string(c.trackedStream.LinkType())
 }
 
-func (d *Daemon) sshDialOptions(promptSessionID string) sshcore.DialOptions {
+func (d *Daemon) sshDialOptions(req sshcore.ConnectionRequest, promptSessionID string) sshcore.DialOptions {
 	mgr := d.NativeSSH()
-	opts := sshcore.DialOptions{
-		DirectDial:      mgr.directDialOverride,
-		BypassTUNDial:   DialDirectBypassTUN,
-		MeshSubnetDial:  d.DialPeerSubnetTCP,
-		MeshHostSSHDial: d.DialPeerHostSSH,
+	cfg := conn.NetDialerConfig{
+		MeshSubnet:  d.DialPeerSubnetTCP,
+		MeshHostSSH: d.DialPeerHostSSH,
 	}
-	if mgr.directDialOverride != nil {
-		// In unit tests with an injected direct dialer, keep bypassTUN routed through test dialer too.
-		opts.BypassTUNDial = mgr.directDialOverride
+	if override := mgr.tcpDialOverride; override != nil {
+		cfg.TCP = override
+	} else if override := mgr.directDialOverride; override != nil {
+		// Unit tests: route every TCP dial (bypassed or not) through the in-memory network.
+		cfg.TCP = func(ctx context.Context, _, addr string, _ bypass.DialOptions) (net.Conn, bypass.Bound, error) {
+			c, err := override(ctx, addr)
+			return c, bypass.Bound{}, err
+		}
 	}
+	opts := sshcore.DialOptions{Transport: conn.NewNetDialer(cfg).Transport()}
 	sid := strings.TrimSpace(promptSessionID)
-	if sid != "" {
+	interactive := sid != ""
+	var broker conn.PromptBroker
+	if interactive && mgr.prompts != nil {
+		broker = mgr.prompts
 		opts.Broker = mgr.prompts
 		opts.PromptSessionID = sid
+	}
+
+	store := mgr.trust
+	if khPath := strings.TrimSpace(req.KnownHostsPath); khPath != "" {
+		expanded := sshcore.ExpandPath(khPath)
+		if store == nil || store.Path() == "" || filepath.Clean(store.Path()) != filepath.Clean(expanded) {
+			custom, err := conn.NewFileTrustStore(khPath)
+			if err != nil {
+				opts.HostKeyCallback = func(context.Context, sshcore.HostKeyCheckInfo) error {
+					return err
+				}
+				return opts
+			}
+			store = custom
+		}
+	}
+	if store != nil {
+		opts.HostKeyCallback = store.HostKeyCallbackForRequest(req, broker, sid, interactive)
 	}
 	return opts
 }
@@ -282,7 +436,27 @@ func (d *Daemon) handleSSHTest(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(sid)
 	}
 
-	report := sshcore.TestConnection(r.Context(), connReq, d.sshDialOptions(sid))
+	_, planned, err := d.planSSHConnection(r.Context(), connReq, conn.StreamKindPTY)
+	if err != nil {
+		if errors.Is(err, conn.ErrRouteUnavailable) {
+			writeControlJSON(w, http.StatusOK, sshcore.ProbeReport{
+				OK:                   false,
+				FailedStage:          "route",
+				Error:                err.Error(),
+				AvailableAuthMethods: []string{},
+				Stages: []sshcore.ProbeStage{{
+					Name:   "route",
+					Label:  "路由规划",
+					Status: "failed",
+					Detail: err.Error(),
+				}},
+			})
+			return
+		}
+		writeControlError(w, http.StatusBadRequest, err)
+		return
+	}
+	report := sshcore.TestConnection(r.Context(), planned, d.sshDialOptions(planned, sid))
 	writeControlJSON(w, http.StatusOK, report)
 }
 
@@ -336,11 +510,19 @@ func (d *Daemon) handleSSHDeployKey(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(sid)
 	}
 
-	res, err := sshcore.DeployPublicKeyWithPool(r.Context(), d.NativeSSH().pool, req.Connection, pubLine, d.sshDialOptions(sid))
+	_, planned, err := d.planSSHConnection(r.Context(), req.Connection, conn.StreamKindPTY)
 	if err != nil {
-		writeControlJSON(w, http.StatusOK, res)
+		if errors.Is(err, conn.ErrRouteUnavailable) {
+			writeControlJSON(w, http.StatusOK, sshcore.DeployKeyResult{
+				OK:      false,
+				Message: err.Error(),
+			})
+			return
+		}
+		writeControlError(w, http.StatusBadRequest, err)
 		return
 	}
+	res, _ := sshcore.DeployPublicKeyWithPool(r.Context(), d.NativeSSH().pool, planned, pubLine, d.sshDialOptions(planned, sid))
 	writeControlJSON(w, http.StatusOK, res)
 }
 
@@ -470,7 +652,31 @@ func (d *Daemon) handleSSHForwardsSync(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(promptSID)
 	}
 
-	statuses, err := d.NativeSSH().forwards.SyncForwards(r.Context(), sid, req.Connection, req.Rules, d.sshDialOptions(promptSID))
+	var connReq sshcore.ConnectionRequest
+	var plannedPtr *sshcore.ConnectionRequest
+	if req.Connection != nil {
+		rawConn := *req.Connection
+		if strings.TrimSpace(rawConn.ServerID) == "" {
+			rawConn.ServerID = sid
+		}
+		_, planned, err := d.planSSHConnection(r.Context(), rawConn, conn.StreamKindPTY)
+		if err != nil {
+			if errors.Is(err, conn.ErrRouteUnavailable) {
+				writeControlJSON(w, http.StatusOK, map[string]any{
+					"ok":       false,
+					"serverId": sid,
+					"statuses": []sshcore.PortForwardStatus{},
+					"error":    err.Error(),
+				})
+				return
+			}
+			writeControlError(w, http.StatusBadRequest, err)
+			return
+		}
+		connReq = planned
+		plannedPtr = &connReq
+	}
+	statuses, err := d.NativeSSH().forwards.SyncForwards(r.Context(), sid, plannedPtr, req.Rules, d.sshDialOptions(connReq, promptSID))
 	if statuses == nil {
 		statuses = []sshcore.PortForwardStatus{}
 	}
@@ -553,8 +759,16 @@ func (d *Daemon) handleSSHTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.TrimSpace(req.Kind)
+	var streamKind conn.StreamKind
 	switch kind {
-	case "pty", "sftp", "monitor", "exec":
+	case "pty":
+		streamKind = conn.StreamKindPTY
+	case "sftp":
+		streamKind = conn.StreamKindSFTP
+	case "monitor":
+		streamKind = conn.StreamKindMonitor
+	case "exec":
+		streamKind = conn.StreamKindExec
 	default:
 		writeControlError(w, http.StatusBadRequest, fmt.Errorf("unsupported ticket kind %q", kind))
 		return
@@ -575,6 +789,15 @@ func (d *Daemon) handleSSHTicket(w http.ResponseWriter, r *http.Request) {
 	if kind == "sftp" && strings.TrimSpace(req.Connection.PoolLane) == "" {
 		req.Connection.PoolLane = sshcore.PoolLaneBulk
 	}
+	_, planned, err := d.planSSHConnection(r.Context(), req.Connection, streamKind)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, conn.ErrRouteUnavailable) {
+			status = http.StatusBadGateway
+		}
+		writeControlError(w, status, err)
+		return
+	}
 	promptSID := strings.TrimSpace(req.PromptSessionID)
 	if promptSID == "" {
 		promptSID = strings.TrimSpace(req.SessionID)
@@ -582,7 +805,7 @@ func (d *Daemon) handleSSHTicket(w http.ResponseWriter, r *http.Request) {
 
 	tok, exp, err := d.NativeSSH().createTicket(&sshSessionTicket{
 		Kind:                  kind,
-		Connection:            req.Connection,
+		Connection:            planned,
 		Script:                req.Script,
 		BasicScript:           req.BasicScript,
 		SlowScript:            req.SlowScript,
@@ -619,10 +842,7 @@ func (d *Daemon) handleSSHPromptsPoll(w http.ResponseWriter, r *http.Request) {
 	if timeoutMs > 30000 {
 		timeoutMs = 30000
 	}
-	items := d.NativeSSH().prompts.Poll(r.Context(), sid, time.Duration(timeoutMs)*time.Millisecond)
-	if items == nil {
-		items = []sshcore.PromptItem{}
-	}
+	items := d.NativeSSH().poller.Poll(r.Context(), sid, time.Duration(timeoutMs)*time.Millisecond)
 	writeControlJSON(w, http.StatusOK, map[string]any{
 		"prompts": items,
 	})
@@ -642,8 +862,8 @@ func (d *Daemon) handleSSHPromptsRespond(w http.ResponseWriter, r *http.Request)
 		writeControlError(w, http.StatusBadRequest, errors.New("promptId is required"))
 		return
 	}
-	ok := d.NativeSSH().prompts.Respond(resp)
+	err := d.NativeSSH().prompts.Respond(resp.PromptID, resp)
 	writeControlJSON(w, http.StatusOK, map[string]any{
-		"ok": ok,
+		"ok": err == nil,
 	})
 }

@@ -85,15 +85,3 @@ func TestBannerSniffConnLockFreeFastPath(t *testing.T) {
 		t.Fatal("post-handshake bannerSniffConn.Read blocked on sniffer.mu")
 	}
 }
-
-func TestApplyInteractiveTCPSocketOptionsSafeOnNilAndNonTCP(t *testing.T) {
-	ApplyInteractiveTCPSocketOptions(nil)
-	p1, p2 := net.Pipe()
-	defer p1.Close()
-	defer p2.Close()
-	ApplyInteractiveTCPSocketOptions(p1)
-
-	if err := InteractiveTCPSocketControl("tcp4", "127.0.0.1:22", nil); err != nil {
-		t.Fatalf("InteractiveTCPSocketControl(nil) returned error: %v", err)
-	}
-}

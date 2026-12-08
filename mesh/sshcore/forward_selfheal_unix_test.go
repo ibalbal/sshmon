@@ -337,9 +337,18 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 
-	fm := NewForwardManager(pool)
-	fm.ReconnectInitialDelay = 40 * time.Millisecond
-	fm.ReconnectMaxDelay = 120 * time.Millisecond
+	fm := NewForwardManager(pool, WithForwardReconnectPolicy(ForwardReconnectPolicy{
+		BackoffDelay: func(attempt int) time.Duration {
+			switch attempt {
+			case 1:
+				return 40 * time.Millisecond
+			case 2:
+				return 80 * time.Millisecond
+			default:
+				return 120 * time.Millisecond
+			}
+		},
+	}))
 	fm.LocalListen = func(network, address string) (net.Listener, error) {
 		if network == "unix" {
 			return listenUnixMem(address)
@@ -351,15 +360,13 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 	defer fm.CloseAll()
 
 	opts := DialOptions{
-		MeshHostSSHDial: func(ctx context.Context, peerNodeID string) (net.Conn, error) {
+		Transport: testMeshTransport{hostSSH: func(ctx context.Context, peerNodeID string) (net.Conn, error) {
 			if peerNodeID != "peer-mac-host" {
 				return nil, errors.New("wrong peer")
 			}
 			return vnet.Dial(ctx, net.JoinHostPort(sHost, strconv.Itoa(sPort)))
-		},
-		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
-			return nil
-		},
+		}}.fn(),
+		HostKeyCallback: acceptAnyHostKey,
 	}
 
 	connReq := &ConnectionRequest{

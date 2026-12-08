@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"sshmon/mesh/conn/sockopt"
+
 	"sshmon/mesh/proto"
 )
 
@@ -153,7 +155,7 @@ func (d *Daemon) serveInboundLocalPort(
 		return
 	}
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		applyInteractiveTCPSocketOptions(tc)
+		sockopt.ApplyInteractiveTCP(tc)
 	}
 
 	if ctx.Err() != nil || proto.CheckLocalForwardPortAllowed(d.GetSelfPolicy(), ticketPayload, port) != nil {

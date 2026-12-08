@@ -44,11 +44,13 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 		ID: "local", Kind: ForwardKindLocal, Enabled: true,
 		TargetHost: targetHost, TargetPort: targetPort,
 	}}
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+		return PromptResponse{PromptID: item.PromptID, Accepted: true}, nil
+	})
 	opts := DialOptions{
-		DirectDial: network.Dial,
-		Broker: NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
-			return PromptResponse{PromptID: item.PromptID, Accepted: true}, nil
-		}),
+		Transport:       tcpTransport(network.Dial),
+		HostKeyCallback: testKnownHostsCallback(firstRoute.KnownHostsPath, broker, "route-test"),
+		Broker:          broker,
 		PromptSessionID: "route-test",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -140,11 +142,11 @@ func TestForwardCloseCancelsPendingRouteSync(t *testing.T) {
 	defer cancel()
 	go func() {
 		_, err := manager.SyncForwards(ctx, serverID, &request, rules, DialOptions{
-			DirectDial: func(dialCtx context.Context, _ string) (net.Conn, error) {
+			Transport: tcpTransport(func(dialCtx context.Context, _ string) (net.Conn, error) {
 				close(started)
 				<-dialCtx.Done()
 				return nil, dialCtx.Err()
-			},
+			}),
 		})
 		finished <- err
 	}()

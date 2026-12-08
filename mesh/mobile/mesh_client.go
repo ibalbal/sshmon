@@ -20,7 +20,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
+
 	"github.com/quic-go/quic-go"
+
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 )
@@ -53,7 +57,7 @@ type MeshMobileEngine struct {
 	stateDir   string
 	httpClient *http.Client
 	daemon     *netd.Daemon
-	trustStore *HostKeyTrustStore
+	trustStore *conn.FileTrustStore
 	bundle     *AuthSessionBundle
 
 	upgradeSigMu sync.Mutex
@@ -65,11 +69,14 @@ func NewMeshMobileEngine(stateDir string) (*MeshMobileEngine, error) {
 	if stateDir == "" {
 		return nil, errors.New("stateDir is required")
 	}
-	netd.SetInProcessSandboxMode(true)
+	bypass.SetInProcessSandboxMode(true)
 	if err := netd.EnsureSecureDir(stateDir); err != nil {
 		return nil, err
 	}
-	ts, err := NewHostKeyTrustStore(filepath.Join(stateDir, "known_hosts.json"))
+	ts, err := conn.NewFileTrustStore(
+		filepath.Join(stateDir, "known_hosts"),
+		conn.WithLegacyJSONPath(filepath.Join(stateDir, "known_hosts.json")),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -90,8 +97,97 @@ func defaultInProcessDeviceName() string {
 	return "Mac"
 }
 
-func (e *MeshMobileEngine) TrustStore() *HostKeyTrustStore {
+func (e *MeshMobileEngine) TrustStore() *conn.FileTrustStore {
 	return e.trustStore
+}
+
+func (e *MeshMobileEngine) hasDaemon() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.daemon != nil
+}
+
+func (e *MeshMobileEngine) selfNodeID() string {
+	if e == nil {
+		return ""
+	}
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return ""
+	}
+	return d.SelfNodeID()
+}
+
+func (e *MeshMobileEngine) connPreferences() conn.Preferences {
+	if e == nil {
+		return conn.Preferences{BypassTUNSupported: runtime.GOOS != "ios"}
+	}
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return conn.Preferences{BypassTUNSupported: runtime.GOOS != "ios"}
+	}
+	return d.ConnPreferences()
+}
+
+func (e *MeshMobileEngine) lookupPeerRouteState(peerNodeID string) (conn.PeerRouteState, bool) {
+	if e == nil {
+		return conn.PeerRouteState{}, false
+	}
+	e.mu.Lock()
+	d := e.daemon
+	e.mu.Unlock()
+	if d == nil {
+		return conn.PeerRouteState{}, false
+	}
+	pid := strings.TrimSpace(peerNodeID)
+	if pid == "" {
+		return conn.PeerRouteState{}, false
+	}
+	ps := d.GetPeerStatus(pid)
+	found := ps.Node.ID != "" || ps.LinkType == proto.LinkDirect || ps.LinkType == proto.LinkRelay
+	if !found {
+		return conn.PeerRouteState{}, false
+	}
+	state := conn.PeerRouteState{
+		Online:              ps.Node.Online || ps.LinkType == proto.LinkDirect || ps.LinkType == proto.LinkRelay,
+		SupportsPeerMetrics: ps.Node.AllowHostMetrics,
+		SupportsPeerPTY:     ps.Node.AllowHostPTY,
+		SupportsHostSSH:     ps.Node.AllowHostSSH,
+	}
+	for _, ep := range ps.Node.Endpoints {
+		if strings.EqualFold(strings.TrimSpace(ep.Kind), "lan") {
+			state.LAN = true
+		} else if strings.TrimSpace(ep.Addr) != "" {
+			state.Direct = true
+		}
+	}
+	switch ps.LinkType {
+	case proto.LinkDirect:
+		if host, _, err := net.SplitHostPort(strings.TrimSpace(ps.RemoteAddr)); err == nil {
+			if ip := net.ParseIP(strings.Trim(host, "[]")); conn.IsPrivateOrLANIP(ip) {
+				state.LAN = true
+			} else {
+				state.Direct = true
+			}
+		} else {
+			state.Direct = true
+		}
+	case proto.LinkRelay:
+		state.Relay = true
+	}
+	relayVia := firstNonEmpty(ps.Node.HomeRelayID, d.GetHomeRelayID())
+	if !d.GetNetPreferences().DirectOnly && relayVia != "" {
+		state.Relay = true
+		state.RelayVia = relayVia
+	}
+	return state, true
 }
 
 // SetDeviceMachineID persists a raw stable device identifier (e.g. from iOS Keychain)

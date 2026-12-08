@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
@@ -137,7 +139,12 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 	}
 	term = sanitizeTerm(term)
 
-	pc, err := d.NativeSSH().pool.Acquire(r.Context(), ticket.Connection, d.sshDialOptions(ticket.PromptSessionID))
+	_, connReq, err := d.planSSHConnection(r.Context(), ticket.Connection, conn.StreamKindPTY)
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(connReq, ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
@@ -179,7 +186,7 @@ func (d *Daemon) handleBridgeSSHPTY(w http.ResponseWriter, r *http.Request) {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
 	}
-	if err := sshcore.StartInteractiveSession(r.Context(), pc, sess, ticket.Connection); err != nil {
+	if err := sshcore.StartInteractiveSession(r.Context(), pc, sess, connReq); err != nil {
 		writeControlError(w, http.StatusBadGateway, fmt.Errorf("start remote shell: %w", err))
 		return
 	}
@@ -279,8 +286,13 @@ func (d *Daemon) handleBridgeSSHSFTP(w http.ResponseWriter, r *http.Request) {
 		defer d.NativeSSH().prompts.CancelSession(ticket.PromptSessionID)
 	}
 
-	connReq := bulkPoolConnection(ticket.Connection)
-	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(ticket.PromptSessionID))
+	_, planned, err := d.planSSHConnection(r.Context(), ticket.Connection, conn.StreamKindSFTP)
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+	connReq := bulkPoolConnection(planned)
+	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(connReq, ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
@@ -368,8 +380,13 @@ func (d *Daemon) handleBridgeSSHMonitor(w http.ResponseWriter, r *http.Request) 
 	}
 	slowScript := strings.TrimSpace(ticket.SlowScript)
 
-	connReq := bulkPoolConnection(ticket.Connection)
-	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(ticket.PromptSessionID))
+	_, planned, err := d.planSSHConnection(r.Context(), ticket.Connection, conn.StreamKindMonitor)
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+	connReq := bulkPoolConnection(planned)
+	pc, err := d.NativeSSH().pool.Acquire(r.Context(), connReq, d.sshDialOptions(connReq, ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return
@@ -606,8 +623,13 @@ func (d *Daemon) handleBridgeSSHExec(w http.ResponseWriter, r *http.Request) {
 	}
 	defer cancelExec()
 
-	connReq := bulkPoolConnection(ticket.Connection)
-	pc, err := d.NativeSSH().pool.Acquire(execCtx, connReq, d.sshDialOptions(ticket.PromptSessionID))
+	_, planned, err := d.planSSHConnection(execCtx, ticket.Connection, conn.StreamKindExec)
+	if err != nil {
+		writeControlError(w, http.StatusBadGateway, err)
+		return
+	}
+	connReq := bulkPoolConnection(planned)
+	pc, err := d.NativeSSH().pool.Acquire(execCtx, connReq, d.sshDialOptions(connReq, ticket.PromptSessionID))
 	if err != nil {
 		writeControlError(w, http.StatusBadGateway, err)
 		return

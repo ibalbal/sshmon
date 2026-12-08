@@ -17,10 +17,66 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	defaultForwardReconnectInitial = 200 * time.Millisecond
-	defaultForwardReconnectMax     = 5 * time.Second
-)
+var defaultForwardBackoffDurations = [...]time.Duration{
+	1 * time.Second,
+	2 * time.Second,
+	4 * time.Second,
+	8 * time.Second,
+	16 * time.Second,
+}
+
+const defaultForwardStableReset = 30 * time.Second
+
+func defaultForwardBackoffDelay(attempt int) time.Duration {
+	idx := attempt - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(defaultForwardBackoffDurations) {
+		idx = len(defaultForwardBackoffDurations) - 1
+	}
+	return defaultForwardBackoffDurations[idx]
+}
+
+// ForwardReconnectPolicy supplies backoff, stable-reset, sleep-pause, and
+// wake/networkChanged signaling to ForwardManager (injected from mesh/conn.SessionLifecycle).
+type ForwardReconnectPolicy struct {
+	// BackoffDelay returns the wait duration for 1-based attempt >= 1.
+	// Defaults to frozen 1/2/4/8/16s (and 16s thereafter, no jitter).
+	BackoffDelay func(attempt int) time.Duration
+	// StableReset resets the backoff attempt counter once a connection stays
+	// healthy for at least StableReset (default 30s).
+	StableReset time.Duration
+	// EnvState returns (sleeping, wakeSeq, envChangedCh). envChangedCh is
+	// closed on each sleep/wake/networkChanged transition.
+	EnvState func() (sleeping bool, wakeSeq uint64, ch <-chan struct{})
+	// Now returns current time (default time.Now).
+	Now func() time.Time
+}
+
+// ForwardManagerOption configures a ForwardManager created by NewForwardManager.
+type ForwardManagerOption func(*ForwardManager)
+
+func normalizeForwardReconnectPolicy(p ForwardReconnectPolicy) ForwardReconnectPolicy {
+	if p.BackoffDelay == nil {
+		p.BackoffDelay = defaultForwardBackoffDelay
+	}
+	if p.StableReset <= 0 {
+		p.StableReset = defaultForwardStableReset
+	}
+	if p.Now == nil {
+		p.Now = time.Now
+	}
+	return p
+}
+
+// WithForwardReconnectPolicy configures the reconnect policy used by ForwardManager.
+// Zero-valued fields fall back to the frozen defaults (1/2/4/8/16s backoff, 30s stable reset, time.Now).
+func WithForwardReconnectPolicy(p ForwardReconnectPolicy) ForwardManagerOption {
+	return func(m *ForwardManager) {
+		m.reconnectPolicy = normalizeForwardReconnectPolicy(p)
+	}
+}
 
 type activeForward struct {
 	mu          sync.Mutex
@@ -108,17 +164,19 @@ func isRemoteBoundRule(rule PortForwardRule) bool {
 }
 
 type serverForwards struct {
-	serverID     string
-	fingerprint  string
-	pooled       *PooledClient
-	connReq      *ConnectionRequest
-	dialOpts     DialOptions
-	entries      map[string]*activeForward // rule.ID -> activeForward
-	watchGen     uint64
-	reconnecting bool
-	reconnectErr error
-	ctx          context.Context
-	cancel       context.CancelFunc
+	serverID         string
+	fingerprint      string
+	pooled           *PooledClient
+	connectedAt      time.Time
+	reconnectAttempt int
+	connReq          *ConnectionRequest
+	dialOpts         DialOptions
+	entries          map[string]*activeForward // rule.ID -> activeForward
+	watchGen         uint64
+	reconnecting     bool
+	reconnectErr     error
+	ctx              context.Context
+	cancel           context.CancelFunc
 }
 
 func (sf *serverForwards) stopAll() {
@@ -143,24 +201,69 @@ type forwardServer struct {
 // ForwardManager manages self-healing Local (-L), Remote (-R), Dynamic SOCKS5 (-D),
 // and Unix Domain Socket (`localUnix` / `remoteUnix`) tunnels over pooled *ssh.Client connections.
 type ForwardManager struct {
-	pool                  *Pool
-	LocalListen           func(network, address string) (net.Listener, error)
-	LocalDial             func(ctx context.Context, addr string) (net.Conn, error)
-	LocalUnixDial         func(ctx context.Context, socketPath string) (net.Conn, error)
-	ReconnectInitialDelay time.Duration
-	ReconnectMaxDelay     time.Duration
+	pool            *Pool
+	LocalListen     func(network, address string) (net.Listener, error)
+	LocalDial       func(ctx context.Context, addr string) (net.Conn, error)
+	LocalUnixDial   func(ctx context.Context, socketPath string) (net.Conn, error)
+	reconnectPolicy ForwardReconnectPolicy
 
 	mu      sync.Mutex
 	servers map[string]*forwardServer // serverId -> forwardServer
 }
 
 // NewForwardManager creates a ForwardManager backed by pool.
-func NewForwardManager(pool *Pool) *ForwardManager {
-	return &ForwardManager{
-		pool:                  pool,
-		servers:               make(map[string]*forwardServer),
-		ReconnectInitialDelay: defaultForwardReconnectInitial,
-		ReconnectMaxDelay:     defaultForwardReconnectMax,
+func NewForwardManager(pool *Pool, opts ...ForwardManagerOption) *ForwardManager {
+	m := &ForwardManager{
+		pool:            pool,
+		reconnectPolicy: normalizeForwardReconnectPolicy(ForwardReconnectPolicy{}),
+		servers:         make(map[string]*forwardServer),
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(m)
+		}
+	}
+	return m
+}
+
+func (m *ForwardManager) now() time.Time {
+	if m.reconnectPolicy.Now != nil {
+		return m.reconnectPolicy.Now()
+	}
+	return time.Now()
+}
+
+func (m *ForwardManager) stableReset() time.Duration {
+	if m.reconnectPolicy.StableReset > 0 {
+		return m.reconnectPolicy.StableReset
+	}
+	return defaultForwardStableReset
+}
+
+func (m *ForwardManager) backoffDelay(attempt int) time.Duration {
+	fn := m.reconnectPolicy.BackoffDelay
+	if fn == nil {
+		fn = defaultForwardBackoffDelay
+	}
+	d := fn(attempt)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+func (m *ForwardManager) envState() (sleeping bool, wakeSeq uint64, ch <-chan struct{}) {
+	if m.reconnectPolicy.EnvState == nil {
+		return false, 0, nil
+	}
+	return m.reconnectPolicy.EnvState()
+}
+
+// resetReconnectAttemptIfStableLocked resets sf.reconnectAttempt when the prior
+// connection stayed healthy for at least StableReset. Caller must hold m.mu.
+func (m *ForwardManager) resetReconnectAttemptIfStableLocked(sf *serverForwards, now time.Time) {
+	if !sf.connectedAt.IsZero() && now.Sub(sf.connectedAt) >= m.stableReset() {
+		sf.reconnectAttempt = 0
 	}
 }
 
@@ -457,8 +560,11 @@ func (m *ForwardManager) SyncForwards(
 	var replaced *PooledClient
 	startWatch := false
 	if !sf.pooled.IsAlive() && acquired != nil {
+		now := m.now()
+		m.resetReconnectAttemptIfStableLocked(sf, now)
 		replaced = sf.pooled
 		sf.pooled = acquired
+		sf.connectedAt = now
 		sf.fingerprint = acquired.entry.fingerprint
 		sf.reconnectErr = nil
 		sf.watchGen++
@@ -574,6 +680,8 @@ func (m *ForwardManager) watchServerConnection(sf *serverForwards, watched *Pool
 		m.mu.Unlock()
 		return
 	}
+	m.resetReconnectAttemptIfStableLocked(sf, m.now())
+	sf.connectedAt = time.Time{}
 	// Mark active rules as reconnecting while keeping local TCP/Unix listeners bound!
 	hasRules := len(sf.entries) > 0
 	for _, af := range sf.entries {
@@ -591,22 +699,27 @@ func (m *ForwardManager) watchServerConnection(sf *serverForwards, watched *Pool
 		return
 	}
 
-	delay := m.ReconnectInitialDelay
-	if delay <= 0 {
-		delay = defaultForwardReconnectInitial
-	}
-	maxDelay := m.ReconnectMaxDelay
-	if maxDelay < delay {
-		maxDelay = defaultForwardReconnectMax
-	}
-
+	_, seenWake, _ := m.envState()
 	for {
-		timer := time.NewTimer(delay)
-		select {
-		case <-sf.ctx.Done():
-			timer.Stop()
+		woken, ok := m.waitForwardBackoff(sf.ctx, 0, &seenWake)
+		if !ok {
 			return
-		case <-timer.C:
+		}
+
+		m.mu.Lock()
+		if !m.ownsRoute(sf) || sf.watchGen != gen {
+			m.mu.Unlock()
+			return
+		}
+		sf.reconnectAttempt++
+		attempt := sf.reconnectAttempt
+		m.mu.Unlock()
+
+		delay := m.backoffDelay(attempt)
+		if !woken {
+			if _, ok := m.waitForwardBackoff(sf.ctx, delay, &seenWake); !ok {
+				return
+			}
 		}
 
 		m.mu.Lock()
@@ -622,16 +735,70 @@ func (m *ForwardManager) watchServerConnection(sf *serverForwards, watched *Pool
 		if err == nil || isForwardTrustFailure(err) {
 			return
 		}
+	}
+}
 
-		delay *= 2
-		if delay > maxDelay {
-			delay = maxDelay
+func (m *ForwardManager) waitForwardBackoff(ctx context.Context, delay time.Duration, seenWake *uint64) (woken bool, ok bool) {
+	for rem := delay; ; {
+		if ctx.Err() != nil {
+			return false, false
+		}
+		sleeping, wakeSeq, envCh := m.envState()
+		if !sleeping && wakeSeq != *seenWake {
+			*seenWake = wakeSeq
+			return true, true
+		}
+		if !sleeping && rem <= 0 {
+			return false, true
+		}
+		var timer *time.Timer
+		var tc <-chan time.Time
+		start := m.now()
+		if !sleeping {
+			timer = time.NewTimer(rem)
+			tc = timer.C
+		}
+		select {
+		case <-ctx.Done():
+			stopForwardTimer(timer)
+			return false, false
+		case <-envCh:
+			stopForwardTimer(timer)
+			if !sleeping {
+				if elapsed := m.now().Sub(start); elapsed > 0 {
+					rem -= elapsed
+				}
+			}
+		case <-tc:
+			stillSleeping, curWake, _ := m.envState()
+			if !stillSleeping {
+				if curWake != *seenWake {
+					*seenWake = curWake
+					return true, true
+				}
+				return false, true
+			}
+			rem = 0
+		}
+	}
+}
+
+func stopForwardTimer(t *time.Timer) {
+	if t != nil && !t.Stop() {
+		select {
+		case <-t.C:
+		default:
 		}
 	}
 }
 
 func isForwardTrustFailure(err error) bool {
-	return errors.Is(err, ErrHostTrustRejected) || errors.Is(err, ErrHostKeyChanged) || errors.Is(err, ErrHostKeyUnknown)
+	return errors.Is(err, ErrHostTrustRejected) ||
+		errors.Is(err, ErrHostKeyChanged) ||
+		errors.Is(err, ErrHostKeyUnknown) ||
+		errors.Is(err, ErrHostKeyRevoked) ||
+		errors.Is(err, ErrAuthFailed) ||
+		errors.Is(err, ErrPassphraseRequired)
 }
 
 func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForwards) (*ssh.Client, error) {
@@ -696,8 +863,11 @@ func (m *ForwardManager) ensureLiveClient(ctx context.Context, sf *serverForward
 		m.mu.Unlock()
 		return nil, err
 	}
+	now := m.now()
+	m.resetReconnectAttemptIfStableLocked(sf, now)
 	previous := sf.pooled
 	sf.pooled = newPooled
+	sf.connectedAt = now
 	sf.watchGen++
 	gen := sf.watchGen
 

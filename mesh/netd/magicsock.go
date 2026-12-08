@@ -22,7 +22,11 @@ import (
 	"syscall"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/conn/sockopt"
+
 	"github.com/gorilla/websocket"
+
 	"sshmon/mesh/proto"
 )
 
@@ -133,7 +137,7 @@ type auxSocket struct {
 }
 
 func newAuxSocket(conn *net.UDPConn) *auxSocket {
-	applyInteractiveUDPSocketOptions(conn)
+	sockopt.ApplyInteractiveUDP(conn)
 	a := &auxSocket{
 		id:       auxSocketSeq.Add(1),
 		conn:     conn,
@@ -395,8 +399,8 @@ type MagicSock struct {
 	udpConnIPv4Only  bool // cached !udpConnDualStack so WriteTo avoids per-packet LocalAddr() lookups
 	dualStackSkipLog sync.Once
 	bypassBindMu     sync.Mutex
-	bypassGuard4     udpBypassGuard
-	bypassGuard6     udpBypassGuard
+	bypassGuard4     bypass.UDPGuard
+	bypassGuard6     bypass.UDPGuard
 	closedCh         chan struct{}
 	closeOnce        sync.Once
 }
@@ -426,8 +430,8 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		}
 		dualStackFallback = true
 	}
-	applyInteractiveUDPSocketOptions(udpConn)
-	applyInteractiveUDPSocketOptions(udp6Conn)
+	sockopt.ApplyInteractiveUDP(udpConn)
+	sockopt.ApplyInteractiveUDP(udp6Conn)
 	_ = udpConn.SetReadBuffer(4 * 1024 * 1024)
 	_ = udpConn.SetWriteBuffer(4 * 1024 * 1024)
 	if udp6Conn != nil {
@@ -463,7 +467,8 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		ReadBufferSize:   32 * 1024,
 		WriteBufferSize:  32 * 1024,
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialContextBypassTUN(ctx, network, addr, m.bypassTUN.Load())
+			c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: m.bypassTUN.Load(), Interactive: true})
+			return c, err
 		},
 	}
 
@@ -509,17 +514,17 @@ func (m *MagicSock) ResetBypassSuppression() {
 // only when the bypass-relevant routing topology (physical default NIC set or proxy TUN set)
 // actually changed, avoiding repeated P2P drops from Hyper-V/WSL virtual NIC churn.
 func (m *MagicSock) ResetBypassSuppressionIfRouteChanged() {
-	if !supportsPhysicalInterfaceBind() {
+	if !bypass.SupportsPhysicalInterfaceBind() {
 		return
 	}
 	if !m.bypassGuard4.IsSuppressed() && !m.bypassGuard6.IsSuppressed() {
 		return
 	}
-	snap := getRoutingSnapshot()
-	if m.bypassGuard4.ResetIfRouteChanged(routingBypassFamilySignature(snap, false)) {
+	snap := bypass.CurrentRoutingSnapshot()
+	if m.bypassGuard4.ResetIfRouteChanged(bypass.RoutingFamilySignature(snap, false)) {
 		log.Printf("netd: magicsock IPv4 TUN bypass suppression reset after routing topology change")
 	}
-	if m.bypassGuard6.ResetIfRouteChanged(routingBypassFamilySignature(snap, true)) {
+	if m.bypassGuard6.ResetIfRouteChanged(bypass.RoutingFamilySignature(snap, true)) {
 		log.Printf("netd: magicsock IPv6 TUN bypass suppression reset after routing topology change")
 	}
 }
@@ -529,28 +534,28 @@ func (m *MagicSock) ResetBypassSuppressionIfRouteChanged() {
 // strict_route/firewall fallback), cleared (normal OS routing) otherwise.
 // setsockopt is only issued when the chosen interface actually changes.
 func (m *MagicSock) RefreshBypassTUNBinding() {
-	if !supportsPhysicalInterfaceBind() {
+	if !bypass.SupportsPhysicalInterfaceBind() {
 		return
 	}
 	enabled := m.bypassTUN.Load()
-	var snap routingSnapshot
+	var snap bypass.RoutingSnapshot
 	ifIdx4, ifIdx6 := 0, 0
 	var sig4, sig6 string
 	if enabled {
-		snap = getRoutingSnapshot()
+		snap = bypass.CurrentRoutingSnapshot()
 		if !m.bypassGuard4.IsSuppressed() {
-			sig4 = routingBypassFamilySignature(snap, false)
+			sig4 = bypass.RoutingFamilySignature(snap, false)
 			if m.udpConnDualStack {
 				m.dualStackSkipLog.Do(func() {
 					log.Printf("netd: magicsock using dual-stack fallback UDP socket; skipping IPv4 interface bind")
 				})
 			} else {
-				ifIdx4 = meshUDPBindInterfaceWithSnapshot(snap, false)
+				ifIdx4 = bypass.MeshUDPBindInterfaceWithSnapshot(snap, false)
 			}
 		}
 		if m.udp6Conn != nil && !m.bypassGuard6.IsSuppressed() {
-			sig6 = routingBypassFamilySignature(snap, true)
-			ifIdx6 = meshUDPBindInterfaceWithSnapshot(snap, true)
+			sig6 = bypass.RoutingFamilySignature(snap, true)
+			ifIdx6 = bypass.MeshUDPBindInterfaceWithSnapshot(snap, true)
 		}
 	}
 
@@ -571,12 +576,12 @@ func (m *MagicSock) RefreshBypassTUNBinding() {
 	}
 	if !m.udpConnDualStack {
 		if prev := m.boundIfIdx4.Swap(int64(ifIdx4)); prev != int64(ifIdx4) {
-			setUDPConnBoundInterface(m.udpConn, false, ifIdx4)
+			bypass.SetUDPConnBoundInterface(m.udpConn, false, ifIdx4)
 		}
 	}
 	if m.udp6Conn != nil {
 		if prev := m.boundIfIdx6.Swap(int64(ifIdx6)); prev != int64(ifIdx6) {
-			setUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
+			bypass.SetUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
 		}
 	}
 	m.bypassGuard4.OnBindStateChanged(ifIdx4 > 0)
@@ -587,17 +592,17 @@ func (m *MagicSock) RefreshBypassTUNBinding() {
 func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
 	m.bypassBindMu.Lock()
 	if isV6 {
-		log.Printf("netd: magicsock IPv6 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypassSuppressDuration, reason)
+		log.Printf("netd: magicsock IPv6 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypass.SuppressDuration, reason)
 		if m.udp6Conn != nil {
 			if prev := m.boundIfIdx6.Swap(0); prev != 0 {
-				setUDPConnBoundInterface(m.udp6Conn, true, 0)
+				bypass.SetUDPConnBoundInterface(m.udp6Conn, true, 0)
 			}
 		}
 	} else {
-		log.Printf("netd: magicsock IPv4 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypassSuppressDuration, reason)
+		log.Printf("netd: magicsock IPv4 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypass.SuppressDuration, reason)
 		if !m.udpConnDualStack {
 			if prev := m.boundIfIdx4.Swap(0); prev != 0 {
-				setUDPConnBoundInterface(m.udpConn, false, 0)
+				bypass.SetUDPConnBoundInterface(m.udpConn, false, 0)
 			}
 		}
 	}
@@ -606,11 +611,42 @@ func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
 	go m.sendUDPRelayRegister()
 }
 
+// BoundInterfaceName returns the active physical interface name bound for TUN bypass
+// on the primary UDP socket matching dst (or IPv4 then IPv6 when dst is nil).
+// Returns "" when no interface is bound or the index cannot be resolved.
+func (m *MagicSock) BoundInterfaceName(dst *net.UDPAddr) string {
+	if m == nil {
+		return ""
+	}
+	var idx int64
+	if dst != nil && len(dst.IP) > 0 {
+		isV4 := len(dst.IP) == net.IPv4len || dst.IP.To4() != nil
+		if !isV4 && m.udp6Conn != nil {
+			idx = m.boundIfIdx6.Load()
+		} else {
+			idx = m.boundIfIdx4.Load()
+		}
+	} else {
+		idx = m.boundIfIdx4.Load()
+		if idx <= 0 {
+			idx = m.boundIfIdx6.Load()
+		}
+	}
+	if idx <= 0 {
+		return ""
+	}
+	ifi, err := net.InterfaceByIndex(int(idx))
+	if err != nil || ifi == nil {
+		return ""
+	}
+	return strings.TrimSpace(ifi.Name)
+}
+
 // bypassRefreshLoop catches TUN apps being switched on/off without a system network-change event
 // (every 10s, keeping macOS netstat frequency low) and detects silent WFP/strict_route UDP
 // blackholes while pinned (every 5s).
 func (m *MagicSock) bypassRefreshLoop() {
-	if !supportsPhysicalInterfaceBind() {
+	if !bypass.SupportsPhysicalInterfaceBind() {
 		return
 	}
 	t := time.NewTicker(5 * time.Second)
@@ -1259,7 +1295,7 @@ func (m *MagicSock) handleSTUNPacket(pkt []byte) {
 }
 
 func (m *MagicSock) querySTUNOnceNetwork(ctx context.Context, network, serverAddr string, trackBypassProbe bool) (netip.AddrPort, error) {
-	ua, err := resolveUDPAddrBypassTUN(ctx, network, serverAddr, m.bypassTUN.Load())
+	ua, err := bypass.ResolveUDPAddr(ctx, network, serverAddr, m.bypassTUN.Load())
 	if err != nil {
 		return netip.AddrPort{}, err
 	}
@@ -1333,62 +1369,6 @@ func ClassifyDualSTUN(mapped1, mapped2 netip.AddrPort, hasPublicIPv6 bool) (prot
 	return proto.NATUnknown, 0
 }
 
-var virtualIfPrefixes = []string{
-	"lo", "utun", "tun", "tap", "ppp", "ipsec", "awdl", "llw", "bridge", "docker", "veth", "br-", "virbr", "gif", "stf", "anpi", "wg", "tailscale", "feth", "vboxnet", "vmnet",
-	"vethernet", "vbox", "zerotier", "wintun", "wireguard", "isatap", "teredo",
-}
-
-var virtualIfSubstrings = []string{
-	"vethernet",
-	"wsl",
-	"default switch",
-	"loopback",
-	"npcap",
-	"vmware",
-	"vmnet",
-	"virtualbox",
-	"vbox",
-	"tailscale",
-	"zerotier",
-	"hyper-v",
-	"wintun",
-	"wireguard",
-	"isatap",
-	"teredo",
-	"docker",
-	"bluetooth",
-	"virtual adapter",
-	"pseudo-interface",
-	"wan miniport",
-	"clash",
-	"mihomo",
-	"flclash",
-	"sing-box",
-	"singbox",
-	"nekoray",
-	"nekobox",
-	"hiddify",
-	"v2ray",
-}
-
-func isVirtualInterfaceName(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" {
-		return false
-	}
-	for _, pfx := range virtualIfPrefixes {
-		if strings.HasPrefix(lower, pfx) {
-			return true
-		}
-	}
-	for _, sub := range virtualIfSubstrings {
-		if strings.Contains(lower, sub) {
-			return true
-		}
-	}
-	return false
-}
-
 // DiscoverLocalInterfaces enumerates non-loopback, non-virtual physical interface IPs and CIDRs.
 func DiscoverLocalInterfaces(udpPort int) (candidates []proto.CandidateEndpoint, lanSubnets []string, hasPublicIPv6 bool) {
 	return DiscoverLocalInterfacesDualPort(udpPort, udpPort)
@@ -1412,7 +1392,7 @@ func DiscoverLocalInterfacesDualPort(udp4Port, udp6Port int) (candidates []proto
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if isPlatformVirtualInterface(iface) {
+		if bypass.IsPlatformVirtualInterface(iface) {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -2392,11 +2372,11 @@ func (m *MagicSock) runBirthdayAuxProbes(ctx context.Context, peerID string, tar
 		if err != nil {
 			continue
 		}
-		applyInteractiveUDPSocketOptions(c)
+		sockopt.ApplyInteractiveUDP(c)
 		if m.bypassTUN.Load() && target != nil {
 			if tip, ok := netip.AddrFromSlice(target.IP); ok {
-				if ifIdx := bypassInterfaceFor(tip.Unmap()); ifIdx > 0 {
-					setUDPConnBoundInterface(c, false, ifIdx)
+				if ifIdx := bypass.InterfaceFor(tip.Unmap()); ifIdx > 0 {
+					bypass.SetUDPConnBoundInterface(c, false, ifIdx)
 				}
 			}
 		}

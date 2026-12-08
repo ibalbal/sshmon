@@ -16,7 +16,13 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-var knownHostsMu sync.Mutex
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
 
 // ExpandPath expands leading "~" or "~/" using os.UserHomeDir.
 func ExpandPath(p string) string {
@@ -39,6 +45,8 @@ func ExpandPath(p string) string {
 }
 
 type authSpec struct {
+	ServerID        string
+	JumpHop         *int
 	Host            string
 	Port            int
 	Username        string
@@ -55,13 +63,17 @@ type authSpec struct {
 	ExternalSign    ExternalSignFunc
 }
 
-func authSpecFromRequest(req ConnectionRequest, host string, port int, opts DialOptions) authSpec {
+func authSpecFromRequest(req ConnectionRequest, serverID string, jumpHop *int, host string, port int, opts DialOptions) authSpec {
+	sid := strings.TrimSpace(serverID)
+	hop := cloneIntPtr(jumpHop)
 	user := strings.TrimSpace(req.Username)
 	extSign := opts.ExternalSign
 	if extSign == nil && opts.Broker != nil {
-		extSign = BrokerExternalSignFunc(opts.Broker, opts.PromptSessionID, host, port, user)
+		extSign = brokerExternalSignFuncWithMeta(opts.Broker, opts.PromptSessionID, sid, hop, host, port, user)
 	}
 	return authSpec{
+		ServerID:        sid,
+		JumpHop:         hop,
 		Host:            host,
 		Port:            port,
 		Username:        user,
@@ -79,13 +91,17 @@ func authSpecFromRequest(req ConnectionRequest, host string, port int, opts Dial
 	}
 }
 
-func authSpecFromJump(hop JumpConfig, host string, port int, opts DialOptions) authSpec {
+func authSpecFromJump(hop JumpConfig, serverID string, jumpHop *int, host string, port int, opts DialOptions) authSpec {
+	sid := strings.TrimSpace(serverID)
+	hopIdx := cloneIntPtr(jumpHop)
 	user := strings.TrimSpace(hop.Username)
 	extSign := opts.ExternalSign
 	if extSign == nil && opts.Broker != nil {
-		extSign = BrokerExternalSignFunc(opts.Broker, opts.PromptSessionID, host, port, user)
+		extSign = brokerExternalSignFuncWithMeta(opts.Broker, opts.PromptSessionID, sid, hopIdx, host, port, user)
 	}
 	return authSpec{
+		ServerID:        sid,
+		JumpHop:         hopIdx,
 		Host:            host,
 		Port:            port,
 		Username:        user,
@@ -187,7 +203,7 @@ func parsePrivateKeyBytes(
 	pemBytes []byte,
 	keyDesc string,
 	spec authSpec,
-	broker *PromptBroker,
+	broker PromptAsker,
 	sessionID string,
 ) (ssh.Signer, error) {
 	if spec.Passphrase != "" {
@@ -215,6 +231,8 @@ func parsePrivateKeyBytes(
 
 	resp, perr := broker.Ask(ctx, PromptItem{
 		SessionID:  sessionID,
+		ServerID:   spec.ServerID,
+		JumpHop:    cloneIntPtr(spec.JumpHop),
 		Kind:       PromptPassphrase,
 		Host:       spec.Host,
 		Port:       spec.Port,
@@ -293,7 +311,7 @@ func hasExplicitKeyMaterial(spec authSpec) bool {
 func loadConfiguredKeySigners(
 	ctx context.Context,
 	spec authSpec,
-	broker *PromptBroker,
+	broker PromptAsker,
 	sessionID string,
 	lazyAgent func() []ssh.Signer,
 ) ([]ssh.Signer, error) {
@@ -469,7 +487,7 @@ func loadDefaultUserSigners() []ssh.Signer {
 func buildAuthMethods(
 	ctx context.Context,
 	spec authSpec,
-	broker *PromptBroker,
+	broker PromptAsker,
 	sessionID string,
 	obs *authObserver,
 	probeOnlyFallbacks bool,
@@ -507,74 +525,113 @@ func buildAuthMethods(
 	usedPromptedPass := false
 
 	makeKeyboardInteractive := func(allowStaticPassword bool, allowPasswordPrompt bool) ssh.AuthMethod {
-		return ssh.KeyboardInteractive(func(user, instruction string, questions []string, echos []bool) ([]string, error) {
+		return ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
 			obs.record("keyboard-interactive")
 			if len(questions) == 0 {
 				return nil, nil
 			}
-			answers := make([]string, len(questions))
-			for i, q := range questions {
-				echo := i < len(echos) && echos[i]
-				isOTP := isOTPOrChallengePrompt(instruction, q, echo)
-				isPwd := isPasswordPrompt(q) && !isOTP
-
-				kbdMu.Lock()
-				canUseStatic := allowStaticPassword && !usedStaticPass && spec.Password != "" && isPwd
-				if canUseStatic {
-					usedStaticPass = true
+			if len(questions) > 1 {
+				if broker == nil {
+					return nil, ErrAuthFailed
 				}
-				kbdMu.Unlock()
-
-				if canUseStatic {
-					answers[i] = spec.Password
-					continue
-				}
-
-				if broker != nil {
-					kind := PromptOneTimeCode
-					title := "二次验证 (2FA / OTP)"
-					if isPwd {
-						if !allowPasswordPrompt {
-							return nil, ErrAuthFailed
-						}
-						kind = PromptPassword
-						title = "输入 SSH 密码"
+				qs := make([]PromptQuestion, len(questions))
+				for i, q := range questions {
+					qs[i] = PromptQuestion{
+						Text: strings.TrimSpace(q),
+						Echo: i < len(echos) && echos[i],
 					}
-					resp, err := broker.Ask(ctx, PromptItem{
-						SessionID:   sessionID,
-						Kind:        kind,
-						Host:        spec.Host,
-						Port:        spec.Port,
-						Username:    spec.Username,
-						Title:       title,
-						Instruction: strings.TrimSpace(instruction),
-						PromptText:  strings.TrimSpace(q),
-						Echo:        echo,
-					})
-					if err != nil {
-						return nil, err
-					}
-					if !resp.Accepted {
-						return nil, ErrPromptCancelled
-					}
-					answers[i] = resp.Secret
-					continue
 				}
-
-				// Non-interactive fallback: allow static password for generic non-OTP prompts once.
-				kbdMu.Lock()
-				canFallbackStatic := allowStaticPassword && !usedStaticPass && spec.Password != "" && !isOTP
-				if canFallbackStatic {
-					usedStaticPass = true
+				title := strings.TrimSpace(name)
+				if title == "" {
+					title = "Verification"
 				}
-				kbdMu.Unlock()
-				if canFallbackStatic {
-					answers[i] = spec.Password
-					continue
+				resp, err := broker.Ask(ctx, PromptItem{
+					SessionID:   sessionID,
+					ServerID:    spec.ServerID,
+					JumpHop:     cloneIntPtr(spec.JumpHop),
+					Kind:        PromptChallenge,
+					Host:        spec.Host,
+					Port:        spec.Port,
+					Username:    spec.Username,
+					Title:       title,
+					Instruction: strings.TrimSpace(instruction),
+					Questions:   qs,
+				})
+				if err != nil {
+					return nil, err
 				}
-				return nil, ErrAuthFailed
+				if !resp.Accepted {
+					return nil, ErrPromptCancelled
+				}
+				if len(resp.Answers) != len(questions) {
+					return nil, ErrAuthFailed
+				}
+				return append([]string(nil), resp.Answers...), nil
 			}
-			return answers, nil
+
+			q := questions[0]
+			echo := len(echos) > 0 && echos[0]
+			isOTP := isOTPOrChallengePrompt(instruction, q, echo)
+			isPwd := isPasswordPrompt(q) && !isOTP
+
+			kbdMu.Lock()
+			canUseStatic := allowStaticPassword && !usedStaticPass && spec.Password != "" && isPwd
+			if canUseStatic {
+				usedStaticPass = true
+			}
+			kbdMu.Unlock()
+
+			if canUseStatic {
+				return []string{spec.Password}, nil
+			}
+
+			if broker != nil {
+				kind := PromptOneTimeCode
+				title := "二次验证 (2FA / OTP)"
+				if isPwd {
+					if !allowPasswordPrompt {
+						return nil, ErrAuthFailed
+					}
+					kind = PromptPassword
+					title = "输入 SSH 密码"
+				}
+				resp, err := broker.Ask(ctx, PromptItem{
+					SessionID:   sessionID,
+					ServerID:    spec.ServerID,
+					JumpHop:     cloneIntPtr(spec.JumpHop),
+					Kind:        kind,
+					Host:        spec.Host,
+					Port:        spec.Port,
+					Username:    spec.Username,
+					Title:       title,
+					Instruction: strings.TrimSpace(instruction),
+					PromptText:  strings.TrimSpace(q),
+					Echo:        echo,
+				})
+				if err != nil {
+					return nil, err
+				}
+				if !resp.Accepted {
+					return nil, ErrPromptCancelled
+				}
+				ans := resp.Secret
+				if ans == "" && len(resp.Answers) > 0 {
+					ans = resp.Answers[0]
+				}
+				return []string{ans}, nil
+			}
+
+			// Non-interactive fallback: allow static password for generic non-OTP prompts once.
+			kbdMu.Lock()
+			canFallbackStatic := allowStaticPassword && !usedStaticPass && spec.Password != "" && !isOTP
+			if canFallbackStatic {
+				usedStaticPass = true
+			}
+			kbdMu.Unlock()
+			if canFallbackStatic {
+				return []string{spec.Password}, nil
+			}
+			return nil, ErrAuthFailed
 		})
 	}
 
@@ -598,6 +655,8 @@ func buildAuthMethods(
 			}
 			resp, err := broker.Ask(ctx, PromptItem{
 				SessionID:  sessionID,
+				ServerID:   spec.ServerID,
+				JumpHop:    cloneIntPtr(spec.JumpHop),
 				Kind:       PromptPassword,
 				Host:       spec.Host,
 				Port:       spec.Port,
@@ -747,21 +806,25 @@ func buildAuthMethods(
 	return methods, cleanup, nil
 }
 
-// buildHostKeyCallback returns a strict fail-closed ssh.HostKeyCallback.
-// On desktop platforms, it verifies against OpenSSH known_hosts files (checking primaryPath and ~/.ssh/known_hosts),
-// surfaces hostKeyUnknown / hostKeyChanged through PromptBroker, and persists accepted keys to primaryPath.
-func buildHostKeyCallback(
+// wrapHostKeyCallback adapts the injected HostKeyCallbackFunc to ssh.HostKeyCallback,
+// failing closed with ErrHostKeyUnknown when no callback is configured.
+func wrapHostKeyCallback(
 	ctx context.Context,
+	serverID string,
 	isJump bool,
+	jumpHop *int,
 	host string,
 	port int,
 	username string,
-	knownHostsPath string,
 	opts DialOptions,
 	onKeySeen func(algo, fingerprint string),
 ) ssh.HostKeyCallback {
 	port = normalizePort(port)
-	hostPort := net.JoinHostPort(strings.TrimSpace(host), strconv.Itoa(port))
+	host = strings.TrimSpace(host)
+	serverID = strings.TrimSpace(serverID)
+	username = strings.TrimSpace(username)
+	hopCopy := cloneIntPtr(jumpHop)
+	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
 
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
 		algo := key.Type()
@@ -769,71 +832,19 @@ func buildHostKeyCallback(
 		if onKeySeen != nil {
 			onKeySeen(algo, fp)
 		}
-
-		if opts.CustomHostKeyCallback != nil {
-			return opts.CustomHostKeyCallback(ctx, isJump, host, port, hostname, remote, key, opts.Broker, opts.PromptSessionID)
-		}
-
-		primaryPath := ExpandPath(knownHostsPath)
-		var fallbackPaths []string
-		if runtime.GOOS != "ios" {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				defaultPath := filepath.Join(home, ".ssh", "known_hosts")
-				if primaryPath == "" {
-					primaryPath = defaultPath
-				} else if primaryPath != defaultPath {
-					fallbackPaths = append(fallbackPaths, defaultPath)
-				}
-			}
-		}
-
-		checkErr := VerifyKnownHost(host, port, remote, key, append([]string{primaryPath}, fallbackPaths...)...)
-		if checkErr == nil {
-			return nil
-		}
-		isChanged := errors.Is(checkErr, ErrHostKeyChanged)
-		if !isChanged && !errors.Is(checkErr, ErrHostKeyUnknown) {
-			return checkErr
-		}
-
-		if opts.Broker == nil {
-			if isChanged {
-				return fmt.Errorf("%w: %s (%s %s)", ErrHostKeyChanged, hostPort, algo, fp)
-			}
+		if opts.HostKeyCallback == nil {
 			return fmt.Errorf("%w: %s (%s %s)", ErrHostKeyUnknown, hostPort, algo, fp)
 		}
-
-		kind := PromptHostKeyUnknown
-		title := "验证服务器主机指纹"
-		promptText := fmt.Sprintf("The authenticity of host '%s' can't be established.\n%s key fingerprint is %s.\nAre you sure you want to continue connecting?", hostPort, algo, fp)
-		if isChanged {
-			kind = PromptHostKeyChanged
-			title = "警告：服务器主机密钥已变更"
-			promptText = fmt.Sprintf("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED for '%s'!\nPresented %s key fingerprint: %s.\nAccept new host key?", hostPort, algo, fp)
-		}
-
-		resp, err := opts.Broker.Ask(ctx, PromptItem{
-			SessionID:   opts.PromptSessionID,
-			Kind:        kind,
-			Host:        host,
-			Port:        port,
-			Username:    username,
-			Algorithm:   algo,
-			Fingerprint: fp,
-			Title:       title,
-			PromptText:  promptText,
-			Echo:        true,
+		return opts.HostKeyCallback(ctx, HostKeyCheckInfo{
+			ServerID: serverID,
+			IsJump:   isJump,
+			JumpHop:  cloneIntPtr(hopCopy),
+			Host:     host,
+			Port:     port,
+			Username: username,
+			Hostname: hostname,
+			Remote:   remote,
+			Key:      key,
 		})
-		if err != nil {
-			return err
-		}
-		if !resp.Accepted {
-			if isChanged {
-				return fmt.Errorf("%w: %s", ErrHostKeyChanged, hostPort)
-			}
-			return fmt.Errorf("%w: %s", ErrHostTrustRejected, hostPort)
-		}
-
-		return AcceptKnownHost(host, port, remote, key, isChanged, primaryPath, fallbackPaths...)
 	}
 }

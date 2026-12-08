@@ -25,8 +25,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
+
 	"github.com/gorilla/websocket"
 	"github.com/quic-go/quic-go"
+
 	"sshmon/mesh/proto"
 )
 
@@ -255,6 +259,7 @@ type Daemon struct {
 	homeRelayID     string
 	relayRegions    []proto.RelayRegion
 	netPrefs        proto.NetPreferences
+	perHostBypass   map[string]proto.BypassOverride
 	peers           map[string]proto.NodeInfo
 	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
 	peerMeta        map[string]*peerRuntimeMeta
@@ -291,6 +296,7 @@ type Daemon struct {
 	ptyManager       *ptySessionManager
 	resumableManager *resumableSessionManager
 	forwardManager   *MeshForwardManager
+	sshManagerMu     sync.Mutex
 	sshManager       *NativeSSHManager
 
 	ticketRefreshMu     sync.Mutex // leaf lock (never held across network I/O or other Daemon locks)
@@ -350,7 +356,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 	}
 	if runtime.GOOS == "ios" {
 		if cfg.SandboxInProcess {
-			SetInProcessSandboxMode(true)
+			bypass.SetInProcessSandboxMode(true)
 		}
 		id.SelfPolicy = proto.NodeSelfPolicy{
 			AllowHostMetrics: false,
@@ -361,7 +367,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
 		}
 	} else if cfg.SandboxInProcess {
-		SetInProcessSandboxMode(true)
+		bypass.SetInProcessSandboxMode(true)
 		// App Sandbox in-process mode strictly disables direct host PTY/SFTP and read-only triage agent while preserving AllowHostSSH.
 		id.SelfPolicy.AllowHostPTY = false
 		id.SelfPolicy.AllowReadOnlyTriageAgent = false
@@ -387,6 +393,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	netPrefs := loadNetPreferences(cfg.StateDir)
+	perHostBypass := loadPerHostBypass(cfg.StateDir)
 	revokedGrants, revokedShares := loadRevocations(cfg.StateDir, time.Now())
 	d := &Daemon{
 		cfg:                 cfg,
@@ -402,6 +409,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		session:             sess,
 		selfNAT:             proto.NATUnknown,
 		netPrefs:            netPrefs,
+		perHostBypass:       perHostBypass,
 		peers:               make(map[string]proto.NodeInfo),
 		punchPeers:          make(map[string]proto.NodeInfo),
 		peerMeta:            make(map[string]*peerRuntimeMeta),
@@ -425,7 +433,6 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		localPortStreams:    make(map[uint64]activeLocalPortStream),
 		ptyManager:          newPTYSessionManager(),
 		resumableManager:    newResumableSessionManager(),
-		sshManager:          NewNativeSSHManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 	}
 	d.forwardManager = newMeshForwardManager(d)
@@ -492,6 +499,7 @@ func NewDaemon(cfg Config) (*Daemon, error) {
 		return nil, fmt.Errorf("init agent broker: %w", err)
 	}
 
+	d.sshManager = newDaemonNativeSSHManager(d)
 	return d, nil
 }
 
@@ -641,8 +649,8 @@ func (d *Daemon) Close() error {
 		d.terminateAllHostPTYStreams()
 		d.terminateAllHostSSHStreams()
 		d.terminateLocalPortStreams(true, nil)
-		if d.sshManager != nil {
-			d.sshManager.Close()
+		if mgr := d.existingNativeSSH(); mgr != nil {
+			mgr.Close()
 		}
 
 		if d.quicListener != nil {
@@ -3230,7 +3238,8 @@ func (d *Daemon) isBypassTUNEnabled() bool {
 }
 
 func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	return dialContextBypassTUN(ctx, network, addr, d.isBypassTUNEnabled())
+	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled(), Interactive: true})
+	return c, err
 }
 
 func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPreferences) (proto.DaemonStatus, error) {
@@ -3245,7 +3254,7 @@ func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPrefer
 		return d.BuildStatus(), err
 	}
 	if prevBypass != prefs.BypassTUN {
-		InvalidateTUNBypassCache()
+		bypass.InvalidateCache()
 		if d.httpTransport != nil {
 			d.httpTransport.CloseIdleConnections()
 		}
@@ -3311,7 +3320,8 @@ func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 	if d.IsHibernated() {
 		return
 	}
-	InvalidateTUNBypassCache()
+	bypass.InvalidateCache()
+	d.notifySSHLifecycle(conn.EnvNetworkChanged)
 	if d.httpTransport != nil {
 		d.httpTransport.CloseIdleConnections()
 	}

@@ -41,7 +41,7 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 	sHost, sPort := srv.addr()
 
 	var externalSignCalls atomic.Int32
-	broker := NewCallbackPromptBroker(func(ctx context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(ctx context.Context, item PromptItem) (PromptResponse, error) {
 		switch item.Kind {
 		case PromptHostKeyUnknown:
 			return PromptResponse{PromptID: item.PromptID, Accepted: true}, nil
@@ -76,6 +76,7 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 
+	khPath := filepath.Join(t.TempDir(), "known_hosts")
 	pc, err := pool.Acquire(context.Background(), ConnectionRequest{
 		ServerID:       "se-server",
 		Host:           sHost,
@@ -89,9 +90,10 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 				PublicKey: pubLine,
 			},
 		},
-		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
+		KnownHostsPath: khPath,
 	}, DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "se-sess-1"),
 		Broker:          broker,
 		PromptSessionID: "se-sess-1",
 	})
@@ -182,10 +184,8 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 	}
 
 	opts := DialOptions{
-		DirectDial: vnet.Dial,
-		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
-			return nil
-		},
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: acceptAnyHostKey,
 	}
 
 	// Case 1: Companion `<key>-cert.pub` auto-discovery + multi-IdentityFile fallback
@@ -437,10 +437,8 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
 	}
 
 	opts := DialOptions{
-		DirectDial: vnet.Dial,
-		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
-			return nil
-		},
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: acceptAnyHostKey,
 	}
 
 	pool := NewPool()

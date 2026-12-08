@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sshmon/mesh/conn/bypass"
 )
 
 const (
@@ -58,10 +60,10 @@ type PortMapper struct {
 	lastErr string
 
 	// Optional test hooks for deterministic unit tests without a physical router
-	gatewayOverride   netip.Addr
-	gatewayPort       int // defaults to 5351
+	gatewayOverride    netip.Addr
+	gatewayPort        int // defaults to 5351
 	ssdpTargetOverride string
-	localIPOverride   netip.Addr
+	localIPOverride    netip.Addr
 }
 
 func NewPortMapper(localPort int, enabled bool) *PortMapper {
@@ -295,7 +297,7 @@ func discoverGatewayLinux() netip.Addr {
 }
 
 func discoverGatewayDarwin() netip.Addr {
-	return discoverDarwinSysctlDefaultGatewayIPv4()
+	return bypass.DefaultGatewayIPv4()
 }
 
 // ============================================================================

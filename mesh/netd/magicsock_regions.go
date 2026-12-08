@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
+
 	"sshmon/mesh/proto"
 )
 
@@ -179,11 +181,11 @@ func (m *MagicSock) resolveDualStackUDPRelayAddrCtx(ctx context.Context, host st
 		return nil, err
 	}
 	hostPort := net.JoinHostPort(host, strconv.Itoa(port))
-	bypass := m.bypassTUN.Load()
+	useBypass := m.bypassTUN.Load()
 	allowV6 := m.udp6Conn != nil || m.udpConnDualStack
 	if allowV6 {
 		rCtx, rCancel := context.WithTimeout(ctx, 2*time.Second)
-		ua, err := resolveUDPAddrBypassTUN(rCtx, "udp", hostPort, bypass)
+		ua, err := bypass.ResolveUDPAddr(rCtx, "udp", hostPort, useBypass)
 		rCancel()
 		if err == nil && ua != nil {
 			return canonicalizeUDPAddr(ua), nil
@@ -193,7 +195,7 @@ func (m *MagicSock) resolveDualStackUDPRelayAddrCtx(ctx context.Context, host st
 		}
 	}
 	rCtx, rCancel := context.WithTimeout(ctx, 2*time.Second)
-	ua, err := resolveUDPAddrBypassTUN(rCtx, "udp4", hostPort, bypass)
+	ua, err := bypass.ResolveUDPAddr(rCtx, "udp4", hostPort, useBypass)
 	rCancel()
 	if err != nil || ua == nil {
 		return nil, err
@@ -232,6 +234,23 @@ func (m *MagicSock) SetPeerHomeRelay(peerID, regionID string) {
 		m.peerRelayHints[peerID] = regionID
 	}
 	m.udpRelayMu.Unlock()
+}
+
+// PreferredRelayRegion returns the preferred SMUR relay region ID for peerID,
+// checking peerRelayHints before falling back to homeRelayID.
+func (m *MagicSock) PreferredRelayRegion(peerID string) string {
+	if m == nil {
+		return ""
+	}
+	pid := strings.TrimSpace(peerID)
+	m.udpRelayMu.RLock()
+	defer m.udpRelayMu.RUnlock()
+	if pid != "" {
+		if hint := strings.TrimSpace(m.peerRelayHints[pid]); hint != "" {
+			return hint
+		}
+	}
+	return strings.TrimSpace(m.homeRelayID)
 }
 
 // ConfigureRelayRegionsAsync dispatches ConfigureRelayRegions off the /ws/signal read loop,

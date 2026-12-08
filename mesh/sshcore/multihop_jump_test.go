@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"golang.org/x/crypto/ssh"
 )
 
 func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
@@ -28,7 +27,7 @@ func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 
-	broker := NewPromptBroker()
+	broker := newTestPromptBroker()
 	var otpPrompts atomic.Int32
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -54,7 +53,8 @@ func TestPooledBastionSingleFlightCoalescingWith2FA(t *testing.T) {
 
 	khFile := filepath.Join(t.TempDir(), "known_hosts")
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khFile, broker, "coalesce-sess"),
 		Broker:          broker,
 		PromptSessionID: "coalesce-sess",
 	}
@@ -155,16 +155,14 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 
 	var meshDialCalls atomic.Int32
 	opts := DialOptions{
-		MeshSubnetDial: func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
+		Transport: testMeshTransport{subnet: func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
 			if peerNodeID != "connector-hk" {
 				return nil, fmt.Errorf("unexpected peerNodeID %q", peerNodeID)
 			}
 			meshDialCalls.Add(1)
 			return meshVNet.Dial(ctx, targetAddr)
-		},
-		CustomHostKeyCallback: func(_ context.Context, _ bool, _ string, _ int, _ string, _ net.Addr, _ ssh.PublicKey, _ *PromptBroker, _ string) error {
-			return nil
-		},
+		}}.fn(),
+		HostKeyCallback: acceptAnyHostKey,
 	}
 
 	req := ConnectionRequest{
@@ -194,5 +192,49 @@ func TestMultiHopJumpChainMeshCompositionAndCycleDetection(t *testing.T) {
 	report := TestConnection(context.Background(), req, opts)
 	if !report.OK || !report.Authenticated {
 		t.Fatalf("TestConnection Mesh + 2-hop JumpChain failed: %+v", report)
+	}
+}
+
+func TestJumpHopIndicesAndServerIDThreaded(t *testing.T) {
+	vnet := newMemNet()
+	hop0 := startTestSSHServer(t, vnet, "j0", "p0", "", nil)
+	hop1 := startTestSSHServer(t, vnet, "j1", "p1", "", nil)
+	target := startTestSSHServer(t, vnet, "t", "pt", "", nil)
+	h0Host, h0Port := hop0.addr()
+	h1Host, h1Port := hop1.addr()
+	tHost, tPort := target.addr()
+
+	var mu sync.Mutex
+	var seen []string
+	record := func(_ context.Context, info HostKeyCheckInfo) error {
+		mu.Lock()
+		defer mu.Unlock()
+		hop := "nil"
+		if info.JumpHop != nil {
+			hop = strconv.Itoa(*info.JumpHop)
+		}
+		seen = append(seen, fmt.Sprintf("%s:%v:%s", info.ServerID, info.IsJump, hop))
+		return nil
+	}
+	req := ConnectionRequest{
+		ServerID: "srv-chain", Host: tHost, Port: tPort, Username: "t", AuthMethod: "password", Password: "pt",
+		JumpChain: []JumpConfig{
+			{ID: "h0", Host: h0Host, Port: h0Port, Username: "j0", AuthMethod: "password", Password: "p0"},
+			{ID: "h1", Host: h1Host, Port: h1Port, Username: "j1", AuthMethod: "password", Password: "p1"},
+		},
+	}
+	pool := NewPool()
+	defer pool.Close()
+	mustAcquire(t, pool, req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}).Release()
+	want := "[srv-chain:true:0 srv-chain:true:1 srv-chain:false:nil]"
+	if fmt.Sprint(seen) != want {
+		t.Fatalf("pool jump hops = %v, want %s", seen, want)
+	}
+	seen = nil
+	if rep := TestConnection(context.Background(), req, DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: record}); !rep.OK {
+		t.Fatalf("probe failed: %+v", rep)
+	}
+	if fmt.Sprint(seen) != want {
+		t.Fatalf("probe jump hops = %v, want %s", seen, want)
 	}
 }

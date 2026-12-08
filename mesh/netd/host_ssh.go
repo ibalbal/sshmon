@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"sshmon/mesh/conn/sockopt"
+
 	"sshmon/mesh/proto"
 )
 
@@ -287,7 +289,7 @@ func (d *Daemon) serveInboundHostSSH(
 		return
 	}
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		applyInteractiveTCPSocketOptions(tc)
+		sockopt.ApplyInteractiveTCP(tc)
 	}
 
 	// Protocol-level SSH-2.0 enforcement: verify the local loopback service presents a genuine

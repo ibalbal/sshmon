@@ -595,7 +595,7 @@ func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
 	host, port := srv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		if item.Kind == PromptHostKeyUnknown {
 			return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 		}
@@ -616,7 +616,8 @@ func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
 		TimeoutSeconds: 10,
 	}
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "sess-1"),
 		Broker:          broker,
 		PromptSessionID: "sess-1",
 	}
@@ -699,11 +700,13 @@ func TestPoolIdleExpiryOnlyClosesCurrentIdleEntry(t *testing.T) {
 		Password:       "pool-test",
 		KnownHostsPath: filepath.Join(t.TempDir(), "known_hosts"),
 	}
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+		return PromptResponse{Accepted: item.Kind == PromptHostKeyUnknown}, nil
+	})
 	opts := DialOptions{
-		DirectDial: vnet.Dial,
-		Broker: NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
-			return PromptResponse{Accepted: item.Kind == PromptHostKeyUnknown}, nil
-		}),
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(req.KnownHostsPath, broker, ""),
+		Broker:          broker,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -759,7 +762,7 @@ func TestTestConnectionMultiStageProbe(t *testing.T) {
 	host, port := srv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 
@@ -773,7 +776,8 @@ func TestTestConnectionMultiStageProbe(t *testing.T) {
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}, DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "probe-sess"),
 		Broker:          broker,
 		PromptSessionID: "probe-sess",
 	})
@@ -833,7 +837,7 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		t.Fatalf("expected error when overwrite=false on existing key")
 	}
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 	req := ConnectionRequest{
@@ -847,7 +851,8 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		TimeoutSeconds: 10,
 	}
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "deploy-1"),
 		Broker:          broker,
 		PromptSessionID: "deploy-1",
 	}
@@ -894,7 +899,7 @@ func TestKeyboardInteractive2FAOTPWithPromptBroker(t *testing.T) {
 	host, port := srv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	broker := NewPromptBroker()
+	broker := newTestPromptBroker()
 	sessionID := "2fa-session-1"
 
 	var seenKinds []string
@@ -933,7 +938,8 @@ func TestKeyboardInteractive2FAOTPWithPromptBroker(t *testing.T) {
 		KnownHostsPath: khPath,
 		TimeoutSeconds: 10,
 	}, DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, sessionID),
 		Broker:          broker,
 		PromptSessionID: sessionID,
 	})
@@ -979,7 +985,7 @@ func TestPortForwardLocalRemoteAndDynamicSOCKS5(t *testing.T) {
 	localEchoHost, localEchoPortStr, _ := net.SplitHostPort(localEchoAddr)
 	localEchoPort, _ := strconv.Atoi(localEchoPortStr)
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 
@@ -1033,7 +1039,8 @@ func TestPortForwardLocalRemoteAndDynamicSOCKS5(t *testing.T) {
 	}
 
 	statuses, err := fm.SyncForwards(context.Background(), "srv-fwd", &req, rules, DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "fwd-sess"),
 		Broker:          broker,
 		PromptSessionID: "fwd-sess",
 	})
@@ -1134,7 +1141,7 @@ func TestPoolMeasureRTTTimeoutAndCancelPreserveClientWithoutGoroutineLeak(t *tes
 	host, port := srv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 
@@ -1153,7 +1160,8 @@ func TestPoolMeasureRTTTimeoutAndCancelPreserveClientWithoutGoroutineLeak(t *tes
 		TimeoutSeconds: 10,
 	}
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "resilient-1"),
 		Broker:          broker,
 		PromptSessionID: "resilient-1",
 	}
@@ -1221,7 +1229,7 @@ func TestPoolKeepaliveEvictsAfterConsecutiveMissesOrTransportClose(t *testing.T)
 	host, port := srv.addr()
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
 
-	broker := NewCallbackPromptBroker(func(_ context.Context, item PromptItem) (PromptResponse, error) {
+	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 
@@ -1241,7 +1249,8 @@ func TestPoolKeepaliveEvictsAfterConsecutiveMissesOrTransportClose(t *testing.T)
 		TimeoutSeconds: 10,
 	}
 	opts := DialOptions{
-		DirectDial:      vnet.Dial,
+		Transport:       tcpTransport(vnet.Dial),
+		HostKeyCallback: testKnownHostsCallback(khPath, broker, "stall-1"),
 		Broker:          broker,
 		PromptSessionID: "stall-1",
 	}

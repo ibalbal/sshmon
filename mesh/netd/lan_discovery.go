@@ -12,8 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn/bypass"
+
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
+
 	"sshmon/mesh/proto"
 )
 
@@ -154,7 +157,7 @@ func (l *lanDiscoverer) RefreshInterfaces() {
 		if iface.Flags&net.FlagUp == 0 {
 			continue
 		}
-		if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || isPlatformVirtualInterface(iface)) {
+		if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || bypass.IsPlatformVirtualInterface(iface)) {
 			continue
 		}
 		if l.p4 != nil {
@@ -306,7 +309,7 @@ func (l *lanDiscoverer) broadcastPacket(msgType byte) {
 			if iface.Flags&net.FlagUp == 0 {
 				continue
 			}
-			if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || isPlatformVirtualInterface(iface)) {
+			if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || bypass.IsPlatformVirtualInterface(iface)) {
 				continue
 			}
 			_ = l.p4.SetMulticastInterface(&iface)
@@ -319,7 +322,7 @@ func (l *lanDiscoverer) broadcastPacket(msgType byte) {
 			if iface.Flags&net.FlagUp == 0 {
 				continue
 			}
-			if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || isPlatformVirtualInterface(iface)) {
+			if iface.Flags&net.FlagLoopback == 0 && (iface.Flags&net.FlagMulticast == 0 || bypass.IsPlatformVirtualInterface(iface)) {
 				continue
 			}
 			_ = l.p6.SetMulticastInterface(&iface)

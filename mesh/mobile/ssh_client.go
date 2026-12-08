@@ -8,29 +8,25 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
-)
-
-type TransportMode string
-
-const (
-	TransportDirect      TransportMode = "direct"
-	TransportJump        TransportMode = "jump"
-	TransportMeshSubnet  TransportMode = "mesh_subnet"
-	TransportMeshPeer    TransportMode = "mesh_peer"
-	TransportMeshHostSSH TransportMode = "mesh_host_ssh"
 )
 
 var (
 	ErrInvalidConfig      = errors.New("SSH 连接参数无效")
 	ErrAuthFailed         = errors.New("SSH 认证失败，请检查用户名、密码或私钥")
 	ErrPassphraseRequired = errors.New("SSH 私钥受口令保护，请输入私钥口令")
+	ErrHostTrustFailed    = sshcore.ErrHostTrustRejected
+	ErrHostKeyChanged     = sshcore.ErrHostKeyChanged
 )
 
 type SSHAuthConfig struct {
@@ -56,7 +52,7 @@ type SSHConnectConfig struct {
 	Host                  string            `json:"host"`
 	Port                  int               `json:"port"`
 	TimeoutSeconds        int               `json:"timeoutSeconds"`
-	Transport             TransportMode     `json:"transport"`
+	Transport             string            `json:"transport,omitempty"`
 	Auth                  SSHAuthConfig     `json:"auth"`
 	Jump                  *SSHJumpEndpoint  `json:"jump,omitempty"`
 	JumpChain             []SSHJumpEndpoint `json:"jumpChain,omitempty"`
@@ -78,30 +74,16 @@ type HostSSHDialerFunc func(ctx context.Context, peerNodeID string) (net.Conn, e
 // tcpDialHook allows unit tests to route outbound TCP dials over in-memory net.Pipe() inside restricted sandboxes.
 var tcpDialHook func(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error)
 
-func dialTCP(ctx context.Context, addr string, timeout time.Duration) (net.Conn, error) {
-	return dialTCPForLane(ctx, addr, timeout, sshcore.PoolLaneInteractive)
-}
-
-func dialTCPForLane(ctx context.Context, addr string, timeout time.Duration, poolLane string) (net.Conn, error) {
-	if tcpDialHook != nil {
-		return tcpDialHook(ctx, addr, timeout)
+// mobileNetDialer builds the shared connection dialer for the in-process
+// (iOS / MAS) core. tcpDialHook lets unit tests route TCP over net.Pipe.
+func mobileNetDialer(cfg conn.NetDialerConfig) *conn.NetDialer {
+	if hook := tcpDialHook; hook != nil {
+		cfg.TCP = func(ctx context.Context, _, addr string, _ bypass.DialOptions) (net.Conn, bypass.Bound, error) {
+			c, err := hook(ctx, addr, 0)
+			return c, bypass.Bound{}, err
+		}
 	}
-	dialer := net.Dialer{
-		Timeout:   timeout,
-		KeepAlive: 15 * time.Second,
-	}
-	interactive := sshcore.NormalizePoolLane(poolLane) == sshcore.PoolLaneInteractive
-	if interactive {
-		dialer.Control = sshcore.InteractiveTCPSocketControl
-	}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	if interactive {
-		sshcore.ApplyInteractiveTCPSocketOptions(conn)
-	}
-	return conn, nil
+	return conn.NewNetDialer(cfg)
 }
 
 type SSHClientSession struct {
@@ -130,23 +112,89 @@ func normalizeTimeout(sec int) time.Duration {
 	return time.Duration(sec) * time.Second
 }
 
-func resolveTransportMode(cfg SSHConnectConfig) TransportMode {
-	if cfg.Transport != "" {
-		return cfg.Transport
+// normalizeJumpChain promotes legacy single-hop Jump into JumpChain and clears Jump (P1-00 §7 #3).
+func normalizeJumpChain(req sshcore.ConnectionRequest) sshcore.ConnectionRequest {
+	if len(req.JumpChain) == 0 && req.Jump != nil {
+		req.JumpChain = []sshcore.JumpConfig{*req.Jump}
+	} else if len(req.JumpChain) > 0 {
+		req.JumpChain = append([]sshcore.JumpConfig(nil), req.JumpChain...)
 	}
-	if strings.TrimSpace(cfg.PeerNodeID) != "" {
-		return TransportMeshSubnet
-	}
-	if len(cfg.JumpChain) > 0 || cfg.Jump != nil {
-		return TransportJump
-	}
-	return TransportDirect
+	req.Jump = nil
+	return req
 }
 
-func convertJumpEndpoint(ep SSHJumpEndpoint) (sshcore.JumpConfig, error) {
+func normalizeSSHConnectConfig(cfg SSHConnectConfig) SSHConnectConfig {
+	if len(cfg.JumpChain) == 0 && cfg.Jump != nil {
+		cfg.JumpChain = []SSHJumpEndpoint{*cfg.Jump}
+	} else if len(cfg.JumpChain) > 0 {
+		cfg.JumpChain = append([]SSHJumpEndpoint(nil), cfg.JumpChain...)
+	}
+	cfg.Jump = nil
+	return cfg
+}
+
+func mobilePlanner(eng *MeshMobileEngine) *conn.RoutePlanner {
+	cfg := conn.PlannerConfig{
+		Caps: conn.PlatformCaps{
+			OpenSSH:   false,
+			BypassTUN: runtime.GOOS != "ios",
+		},
+		SSHConfig: nil, // iOS / MAS never invoke `ssh -G`
+	}
+	if eng != nil {
+		cfg.SelfNodeID = eng.selfNodeID
+		if eng.hasDaemon() {
+			cfg.PeerLookup = eng.lookupPeerRouteState
+		}
+		cfg.Preferences = eng.connPreferences
+	}
+	return conn.NewPlanner(cfg)
+}
+
+func parseTransportIntent(rawTransport, peerID, existingPeerRoute string) (svc proto.PeerService, requireJump bool, err error) {
+	t := strings.ToLower(strings.TrimSpace(rawTransport))
+	peerID = strings.TrimSpace(peerID)
+	switch t {
+	case "", "direct":
+		if peerID != "" {
+			if sshcore.IsHostSSHRoute(existingPeerRoute) {
+				return proto.PeerServiceHostSSH, false, nil
+			}
+			return proto.PeerServiceSubnet, false, nil
+		}
+		return "", false, nil
+	case "jump":
+		if peerID != "" {
+			if sshcore.IsHostSSHRoute(existingPeerRoute) {
+				return proto.PeerServiceHostSSH, true, nil
+			}
+			return proto.PeerServiceSubnet, true, nil
+		}
+		return "", true, nil
+	case "mesh_subnet":
+		if peerID == "" {
+			return "", false, fmt.Errorf("%w: 缺少组网出口节点 ID", ErrInvalidConfig)
+		}
+		return proto.PeerServiceSubnet, false, nil
+	case "mesh_host_ssh":
+		if peerID == "" {
+			return "", false, fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
+		}
+		return proto.PeerServiceHostSSH, false, nil
+	case "mesh_peer":
+		if peerID == "" {
+			return "", false, fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
+		}
+		return proto.PeerServicePeer, false, nil
+	default:
+		return "", false, fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, rawTransport)
+	}
+}
+
+func convertJumpEndpoint(ep SSHJumpEndpoint, allowEmptyHost bool) (sshcore.JumpConfig, error) {
 	jHost := strings.TrimSpace(ep.Host)
 	jUser := strings.TrimSpace(ep.Auth.Username)
-	if jHost == "" || jUser == "" {
+	if (!allowEmptyHost && jHost == "") || strings.HasPrefix(jHost, "-") || jUser == "" || strings.HasPrefix(jUser, "-") {
 		return sshcore.JumpConfig{}, fmt.Errorf("%w: 跳板机地址与用户名不能为空", ErrInvalidConfig)
 	}
 	return sshcore.JumpConfig{
@@ -164,34 +212,33 @@ func convertJumpEndpoint(ep SSHJumpEndpoint) (sshcore.JumpConfig, error) {
 	}, nil
 }
 
-func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, TransportMode, error) {
-	transport := resolveTransportMode(cfg)
-	host := strings.TrimSpace(cfg.Host)
-	user := strings.TrimSpace(cfg.Auth.Username)
-	hasJump := len(cfg.JumpChain) > 0 || cfg.Jump != nil
-	if transport == TransportMeshHostSSH && !hasJump {
-		peerID := strings.TrimSpace(cfg.PeerNodeID)
-		if peerID == "" {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
-		}
-		if host != "" && strings.HasPrefix(host, "-") {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
-		}
-		if host == "" {
-			host = sshcore.HostSSHScopeKey(peerID)
-		}
-	} else if host == "" || strings.HasPrefix(host, "-") {
-		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 服务器地址无效", ErrInvalidConfig)
+func sshConnectConfigToTarget(cfg SSHConnectConfig) (conn.Target, error) {
+	cfg = normalizeSSHConnectConfig(cfg)
+	peerID := strings.TrimSpace(cfg.PeerNodeID)
+	svc, requireJump, err := parseTransportIntent(cfg.Transport, peerID, "")
+	if err != nil {
+		return conn.Target{}, err
 	}
-	if user == "" || strings.HasPrefix(user, "-") {
-		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: SSH 用户名不能为空", ErrInvalidConfig)
+	if requireJump && len(cfg.JumpChain) == 0 {
+		return conn.Target{}, fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
 	}
-
-	req := sshcore.ConnectionRequest{
+	var chain []sshcore.JumpConfig
+	if len(cfg.JumpChain) > 0 {
+		chain = make([]sshcore.JumpConfig, 0, len(cfg.JumpChain))
+		for i, ep := range cfg.JumpChain {
+			allowEmptyHost := i == 0 && peerID != "" && svc == proto.PeerServiceHostSSH
+			converted, cerr := convertJumpEndpoint(ep, allowEmptyHost)
+			if cerr != nil {
+				return conn.Target{}, cerr
+			}
+			chain = append(chain, converted)
+		}
+	}
+	return conn.Target{
 		ServerID:              strings.TrimSpace(cfg.Identifier),
-		Host:                  host,
+		Host:                  strings.TrimSpace(cfg.Host),
 		Port:                  normalizePort(cfg.Port),
-		Username:              user,
+		Username:              strings.TrimSpace(cfg.Auth.Username),
 		AuthMethod:            strings.TrimSpace(cfg.Auth.Method),
 		Password:              cfg.Auth.Password,
 		PrivateKeyPEM:         cfg.Auth.PrivateKeyPEM,
@@ -200,70 +247,94 @@ func toSSHCoreRequest(cfg SSHConnectConfig) (sshcore.ConnectionRequest, Transpor
 		IdentityAgent:         cfg.Auth.IdentityAgent,
 		ExternalKeys:          cfg.Auth.ExternalKeys,
 		TimeoutSeconds:        cfg.TimeoutSeconds,
-		MeshControlSocket:     strings.TrimSpace(cfg.MeshControlSocket),
-		PoolLane:              strings.TrimSpace(cfg.PoolLane),
+		BypassOverride:        proto.BypassInherit,
+		PeerNodeID:            peerID,
+		PeerService:           svc,
+		JumpChain:             chain,
 		PreferredLocale:       strings.TrimSpace(cfg.PreferredLocale),
 		PersistentSessionMode: strings.TrimSpace(cfg.PersistentSessionMode),
 		PersistentSessionName: strings.TrimSpace(cfg.PersistentSessionName),
-	}
+	}, nil
+}
 
-	if len(cfg.JumpChain) > 0 {
-		chain := make([]sshcore.JumpConfig, 0, len(cfg.JumpChain))
-		for _, ep := range cfg.JumpChain {
-			converted, err := convertJumpEndpoint(ep)
-			if err != nil {
-				return sshcore.ConnectionRequest{}, "", err
-			}
-			chain = append(chain, converted)
-		}
-		req.JumpChain = chain
-		last := chain[len(chain)-1]
-		req.Jump = &last
-	} else if cfg.Jump != nil {
-		converted, err := convertJumpEndpoint(*cfg.Jump)
-		if err != nil {
-			return sshcore.ConnectionRequest{}, "", err
-		}
-		req.Jump = &converted
-		req.JumpChain = []sshcore.JumpConfig{converted}
+func targetFromConnectionRequest(req sshcore.ConnectionRequest, rawTransport string) (conn.Target, error) {
+	req = normalizeJumpChain(req)
+	peerID := strings.TrimSpace(req.PeerNodeID)
+	svc, requireJump, err := parseTransportIntent(rawTransport, peerID, req.PeerRoute)
+	if err != nil {
+		return conn.Target{}, err
 	}
-
-	switch transport {
-	case TransportDirect:
-		if peerID := strings.TrimSpace(cfg.PeerNodeID); peerID != "" {
-			req.PeerNodeID = peerID
-			req.PeerRoute = sshcore.PeerRouteSubnetTCP
-		}
-	case TransportJump:
-		if len(req.JumpChain) == 0 && req.Jump == nil {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
-		}
-		if peerID := strings.TrimSpace(cfg.PeerNodeID); peerID != "" {
-			req.PeerNodeID = peerID
-			req.PeerRoute = sshcore.PeerRouteSubnetTCP
-		}
-	case TransportMeshSubnet:
-		peerID := strings.TrimSpace(cfg.PeerNodeID)
-		if peerID == "" {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少组网出口节点 ID", ErrInvalidConfig)
-		}
-		req.PeerNodeID = peerID
-		req.PeerRoute = sshcore.PeerRouteSubnetTCP
-	case TransportMeshHostSSH:
-		peerID := strings.TrimSpace(cfg.PeerNodeID)
-		if peerID == "" {
-			return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 缺少目标组网节点 ID", ErrInvalidConfig)
-		}
-		req.PeerNodeID = peerID
-		req.PeerRoute = sshcore.PeerRouteHostSSH
-	default:
-		return sshcore.ConnectionRequest{}, "", fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, transport)
+	if requireJump && len(req.JumpChain) == 0 {
+		return conn.Target{}, fmt.Errorf("%w: 未提供跳板机配置", ErrInvalidConfig)
 	}
+	return conn.Target{
+		ServerID:              strings.TrimSpace(req.ServerID),
+		Host:                  strings.TrimSpace(req.Host),
+		Port:                  normalizePort(req.Port),
+		Username:              strings.TrimSpace(req.Username),
+		AuthMethod:            strings.TrimSpace(req.AuthMethod),
+		Password:              req.Password,
+		PrivateKeyPath:        req.PrivateKeyPath,
+		IdentityFiles:         req.IdentityFiles,
+		PrivateKeyPEM:         req.PrivateKeyPEM,
+		Passphrase:            req.Passphrase,
+		CertificatePath:       req.CertificatePath,
+		CertificatePEM:        req.CertificatePEM,
+		IdentityAgent:         req.IdentityAgent,
+		ExternalKeys:          req.ExternalKeys,
+		TimeoutSeconds:        req.TimeoutSeconds,
+		BypassOverride:        proto.BypassInherit,
+		PeerNodeID:            peerID,
+		PeerService:           svc,
+		JumpChain:             req.JumpChain,
+		PreferredLocale:       strings.TrimSpace(req.PreferredLocale),
+		PersistentSessionMode: strings.TrimSpace(req.PersistentSessionMode),
+		PersistentSessionName: strings.TrimSpace(req.PersistentSessionName),
+	}, nil
+}
 
+func planToConnectionRequest(plan conn.RoutePlan, poolLane, knownHostsPath string) (sshcore.ConnectionRequest, error) {
+	if len(plan.Candidates) == 0 {
+		return sshcore.ConnectionRequest{}, fmt.Errorf("%w: route plan has no candidates", conn.ErrRouteUnavailable)
+	}
+	req := normalizeJumpChain(plan.Target.ToConnectionRequest(plan.Candidates[0]))
+	req.PoolLane = strings.TrimSpace(poolLane)
+	req.KnownHostsPath = strings.TrimSpace(knownHostsPath)
+	return req, nil
+}
+
+func planSSHConnectConfig(
+	ctx context.Context,
+	planner *conn.RoutePlanner,
+	cfg SSHConnectConfig,
+	kind conn.StreamKind,
+) (conn.RoutePlan, sshcore.ConnectionRequest, error) {
+	if planner == nil {
+		return conn.RoutePlan{}, sshcore.ConnectionRequest{}, fmt.Errorf("%w: route planner is required", ErrInvalidConfig)
+	}
+	target, err := sshConnectConfigToTarget(cfg)
+	if err != nil {
+		return conn.RoutePlan{}, sshcore.ConnectionRequest{}, err
+	}
+	plan, err := planner.PlanFor(ctx, target, kind)
+	if err != nil {
+		return plan, sshcore.ConnectionRequest{}, mapSSHCoreError(err)
+	}
+	if len(plan.Candidates) == 0 {
+		return plan, sshcore.ConnectionRequest{}, fmt.Errorf("%w: route plan has no candidates", conn.ErrRouteUnavailable)
+	}
+	step := plan.Candidates[0]
+	if step.Kind == proto.RouteLocal || step.Engine == proto.EngineNetd {
+		return plan, normalizeJumpChain(plan.Target.ToConnectionRequest(step)), nil
+	}
+	req, err := planToConnectionRequest(plan, cfg.PoolLane, "")
+	if err != nil {
+		return plan, sshcore.ConnectionRequest{}, err
+	}
 	if _, err := sshcore.EffectiveJumpChain(req); err != nil {
-		return sshcore.ConnectionRequest{}, "", mapSSHCoreError(err)
+		return plan, sshcore.ConnectionRequest{}, mapSSHCoreError(err)
 	}
-	return req, transport, nil
+	return plan, req, nil
 }
 
 func mapSSHCoreError(err error) error {
@@ -277,46 +348,42 @@ func mapSSHCoreError(err error) error {
 	if errors.Is(err, sshcore.ErrPassphraseRequired) {
 		return ErrPassphraseRequired
 	}
-	if errors.Is(err, sshcore.ErrInvalidRequest) {
-		return fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	if errors.Is(err, sshcore.ErrInvalidRequest) || errors.Is(err, conn.ErrInvalidTarget) {
+		return fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
-	if errors.Is(err, sshcore.ErrHostKeyChanged) {
-		return fmt.Errorf("%w: %v", ErrHostKeyChanged, err)
-	}
-	if errors.Is(err, sshcore.ErrHostKeyUnknown) || errors.Is(err, sshcore.ErrHostTrustRejected) {
-		return fmt.Errorf("%w: %v", ErrHostTrustFailed, err)
+	if errors.Is(err, sshcore.ErrHostKeyUnknown) {
+		return fmt.Errorf("%w: %w", ErrHostTrustFailed, err)
 	}
 	if errors.Is(err, sshcore.ErrAuthFailed) {
-		return fmt.Errorf("%w: %v", ErrAuthFailed, err)
+		return fmt.Errorf("%w: %w", ErrAuthFailed, err)
 	}
 	return err
 }
 
 // ConnectSSH establishes an authenticated SSH connection via Direct TCP, Jump Host, or Mesh SUBNET_TCP
-// backed by the shared pure-Go sshcore engine.
+// backed by mesh/conn (Planner, NetDialer, FileTrustStore, Broker) and sshcore.
 func ConnectSSH(
 	ctx context.Context,
 	cfg SSHConnectConfig,
-	trustStore *HostKeyTrustStore,
-	prompt HostKeyPromptFunc,
+	trustStore *conn.FileTrustStore,
+	broker *conn.Broker,
 	subnetDialer SubnetDialerFunc,
 ) (*SSHClientSession, error) {
-	return ConnectSSHWithPool(ctx, nil, cfg, trustStore, prompt, nil, cfg.PromptSessionID, subnetDialer)
+	return ConnectSSHWithPool(ctx, nil, cfg, trustStore, broker, cfg.PromptSessionID, subnetDialer)
 }
 
 // ConnectSSHWithPool acquires a multiplexed SSH connection from pool (when non-nil) so iOS
-// collector and terminal tabs share one transport and support 2FA keyboard-interactive prompts.
+// collector and terminal tabs share one transport and support interactive prompts via conn.Broker.
 func ConnectSSHWithPool(
 	ctx context.Context,
 	pool *sshcore.Pool,
 	cfg SSHConnectConfig,
-	trustStore *HostKeyTrustStore,
-	prompt HostKeyPromptFunc,
-	broker *sshcore.PromptBroker,
+	trustStore *conn.FileTrustStore,
+	broker *conn.Broker,
 	promptSessionID string,
 	subnetDialer SubnetDialerFunc,
 ) (*SSHClientSession, error) {
-	return ConnectSSHWithPoolDialers(ctx, pool, cfg, trustStore, prompt, broker, promptSessionID, subnetDialer, nil)
+	return ConnectSSHWithPoolDialers(ctx, pool, cfg, trustStore, broker, promptSessionID, subnetDialer, nil)
 }
 
 // ConnectSSHWithPoolDialers supports Direct TCP, Jump Host, Mesh SUBNET_TCP, and Mesh HOST_SSH.
@@ -324,76 +391,87 @@ func ConnectSSHWithPoolDialers(
 	ctx context.Context,
 	pool *sshcore.Pool,
 	cfg SSHConnectConfig,
-	trustStore *HostKeyTrustStore,
-	prompt HostKeyPromptFunc,
-	broker *sshcore.PromptBroker,
+	trustStore *conn.FileTrustStore,
+	broker *conn.Broker,
 	promptSessionID string,
 	subnetDialer SubnetDialerFunc,
 	hostSSHDialer HostSSHDialerFunc,
 ) (*SSHClientSession, error) {
-	req, transport, err := toSSHCoreRequest(cfg)
+	planner := GlobalBridge.planner(GlobalBridge.getEngineOrNil())
+	plan, req, err := planSSHConnectConfig(ctx, planner, cfg, conn.StreamKindPTY)
 	if err != nil {
 		return nil, err
 	}
-	if (transport == TransportMeshSubnet || (transport == TransportJump && strings.TrimSpace(req.PeerNodeID) != "")) && subnetDialer == nil && strings.TrimSpace(req.MeshControlSocket) == "" {
-		return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
+	if len(plan.Candidates) == 0 || plan.Candidates[0].Engine != proto.EngineSSHCore {
+		return nil, fmt.Errorf("%w: 不支持的传输模式 %q", ErrInvalidConfig, cfg.Transport)
 	}
-	if transport == TransportMeshHostSSH && hostSSHDialer == nil && strings.TrimSpace(req.MeshControlSocket) == "" {
-		return nil, errors.New("组网引擎未就绪，无法建立 HOST_SSH 隧道")
-	}
+	sid := strings.TrimSpace(promptSessionID)
+	return connectSSHWithPlan(ctx, pool, cfg, plan, req, trustStore, broker, sid, sid != "", subnetDialer, hostSSHDialer)
+}
 
-	if trustStore == nil {
-		trustStore, _ = NewHostKeyTrustStore("")
-	}
-	timeout := normalizeTimeout(cfg.TimeoutSeconds)
-
-	var jumpViaID string
-	if cfg.Jump != nil {
-		jumpViaID = strings.TrimSpace(cfg.Jump.ID)
-		if jumpViaID == "" {
-			jumpViaID = net.JoinHostPort(strings.TrimSpace(cfg.Jump.Host), fmt.Sprintf("%d", normalizePort(cfg.Jump.Port)))
+func connectSSHWithPlan(
+	ctx context.Context,
+	pool *sshcore.Pool,
+	cfg SSHConnectConfig,
+	plan conn.RoutePlan,
+	req sshcore.ConnectionRequest,
+	trustStore *conn.FileTrustStore,
+	broker *conn.Broker,
+	promptSessionID string,
+	allowAuthPrompts bool,
+	subnetDialer SubnetDialerFunc,
+	hostSSHDialer HostSSHDialerFunc,
+) (*SSHClientSession, error) {
+	req = normalizeJumpChain(req)
+	if strings.TrimSpace(req.PeerNodeID) != "" && strings.TrimSpace(cfg.MeshControlSocket) == "" {
+		if sshcore.IsHostSSHRoute(req.PeerRoute) {
+			if hostSSHDialer == nil {
+				return nil, errors.New("组网引擎未就绪，无法建立 HOST_SSH 隧道")
+			}
+		} else if subnetDialer == nil {
+			return nil, errors.New("组网引擎未就绪，无法建立 SUBNET_TCP 隧道")
 		}
 	}
 
-	opts := sshcore.DialOptions{
-		DirectDial: func(dctx context.Context, addr string) (net.Conn, error) {
-			return dialTCPForLane(dctx, addr, timeout, req.PoolLane)
-		},
-		CustomHostKeyCallback: func(_ context.Context, isJump bool, host string, port int, hostname string, remote net.Addr, key ssh.PublicKey, _ *sshcore.PromptBroker, _ string) error {
-			targetAddr := net.JoinHostPort(strings.TrimSpace(host), fmt.Sprintf("%d", normalizePort(port)))
-			var scopeKey string
-			if isJump {
-				scopeKey = MakeScopeKey(TransportDirect, "", host, port)
-			} else {
-				switch transport {
-				case TransportJump:
-					scopeKey = MakeScopeKey(TransportJump, jumpViaID, host, port)
-				case TransportMeshSubnet:
-					scopeKey = MakeScopeKey(TransportMeshSubnet, strings.TrimSpace(cfg.PeerNodeID), host, port)
-				case TransportMeshHostSSH:
-					scopeKey = MakeScopeKey(TransportMeshHostSSH, strings.TrimSpace(cfg.PeerNodeID), host, port)
-					targetAddr = scopeKey
-				default:
-					scopeKey = MakeScopeKey(TransportDirect, "", host, port)
-				}
-			}
-			cb := trustStore.Callback(scopeKey, targetAddr, isJump, prompt)
-			return cb(hostname, remote, key)
-		},
+	if trustStore == nil {
+		var terr error
+		trustStore, terr = conn.NewFileTrustStore("", conn.WithUserKnownHostsPath(""))
+		if terr != nil {
+			return nil, terr
+		}
 	}
+	timeout := normalizeTimeout(cfg.TimeoutSeconds)
+
+	dialCfg := conn.NetDialerConfig{ControlSocket: strings.TrimSpace(cfg.MeshControlSocket), Timeout: timeout}
 	if subnetDialer != nil {
-		opts.MeshSubnetDial = func(dctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
+		dialCfg.MeshSubnet = func(dctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
 			return subnetDialer(dctx, peerNodeID, targetAddr)
 		}
 	}
 	if hostSSHDialer != nil {
-		opts.MeshHostSSHDial = func(dctx context.Context, peerNodeID string) (net.Conn, error) {
+		dialCfg.MeshHostSSH = func(dctx context.Context, peerNodeID string) (net.Conn, error) {
 			return hostSSHDialer(dctx, peerNodeID)
 		}
 	}
-	if broker != nil && strings.TrimSpace(promptSessionID) != "" {
-		opts.Broker = broker
-		opts.PromptSessionID = strings.TrimSpace(promptSessionID)
+
+	sid := strings.TrimSpace(promptSessionID)
+	var (
+		promptBroker conn.PromptBroker
+		promptAsker  sshcore.PromptAsker
+		interactive  bool
+	)
+	if broker != nil {
+		promptBroker = broker
+		interactive = true
+		if allowAuthPrompts && sid != "" {
+			promptAsker = broker
+		}
+	}
+	opts := sshcore.DialOptions{
+		Transport:       mobileNetDialer(dialCfg).Transport(),
+		HostKeyCallback: trustStore.HostKeyCallback(plan.Target, promptBroker, sid, interactive),
+		Broker:          promptAsker,
+		PromptSessionID: sid,
 	}
 
 	var ownedPool *sshcore.Pool

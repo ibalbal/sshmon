@@ -19,7 +19,10 @@ import (
 	"sync"
 	"time"
 
+	"sshmon/mesh/conn/sockopt"
+
 	"github.com/quic-go/quic-go"
+
 	"sshmon/mesh/proto"
 )
 
@@ -684,7 +687,7 @@ func (d *Daemon) serveInboundSubnetTCP(
 		return
 	}
 	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		applyInteractiveTCPSocketOptions(tc)
+		sockopt.ApplyInteractiveTCP(tc)
 	}
 
 	if req.Resumable && sid != "" && d.resumableManager != nil {

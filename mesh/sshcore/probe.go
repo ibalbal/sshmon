@@ -104,7 +104,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			var hopConn net.Conn
 			if idx == 0 {
 				tcpStart := time.Now()
-				hopConn, err = dialTransportWithControlSocket(dialCtx, jAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
+				hopConn, err = dialTransport(dialCtx, jAddr, timeout, hintFor(req, PoolLaneInteractive), opts)
 				report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
 				if err != nil {
 					report.Stages = append(report.Stages, ProbeStage{
@@ -145,9 +145,10 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 			jumpConns = append(jumpConns, hopConn)
 
 			hopAuthStart := time.Now()
+			hopIdx := idx
 			jAuth, cleanupJAuth, jErr := buildAuthMethods(
 				ctx,
-				authSpecFromJump(hop, jHost, jPort, opts),
+				authSpecFromJump(hop, req.ServerID, &hopIdx, jHost, jPort, opts),
 				opts.Broker,
 				opts.PromptSessionID,
 				nil,
@@ -166,7 +167,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 				return finalize("jumpAuth", jErr)
 			}
 
-			jHK := buildHostKeyCallback(ctx, true, jKHHost, jKHPort, jUser, req.KnownHostsPath, opts, nil)
+			jHK := wrapHostKeyCallback(ctx, req.ServerID, true, &hopIdx, jKHHost, jKHPort, jUser, opts, nil)
 			hsCtx := ctx
 			var cancelJHS context.CancelFunc
 			if opts.Broker == nil {
@@ -229,7 +230,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	} else {
 		// Stage 1: Direct / BypassTUN / Mesh SUBNET_TCP / Mesh HOST_SSH
 		tcpStart := time.Now()
-		rawConn, err = dialTransportWithControlSocket(dialCtx, targetAddr, timeout, req.BypassTUN, req.PeerNodeID, req.PeerRoute, req.MeshControlSocket, opts)
+		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, hintFor(req, PoolLaneInteractive), opts)
 		report.TCPConnectMs = time.Since(tcpStart).Milliseconds()
 		if err != nil {
 			report.Stages = append(report.Stages, ProbeStage{
@@ -269,7 +270,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 	obs := newAuthObserver()
 	targetAuth, cleanupTargetAuth, err := buildAuthMethods(
 		ctx,
-		authSpecFromRequest(req, displayHost, port, opts),
+		authSpecFromRequest(req, req.ServerID, nil, displayHost, port, opts),
 		opts.Broker,
 		opts.PromptSessionID,
 		obs,
@@ -297,7 +298,7 @@ func TestConnection(ctx context.Context, req ConnectionRequest, opts DialOptions
 		authStart      time.Time
 	)
 
-	baseHK := buildHostKeyCallback(ctx, false, khHost, khPort, user, req.KnownHostsPath, opts, func(algo, fp string) {
+	baseHK := wrapHostKeyCallback(ctx, req.ServerID, false, nil, khHost, khPort, user, opts, func(algo, fp string) {
 		stageMu.Lock()
 		report.HostKeyAlgorithm = algo
 		report.HostKeyFingerprint = fp

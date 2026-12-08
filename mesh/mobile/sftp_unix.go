@@ -15,13 +15,16 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
 // SFTPOpenRequest configures an in-process SFTP stream bridged over an anonymous POSIX socketpair.
 // Supports both standard SSH SFTP (`RequestSubsystem("sftp")`) and Mesh zero-sshd peer self-host SFTP.
 type SFTPOpenRequest struct {
-	Transport       TransportMode              `json:"transport,omitempty"`
+	Transport       string                     `json:"transport,omitempty"`
 	Connection      *sshcore.ConnectionRequest `json:"connection,omitempty"`
 	SSH             *SSHConnectConfig          `json:"ssh,omitempty"`
 	PeerNodeID      string                     `json:"peerNodeId,omitempty"`
@@ -79,8 +82,9 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 	}
 
 	eng := m.getEngineOrNil()
-	isPeerSelf := req.Transport != TransportMeshHostSSH && (req.IsPeerSelfHost ||
-		req.Transport == TransportMeshPeer ||
+	transport := strings.ToLower(strings.TrimSpace(req.Transport))
+	isPeerSelf := transport != "mesh_host_ssh" && (req.IsPeerSelfHost ||
+		transport == "mesh_peer" ||
 		(req.Connection == nil && req.SSH == nil && strings.TrimSpace(req.PeerNodeID) != ""))
 
 	if isPeerSelf {
@@ -117,53 +121,80 @@ func (m *BridgeManager) OpenSFTPFD(reqJSON string) (int32, error) {
 		return int32(peerFD), nil
 	}
 
-	var connReq sshcore.ConnectionRequest
-	var sshPromptSID string
+	if req.Connection == nil && req.SSH == nil {
+		return -1, errors.New("SFTP connection configuration is required")
+	}
+
+	var (
+		connReq      sshcore.ConnectionRequest
+		sshCfg       SSHConnectConfig
+		sshPromptSID string
+		timeoutSec   int
+	)
 	if req.Connection != nil {
-		connReq = *req.Connection
-	} else if req.SSH != nil {
-		sshCfg := *req.SSH
-		if sshCfg.Transport == "" && req.Transport != "" {
+		connReq = normalizeJumpChain(*req.Connection)
+		if req.TimeoutSeconds > 0 && connReq.TimeoutSeconds <= 0 {
+			connReq.TimeoutSeconds = req.TimeoutSeconds
+		}
+		if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
+			connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
+		}
+		if transport == "mesh_host_ssh" && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
+			connReq.PeerRoute = sshcore.PeerRouteHostSSH
+		}
+		if strings.TrimSpace(connReq.PoolLane) == "" {
+			connReq.PoolLane = sshcore.PoolLaneBulk
+		}
+		timeoutSec = connReq.TimeoutSeconds
+	} else {
+		sshCfg = *req.SSH
+		if strings.TrimSpace(sshCfg.Transport) == "" && req.Transport != "" {
 			sshCfg.Transport = req.Transport
+		} else if transport == "mesh_host_ssh" && strings.EqualFold(strings.TrimSpace(sshCfg.Transport), "direct") {
+			sshCfg.Transport = req.Transport
+		}
+		if req.TimeoutSeconds > 0 && sshCfg.TimeoutSeconds <= 0 {
+			sshCfg.TimeoutSeconds = req.TimeoutSeconds
 		}
 		if sshCfg.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
 			sshCfg.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
 		}
-		converted, _, err := toSSHCoreRequest(sshCfg)
-		if err != nil {
-			return -1, err
+		if strings.TrimSpace(sshCfg.PoolLane) == "" {
+			sshCfg.PoolLane = sshcore.PoolLaneBulk
 		}
-		connReq = converted
+		timeoutSec = sshCfg.TimeoutSeconds
 		sshPromptSID = sshCfg.PromptSessionID
-	} else {
-		return -1, errors.New("SFTP connection configuration is required")
-	}
-
-	if req.TimeoutSeconds > 0 && connReq.TimeoutSeconds <= 0 {
-		connReq.TimeoutSeconds = req.TimeoutSeconds
-	}
-	if connReq.PeerNodeID == "" && strings.TrimSpace(req.PeerNodeID) != "" {
-		connReq.PeerNodeID = strings.TrimSpace(req.PeerNodeID)
-	}
-	if req.Transport == TransportMeshHostSSH && !sshcore.IsHostSSHRoute(connReq.PeerRoute) {
-		connReq.PeerRoute = sshcore.PeerRouteHostSSH
-	}
-	if strings.TrimSpace(connReq.PoolLane) == "" {
-		connReq.PoolLane = sshcore.PoolLaneBulk
 	}
 
 	promptSID := firstNonEmpty(req.PromptSessionID, req.SessionID, sshPromptSID)
-	opTimeout := normalizeTimeout(connReq.TimeoutSeconds) + 15*time.Second
+	opTimeout := normalizeTimeout(timeoutSec) + 15*time.Second
 	if promptSID != "" && opTimeout < 3*time.Minute {
 		opTimeout = 3 * time.Minute
 	}
 	dialCtx, cancelDial := context.WithTimeout(context.Background(), opTimeout)
 	defer cancelDial()
 	if promptSID != "" {
-		defer m.sshPrompts().CancelSession(promptSID)
+		defer m.promptBroker().CancelSession(promptSID)
 	}
 
-	pc, err := m.sshPool().Acquire(dialCtx, connReq, m.buildMobileSSHCoreDialOpts(eng, connReq, promptSID))
+	var (
+		plan       conn.RoutePlan
+		plannedReq sshcore.ConnectionRequest
+		perr       error
+	)
+	if req.Connection != nil {
+		plan, plannedReq, perr = m.planSSHRequest(dialCtx, eng, connReq, req.Transport, conn.StreamKindSFTP)
+	} else {
+		plan, plannedReq, perr = planSSHConnectConfig(dialCtx, m.planner(eng), sshCfg, conn.StreamKindSFTP)
+	}
+	if perr != nil {
+		return -1, perr
+	}
+	if len(plan.Candidates) == 0 || plan.Candidates[0].Engine != proto.EngineSSHCore {
+		return -1, conn.ErrNotDialable
+	}
+
+	pc, err := m.sshPool().Acquire(dialCtx, plannedReq, m.sshDialOptions(eng, plannedReq, promptSID))
 	if err != nil {
 		return -1, err
 	}

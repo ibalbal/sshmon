@@ -112,21 +112,12 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 		t.Fatal("expected SUBNET_TCP with empty Host to fail")
 	}
 
-	// 3. Fail-closed: HOST_SSH MUST NEVER fall back to MeshSubnetDial or DirectDial
-	subnetCalled := false
-	directCalled := false
-	_, err := dialTransport(context.Background(), "127.0.0.1:22", time.Second, false, "Peer-A", PeerRouteHostSSH, DialOptions{
-		MeshSubnetDial: func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error) {
-			subnetCalled = true
-			return nil, errors.New("should not call subnet dialer")
-		},
-		DirectDial: func(ctx context.Context, addr string) (net.Conn, error) {
-			directCalled = true
-			return nil, errors.New("should not call direct dialer")
-		},
-	})
-	if err == nil || subnetCalled || directCalled {
-		t.Fatalf("SECURITY FAILURE: HOST_SSH fell back instead of failing closed (err=%v subnet=%v direct=%v)", err, subnetCalled, directCalled)
+	// 3. Fail-closed: without an injected Transport, Mesh routes must not fall back to plain TCP.
+	if _, err := dialTransport(context.Background(), "127.0.0.1:22", time.Second, TransportHint{PeerNodeID: "Peer-A", PeerRoute: PeerRouteHostSSH}, DialOptions{}); err == nil {
+		t.Fatal("SECURITY FAILURE: HOST_SSH without a mesh transport must fail closed")
+	}
+	if _, err := dialTransport(context.Background(), "127.0.0.1:22", time.Second, TransportHint{PeerNodeID: "Peer-A"}, DialOptions{}); err == nil {
+		t.Fatal("SECURITY FAILURE: SUBNET_TCP without a mesh transport must fail closed")
 	}
 
 	// 4. Two distinct peers both passed with Host=127.0.0.1:22 and distinct SSH host keys must NOT collide in known_hosts!
@@ -134,7 +125,7 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 	dialPeerB, _ := startPipeMockSSHServer(t, "alice", "pass-b", "SSH-2.0-MacB")
 
 	khPath := filepath.Join(t.TempDir(), "known_hosts")
-	broker := NewPromptBroker()
+	broker := newTestPromptBroker()
 	autoApprove := func(ctx context.Context, sessionID string) {
 		go func() {
 			for {
@@ -151,9 +142,10 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 
 	makeOpts := func(sid string) DialOptions {
 		return DialOptions{
+			HostKeyCallback: testKnownHostsCallback(khPath, broker, sid),
 			Broker:          broker,
 			PromptSessionID: sid,
-			MeshHostSSHDial: func(ctx context.Context, peerNodeID string) (net.Conn, error) {
+			Transport: testMeshTransport{hostSSH: func(ctx context.Context, peerNodeID string) (net.Conn, error) {
 				switch peerNodeID {
 				case "Peer-Mac-A":
 					return dialPeerA(ctx)
@@ -162,7 +154,7 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 				default:
 					return nil, errors.New("unknown peer")
 				}
-			},
+			}}.fn(),
 		}
 	}
 
@@ -217,7 +209,8 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 	noPromptOpts := DialOptions{
-		MeshHostSSHDial: makeOpts("").MeshHostSSHDial,
+		Transport:       makeOpts("").Transport,
+		HostKeyCallback: testKnownHostsCallback(khPath, nil, ""),
 	}
 	pcA, err := pool.Acquire(ctx, ConnectionRequest{
 		Host:           "127.0.0.1",
@@ -250,15 +243,5 @@ func TestHostSSHRoutePoolProbeAndHostKeyScoping(t *testing.T) {
 	defer pcB.Release()
 	if pool.ActiveCount() != 2 {
 		t.Fatalf("expected 2 distinct pooled SSH connections, got %d", pool.ActiveCount())
-	}
-
-	// RemoveKnownHost accepts mesh-host-ssh:<nodeId> form and removes only that peer.
-	removed, err := RemoveKnownHost(khPath, "mesh-host-ssh:Peer-Mac-A", 22)
-	if err != nil || removed != 1 {
-		t.Fatalf("RemoveKnownHost mesh-host-ssh:Peer-Mac-A removed=%d err=%v", removed, err)
-	}
-	rawKH2, _ := os.ReadFile(khPath)
-	if strings.Contains(string(rawKH2), "mesh-host-ssh-peer-mac-a") || !strings.Contains(string(rawKH2), "mesh-host-ssh-peer-mac-b") {
-		t.Fatalf("unexpected known_hosts after remove:\n%s", string(rawKH2))
 	}
 }

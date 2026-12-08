@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/conn/sockopt"
+
 	"sshmon/mesh/proto"
 )
 
@@ -61,10 +63,11 @@ func (f *managedLocalForward) status(d *Daemon) proto.LocalForwardStatus {
 	lastErr := f.lastError
 	f.metaMu.RUnlock()
 
+	var route *proto.RouteInfo
 	if d != nil {
-		if activeLT, _ := d.ActivePeerLink(f.peerNodeID); activeLT != "" && activeLT != proto.LinkDisconnected {
-			lt = activeLT
-		}
+		route = d.PeerRouteInfo(f.peerNodeID, lt)
+	} else {
+		route = minimalPeerRouteInfo(f.peerNodeID, lt)
 	}
 
 	return proto.LocalForwardStatus{
@@ -77,7 +80,7 @@ func (f *managedLocalForward) status(d *Daemon) proto.LocalForwardStatus {
 		ActiveConnections: int(f.activeConns.Load()),
 		BytesTX:           f.bytesTX.Load(),
 		BytesRX:           f.bytesRX.Load(),
-		LinkType:          lt,
+		Route:             route,
 		LastError:         lastErr,
 		CreatedAt:         f.createdAt,
 	}
@@ -270,7 +273,7 @@ func (m *MeshForwardManager) acceptLoop(fwd *managedLocalForward) {
 			}
 			continue
 		}
-		applyInteractiveTCPSocketOptions(localConn)
+		sockopt.ApplyInteractiveTCP(localConn)
 		go m.bridgeAcceptedConn(fwd, localConn)
 	}
 }
