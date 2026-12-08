@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -27,14 +28,17 @@ type CommandRunner interface {
 // ExecRunner implements CommandRunner using os/exec.
 type ExecRunner struct{}
 
-// LookPath resolves file on PATH.
+// LookPath resolves file using PATH enriched with standard non-system CLI directories.
 func (ExecRunner) LookPath(file string) (string, error) {
-	return exec.LookPath(file)
+	return ResolveBinaryPath(file)
 }
 
-// Run executes name with args bound to ctx and captures stdout/stderr separately.
+// Run executes name with args bound to ctx using an enriched PATH (prepending
+// filepath.Dir(name) when absolute so #!/usr/bin/env node scripts succeed under
+// stripped GUI PATH) and captures stdout/stderr separately.
 func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = buildExecEnv(os.Environ(), name)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

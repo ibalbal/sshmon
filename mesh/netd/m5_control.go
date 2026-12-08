@@ -22,7 +22,7 @@ import (
 
 const (
 	maxM5SandboxPlanBodyBytes = 64 * 1024
-	m5ProbeTimeout            = 5 * time.Second
+	m5ProbeTimeout            = 6 * time.Second
 	m5SessionsRoutePrefix     = "/v1/agent/sessions/"
 	m5TranscriptRouteSuffix   = "/transcript"
 )

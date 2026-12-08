@@ -11,7 +11,7 @@ final class SessionAutonomyModelsTests: XCTestCase {
         XCTAssertEqual(defaults.approvalMode, .balanced)
         XCTAssertEqual(defaults.quotaStrategy, .sameEngineResume)
         XCTAssertEqual(defaults.defaultEngine, "auto")
-        XCTAssertEqual(defaults.fallbackOrder, ["claude", "codex", "gemini"])
+        XCTAssertEqual(defaults.fallbackOrder, ["claude", "codex", "gemini", "agy", "opencode"])
         XCTAssertEqual(defaults.maxAutoRetries, 5)
         XCTAssertEqual(defaults.fallbackBackoffSec, 900)
     }
@@ -27,7 +27,7 @@ final class SessionAutonomyModelsTests: XCTestCase {
         ).normalized()
 
         XCTAssertEqual(low.defaultEngine, "codex")
-        XCTAssertEqual(low.fallbackOrder, ["gemini", "codex", "claude"])
+        XCTAssertEqual(low.fallbackOrder, ["gemini", "codex", "claude", "agy", "opencode"])
         XCTAssertEqual(low.maxAutoRetries, 1)
         XCTAssertEqual(low.fallbackBackoffSec, 30)
 
@@ -39,9 +39,23 @@ final class SessionAutonomyModelsTests: XCTestCase {
         ).normalized()
 
         XCTAssertEqual(high.defaultEngine, "auto")
-        XCTAssertEqual(high.fallbackOrder, ["claude", "codex", "gemini"])
+        XCTAssertEqual(high.fallbackOrder, ["claude", "codex", "gemini", "agy", "opencode"])
         XCTAssertEqual(high.maxAutoRetries, 20)
         XCTAssertEqual(high.fallbackBackoffSec, 86_400)
+
+        // All 5 engines accepted explicitly in custom order & legacy 3-engine JSON appends missing engines.
+        let five = GlobalAutonomyDefaults(
+            defaultEngine: "  AGY ",
+            fallbackOrder: ["OpenCode", "agy", "claude", "codex", "gemini"]
+        ).normalized()
+        XCTAssertEqual(five.defaultEngine, "agy")
+        XCTAssertEqual(five.fallbackOrder, ["opencode", "agy", "claude", "codex", "gemini"])
+
+        let legacy = GlobalAutonomyDefaults(
+            defaultEngine: "auto",
+            fallbackOrder: ["claude", "codex", "gemini"]
+        ).normalized()
+        XCTAssertEqual(legacy.fallbackOrder, ["claude", "codex", "gemini", "agy", "opencode"])
     }
 
     func testOfflineLocalFallbackPolicyResolver() {

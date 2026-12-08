@@ -253,6 +253,10 @@ func engineToAgentKind(engine string) proto.AgentKind {
 		return proto.AgentKindCodex
 	case agent.EngineGemini:
 		return proto.AgentKindGemini
+	case agent.EngineAgy:
+		return proto.AgentKindAgy
+	case agent.EngineOpenCode:
+		return proto.AgentKindOpenCode
 	default:
 		return proto.AgentKindOther
 	}

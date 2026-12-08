@@ -57,7 +57,7 @@ func TestResumeSchedulerLockedDefaultsAndClamping(t *testing.T) {
 	if def.DefaultEngine != EngineAuto {
 		t.Fatalf("expected defaultEngine=auto, got %q", def.DefaultEngine)
 	}
-	if strings.Join(def.FallbackOrder, ",") != "claude,codex,gemini" {
+	if strings.Join(def.FallbackOrder, ",") != "claude,codex,gemini,agy,opencode" {
 		t.Fatalf("unexpected default fallbackOrder: %v", def.FallbackOrder)
 	}
 	if def.MaxAutoRetries != 5 || def.FallbackBackoffSec != 900 {
@@ -756,4 +756,74 @@ func TestResumeSchedulerConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 	_ = sched.Close()
+}
+
+func TestResumeSchedulerFiveEngineAllowlistAndLegacyCompat(t *testing.T) {
+	stateDir := t.TempDir()
+	statePath := filepath.Join(stateDir, AutonomyStateFileName)
+	legacy := `{"version":1,"defaults":{"approvalMode":"balanced","quotaStrategy":"failover_chain","defaultEngine":"auto","fallbackOrder":["claude","codex","gemini"],"maxAutoRetries":5,"fallbackBackoffSec":900},"sessionPolicies":{},"tasks":[]}`
+	if err := os.WriteFile(statePath, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	clk := newFakeClock(time.UnixMilli(1_765_000_000_000))
+	sched, err := NewResumeScheduler(ResumeSchedulerConfig{
+		StatePath:     statePath,
+		DisableTicker: true,
+		NowFunc:       clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("load legacy 3-engine state: %v", err)
+	}
+	defer sched.Close()
+	if got := strings.Join(sched.GlobalDefaults().FallbackOrder, ","); got != "claude,codex,gemini" {
+		t.Fatalf("legacy 3-engine fallbackOrder = %q, want claude,codex,gemini", got)
+	}
+
+	// All 5 engines accepted in global defaults, session policy, exhaustion report, failover, and switch-engine.
+	updated, err := sched.SetGlobalDefaults(GlobalAutonomyDefaults{
+		QuotaStrategy: QuotaStrategyFailoverChain,
+		DefaultEngine: "AGY",
+		FallbackOrder: []string{"opencode", "agy", "claude", "codex", "gemini"},
+	})
+	if err != nil {
+		t.Fatalf("SetGlobalDefaults 5 engines: %v", err)
+	}
+	if updated.DefaultEngine != EngineAgy || strings.Join(updated.FallbackOrder, ",") != "opencode,agy,claude,codex,gemini" {
+		t.Fatalf("unexpected 5-engine defaults: %+v", updated)
+	}
+
+	pref := "opencode"
+	target := "agy"
+	_, eff, err := sched.SetSessionPolicy(SessionAutonomyPolicy{
+		SessionID:            "sess-5e",
+		PreferredEngine:      &pref,
+		TargetFailoverEngine: &target,
+	})
+	if err != nil || eff.PreferredEngine != EngineOpenCode || eff.TargetFailoverEngine != EngineAgy {
+		t.Fatalf("unexpected 5-engine session policy: eff=%+v err=%v", eff, err)
+	}
+
+	tk, ev, err := sched.RecordQuotaExhausted(QuotaExhaustedRequest{
+		SessionID: "sess-5e",
+		Engine:    "opencode",
+		TaskGoal:  "Verify 5-engine failover",
+	}, []string{"agy"})
+	if err != nil || ev == nil || tk.Engine != EngineAgy || tk.FailoverFromEngine != EngineOpenCode {
+		t.Fatalf("expected failover opencode -> agy, got task=%+v ev=%v err=%v", tk, ev, err)
+	}
+
+	tk2, _, err := sched.RecordQuotaExhausted(QuotaExhaustedRequest{
+		SessionID:     "sess-5e-manual",
+		Engine:        "agy",
+		TaskGoal:      "Manual switch to opencode",
+		ResetAtUnixMs: clk.Now().Add(time.Hour).UnixMilli(),
+	}, []string{"agy"})
+	if err != nil {
+		t.Fatalf("RecordQuotaExhausted agy: %v", err)
+	}
+	switched, _, err := sched.SwitchEngineNow(tk2.ID, "opencode")
+	if err != nil || switched.Engine != EngineOpenCode {
+		t.Fatalf("SwitchEngineNow to opencode failed: task=%+v err=%v", switched, err)
+	}
 }

@@ -4,10 +4,16 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"sshmon/mesh/agent"
 	"sshmon/mesh/proto"
 )
+
+// DefaultTransportProbeTimeout bounds each individual CLI --version probe
+// inside CatalogTransports so one slow binary never stalls the entire catalog.
+const DefaultTransportProbeTimeout = 2500 * time.Millisecond
 
 // TransportCapability describes an optional structured stdio transport offered by
 // an official vendor CLI alongside the default PTY + hook mode.
@@ -108,8 +114,9 @@ func UnavailableCatalog(reason string) []TransportCapability {
 	return out
 }
 
-// CatalogTransports probes the local host via runner (defaulting to agent.ExecRunner
-// when nil) and returns deterministic capability descriptors for all official M5 transports.
+// CatalogTransports probes the local host in parallel via runner (defaulting to
+// agent.ExecRunner when nil) with a bounded per-spec timeout and returns
+// deterministic capability descriptors for all official M5 transports.
 func CatalogTransports(ctx context.Context, runner agent.CommandRunner) []TransportCapability {
 	if runner == nil {
 		runner = agent.ExecRunner{}
@@ -117,40 +124,50 @@ func CatalogTransports(ctx context.Context, runner agent.CommandRunner) []Transp
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	out := make([]TransportCapability, 0, len(builtinTransportSpecs))
-	for _, spec := range builtinTransportSpecs {
-		cmdCopy := append([]string{}, spec.command...)
-		capEntry := TransportCapability{
-			AdapterID:                 spec.adapterID,
-			Transport:                 spec.transport,
-			Command:                   cmdCopy,
-			Available:                 false,
-			ReadOnlyTimelineSupported: spec.readOnly,
-			BlockingApprovalSupported: spec.blocking,
-			Notes:                     spec.baseNote,
-		}
-		binPath, err := runner.LookPath(spec.binary)
-		if err != nil || strings.TrimSpace(binPath) == "" {
-			capEntry.Notes = fmt.Sprintf("binary %q not found on PATH", spec.binary)
-			out = append(out, capEntry)
-			continue
-		}
-		stdout, stderr, runErr := runner.Run(ctx, binPath, spec.probeArgs...)
-		combined := strings.TrimSpace(string(stdout))
-		if combined == "" {
-			combined = strings.TrimSpace(string(stderr))
-		}
-		if runErr != nil {
-			capEntry.Notes = proto.RedactPreview(fmt.Sprintf("probe failed for %s: %v", spec.binary, runErr), 200)
-			out = append(out, capEntry)
-			continue
-		}
-		capEntry.Available = true
-		if combined != "" {
-			firstLine, _, _ := strings.Cut(combined, "\n")
-			capEntry.Notes = proto.RedactPreview(spec.baseNote+" Detected: "+strings.TrimSpace(firstLine), 240)
-		}
-		out = append(out, capEntry)
+	out := make([]TransportCapability, len(builtinTransportSpecs))
+	var wg sync.WaitGroup
+	wg.Add(len(builtinTransportSpecs))
+	for i, spec := range builtinTransportSpecs {
+		go func(idx int, s transportSpec) {
+			defer wg.Done()
+			out[idx] = probeTransportSpec(ctx, runner, s)
+		}(i, spec)
 	}
+	wg.Wait()
 	return out
+}
+
+func probeTransportSpec(ctx context.Context, runner agent.CommandRunner, spec transportSpec) TransportCapability {
+	cmdCopy := append([]string{}, spec.command...)
+	capEntry := TransportCapability{
+		AdapterID:                 spec.adapterID,
+		Transport:                 spec.transport,
+		Command:                   cmdCopy,
+		Available:                 false,
+		ReadOnlyTimelineSupported: spec.readOnly,
+		BlockingApprovalSupported: spec.blocking,
+		Notes:                     spec.baseNote,
+	}
+	binPath, err := runner.LookPath(spec.binary)
+	if err != nil || strings.TrimSpace(binPath) == "" {
+		capEntry.Notes = fmt.Sprintf("binary %q not found on PATH", spec.binary)
+		return capEntry
+	}
+	specCtx, cancel := context.WithTimeout(ctx, DefaultTransportProbeTimeout)
+	defer cancel()
+	stdout, stderr, runErr := runner.Run(specCtx, binPath, spec.probeArgs...)
+	combined := strings.TrimSpace(string(stdout))
+	if combined == "" {
+		combined = strings.TrimSpace(string(stderr))
+	}
+	if runErr != nil {
+		capEntry.Notes = proto.RedactPreview(fmt.Sprintf("probe failed for %s: %v", spec.binary, runErr), 200)
+		return capEntry
+	}
+	capEntry.Available = true
+	if combined != "" {
+		firstLine, _, _ := strings.Cut(combined, "\n")
+		capEntry.Notes = proto.RedactPreview(spec.baseNote+" Detected: "+strings.TrimSpace(firstLine), 240)
+	}
+	return capEntry
 }

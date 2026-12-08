@@ -283,6 +283,39 @@ func TestQuotaControlConcurrentAccessNoRace(t *testing.T) {
 	wg.Wait()
 }
 
+func TestQuotaControlAcceptsAllFiveEngines(t *testing.T) {
+	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
+	t.Cleanup(func() { d.resetQuotaStoreForTest() })
+	d.cfg.SandboxInProcess = false
+	d.setQuotaCodexHomeForTest(t.TempDir())
+	h := d.ControlHandler()
+
+	engines := []string{"claude", "codex", "gemini", "agy", "opencode"}
+	for _, eng := range engines {
+		body := `{"format":"terminal_text","agentKind":"` + eng + `","nodeId":"local","text":"Error 429: quota exceeded, retry after 90s"}`
+		rec := doRawControlRequest(t, h, "", http.MethodPost, "/v1/agent/quotas/report", []byte(body))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("POST quota report for %s failed: %d (%s)", eng, rec.Code, rec.Body.String())
+		}
+		var resp agentQuotaReportResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || !resp.OK || !resp.Updated || resp.Snapshot == nil || string(resp.Snapshot.AgentKind) != eng {
+			t.Fatalf("unexpected quota response for %s: %+v err=%v", eng, resp, err)
+		}
+	}
+
+	listRec := doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/quotas?nodeId=local", nil)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET quotas failed: %d (%s)", listRec.Code, listRec.Body.String())
+	}
+	var listResp agentQuotasResponse
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(listResp.Quotas) != len(engines) {
+		t.Fatalf("got %d stored engine quotas, want %d", len(listResp.Quotas), len(engines))
+	}
+}
+
 func jsonNumber(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)

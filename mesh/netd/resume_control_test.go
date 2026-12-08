@@ -314,3 +314,38 @@ func TestResumeControlBodyCapAndControlTokenAuth(t *testing.T) {
 		t.Fatalf("expected 400 for trailing JSON, got %d", trailRec.Code)
 	}
 }
+
+func TestResumeControlFiveEngineMappingAndHTTP(t *testing.T) {
+	wantKinds := map[string]proto.AgentKind{
+		"claude":   proto.AgentKindClaude,
+		"codex":    proto.AgentKindCodex,
+		"gemini":   proto.AgentKindGemini,
+		"agy":      proto.AgentKindAgy,
+		"opencode": proto.AgentKindOpenCode,
+		"other":    proto.AgentKindOther,
+	}
+	for eng, want := range wantKinds {
+		if got := engineToAgentKind(eng); got != want {
+			t.Errorf("engineToAgentKind(%q) = %q, want %q", eng, got, want)
+		}
+	}
+
+	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
+	d.cfg.StateDir = t.TempDir()
+	t.Cleanup(d.closeAgentBroker)
+	h := d.ControlHandler()
+
+	body := `{"approvalMode":"balanced","quotaStrategy":"failover_chain","defaultEngine":"agy","fallbackOrder":["agy","opencode","claude","codex","gemini"]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/v1/agent/autonomy/defaults", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT 5-engine defaults failed: %d (%s)", rec.Code, rec.Body.String())
+	}
+	var saved agent.GlobalAutonomyDefaults
+	if err := json.Unmarshal(rec.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.DefaultEngine != agent.EngineAgy || strings.Join(saved.FallbackOrder, ",") != "agy,opencode,claude,codex,gemini" {
+		t.Fatalf("unexpected saved 5-engine defaults: %+v", saved)
+	}
+}

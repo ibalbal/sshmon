@@ -155,15 +155,17 @@ func (st ResumeTaskStatus) IsPending() bool {
 
 // Supported engine identifiers for default/fallback ordering and failover.
 const (
-	EngineAuto   = "auto"
-	EngineClaude = "claude"
-	EngineCodex  = "codex"
-	EngineGemini = "gemini"
+	EngineAuto     = "auto"
+	EngineClaude   = "claude"
+	EngineCodex    = "codex"
+	EngineGemini   = "gemini"
+	EngineAgy      = "agy"
+	EngineOpenCode = "opencode"
 )
 
 func isConcreteEngine(raw string) bool {
 	switch raw {
-	case EngineClaude, EngineCodex, EngineGemini:
+	case EngineClaude, EngineCodex, EngineGemini, EngineAgy, EngineOpenCode:
 		return true
 	default:
 		return false
@@ -176,7 +178,7 @@ func normalizeConcreteEngine(raw, field string) (string, error) {
 	}
 	low := strings.ToLower(strings.TrimSpace(raw))
 	if !isConcreteEngine(low) {
-		return "", fmt.Errorf("%w: unsupported %s %q (allowed: claude, codex, gemini)", ErrInvalidAutonomyInput, field, raw)
+		return "", fmt.Errorf("%w: unsupported %s %q (allowed: claude, codex, gemini, agy, opencode)", ErrInvalidAutonomyInput, field, raw)
 	}
 	return low, nil
 }
@@ -187,7 +189,7 @@ func normalizeSelectableEngine(raw, field string) (string, error) {
 	}
 	low := strings.ToLower(strings.TrimSpace(raw))
 	if low != EngineAuto && !isConcreteEngine(low) {
-		return "", fmt.Errorf("%w: unsupported %s %q (allowed: auto, claude, codex, gemini)", ErrInvalidAutonomyInput, field, raw)
+		return "", fmt.Errorf("%w: unsupported %s %q (allowed: auto, claude, codex, gemini, agy, opencode)", ErrInvalidAutonomyInput, field, raw)
 	}
 	return low, nil
 }
@@ -215,13 +217,13 @@ type GlobalAutonomyDefaultsInput struct {
 
 // DefaultGlobalAutonomyDefaults returns the locked user default policy:
 // approvalMode="balanced", quotaStrategy="same_engine_resume", defaultEngine="auto",
-// fallbackOrder=["claude","codex","gemini"], maxAutoRetries=5, fallbackBackoffSec=900.
+// fallbackOrder=["claude","codex","gemini","agy","opencode"], maxAutoRetries=5, fallbackBackoffSec=900.
 func DefaultGlobalAutonomyDefaults() GlobalAutonomyDefaults {
 	return GlobalAutonomyDefaults{
 		ApprovalMode:       ApprovalModeBalanced,
 		QuotaStrategy:      QuotaStrategySameEngineResume,
 		DefaultEngine:      EngineAuto,
-		FallbackOrder:      []string{EngineClaude, EngineCodex, EngineGemini},
+		FallbackOrder:      []string{EngineClaude, EngineCodex, EngineGemini, EngineAgy, EngineOpenCode},
 		MaxAutoRetries:     DefaultMaxAutoRetries,
 		FallbackBackoffSec: DefaultFallbackBackoffSec,
 	}

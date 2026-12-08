@@ -53,7 +53,7 @@ public enum TaskResumeStatus: String, Codable, CaseIterable, Equatable, Hashable
 
 /// Global autonomy and quota-resume defaults persisted by `netd` in `autonomy_state.json`.
 public struct GlobalAutonomyDefaults: Codable, Equatable, Hashable, Sendable {
-    public static let concreteEngines: [String] = ["claude", "codex", "gemini"]
+    public static let concreteEngines: [String] = ["claude", "codex", "gemini", "agy", "opencode"]
     public static let minAutoRetries = 1
     public static let maxAutoRetriesLimit = 20
     public static let minFallbackBackoffSec = 30
@@ -77,7 +77,8 @@ public struct GlobalAutonomyDefaults: Codable, Equatable, Hashable, Sendable {
         self.maxAutoRetries = maxAutoRetries; self.fallbackBackoffSec = fallbackBackoffSec
     }
 
-    /// Clamps numeric bounds and normalizes selectable engines / deduplicated fallback chain.
+    /// Clamps numeric bounds, normalizes selectable engines, deduplicates `fallbackOrder`,
+    /// and cleanly appends any missing canonical engines (e.g. upgrading a legacy 3-engine order).
     public func normalized() -> GlobalAutonomyDefaults {
         let trimmedDefault = defaultEngine.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let resolvedDefault = (trimmedDefault == "auto" || Self.concreteEngines.contains(trimmedDefault))
@@ -92,7 +93,9 @@ public struct GlobalAutonomyDefaults: Codable, Equatable, Hashable, Sendable {
                 order.append(eng)
             }
         }
-        if order.isEmpty { order = Self.concreteEngines }
+        for eng in Self.concreteEngines where seen.insert(eng).inserted {
+            order.append(eng)
+        }
 
         return GlobalAutonomyDefaults(
             approvalMode: approvalMode,
