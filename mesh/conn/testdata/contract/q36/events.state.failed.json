@@ -1,0 +1,14 @@
+{
+  "sessionId": "session-example",
+  "state": "failed",
+  "error": {
+    "code": "policyDenied",
+    "message": "peer stream denied: revoked",
+    "retryable": false,
+    "stage": "route",
+    "reason": "revoked",
+    "detail": {
+      "revokedAt": "2026-12-09T14:30:00Z"
+    }
+  }
+}

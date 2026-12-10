@@ -72,13 +72,15 @@ func TestBackoffDelayAndPolicyCopy(t *testing.T) {
 	lc := NewLifecycle(LifecycleConfig{})
 	defer lc.Close()
 	p := lc.Policy()
+	forwards := lc.ForwardReconnectPolicy()
 	must(t, slices.Equal(p.BackoffSeconds, []int{1, 2, 4, 8, 16}) && p.StableResetSeconds == 30, "unexpected policy: %+v", p)
+	must(t, forwards.StableReset == 30*time.Second, "forward stable reset = %v", forwards.StableReset)
 	p.BackoffSeconds[0] = 999
 	must(t, lc.Policy().BackoffSeconds[0] == 1, "Policy() aliased BackoffSeconds")
 	for i, sec := range []int{1, 2, 4, 8, 16, 16, 16} {
 		want := time.Duration(sec) * time.Second
-		g1, g2 := lc.BackoffDelay(i+1), lc.BackoffDelay(i+1)
-		must(t, g1 == want && g2 == want, "attempt %d: got %v/%v want %v", i+1, g1, g2, want)
+		lifecycleDelay, forwardDelay := lc.BackoffDelay(i+1), forwards.BackoffDelay(i+1)
+		must(t, lifecycleDelay == want && forwardDelay == want, "attempt %d: lifecycle %v, forwards %v, want %v", i+1, lifecycleDelay, forwardDelay, want)
 	}
 	must(t, lc.BackoffDelay(0) == time.Second && !lc.ShouldResetBackoff(29*time.Second) && lc.ShouldResetBackoff(30*time.Second), "clamp/reset boundary failed")
 }
@@ -352,10 +354,15 @@ func TestPubSubReplayIsolationSlowEvictionAndRTTRefresh(t *testing.T) {
 	lc := NewLifecycle(LifecycleConfig{SubscriberBuffer: 2, RTTInterval: 15 * time.Millisecond, RecentOutputGrace: 5 * time.Second, Now: clk.Now})
 	defer lc.Close()
 
-	allR, uar := lc.SubscribeAllRoutes()
-	defer uar()
-	allS, uas := lc.SubscribeAllStates()
-	defer uas()
+	var obsMu sync.Mutex
+	var allR []RouteEvent
+	var allS []StateEvent
+	stopObs := lc.ObserveSessionEvents(
+		func(ev RouteEvent) { obsMu.Lock(); allR = append(allR, ev); obsMu.Unlock() },
+		func(ev StateEvent) { obsMu.Lock(); allS = append(allS, ev); obsMu.Unlock() },
+		func(string) {},
+	)
+	defer stopObs()
 	via := []string{"jump1"}
 	lc.MarkConnected("b", RouteInfo{Kind: proto.RouteJump, Engine: proto.EngineSSHCore, Via: via, RTTms: 8})
 	via[0] = "mutated"
@@ -369,9 +376,10 @@ func TestPubSubReplayIsolationSlowEvictionAndRTTRefresh(t *testing.T) {
 	s := <-sb
 	must(t, r.RTTms == 8 && slices.Equal(r.Via, []string{"jump1"}), "bad replayed route: %+v", r)
 	must(t, s.State == SessionStateConnected && s.SessionID == "b", "bad replayed state: %+v", s)
-	act := lc.ActiveStates()
-	must(t, len(act) == 2 && act[0].SessionID == "a" && act[1].SessionID == "b", "ActiveStates: %+v", act)
-	must(t, (<-allR).SessionID == "b" && (<-allS).SessionID == "b", "global subscriber missing b")
+	obsMu.Lock()
+	must(t, len(allS) == 2 && allS[0].SessionID == "b" && allS[1].SessionID == "a", "observed states: %+v", allS)
+	must(t, len(allR) == 2 && allR[0].SessionID == "b" && slices.Equal(allR[0].Route.Via, []string{"jump1"}), "observed routes: %+v", allR)
+	obsMu.Unlock()
 
 	slow, uslow := lc.Routes("a")
 	for i := range 5 {
@@ -480,7 +488,7 @@ func TestLifecycleConcurrentStress(t *testing.T) {
 				lc.RecordOutput(sid)
 				lc.PublishRoute(sid, rt)
 				_, _ = lc.ProbeSession(context.Background(), sid)
-				_ = lc.ActiveStates()
+				lc.ObserveSessionEvents(func(RouteEvent) {}, func(StateEvent) {}, func(string) {})()
 				lc.ReconnectNow(sid)
 				lc.NotifyEnvironment(evs[i%3])
 				select {

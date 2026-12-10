@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -28,7 +29,9 @@ func checkScopedBytes(raw []byte, label string, targets []string, key ssh.Public
 	sc := newLineScanner(raw)
 	for sc.Scan() {
 		hostsField, keyField, ok := splitKeyLine(strings.TrimSpace(sc.Text()))
-		if !ok || !hostListMatches(hostsField, targets) {
+		if !ok || !hostListMatches(hostsField, func(token string) bool {
+			return tokenMatchesPlain(token, targets) || tokenMatchesHashed(token, targets)
+		}) {
 			continue
 		}
 		pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(keyField))
@@ -175,11 +178,11 @@ func splitKeyLine(trimmed string) (string, string, bool) {
 	return "", "", false
 }
 
-func hostListMatches(hostsField string, targets []string) bool {
+func hostListMatches(hostsField string, matches func(string) bool) bool {
 	matched := false
 	for _, tok := range strings.Split(hostsField, ",") {
 		bare, neg := strings.CutPrefix(tok, "!")
-		if bare != "" && (tokenMatchesPlain(bare, targets) || tokenMatchesHashed(bare, targets)) {
+		if bare != "" && matches(bare) {
 			if neg {
 				return false
 			}
@@ -187,6 +190,48 @@ func hostListMatches(hostsField string, targets []string) bool {
 		}
 	}
 	return matched
+}
+
+// KnownHostsFiles returns the files OpenSSH may use for a canonical trust name.
+// An App entry takes precedence even before the peer presents its key.
+func (s *FileTrustStore) KnownHostsFiles(host string, port int) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	files := []string{s.appPath}
+	raw, _, err := s.readAppRawLocked()
+	if err != nil {
+		return nil, fmt.Errorf("%w: read known_hosts %s: %w", sshcore.ErrHostTrustRejected, s.appPath, err)
+	}
+	name := strings.ToLower(formatKnownHostToken(host, port))
+	scanner := newLineScanner(raw)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if sep := strings.IndexAny(line, " \t"); sep >= 0 && (line[:sep] == "@cert-authority" || line[:sep] == "@revoked") {
+			line = strings.TrimSpace(line[sep:])
+		}
+		hosts, _, ok := splitKeyLine(line)
+		if ok && hostListMatches(hosts, func(token string) bool { return openSSHHostPatternMatches(token, name) }) {
+			return files, nil
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("%w: scan known_hosts %s: %w", sshcore.ErrHostTrustRejected, s.appPath, err)
+	}
+	if s.userPath != "" {
+		files = append(files, s.userPath)
+	}
+	return files, nil
+}
+
+var knownHostPatternLiterals = strings.NewReplacer("\\", "\\\\", "[", "\\[")
+
+func openSSHHostPatternMatches(token, name string) bool {
+	if strings.HasPrefix(token, "|1|") {
+		return matchHashedKnownHost(token, name)
+	}
+	// OpenSSH recognizes * and ?, with brackets literal in [host]:port.
+	match, _ := path.Match(knownHostPatternLiterals.Replace(strings.ToLower(token)), name)
+	return match
 }
 
 func tokenMatchesPlain(tok string, targets []string) bool {

@@ -39,13 +39,16 @@
 
 ### 2.1 错误响应体与状态码语义
 
-所有非 `2xx` / `101` HTTP 响应统一返回 `APIError` JSON（对应 `error.response.json`）：
+所有非 `2xx` / `101` HTTP 响应统一返回 `APIError` JSON（通用示例见 `error.response.json`，Q36 示例见 `q36/error.response.json`）：
 
 ```json
-{"code":"invalidRequest","message":"invalid bypassOverride \"maybe\"","retryable":false}
+{"code":"policyDenied","message":"peer stream denied: expired","retryable":false,"stage":"route","reason":"expired","detail":{"expiresAt":"2026-12-09T14:30:00Z"}}
 ```
 
+Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | expired | deviceRemoved | unidentified`）与 `detail`。已知的到期或撤销时间分别以 `detail.expiresAt` 或 `detail.revokedAt` 提供，格式为 RFC 3339。客户端使用 `reason` 选择文案，未知值按 `notPermitted` 显示。
+
 - `400 Bad Request`：JSON 语法错误、未知字段、非法 `bypassOverride`（非字符串或非 `""`/`"inherit"`/`"on"`/`"off"`）、非法枚举（如旧 `route kind="hostSSH"`、`ticket.kind="forward"`、非法 `event`、非法 `prompt reason`）、缺失/过期/已消费/kind 不匹配的 `ticket`，以及 `POST /v1/conn/prompts/{id}` 中请求体 `promptId` 非空且与路径 `{id}` 不一致（`ErrPromptIDMismatch`）。
+- `403 Forbidden`：以 HTTP JSON 返回的请求遇到对端授权拒绝（`policyDenied`）。已返回 `101` 的流在 SSE `state: failed` 的 `error` 中携带同一结构。
 - `405 Method Not Allowed`：HTTP 方法不匹配。
 - `409 Conflict`：重复回答同一 `prompt`（`ErrPromptAlreadyAnswered`，与 §7 #9 一致）；`POST /v1/conn/trust` 在密钥为 `changed` 且 `replace=false` 时拒绝覆盖（`ErrTrustHostChanged`）；`DELETE /v1/conn/trust` 尝试删除只读 `source="user"`（`~/.ssh/known_hosts`）或 `hashed` 信任记录（`trustReadOnly`，§8 Q14）。
 - `502 Bad Gateway`：流升级前建连或启动远端会话 / 子系统失败。
@@ -107,6 +110,8 @@ Connection: Upgrade
 
 stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4 MiB）；超限时服务端关闭远端会话并发送 `ExecFrameExit`（`exitCode=1`，`error="command output exceeded limit"`）。
 
+超时或流被取消后，服务端关闭远端 channel，并给剩余输出与 `ExecFrameExit` 共 2 s 的本地写入预算（3c 审查裁定）。客户端停止读取导致结束帧写不出时，流直接关闭，SSE 以 `failed`（`error.code = timedOut`）报告终态，随后 `closed`。
+
 **字节示例**（route 首帧 118 B + stdout 6 B + exit 14 B）：
 
 ```text
@@ -142,6 +147,9 @@ stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4
   - `{"type":"route","route":<RouteInfo>}`（`PTYRouteControlMessage`）：紧随 `session` 发送一次，链路切换时再发。
   - 解码器收到 `type=8` 时先按 `"type"` 分流 `"session"` / `"route"`，否则按 `PTYControlPayload` 解码。
   - `resumeOffset` 由客户端自行累计（起点为续连成功时的 `resume.resumeOffset`，否则为 `0`，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
+  - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"action":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。
+- **SSHCore PTY（`session` 帧不带 `ptySessionId`）的 close / detach**（3c 审查裁定）：此类会话没有可续连的托管进程，`detach`（`9`）与 `close`（`4`）效果相同：关闭当前 SSH channel，结束本流。持久化模式（tmux / zellij）下关闭 channel 只结束附着，AirTTY **不终止**远端 tmux / zellij 会话（会话归用户所有）；下次连接用同一启动命令重新附着。客户端看到 `ptySessionId` 缺省时不应提供「分离后续连」。
+- **SSHCore PTY 流内重连期间的输入**（3c 审查裁定）：SSE `state` 为 `reconnecting` / `connecting` 时，服务端丢弃收到的 data 帧，不缓存、不在新 channel 上重放（新 shell 中重放旧按键可能执行用户未预期的命令）。客户端须在该状态下禁用输入并给出提示；重连成功后服务端发送新的 `route` 帧，SSE 回到 `connected`。resize 在此期间仍被记录，新 channel 按最新尺寸打开。
 
 ```text
 # type=0x08 (control), length=0x0000008f (143)
@@ -201,7 +209,7 @@ data: <单行 UTF-8 JSON>
 - 支持请求头 `Last-Event-ID`，服务端按环形缓冲补发最近 **256** 条事件（`SSEReplayCapacity`）。
 - 新连接建立时先补发**全部当前待答 `prompt`**，以及**每个活跃会话的当前 `state`**。
 
-**完整 SSE 文本帧示例**：
+**完整 SSE 文本帧示例**（Q36 的 `failed` 见 `q36/events.state.failed.json`）：
 
 ```text
 id: 41
@@ -214,7 +222,7 @@ data: {"sessionId":"session-example","route":{"kind":"meshDirect","engine":"sshc
 
 id: 43
 event: state
-data: {"sessionId":"session-example","state":"failed","error":{"code":"authFailed","message":"Authentication failed","retryable":false,"stage":"auth"}}
+data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDenied","message":"peer stream denied: revoked","retryable":false,"stage":"route","reason":"revoked","detail":{"revokedAt":"2026-12-09T14:30:00Z"}}}
 
 ```
 

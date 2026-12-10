@@ -27,15 +27,6 @@ const (
 	MonitorKindRoute      = "route"
 )
 
-// APIError is the unified HTTP error response body for /v1/conn/* endpoints and
-// the optional error payload carried by SSE `state` events.
-type APIError struct {
-	Code      ErrorCode  `json:"code"`
-	Message   string     `json:"message"`
-	Retryable bool       `json:"retryable"`
-	Stage     ErrorStage `json:"stage,omitempty"`
-}
-
 // ErrorCode is the frozen set of connection error codes (P1-00 §8 Q10).
 type ErrorCode string
 
@@ -123,13 +114,6 @@ func (s *ErrorStage) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	return fmt.Errorf("invalid error stage %q", v)
-}
-
-func (e APIError) Error() string {
-	if e.Code == "" {
-		return e.Message
-	}
-	return string(e.Code) + ": " + e.Message
 }
 
 // StreamKind identifies stream types opened via POST /v1/conn/ticket and

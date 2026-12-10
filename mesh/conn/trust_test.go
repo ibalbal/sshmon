@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,6 +61,36 @@ func makeHashedToken(hostname string) string {
 	return "|1|" + base64.StdEncoding.EncodeToString(salt) + "|" + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func TestTrustStoreKnownHostsFilesMatchAppName(t *testing.T) {
+	dir := t.TempDir()
+	app, user := filepath.Join(dir, "app"), filepath.Join(dir, "user")
+	store, err := NewFileTrustStore(app, WithUserKnownHostsPath(user))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := genEd25519Key(t)
+	raw := makeHashedToken("[private.example]:2222") + " " + formatAuthorizedKey(key) + "\n" +
+		"@cert-authority *.test.example,!outside.test.example " + formatAuthorizedKey(key) + "\n"
+	if err := os.WriteFile(app, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		host string
+		port int
+		want []string
+	}{
+		{"private.example", 2222, []string{app}},
+		{"private.example", 22, []string{app, user}},
+		{"inside.test.example", 22, []string{app}},
+		{"outside.test.example", 22, []string{app, user}},
+	} {
+		got, err := store.KnownHostsFiles(test.host, test.port)
+		if err != nil || !slices.Equal(got, test.want) {
+			t.Errorf("%s:%d got %q (%v), want %q", test.host, test.port, got, err, test.want)
+		}
+	}
+}
+
 type stubPromptBroker struct {
 	calls   int
 	prompts []Prompt
@@ -75,7 +106,6 @@ func (b *stubPromptBroker) Ask(_ context.Context, p Prompt) (PromptAnswer, error
 	return PromptAnswer{Accepted: true}, nil
 }
 
-func (b *stubPromptBroker) Subscribe() (<-chan Prompt, func()) { return nil, func() {} }
 func (b *stubPromptBroker) Respond(string, PromptAnswer) error { return nil }
 
 func TestTrustStoreVerifyAcceptAndReset(t *testing.T) {

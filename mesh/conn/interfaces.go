@@ -15,7 +15,6 @@ import (
 // Frozen behavioral contract constants from P1-00 §7.
 const (
 	DefaultPromptTimeout    = 120 * time.Second
-	PromptSubscriberBuffer  = 64
 	SSEReplayCapacity       = 256
 	RouteRTTRefreshInterval = 10 * time.Second
 
@@ -217,12 +216,8 @@ type PromptAnswer = sshcore.PromptResponse
 // PromptBroker mediates interactive host-key, secret, OTP, and externalSign prompts.
 // Ask blocks until answered, cancelled (including session close), or timed out
 // (default 120s -> ErrPromptTimedOut).
-// Subscribe broadcasts to all subscribers with a 64-message buffer per subscriber;
-// slow subscribers whose buffer fills are disconnected and must re-subscribe.
-// Newly created subscriptions immediately receive all currently pending prompts.
 type PromptBroker interface {
 	Ask(ctx context.Context, p Prompt) (PromptAnswer, error)
-	Subscribe() (<-chan Prompt, func())
 	Respond(id string, a PromptAnswer) error
 }
 

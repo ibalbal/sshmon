@@ -20,6 +20,7 @@ type stubSSHConfigResolver struct {
 	calls    int
 	lastHost string
 	lastUser string
+	onlyHost string
 	result   SSHConfigResult
 	err      error
 }
@@ -29,6 +30,9 @@ func (s *stubSSHConfigResolver) Resolve(_ context.Context, host, username string
 	s.lastHost, s.lastUser = host, username
 	if s.err != nil {
 		return SSHConfigResult{}, s.err
+	}
+	if s.onlyHost != "" && s.onlyHost != host {
+		return SSHConfigResult{}, nil
 	}
 	return s.result, nil
 }
@@ -170,11 +174,9 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 		managedFn   func(string) bool
 		wantTrigger string
 	}{
-		{"ProxyCommand", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyCommand: "ssh -W %h:%p gw"}, nil, "ProxyCommand"},
 		{"ProxyJump unmanaged", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "ops@unmanaged.corp:2222"}, managed, "ProxyJump"},
 		{"ProxyJump nil ManagedHosts", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp"}, nil, "ProxyJump"},
 		{"ProxyJump mixed hops", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp,ssh://ops@[fd00::99]:2222"}, managed, "ProxyJump"},
-		{"SecurityKeyProvider", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", SecurityKeyProvider: "/usr/local/lib/libsk.dylib"}, nil, "SecurityKeyProvider"},
 		{"SK path id_ed25519_sk", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk"}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
 		{"SK IdentityFiles _sk", Target{Host: "203.0.113.1", Username: "u", IdentityFiles: []string{"/keys/yubikey_sk"}}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
 		{"SK ssh_config id_ecdsa_sk", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", IdentityFiles: []string{"~/.ssh/id_ecdsa_sk"}}, nil, "FIDO2/sk-key"},
@@ -190,7 +192,7 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/openssh=%t", tc.name, capsOpenSSH), func(t *testing.T) {
 				p := NewPlanner(PlannerConfig{
 					Caps:         PlatformCaps{OpenSSH: capsOpenSSH, BypassTUN: true},
-					SSHConfig:    &stubSSHConfigResolver{result: tc.cfgRes},
+					SSHConfig:    &stubSSHConfigResolver{result: tc.cfgRes, onlyHost: tc.target.SSHConfigAlias},
 					ManagedHosts: tc.managedFn,
 				})
 				plan, err := p.Plan(context.Background(), tc.target)
@@ -213,6 +215,7 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 		cfgRes SSHConfigResult
 	}{
 		{"directives none", Target{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", ProxyCommand: "none", ProxyJump: "NONE", SecurityKeyProvider: "None", PKCS11Provider: "none"}},
+		{"provider without sk key", Target{SSHConfigAlias: "p", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.2", SecurityKeyProvider: "/usr/local/lib/libsk.dylib"}},
 		{"managed ProxyJump", Target{SSHConfigAlias: "m", Username: "u"}, SSHConfigResult{Hostname: "10.0.0.5", ProxyJump: "alice@bastion1.corp:22,bob@[fd00::2]:2222"}},
 		{"ExternalKeys skips sk", Target{Host: "203.0.113.3", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk", ExternalKeys: []sshcore.ExternalKeySpec{{KeyRef: "se-1", PublicKey: "ssh-ed25519 AAAA"}}}, SSHConfigResult{}},
 		{"default ssh -G placeholders", Target{SSHConfigAlias: "d", Username: "u"}, SSHConfigResult{
@@ -223,7 +226,11 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 	}
 	for _, tc := range staySSHCore {
 		t.Run("stay/"+tc.name, func(t *testing.T) {
-			p := NewPlanner(PlannerConfig{Caps: PlatformCaps{OpenSSH: false}, SSHConfig: &stubSSHConfigResolver{result: tc.cfgRes}, ManagedHosts: managed})
+			p := NewPlanner(PlannerConfig{
+				Caps:         PlatformCaps{OpenSSH: false},
+				SSHConfig:    &stubSSHConfigResolver{result: tc.cfgRes, onlyHost: tc.target.SSHConfigAlias},
+				ManagedHosts: managed,
+			})
 			plan, err := p.Plan(context.Background(), tc.target)
 			if err != nil || plan.Candidates[0].Engine != proto.EngineSSHCore {
 				t.Fatalf("got plan=%+v err=%v, want sshcore", plan, err)
@@ -323,10 +330,42 @@ func TestPlannerMonitorOffload(t *testing.T) {
 	}
 	// OpenSSH fallback does not offload.
 	withAlias := base
-	withAlias.SSHConfigAlias = "proxy"
-	plan, err = newP(PeerRouteState{Online: true, Direct: true, SupportsPeerMetrics: true}, SSHConfigResult{ProxyCommand: "nc %h %p"}).PlanFor(context.Background(), withAlias, StreamKindMonitor)
+	withAlias.SSHConfigAlias = "kerberos"
+	plan, err = newP(PeerRouteState{Online: true, Direct: true, SupportsPeerMetrics: true}, SSHConfigResult{GSSAPIAuthentication: true}).PlanFor(context.Background(), withAlias, StreamKindMonitor)
 	if err != nil || plan.Candidates[0].Engine != proto.EngineOpenSSH || plan.Candidates[0].PeerService != proto.PeerServiceHostSSH {
 		t.Fatalf("openssh should not offload: plan=%+v err=%v", plan, err)
+	}
+}
+
+func TestPlannerPeerSFTPRoutes(t *testing.T) {
+	explicit := Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer}
+	hostSSH := Target{PeerNodeID: "peer", PeerService: proto.PeerServiceHostSSH, Username: "alice"}
+	subnet := Target{PeerNodeID: "peer", PeerService: proto.PeerServiceSubnet, Host: "192.168.1.2", Username: "alice"}
+	for _, tc := range []struct {
+		name       string
+		target     Target
+		advertised bool
+		engine     Engine
+		service    PeerService
+	}{
+		{"explicit peer", explicit, false, proto.EngineNetd, proto.PeerServicePeer},
+		{"advertised native", hostSSH, true, proto.EngineNetd, proto.PeerServicePeer},
+		{"host SSH fallback", hostSSH, false, proto.EngineSSHCore, proto.PeerServiceHostSSH},
+		{"subnet SSH", subnet, true, proto.EngineSSHCore, proto.PeerServiceSubnet},
+		{"ordinary SSH", Target{Host: "203.0.113.10", Username: "alice"}, true, proto.EngineSSHCore, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			planner := NewPlanner(PlannerConfig{PeerLookup: func(string) (PeerRouteState, bool) {
+				return PeerRouteState{Online: true, Direct: true, SupportsPeerPTY: tc.advertised}, true
+			}})
+			plan, err := planner.PlanFor(context.Background(), tc.target, StreamKindSFTP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if step := plan.Candidates[0]; step.Engine != tc.engine || step.PeerService != tc.service {
+				t.Fatalf("SFTP route = %+v, want engine %s and peerService %q", step, tc.engine, tc.service)
+			}
+		})
 	}
 }
 

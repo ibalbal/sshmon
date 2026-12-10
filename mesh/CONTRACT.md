@@ -143,24 +143,8 @@ All workstreams (`mesh/server`, `mesh/web`, `mesh/netd`, `Packages/SSHMonKit/Sou
 - Platform lookup order: `Config.MachineID` override -> `<stateDir>/device_machine_id` regular file (symlink-rejected, mode `0600`, raw Keychain UUID written by iOS Swift before `SMMobile_Init(stateDir)` or via `SMMobile_MeshCall({"action":"setDeviceMachineId","machineId":"..."})`) -> OS hardware ID (`IOPlatformUUID` via IOKit on macOS Direct & MAS, `/etc/machine-id` / `/var/lib/dbus/machine-id` / `/sys/class/dmi/id/product_uuid` on Linux, Registry `MachineGuid` on Windows; disabled under `go test` via `testing.Testing()` for multi-daemon test isolation).
 - Calling `OpenPeerStream` / `PingPeer` / `UpgradePeerToDirect` with `peerID == SelfNodeID()` returns `"无法通过组网隧道连接本机自身，请从其他设备连接本机"`.
 
-### 3.3 Bridge CLI Subcommands (Used directly by Swift `SSHCoordinator` & `SSHTerminalSession`)
-1. **Subnet Connector TCP Bridge (for OpenSSH `ProxyCommand`)**:
-   ```sh
-   sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
-   ```
-   Opens `SUBNET_TCP` stream over P2P QUIC (or Relay fallback) to `<nodeID>` for `<host:port>`, bridges `stdin`/`stdout` until EOF, exits non-zero on error (fail-closed, never falls back to local network!).
-2. **Peer-Self Metrics Stream (No `sshd` needed on Peer)**:
-   ```sh
-   sshmon-netd stream-metrics --control-socket <sock> --peer <nodeID>
-   ```
-   Opens `PEER_METRICS` stream to `<nodeID>` and writes live `SM2\t{json}\n` frames to `stdout` (1s interval, identical schema to `DarwinCollectorScript` / `LinuxCollectorScript` so `LinuxFrameDecoder` + `LinuxMetricsProcessor` parse it natively!).
-3. **Peer-Self Interactive PTY Shell (No `sshd` needed on Peer)**:
-   ```sh
-   sshmon-netd attach-pty --control-socket <sock> --peer <nodeID>
-   ```
-   Opens `PEER_PTY` stream to `<nodeID>`, reads initial TTY window size via `TIOCGWINSZ` on `stdin`, forwards `SIGWINCH` resize events as `PTYFrameResize`, streams terminal bytes bidirectionally, and exits with remote shell exit code. Runs directly inside `SwiftTerm`'s `terminal.startProcess(...)`!
-4. **Peer Host Loopback SSH Tunnel (MAS App Sandbox Compliant)**:
-   ```sh
-   sshmon-netd dial-host-ssh --control-socket <sock> --peer <nodeID>
-   ```
-   Opens `HOST_SSH` stream to `<nodeID>` (no custom target accepted; peer enforces mTLS + Dual-ACL + protocol-level `SSH-2.0-` verification and dials ONLY `127.0.0.1:<effectiveHostSSHPort>` with `[::1]` fallback). NativeSSH / InProcessSSH also routes via `sshcore.ConnectionRequest.PeerRoute = "HOST_SSH"` or mobile `transport = "mesh_host_ssh"`.
+### 3.3 Connection service streams
+
+Request a ticket with `POST /v1/conn/ticket` and use it with the matching `GET /v1/conn/stream/{kind}?ticket=…` endpoint. Native Mesh peers expose PTY and metrics through `/v1/conn/stream/pty` and `/v1/conn/stream/monitor`.
+
+Use `/v1/conn/stream/sftp` for file transfers. An explicit `peerService: "peer"` target uses native `PEER_SFTP`. An eligible `hostSSH` target also uses it when the peer advertises `AllowHostPTY`, the shared capability for PTY and SFTP. Other targets follow their SSH route. After the HTTP 101 upgrade, exchange raw SFTP bytes. A write half-close keeps the read side open for remaining replies. Netd can move or resume the same native byte stream while preserving open file handles. A policy denial or live revocation produces `failed(policyDenied)` followed by `closed` on `/v1/conn/events` and terminates the upgraded stream.

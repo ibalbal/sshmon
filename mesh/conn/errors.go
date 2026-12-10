@@ -12,8 +12,27 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
+
+// APIError is the unified HTTP error response body for /v1/conn/* endpoints and
+// the optional error payload carried by SSE `state` events.
+type APIError struct {
+	Code      ErrorCode         `json:"code"`
+	Message   string            `json:"message"`
+	Retryable bool              `json:"retryable"`
+	Stage     ErrorStage        `json:"stage,omitempty"`
+	Reason    proto.DenyReason  `json:"reason,omitempty"`
+	Detail    *proto.DenyDetail `json:"detail,omitempty"`
+}
+
+func (e APIError) Error() string {
+	if e.Code == "" {
+		return e.Message
+	}
+	return string(e.Code) + ": " + e.Message
+}
 
 const redactedPlaceholder = "[REDACTED]"
 

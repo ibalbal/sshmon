@@ -134,7 +134,7 @@ const (
 	PeerServiceHostSSH PeerService = "hostSSH"
 	PeerServiceSubnet  PeerService = "subnet"
 	// PeerServicePeer targets the peer's own netd services (PEER_PTY,
-	// PEER_METRICS, PEER_EXEC) without any sshd.
+	// PEER_METRICS, PEER_SFTP) without any sshd.
 	PeerServicePeer PeerService = "peer"
 )
 

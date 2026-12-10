@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"sort"
@@ -1174,66 +1173,4 @@ func Dial(ctx context.Context, network, addr string, o DialOptions) (net.Conn, B
 		lastErr = derr
 	}
 	return nil, Bound{}, lastErr
-}
-
-// RunDirectDial implements `sshmon-netd direct-dial --target <host:port> [--timeout 30]`.
-// Used as an OpenSSH ProxyCommand so direct SSH/SFTP/monitor TCP connections bypass TUN proxies
-// via physical interface binding without affecting the remote terminal's network environment.
-func RunDirectDial(ctx context.Context, target string, timeoutSeconds int, stdin io.Reader, stdout io.Writer) error {
-	host, portStr, err := net.SplitHostPort(strings.TrimSpace(target))
-	if err != nil || strings.TrimSpace(host) == "" {
-		return fmt.Errorf("invalid --target %q: expected host:port", target)
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("invalid target port %q", portStr)
-	}
-	if timeoutSeconds < 3 || timeoutSeconds > 300 {
-		timeoutSeconds = 30
-	}
-
-	dialCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSeconds)*time.Second)
-	conn, _, err := Dial(dialCtx, "tcp", net.JoinHostPort(host, portStr), DialOptions{Bypass: true, Interactive: true})
-	cancel()
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-
-	// Cancel blocking reads immediately when ctx is canceled (e.g. SIGTERM from ssh exit).
-	doneWatcher := make(chan struct{})
-	defer close(doneWatcher)
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = conn.Close()
-		case <-doneWatcher:
-		}
-	}()
-
-	// Half-close write side when stdin reaches EOF, but keep pumping conn -> stdout until the remote
-	// peer closes (standard ProxyCommand / netcat semantics so one-shot SSH commands never lose trailing stdout).
-	stdinErrCh := make(chan error, 1)
-	go func() {
-		_, cpErr := io.Copy(conn, stdin)
-		if tc, ok := conn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-		stdinErrCh <- cpErr
-	}()
-
-	_, stdoutErr := io.Copy(stdout, conn)
-	_ = conn.Close()
-
-	if stdoutErr != nil && !errors.Is(stdoutErr, io.EOF) && !errors.Is(stdoutErr, net.ErrClosed) && ctx.Err() == nil {
-		return stdoutErr
-	}
-	select {
-	case inErr := <-stdinErrCh:
-		if inErr != nil && !errors.Is(inErr, io.EOF) && !errors.Is(inErr, net.ErrClosed) && ctx.Err() == nil {
-			return inErr
-		}
-	default:
-	}
-	return nil
 }

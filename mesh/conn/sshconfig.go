@@ -6,7 +6,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +13,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/sshcore"
 )
 
 const (
@@ -116,6 +119,9 @@ func resolveDefaultSSHBinary() string {
 	}
 	return defaultSSHBinary
 }
+
+// Executable is the same ssh binary used for configuration and managed sessions.
+func (r *OpenSSHConfigResolver) Executable() string { return r.binary }
 
 // Resolve runs `ssh -G` for host (and optional username) or returns a valid cached entry.
 func (r *OpenSSHConfigResolver) Resolve(ctx context.Context, host, username string) (SSHConfigResult, error) {
@@ -327,71 +333,51 @@ func ParseSSHConfigOutput(output string) SSHConfigResult {
 	return res
 }
 
-func extractProxyJumpHost(token string) string {
-	tok := strings.TrimSpace(token)
-	if len(tok) >= 6 && strings.EqualFold(tok[:6], "ssh://") {
-		tok = tok[6:]
-		if slash := strings.IndexByte(tok, '/'); slash >= 0 {
-			tok = tok[:slash]
-		}
-	}
-	if at := strings.LastIndexByte(tok, '@'); at >= 0 {
-		tok = tok[at+1:]
-	}
-	if strings.HasPrefix(tok, "[") {
-		if end := strings.IndexByte(tok, ']'); end > 0 {
-			return strings.TrimSpace(tok[1:end])
-		}
-		return strings.TrimSpace(strings.Trim(tok, "[]"))
-	}
-	if h, _, err := net.SplitHostPort(tok); err == nil {
-		return strings.TrimSpace(h)
-	}
-	return strings.TrimSpace(tok)
-}
-
-func isEffectiveSecurityKeyProvider(v string) bool {
-	if v == "" || strings.EqualFold(v, "none") {
-		return false
-	}
-	// macOS OpenSSH `ssh -G` prints unexpanded "$SSH_SK_PROVIDER" when no
-	// SecurityKeyProvider directive is set; treat it as active only if env is set.
-	if v == "$SSH_SK_PROVIDER" {
-		return strings.TrimSpace(os.Getenv("SSH_SK_PROVIDER")) != ""
-	}
-	return true
-}
-
-func hasSKKey(t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool) bool {
+func requiresOpenSSHFIDO2(ctx context.Context, t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool) bool {
 	if len(t.ExternalKeys) > 0 {
 		return false
 	}
-	if containsSKKeyMarker(t.PrivateKeyPEM) || containsSKKeyMarker(t.CertificatePEM) {
-		return true
+	type keySlot struct {
+		inline, path string
+		implicit     bool
 	}
-	for _, single := range []string{t.PrivateKeyPath, t.CertificatePath} {
-		if p := strings.TrimSpace(single); p != "" && (isSKKeyPath(p) || fileHasSKKeyMarker(p)) {
-			return true
-		}
+	slots := []keySlot{
+		{inline: t.PrivateKeyPEM, path: t.PrivateKeyPath},
+		{inline: t.CertificatePEM, path: t.CertificatePath},
 	}
-	defaultList := mergedSSHConfigIdentities && isDefaultOpenSSHIdentityList(sshCfg.IdentityFiles)
+	implicitIdentities := mergedSSHConfigIdentities && isDefaultOpenSSHIdentityList(sshCfg.IdentityFiles)
 	for _, raw := range t.IdentityFiles {
-		p := strings.TrimSpace(raw)
-		if p == "" || strings.EqualFold(p, "none") {
-			continue
-		}
-		if defaultList {
-			// Real `ssh -G` includes default ~/.ssh/id_*_sk paths even when absent on disk.
-			if (isSKKeyPath(p) && expandedFileExists(p)) || fileHasSKKeyMarker(p) {
-				return true
-			}
-			continue
-		}
-		if isSKKeyPath(p) || fileHasSKKeyMarker(p) {
+		slots = append(slots, keySlot{path: raw, implicit: implicitIdentities})
+	}
+	var keys []ssh.PublicKey
+	for _, slot := range slots {
+		key, suspected := inspectSecurityKey(slot.inline, slot.path, slot.implicit)
+		if key != nil {
+			keys = append(keys, key)
+		} else if suspected {
 			return true
 		}
 	}
-	return false
+	return len(keys) > 0 && !sshcore.AgentContainsKeys(ctx, t.IdentityAgent, keys)
+}
+
+func inspectSecurityKey(inline, identityFile string, implicit bool) (ssh.PublicKey, bool) {
+	path := expandedKeyPath(identityFile)
+	texts := []string{inline, readSmallKeyFile(path)}
+	if path != "" && !strings.HasSuffix(strings.ToLower(path), ".pub") {
+		texts = append(texts, readSmallKeyFile(path+".pub"))
+	}
+	// `ssh -G` lists default sk identities even when their files don't exist.
+	suspected := isSKKeyPath(path) && (!implicit || expandedFileExists(path))
+	for _, text := range texts {
+		if text != "" && containsSKKeyMarker(text) {
+			if key, ok := sshcore.ParseFIDO2PublicKey([]byte(text)); ok {
+				return key, true
+			}
+			suspected = true
+		}
+	}
+	return nil, suspected
 }
 
 func isDefaultOpenSSHIdentityList(files []string) bool {
@@ -435,17 +421,6 @@ func containsSKKeyMarker(text string) bool {
 	}
 	block, _ := pem.Decode([]byte(text))
 	return block != nil && (bytes.Contains(block.Bytes, []byte("sk-ssh-ed25519")) || bytes.Contains(block.Bytes, []byte("sk-ecdsa-sha2-nistp256")))
-}
-
-func fileHasSKKeyMarker(path string) bool {
-	resolved := expandedKeyPath(path)
-	if resolved == "" {
-		return false
-	}
-	if containsSKKeyMarker(readSmallKeyFile(resolved)) {
-		return true
-	}
-	return !strings.HasSuffix(strings.ToLower(resolved), ".pub") && containsSKKeyMarker(readSmallKeyFile(resolved+".pub"))
 }
 
 func readSmallKeyFile(path string) string {

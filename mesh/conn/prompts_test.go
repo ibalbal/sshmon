@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -47,35 +46,51 @@ func assertPromptErrIs(t *testing.T, err, want error, label string) {
 		t.Fatalf("%s: got err %v, want %v", label, err, want)
 	}
 }
-func assertPromptChanClosed[T any](t *testing.T, ch <-chan T, label string) {
-	t.Helper()
-	if _, ok := <-ch; ok {
-		t.Fatalf("%s: expected closed channel", label)
-	}
-}
 func assertPromptClosedEvent(t *testing.T, ch <-chan PromptClosedEvent, want PromptClosedEvent) {
 	t.Helper()
 	if got := mustPromptRecv(t, ch, "closed"); got != want {
 		t.Fatalf("closed event = %+v, want %+v", got, want)
 	}
 }
-func assertPromptDrained[T any](t *testing.T, ch <-chan T, want int, label string) {
-	t.Helper()
-	n := 0
-	for range ch {
-		n++
+func observeTestPrompts(b *Broker) (<-chan Prompt, func()) {
+	ch := make(chan Prompt, 16)
+	stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
+		recordTestPromptEvent(ch, p)
+	}, nil)
+	return ch, stop
+}
+
+func observeTestPromptClosures(b *Broker) (<-chan PromptClosedEvent, func()) {
+	ch := make(chan PromptClosedEvent, 16)
+	stop := b.ObservePromptEvents(nil, func(ev PromptClosedEvent) {
+		recordTestPromptEvent(ch, ev)
+	})
+	return ch, stop
+}
+
+func recordTestPromptEvent[T any](ch chan<- T, event T) {
+	select {
+	case ch <- event:
+	default:
+		panic("test prompt buffer exhausted")
 	}
-	if n != want {
-		t.Fatalf("%s drained %d items before close, want %d", label, n, want)
-	}
+}
+
+func snapshotTestPrompts(b *Broker) []Prompt {
+	var snapshot []Prompt
+	stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
+		snapshot = append(snapshot, p)
+	}, nil)
+	stop()
+	return snapshot
 }
 
 func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 	b := NewPromptBroker()
 	defer b.Close()
-	sub, unsub := b.Subscribe()
+	sub, unsub := observeTestPrompts(b)
 	defer unsub()
-	closedSub, unsubClosed := b.SubscribeClosed()
+	closedSub, unsubClosed := observeTestPromptClosures(b)
 	defer unsubClosed()
 
 	t.Run("password_auto_id", func(t *testing.T) {
@@ -122,13 +137,13 @@ func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 			t.Fatalf("hostKeyChanged §8 Q3 fields mismatch: %+v", got)
 		}
 		*got.JumpHop = 99
-		pending := b.pendingSnapshot()
+		pending := snapshotTestPrompts(b)
 		if len(pending) != 1 || pending[0].JumpHop == nil || *pending[0].JumpHop != 1 {
 			t.Fatalf("stored JumpHop mutated: %+v", pending)
 		}
 		*pending[0].JumpHop = 77
-		if p2 := b.pendingSnapshot(); len(p2) != 1 || *p2[0].JumpHop != 1 {
-			t.Fatalf("stored JumpHop mutated via Pending(): %+v", p2)
+		if p2 := snapshotTestPrompts(b); len(p2) != 1 || *p2[0].JumpHop != 1 {
+			t.Fatalf("stored JumpHop mutated via replay: %+v", p2)
 		}
 		assertPromptErrIs(t, b.Respond("pr-hk-1", PromptAnswer{Accepted: true}), nil, "respond")
 		if res := mustPromptRecv(t, out, "outcome"); res.err != nil || !res.ans.Accepted {
@@ -145,7 +160,7 @@ func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 			t.Fatalf("questions mismatch: got=%+v want=%+v", got.Questions, qs)
 		}
 		got.Questions[0].Text, qs[0].Text = "sub-mutated", "caller-mutated"
-		if pending := b.pendingSnapshot(); len(pending) != 1 || pending[0].Questions[0].Text != "Token:" {
+		if pending := snapshotTestPrompts(b); len(pending) != 1 || pending[0].Questions[0].Text != "Token:" {
 			t.Fatalf("stored Questions mutated: %+v", pending)
 		}
 		answers := []string{"123456", "9999"}
@@ -161,9 +176,9 @@ func TestPromptBrokerAskRespondKindsAndIsolation(t *testing.T) {
 func TestPromptBrokerRespondValidationAndClosedHistory(t *testing.T) {
 	b := NewPromptBroker(WithClosedHistory(2))
 	defer b.Close()
-	sub, unsub := b.Subscribe()
+	sub, unsub := observeTestPrompts(b)
 	defer unsub()
-	closedSub, unsubClosed := b.SubscribeClosed()
+	closedSub, unsubClosed := observeTestPromptClosures(b)
 	defer unsubClosed()
 
 	assertPromptErrIs(t, b.Respond("   ", PromptAnswer{}), ErrPromptIDMismatch, "empty id")
@@ -208,12 +223,12 @@ func TestPromptRespondRequestToPromptAnswer(t *testing.T) {
 	assertPromptErrIs(t, err, ErrPromptIDMismatch, "empty path id")
 }
 
-func TestPromptBrokerBroadcastAndLateSubscribeReplay(t *testing.T) {
+func TestPromptBrokerBroadcastAndLateObserverReplay(t *testing.T) {
 	b := NewPromptBroker()
 	defer b.Close()
-	sub1, unsub1 := b.Subscribe()
+	sub1, unsub1 := observeTestPrompts(b)
 	defer unsub1()
-	sub2, unsub2 := b.Subscribe()
+	sub2, unsub2 := observeTestPrompts(b)
 	defer unsub2()
 
 	outDone := startPromptAsk(b, context.Background(), Prompt{PromptID: "done-1", SessionID: "s1"})
@@ -237,7 +252,7 @@ func TestPromptBrokerBroadcastAndLateSubscribeReplay(t *testing.T) {
 		}
 	}
 
-	late, unsubLate := b.Subscribe()
+	late, unsubLate := observeTestPrompts(b)
 	defer unsubLate()
 	for _, want := range wantOrder {
 		if got := mustPromptRecv(t, late, "late"); got.PromptID != want {
@@ -251,59 +266,11 @@ func TestPromptBrokerBroadcastAndLateSubscribeReplay(t *testing.T) {
 	}
 }
 
-func TestPromptBrokerSlowSubscriberDisconnect(t *testing.T) {
-	t.Run("default_64_buffer", func(t *testing.T) {
-		b := NewPromptBroker()
-		defer b.Close()
-		slow, unsubSlow := b.Subscribe()
-		defer unsubSlow()
-		fast, unsubFast := b.Subscribe()
-		defer unsubFast()
-
-		for i := 0; i < PromptSubscriberBuffer+1; i++ {
-			id := fmt.Sprintf("def-%d", i)
-			startPromptAsk(b, context.Background(), Prompt{PromptID: id, SessionID: "s"})
-			if got := mustPromptRecv(t, fast, "fast"); got.PromptID != id {
-				t.Fatalf("fast sub mismatch: got %q, want %q", got.PromptID, id)
-			}
-		}
-		assertPromptDrained(t, slow, PromptSubscriberBuffer, "slow prompt sub")
-		startPromptAsk(b, context.Background(), Prompt{PromptID: "def-after", SessionID: "s"})
-		if got := mustPromptRecv(t, fast, "fast"); got.PromptID != "def-after" {
-			t.Fatalf("fast sub stopped working: got %q", got.PromptID)
-		}
-	})
-
-	t.Run("small_buffer_replay_overflow_and_closed_sub", func(t *testing.T) {
-		b := NewPromptBroker(WithSubscriberBuffer(2))
-		defer b.Close()
-		slowClosed, unsubSlowClosed := b.SubscribeClosed()
-		defer unsubSlowClosed()
-		fast, unsubFast := b.Subscribe()
-		defer unsubFast()
-
-		// Small buffer also verifies slow prompt subscriber disconnect.
-		slowSmall, unsubSlowSmall := b.Subscribe()
-		defer unsubSlowSmall()
-		for i := 0; i < 3; i++ {
-			startPromptAsk(b, context.Background(), Prompt{PromptID: fmt.Sprintf("sm-%d", i), SessionID: "s"})
-			_ = mustPromptRecv(t, fast, "fast")
-		}
-		assertPromptDrained(t, slowSmall, 2, "slow small prompt sub")
-		overflow, unsubOverflow := b.Subscribe()
-		defer unsubOverflow()
-		assertPromptChanClosed(t, overflow, "late overflow subscriber")
-
-		b.CancelSession("s")
-		assertPromptDrained(t, slowClosed, 2, "slow closed sub")
-	})
-}
-
 func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 	t.Run("timeout", func(t *testing.T) {
 		b := NewPromptBroker(WithPromptTimeout(30 * time.Millisecond))
 		defer b.Close()
-		closedSub, unsubClosed := b.SubscribeClosed()
+		closedSub, unsubClosed := observeTestPromptClosures(b)
 		defer unsubClosed()
 		_, err := b.Ask(context.Background(), Prompt{PromptID: "to-1", SessionID: "s-to"})
 		assertPromptErrIs(t, err, ErrPromptTimedOut, "timeout Ask")
@@ -314,9 +281,9 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 	t.Run("cancel_session", func(t *testing.T) {
 		b := NewPromptBroker()
 		defer b.Close()
-		sub, unsub := b.Subscribe()
+		sub, unsub := observeTestPrompts(b)
 		defer unsub()
-		closedSub, unsubClosed := b.SubscribeClosed()
+		closedSub, unsubClosed := observeTestPromptClosures(b)
 		defer unsubClosed()
 
 		out1 := startPromptAsk(b, context.Background(), Prompt{PromptID: "cs-1", SessionID: "s1"})
@@ -326,13 +293,13 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 
 		b.CancelSession("")
 		b.CancelSession("   ")
-		if len(b.pendingSnapshot()) != 2 {
-			t.Fatalf("empty CancelSession affected pending: %+v", b.pendingSnapshot())
+		if len(snapshotTestPrompts(b)) != 2 {
+			t.Fatalf("empty CancelSession affected pending: %+v", snapshotTestPrompts(b))
 		}
 		b.CancelSession("s1")
 		assertPromptErrIs(t, mustPromptRecv(t, out1, "out1").err, sshcore.ErrPromptCancelled, "s1 cancel")
 		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "cs-1", SessionID: "s1", Reason: PromptClosedCancelled})
-		if pending := b.pendingSnapshot(); len(pending) != 1 || pending[0].PromptID != "cs-2" {
+		if pending := snapshotTestPrompts(b); len(pending) != 1 || pending[0].PromptID != "cs-2" {
 			t.Fatalf("expected only cs-2 pending, got %+v", pending)
 		}
 		assertPromptErrIs(t, b.Respond("cs-2", PromptAnswer{Accepted: true}), nil, "respond cs-2")
@@ -344,9 +311,9 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 	t.Run("context_cancellation", func(t *testing.T) {
 		b := NewPromptBroker()
 		defer b.Close()
-		sub, unsub := b.Subscribe()
+		sub, unsub := observeTestPrompts(b)
 		defer unsub()
-		closedSub, unsubClosed := b.SubscribeClosed()
+		closedSub, unsubClosed := observeTestPromptClosures(b)
 		defer unsubClosed()
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -355,15 +322,15 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 		cancel()
 		assertPromptErrIs(t, mustPromptRecv(t, out, "out").err, context.Canceled, "ctx cancel")
 		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "ctx-1", SessionID: "s-ctx", Reason: PromptClosedCancelled})
-		if len(b.pendingSnapshot()) != 0 {
+		if len(snapshotTestPrompts(b)) != 0 {
 			t.Fatal("expected zero pending after ctx cancel")
 		}
 	})
 
 	t.Run("close_idempotent_and_nil_safe", func(t *testing.T) {
 		b := NewPromptBroker()
-		sub, unsub := b.Subscribe()
-		closedSub, unsubClosed := b.SubscribeClosed()
+		sub, unsub := observeTestPrompts(b)
+		closedSub, unsubClosed := observeTestPromptClosures(b)
 		out := startPromptAsk(b, context.Background(), Prompt{PromptID: "cl-1", SessionID: "s-cl"})
 		_ = mustPromptRecv(t, sub, "prompt")
 
@@ -371,8 +338,6 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 		b.Close()
 		assertPromptErrIs(t, mustPromptRecv(t, out, "out").err, sshcore.ErrPromptCancelled, "close Ask")
 		assertPromptClosedEvent(t, closedSub, PromptClosedEvent{PromptID: "cl-1", SessionID: "s-cl", Reason: PromptClosedCancelled})
-		assertPromptChanClosed(t, sub, "prompt sub after Close")
-		assertPromptChanClosed(t, closedSub, "closed sub after Close")
 		unsub()
 		unsub()
 		unsubClosed()
@@ -380,71 +345,52 @@ func TestPromptBrokerTimeoutCancelSessionContextAndClose(t *testing.T) {
 
 		_, err := b.Ask(context.Background(), Prompt{SessionID: "s"})
 		assertPromptErrIs(t, err, sshcore.ErrPromptCancelled, "post-Close Ask")
-		ps, pu := b.Subscribe()
-		pu()
-		assertPromptChanClosed(t, ps, "post-Close Subscribe")
-		cs, cu := b.SubscribeClosed()
-		cu()
-		assertPromptChanClosed(t, cs, "post-Close SubscribeClosed")
+		unexpected := func(Prompt, bool) { t.Error("observer received event after Close") }
+		stop := b.ObservePromptEvents(unexpected, func(PromptClosedEvent) {
+			t.Error("observer received closure after Close")
+		})
+		stop()
+		b.Notify(context.Background(), Prompt{})
 
 		var nb *Broker
 		_, err = nb.Ask(context.Background(), Prompt{})
 		assertPromptErrIs(t, err, sshcore.ErrPromptCancelled, "nil Ask")
 		assertPromptErrIs(t, nb.Respond("id", PromptAnswer{}), ErrPromptNotFound, "nil Respond")
-		ns, nu := nb.Subscribe()
-		nu()
-		assertPromptChanClosed(t, ns, "nil Subscribe")
+		nb.ObservePromptEvents(unexpected, nil)()
 		nb.CancelSession("s")
 		nb.Close()
-		if len(nb.pendingSnapshot()) != 0 {
-			t.Fatal("expected empty nil Pending")
-		}
 	})
 }
 
 func TestPromptBrokerHighConcurrencyStress(t *testing.T) {
 	const totalPrompts = 200
-	b := NewPromptBroker(WithPromptTimeout(120*time.Millisecond), WithSubscriberBuffer(32), WithClosedHistory(128))
-	watcher := NewPromptBroker(WithPromptTimeout(80*time.Millisecond), WithSubscriberBuffer(totalPrompts*2), WithClosedHistory(totalPrompts))
+	b := NewPromptBroker(WithPromptTimeout(120*time.Millisecond), WithClosedHistory(128))
+	watcher := NewPromptBroker(WithPromptTimeout(80*time.Millisecond), WithClosedHistory(totalPrompts))
 
 	closedEvents := make(map[string]int, totalPrompts)
-	var closedMu sync.Mutex
-	var closedCount atomic.Int64
-	watchCh, unwatch := watcher.SubscribeClosed()
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		for ev := range watchCh {
-			closedMu.Lock()
-			closedEvents[ev.PromptID]++
-			closedMu.Unlock()
-			closedCount.Add(1)
-		}
-	}()
+	var closedCount int
+	unwatch := watcher.ObservePromptEvents(nil, func(ev PromptClosedEvent) {
+		closedEvents[ev.PromptID]++
+		closedCount++
+	})
+	defer unwatch()
 
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
-		go func(idx int) {
+		go func() {
 			defer wg.Done()
 			for j := 0; j < 10; j++ {
-				ch, unsub := b.Subscribe()
-				_, cunsub := b.SubscribeClosed()
-				for k := 0; idx%2 == 0 && k < 4; k++ {
-					select {
-					case _, ok := <-ch:
-						if !ok {
-							k = 4
-						}
-					default:
+				stop := b.ObservePromptEvents(func(p Prompt, _ bool) {
+					if p.JumpHop != nil {
+						*p.JumpHop = -1
+						p.Questions[0].Text = "changed by observer"
 					}
-				}
-				unsub()
-				unsub()
-				cunsub()
-				_ = b.pendingSnapshot()
+				}, func(PromptClosedEvent) {})
+				stop()
+				stop()
 			}
-		}(i)
+		}()
 	}
 
 	for i := 0; i < totalPrompts; i++ {
@@ -476,17 +422,12 @@ func TestPromptBrokerHighConcurrencyStress(t *testing.T) {
 	wg.Wait()
 	b.Close()
 	watcher.Close()
-	unwatch()
-	<-watchDone
-
-	closedMu.Lock()
-	defer closedMu.Unlock()
 	for id, n := range closedEvents {
 		if n != 1 {
 			t.Fatalf("prompt %q emitted %d PromptClosedEvents, want 1", id, n)
 		}
 	}
-	if closedCount.Load() < totalPrompts*3/4 {
-		t.Fatalf("expected >= %d closed events, got %d", totalPrompts*3/4, closedCount.Load())
+	if closedCount < totalPrompts*3/4 {
+		t.Fatalf("expected >= %d closed events, got %d", totalPrompts*3/4, closedCount)
 	}
 }

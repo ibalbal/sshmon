@@ -3,7 +3,6 @@ package conn
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -33,6 +32,7 @@ type SessionHooks struct {
 	Probe           func(ctx context.Context) (rttMs int, err error) // nil disables probing (local/openssh)
 	Reconnect       func(ctx context.Context) (RouteInfo, error)     // invoked per retry attempt
 	OnNeedReconnect func(err error)                                  // called at ProbeMaxFailures
+	FailOnProbeLoss bool                                             // one-shot streams cannot replay an interrupted operation
 }
 
 type lifecycleSession struct {
@@ -62,8 +62,7 @@ type SessionLifecycle struct {
 	wakeSeq, wakeGen, nextSub uint64
 	wakeTimer                 *time.Timer
 	sessions                  map[string]*lifecycleSession
-	allRouteSubs              map[uint64]chan RouteEvent
-	allStateSubs              map[uint64]chan StateEvent
+	observers                 map[uint64]sessionEventObserver
 }
 
 var _ Lifecycle = (*SessionLifecycle)(nil)
@@ -85,7 +84,7 @@ func NewLifecycle(cfg LifecycleConfig) *SessionLifecycle {
 	return &SessionLifecycle{
 		cfg: cfg, ctx: ctx, cancel: cancel, envCh: make(chan struct{}),
 		policy:   ReconnectPolicy{BackoffSeconds: backoff, StableResetSeconds: posOr(cfg.Policy.StableResetSeconds, def.StableResetSeconds)},
-		sessions: map[string]*lifecycleSession{}, allRouteSubs: map[uint64]chan RouteEvent{}, allStateSubs: map[uint64]chan StateEvent{},
+		sessions: map[string]*lifecycleSession{},
 	}
 }
 
@@ -188,14 +187,19 @@ func (l *SessionLifecycle) RecordOutput(id string) {
 }
 func (l *SessionLifecycle) MarkConnected(id string, route RouteInfo) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if !l.closed && id != "" {
-		r, now := l.ensureLocked(id), l.cfg.Now()
-		r.connectedAt, r.lastOutput, r.probeFailures, r.connGen = now, now, 0, r.connGen+1
-		l.pubRouteLocked(id, r, route)
-		l.pubStateLocked(id, r, StateEvent{SessionID: id, State: SessionStateConnected})
+		l.markConnectedLocked(id, l.ensureLocked(id), route)
 	}
-	l.mu.Unlock()
 }
+
+func (l *SessionLifecycle) markConnectedLocked(id string, r *lifecycleSession, route RouteInfo) {
+	now := l.cfg.Now()
+	r.connectedAt, r.lastOutput, r.probeFailures, r.connGen = now, now, 0, r.connGen+1
+	l.pubRouteLocked(id, r, route)
+	l.pubStateLocked(id, r, StateEvent{SessionID: id, State: SessionStateConnected})
+}
+
 func (l *SessionLifecycle) ReconnectNow(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -252,8 +256,10 @@ func (l *SessionLifecycle) ProbeSession(ctx context.Context, sessionID string) (
 			apiErr := ToAPIError(err, StageChannel)
 			ev := StateEvent{SessionID: sessionID, State: SessionStateFailed, Error: &apiErr}
 			if ShouldRetry(err) {
-				ev.State, ev.Attempt, ev.RetryInSeconds = SessionStateReconnecting, 1, ceilSec(l.BackoffDelay(1))
 				onNeed = r.hooks.OnNeedReconnect
+				if !r.hooks.FailOnProbeLoss {
+					ev.State, ev.Attempt, ev.RetryInSeconds = SessionStateReconnecting, 1, ceilSec(l.BackoffDelay(1))
+				}
 			}
 			l.pubStateLocked(sessionID, r, ev)
 		} else if ctx.Err() == nil {
@@ -267,76 +273,11 @@ func (l *SessionLifecycle) ProbeSession(ctx context.Context, sessionID string) (
 	return true, err
 }
 
-// RunReconnect executes the deterministic backoff reconnect loop for sessionID.
-func (l *SessionLifecycle) RunReconnect(ctx context.Context, sessionID string, initialErr error, exitCode *int) error {
-	if exitCode != nil && *exitCode == 0 {
-		l.CloseSession(sessionID, exitCode)
-		return nil
-	}
-	if initialErr == nil && exitCode == nil {
-		return nil
-	}
-	if initialErr == nil {
-		initialErr = fmt.Errorf("remote process exited with code %d", *exitCode)
-	}
-	if !ShouldRetry(initialErr) {
-		return l.emitFailed(sessionID, initialErr)
-	}
-	l.mu.Lock()
-	r, ok := l.sessions[sessionID]
-	if l.closed || !ok || !r.registered || r.hooks.Reconnect == nil {
-		closed := l.closed
-		l.mu.Unlock()
-		if closed {
-			return context.Canceled
-		}
-		return fmt.Errorf("session %q has no reconnect hook", sessionID)
-	}
-	if !r.connectedAt.IsZero() && l.ShouldResetBackoff(l.cfg.Now().Sub(r.connectedAt)) {
-		r.attempt = 0
-	}
-	r.connectedAt, r.probeFailures = time.Time{}, 0
-	recFn, nowCh, sCtx, seenWake := r.hooks.Reconnect, r.nowCh, r.ctx, l.wakeSeq
-	l.mu.Unlock()
-	runCtx, cancel := context.WithCancel(cmp.Or(ctx, l.ctx))
-	stop := context.AfterFunc(sCtx, cancel)
-	defer func() { stop(); cancel() }()
-	for apiErr := ToAPIError(initialErr, ""); ; {
-		woken, err := l.waitBackoff(runCtx, 0, &seenWake, nowCh)
-		if err != nil {
-			return err
-		}
-		l.mu.Lock()
-		r.attempt++
-		attempt := r.attempt
-		l.mu.Unlock()
-		delay := l.BackoffDelay(attempt)
-		l.PublishState(StateEvent{SessionID: sessionID, State: SessionStateReconnecting, Error: &apiErr, Attempt: attempt, RetryInSeconds: ceilSec(delay)})
-		if !woken {
-			if _, err := l.waitBackoff(runCtx, delay, &seenWake, nowCh); err != nil {
-				return err
-			}
-		}
-		l.PublishState(StateEvent{SessionID: sessionID, State: SessionStateConnecting})
-		route, recErr := recFn(runCtx)
-		if recErr == nil {
-			l.MarkConnected(sessionID, route)
-			return nil
-		}
-		if runCtx.Err() != nil {
-			return runCtx.Err()
-		}
-		if !ShouldRetry(recErr) {
-			return l.emitFailed(sessionID, recErr)
-		}
-		apiErr = ToAPIError(recErr, "")
-	}
-}
 func (l *SessionLifecycle) CloseSession(id string, exitCode *int) {
 	l.mu.Lock()
 	if !l.closed && id != "" {
 		ev := cloneState(StateEvent{SessionID: id, State: SessionStateClosed, ExitCode: exitCode})
-		sendSubs(l.allStateSubs, ev, cloneState)
+		l.broadcastStateLocked(ev)
 		if r, ok := l.sessions[id]; ok {
 			sendSubs(r.stateSubs, ev, cloneState)
 			l.dropLocked(id, r)
@@ -374,19 +315,26 @@ func (l *SessionLifecycle) Close() {
 		for id, r := range l.sessions {
 			l.dropLocked(id, r)
 		}
-		closeSubs(l.allRouteSubs)
-		closeSubs(l.allStateSubs)
+		clear(l.observers)
 		l.cancel()
 	}
 	l.mu.Unlock()
 }
-func (l *SessionLifecycle) emitFailed(id string, err error) error {
-	e := ToAPIError(err, "")
-	l.PublishState(StateEvent{SessionID: id, State: SessionStateFailed, Error: &e})
-	return err
+
+// FailSession reports failure once for a session that still exists.
+func (l *SessionLifecycle) FailSession(id string, err APIError) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.sessions[id]; r != nil && r.lastState.State != SessionStateFailed {
+		l.pubStateLocked(id, r, StateEvent{SessionID: id, State: SessionStateFailed, Error: &err})
+	}
 }
+
 func (l *SessionLifecycle) dropLocked(id string, r *lifecycleSession) {
 	delete(l.sessions, id)
+	for _, observer := range l.observers {
+		observer.remove(id)
+	}
 	r.cancel()
 	closeSubs(r.routeSubs)
 	closeSubs(r.stateSubs)
@@ -413,54 +361,6 @@ func (l *SessionLifecycle) ensureLocked(id string) *lifecycleSession {
 	r := &lifecycleSession{ctx: sCtx, cancel: sCancel, nowCh: make(chan struct{}, 1), routeSubs: map[uint64]chan RouteInfo{}, stateSubs: map[uint64]chan StateEvent{}}
 	l.sessions[id] = r
 	return r
-}
-func (l *SessionLifecycle) waitBackoff(ctx context.Context, delay time.Duration, seenWake *uint64, nowCh <-chan struct{}) (bool, error) {
-	for rem := delay; ; {
-		if err := ctx.Err(); err != nil {
-			return false, err
-		}
-		l.mu.Lock()
-		sleeping, wakeSeq, envCh := l.sleeping, l.wakeSeq, l.envCh
-		l.mu.Unlock()
-		if !sleeping && wakeSeq != *seenWake {
-			*seenWake = wakeSeq
-			return true, nil
-		}
-		if !sleeping && rem <= 0 {
-			return false, nil
-		}
-		var timer *time.Timer
-		var tc <-chan time.Time
-		start := l.cfg.Now()
-		if !sleeping {
-			timer = time.NewTimer(rem)
-			tc = timer.C
-		}
-		select {
-		case <-ctx.Done():
-			stopTimer(timer)
-			return false, ctx.Err()
-		case <-nowCh:
-			stopTimer(timer)
-			return true, nil
-		case <-envCh:
-			stopTimer(timer)
-			if !sleeping {
-				rem -= max(0, l.cfg.Now().Sub(start))
-			}
-		case <-tc:
-			if !l.IsSleeping() {
-				return false, nil
-			}
-			rem = 0
-		}
-	}
-}
-func ceilSec(d time.Duration) int { return max(1, int((d+time.Second-1)/time.Second)) }
-func stopTimer(t *time.Timer) {
-	if t != nil {
-		t.Stop()
-	}
 }
 func posOr[T ~int | ~int64](v, d T) T {
 	if v > 0 {

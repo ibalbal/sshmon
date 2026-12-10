@@ -18,10 +18,15 @@ type (
 // RoutePlan holds the ordered candidate routes resolved by Planner for Target.
 // Defined concretely in conn (no generics) to avoid a proto -> conn -> proto import cycle.
 type RoutePlan struct {
-	Target     Target      `json:"target"`
-	Candidates []RouteStep `json:"candidates"` // Ordered; Dialer tries sequentially.
-	Reason     string      `json:"reason"`     // Human-readable explanation for UI and logs.
+	Target      Target      `json:"target"`
+	Candidates  []RouteStep `json:"candidates"` // Ordered; Dialer tries sequentially.
+	Reason      string      `json:"reason"`     // Human-readable explanation for UI and logs.
+	jumpAliases []string    `json:"-"`
 }
+
+// OpenSSHJumpAliases returns the ssh_config names of resolved jump hops in
+// outermost-first order. Explicit target hops have no associated config names.
+func (p RoutePlan) OpenSSHJumpAliases() []string { return append([]string(nil), p.jumpAliases...) }
 
 // Target describes host identity, authentication, and high-level routing intent
 // without transport implementation details.
@@ -57,6 +62,10 @@ type Target struct {
 	PreferredLocale       string                    `json:"preferredLocale,omitempty"`
 	PersistentSessionMode string                    `json:"persistentSessionMode,omitempty"`
 	PersistentSessionName string                    `json:"persistentSessionName,omitempty"`
+
+	// Only the planner can attach a local command. It travels with the ticket
+	// in memory and is never accepted from or returned to API clients.
+	DialCommand string `json:"-"`
 }
 
 // ToConnectionRequest is the sole migration adapter to the legacy SSH core.
@@ -88,6 +97,7 @@ func (t Target) ToConnectionRequest(step RouteStep) sshcore.ConnectionRequest {
 		PreferredLocale:       t.PreferredLocale,
 		PersistentSessionMode: t.PersistentSessionMode,
 		PersistentSessionName: t.PersistentSessionName,
+		DialCommand:           t.DialCommand,
 	}
 	switch step.PeerService {
 	case proto.PeerServiceHostSSH:

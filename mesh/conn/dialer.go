@@ -22,9 +22,6 @@ type NetDialerConfig struct {
 	MeshSubnet func(ctx context.Context, peerNodeID, targetAddr string) (net.Conn, error)
 	// MeshHostSSH opens a Mesh HOST_SSH stream to peerNodeID's own sshd.
 	MeshHostSSH func(ctx context.Context, peerNodeID string) (net.Conn, error)
-	// ControlSocket lets an out-of-daemon client (MAS in-process core) reach
-	// Mesh through the local netd. Used only when the Mesh funcs above are nil.
-	ControlSocket string
 	// TCP opens plain or TUN-bypassed TCP. Defaults to bypass.Dial; tests inject
 	// an in-memory network here.
 	TCP func(ctx context.Context, network, addr string, o bypass.DialOptions) (net.Conn, bypass.Bound, error)
@@ -54,10 +51,20 @@ var _ Dialer = (*NetDialer)(nil)
 // Transport adapts the dialer to sshcore's injected first-hop function.
 func (d *NetDialer) Transport() sshcore.TransportFunc {
 	return func(ctx context.Context, addr string, hint sshcore.TransportHint) (net.Conn, error) {
-		c, _, err := d.DialHop(ctx, addr, hint)
+		c, route, err := d.DialHop(ctx, addr, hint)
+		if err == nil && route.BypassTUN {
+			c = &interfaceBoundConn{Conn: c, name: route.Interface}
+		}
 		return c, err
 	}
 }
+
+type interfaceBoundConn struct {
+	net.Conn
+	name string
+}
+
+func (c *interfaceBoundConn) BoundInterface() (string, bool) { return c.name, true }
 
 // DialHop opens the stream for one hop and reports what actually happened.
 // The returned RouteInfo has Kind direct, meshDirect or meshRelay; callers that
@@ -68,52 +75,40 @@ func (d *NetDialer) DialHop(ctx context.Context, addr string, hint sshcore.Trans
 
 	peerID := strings.TrimSpace(hint.PeerNodeID)
 	info := RouteInfo{Engine: proto.EngineSSHCore, RTTms: -1}
+	if hint.DialCommand != "" {
+		c, err := dialProxyCommand(ctx, hint.DialCommand, addr)
+		if err != nil {
+			return nil, RouteInfo{}, err
+		}
+		info.Kind, info.ObservedAt = proto.RouteDirect, time.Now()
+		return c, info, nil
+	}
 
 	if sshcore.IsHostSSHRoute(hint.PeerRoute) {
 		if peerID == "" {
 			return nil, RouteInfo{}, errors.New("peerNodeId is required for HOST_SSH route")
 		}
 		// Fail closed: HOST_SSH never falls back to SUBNET_TCP or local TCP.
-		var c net.Conn
-		var err error
-		switch {
-		case d.cfg.MeshHostSSH != nil:
-			c, err = d.cfg.MeshHostSSH(ctx, peerID)
-		case strings.TrimSpace(d.cfg.ControlSocket) != "":
-			c, err = dialMeshHostSSHOverControlSocket(ctx, d.cfg.ControlSocket, peerID)
-		default:
+		if d.cfg.MeshHostSSH == nil {
 			return nil, RouteInfo{}, errors.New("mesh host SSH dialer is not configured")
 		}
+		c, err := d.cfg.MeshHostSSH(ctx, peerID)
 		if err != nil {
 			return nil, RouteInfo{}, err
 		}
-		info.Kind = meshKindOf(c)
-		info.Via = []string{peerID}
-		info.PeerService = proto.PeerServiceHostSSH
-		info.ObservedAt = time.Now()
-		return c, info, nil
+		return c, meshHopRoute(c, peerID, proto.PeerServiceHostSSH), nil
 	}
 
 	if peerID != "" {
 		// Fail closed: a Mesh target never falls back to local TCP.
-		var c net.Conn
-		var err error
-		switch {
-		case d.cfg.MeshSubnet != nil:
-			c, err = d.cfg.MeshSubnet(ctx, peerID, addr)
-		case strings.TrimSpace(d.cfg.ControlSocket) != "":
-			c, err = dialMeshSubnetOverControlSocket(ctx, d.cfg.ControlSocket, peerID, addr)
-		default:
+		if d.cfg.MeshSubnet == nil {
 			return nil, RouteInfo{}, errors.New("mesh subnet dialer is not configured")
 		}
+		c, err := d.cfg.MeshSubnet(ctx, peerID, addr)
 		if err != nil {
 			return nil, RouteInfo{}, err
 		}
-		info.Kind = meshKindOf(c)
-		info.Via = []string{peerID}
-		info.PeerService = proto.PeerServiceSubnet
-		info.ObservedAt = time.Now()
-		return c, info, nil
+		return c, meshHopRoute(c, peerID, proto.PeerServiceSubnet), nil
 	}
 
 	interactive := sshcore.NormalizePoolLane(hint.Lane) == sshcore.PoolLaneInteractive
@@ -141,35 +136,69 @@ func (d *NetDialer) Dial(ctx context.Context, p RoutePlan, lane Lane) (net.Conn,
 			errs = append(errs, fmt.Errorf("%s/%s: %w", step.Kind, step.Engine, ErrNotDialable))
 			continue
 		}
-		req := p.Target.ToConnectionRequest(step)
-		addr, viaFirst := firstHopAddr(p.Target)
-		hint := sshcore.TransportHint{
-			BypassTUN:  step.BypassTUN,
-			PeerNodeID: req.PeerNodeID,
-			PeerRoute:  req.PeerRoute,
-			Lane:       string(lane),
-		}
-		if viaFirst != "" {
-			// The first hop is a jump host reached directly; Mesh applies to the target only.
-			hint.PeerNodeID, hint.PeerRoute = "", ""
-		}
-		c, info, err := d.DialHop(ctx, addr, hint)
+		c, info, err := d.dialPlanStep(ctx, p.Target, step, lane)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.Kind, err))
 			continue
 		}
-		// The plan decided the kind (lan vs direct vs jump); keep the observed
-		// facts (binding, mesh link) from the dial.
-		info.Kind = refineKind(step.Kind, info.Kind)
-		if len(step.Via) > 0 {
-			info.Via = append([]string(nil), step.Via...)
-		}
-		if step.PeerService != "" {
-			info.PeerService = step.PeerService
-		}
 		return c, info, nil
 	}
 	return nil, RouteInfo{}, errors.Join(errs...)
+}
+
+// DialOpenSSH opens the preferred first hop for the authenticated OpenSSH helper.
+// It returns the raw transport, leaving SSH handshakes and jump forwarding to
+// the caller's OpenSSH process.
+func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan, lane Lane) (net.Conn, RouteInfo, error) {
+	if len(p.Candidates) == 0 {
+		return nil, RouteInfo{}, errors.New("route plan has no candidates")
+	}
+	step := p.Candidates[0]
+	if step.Engine != proto.EngineOpenSSH || step.Kind == proto.RouteLocal {
+		return nil, RouteInfo{}, ErrNotDialable
+	}
+	return d.dialPlanStep(ctx, p.Target, step, lane)
+}
+
+func (d *NetDialer) dialPlanStep(ctx context.Context, target Target, step RouteStep, lane Lane) (net.Conn, RouteInfo, error) {
+	req := target.ToConnectionRequest(step)
+	c, info, err := d.DialHop(ctx, firstHopAddr(target), sshcore.TransportHint{
+		BypassTUN:   step.BypassTUN,
+		PeerNodeID:  req.PeerNodeID,
+		PeerRoute:   req.PeerRoute,
+		Lane:        string(lane),
+		DialCommand: req.DialCommand,
+	})
+	if err != nil {
+		return nil, RouteInfo{}, err
+	}
+	info.Engine = step.Engine
+	// The plan distinguishes LAN and jump routes. Preserve the actual Mesh
+	// link and socket binding observed by the first-hop dial.
+	info.Kind = refineKind(step.Kind, info.Kind)
+	if step.Kind == proto.RouteJump || (step.Kind == info.Kind && len(info.Via) < len(step.Via)) {
+		info.Via = append([]string(nil), step.Via...)
+	}
+	if step.PeerService != "" {
+		info.PeerService = step.PeerService
+	}
+	return c, info, nil
+}
+
+func meshHopRoute(c net.Conn, peerID string, service PeerService) RouteInfo {
+	info := RouteInfo{Kind: meshKindOf(c), Via: []string{peerID}}
+	if source, ok := c.(interface {
+		ObserveMeshRoute() (proto.RouteInfo, <-chan struct{})
+	}); ok {
+		if observed, _ := source.ObserveMeshRoute(); observed.Kind != "" {
+			info = observed
+		}
+	}
+	info.Engine, info.RTTms, info.PeerService = proto.EngineSSHCore, -1, service
+	if info.ObservedAt.IsZero() {
+		info.ObservedAt = time.Now()
+	}
+	return info
 }
 
 func (d *NetDialer) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -181,13 +210,12 @@ func (d *NetDialer) withTimeout(ctx context.Context) (context.Context, context.C
 
 // firstHopAddr returns host:port of the first network hop: the outermost jump
 // host when there is a chain, else the target itself.
-func firstHopAddr(t Target) (addr, via string) {
+func firstHopAddr(t Target) string {
 	if len(t.JumpChain) > 0 {
 		j := t.JumpChain[0]
-		a := net.JoinHostPort(strings.TrimSpace(j.Host), strconv.Itoa(normalizePort(j.Port)))
-		return a, a
+		return net.JoinHostPort(stripIPv6Brackets(strings.TrimSpace(j.Host)), strconv.Itoa(normalizePort(j.Port)))
 	}
-	return net.JoinHostPort(strings.TrimSpace(t.Host), strconv.Itoa(normalizePort(t.Port))), ""
+	return net.JoinHostPort(stripIPv6Brackets(strings.TrimSpace(t.Host)), strconv.Itoa(normalizePort(t.Port)))
 }
 
 func normalizePort(p int) int {
@@ -211,6 +239,11 @@ func refineKind(planned, observed proto.RouteKind) proto.RouteKind {
 	switch planned {
 	case proto.RouteMeshDirect, proto.RouteMeshRelay:
 		return observed
+	case proto.RouteLAN:
+		if observed == proto.RouteMeshRelay {
+			return observed
+		}
+		return planned
 	case "":
 		return observed
 	default:

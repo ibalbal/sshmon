@@ -36,15 +36,6 @@ func WithPromptTimeout(d time.Duration) PromptBrokerOption {
 	}
 }
 
-// WithSubscriberBuffer overrides PromptSubscriberBuffer when size > 0.
-func WithSubscriberBuffer(size int) PromptBrokerOption {
-	return func(b *Broker) {
-		if size > 0 {
-			b.subBuf = size
-		}
-	}
-}
-
 // WithClosedHistory overrides DefaultPromptClosedHistory when capacity > 0.
 func WithClosedHistory(capacity int) PromptBrokerOption {
 	return func(b *Broker) {
@@ -65,12 +56,10 @@ type pendingPrompt struct {
 }
 
 // Broker is the concrete in-process PromptBroker (and sshcore.PromptAsker).
-// It broadcasts prompts to all subscribers, replays pending prompts to new
-// subscribers, disconnects slow subscribers whose buffers fill, and emits
-// exactly one PromptClosedEvent per registered Ask.
+// It broadcasts prompt events in order, replays pending prompts to new
+// observers, and emits exactly one PromptClosedEvent per registered Ask.
 type Broker struct {
 	timeout   time.Duration
-	subBuf    int
 	closedCap int
 
 	mu         sync.Mutex
@@ -80,21 +69,17 @@ type Broker struct {
 	closedIDs  map[string]struct{}
 	closedRing []string
 	closedHead int
-	promptSubs map[uint64]chan Prompt
-	closedSubs map[uint64]chan PromptClosedEvent
+	observers  map[uint64]promptEventObserver
 	nextSubID  uint64
 }
 
 // NewPromptBroker creates a ready-to-use Broker with the supplied options.
 func NewPromptBroker(opts ...PromptBrokerOption) *Broker {
 	b := &Broker{
-		timeout:    DefaultPromptTimeout,
-		subBuf:     PromptSubscriberBuffer,
-		closedCap:  DefaultPromptClosedHistory,
-		pending:    make(map[string]*pendingPrompt),
-		closedIDs:  make(map[string]struct{}),
-		promptSubs: make(map[uint64]chan Prompt),
-		closedSubs: make(map[uint64]chan PromptClosedEvent),
+		timeout:   DefaultPromptTimeout,
+		closedCap: DefaultPromptClosedHistory,
+		pending:   make(map[string]*pendingPrompt),
+		closedIDs: make(map[string]struct{}),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -104,7 +89,7 @@ func NewPromptBroker(opts ...PromptBrokerOption) *Broker {
 	return b
 }
 
-// Ask registers p, broadcasts a deep clone to every active subscriber, and blocks
+// Ask registers p, broadcasts a deep clone to every observer, and blocks
 // until answered via Respond, cancelled via CancelSession/Close/ctx, or timed out.
 func (b *Broker) Ask(ctx context.Context, p Prompt) (PromptAnswer, error) {
 	if b == nil {
@@ -143,7 +128,7 @@ func (b *Broker) Ask(ctx context.Context, p Prompt) (PromptAnswer, error) {
 	pp.item = stored
 	b.pending[id] = pp
 	b.order = append(b.order, id)
-	b.broadcastPromptLocked(stored)
+	b.broadcastPromptLocked(stored, true)
 	b.mu.Unlock()
 
 	timer := time.NewTimer(b.timeout)
@@ -162,69 +147,6 @@ func (b *Broker) Ask(ctx context.Context, p Prompt) (PromptAnswer, error) {
 			return unwrapPromptReply(res)
 		}
 		return PromptAnswer{}, ctx.Err()
-	}
-}
-
-// Subscribe returns a buffered prompt stream and an idempotent unsubscribe function.
-// Currently pending prompts are immediately replayed in insertion order; if their
-// count exceeds the subscriber buffer, the channel is closed immediately unregistered.
-func (b *Broker) Subscribe() (<-chan Prompt, func()) {
-	if b == nil {
-		return closedPromptStream[Prompt]()
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed || len(b.pending) > b.subBuf {
-		return closedPromptStream[Prompt]()
-	}
-	ch := make(chan Prompt, b.subBuf)
-	for _, id := range b.order {
-		pp, ok := b.pending[id]
-		if !ok {
-			continue
-		}
-		select {
-		case ch <- clonePrompt(pp.item):
-		default:
-			close(ch)
-			return ch, func() {}
-		}
-	}
-	b.nextSubID++
-	subID := b.nextSubID
-	b.promptSubs[subID] = ch
-	return ch, func() {
-		b.mu.Lock()
-		if existing, ok := b.promptSubs[subID]; ok {
-			delete(b.promptSubs, subID)
-			close(existing)
-		}
-		b.mu.Unlock()
-	}
-}
-
-// SubscribeClosed returns a buffered PromptClosedEvent stream and an idempotent
-// unsubscribe function. Slow subscribers whose buffer fills are removed and closed.
-func (b *Broker) SubscribeClosed() (<-chan PromptClosedEvent, func()) {
-	if b == nil {
-		return closedPromptStream[PromptClosedEvent]()
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.closed {
-		return closedPromptStream[PromptClosedEvent]()
-	}
-	ch := make(chan PromptClosedEvent, b.subBuf)
-	b.nextSubID++
-	subID := b.nextSubID
-	b.closedSubs[subID] = ch
-	return ch, func() {
-		b.mu.Lock()
-		if existing, ok := b.closedSubs[subID]; ok {
-			delete(b.closedSubs, subID)
-			close(existing)
-		}
-		b.mu.Unlock()
 	}
 }
 
@@ -290,24 +212,8 @@ func (b *Broker) CancelSession(sessionID string) {
 	}
 }
 
-// pendingSnapshot returns deep-cloned snapshots of all pending prompts in insertion order.
-func (b *Broker) pendingSnapshot() []Prompt {
-	if b == nil {
-		return []Prompt{}
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := make([]Prompt, 0, len(b.order))
-	for _, id := range b.order {
-		if pp, ok := b.pending[id]; ok {
-			out = append(out, clonePrompt(pp.item))
-		}
-	}
-	return out
-}
-
 // Close marks the broker closed, cancels all pending prompts (emitting PromptClosedCancelled),
-// and closes every active subscriber channel. Close is idempotent.
+// and closes every observer channel. Close is idempotent.
 func (b *Broker) Close() {
 	if b == nil {
 		return
@@ -325,14 +231,7 @@ func (b *Broker) Close() {
 		}
 	}
 	b.order = nil
-	for subID, ch := range b.promptSubs {
-		delete(b.promptSubs, subID)
-		close(ch)
-	}
-	for subID, ch := range b.closedSubs {
-		delete(b.closedSubs, subID)
-		close(ch)
-	}
+	clear(b.observers)
 }
 
 func (b *Broker) expirePending(id string, pp *pendingPrompt, reason PromptClosedReason) (promptReply, bool) {
@@ -369,28 +268,6 @@ func (b *Broker) resolvePendingLocked(id string, pp *pendingPrompt, rep promptRe
 	select {
 	case pp.reply <- rep:
 	default:
-	}
-}
-
-func (b *Broker) broadcastPromptLocked(p Prompt) {
-	for subID, ch := range b.promptSubs {
-		select {
-		case ch <- clonePrompt(p):
-		default:
-			delete(b.promptSubs, subID)
-			close(ch)
-		}
-	}
-}
-
-func (b *Broker) broadcastClosedLocked(ev PromptClosedEvent) {
-	for subID, ch := range b.closedSubs {
-		select {
-		case ch <- ev:
-		default:
-			delete(b.closedSubs, subID)
-			close(ch)
-		}
 	}
 }
 
@@ -433,12 +310,6 @@ func unwrapPromptReply(res promptReply) (PromptAnswer, error) {
 		return PromptAnswer{}, sshcore.ErrPromptCancelled
 	}
 	return clonePromptAnswer(res.answer), nil
-}
-
-func closedPromptStream[T any]() (<-chan T, func()) {
-	ch := make(chan T)
-	close(ch)
-	return ch, func() {}
 }
 
 func clonePrompt(p Prompt) Prompt {

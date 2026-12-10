@@ -1,13 +1,9 @@
 package bypass
 
 import (
-	"bytes"
-	"context"
-	"io"
 	"net"
 	"net/netip"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 )
@@ -125,43 +121,6 @@ func TestSelectPhysicalInterfaceFromList(t *testing.T) {
 	}
 	if idx, name := selectPhysicalInterfaceFromList(noDefaultIfaces, netip.MustParseAddr("10.10.3.99"), false); idx != 12 || name != "en5" {
 		t.Fatalf("same-subnet target on non-default physical NIC must still match en5(12), got (%d, %q)", idx, name)
-	}
-}
-
-func TestRunDirectDialLoopbackEndToEnd(t *testing.T) {
-	// Invalid targets must fail closed immediately.
-	if err := RunDirectDial(context.Background(), "not-a-host-port", 5, strings.NewReader(""), io.Discard); err == nil {
-		t.Fatal("expected error for invalid target")
-	}
-	if err := RunDirectDial(context.Background(), "127.0.0.1:0", 5, strings.NewReader(""), io.Discard); err == nil {
-		t.Fatal("expected error for port 0")
-	}
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen loopback tcp: %v", err)
-	}
-	defer ln.Close()
-
-	go func() {
-		conn, aerr := ln.Accept()
-		if aerr != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = io.Copy(conn, conn)
-	}()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	payload := "SSH-2.0-OpenSSH_direct_dial_test\r\n"
-	var out bytes.Buffer
-	if err := RunDirectDial(ctx, ln.Addr().String(), 5, strings.NewReader(payload), &out); err != nil {
-		t.Fatalf("RunDirectDial loopback failed: %v", err)
-	}
-	if out.String() != payload {
-		t.Fatalf("echo mismatch: got %q, want %q", out.String(), payload)
 	}
 }
 
