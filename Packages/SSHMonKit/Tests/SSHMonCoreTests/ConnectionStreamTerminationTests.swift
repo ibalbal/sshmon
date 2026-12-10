@@ -27,19 +27,24 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             + streamFrame(8, try wireFixture("stream.pty.route.json"))
         for sendsExit in [true, false] {
             let exit = sendsExit ? streamFrame(3, Data(#"{"exitCode":7}"#.utf8)) : Data()
-            let (client, server) = try await stream("pty", ready + exit)
+            let output = Data("PTY output before exit".utf8)
+            let (client, server) = try await stream("pty", ready + streamFrame(1, output) + exit)
             let pty = try await client.openPTY(
                 connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
             )
             let peer = try await server.request(scriptUpgrade("pty"))
             peer.socket.close()
+            let received = await collectBytes(pty.output)
+            XCTAssertEqual(received, output)
             do {
                 let code = try await pty.waitExit()
                 XCTAssertTrue(sendsExit, "Bare PTY EOF must fail")
                 XCTAssertEqual(code, 7)
             } catch let error as AirTTYConnError {
                 XCTAssertFalse(sendsExit, "PTY exit should return the process exit code")
-                XCTAssertEqual(error.code, .unreachable)
+                XCTAssertEqual(error.code, .daemonUnavailable)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertTrue(error.retryable)
             }
             await server.stop()
         }
@@ -86,7 +91,9 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             _ = try await exec.waitExit()
             XCTFail("Bare exec EOF must fail")
         } catch let error as AirTTYConnError {
-            XCTAssertEqual(error.code, .unreachable)
+            XCTAssertEqual(error.code, .daemonUnavailable)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertTrue(error.retryable)
         }
         await server.stop()
     }
@@ -127,7 +134,9 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             if terminated {
                 XCTAssertEqual(error, failure)
             } else {
-                XCTAssertEqual(error.code, .unreachable)
+                XCTAssertEqual(error.code, .daemonUnavailable)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertTrue(error.retryable)
             }
             await server.stop()
         }

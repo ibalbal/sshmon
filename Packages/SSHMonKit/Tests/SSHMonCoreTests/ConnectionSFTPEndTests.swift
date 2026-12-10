@@ -6,9 +6,8 @@ import XCTest
 final class ConnectionSFTPEndTests: XCTestCase {
     func testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed() async throws {
         let server = ConnectionSocketScript()
-        let client = ConnectionClient(transport: server)
         await server.enqueue(scriptEvents, .stream())
-        await client.events.start()
+        let client = ConnectionClient(transport: server)
         let initial = try await server.request(scriptEvents)
         let epoch = "first-sftp"
         try await sendSnapshot(on: initial, epoch: epoch, sequence: 11, includeSession: false)
@@ -47,8 +46,8 @@ final class ConnectionSFTPEndTests: XCTestCase {
     func testEOFMissingFromReconnectSnapshotIsConnectionError() async throws {
         for knownSession in [false, true] {
             let server = ConnectionSocketScript()
-            let client = ConnectionClient(transport: server)
             await server.enqueue(scriptEvents, .stream())
+            let client = ConnectionClient(transport: server)
             let (sftp, wire) = try await openSFTP(client, server: server)
             let initial = try await server.request(scriptEvents)
             try await sendSnapshot(
@@ -66,7 +65,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
                 _ = try await connectionTestDeadline { try await sftp.read(maxBytes: 1) }
                 XCTFail("Expected a connection error for a missing SFTP session")
             } catch let error as AirTTYConnError {
-                XCTAssertEqual(error.code, .unreachable)
+                XCTAssertEqual(error.code, .daemonUnavailable)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertTrue(error.retryable)
             }
             await server.stop()
         }
@@ -75,8 +76,8 @@ final class ConnectionSFTPEndTests: XCTestCase {
     func testClosedEventAndLocalCloseBothReleaseEOF() async throws {
         for localClose in [false, true] {
             let server = ConnectionSocketScript()
-            let client = ConnectionClient(transport: server)
             await server.enqueue(scriptEvents, .stream())
+            let client = ConnectionClient(transport: server)
             let (sftp, wire) = try await openSFTP(client, server: server)
             let initial = try await server.request(scriptEvents)
             try await sendSnapshot(
@@ -109,8 +110,8 @@ final class ConnectionSFTPEndTests: XCTestCase {
 
     func testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous() async throws {
         let server = ConnectionSocketScript()
-        let client = ConnectionClient(transport: server)
         await server.enqueue(scriptEvents, .stream())
+        let client = ConnectionClient(transport: server)
         let (sftp, wire) = try await openSFTP(client, server: server)
         let initial = try await server.request(scriptEvents)
         await server.enqueue(scriptEvents, .stream())
@@ -126,7 +127,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
             _ = try await connectionTestDeadline(unblock: { read.cancel() }) { try await read.value }
             XCTFail("Expected a connection error after the refreshed snapshot")
         } catch let error as AirTTYConnError {
-            XCTAssertEqual(error.code, .unreachable)
+            XCTAssertEqual(error.code, .daemonUnavailable)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertTrue(error.retryable)
         }
         await server.stop()
     }

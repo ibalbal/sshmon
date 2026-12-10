@@ -142,46 +142,184 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         XCTAssertEqual(service.openedPTYRequests.count, 1)
     }
 
-    func testMissingManagedSessionEndsWithoutOpeningANewOne() async throws {
+    func testMissingManagedSessionOpensNewShellAndDiscardsInput() async throws {
         let service = FakeConnectionService()
         let session = makeTerminal(service)
         defer { session.stop() }
+        await service.emitLink(.up(epoch: "before"))
         let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        old.emitOutput("retained-before-restart\r\n")
+        try await beginDaemonOutage(session, using: service, handle: old)
+
+        let queued = Data("queued".utf8)
+        session.terminal.sendSessionBytes(Array(queued))
+        try await waitForAirTTYTerminalState("queued during daemon outage") {
+            session.queuedInputBytes == queued.count
+        }
+        service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "Session ended"), for: .openPTY)
+        await service.emitLink(.up(epoch: "after"))
+        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "fresh shell after rejected resume")
+        await service.emitStateUpdate(.connected, forSession: replacement.sessionID)
+        try await waitForAirTTYTerminalState("new shell connected") { session.status == .connected }
+
+        XCTAssertNil(session.connectionError)
+        XCTAssertEqual(session.lastDiscardedInput, .discarded(bytes: queued.count))
+        XCTAssertEqual(session.queuedInputBytes, 0)
+        XCTAssertTrue(session.terminal.acceptsShellInput)
+        XCTAssertEqual(service.openedPTYRequests.count, 3)
+        XCTAssertEqual(service.openedPTYRequests[1].resume?.ptySessionID, old.ptySessionID)
+        XCTAssertNil(service.openedPTYRequests.last?.resume)
+        XCTAssertNotEqual(replacement.ptySessionID, old.ptySessionID)
+        XCTAssertTrue(replacement.writtenData.isEmpty)
+        assertFreshShellNotice(in: session, retaining: "retained-before-restart")
+    }
+
+    func testUnmanagedTransportInterruptionOpensNewShellAndReportsDiscard() async throws {
+        let service = FakeConnectionService()
+        service.scriptPTYMetadata([.init(ptySessionID: nil), .init(ptySessionID: nil)])
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        await service.emitLink(.up(epoch: "before"))
+        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        old.emitOutput("unmanaged-output\r\n")
         try await queueInput(in: session, through: service, handle: old, parts: ["queued"])
 
-        service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "Session ended"), for: .openPTY)
-        session.reattach()
-        try await waitForAirTTYTerminalState("missing session ended") { session.status == .ended }
-        XCTAssertEqual(session.connectionError?.code, .sessionNotFound)
-        XCTAssertEqual(session.lastDiscardedInput, .discarded(bytes: 6))
+        try await beginDaemonOutage(session, using: service, handle: old)
         XCTAssertFalse(session.terminal.acceptsShellInput)
-        XCTAssertEqual(service.openedPTYRequests.count, 2)
-        XCTAssertEqual(service.openedPTYRequests.last?.resume?.ptySessionID, old.ptySessionID)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        await service.emitLink(.up(epoch: "after"))
+        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "fresh unmanaged PTY")
+        await service.emitStateUpdate(.connected, forSession: replacement.sessionID)
+        try await waitForAirTTYTerminalState("fresh unmanaged shell connected") { session.status == .connected }
 
+        XCTAssertNil(service.openedPTYRequests.last?.resume)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        XCTAssertTrue(replacement.writtenData.isEmpty)
+        XCTAssertEqual(session.lastDiscardedInput, .discarded(bytes: 6))
+        XCTAssertEqual(session.queuedInputBytes, 0)
+        assertFreshShellNotice(in: session, retaining: "unmanaged-output")
+    }
+
+    func testManagedTransportInterruptionWaitsForLinkAndResumesOutputAndInput() async throws {
+        let service = FakeConnectionService()
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        await service.emitLink(.up(epoch: "same-epoch"))
+        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        old.emitOutput("before-outage\r\n")
+        old.scriptDetachOffset(320)
+
+        old.interruptTransport(daemonUnavailable)
+        try await waitForAirTTYTerminalState("transport outage") { session.status == .daemonRestarting }
+        XCTAssertEqual(session.statusText, "连接服务重启中…")
+        XCTAssertFalse(session.isAutoReconnecting)
+        XCTAssertTrue(session.terminal.acceptsShellInput)
+        XCTAssertNil(session.connectionError)
+        for part in ["resume", " me"] { session.terminal.sendSessionBytes(Array(part.utf8)) }
+        try await waitForAirTTYTerminalState("input queued while SSE still has an older up state") {
+            session.queuedInputBytes == 9
+        }
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+
+        await service.emitLink(.down)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        await service.emitLink(.up(epoch: "same-epoch"))
+        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "automatic PTY resume")
+        let visible = observeAirTTYTerminalOutput(session.terminal, containing: "after-outage")
+        replacement.emitOutput("after-outage\r\n")
+        try await nextAirTTYTestEvent(visible, "output from resumed session")
+        await service.emitStateUpdate(.connected, forSession: replacement.sessionID)
+        try await waitForAirTTYTerminalState("resumed session connected") { session.status == .connected }
+
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 320)
+        XCTAssertEqual(replacement.ptySessionID, old.ptySessionID)
+        XCTAssertTrue(replacement.resumed)
+        XCTAssertEqual(replacement.writtenData.reduce(into: Data(), { $0.append($1) }), Data("resume me".utf8))
+        XCTAssertEqual(session.queuedInputBytes, 0)
+        XCTAssertNil(session.lastDiscardedInput)
+        XCTAssertTrue(terminalText(of: session).contains("before-outage"))
+    }
+
+    func testInitialOpenUnavailableRetriesOnEachNewReadySignal() async throws {
+        let service = FakeConnectionService()
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        service.scriptErrors([daemonUnavailable, daemonUnavailable], for: .openPTY)
         session.start()
-        let newHandle = try await nextAirTTYTestEvent(service.openedPTYHandles, "explicit fresh session")
-        XCTAssertNotEqual(newHandle.ptySessionID, old.ptySessionID)
+        _ = try await nextAirTTYTestEvent(service.ptyOpenAttempts, "initial open attempt")
+        try await waitForAirTTYTerminalState("initial opening waits for daemon") { session.status == .daemonRestarting }
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        XCTAssertNil(session.connectionError)
+
+        await service.emitLink(.up(epoch: "first-recovery"))
+        _ = try await nextAirTTYTestEvent(service.ptyOpenAttempts, "first retry")
+        // A second ready publication from that same subscription cannot trigger another open.
+        await service.emitLink(.up(epoch: "first-recovery"))
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "second-recovery"))
+        _ = try await nextAirTTYTestEvent(service.openedPTYHandles, "first successful opening")
+        XCTAssertEqual(service.openedPTYRequests.count, 3)
+        XCTAssertTrue(service.openedPTYRequests.allSatisfy { $0.resume == nil })
+    }
+
+    func testShutdownCancelsWaitingForDaemonReady() async throws {
+        let service = FakeConnectionService()
+        let session = makeTerminal(service)
+        await service.emitLink(.up(epoch: "before"))
+        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        try await beginDaemonOutage(session, using: service, handle: old)
+
+        await session.shutdown()
+        XCTAssertEqual(session.status, .ended)
+        XCTAssertFalse(session.terminal.acceptsShellInput)
+        XCTAssertNil(session.connectionDriver.handle)
+        await service.emitLink(.up(epoch: "after"))
+        let newSession = makeTerminal(service)
+        defer { newSession.stop() }
+        _ = try await openAirTTYTestTerminal(newSession, using: service, route: route)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
         XCTAssertNil(service.openedPTYRequests.last?.resume)
     }
 
-    func testManagedTransportInterruptionKeepsResumeOffsetForExplicitRetry() async throws {
+    func testReconnectNowReportsServiceErrorWithoutEndingSession() async throws {
         let service = FakeConnectionService()
         let session = makeTerminal(service)
         defer { session.stop() }
-        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
-        old.scriptDetachOffset(320)
-        try await queueInput(in: session, through: service, handle: old, parts: ["resume me"])
+        let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
+        await service.emitStateUpdate(.reconnecting(attempt: 1), forSession: handle.sessionID)
+        try await waitForAirTTYTerminalState("SSHCore reconnecting") { session.isAutoReconnecting }
+        service.enqueueError(
+            AirTTYConnError(code: .unreachable, message: "Reconnect command failed"),
+            for: .reconnectNow
+        )
 
-        let error = AirTTYConnError(code: .unreachable, message: "Transport lost")
-        old.interruptTransport(error)
-        try await waitForAirTTYTerminalState("lost transport") { session.status == .failed }
-        XCTAssertFalse(session.terminal.acceptsShellInput)
+        session.reconnect()
+        try await waitForAirTTYTerminalState("reconnect error displayed") {
+            session.overlayState.statusToastMessage?.contains("Reconnect command failed") == true
+        }
+        XCTAssertEqual(service.recordedReconnectSessionIDs, [handle.sessionID])
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        XCTAssertEqual(session.status, .connecting)
+        XCTAssertTrue(session.terminal.acceptsShellInput)
+    }
+
+    func testReconnectNowDuringDaemonOutageAttemptsResumeBeforeReady() async throws {
+        let service = FakeConnectionService()
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        await service.emitLink(.up(epoch: "before"))
+        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        old.scriptDetachOffset(123)
+        try await beginDaemonOutage(session, using: service, handle: old)
         XCTAssertEqual(service.openedPTYRequests.count, 1)
 
         session.reconnect()
-        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "reattach after transport loss")
-        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 320)
-        XCTAssertEqual(replacement.writtenData, [Data("resume me".utf8)])
+        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "immediate PTY resume")
+        XCTAssertTrue(replacement.resumed)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 123)
+        XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty)
     }
 
     func testShutdownDetachesManagedPTYBeforeReturning() async throws {
@@ -195,6 +333,29 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         XCTAssertFalse(handle.isClosed)
         XCTAssertFalse(session.terminal.acceptsShellInput)
         XCTAssertEqual(session.status, .ended)
+    }
+
+    private var daemonUnavailable: AirTTYConnError {
+        AirTTYConnError(code: .daemonUnavailable, message: "Transport lost", retryable: true, stage: .channel)
+    }
+
+    private func beginDaemonOutage(
+        _ session: SSHTerminalSession, using service: FakeConnectionService, handle: FakePTYHandle
+    ) async throws {
+        await service.emitLink(.down)
+        handle.interruptTransport(daemonUnavailable)
+        try await waitForAirTTYTerminalState("waiting for daemon") { session.status == .daemonRestarting }
+    }
+
+    private func terminalText(of session: SSHTerminalSession) -> String {
+        String(decoding: session.terminal.getTerminal().getBufferAsData(), as: UTF8.self)
+    }
+
+    private func assertFreshShellNotice(in session: SSHTerminalSession, retaining output: String) {
+        let screen = terminalText(of: session)
+        XCTAssertTrue(screen.contains(output))
+        XCTAssertTrue(screen.contains(AppLanguageStore.shared.tr("原会话已随连接服务重启结束，已打开新会话")))
+        XCTAssertEqual(session.overlayState.statusToastMessage, AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
     }
 
     private func makeTerminal(_ service: FakeConnectionService) -> SSHTerminalSession {
@@ -221,7 +382,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         for part in parts { session.terminal.sendSessionBytes(Array(part.utf8)) }
         let count = parts.reduce(0) { $0 + $1.utf8.count }
         try await waitForAirTTYTerminalState("input queued") { session.queuedInputBytes == count }
-        XCTAssertEqual(handle.queuedInputBytes, count)
+        XCTAssertEqual(session.lastInputNotice, .queued(totalBytes: count))
         XCTAssertTrue(handle.writtenData.isEmpty)
     }
 }

@@ -9,6 +9,7 @@ extension MacDaemonLifecycleTests {
         private let lock = NSLock()
         private var queuedStatuses: [MeshDaemonStatus]
         private var fallbackStatus: MeshDaemonStatus
+        private var statusTimeouts: [TimeInterval] = []
         var shutdownDelay: Duration = .zero
         private(set) var shutdownCalls = 0
         private(set) var maxConcurrentShutdowns = 0
@@ -28,6 +29,7 @@ extension MacDaemonLifecycleTests {
 
         func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
             lock.withLock {
+                statusTimeouts.append(timeout)
                 if !queuedStatuses.isEmpty {
                     let next = queuedStatuses.removeFirst()
                     fallbackStatus = next
@@ -36,6 +38,8 @@ extension MacDaemonLifecycleTests {
                 return fallbackStatus
             }
         }
+
+        var recordedStatusTimeouts: [TimeInterval] { lock.withLock { statusTimeouts } }
 
         func shutdown(timeout: TimeInterval) async throws {
             let delay = lock.withLock { () -> Duration in
@@ -78,6 +82,61 @@ extension MacDaemonLifecycleTests {
         func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {
             MeshWatchTokenResponse(token: "smw_0000", createdAt: "2026-12-07T00:00:00Z")
         }
+    }
+
+    @MainActor
+    func testDaemonLinkEnsuresOncePerTransitionToDown() async throws {
+        let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
+        let suiteName = "com.airtty.tests.daemon-link.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        defer { controller.shutdown() }
+        let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
+        controller.startObservingDaemonLink { states }
+        let observer = try XCTUnwrap(controller.daemonLinkTask)
+
+        continuation.yield(ConnectionEventState())
+        continuation.yield(ConnectionEventState(link: .down))
+        continuation.yield(ConnectionEventState(link: .up(epoch: "first")))
+        continuation.yield(ConnectionEventState(link: .up(epoch: "first")))
+        continuation.yield(ConnectionEventState(link: .down))
+        continuation.yield(ConnectionEventState(link: .down))
+        continuation.finish()
+        await observer.value
+
+        // Ensure probes are 1.2 seconds. The one-time startup status refresh is 3 seconds.
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 1.2])
+        XCTAssertNil(controller.daemonLinkTask)
+    }
+
+    @MainActor
+    func testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure() async throws {
+        let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
+        let suiteName = "com.airtty.tests.daemon-link-shutdown.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        defer { controller.shutdown() }
+        let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
+        let (subscriptions, subscribed) = AsyncStream<Void>.makeStream()
+        controller.startObservingDaemonLink {
+            subscribed.yield(())
+            subscribed.finish()
+            return states
+        }
+        let observer = try XCTUnwrap(controller.daemonLinkTask)
+        var subscriptionsIterator = subscriptions.makeAsyncIterator()
+        _ = await subscriptionsIterator.next()
+
+        controller.shutdown()
+        continuation.yield(ConnectionEventState(link: .down))
+        continuation.finish()
+        await observer.value
+
+        XCTAssertTrue(controller.isShuttingDown)
+        XCTAssertNil(controller.daemonLinkTask)
+        XCTAssertTrue(ipc.recordedStatusTimeouts.isEmpty)
     }
 
     @MainActor

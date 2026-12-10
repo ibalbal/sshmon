@@ -11,8 +11,10 @@ final class ConnectionPTYInputTests: XCTestCase {
         try await fixture.pty.write(first)
         try await fixture.pty.write(second)
         try await fixture.pty.write(Data("abc".utf8))
-        let notice = try await firstNotice(fixture.pty)
-        XCTAssertEqual(notice, .queueFull(rejectedBytes: 3))
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: first.count))
+        await assertNext(&notices, .queued(totalBytes: first.count + second.count))
+        await assertNext(&notices, .queueFull(rejectedBytes: 3))
 
         try await enqueuePTY(fixture.server, sessionID: "logical-replacement", managed: true, resumed: true)
         async let output = Self.replacementFrames(on: fixture.server)
@@ -33,6 +35,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         XCTAssertEqual(secondFrame.0, 1)
         XCTAssertEqual(firstFrame.1, first)
         XCTAssertEqual(secondFrame.1, second)
+        await assertNext(&notices, .flushed(bytes: first.count + second.count))
+        await assertNext(&notices, nil)
         await replacement.close()
         await fixture.server.stop()
     }
@@ -41,6 +45,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         let fixture = try await makeSession(managed: false)
         let pending = Data("stale keystrokes".utf8)
         try await fixture.pty.write(pending)
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: pending.count))
 
         try await fixture.sse.sendSSE("prompt", "queue-epoch:3", wireFixture("events.prompt.json"))
         try await connectionTestEventually { await fixture.client.events.current.prompts["prompt-example"] != nil }
@@ -52,8 +58,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         XCTAssertEqual(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPromptAnswer.self, from: response.body), answer)
 
         try await fixture.sse.sendSSE("state", "queue-epoch:4", connectedState())
-        let notice = try await firstNotice(fixture.pty)
-        XCTAssertEqual(notice, .discarded(bytes: pending.count))
+        await assertNext(&notices, .discarded(bytes: pending.count))
 
         try await fixture.pty.write(Data("fresh".utf8))
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
@@ -67,6 +72,8 @@ final class ConnectionPTYInputTests: XCTestCase {
     func testReplacementWithoutResumeDiscardsQueuedInput() async throws {
         let fixture = try await makeSession(managed: true)
         try await fixture.pty.write(Data("old shell".utf8))
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: 9))
         try await enqueuePTY(
             fixture.server, sessionID: "new-logical", managed: true, resumed: false, ptyID: "new-pty"
         )
@@ -74,8 +81,8 @@ final class ConnectionPTYInputTests: XCTestCase {
             connectionTestTarget, size: connectionTestSize, term: "xterm",
             resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0), interactive: false
         )
-        let notice = try await firstNotice(fixture.pty)
-        XCTAssertEqual(notice, .discarded(bytes: 9))
+        await assertNext(&notices, .discarded(bytes: 9))
+        await assertNext(&notices, nil)
         XCTAssertFalse(replacement.resumed)
         XCTAssertEqual(replacement.ptySessionID, "new-pty")
         try await replacement.write(Data("new".utf8))
@@ -91,6 +98,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         let fixture = try await makeSession(managed: true)
         let pending = Data("queued keystrokes".utf8)
         try await fixture.pty.write(pending)
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: pending.count))
 
         try await fixture.sse.sendSSE("state", "queue-epoch:3", wireFixture("q36/events.state.failed.json"))
         try await connectionTestEventually {
@@ -98,6 +107,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         }
         let later = Data("queued while the wire is open".utf8)
         try await fixture.pty.write(later)
+        await assertNext(&notices, .queued(totalBytes: pending.count + later.count))
 
         let payload = try wireFixture("q41/pty.error.json")
         let expected = try AirTTYConnectionJSON.makeDecoder().decode(
@@ -114,13 +124,103 @@ final class ConnectionPTYInputTests: XCTestCase {
             XCTAssertEqual(error.reason, .revoked)
             XCTAssertNotNil(error.detail?.revokedAt)
         }
-        let notice = try await firstNotice(fixture.pty)
-        XCTAssertEqual(notice, .discarded(bytes: pending.count + later.count))
+        await assertNext(&notices, .discarded(bytes: pending.count + later.count))
+        await assertNext(&notices, nil)
         do {
             try await fixture.pty.write(Data("later".utf8))
             XCTFail("A terminal error must reject new input")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error, expected)
+        }
+        await fixture.server.stop()
+    }
+
+    func testConnectedTransportLossRetainsInputUntilSameSessionResumeOrReplacement() async throws {
+        try await exerciseTransportLoss(resumed: true, replacementID: "pty-session-example")
+        try await exerciseTransportLoss(resumed: false, replacementID: "pty-session-example")
+        try await exerciseTransportLoss(resumed: true, replacementID: "new-pty")
+    }
+
+    private func exerciseTransportLoss(resumed: Bool, replacementID: String) async throws {
+        let fixture = try await makeSession(managed: true, phase: .connected)
+        let oldPTY = fixture.pty
+        let oldPeer = try await fixture.server.request(scriptUpgrade("pty"))
+        let ptyID = try XCTUnwrap(oldPTY.ptySessionID)
+        let beforeLoss = Data("input before disconnect".utf8)
+        try await oldPTY.write(beforeLoss)
+        let oldFrame = try await oldPeer.readFrame()
+        XCTAssertEqual(oldFrame.0, 1)
+        XCTAssertEqual(oldFrame.1, beforeLoss)
+
+        oldPeer.socket.close()
+        try await assertDaemonUnavailable(oldPTY)
+
+        var notices = oldPTY.inputEvents.makeAsyncIterator()
+        let first = Data(repeating: 65, count: 32 * 1024)
+        let second = Data(repeating: 66, count: 32 * 1024)
+        try await oldPTY.write(first)
+        await assertNext(&notices, .queued(totalBytes: first.count))
+        try await oldPTY.write(second + Data("overflow".utf8))
+        await assertNext(&notices, .queued(totalBytes: first.count + second.count))
+        await assertNext(&notices, .queueFull(rejectedBytes: 8))
+
+        let offset = await oldPTY.detach()
+        try await enqueuePTY(
+            fixture.server, sessionID: "replacement", managed: true, resumed: resumed, ptyID: replacementID
+        )
+        let sameSession = resumed && replacementID == ptyID
+        async let replay = Self.readReplay(on: fixture.server, sameSession: sameSession)
+        let replacement = try await fixture.client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm",
+            resume: .init(ptySessionID: ptyID, resumeOffset: offset), interactive: false
+        )
+        XCTAssertEqual(replacement.resumed, resumed)
+        XCTAssertEqual(replacement.ptySessionID, replacementID)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
+        if let (firstFrame, secondFrame) = try await replay {
+            XCTAssertEqual(firstFrame.0, 1)
+            XCTAssertEqual(secondFrame.0, 1)
+            XCTAssertEqual(firstFrame.1, first)
+            XCTAssertEqual(secondFrame.1, second)
+            await assertNext(&notices, .flushed(bytes: first.count + second.count))
+        } else {
+            await assertNext(&notices, .discarded(bytes: first.count + second.count))
+        }
+        await assertNext(&notices, nil)
+        let fresh = Data("fresh input".utf8)
+        try await replacement.write(fresh)
+        let freshFrame = try await peer.readFrame()
+        XCTAssertEqual(freshFrame.0, 1)
+        XCTAssertEqual(freshFrame.1, fresh, "Only a verified same-session resume may receive queued input")
+        await replacement.close()
+        await fixture.server.stop()
+    }
+
+    private nonisolated static func readReplay(
+        on server: ConnectionSocketScript, sameSession: Bool
+    ) async throws -> ((UInt8, Data), (UInt8, Data))? {
+        guard sameSession else { return nil }
+        let peer = try await server.request(scriptUpgrade("pty"), index: 1)
+        return try await (peer.readFrame(), peer.readFrame())
+    }
+
+    func testUnmanagedTransportLossDiscardsQueuedInputAndEndsInputEvents() async throws {
+        let fixture = try await makeSession(managed: false)
+        let input = Data("queued".utf8)
+        try await fixture.pty.write(input)
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: input.count))
+
+        let peer = try await fixture.server.request(scriptUpgrade("pty"))
+        peer.socket.close()
+        try await assertDaemonUnavailable(fixture.pty)
+        await assertNext(&notices, .discarded(bytes: input.count))
+        await assertNext(&notices, nil)
+        do {
+            try await fixture.pty.write(input)
+            XCTFail("An ended unmanaged attachment must reject further input")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .daemonUnavailable)
         }
         await fixture.server.stop()
     }
@@ -132,7 +232,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         let pty: any PTYHandle
     }
 
-    private func makeSession(managed: Bool) async throws -> Fixture {
+    private func makeSession(managed: Bool, phase: AirTTYSessionPhase = .reconnecting) async throws -> Fixture {
         let server = ConnectionSocketScript()
         let epoch = "queue-epoch"
         let boundary = try fixtureJSON("q38/events.snapshot.json", replacing: ["epoch": epoch])
@@ -144,8 +244,13 @@ final class ConnectionPTYInputTests: XCTestCase {
         let client = ConnectionClient(transport: server)
         let pty = try await client.openPTY(connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false)
         let sse = try await server.request(scriptEvents)
-        try await sse.sendSSE("state", "\(epoch):2", wireFixture("events.state.reconnecting.json"))
-        try await connectionTestEventually { await client.events.current.sessions["session-example"]?.state.phase == .reconnecting }
+        let states = await client.events.session("session-example")
+        if phase == .reconnecting {
+            try await sse.sendSSE("state", "\(epoch):2", wireFixture("events.state.reconnecting.json"))
+        }
+        for await state in states {
+            if state?.state.phase == phase { break }
+        }
         return Fixture(server: server, client: client, sse: sse, pty: pty)
     }
 
@@ -164,10 +269,23 @@ final class ConnectionPTYInputTests: XCTestCase {
         await server.enqueue(scriptUpgrade("pty"), .upgrade(payload))
     }
 
-    private func firstNotice(_ handle: any PTYHandle) async throws -> AirTTYPTYInputEvent {
-        try await connectionTestDeadline {
-            for await notice in handle.inputEvents { return notice }
-            throw ConnectionTestFailure.unexpectedEOF
+    private func assertNext(
+        _ notices: inout AsyncStream<AirTTYPTYInputEvent>.Iterator,
+        _ expected: AirTTYPTYInputEvent?,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        let notice = await notices.next(isolation: MainActor.shared)
+        XCTAssertEqual(notice, expected, file: file, line: line)
+    }
+
+    private func assertDaemonUnavailable(_ handle: any PTYHandle) async throws {
+        do {
+            _ = try await handle.waitExit()
+            XCTFail("A PTY without a terminal frame must end with a channel error")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .daemonUnavailable)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertTrue(error.retryable)
         }
     }
 

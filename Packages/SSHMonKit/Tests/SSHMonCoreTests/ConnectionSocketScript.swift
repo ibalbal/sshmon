@@ -123,8 +123,15 @@ struct ConnectionScriptReply: Sendable {
 }
 
 actor ConnectionSocketScript: ConnectionTransport {
+    private struct RequestWaiter {
+        let key: String
+        let index: Int
+        let continuation: AsyncStream<ConnectionScriptRequest>.Continuation
+    }
+
     private var replies: [String: [ConnectionScriptReply]] = [:]
     private var requests: [String: [ConnectionScriptRequest]] = [:]
+    private var requestWaiters: [UUID: RequestWaiter] = [:]
     private var sockets: [FileDescriptorStream] = []
     private var stopped = false
 
@@ -151,14 +158,14 @@ actor ConnectionSocketScript: ConnectionTransport {
             do {
                 let request = try await ConnectionScriptRequest.read(from: server)
                 guard let reply = replies[request.key]?.first else {
-                    requests[request.key, default: []].append(request)
+                    record(request)
                     try await server.write(ConnectionScriptReply.response(status: "500 Unexpected Fixture Request").wireData)
                     server.close()
                     return
                 }
                 replies[request.key]?.removeFirst()
                 try await server.write(reply.wireData)
-                requests[request.key, default: []].append(request)
+                record(request)
             } catch {
                 server.close()
             }
@@ -166,11 +173,25 @@ actor ConnectionSocketScript: ConnectionTransport {
         return client
     }
 
+    private func record(_ request: ConnectionScriptRequest) {
+        let index = requests[request.key]?.count ?? 0
+        requests[request.key, default: []].append(request)
+        for (key, waiter) in requestWaiters where waiter.key == request.key && waiter.index == index {
+            requestWaiters.removeValue(forKey: key)
+            waiter.continuation.yield(request)
+            waiter.continuation.finish()
+        }
+    }
+
     func request(_ key: String, index: Int = 0) async throws -> ConnectionScriptRequest {
-        let deadline = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < deadline {
-            if let recorded = requests[key], recorded.indices.contains(index) { return recorded[index] }
-            try await Task.sleep(for: .milliseconds(2))
+        if let recorded = requests[key], recorded.indices.contains(index) { return recorded[index] }
+        if !stopped {
+            let id = UUID()
+            let (stream, continuation) = AsyncStream<ConnectionScriptRequest>.makeStream()
+            requestWaiters[id] = RequestWaiter(key: key, index: index, continuation: continuation)
+            defer { requestWaiters.removeValue(forKey: id) }
+            for await request in stream { return request }
+            try Task.checkCancellation()
         }
         throw ConnectionTestFailure.request("missing \(key) [\(index)], received \(requests.keys.sorted())")
     }
@@ -179,6 +200,8 @@ actor ConnectionSocketScript: ConnectionTransport {
 
     func stop() {
         stopped = true
+        for waiter in requestWaiters.values { waiter.continuation.finish() }
+        requestWaiters.removeAll()
         for socket in sockets { socket.close() }
         sockets.removeAll()
     }

@@ -353,8 +353,9 @@ final class ConnectionInvariantTests: XCTestCase {
             "cancelled", "timedOut", "unreachable", "routeUnavailable", "policyDenied",
             "maxSessions", "opensshRequired", "opensshUnsupported", "outputLimitExceeded",
             "scriptTooLarge", "sessionNotFound", "trustReadOnly", "invalidRequest", "internal",
+            "daemonUnavailable",
         ]
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 19)
+        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 20)
         XCTAssertEqual(AirTTYConnectionErrorCode.allCases.map(\.rawValue), expectedCodes)
         XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel"])
 
@@ -364,10 +365,10 @@ final class ConnectionInvariantTests: XCTestCase {
             .outputLimitExceeded, .cancelled, .sessionNotFound, .trustReadOnly, .policyDenied,
         ]
         let retryable: Set<AirTTYConnectionErrorCode> = [
-            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal,
+            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal, .daemonUnavailable,
         ]
         XCTAssertEqual(nonRetryable.count, 14)
-        XCTAssertEqual(retryable.count, 5)
+        XCTAssertEqual(retryable.count, 6)
         XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
         XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))
         for code in nonRetryable { XCTAssertFalse(code.isRetryableByDefault, "\(code) should not be retryable") }
@@ -382,6 +383,19 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertFalse(AirTTYConnError(code: .sessionNotFound, message: "x").retryable)
         XCTAssertTrue(AirTTYConnError(code: .timedOut, message: "x").retryable)
         assertRejectsLiterals(AirTTYConnectionErrorCode.self, [#""invalid_request""#, #""auth_failed""#, #""host_key_changed""#, #""trust_readonly""#])
+    }
+
+    func testQ44DaemonUnavailableIsClientOnly() throws {
+        let error = AirTTYConnError(code: .daemonUnavailable, message: "Socket disconnected", stage: .channel)
+        let json = try AirTTYConnectionJSON.makeEncoder().encode(error)
+        // This also represents the local monitor diagnostic until 5c adds a throwing stream.
+        XCTAssertEqual(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: json), error)
+        XCTAssertThrowsError(try AirTTYConnectionJSON.makeWireDecoder().decode(AirTTYConnError.self, from: json)) {
+            let protocolError = AirTTYConnectionHTTP.connectionError($0) as? AirTTYConnError
+            XCTAssertEqual(protocolError?.code, .internal)
+            XCTAssertEqual(protocolError?.stage, .channel)
+            XCTAssertEqual(protocolError?.retryable, false)
+        }
     }
 
     func testSection8TrustPreferencesCWDAndEvictInvariants() throws {

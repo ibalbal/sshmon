@@ -4,6 +4,47 @@ import XCTest
 
 @MainActor
 final class ConnectionClientSocketTests: XCTestCase {
+    func testPTYSocketsClassifyConnectionFailuresBeforeUpgrade() async throws {
+        let cases: [(AirTTYSocketError, AirTTYConnectionErrorCode)] = [
+            (.unavailable, .daemonUnavailable),
+            (.invalidSocketPath, .daemonUnavailable),
+            (.permissionDenied, .daemonUnavailable),
+            (.peerUIDMismatch, .daemonUnavailable),
+            (.timedOut, .timedOut),
+        ]
+        for (socketError, expectedCode) in cases {
+            let client = ConnectionClient(transport: FailingConnectionTransport(error: socketError))
+            do {
+                _ = try await client.openPTY(
+                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                )
+                XCTFail("Expected PTY socket connection to fail")
+            } catch let error as AirTTYConnError {
+                XCTAssertEqual(error.code, expectedCode)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertTrue(error.retryable)
+            }
+        }
+    }
+
+    func testHTTPRejectsClientOnlyErrorFromWire() async throws {
+        let server = ConnectionSocketScript()
+        let errorBody = Data(#"{"code":"daemonUnavailable","message":"wire error","retryable":true,"stage":"channel"}"#.utf8)
+        await server.enqueue(scriptTicket, .response(status: "503 Service Unavailable", body: errorBody))
+        let client = ConnectionClient(transport: server)
+        do {
+            _ = try await client.openPTY(
+                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+            )
+            XCTFail("Expected a protocol error for a client-only wire error")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .internal)
+            XCTAssertEqual(error.stage, .channel)
+            XCTAssertFalse(error.retryable)
+        }
+        await server.stop()
+    }
+
     func testPlanDecodesChunkedGoldenAndSendsExactTarget() async throws {
         let server = ConnectionSocketScript()
         let target = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYTarget.self, from: wireFixture("plan.request.json"))
@@ -197,6 +238,12 @@ final class ConnectionClientSocketTests: XCTestCase {
             await server.stop()
         }
     }
+}
+
+private struct FailingConnectionTransport: ConnectionTransport {
+    let error: AirTTYSocketError
+
+    func connect() async throws -> FileDescriptorStream { throw error }
 }
 
 private actor SocketReadProgress {
