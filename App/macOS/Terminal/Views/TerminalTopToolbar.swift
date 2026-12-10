@@ -126,7 +126,7 @@ struct TerminalTopToolbar: View {
                                     reconnectTab: {
                                         tab.splitContainer.markAllRead()
                                         selectTab(tab.id)
-                                        tab.splitContainer.reconnectDisconnectedPanes(focusOnPrimaryTarget: true)
+                                        tab.splitContainer.reconnectDisconnectedPanes()
                                     },
                                     closeOtherTabs: {
                                         let otherIDs = effectiveTabs.filter { $0.id != tab.id }.map(\.id)
@@ -241,8 +241,7 @@ struct TerminalTopToolbar: View {
                     activeSession: activeSession,
                     mint: mint,
                     secondary: secondary,
-                    openTabInCurrentDirectory: openTabInCurrentDirectory,
-                    connect: connect
+                    openTabInCurrentDirectory: openTabInCurrentDirectory
                 )
 
                 if !isStandardWindow || sftpExpanded {

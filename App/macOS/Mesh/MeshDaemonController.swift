@@ -54,6 +54,11 @@ final class MeshDaemonController {
         case deferUntilIdle
     }
 
+    enum BannerSource: Equatable, Sendable {
+        case daemonLifecycle
+        case operation
+    }
+
     static let defaultServerURL = "https://api.sshmon.com"
     private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
@@ -66,8 +71,9 @@ final class MeshDaemonController {
     var pingingNodeIDs: Set<String> = []
     var upgradingNodeIDs: Set<String> = []
     var deletingNodeIDs: Set<String> = []
-    var bannerMessage = ""
-    var bannerIsError = false
+    private(set) var bannerMessage = ""
+    private(set) var bannerIsError = false
+    private(set) var bannerSource: BannerSource?
 
     // Unified bottom-left account sheet presentation state
     var isAccountSheetPresented = false
@@ -318,14 +324,17 @@ final class MeshDaemonController {
                 if !Task.isCancelled { self?.daemonLinkTask = nil }
             }
             var previousLink: AirTTYDaemonLink?
+            var refreshedEpoch: String?
             let states = await updates()
             for await state in states {
                 guard let self, !self.isShuttingDown, !Task.isCancelled else { break }
-                let initial = previousLink == nil
                 let enteredDown = state.link == .down && previousLink != .down
                 previousLink = state.link
-                if enteredDown, !(await self.ensureDaemonRunningIfNeeded(silent: true)) { continue }
-                if initial { await self.refreshAfterBootstrap() }
+                if enteredDown { await self.ensureDaemonRunningIfNeeded(silent: false) }
+                if case .up(let epoch) = state.link, epoch != refreshedEpoch {
+                    refreshedEpoch = epoch
+                    await self.refreshAfterBootstrap()
+                }
             }
         }
     }
@@ -346,9 +355,9 @@ final class MeshDaemonController {
     #endif
 
     private func refreshAfterBootstrap() async {
+        let refreshedStatus = await refreshStatusSilently()
         guard !isShuttingDown, !Task.isCancelled else { return }
-        await refreshStatusSilently()
-        guard !isShuttingDown, !Task.isCancelled else { return }
+        if refreshedStatus, bannerIsError, bannerSource == .daemonLifecycle { clearBanner() }
         if status.loggedIn {
             triggerLocalNetworkAuthorizationIfNeeded()
             markServerSyncStarted()
@@ -415,14 +424,19 @@ final class MeshDaemonController {
         }
     }
 
-    func refreshStatusSilently() async {
-        guard !isDemo, !isShuttingDown else { return }
+    @discardableResult
+    func refreshStatusSilently() async -> Bool {
+        guard !isDemo, !isShuttingDown, !Task.isCancelled else { return false }
         do {
             let latest = try await client.status(timeout: 3)
+            guard !isShuttingDown, !Task.isCancelled else { return false }
             applyStatus(latest)
+            return true
         } catch {
+            guard !isShuttingDown, !Task.isCancelled else { return false }
             if status.running { status.running = false }
             updateSleepAssertion()
+            return false
         }
     }
 
@@ -460,9 +474,16 @@ final class MeshDaemonController {
         }
     }
 
-    func setBanner(_ text: String, isError: Bool) {
+    func setBanner(_ text: String, isError: Bool, source: BannerSource = .operation) {
         bannerMessage = text
         bannerIsError = isError
+        bannerSource = source
+    }
+
+    func clearBanner() {
+        bannerMessage = ""
+        bannerIsError = false
+        bannerSource = nil
     }
 
     func clearInFlightLifecycleTask(id: UUID) {

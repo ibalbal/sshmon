@@ -210,7 +210,13 @@ extension SSHShellView {
     @objc func sshmonZoomIn(_ sender: Any?) { fontAdjustment?(1) }
     @objc func sshmonZoomOut(_ sender: Any?) { fontAdjustment?(-1) }
     @objc func sshmonZoomReset(_ sender: Any?) { resetFontRequested?() }
-    @objc func sshmonReconnectSession(_ sender: Any?) { reconnectRequested?() }
+    private var canRequestReconnect: Bool {
+        reconnectRequested != nil && canReconnectProvider?() == true
+    }
+
+    @objc func sshmonReconnectSession(_ sender: Any?) {
+        if canRequestReconnect { reconnectRequested?() }
+    }
     @objc func sshmonJumpPreviousPrompt(_ sender: Any?) { _ = jumpToPreviousCommandPrompt() }
     @objc func sshmonJumpNextPrompt(_ sender: Any?) { _ = jumpToNextCommandPrompt() }
     @objc func sshmonCopyLastCommandOutput(_ sender: Any?) { _ = copyLastCommandOutput(includeCommand: false) }
@@ -291,7 +297,7 @@ extension SSHShellView {
         case #selector(sshmonZoomReset(_:)):
             return resetFontRequested != nil
         case #selector(sshmonReconnectSession(_:)):
-            return reconnectRequested != nil && (canReconnectProvider?() ?? true)
+            return canRequestReconnect
         case #selector(contextOpenNewTab(_:)):
             return newTabRequested != nil
         case #selector(contextOpenNewTabInCurrentDirectory(_:)):

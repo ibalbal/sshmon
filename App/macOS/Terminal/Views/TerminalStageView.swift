@@ -179,7 +179,7 @@ struct TerminalStageView: View {
                             pillBackground: pillBackground,
                             lineSeparator: lineSeparator,
                             reduceMotion: reduceMotion,
-                            connect: { connectPane(focusedPane) }
+                            focusPane: { splitContainer.focus(focusedPane.id) }
                         )
                     } else {
                         unstartedEmptyState(for: focusedPane)
@@ -192,7 +192,7 @@ struct TerminalStageView: View {
                             pillBackground: pillBackground,
                             lineSeparator: lineSeparator,
                             reduceMotion: reduceMotion,
-                            connect: { connectPane(focusedPane) }
+                            focusPane: { splitContainer.focus(focusedPane.id) }
                         )
                     }
                 }

@@ -91,10 +91,7 @@ extension SSHTerminalSession {
         terminal.focusPreviousPaneRequested = { [weak self] in self?.splitContainer.focusPreviousPane() }
         terminal.canSplitProvider = { [weak self] in self?.splitContainer.canSplit ?? true }
         terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
-        terminal.canReconnectProvider = { [weak self] in
-            guard let self else { return false }
-            return self.canStartConnection && (self.status != .connecting || self.isAutoReconnecting)
-        }
+        terminal.canReconnectProvider = { [weak self] in self?.reconnectAction != nil }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         terminal.closeTabRequested = { [weak self] in
             guard let self else { return }
@@ -148,7 +145,7 @@ extension SSHTerminalSession {
                 let lang = AppLanguageStore.shared
                 if self.status == .connected || self.status == .connecting {
                     return (lang.tr(self.isPeerDirect ? "断开直连终端" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
-                } else if self.canStartConnection {
+                } else if self.reconnectAction != nil {
                     return (lang.tr("重新连接"), { [weak self] in self?.reconnect() })
                 }
                 return nil

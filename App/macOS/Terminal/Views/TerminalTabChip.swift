@@ -200,7 +200,7 @@ struct TerminalTabChip: View {
                 Label("清屏并清空回滚", systemImage: "eraser")
             }
             .disabled(!pane.canvasState.hasStarted)
-            if pane.canStartConnection && (pane.tabState.status == .ended || pane.tabState.status == .failed || pane.tabState.status == .idle) {
+            if pane.reconnectAction == .start {
                 Button(action: reconnectTab) {
                     Label("重新连接", systemImage: "arrow.clockwise")
                 }

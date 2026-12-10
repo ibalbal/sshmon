@@ -9,7 +9,6 @@ struct TerminalAppearanceMenuButton: View {
     let mint: Color
     let secondary: Color
     let openTabInCurrentDirectory: (UUID) -> Void
-    let connect: () -> Void
 
     var body: some View {
         let activeTabState = activeSession.tabState
@@ -67,16 +66,19 @@ struct TerminalAppearanceMenuButton: View {
                 Label(activeSession.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
             }
             Divider()
-        } else if activeSession.canStartConnection {
-            Button(action: connect) {
-                Label("重新连接终端", systemImage: "bolt.fill")
-            }
-            Divider()
         } else if activeTabState.status == .preview {
             Button {
                 openTabInCurrentDirectory(session.id)
             } label: {
                 Label("在当前路径新开标签页", systemImage: "plus.rectangle.on.folder")
+            }
+            Divider()
+        }
+        if activeSession.reconnectAction != nil {
+            Button {
+                activeSession.reconnect()
+            } label: {
+                Label("重新连接终端", systemImage: "bolt.fill")
             }
             Divider()
         }

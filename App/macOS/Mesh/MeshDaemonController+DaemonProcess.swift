@@ -54,7 +54,7 @@ extension MeshDaemonController {
                 guard autoLaunchDaemon,
                       MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: stateDirectory) else {
                     if !silent {
-                        setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true)
+                        setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true, source: .daemonLifecycle)
                     }
                     return false
                 }
@@ -96,13 +96,13 @@ extension MeshDaemonController {
         guard !isShuttingDown else { return false }
         guard autoLaunchDaemon else {
             if !silent {
-                setBanner(MeshIPCError.daemonUnavailable.localizedDescription, isError: true)
+                setBanner(MeshIPCError.daemonUnavailable.localizedDescription, isError: true, source: .daemonLifecycle)
             }
             return false
         }
         #if SSHMON_MAS
         if !silent {
-            setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true)
+            setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true, source: .daemonLifecycle)
         }
         return false
         #else
@@ -112,7 +112,7 @@ extension MeshDaemonController {
         guard !isShuttingDown else { return false }
         guard let netdURL = netdURLProvider?() ?? SSHAppSupport.netdURL() else {
             if !silent {
-                setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true)
+                setBanner("未找到组网组件 sshmon-netd，请通过 scripts/build-app.sh 编译完整应用包。", isError: true, source: .daemonLifecycle)
             }
             return false
         }
@@ -148,7 +148,7 @@ extension MeshDaemonController {
                 launchAgentController.recordLaunchMode(.detachedSetsid)
             } catch {
                 if !silent {
-                    setBanner("无法启动本地组网守护进程：\(cleanLabel(error.localizedDescription))", isError: true)
+                    setBanner("无法启动本地组网守护进程：\(cleanLabel(error.localizedDescription))", isError: true, source: .daemonLifecycle)
                 }
                 return false
             }
@@ -176,7 +176,7 @@ extension MeshDaemonController {
             } else if let handle = spawnedDaemon, let exitCode = handle.terminationStatus {
                 detail = "（进程退出码 \(exitCode)，请重新通过 scripts/build-app.sh 或最新 Xcode 工程编译签名）"
             }
-            setBanner("本地组网守护进程启动失败\(detail)", isError: true)
+            setBanner("本地组网守护进程启动失败\(detail)", isError: true, source: .daemonLifecycle)
         }
         return false
         #endif

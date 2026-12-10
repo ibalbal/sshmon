@@ -9,7 +9,7 @@ struct TerminalFloatingOverlayPills: View {
     let pillBackground: Color
     let lineSeparator: Color
     let reduceMotion: Bool
-    let connect: () -> Void
+    let focusPane: () -> Void
 
     private var overlayState: SSHTerminalSession.ViewportOverlayState { session.overlayState }
     private var tabState: TerminalTabState { session.tabState }
@@ -83,9 +83,11 @@ struct TerminalFloatingOverlayPills: View {
                                 Text(AppLanguageStore.shared.trFormat("已排队 %lld 字节", session.queuedInputBytes))
                                     .monospacedDigit()
                             }
-                            Button("立即重连") { session.reconnect() }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(mint)
+                            if session.reconnectAction == .reconnectNow {
+                                Button("立即重连") { session.reconnect() }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(mint)
+                            }
                         }
                         .font(.system(size: 11, weight: .medium))
                         .padding(.horizontal, 11)
@@ -116,8 +118,11 @@ struct TerminalFloatingOverlayPills: View {
                         .transition(.opacity)
                     }
 
-                    if isDisconnectedAfterStart && session.canStartConnection {
-                        Button(action: connect) {
+                    if isDisconnectedAfterStart && session.reconnectAction == .start {
+                        Button {
+                            focusPane()
+                            session.reconnect()
+                        } label: {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.clockwise")
                                 Text(tabState.status == .failed ? "连接已中断 · 点击重连" : "会话已结束 · 点击重连")

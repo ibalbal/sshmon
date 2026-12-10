@@ -164,11 +164,6 @@ extension MeshDaemonController {
         pendingTOTPContext = nil
     }
 
-    func clearBanner() {
-        bannerMessage = ""
-        bannerIsError = false
-    }
-
     nonisolated static func isTOTPChallengeError(_ error: Error, cleanedMessage: String? = nil) -> Bool {
         if error is MeshTOTPChallengeError {
             return true

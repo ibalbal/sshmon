@@ -146,15 +146,12 @@ final class TerminalSplitContainer {
         primarySession?.markRead()
     }
 
-    func reconnectDisconnectedPanes(focusOnPrimaryTarget: Bool = true) {
+    func reconnectDisconnectedPanes() {
         let target = displaySession
-        if !target.isDemo && target.status != .connected && target.status != .connecting {
-            target.start(focusOnConnect: focusOnPrimaryTarget)
-        }
-        for pane in panes where pane.id != target.id {
-            if !pane.isDemo && (pane.status == .ended || pane.status == .failed || pane.status == .idle) {
-                pane.start(focusOnConnect: false)
-            }
+        guard target.reconnectAction == .start else { return }
+        target.reconnect()
+        for pane in panes where pane.id != target.id && pane.reconnectAction == .start {
+            pane.reconnect(focusOnConnect: false)
         }
     }
 

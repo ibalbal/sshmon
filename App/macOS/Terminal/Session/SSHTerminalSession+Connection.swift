@@ -75,35 +75,39 @@ extension SSHTerminalSession {
     var reconnectStartedAt: ContinuousClock.Instant? { overlayState.reconnectStartedAt }
     var reconnectWaitDuration: Duration? { reconnectStartedAt.map { $0.duration(to: .now) } }
 
-    func reconnect() {
-        guard canStartConnection else { return }
-        if status == .daemonRestarting || isAutoReconnecting {
-            connectionDriver.reconnectNow(for: self)
-        } else if status == .connected {
-            openConnection(focusOnConnect: true, replacing: connectionDriver.handle)
-        } else {
-            start(focusOnConnect: true)
+    enum ReconnectAction {
+        case reconnectNow
+        case start
+    }
+
+    var reconnectAction: ReconnectAction? {
+        guard canStartConnection else { return nil }
+        if status == .daemonRestarting || isAutoReconnecting { return .reconnectNow }
+        return switch status {
+        case .idle, .ended, .failed: .start
+        default: nil
         }
     }
 
-    /// Replaces the current attachment while preserving a managed PTY and its output offset.
-    func reattach() {
-        guard canStartConnection, let handle = connectionDriver.handle, handle.ptySessionID != nil,
-              status == .connected || isAutoReconnecting else { return }
-        openConnection(focusOnConnect: true, replacing: handle)
+    func reconnect(focusOnConnect: Bool = true) {
+        switch reconnectAction {
+        case .reconnectNow: connectionDriver.reconnectNow()
+        case .start: start(focusOnConnect: focusOnConnect)
+        case nil: break
+        }
     }
 
     func start(focusOnConnect: Bool = false) {
         guard !isDemo, status == .idle || status == .ended || status == .failed,
               connectionError?.code != .policyDenied else { return }
-        openConnection(focusOnConnect: focusOnConnect, replacing: nil)
+        openConnection(focusOnConnect: focusOnConnect)
     }
 
     var currentPTYSize: TerminalSize {
         TerminalSize(cols: max(20, terminal.getTerminal().cols), rows: max(5, terminal.getTerminal().rows))
     }
 
-    private func openConnection(focusOnConnect: Bool, replacing previous: (any PTYHandle)?) {
+    private func openConnection(focusOnConnect: Bool) {
         status = .connecting
         hasStarted = true
         message = ""
@@ -111,70 +115,77 @@ extension SSHTerminalSession {
         connectionLifecycle = nil
         overlayState.reconnectStartedAt = nil
         directoryTracker.cancelProbe()
-        terminal.acceptsShellInput = previous?.ptySessionID != nil
+        terminal.acceptsShellInput = false
         terminal.resetSyncedPtyDimensions()
         focusOnNextConnection = focusOnConnect
-        if previous?.ptySessionID == nil {
-            hasInjectedShellIntegration = false
-            hasReceivedNativeOSC133 = false
-        }
-        if connectionDriver.handle == nil {
-            lastInputNotice = nil
-            lastDiscardedInput = nil
-        }
+        hasInjectedShellIntegration = false
+        hasReceivedNativeOSC133 = false
+        lastInputNotice = nil
+        lastDiscardedInput = nil
         syncViewportBeforeProcessStart()
         do {
             let target = try connectionTarget()
-            connectionDriver.open(
-                target, size: currentPTYSize, for: self, focusOnConnect: isPresented && focusOnConnect, replacing: previous
-            )
+            connectionDriver.open(target, size: currentPTYSize, for: self)
         } catch {
             finishConnection(error: error)
         }
     }
 
+    func applyAttachedConnection(_ info: AirTTYTerminalAttachedInfo) {
+        if info.replacedSession { reportReplacementShell() }
+        terminal.acceptsShellInput = true
+        applyConnectionRoute(info.route)
+        markConnected(wasReconnecting: false)
+    }
+
     func applyConnectionSnapshot(_ snapshot: AirTTYSessionSnapshot) {
-        let previouslyConnected = status == .connected
         let wasReconnecting = isAutoReconnecting
         connectionLifecycle = snapshot.state
-        if let route = snapshot.route, route != connectionRoute {
-            connectionRoute = route
-            latencyMilliseconds = route.hasKnownRTT ? route.rttMs : nil
-            let previousLink = meshLinkType
-            meshLinkType = switch route.kind {
-            case .meshRelay: .relay
-            case .lan, .meshDirect: .direct
-            default: .disconnected
-            }
-            if previouslyConnected, previousLink != meshLinkType {
-                terminal.syncPtyWindowSizeIfNeeded(force: true)
-                terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
-            }
-        }
+        if let route = snapshot.route { applyConnectionRoute(route) }
         switch snapshot.state.phase {
         case .connecting:
-            if previouslyConnected { beginReconnectStatus() }
+            if status == .connected { beginReconnectStatus() }
         case .reconnecting:
             beginReconnectStatus()
         case .connected:
-            overlayState.reconnectStartedAt = nil
-            status = .connected
-            guard !previouslyConnected else { return }
-            terminal.syncPtyWindowSizeIfNeeded()
-            if focusOnNextConnection && isPresented { terminal.requestFocusWhenAttached() }
-            focusOnNextConnection = false
-            if wasReconnecting, isPresented, terminal.window?.isKeyWindow == true {
-                terminal.requestFocusWhenAttached()
-            }
-            didConnect?()
-            if connectionDriver.handle?.resumed != true || wasReconnecting {
-                flushQueuedCommandIfNeeded()
-            }
-            schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
+            markConnected(wasReconnecting: wasReconnecting)
         case .failed, .closed:
             // waitExit is authoritative for the reason, and buffered output still needs to render.
             break
         }
+    }
+
+    private func applyConnectionRoute(_ route: AirTTYRoute) {
+        guard route != connectionRoute else { return }
+        connectionRoute = route
+        latencyMilliseconds = route.hasKnownRTT ? route.rttMs : nil
+        let previousLink = meshLinkType
+        meshLinkType = switch route.kind {
+        case .meshRelay: .relay
+        case .lan, .meshDirect: .direct
+        default: .disconnected
+        }
+        if status == .connected, previousLink != meshLinkType {
+            terminal.syncPtyWindowSizeIfNeeded(force: true)
+            terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
+        }
+    }
+
+    private func markConnected(wasReconnecting: Bool) {
+        overlayState.reconnectStartedAt = nil
+        guard status != .connected else { return }
+        status = .connected
+        terminal.syncPtyWindowSizeIfNeeded()
+        if focusOnNextConnection && isPresented { terminal.requestFocusWhenAttached() }
+        focusOnNextConnection = false
+        if wasReconnecting, isPresented, terminal.window?.isKeyWindow == true {
+            terminal.requestFocusWhenAttached()
+        }
+        didConnect?()
+        if connectionDriver.attached?.resumed != true || wasReconnecting {
+            flushQueuedCommandIfNeeded()
+        }
+        schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
     }
 
     private func beginReconnectStatus() {
@@ -186,7 +197,7 @@ extension SSHTerminalSession {
         connectionLifecycle = nil
         overlayState.reconnectStartedAt = nil
         status = .daemonRestarting
-        if connectionDriver.handle?.ptySessionID == nil { terminal.acceptsShellInput = false }
+        if connectionDriver.attached?.ptySessionID == nil { terminal.acceptsShellInput = false }
     }
 
     func reportReplacementShell() {
@@ -242,6 +253,7 @@ extension SSHTerminalSession {
     }
 
     private func resetAfterStop() {
+        queuedInputBytes = 0
         let hadEphemeralForwards = !overlayState.activeEphemeralForwards.isEmpty
         overlayState.activeEphemeralForwards.removeAll()
         if hadEphemeralForwards { onCleanupEphemeralPortForwards?() }

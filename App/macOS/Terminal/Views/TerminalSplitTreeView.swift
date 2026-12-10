@@ -242,7 +242,7 @@ struct TerminalSplitTreeView: View {
                     pillBackground: pillBackground,
                     lineSeparator: lineSeparator,
                     reduceMotion: reduceMotion,
-                    connect: { connectPane(paneSession) }
+                    focusPane: { splitContainer.focus(paneSession.id) }
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

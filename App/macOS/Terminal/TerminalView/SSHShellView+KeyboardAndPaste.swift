@@ -207,7 +207,7 @@ extension SSHShellView {
         guard acceptsShellInput else {
             if event.modifierFlags.intersection([.command, .control, .option]).isEmpty
                 && (event.keyCode == 36 || event.keyCode == 76) {
-                reconnectRequested?()
+                sshmonReconnectSession(nil)
                 return
             }
             if event.modifierFlags.contains(.command) {

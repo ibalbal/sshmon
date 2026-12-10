@@ -346,6 +346,23 @@
         }
       }
     },
+    "连接服务重启中 · 点击关闭终端" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restarting connection service · Click to close the terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接服务重启中 · 点击关闭终端"
+          }
+        }
+      }
+    },
     "连接服务重启中…" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -11,6 +11,9 @@ struct TerminalConnectionActionButton: View {
         let currentStatus = session.tabState.status
         switch currentStatus {
         case .connecting, .daemonRestarting:
+            let help: LocalizedStringKey = currentStatus == .daemonRestarting
+                ? "连接服务重启中 · 点击关闭终端"
+                : "正在建立 SSH 连接 · 点击取消"
             Button { session.stopSinglePane() } label: {
                 if hovered {
                     Image(systemName: "nosign")
@@ -21,7 +24,7 @@ struct TerminalConnectionActionButton: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
-            .help(currentStatus == .daemonRestarting ? "连接服务重启中…" : "正在建立 SSH 连接 · 点击取消")
+            .help(help)
             .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消正在进行的 SSH 连接")
 
         case .connected:
@@ -35,7 +38,9 @@ struct TerminalConnectionActionButton: View {
             .accessibilityLabel(session.isPeerDirect ? "中断直连终端" : "中断 SSH 连接")
 
         case .ended, .failed:
-            Button(action: connect) {
+            Button {
+                session.reconnect()
+            } label: {
                 Image(systemName: hovered ? "powerplug.fill" : "nosign")
                     .foregroundStyle(hovered ? mint : (currentStatus == .failed ? .red : .orange))
             }
@@ -43,7 +48,7 @@ struct TerminalConnectionActionButton: View {
             .onHover { hovered = $0 }
             .help("SSH 连接已中断 · 点击重新连接")
             .accessibilityLabel("重新连接 SSH")
-            .disabled(!session.canStartConnection)
+            .disabled(session.reconnectAction != .start)
 
         case .idle, .preview:
             Button(action: connect) {

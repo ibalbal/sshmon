@@ -327,13 +327,13 @@ extension WorkbenchRootView {
     private var inlineReconnectBanner: (message: String, isError: Bool, reconnect: () -> Void)? {
         if let remote = activeRemoteTerminal, !remote.isDemo {
             let pane = remote.splitContainer.displaySession
-            guard pane.canStartConnection else { return nil }
+            guard pane.reconnectAction == .start else { return nil }
             if pane.tabState.status == .failed {
                 let detail = pane.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                return (detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)", true, { pane.start(focusOnConnect: true) })
+                return (detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)", true, { pane.reconnect() })
             }
             if pane.canvasState.hasStarted && pane.tabState.status == .ended {
-                return ("\(activeNode.name) 终端会话已断开", false, { pane.start(focusOnConnect: true) })
+                return ("\(activeNode.name) 终端会话已断开", false, { pane.reconnect() })
             }
         }
         return nil

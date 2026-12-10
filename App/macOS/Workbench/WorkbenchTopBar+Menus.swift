@@ -224,7 +224,8 @@ extension WorkbenchTopBar {
             if !focused.isDemo {
                 if focused.tabState.status == .connected || focused.tabState.status == .connecting {
                     Button("断开当前连接", role: .destructive) { focused.stopSinglePane() }
-                } else if focused.canStartConnection {
+                }
+                if focused.reconnectAction != nil {
                     Button("重新连接  ⇧⌘R") { focused.reconnect() }
                 }
             }
