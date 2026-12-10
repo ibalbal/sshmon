@@ -162,7 +162,7 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 79
+    static let expectedGoldenCount = 84
     static let expectedRootGoldenCount = 68
     static let expectedNullPlaceholderCount = 12
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
@@ -241,6 +241,11 @@ enum ConnectionContractHarness {
             .object("servers.evict.response.json", as: AirTTYEvictResponse.self),
             .object("test.request.json", as: AirTTYTestRequest.self),
             .object("test.response.json", as: AirTTYProbeReport.self),
+            .object("q48/engine-options.request.json", as: AirTTYEngineOptionsRequest.self),
+            .object("q48/engine-options.response.json", as: AirTTYEngineOptions.self),
+            .object("q48/error.openssh-required.json", as: AirTTYConnError.self),
+            .object("q48/error.openssh-unsupported.json", as: AirTTYConnError.self),
+            .object("q48/error.mesh-peer.json", as: AirTTYConnError.self),
             .object("keygen.request.json", as: AirTTYKeygenRequest.self),
             .object("keygen.response.json", as: AirTTYGeneratedKeyPair.self),
             .object("deploy-key.request.json", as: AirTTYDeployKeyRequest.self),

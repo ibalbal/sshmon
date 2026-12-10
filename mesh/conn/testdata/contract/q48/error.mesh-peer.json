@@ -1,0 +1,7 @@
+{
+  "code": "invalidRequest",
+  "message": "native Mesh peers require automatic engine selection",
+  "retryable": false,
+  "stage": "route",
+  "detail": ["meshPeer"]
+}

@@ -37,7 +37,7 @@ func TestPlanNativeProxyCommand(t *testing.T) {
 		})
 		plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "alias"})
 		if !caps.OpenSSH {
-			if !errors.Is(err, ErrOpenSSHUnsupported) || plan.Reason != ReasonOpenSSHUnsupported {
+			if !errors.Is(err, ErrOpenSSHUnsupported) || len(ToAPIError(err, "").EngineReasons()) != 1 || ToAPIError(err, "").EngineReasons()[0] != EngineReasonPlatformUnsupported {
 				t.Errorf("unsupported platform: got %q, %v", plan.Reason, err)
 			}
 			continue

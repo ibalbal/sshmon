@@ -1,0 +1,7 @@
+{
+  "code": "opensshUnsupported",
+  "message": "system OpenSSH is unavailable for this connection",
+  "retryable": false,
+  "stage": "route",
+  "detail": ["platformUnsupported"]
+}

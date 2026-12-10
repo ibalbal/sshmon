@@ -1,0 +1,5 @@
+{
+  "auto": { "engine": "openssh", "reasons": ["gssapi"] },
+  "sshcore": { "available": false, "reasons": ["gssapi"] },
+  "openssh": { "available": true, "reasons": [] }
+}

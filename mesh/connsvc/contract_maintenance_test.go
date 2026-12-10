@@ -22,6 +22,7 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
@@ -43,6 +44,9 @@ func TestHTTPMaintenanceGoldens(t *testing.T) {
 		report := assertHTTPGolden[conn.TestResponse](t, res, http.StatusOK, "test")
 		if !report.OK || !report.Authenticated || len(report.Stages) == 0 || report.HostKeyFingerprint != ssh.FingerprintSHA256(mock.key) || report.RemoteSystemSummary != "Linux 6.8 x86_64" {
 			t.Fatalf("probe: %+v", report)
+		}
+		if report.Engine != proto.EngineSSHCore || report.EngineReasons == nil || len(report.EngineReasons) != 0 {
+			t.Fatalf("probe engine = %q %v, want sshcore and no reasons", report.Engine, report.EngineReasons)
 		}
 	})
 	t.Run("keygen", func(t *testing.T) {

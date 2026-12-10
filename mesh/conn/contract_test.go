@@ -447,7 +447,7 @@ func TestAirTTYGoldenSemanticInvariants(t *testing.T) {
 	airttyMustf(t, reflect.DeepEqual(policy, conn.DefaultReconnectPolicy()), "reconnect-policy.json = %+v", policy)
 	airttyMustf(t, reflect.DeepEqual(policy.BackoffDurations(), wantBackoff) && policy.StableResetDuration() == 30*time.Second,
 		"unexpected reconnect durations: %v / %v", policy.BackoffDurations(), policy.StableResetDuration())
-	airttyMustf(t, conn.TrustRevoked == "revoked" && conn.ErrNotDialable != nil && conn.ErrOpenSSHUnsupported.Error() == conn.ReasonOpenSSHUnsupported,
+	airttyMustf(t, conn.TrustRevoked == "revoked" && conn.ErrNotDialable != nil && conn.ErrOpenSSHUnsupported != nil,
 		"sentinel constants drifted from P1-00 §7")
 	caps := conn.PlatformCaps{OpenSSH: true, BypassTUN: true}
 	airttyMustf(t, caps.OpenSSH && caps.BypassTUN, "PlatformCaps must preserve OpenSSH and BypassTUN")
@@ -475,11 +475,12 @@ func TestAirTTYTargetToConnectionRequest(t *testing.T) {
 					for _, override := range overrides {
 						input := target
 						input.PeerService, input.BypassOverride = targetSvc, override
+						input.Engine = conn.EnginePreferSSHCore
 						r := input.ToConnectionRequest(conn.RouteStep{Kind: kind, Engine: eng, BypassTUN: bypass, PeerService: stepSvc})
 						src, dst := reflect.ValueOf(input), reflect.ValueOf(r)
 						for i := 0; i < src.NumField(); i++ {
 							name := src.Type().Field(i).Name
-							if name == "BypassOverride" || name == "PeerService" || name == "Local" {
+							if name == "BypassOverride" || name == "PeerService" || name == "Local" || name == "Engine" {
 								continue
 							}
 							field := dst.FieldByName(name)

@@ -1,0 +1,7 @@
+{
+  "code": "opensshRequired",
+  "message": "target requires system OpenSSH",
+  "retryable": false,
+  "stage": "route",
+  "detail": ["gssapi"]
+}

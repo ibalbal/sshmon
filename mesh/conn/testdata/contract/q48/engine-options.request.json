@@ -1,0 +1,13 @@
+{
+  "target": {
+    "serverId": "golden-engine",
+    "host": "example.test",
+    "username": "tester",
+    "port": 0,
+    "sshConfigAlias": "enterprise",
+    "engine": "openssh",
+    "authMethod": "",
+    "timeoutSeconds": 0,
+    "bypassOverride": "inherit"
+  }
+}

@@ -1,0 +1,19 @@
+Q48 SSH engine selection via real netd on a Unix socket and the existing loopback SSH testkit.
+SSH uses an isolated temporary ssh_config. The fixture adds GSSAPIAuthentication yes to the same alias.
+The netd process helpers are built from this working tree. No user SSH config or system network settings are changed.
+OpenSSH_10.3p1, LibreSSL 3.3.6
+$ go build -o <fixture-state>/netd ./netd/cmd/sshmon-netd
+$ go test -overlay <fixture-overlay> -count=1 -run ^TestQ48EngineSelection$ -v ./internal/testkit/e2e
+=== RUN   TestQ48EngineSelection
+    engine_options_test.go:109: POST /engine-options HTTP 200 {"auto":{"engine":"sshcore","reasons":[]},"sshcore":{"available":true,"reasons":[]},"openssh":{"available":true,"reasons":[]}}
+    engine_options_test.go:115: POST /engine-options HTTP 200 {"auto":{"engine":"openssh","reasons":["gssapi"]},"sshcore":{"available":false,"reasons":["gssapi"]},"openssh":{"available":true,"reasons":[]}}
+    engine_options_test.go:128: POST /ticket HTTP 400 {"code":"opensshRequired","message":"target requires system OpenSSH","retryable":false,"stage":"route","detail":["gssapi"]}
+    engine_options_test.go:135: SSH server accepts before PTY = 0
+    engine_options_test.go:139: POST /ticket HTTP 200
+    engine_options_test.go:172: PTY upgrade 101, route control {"type":"route","route":{"kind":"lan","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-10T11:12:04.74093Z"}}
+    engine_options_test.go:197: PTY round trip output "q48-forced-openssh-pty\n", exit 0, loopback SSH accepts=1
+    engine_options_test.go:204: POST /test HTTP 200 {"ok":true,"tcpConnectMs":0,"jumpConnectMs":0,"sshHandshakeMs":0,"totalMs":8,"serverVersion":"","hostKeyAlgorithm":"","hostKeyFingerprint":"","availableAuthMethods":[],"authenticated":true,"remoteSystemSummary":"AirTTY Test Darwin arm64","failedStage":"","error":"","stages":[{"name":"probe","label":"远端系统探测","status":"ok","durationMs":8,"detail":"AirTTY Test Darwin arm64"}],"engine":"openssh","engineReasons":["gssapi"]}
+    engine_options_test.go:210: POST /test HTTP 200 {"ok":true,"tcpConnectMs":0,"jumpConnectMs":0,"sshHandshakeMs":0,"totalMs":1,"serverVersion":"SSH-2.0-Go","hostKeyAlgorithm":"ssh-ed25519","hostKeyFingerprint":"SHA256:ZtikDcvLSFB5scaN1pleOE9Ln+TvZ3hfLy3oNT+VsKs","availableAuthMethods":[],"authenticated":true,"remoteSystemSummary":"AirTTY Test Darwin arm64","failedStage":"","error":"","stages":[{"name":"tcp","label":"TCP 连接","status":"ok","durationMs":0,"detail":"已连接到 127.0.0.1:64324"},{"name":"jump","label":"跳板机隧道","status":"skipped","durationMs":0,"detail":"未配置跳板机"},{"name":"handshake","label":"SSH 握手","status":"ok","durationMs":0,"detail":"SSH-2.0-Go"},{"name":"hostKey","label":"主机指纹校验","status":"ok","durationMs":0,"detail":"ssh-ed25519 SHA256:ZtikDcvLSFB5scaN1pleOE9Ln+TvZ3hfLy3oNT+VsKs"},{"name":"auth","label":"身份认证","status":"ok","durationMs":0,"detail":"用户 fixture 认证通过"},{"name":"probe","label":"远端系统探测","status":"ok","durationMs":0,"detail":"AirTTY Test Darwin arm64"}],"engine":"sshcore","engineReasons":[]}
+--- PASS: TestQ48EngineSelection (1.25s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	1.584s

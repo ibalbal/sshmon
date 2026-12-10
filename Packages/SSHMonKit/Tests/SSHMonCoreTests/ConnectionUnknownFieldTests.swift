@@ -11,7 +11,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 67)
+        XCTAssertEqual(typedEntries.count, 72)
         XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 56)
 
         for entry in typedEntries {
@@ -54,6 +54,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYForwardsStatusResponse.self, fixture: "forwards.status.response.json", paths: [["statuses", "0"]])
         try assertRejectsNested(AirTTYTestRequest.self, fixture: "test.request.json", paths: [["target"]])
         try assertRejectsNested(AirTTYProbeReport.self, fixture: "test.response.json", paths: [["stages", "0"]])
+        try assertRejectsNested(AirTTYEngineOptionsRequest.self, fixture: "q48/engine-options.request.json", paths: [["target"]])
+        try assertRejectsNested(AirTTYEngineOptions.self, fixture: "q48/engine-options.response.json", paths: [["auto"], ["sshcore"], ["openssh"]])
         try assertRejectsNested(AirTTYDeployKeyRequest.self, fixture: "deploy-key.request.json", paths: [["target"]])
         try assertRejectsNested(AirTTYAgentsResponse.self, fixture: "agents.response.json", paths: [["agents", "0"]])
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "stream.pty.route.json", paths: [["route"]])

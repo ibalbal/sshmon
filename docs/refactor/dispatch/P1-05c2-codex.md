@@ -1,6 +1,6 @@
 你是 Codex，执行 AirTTY 重构任务 P1-05 的 **5c-2：控制面调用方改走连接服务（测试连接、密钥、部署公钥、端口转发、信任、偏好），删除 App 侧的引擎与绕过计算，并修两个不稳定的测试**。
 
-**执行方说明**：本步获准修改 `App/macOS/**`、`App/Tests/**`、`Packages/SSHMonKit/**`，以及 `mesh/netd` 中与下文 F 项有关的测试和代码。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。工作区是干净的（HEAD = 5c-r 的提交）。不要 commit。
+**执行方说明**：本步获准修改 `App/macOS/**`、`App/Tests/**`、`Packages/SSHMonKit/**`，以及 `mesh/netd` 中与下文 F 项有关的测试和代码、`mesh/conn/engine.go`（G 项）。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。工作区是干净的（HEAD = 5c-r 的提交）。不要 commit。
 产品尚无正式用户：不兼容旧版本，不做数据迁移，旧写法直接删除（新建 → 迁移全部调用方 → 删除旧实现，三步都做完）。
 
 ## 先读
@@ -55,6 +55,10 @@
 - `mesh/netd/m5_control_test.go` 的 `TestM5BrokerBridgeLRUEvictionPreservesActiveSession`：在未改动的基线上跑 race 100 次，失败 3 次。先查清根因：是测试自身反复读取时更新了 LRU 访问顺序，还是生产代码的 LRU 确实有缺陷。按根因修复测试或生产代码，不得加容差、重试或 sleep。验收：`go test -race -count=100 -run TestM5BrokerBridgeLRU ./netd` 全部通过。
 - `DarwinCollectorTests.testDarwinBasicSubsecondUptimeAvoidsSameSecondRateHoles`：现在用真实时钟断言采样间隔小于 0.95 秒。改为向采集器注入时钟源，确定性地验证亚秒分辨率。验收：连续运行 50 次全部通过。
 - 修完后在 BACKLOG 中把这两行标为 ✅。
+
+### G. Q48 增补的原因码 `proxyCommand`（3i 审查）
+- 获准修改 `mesh/conn/engine.go` 及其测试和 golden。`assessEngines` 中，因 ProxyCommand 无法执行而导致 sshcore 不可用时，原因改为 `proxyCommand`；删除 `selectEngine` 中「只有一个原因且恰好是 `platformUnsupported`」的特殊判断，强制 sshcore 失败时统一按原因返回。Swift 的 `AirTTYEngineReason` 增加 `proxyCommand`；检查器的文案中加入对应的中英文。
+- 测试：在 iOS 能力（无 OpenSSH）下，配置了 ProxyCommand 的目标：auto 失败，sshcore 不可用且原因为 `[proxyCommand]`，openssh 不可用且原因为 `[platformUnsupported]`。
 
 ## 硬性要求
 - Swift 文件不超过 500 行；Swift 6 严格并发；不新增依赖；不修改系统网络配置；不 commit；不修改 P1-00。

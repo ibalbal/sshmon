@@ -172,19 +172,19 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 		target      Target
 		cfgRes      SSHConfigResult
 		managedFn   func(string) bool
-		wantTrigger string
+		wantTrigger EngineReason
 	}{
-		{"ProxyJump unmanaged", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "ops@unmanaged.corp:2222"}, managed, "ProxyJump"},
-		{"ProxyJump nil ManagedHosts", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp"}, nil, "ProxyJump"},
-		{"ProxyJump mixed hops", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp,ssh://ops@[fd00::99]:2222"}, managed, "ProxyJump"},
-		{"SK path id_ed25519_sk", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk"}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
-		{"SK IdentityFiles _sk", Target{Host: "203.0.113.1", Username: "u", IdentityFiles: []string{"/keys/yubikey_sk"}}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
-		{"SK ssh_config id_ecdsa_sk", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", IdentityFiles: []string{"~/.ssh/id_ecdsa_sk"}}, nil, "FIDO2/sk-key"},
-		{"SK PEM literal", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: "sk-ssh-ed25519@openssh.com"}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
-		{"SK PEM base64 block", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: encodedSKPEM}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
-		{"SK pub sidecar", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: sidecarBase}, SSHConfigResult{}, nil, "FIDO2/sk-key"},
-		{"GSSAPIAuthentication", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", GSSAPIAuthentication: true}, nil, "GSSAPIAuthentication"},
-		{"PKCS11Provider", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", PKCS11Provider: "/usr/lib/opensc-pkcs11.so"}, nil, "PKCS11Provider"},
+		{"ProxyJump unmanaged", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "ops@unmanaged.corp:2222"}, managed, EngineReasonProxyJump},
+		{"ProxyJump nil ManagedHosts", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp"}, nil, EngineReasonProxyJump},
+		{"ProxyJump mixed hops", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", ProxyJump: "bastion1.corp,ssh://ops@[fd00::99]:2222"}, managed, EngineReasonProxyJump},
+		{"SK path id_ed25519_sk", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: "~/.ssh/id_ed25519_sk"}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK IdentityFiles _sk", Target{Host: "203.0.113.1", Username: "u", IdentityFiles: []string{"/keys/yubikey_sk"}}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK ssh_config id_ecdsa_sk", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", IdentityFiles: []string{"~/.ssh/id_ecdsa_sk"}}, nil, EngineReasonFIDO2},
+		{"SK PEM literal", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: "sk-ssh-ed25519@openssh.com"}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK PEM base64 block", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPEM: encodedSKPEM}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"SK pub sidecar", Target{Host: "203.0.113.1", Username: "u", PrivateKeyPath: sidecarBase}, SSHConfigResult{}, nil, EngineReasonFIDO2},
+		{"GSSAPI", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", GSSAPIAuthentication: true}, nil, EngineReasonGSSAPI},
+		{"PKCS11", Target{SSHConfigAlias: "c", Username: "u"}, SSHConfigResult{Hostname: "203.0.113.1", PKCS11Provider: "/usr/lib/opensc-pkcs11.so"}, nil, EngineReasonPKCS11},
 	}
 
 	for _, tc := range triggers {
@@ -197,10 +197,10 @@ func TestPlannerOpenSSHFallback(t *testing.T) {
 				})
 				plan, err := p.Plan(context.Background(), tc.target)
 				if capsOpenSSH {
-					if err != nil || plan.Candidates[0].Engine != proto.EngineOpenSSH || !strings.Contains(plan.Reason, tc.wantTrigger) {
+					if err != nil || plan.Candidates[0].Engine != proto.EngineOpenSSH || !strings.Contains(plan.Reason, string(tc.wantTrigger)) {
 						t.Fatalf("got plan=%+v err=%v, want EngineOpenSSH with %q", plan, err, tc.wantTrigger)
 					}
-				} else if !errors.Is(err, ErrOpenSSHUnsupported) || plan.Reason != ReasonOpenSSHUnsupported {
+				} else if !errors.Is(err, ErrOpenSSHUnsupported) || !reflect.DeepEqual(ToAPIError(err, "").EngineReasons(), []EngineReason{tc.wantTrigger, EngineReasonPlatformUnsupported}) {
 					t.Fatalf("got err=%v reason=%q, want ErrOpenSSHUnsupported", err, plan.Reason)
 				}
 			})

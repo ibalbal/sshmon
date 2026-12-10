@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -176,8 +177,12 @@ func TestOpenSSHMaintenance(t *testing.T) {
 	seedSSHFixtureTrust(t, s, target, key)
 
 	resp := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{Target: target}))
-	report := assertHTTPGolden[conn.TestResponse](t, resp, http.StatusOK, "test")
-	if !report.OK || !report.Authenticated || report.RemoteSystemSummary != "fixture-os 1.0 arm64" {
+	shape := httpGolden[map[string]any](t, "test.response")
+	reasons := []conn.EngineReason{conn.EngineReasonGSSAPI}
+	shape["engineReasons"] = reasons
+	report := assertHTTPResponse[conn.TestResponse](t, resp, http.StatusOK, marshalHTTPFixture(t, shape))
+	if !report.OK || !report.Authenticated || report.RemoteSystemSummary != "fixture-os 1.0 arm64" ||
+		report.Engine != proto.EngineOpenSSH || !slices.Equal(report.EngineReasons, reasons) {
 		t.Fatalf("test connection report = %+v", report)
 	}
 	pair, err := sshcore.GenerateEd25519KeyPair("OpenSSH fixture", "", false)

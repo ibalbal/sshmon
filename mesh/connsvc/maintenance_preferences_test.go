@@ -63,7 +63,8 @@ func TestHTTPProbeReportsUnavailableMeshRoute(t *testing.T) {
 	res := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, request))
 	report := decodeHTTPContract[conn.TestResponse](t, res.Body.Bytes())
 	if res.Code != http.StatusOK || report.OK || report.FailedStage != "route" || len(report.Stages) != 1 ||
-		report.Stages[0].Name != "route" || report.Stages[0].Status != "failed" {
+		report.Stages[0].Name != "route" || report.Stages[0].Status != "failed" ||
+		report.Engine != "" || report.EngineReasons == nil || len(report.EngineReasons) != 0 {
 		t.Fatalf("expected failed route diagnostic: %d %s", res.Code, res.Body)
 	}
 }
