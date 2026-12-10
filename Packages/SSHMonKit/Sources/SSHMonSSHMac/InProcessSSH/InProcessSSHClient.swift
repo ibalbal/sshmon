@@ -152,16 +152,6 @@ public struct InProcessSSHClient: Sendable {
         return result
     }
 
-    public func measureRTT(serverID: String, timeoutMs: Int = 3_000) async throws -> NativeSSHRTTResponse {
-        struct Req: Encodable { var action = "measureSSHRTT"; var serverId: String; var timeoutMs: Int }
-        let raw = await rawMeshCall(requestJSON: try InProcessWireHelper.encodeJSON(Req(serverId: serverID, timeoutMs: max(500, min(30_000, timeoutMs)))))
-        do {
-            return try JSONDecoder().decode(NativeSSHRTTResponse.self, from: Data(raw.utf8))
-        } catch {
-            throw InProcessSSHError.decodingFailed(error.localizedDescription)
-        }
-    }
-
     private static let outOfBandCWDProbeScript = """
     uid=$(id -u 2>/dev/null)
     if [ -d /proc ]; then

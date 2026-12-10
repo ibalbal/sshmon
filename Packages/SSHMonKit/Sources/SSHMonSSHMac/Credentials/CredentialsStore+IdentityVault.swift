@@ -62,7 +62,7 @@ public extension CredentialsStoring {
     func saveConfigurationPassword(_ password: String, for configuration: SSHConnectionConfiguration) throws {
         let ref = SSHCredentialReference.make(
             configuration,
-            prompt: NativeSSHConnectionPayload.canonicalPasswordPrompt(for: configuration)
+            prompt: AirTTYConnectionCredentials.canonicalPasswordPrompt(for: configuration)
         )
         try save(password, reference: ref)
     }
@@ -70,7 +70,7 @@ public extension CredentialsStoring {
     func saveConfigurationPassphrase(_ passphrase: String, for configuration: SSHConnectionConfiguration) throws {
         let ref = SSHCredentialReference.make(
             configuration,
-            prompt: NativeSSHConnectionPayload.canonicalPassphrasePrompt(for: configuration)
+            prompt: AirTTYConnectionCredentials.canonicalPassphrasePrompt(for: configuration)
         )
         try save(passphrase, reference: ref)
     }

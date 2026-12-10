@@ -134,6 +134,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         var recordedEvictServerIDs: [String] = []
         var recordedEnvironmentEvents: [AirTTYEnvironmentEvent] = []
         var ptyHandles: [String: FakePTYHandle] = [:]
+        var ptyAttachments: [String: FakePTYHandle] = [:]
         var execHandles: [String: FakeExecHandle] = [:]
         var sftpHandles: [String: FakeSFTPHandle] = [:]
         var monitorHandles: [String: FakeMonitorHandle] = [:]
@@ -152,6 +153,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public var events: ConnectionEventStore { lock.airttySync { eventStore } }
+    public let openedPTYHandles: AsyncStream<FakePTYHandle>
     public let fakeTrust: FakeTrustService
     public let fakePreferences: FakeConnectionPreferencesService
     public let fakeMaintenance: FakeConnectionMaintenanceService
@@ -163,6 +165,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     private let lock = NSLock()
     private var eventStore = ConnectionEventStore()
     private var state = State()
+    private let ptyOpenContinuation: AsyncStream<FakePTYHandle>.Continuation
 
     public init(
         defaultRoute: AirTTYRoute = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 10, bypassTUN: false, observedAt: Date(timeIntervalSince1970: 1_765_171_200)),
@@ -170,6 +173,9 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         preferences: FakeConnectionPreferencesService = FakeConnectionPreferencesService(),
         maintenance: FakeConnectionMaintenanceService = FakeConnectionMaintenanceService()
     ) {
+        (openedPTYHandles, ptyOpenContinuation) = AsyncStream.makeStream(
+            of: FakePTYHandle.self, bufferingPolicy: .bufferingNewest(32)
+        )
         self.defaultRoute = defaultRoute; self.fakeTrust = trust
         self.fakePreferences = preferences; self.fakeMaintenance = maintenance
     }
@@ -248,6 +254,8 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public func emitStateUpdate(_ state: AirTTYSessionState, forSession sessionID: String) async {
+        let pty = lock.airttySync { self.state.ptyHandles[sessionID] }
+        pty?.applyPhase(state.phase)
         await events.apply(.state(AirTTYStateEvent(
             sessionID: sessionID, state: state.phase, error: state.error,
             attempt: state.attempt, retryInSeconds: state.retryInSeconds, exitCode: state.exitCode
@@ -277,6 +285,33 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool) async throws -> any PTYHandle {
+        let previous = lock.airttySync { resume.flatMap { state.ptyAttachments[$0.ptySessionID] } }
+        if let previous, previous.queuedInputBytes > 0, !previous.isDetached {
+            _ = await previous.detach()
+        }
+
+        let handle: FakePTYHandle
+        do {
+            handle = try makePTY(target, size: size, term: term, resume: resume, interactive: interactive)
+        } catch {
+            if let resume, (error as? AirTTYConnError)?.code == .sessionNotFound {
+                let lost = lock.airttySync { state.ptyAttachments.removeValue(forKey: resume.ptySessionID) }
+                _ = lost?.relinquishInput(toSameSession: false)
+            }
+            throw error
+        }
+        if let previous {
+            let same = handle.resumed && handle.ptySessionID == resume?.ptySessionID
+            let pending = previous.relinquishInput(toSameSession: same)
+            if !pending.isEmpty { try await handle.write(pending) }
+        }
+        ptyOpenContinuation.yield(handle)
+        return handle
+    }
+
+    private func makePTY(
+        _ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool
+    ) throws -> FakePTYHandle {
         try lock.airttySync {
             let id = state.nextSessionID()
             state.openedPTYRequests.append(OpenedPTYRequest(sessionID: id, target: target, size: size, term: term, resume: resume, interactive: interactive))
@@ -294,6 +329,8 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
                 detachOffset: meta.detachOffset, exitCode: meta.exitCode
             )
             state.ptyHandles[id] = handle
+            if let id = resume?.ptySessionID { state.ptyAttachments.removeValue(forKey: id) }
+            if let id = handle.ptySessionID { state.ptyAttachments[id] = handle }
             return handle
         }
     }

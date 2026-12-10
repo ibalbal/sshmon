@@ -36,6 +36,7 @@ actor AirTTYStreamBuffer<Element: Sendable> {
     private var consumer: CheckedContinuation<Element?, Never>?
     private var producer: CheckedContinuation<Void, Never>?
     private var finished = false
+    private var producing = true
 
     init(capacity: Int) {
         self.capacity = capacity
@@ -48,10 +49,10 @@ actor AirTTYStreamBuffer<Element: Sendable> {
     }
 
     func waitForCapacity() async -> Bool {
-        if !finished && buffered.count == capacity {
+        if producing && !finished && buffered.count == capacity {
             await withCheckedContinuation { producer = $0 }
         }
-        return !finished
+        return producing && !finished
     }
 
     func append(_ element: Element) {
@@ -74,6 +75,13 @@ actor AirTTYStreamBuffer<Element: Sendable> {
         }
         guard !finished, consumer == nil else { return nil }
         return await withCheckedContinuation { consumer = $0 }
+    }
+
+    // Reject the next read while allowing an already admitted frame to reach its consumer.
+    func stopProducing() {
+        producing = false
+        producer?.resume()
+        producer = nil
     }
 
     func finish() {

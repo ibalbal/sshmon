@@ -216,9 +216,9 @@ extension NativeSSHClient {
         ) -> String {
             switch requestKind {
             case .password:
-                return SSHCredentialReference.make(targetConfig, prompt: NativeSSHConnectionPayload.canonicalPasswordPrompt(for: targetConfig))
+                return SSHCredentialReference.make(targetConfig, prompt: AirTTYConnectionCredentials.canonicalPasswordPrompt(for: targetConfig))
             case .privateKeyPassphrase:
-                return SSHCredentialReference.make(targetConfig, prompt: NativeSSHConnectionPayload.canonicalPassphrasePrompt(for: targetConfig))
+                return SSHCredentialReference.make(targetConfig, prompt: AirTTYConnectionCredentials.canonicalPassphrasePrompt(for: targetConfig))
             default:
                 return SSHCredentialReference.make(targetConfig, prompt: item.promptText)
             }

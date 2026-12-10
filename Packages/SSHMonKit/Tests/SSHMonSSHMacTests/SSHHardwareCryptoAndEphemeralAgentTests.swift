@@ -81,24 +81,14 @@ final class SSHHardwareCryptoAndEphemeralAgentTests: XCTestCase {
         let sockAttrs = try FileManager.default.attributesOfItem(atPath: agent.socketPath)
         XCTAssertEqual((sockAttrs[.posixPermissions] as? NSNumber)?.uint16Value, 0o600)
 
-        // Verify SSHArguments wires `-o IdentityAgent=<sock> -o IdentityFile=/dev/null` and persistent session command
-        var tmuxCfg = cfg
-        tmuxCfg.persistentSessionMode = .tmux
-        tmuxCfg.persistentSessionName = "dev-work"
+        // Verify the authenticated master wires the ephemeral agent and suppresses disk keys.
         let masterArgs = SSHArguments.interactiveMaster(
-            tmuxCfg,
+            cfg,
             controlPath: sockDir.appendingPathComponent("mux.sock").path,
             ephemeralAgentSocketPath: agent.socketPath
         )
         XCTAssertTrue(masterArgs.contains("IdentityAgent=\(agent.socketPath)"))
         XCTAssertTrue(masterArgs.contains("/dev/null"))
-
-        let sessionArgs = SSHArguments.interactiveSession(
-            tmuxCfg,
-            controlPath: sockDir.appendingPathComponent("mux.sock").path
-        )
-        XCTAssertTrue(sessionArgs.contains("-tt"))
-        XCTAssertTrue(sessionArgs.last?.contains("tmux new-session -A -s \"dev-work\"") == true)
 
         // Connect to ephemeral AF_UNIX agent using standard SSH agent protocol (11 -> 12, 13 -> 14)
         let clientFD: Int32
@@ -149,11 +139,6 @@ final class SSHHardwareCryptoAndEphemeralAgentTests: XCTestCase {
             func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
             func stopCollector(handle: Int64) {}
             func execScript(requestJSON: String) -> String { "" }
-            func openTerminal(requestJSON: String) -> Int64 { 0 }
-            func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent { .timeout }
-            func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 { 0 }
-            func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 { 0 }
-            func closeTerminal(handle: Int64) {}
             func openSFTPFD(requestJSON: String) throws -> Int32 { -1 }
         }
 

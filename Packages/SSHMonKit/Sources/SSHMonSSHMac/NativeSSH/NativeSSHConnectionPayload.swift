@@ -7,6 +7,10 @@ public struct NativeSSHExternalKeySpec: Codable, Equatable, Sendable {
     public var publicKey: String
     public var certificate: String?
 
+    init(_ key: AirTTYExternalKeySpec) {
+        self.init(keyRef: key.keyRef, publicKey: key.publicKey, certificate: key.certificate)
+    }
+
     public init(keyRef: String, publicKey: String, certificate: String? = nil) {
         self.keyRef = keyRef
         self.publicKey = publicKey
@@ -155,10 +159,9 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         credentialStore: (any CredentialsStoring)? = nil,
         identities: [SSHIdentityProfile]? = nil
     ) -> NativeSSHConnectionPayload {
-        let effectiveConfig = applyingIdentityIfNeeded(to: configuration, identities: identities)
-        let targetAuth = resolveEndpointAuthMaterial(
+        let effectiveConfig = AirTTYConnectionCredentials.applyingIdentityIfNeeded(to: configuration, identities: identities)
+        let targetAuth = AirTTYConnectionCredentials.resolve(
             configuration: effectiveConfig,
-            allowsSaved: effectiveConfig.useSavedCredentials,
             credentialStore: credentialStore
         )
 
@@ -168,16 +171,15 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
         builtJumpChain.reserveCapacity(hops.count)
 
         for hop in hops {
-            let hopIdentity = resolveIdentity(for: hop.identityID, explicit: nil, identities: identities)
+            let hopIdentity = AirTTYConnectionCredentials.resolveIdentity(for: hop.identityID, explicit: nil, identities: identities)
             let hopConfig = hop.configuration(
                 useSavedCredentials: jumpAllowsSaved,
                 allowsInteraction: effectiveConfig.allowsAuthenticationInteraction,
                 timeout: effectiveConfig.connectionTimeoutSeconds,
                 identity: hopIdentity
             )
-            let hopAuth = resolveEndpointAuthMaterial(
+            let hopAuth = AirTTYConnectionCredentials.resolve(
                 configuration: hopConfig,
-                allowsSaved: jumpAllowsSaved,
                 credentialStore: credentialStore
             )
             builtJumpChain.append(NativeSSHJumpPayload(
@@ -185,7 +187,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
                 host: hop.host,
                 port: hop.port,
                 username: hopConfig.username ?? hop.username,
-                authMethod: Self.wireAuthMethod(hopConfig.authentication),
+                authMethod: AirTTYConnectionCredentials.wireAuthMethod(hopConfig.authentication),
                 password: hopAuth.password,
                 privateKeyPath: hopAuth.wirePrivateKeyPath,
                 identityFiles: hopAuth.expandedIdentityFiles,
@@ -194,7 +196,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
                 certificatePath: hopAuth.certificatePath,
                 certificatePEM: hopAuth.certificatePEM,
                 identityAgent: hopAuth.identityAgent,
-                externalKeys: hopAuth.externalKeys
+                externalKeys: hopAuth.externalKeys?.map(NativeSSHExternalKeySpec.init)
             ))
         }
 
@@ -208,7 +210,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             host: effectiveConfig.host,
             port: effectiveConfig.port ?? 22,
             username: effectiveConfig.username ?? "",
-            authMethod: Self.wireAuthMethod(effectiveConfig.authentication),
+            authMethod: AirTTYConnectionCredentials.wireAuthMethod(effectiveConfig.authentication),
             password: targetAuth.password,
             privateKeyPath: targetAuth.wirePrivateKeyPath,
             identityFiles: targetAuth.expandedIdentityFiles,
@@ -217,7 +219,7 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             certificatePath: targetAuth.certificatePath,
             certificatePEM: targetAuth.certificatePEM,
             identityAgent: targetAuth.identityAgent,
-            externalKeys: targetAuth.externalKeys,
+            externalKeys: targetAuth.externalKeys?.map(NativeSSHExternalKeySpec.init),
             knownHostsPath: knownHosts,
             timeoutSeconds: effectiveConfig.connectionTimeoutSeconds,
             bypassTUN: effectiveConfig.bypassTUN && effectiveConfig.peerNodeID == nil,
@@ -230,136 +232,6 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             preferredLocale: effectiveConfig.preferredLocale,
             persistentSessionMode: persistentMode,
             persistentSessionName: effectiveConfig.persistentSessionName
-        )
-    }
-
-    private struct ResolvedEndpointAuth {
-        var password: String?
-        var wirePrivateKeyPath: String?
-        var expandedIdentityFiles: [String]?
-        var privateKeyPEM: String?
-        var passphrase: String?
-        var certificatePath: String?
-        var certificatePEM: String?
-        var identityAgent: String?
-        var externalKeys: [NativeSSHExternalKeySpec]?
-    }
-
-    private static func resolveEndpointAuthMaterial(
-        configuration: SSHConnectionConfiguration,
-        allowsSaved: Bool,
-        credentialStore: (any CredentialsStoring)?
-    ) -> ResolvedEndpointAuth {
-        let rawKey = configuration.identityFile?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let lowerKey = rawKey.lowercased()
-        let isKeychainKey = lowerKey.hasPrefix("keychain://")
-        let isSEKey = lowerKey.hasPrefix("se://")
-        let hasBookmark = !(configuration.privateKeyBookmarkBase64?.isEmpty ?? true)
-        let expandedKeyPath = (isKeychainKey || isSEKey) ? nil : Self.expandedKeyPath(configuration.identityFile)
-
-        // Resolve User Certificate (inline / bookmark / explicit path)
-        let certPEMFromBookmark: String?
-        if let override = configuration.certificatePEMOverride, !override.isEmpty {
-            certPEMFromBookmark = override
-        } else if !(configuration.certificateBookmarkBase64?.isEmpty ?? true) {
-            certPEMFromBookmark = CredentialsStore.resolveCertificateAuthorizedKey(for: configuration)
-        } else {
-            certPEMFromBookmark = nil
-        }
-        let wireCertPath: String? = (certPEMFromBookmark == nil)
-            ? Self.expandedKeyPath(configuration.certificatePath)
-            : nil
-
-        // Resolve Secure Enclave hardware key (`se://...`)
-        var externalKeys: [NativeSSHExternalKeySpec]?
-        if isSEKey {
-            if let pubLine = SecureEnclaveKeyManager.shared.resolvePublicKeyLine(
-                keyURI: rawKey,
-                fallbackPublicKey: configuration.identityProfile?.publicKey,
-                credentialStore: credentialStore
-            ) {
-                let explicitCert = certPEMFromBookmark ?? CredentialsStore.resolveCertificateAuthorizedKey(for: configuration)
-                externalKeys = [NativeSSHExternalKeySpec(
-                    keyRef: rawKey.lowercased(),
-                    publicKey: pubLine,
-                    certificate: explicitCert
-                )]
-            }
-        }
-
-        let resolvedPrivateKeyPEM: String?
-        if isSEKey {
-            resolvedPrivateKeyPEM = nil
-        } else if let override = configuration.privateKeyPEMOverride, !override.isEmpty {
-            resolvedPrivateKeyPEM = override
-        } else if isKeychainKey || hasBookmark || configuration.identityID != nil {
-            let candidate = CredentialsStore.resolveIdentityOrKeychainPEM(
-                for: configuration,
-                credentialStore: credentialStore
-            )
-            if isKeychainKey || hasBookmark {
-                resolvedPrivateKeyPEM = candidate
-            } else if let identityID = configuration.identityID,
-                      let vaultPEM = try? credentialStore?.readIdentityPrivateKey(for: identityID),
-                      !vaultPEM.isEmpty {
-                resolvedPrivateKeyPEM = vaultPEM
-            } else {
-                resolvedPrivateKeyPEM = nil
-            }
-        } else {
-            resolvedPrivateKeyPEM = nil
-        }
-
-        let wirePrivateKeyPath: String?
-        if isSEKey {
-            wirePrivateKeyPath = rawKey.lowercased()
-        } else if isKeychainKey || resolvedPrivateKeyPEM != nil {
-            wirePrivateKeyPath = nil
-        } else {
-            wirePrivateKeyPath = expandedKeyPath
-        }
-
-        let expandedFiles = configuration.identityFiles
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.lowercased().hasPrefix("keychain://") && !$0.lowercased().hasPrefix("se://") }
-            .map { NSString(string: $0).expandingTildeInPath }
-
-        let resolvedPassword: String?
-        if let override = configuration.passwordOverride, !override.isEmpty {
-            resolvedPassword = override
-        } else if allowsSaved, let store = credentialStore {
-            resolvedPassword = Self.readSavedPassword(for: configuration, from: store)
-        } else {
-            resolvedPassword = nil
-        }
-
-        let resolvedPassphrase: String?
-        if let override = configuration.passphraseOverride, !override.isEmpty {
-            resolvedPassphrase = override
-        } else if allowsSaved, let store = credentialStore {
-            resolvedPassphrase = Self.readSavedPassphrase(
-                for: configuration,
-                rawKeyPath: configuration.identityFile,
-                expandedKeyPath: expandedKeyPath,
-                from: store
-            )
-        } else {
-            resolvedPassphrase = nil
-        }
-
-        let rawAgent = configuration.identityAgent?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wireAgent = (rawAgent?.isEmpty == false) ? rawAgent : nil
-
-        return ResolvedEndpointAuth(
-            password: resolvedPassword,
-            wirePrivateKeyPath: wirePrivateKeyPath,
-            expandedIdentityFiles: expandedFiles.isEmpty ? nil : expandedFiles,
-            privateKeyPEM: resolvedPrivateKeyPEM,
-            passphrase: resolvedPassphrase,
-            certificatePath: wireCertPath,
-            certificatePEM: certPEMFromBookmark,
-            identityAgent: wireAgent,
-            externalKeys: externalKeys
         )
     }
 

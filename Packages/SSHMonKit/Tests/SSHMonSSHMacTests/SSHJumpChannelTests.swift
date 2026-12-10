@@ -25,10 +25,10 @@ final class SSHJumpChannelTests: XCTestCase {
         let auth = try effective(SSHArguments.monitorMaster(value, controlPath: "/tmp/test-target-master"))
         XCTAssertEqual(auth["proxycommand"], "must-never-run")
         let monitor = try effective(SSHArguments.monitorSession(value, controlPath: "/tmp/test-target-master"))
-        let terminal = try effective(SSHArguments.interactiveSession(value, controlPath: "/tmp/test-terminal-master"))
+        let sftp = try effective(SSHArguments.sftpSubsystem(value, controlPath: "/tmp/test-sftp-master"))
         XCTAssertEqual(monitor["proxycommand"], "/usr/bin/false")
-        XCTAssertEqual(terminal["proxycommand"], "/usr/bin/false")
-        XCTAssertNotEqual(monitor["controlpath"], terminal["controlpath"])
+        XCTAssertEqual(sftp["proxycommand"], "/usr/bin/false")
+        XCTAssertNotEqual(monitor["controlpath"], sftp["controlpath"])
     }
     func testActualForwardingCommandQuotesSocketAndCannotAuthenticateAgain() throws {
         let channel = jump

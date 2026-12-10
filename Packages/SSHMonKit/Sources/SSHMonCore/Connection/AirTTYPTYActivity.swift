@@ -19,6 +19,8 @@ actor AirTTYPTYActivity {
     private var writeTail: Task<Void, any Error>?
     private var writeID = 0
     private(set) var stopped = false
+    private(set) var wasTransportInterrupted = false
+    var queuedInputBytes: Int { pending.count }
     private(set) var offset: UInt64
 
     init(
@@ -120,6 +122,7 @@ actor AirTTYPTYActivity {
     func streamEnded(failure: AirTTYConnError? = nil, transportInterrupted: Bool = false) {
         guard !stopped else { return }
         self.failure = failure
+        wasTransportInterrupted = transportInterrupted
         _ = beginStop(preservePending: transportInterrupted && canResume && isQueueing)
     }
 

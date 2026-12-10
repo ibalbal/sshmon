@@ -145,6 +145,9 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
         }
     }
 
+    var queuedInputBytes: Int { get async { await activity.queuedInputBytes } }
+    var wasTransportInterrupted: Bool { get async { await activity.wasTransportInterrupted } }
+
     func write(_ data: Data) async throws { try await activity.write(data) }
 
     func resize(_ size: TerminalSize) async throws {
@@ -180,8 +183,10 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
         }
         wire.close()
         stateTask.cancel()
-        outputTask.cancel()
-        await buffer.finish()
+        await buffer.stopProducing()
+        // The detached offset includes every admitted output frame. Let the reader finish
+        // delivering that frame before finishing the buffer or exposing the offset.
+        _ = await outputTask.result
     }
 
     func replay(_ data: Data) async throws {

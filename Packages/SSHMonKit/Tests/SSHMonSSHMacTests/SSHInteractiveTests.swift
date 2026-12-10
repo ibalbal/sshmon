@@ -4,30 +4,10 @@ import XCTest
 @testable import SSHMonSSHMac
 
 final class SSHInteractiveTests: XCTestCase {
-    func testInteractiveShellRequestsPTYAndHasNoRemoteCollectorCommand() throws {
-        let config = SSHConnectionConfiguration(host: "example.invalid", username: "deploy", usesSSHConfig: false)
-        let arguments = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-terminal-test")
-        XCTAssertEqual(arguments.last, "example.invalid")
-        XCTAssertFalse(arguments.contains("LC_ALL=C sh -s"))
-        let process = Process(), output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = ["-G"] + arguments
-        process.standardInput = FileHandle.nullDevice; process.standardOutput = output; process.standardError = FileHandle.nullDevice
-        try process.run()
-        let settings = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
-        XCTAssertTrue(settings.contains("requesttty force"), settings)
-        XCTAssertTrue(settings.contains("batchmode yes"), settings)
-        XCTAssertTrue(settings.contains("controlpath /tmp/sshmon-terminal-test"), settings)
-        XCTAssertTrue(settings.contains("proxycommand /usr/bin/false"), settings)
-        XCTAssertTrue(settings.contains("forwardagent no") || settings.contains("forwardagent false"), settings)
-    }
-
-    func testMissingInteractiveMasterFailsClosedWithoutDirectNetworkConnection() throws {
+    func testMissingSFTPMasterFailsClosedWithoutDirectNetworkConnection() throws {
         let process = Process(), error = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        process.arguments = ["-vv"] + SSHArguments.interactiveSession(
+        process.arguments = ["-vv"] + SSHArguments.sftpSubsystem(
             SSHConnectionConfiguration(host: "example.invalid", usesSSHConfig: false),
             controlPath: "/tmp/sshmon-missing-\(UUID().uuidString)")
         process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C", "SSH_ASKPASS_REQUIRE": "never"]
@@ -51,7 +31,7 @@ final class SSHInteractiveTests: XCTestCase {
         XCTAssertEqual(configuration.connectionTimeoutSeconds, 45)
     }
 
-    func testSSHConfigHardeningPreventsForkAndRemoteCommandConflictAndStripsLocaleEnv() throws {
+    func testSSHConfigHardeningPreventsForkAndRemoteCommandConflict() throws {
         let tempDir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("sshmon-cfg-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -65,31 +45,6 @@ final class SSHInteractiveTests: XCTestCase {
         """.write(to: sshConfigFile, atomically: true, encoding: .utf8)
 
         let config = SSHConnectionConfiguration(host: "example.invalid", username: "deploy", usesSSHConfig: true)
-        let interactiveArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive")
-        XCTAssertTrue(interactiveArgs.contains("ForkAfterAuthentication=no"))
-        XCTAssertTrue(interactiveArgs.contains("SendEnv=-LC_*"))
-        XCTAssertTrue(interactiveArgs.contains("SendEnv=-LANG"), "Default unprobed SSH session must not blindly overwrite remote /etc/default/locale (e.g. C.UTF-8)")
-        XCTAssertFalse(interactiveArgs.contains("LC_ALL=C sh -s"))
-        XCTAssertFalse(interactiveArgs.contains("RemoteCommand=none"))
-
-        let negotiatedArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "C.UTF-8")
-        XCTAssertTrue(negotiatedArgs.contains("SendEnv=-LC_*"))
-        XCTAssertTrue(negotiatedArgs.contains("SendEnv=LANG"), "Verified remote fallback locale must forward LANG")
-        XCTAssertEqual(negotiatedArgs.last, "example.invalid")
-
-        let bootstrapArgs = SSHArguments.interactiveSession(
-            config,
-            controlPath: "/tmp/sshmon-rc-interactive",
-            remoteUTF8Locale: "en_US.UTF-8",
-            bootstrapLoginShell: true
-        )
-        XCTAssertTrue(bootstrapArgs.contains("RemoteCommand=none"))
-        XCTAssertEqual(bootstrapArgs.last, "sh -c 'LANG=en_US.UTF-8; export LANG; unset LC_ALL; exec \"${SHELL:-/bin/sh}\" -l'")
-
-        let invalidLocaleArgs = SSHArguments.interactiveSession(config, controlPath: "/tmp/sshmon-rc-interactive", remoteUTF8Locale: "bad locale;rm", bootstrapLoginShell: true)
-        XCTAssertTrue(invalidLocaleArgs.contains("SendEnv=-LANG"))
-        XCTAssertEqual(invalidLocaleArgs.last, "example.invalid")
-
         let monitorArgs = SSHArguments.monitorSession(config, controlPath: "/tmp/sshmon-rc-monitor")
         XCTAssertTrue(monitorArgs.contains("ForkAfterAuthentication=no"))
         XCTAssertTrue(monitorArgs.contains("RemoteCommand=none"))
@@ -107,32 +62,6 @@ final class SSHInteractiveTests: XCTestCase {
             XCTAssertEqual(proc.terminationStatus, 0, stderrText)
             XCTAssertTrue(stdoutText.contains("forkafterauthentication no"), stdoutText)
         }
-
-        let interactiveProc = Process(), interactiveOut = Pipe()
-        interactiveProc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        interactiveProc.arguments = ["-G", "-F", sshConfigFile.path] + interactiveArgs
-        interactiveProc.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
-        interactiveProc.standardInput = FileHandle.nullDevice; interactiveProc.standardOutput = interactiveOut; interactiveProc.standardError = FileHandle.nullDevice
-        try interactiveProc.run()
-        let interactiveSettings = String(decoding: interactiveOut.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        interactiveProc.waitUntilExit()
-        XCTAssertEqual(interactiveProc.terminationStatus, 0)
-        XCTAssertTrue(interactiveSettings.contains("forkafterauthentication no"), interactiveSettings)
-        XCTAssertTrue(interactiveSettings.contains("remotecommand tmux attach"), interactiveSettings)
-
-        let env = SSHInteractiveConnection.sanitizedInteractiveEnvironment([
-            "PATH": "/usr/bin:/bin",
-            "LANG": "C",
-            "LC_ALL": "zh_CN.UTF-8",
-            "LC_CTYPE": "UTF-8",
-            "SSH_ASKPASS": "/tmp/helper",
-            "SSHMON_ASKPASS_TOKEN": "token"
-        ], preferredLang: "C.UTF-8")
-        XCTAssertFalse(env.contains { $0.hasPrefix("LC_") || $0.hasPrefix("SSH_ASKPASS=") || $0.hasPrefix("SSHMON_ASKPASS_") })
-        XCTAssertTrue(env.contains("LANG=C.UTF-8"), "Interactive terminal must export verified UTF-8 LANG")
-        XCTAssertTrue(env.contains("TERM=xterm-256color"))
-        XCTAssertTrue(env.contains("COLORTERM=truecolor"))
-        XCTAssertTrue(env.contains("SSH_ASKPASS_REQUIRE=never"))
     }
 
     func testAskpassStopAcceptingPreservesMuxDirectoryAndBrokerClearsTransientSecrets() throws {
@@ -179,18 +108,6 @@ final class SSHInteractiveTests: XCTestCase {
 
         let clampedBudget = ServerDetailLayout.terminalWidthBudget(windowWidth: 500, monitorWidth: 320)
         XCTAssertEqual(ServerDetailLayout.size(monitorWidth: 320, terminalExpanded: true, terminalWidth: clampedBudget, screen: screen).width, 641)
-    }
-
-    func testUnconnectedInteractiveConnectionCheckAliveReturnsFalse() async throws {
-        let connection = try SSHInteractiveConnection(
-            configuration: SSHConnectionConfiguration(host: "example.invalid", usesSSHConfig: false),
-            helperURL: URL(fileURLWithPath: "/usr/bin/true")
-        ) { _ in .cancel }
-        let beforeCancel = await connection.checkAlive()
-        XCTAssertFalse(beforeCancel)
-        connection.cancel()
-        let afterCancel = await connection.checkAlive()
-        XCTAssertFalse(afterCancel)
     }
 }
 

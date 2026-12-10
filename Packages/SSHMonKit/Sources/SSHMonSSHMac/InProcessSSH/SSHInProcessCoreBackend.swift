@@ -1,12 +1,6 @@
 #if os(macOS)
 import Foundation
 
-public enum InProcessTerminalReadEvent: Equatable, Sendable {
-    case timeout
-    case data([UInt8])
-    case metaJSON(String)
-}
-
 public enum InProcessSSHError: Error, LocalizedError, Equatable, Sendable {
     case backendUnavailable
     case bridgeError(String)
@@ -33,11 +27,6 @@ public protocol SSHInProcessCoreBackend: Sendable {
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool
     func stopCollector(handle: Int64)
     func execScript(requestJSON: String) -> String
-    func openTerminal(requestJSON: String) -> Int64
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32
-    func closeTerminal(handle: Int64)
     func openSFTPFD(requestJSON: String) throws -> Int32
 }
 

@@ -52,7 +52,6 @@ final class SSHJumpTransport: @unchecked Sendable {
                     configuration: endpoint,
                     helperURL: helperURL,
                     credentialStore: credentialStore,
-                    needsLocaleNegotiation: false,
                     interaction: interaction
                 )
                 built.append(conn)
@@ -71,8 +70,7 @@ final class SSHJumpTransport: @unchecked Sendable {
                 if let upstreamProxyCommand {
                     conn.overrideJumpProxyCommand(upstreamProxyCommand)
                 }
-                let launch = try conn.authenticate()
-                if launch.credentialWarning {
+                if try conn.authenticate() {
                     credentialWarning = true
                 }
                 let nextTarget: SSHConnectionConfiguration

@@ -103,17 +103,6 @@ public struct NativeSSHClient: Sendable {
         return result
     }
 
-    public func measureRTT(serverID: String, timeoutMs: Int = 3_000) async throws -> NativeSSHRTTResponse {
-        let clamped = max(500, min(30_000, timeoutMs))
-        let req = NativeSSHRTTRequest(serverId: serverID, timeoutMs: clamped)
-        return try await ipc.request(
-            method: "POST",
-            path: "/v1/ssh/rtt",
-            body: req,
-            timeout: max(3, TimeInterval(clamped) / 1000.0 + 2)
-        )
-    }
-
     public func probeWorkingDirectory(serverID: String, timeout: TimeInterval = 5) async throws -> String? {
         let resp: NativeSSHCWDResponse = try await ipc.request(
             method: "POST",

@@ -59,11 +59,10 @@ public final class SSHSFTPClient: @unchecked Sendable {
             configuration: configuration,
             helperURL: helperURL,
             credentialStore: credentialStore,
-            needsLocaleNegotiation: false,
             interaction: interaction
         )
         do {
-            let launch = try await transport.connect()
+            let credentialWarning = try await transport.connect()
             let (proc, input, output, err) = try transport.makeSFTPSubsystemProcess()
             do {
                 try proc.run()
@@ -89,48 +88,9 @@ public final class SSHSFTPClient: @unchecked Sendable {
                 ownedConnection: transport
             )
             try await client.performHandshake()
-            return (client, launch.credentialWarning)
+            return (client, credentialWarning)
         } catch {
             transport.cancel()
-            throw error
-        }
-    }
-
-    /// Attaches a fresh SFTP subsystem stream onto an already-authenticated terminal
-    /// ControlMaster without taking ownership of its lifecycle (avoiding duplicate 2FA prompts).
-    public static func connectReusing(existingConnection: SSHInteractiveConnection) async throws -> SSHSFTPClient {
-        guard await existingConnection.checkAlive() else {
-            throw SSHError.connectionFailed
-        }
-        let (proc, input, output, err) = try existingConnection.makeSFTPSubsystemProcess()
-        do {
-            try proc.run()
-        } catch {
-            try? input.fileHandleForReading.close(); try? input.fileHandleForWriting.close()
-            try? output.fileHandleForReading.close(); try? output.fileHandleForWriting.close()
-            try? err.fileHandleForReading.close(); try? err.fileHandleForWriting.close()
-            throw SSHError.localPreparationFailed(error.localizedDescription)
-        }
-        try? input.fileHandleForReading.close()
-        try? output.fileHandleForWriting.close()
-        try? err.fileHandleForWriting.close()
-        let errRead = err.fileHandleForReading
-        DispatchQueue.global(qos: .utility).async {
-            defer { try? errRead.close() }
-            while SSHStreamPipe.readChunk(from: errRead, maxBytes: 4_096) != nil {}
-        }
-        let client = SSHSFTPClient(
-            writeHandle: input.fileHandleForWriting,
-            readHandle: output.fileHandleForReading,
-            errorHandle: nil,
-            process: proc,
-            ownedConnection: nil
-        )
-        do {
-            try await client.performHandshake()
-            return client
-        } catch {
-            client.close()
             throw error
         }
     }

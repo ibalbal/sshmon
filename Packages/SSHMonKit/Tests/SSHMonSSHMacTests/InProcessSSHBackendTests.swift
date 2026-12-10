@@ -78,11 +78,6 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertEqual(key.fingerprint, "SHA256:InProcKeyFP")
         XCTAssertEqual(mock.lastActionPayload("generateSSHKey")?["savePath"] as? String, "")
 
-        // measureRTT
-        let rtt = try await client.measureRTT(serverID: "srv-1", timeoutMs: 2_500)
-        XCTAssertTrue(rtt.ok)
-        XCTAssertEqual(rtt.rttMs, 11)
-
         // syncPortForwards & listPortForwards
         let rule = SSHPortForwardRule(label: "DB", kind: .local, bindHost: "127.0.0.1", bindPort: 5432, targetHost: "127.0.0.1", targetPort: 5432)
         let synced = try await client.syncPortForwards(serverID: "srv-1", rules: [rule])
@@ -253,190 +248,25 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertEqual(peerBox.latestHostname, "inproc-box")
     }
 
-    // MARK: - 4. InProcessSSHTerminalSession Output / Input / Resize / RTT / Close
-
-    func testInProcessTerminalSessionLifecycle() async throws {
-        let mock = MockInProcessCoreBackend()
-        mock.enqueueTerminalEvent(.metaJSON(#"{"state":"connected"}"#))
-        mock.enqueueTerminalEvent(.data(Array("welcome-inproc$ ".utf8)))
-
-        var config = SSHConnectionConfiguration(
-            identifier: "srv-term-1",
-            host: "10.0.0.70",
-            username: "dev",
-            port: 22,
-            authentication: .password,
-            usesSSHConfig: false,
-            engineMode: .native
-        )
-        config.knownHostsPath = "/tmp/sm-term-kh-\(UUID().uuidString.prefix(8))"
-        defer { if let p = config.knownHostsPath { try? FileManager.default.removeItem(atPath: p) } }
-
-        let connectedExp = expectation(description: "connected")
-        let outputExp = expectation(description: "output")
-        let closedExp = expectation(description: "closed")
-        let capture = TerminalCaptureBox()
-
-        let session = InProcessSSHTerminalSession(backend: mock)
-        try session.connect(
-            configuration: config,
-            cols: 120,
-            rows: 40,
-            credentialStore: InMemoryInProcessCredentials(),
-            interaction: { _ in .cancel },
-            onConnected: { connectedExp.fulfill() },
-            onOutput: { bytes in
-                capture.append(bytes)
-                if capture.text.contains("welcome-inproc$ ") {
-                    outputExp.fulfill()
-                }
-            },
-            onClosed: { code, err in
-                capture.markClosed(code: code, error: err)
-                closedExp.fulfill()
-            }
-        )
-
-        await fulfillment(of: [connectedExp, outputExp], timeout: 3)
-        XCTAssertTrue(session.isActive)
-        XCTAssertEqual(session.send(Array("ls -la\n".utf8)), 7)
-        XCTAssertEqual(session.resize(cols: 140, rows: 50), 0)
-
-        let rtt = await session.measureRTT()
-        XCTAssertEqual(rtt, 11)
-
-        mock.enqueueTerminalEvent(.metaJSON(#"{"state":"exited","exitCode":0}"#))
-        await fulfillment(of: [closedExp], timeout: 3)
-        XCTAssertFalse(session.isActive)
-        XCTAssertEqual(capture.exitCode, 0)
-        XCTAssertEqual(String(decoding: mock.writtenTerminalBytes, as: UTF8.self), "ls -la\n")
-        XCTAssertEqual(mock.lastResizeCols, 140)
-        XCTAssertEqual(mock.lastResizeRows, 50)
-        XCTAssertTrue(mock.closedTerminalHandles.contains(201))
-    }
-
-    // MARK: - 5. SSHSFTPClient.connectInProcess & connectPeerDirectInProcess over Real POSIX socketpair
-
-    func testSFTPConnectInProcessAndPeerDirectOverRealSocketPair() async throws {
-        let mock = MockInProcessCoreBackend()
-        mock.sftpProvider = { _ in
-            var fds: [Int32] = [-1, -1]
-            guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0 else {
-                throw InProcessSSHError.bridgeError("socketpair failed")
-            }
-            let serverFD = fds[1]
-            DispatchQueue.global(qos: .userInitiated).async {
-                Self.serveMinimalSFTPv3(fd: serverFD)
-            }
-            return fds[0]
-        }
-
-        var config = SSHConnectionConfiguration(
-            identifier: "srv-sftp-1",
-            host: "10.0.0.80",
-            username: "sftpuser",
-            port: 22,
-            authentication: .password,
-            usesSSHConfig: false,
-            engineMode: .native
-        )
-        config.knownHostsPath = "/tmp/sm-sftp-kh-\(UUID().uuidString.prefix(8))"
-        defer { if let p = config.knownHostsPath { try? FileManager.default.removeItem(atPath: p) } }
-
-        let (client, warning) = try await SSHSFTPClient.connectInProcess(
-            configuration: config,
-            credentialStore: InMemoryInProcessCredentials(),
-            interaction: { _ in .cancel },
-            backend: mock
-        )
-        defer { client.close() }
-        XCTAssertFalse(warning)
-        XCTAssertTrue(client.isConnected)
-        let home = try await client.realPath(".")
-        XCTAssertEqual(home, "/home/sftpuser")
-
-        let peerClient = try await SSHSFTPClient.connectPeerDirectInProcess(
-            peerNodeID: "node-87654321",
-            backend: mock
-        )
-        defer { peerClient.close() }
-        XCTAssertTrue(peerClient.isConnected)
-        let peerHome = try await peerClient.realPath(".")
-        XCTAssertEqual(peerHome, "/home/sftpuser")
-    }
-
     // MARK: - Helpers
 
     private static func jsonQuote(_ value: String) -> String {
         let encoded = (try? JSONEncoder().encode(value)) ?? Data("\"\"".utf8)
         return String(decoding: encoded, as: UTF8.self)
     }
-
-    private static func serveMinimalSFTPv3(fd: Int32) {
-        defer { Darwin.close(fd) }
-        func readExact(_ count: Int) -> Data? {
-            var buf = Data(count: count)
-            var offset = 0
-            while offset < count {
-                let n = buf.withUnsafeMutableBytes { raw -> Int in
-                    Darwin.read(fd, raw.baseAddress!.advanced(by: offset), count - offset)
-                }
-                if n <= 0 { return nil }
-                offset += n
-            }
-            return buf
-        }
-        func writeAll(_ data: Data) {
-            data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return }
-                var written = 0
-                while written < raw.count {
-                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
-                    if n <= 0 { return }
-                    written += n
-                }
-            }
-        }
-        while let header = readExact(4) {
-            let len = (UInt32(header[0]) << 24) | (UInt32(header[1]) << 16) | (UInt32(header[2]) << 8) | UInt32(header[3])
-            guard len >= 1, let body = readExact(Int(len)) else { return }
-            let packetType = body[0]
-            if packetType == SFTPPacketType.initialize.rawValue {
-                var w = SFTPBufferWriter()
-                w.writeUInt32(3)
-                w.writeString("posix-rename@openssh.com")
-                w.writeString("1")
-                writeAll(w.framedPacket(type: .version))
-            } else if packetType == SFTPPacketType.realpath.rawValue, body.count >= 5 {
-                let reqID = (UInt32(body[1]) << 24) | (UInt32(body[2]) << 16) | (UInt32(body[3]) << 8) | UInt32(body[4])
-                var w = SFTPBufferWriter()
-                w.writeUInt32(reqID)
-                w.writeUInt32(1)
-                w.writeString("/home/sftpuser")
-                w.writeString("drwxr-xr-x 1 sftpuser sftpuser 0 Jan 1 00:00 /home/sftpuser")
-                w.writeUInt32(0)
-                writeAll(w.framedPacket(type: .name))
-            }
-        }
-    }
 }
 
-private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendable {
+final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var actions: [String: [String: Any]] = [:]
     private var _enableMockPrompts = false
     private var deliveredPrompts = false
     private var promptResponses: [String: [String: Any]] = [:]
     private var collectorPolls: [String] = []
-    private var terminalEvents: [InProcessTerminalReadEvent] = []
     private var _startCollectorRequests: [String] = []
     private var _pollCollectorTimeouts: [Int32] = []
     private var _stoppedCollectorHandles: [Int64] = []
     private var _collectorDetailEvents: [(Int64, Bool)] = []
-    private var _writtenTerminalBytes: [UInt8] = []
-    private var _lastResizeCols: Int32 = 0
-    private var _lastResizeRows: Int32 = 0
-    private var _closedTerminalHandles: [Int64] = []
 
     var onCollectorStarted: (@Sendable (Int64) -> Void)?
     var sftpProvider: (@Sendable (String) throws -> Int32)?
@@ -449,16 +279,11 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
     var pollCollectorTimeouts: [Int32] { lock.withLock { _pollCollectorTimeouts } }
     var stoppedCollectorHandles: [Int64] { lock.withLock { _stoppedCollectorHandles } }
     var collectorDetailEvents: [(Int64, Bool)] { lock.withLock { _collectorDetailEvents } }
-    var writtenTerminalBytes: [UInt8] { lock.withLock { _writtenTerminalBytes } }
-    var lastResizeCols: Int32 { lock.withLock { _lastResizeCols } }
-    var lastResizeRows: Int32 { lock.withLock { _lastResizeRows } }
-    var closedTerminalHandles: [Int64] { lock.withLock { _closedTerminalHandles } }
     var promptResponseCount: Int { lock.withLock { promptResponses.count } }
 
     func lastActionPayload(_ action: String) -> [String: Any]? { lock.withLock { actions[action] } }
     func promptResponse(for id: String) -> [String: Any]? { lock.withLock { promptResponses[id] } }
     func enqueueCollectorPoll(_ json: String) { lock.withLock { collectorPolls.append(json) } }
-    func enqueueTerminalEvent(_ event: InProcessTerminalReadEvent) { lock.withLock { terminalEvents.append(event) } }
 
     func initialize(stateDirectory: String) throws {}
 
@@ -470,8 +295,6 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
         switch action {
         case "generateSSHKey":
             return #"{"ok":true,"publicKey":"ssh-ed25519 AAAATest mas@sshmon","privateKeyPEM":"PEM-BODY","privateKeyPath":"","publicKeyPath":"","fingerprint":"SHA256:InProcKeyFP","comment":"mas@sshmon"}"#
-        case "measureSSHRTT":
-            return #"{"ok":true,"serverId":"srv-1","rttMs":11,"error":""}"#
         case "syncPortForwards":
             return #"{"ok":true,"serverId":"srv-1","statuses":[{"ruleId":"r-1","state":"active","boundAddress":"127.0.0.1:5432","activeConnections":1,"error":""}]}"#
         case "listPortForwards":
@@ -549,39 +372,13 @@ private final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecke
         #"{"ok":true,"stdout":"inproc-exec-ok","stderr":"","exitCode":0,"error":""}"#
     }
 
-    func openTerminal(requestJSON: String) -> Int64 { 201 }
-
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent {
-        let next = lock.withLock { () -> InProcessTerminalReadEvent? in
-            guard !terminalEvents.isEmpty else { return nil }
-            return terminalEvents.removeFirst()
-        }
-        if let next { return next }
-        Thread.sleep(forTimeInterval: 0.02)
-        return .timeout
-    }
-
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 {
-        lock.withLock { _writtenTerminalBytes.append(contentsOf: data) }
-        return Int32(data.count)
-    }
-
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 {
-        lock.withLock { _lastResizeCols = cols; _lastResizeRows = rows }
-        return 0
-    }
-
-    func closeTerminal(handle: Int64) {
-        lock.withLock { _closedTerminalHandles.append(handle) }
-    }
-
     func openSFTPFD(requestJSON: String) throws -> Int32 {
         guard let provider = sftpProvider else { throw InProcessSSHError.bridgeError("no sftp provider") }
         return try provider(requestJSON)
     }
 }
 
-private final class InMemoryInProcessCredentials: CredentialsStoring, @unchecked Sendable {
+final class InMemoryInProcessCredentials: CredentialsStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: String] = [:]
     var count: Int { lock.withLock { storage.count } }
@@ -608,15 +405,4 @@ private final class RunnerRefBox: @unchecked Sendable {
         get { lock.withLock { _runner } }
         set { lock.withLock { _runner = newValue } }
     }
-}
-
-private final class TerminalCaptureBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var bytes: [UInt8] = []
-    private var _exitCode: Int32?
-    private var _error: String?
-    func append(_ chunk: [UInt8]) { lock.withLock { bytes.append(contentsOf: chunk) } }
-    func markClosed(code: Int32, error: String?) { lock.withLock { _exitCode = code; _error = error } }
-    var text: String { lock.withLock { String(decoding: bytes, as: UTF8.self) } }
-    var exitCode: Int32? { lock.withLock { _exitCode } }
 }

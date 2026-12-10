@@ -3,17 +3,9 @@ import Darwin
 import Foundation
 import SSHMonCore
 
-/// An authenticated transport owned by one interactive terminal. Its mux socket
-/// is private to this connection and never shared with the metric collectors.
+/// Owns the authenticated OpenSSH master for standalone SFTP and jump setup.
 public final class SSHInteractiveConnection: @unchecked Sendable {
-    public struct Launch: Sendable {
-        public let arguments: [String]
-        public let environment: [String]
-        public let credentialWarning: Bool
-    }
-
     var configuration: SSHConnectionConfiguration
-    private let needsLocaleNegotiation: Bool
     let master = Process()
     let broker: SSHAuthenticationBroker
     let server: SSHAskpassServer
@@ -26,21 +18,12 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
     var started = false
     var diagnostic = Data()
     private let errorReader = DispatchGroup()
-    let rttQueue = DispatchQueue(label: "SSHMon.SSHInteractiveRTTProbe", qos: .utility)
-    var rttProbeProcess: Process?
-    var rttProbeInput: Pipe?
-    var rttProbeOutput: Pipe?
-    var rttProbeError: Pipe?
-    var rttActiveProcessSnapshot: Process?
-
     public init(configuration: SSHConnectionConfiguration, helperURL: URL,
                 credentialStore: any CredentialsStoring = CredentialsStore(),
-                needsLocaleNegotiation: Bool = true,
                 interaction: @escaping SSHInteraction) throws {
         try SSHArguments.validate(configuration)
         guard FileManager.default.isExecutableFile(atPath: helperURL.path) else { throw SSHError.helperUnavailable }
         self.configuration = configuration
-        self.needsLocaleNegotiation = needsLocaleNegotiation
         jump = try SSHJumpTransport.make(configuration: configuration, helperURL: helperURL, credentialStore: credentialStore, interaction: interaction)
         broker = SSHAuthenticationBroker(configuration: configuration, store: credentialStore, interaction: interaction)
         server = try SSHAskpassServer(helperURL: helperURL) { [broker] in broker.handle($0) }
@@ -75,7 +58,8 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         broker.setCancellationHandler { [weak self] reason in self?.cancel(reason: reason) }
     }
 
-    public func connect() async throws -> Launch {
+    /// Opens the master and returns whether a credential could not be saved.
+    public func connect() async throws -> Bool {
         let handshakeScope = configuration.jumpChannelID.map { "jump:\($0.uuidString)" }
             ?? configuration.peerNodeID.map { "peer:\($0)" }
             ?? "direct:\(configuration.host.lowercased())"
@@ -103,7 +87,7 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
-    func authenticate() throws -> Launch {
+    func authenticate() throws -> Bool {
         do {
             let appKnownHosts = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
             SSHKnownHostsStore.ensurePrepared(at: appKnownHosts)
@@ -169,21 +153,11 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
                 if attempt < 4 { Thread.sleep(forTimeInterval: 0.015) }
             }
             guard ready, master.isRunning else { throw SSHError.connectionFailed }
-            let negotiated = needsLocaleNegotiation ? probeRemoteUTF8Locale() : nil
             let warning = !broker.persistAfterAuthentication() || jump?.credentialWarning == true
             ephemeralAgent?.stop()
             server.stopAccepting()
             broker.clearTransientSecrets()
-            return Launch(
-                arguments: SSHArguments.interactiveSession(
-                    configuration,
-                    controlPath: controlPath,
-                    remoteUTF8Locale: negotiated?.locale,
-                    bootstrapLoginShell: negotiated?.requiresBootstrap ?? false
-                ),
-                environment: Self.sanitizedInteractiveEnvironment(preferredLang: negotiated?.locale ?? "en_US.UTF-8"),
-                credentialWarning: warning
-            )
+            return warning
         } catch {
             cancel()
             _ = errorReader.wait(timeout: .now() + 0.3)
@@ -194,33 +168,6 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
             throw error
         }
     }
-
-    public static func sanitizedInteractiveEnvironment(
-        _ base: [String: String] = ProcessInfo.processInfo.environment,
-        preferredLang: String = "en_US.UTF-8"
-    ) -> [String] {
-        var environment = base
-        for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" || key.hasPrefix("LC_") || key == "LANG" {
-            environment.removeValue(forKey: key)
-        }
-        environment["SSH_ASKPASS_REQUIRE"] = "never"
-        let safeLang = isValidLocaleIdentifier(preferredLang) ? preferredLang : "en_US.UTF-8"
-        environment["LANG"] = safeLang
-        environment["TERM"] = "xterm-256color"
-        environment["COLORTERM"] = "truecolor"
-        return environment.map { "\($0.key)=\($0.value)" }
-    }
-
-    static func isValidLocaleIdentifier(_ raw: String) -> Bool {
-        guard !raw.isEmpty, raw.count <= 64 else { return false }
-        return raw.utf8.allSatisfy { byte in
-            (byte >= 0x30 && byte <= 0x39)
-                || (byte >= 0x41 && byte <= 0x5A)
-                || (byte >= 0x61 && byte <= 0x7A)
-                || byte == 0x5F || byte == 0x2D || byte == 0x2E || byte == 0x40
-        }
-    }
-
 
     func checkMasterReady() throws -> Bool {
         try checkCancellation()
@@ -256,35 +203,12 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         if stopped { throw stopReason }
     }
 
-    /// Closing a terminal owns teardown; hiding it does not end the remote shell.
     public func cancel(reason: SSHError = .cancelled) {
-        cancelInternal(reason: reason, fromDeinit: false)
-    }
-
-    private func cancelInternal(reason: SSHError, fromDeinit: Bool) {
         lock.lock()
         guard !stopped else { lock.unlock(); return }
         stopped = true; stopReason = reason
         let running = started && master.isRunning
-        let probeProc = rttActiveProcessSnapshot
-        rttActiveProcessSnapshot = nil
         lock.unlock()
-        if fromDeinit {
-            tearDownRTTProbeOnQueue()
-        } else {
-            if let probeProc, probeProc.isRunning {
-                probeProc.terminate()
-                let pid = probeProc.processIdentifier
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
-                    if probeProc.isRunning && pid > 1 {
-                        _ = Darwin.kill(pid, SIGKILL)
-                    }
-                }
-            }
-            rttQueue.async { [weak self] in
-                self?.tearDownRTTProbeOnQueue()
-            }
-        }
         broker.stop()
         ephemeralAgent?.stop()
         server.stopAccepting()
@@ -321,6 +245,41 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
         }
     }
 
+    private static func waitForProcessExit(
+        _ proc: Process,
+        timeout: TimeInterval,
+        exitSemaphore: DispatchSemaphore,
+        cancellationCheck: (() throws -> Void)? = nil
+    ) throws -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if let cancellationCheck {
+                do {
+                    try cancellationCheck()
+                } catch {
+                    proc.terminate()
+                    throw error
+                }
+            }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                break
+            }
+            let slice = cancellationCheck != nil ? min(remaining, 0.04) : remaining
+            if exitSemaphore.wait(timeout: .now() + slice) == .success {
+                return true
+            }
+        }
+        if !proc.isRunning {
+            return true
+        }
+        proc.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.2) {
+            if proc.isRunning { _ = Darwin.kill(proc.processIdentifier, SIGKILL) }
+        }
+        return false
+    }
+
     private static func requestMuxExit(controlPath: String, host: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
@@ -336,8 +295,32 @@ public final class SSHInteractiveConnection: @unchecked Sendable {
     }
 
     deinit {
-        cancelInternal(reason: .cancelled, fromDeinit: true)
-        tearDownRTTProbeOnQueue()
+        cancel()
+    }
+
+    public func makeSFTPSubsystemProcess() throws -> (process: Process, input: Pipe, output: Pipe, error: Pipe) {
+        try checkCancellation()
+        guard started, master.isRunning, FileManager.default.fileExists(atPath: controlPath) else {
+            throw SSHError.connectionFailed
+        }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+        proc.arguments = SSHArguments.sftpSubsystem(configuration, controlPath: controlPath)
+        var environment = ProcessInfo.processInfo.environment
+        for key in Array(environment.keys) where key.hasPrefix("SSHMON_ASKPASS_") || key == "SSH_ASKPASS" {
+            environment.removeValue(forKey: key)
+        }
+        environment["LC_ALL"] = "C"
+        environment["SSH_ASKPASS_REQUIRE"] = "never"
+        proc.environment = environment
+        let input = Pipe()
+        let output = Pipe()
+        let err = Pipe()
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        proc.standardInput = input
+        proc.standardOutput = output
+        proc.standardError = err
+        return (proc, input, output, err)
     }
 
     func forwardingCommand(to target: SSHConnectionConfiguration) -> String {

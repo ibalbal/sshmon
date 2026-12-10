@@ -38,40 +38,6 @@ public struct NativeSSHDeployKeyRequest: Codable, Equatable, Sendable {
     }
 }
 
-public struct NativeSSHRTTRequest: Codable, Equatable, Sendable {
-    public var serverId: String
-    public var timeoutMs: Int?
-
-    public init(serverId: String, timeoutMs: Int? = nil) {
-        self.serverId = serverId
-        self.timeoutMs = timeoutMs
-    }
-}
-
-public struct NativeSSHRTTResponse: Codable, Equatable, Sendable {
-    public var ok: Bool
-    public var serverId: String
-    public var rttMs: Int
-    public var error: String
-
-    public init(ok: Bool, serverId: String = "", rttMs: Int = 0, error: String = "") {
-        self.ok = ok
-        self.serverId = serverId
-        self.rttMs = rttMs
-        self.error = error
-    }
-
-    enum CodingKeys: String, CodingKey { case ok, serverId, rttMs, error }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
-        serverId = try c.decodeIfPresent(String.self, forKey: .serverId) ?? ""
-        rttMs = try c.decodeIfPresent(Int.self, forKey: .rttMs) ?? 0
-        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
-    }
-}
-
 public struct NativeSSHForwardsSyncRequest: Codable, Equatable, Sendable {
     public var serverId: String
     public var connection: NativeSSHConnectionPayload?
