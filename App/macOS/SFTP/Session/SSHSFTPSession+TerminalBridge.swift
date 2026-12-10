@@ -73,7 +73,7 @@ extension SSHSFTPSession {
             await task.value
         }
         guard status == .connected, (client != nil || activeTestingExternalSyncTransport != nil) else {
-            throw SFTPError.disconnected
+            throw connectionFailure ?? SFTPError.disconnected
         }
     }
 
@@ -89,7 +89,7 @@ extension SSHSFTPSession {
         do {
             try await ensureConnectedForTerminalAction()
         } catch {
-            let msg = SSHOutputSanitizer.clean(error.localizedDescription)
+            let msg = Self.presentConnectionError(error)
             errorMessage = msg
             return .failed(msg)
         }
@@ -105,7 +105,7 @@ extension SSHSFTPSession {
             entry = resolveDemoEntry(for: resolvedPath)
         } else if let activeClient = client {
             do {
-                let canonical = (try? await activeClient.realPath(resolvedPath)) ?? resolvedPath
+                let canonical = try await activeClient.realPath(resolvedPath)
                 let attrs = try await activeClient.stat(canonical, followSymlinks: true)
                 let name = (canonical as NSString).lastPathComponent
                 let kind: SFTPDirectoryEntry.Kind = attrs.isDirectory ? .directory : .regularFile
@@ -119,7 +119,7 @@ extension SSHSFTPSession {
                     modifiedAt: attrs.modificationTime
                 )
             } catch {
-                let msg = SSHOutputSanitizer.clean(error.localizedDescription)
+                let msg = Self.presentConnectionError(error)
                 errorMessage = msg
                 return .failed(msg)
             }

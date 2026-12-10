@@ -191,12 +191,9 @@ extension SSHTerminalSession {
         let created = SSHSFTPSession(
             server: server,
             isDemo: isDemo,
-            presenter: presenter,
+            connectionService: connectionDriver.service,
             jumpHost: storedJumpHost,
-            useSavedCredentials: useSavedCredentialsProvider,
-            netdURLProvider: netdURLProvider,
-            meshControlSocketProvider: meshControlSocketProvider,
-            ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
+            useSavedCredentials: useSavedCredentialsProvider
         )
         fallbackOwnedSFTPSession = created
         return created

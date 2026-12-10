@@ -49,7 +49,7 @@ extension SSHSFTPSession {
             statusMessage = "已新建文件夹「\(validName)」"
             return true
         } catch {
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return false
         }
     }
@@ -106,7 +106,7 @@ extension SSHSFTPSession {
             statusMessage = "已重命名为「\(validName)」"
             return true
         } catch {
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return false
         }
     }
@@ -147,15 +147,15 @@ extension SSHSFTPSession {
             statusMessage = "已更新「\(entry.name)」权限为 \(String(format: "%03o", parsed))"
             return true
         } catch {
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return false
         }
     }
 
     func openTextEditor(for entry: SFTPDirectoryEntry) {
         guard !entry.navigatesAsDirectory else { return }
-        if let sz = entry.size, sz > SSHSFTPClient.maxEditableTextBytes {
-            errorMessage = SFTPError.fileTooLargeForEditor(SSHSFTPClient.maxEditableTextBytes).localizedDescription
+        if let sz = entry.size, sz > SFTPStreamClient.maxEditableTextBytes {
+            errorMessage = SFTPError.fileTooLargeForEditor(SFTPStreamClient.maxEditableTextBytes).localizedDescription
             return
         }
         if isDemo {
@@ -204,7 +204,7 @@ extension SSHSFTPSession {
                     permissions: perms ?? entry.permissions
                 )
             case .failure(let error):
-                self.errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+                self.errorMessage = Self.presentConnectionError(error)
             }
         }
     }
@@ -263,7 +263,7 @@ extension SSHSFTPSession {
         } catch {
             doc.isSaving = false
             editingDocument = doc
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return false
         }
     }
@@ -309,7 +309,7 @@ extension SSHSFTPSession {
             return true
         } catch {
             await loadDirectoryInternal(path: currentPath, recordHistory: false)
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return false
         }
     }

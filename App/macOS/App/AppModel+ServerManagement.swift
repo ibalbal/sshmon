@@ -345,8 +345,7 @@ extension AppModel {
             guard !isShuttingDown else { isUpdatingServers = false; return }
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
-                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
-                try await store.resetHostTrust(configuration: channel.configuration(useSavedCredentials: false))
+                try await AirTTYHostCredentialMaintenance.shared.resetHostTrust(configuration: channel.configuration(useSavedCredentials: false))
                 channelMessage = "已清除跳板「\(cleanLabel(channel.displayName))」的旧主机指纹记录，下次连接或测试时将提示重新核对。"
             } catch {
                 channelMessage = "无法清除跳板指纹记录：\(cleanLabel(error.localizedDescription))"
@@ -415,8 +414,7 @@ extension AppModel {
             guard !isShuttingDown else { isUpdatingServers = false; return }
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
-                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
-                try await store.forgetSavedCredentials(configuration: channel.configuration(useSavedCredentials: false))
+                try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: channel.configuration(useSavedCredentials: false))
                 channelMessage = "已删除“\(cleanLabel(channel.displayName))”保存的跳板凭据。下次连接需重新输入。"
             } catch {
                 channelMessage = "无法删除“\(cleanLabel(channel.displayName))”的凭据，请在钥匙串访问中检查权限后重试。"
@@ -438,8 +436,7 @@ extension AppModel {
         isUpdatingServers = true
         Task {
             do {
-                let store = SSHCoordinator(helperURL: SSHAppSupport.helperURL() ?? Bundle.main.bundleURL)
-                try await store.forgetSavedCredentials(configuration: channel.configuration())
+                try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: channel.configuration())
                 jumpChannels.removeAll { $0.id == channel.id }
                 persistJumpChannels()
                 channelMessage = "通道及其保存的凭据已删除。"

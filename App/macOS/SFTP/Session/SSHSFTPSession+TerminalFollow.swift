@@ -48,7 +48,8 @@ extension SSHSFTPSession {
 
     func followTerminalPath(silentIfUnavailable: Bool = false) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.isDemo || self.status == .connected || !silentIfUnavailable else { return }
+            let generation = self.generation
             guard let terminal = self.activeTerminalProvider?() else {
                 if silentIfUnavailable {
                     self.statusMessage = "已开启跟随（打开终端后自动同步目录）"
@@ -78,6 +79,7 @@ extension SSHSFTPSession {
                 }
                 return
             }
+            guard self.generation == generation, self.status != .failed else { return }
             let resolved = self.resolveTerminalPathCandidate(directory)
             self.errorMessage = ""
             self.statusMessage = self.autoFollowTerminal ? "跟随中：\(resolved)" : "已同步终端路径：\(resolved)"
@@ -86,7 +88,7 @@ extension SSHSFTPSession {
     }
 
     func handleTerminalDirectoryChanged(_ path: String, verified: Bool = true) {
-        guard autoFollowTerminal, isPresented, !path.isEmpty else { return }
+        guard autoFollowTerminal, isPresented, isDemo || status == .connected, !path.isEmpty else { return }
         let resolved = resolveTerminalPathCandidate(path)
         guard !resolved.isEmpty, resolved != currentPath else { return }
         if isDemo || verified {
@@ -105,15 +107,17 @@ extension SSHSFTPSession {
         directoryToken = token
         directoryTask = Task { [weak self] in
             guard let self else { return }
-            guard let rawCanonical = try? await activeClient.realPath(resolved),
-                  let canonical = try? await self.canonicalizedLockedDirectory(rawCanonical, client: activeClient),
-                  let attrs = try? await activeClient.stat(canonical, followSymlinks: true),
-                  attrs.isDirectory,
-                  !Task.isCancelled,
-                  self.directoryToken == token,
-                  canonical != self.currentPath else {
+            let canonical: String
+            do {
+                let rawCanonical = try await activeClient.realPath(resolved)
+                canonical = try await self.canonicalizedLockedDirectory(rawCanonical, client: activeClient)
+                let attrs = try await activeClient.stat(canonical, followSymlinks: true)
+                guard attrs.isDirectory else { return }
+            } catch {
+                // A heuristic terminal path may not exist. The connection observer handles stream errors.
                 return
             }
+            guard !Task.isCancelled, self.directoryToken == token, canonical != self.currentPath else { return }
             self.statusMessage = "跟随中：\(canonical)"
             self.activeTerminalProvider?()?.recordSyncedDirectoryFromSFTP(canonical)
             await self.loadDirectoryInternal(path: canonical, recordHistory: true, token: token)

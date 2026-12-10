@@ -54,11 +54,6 @@ final class HostConnectionState {
             if hostKeyChanged != oldValue { onLowFrequencyChange?() }
         }
     }
-    var isWaitingToRetry = false {
-        didSet {
-            if isWaitingToRetry != oldValue { onLowFrequencyChange?() }
-        }
-    }
     var alertMessage = "" {
         didSet {
             if alertMessage != oldValue { onLowFrequencyChange?() }

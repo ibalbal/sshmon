@@ -93,7 +93,7 @@ extension SSHSFTPPane {
             Button("快速预览 (空格)") {
                 session.toggleQuickLook(for: entry)
             }
-            if (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes {
+            if (entry.size ?? 0) <= SFTPStreamClient.maxEditableTextBytes {
                 Button("快速查看 / 编辑文本…") {
                     session.openTextEditor(for: entry)
                 }

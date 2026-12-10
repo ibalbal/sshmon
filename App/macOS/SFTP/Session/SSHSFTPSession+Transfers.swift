@@ -65,7 +65,15 @@ extension SSHSFTPSession {
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let remoteItems = (try? await activeClient.listDirectory(remoteDir)) ?? []
+            let remoteItems: [SFTPDirectoryEntry]
+            do {
+                remoteItems = try await activeClient.listDirectory(remoteDir)
+            } catch {
+                guard self.client === activeClient else { return }
+                self.errorMessage = Self.presentConnectionError(error)
+                return
+            }
+            guard self.client === activeClient else { return }
             let existingNames = Set(remoteItems.map(\.name))
             let conflicts = validURLs.map(\.lastPathComponent).filter { existingNames.contains($0) }
             if !conflicts.isEmpty {
@@ -224,7 +232,7 @@ extension SSHSFTPSession {
                             }
                         }
                         await MainActor.run { [weak self] in
-                            guard let self else { return }
+                            guard let self, self.runningTransferTasks[itemID] != nil else { return }
                             self.finishTransfer(id: itemID, state: .completed(localURL: url), error: nil)
                             self.statusMessage = "上传完成：\(displayName)"
                             if self.currentPath == remoteDir {

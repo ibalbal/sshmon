@@ -209,10 +209,12 @@ struct SSHSFTPPane: View {
                         .lineLimit(3)
                         .padding(.horizontal, 16)
                 }
-                Button("重新连接") { session.start() }
-                    .buttonStyle(.bordered)
-                    .tint(MonitorColor.mint)
-                    .controlSize(.small)
+                if session.canReconnect {
+                    Button("重新连接") { session.start() }
+                        .buttonStyle(.bordered)
+                        .tint(MonitorColor.mint)
+                        .controlSize(.small)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 

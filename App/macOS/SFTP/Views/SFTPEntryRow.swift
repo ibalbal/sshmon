@@ -21,7 +21,7 @@ struct SFTPEntryRow: View {
     @State private var folderDropTargeted = false
 
     private var canQuickEdit: Bool {
-        !entry.navigatesAsDirectory && (entry.size ?? 0) <= SSHSFTPClient.maxEditableTextBytes
+        !entry.navigatesAsDirectory && (entry.size ?? 0) <= SFTPStreamClient.maxEditableTextBytes
     }
 
     var body: some View {

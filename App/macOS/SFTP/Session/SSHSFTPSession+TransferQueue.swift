@@ -91,7 +91,7 @@ extension SSHSFTPSession {
                         }
                     }
                     await MainActor.run { [weak self] in
-                        guard let self else { return }
+                        guard let self, self.runningTransferTasks[itemID] != nil else { return }
                         self.finishTransfer(id: itemID, state: .completed(localURL: destinationURL), error: nil)
                         self.statusMessage = "已下载：\(entry.name)"
                     }
@@ -115,6 +115,7 @@ extension SSHSFTPSession {
     }
 
     func pumpTransferQueue() {
+        guard status == .connected, client?.isConnected == true else { return }
         while runningTransferTasks.count < Self.maxConcurrentTransfers, !queuedTransferJobs.isEmpty {
             let nextJob = queuedTransferJobs.removeFirst()
             guard let idx = transfers.firstIndex(where: { $0.id == nextJob.id }),
@@ -132,12 +133,13 @@ extension SSHSFTPSession {
     }
 
     func handleTransferTaskError(id: UUID, error: Error) {
+        guard runningTransferTasks[id] != nil else { return }
         if case SFTPError.cancelled = error {
             finishTransfer(id: id, state: .cancelled, error: SFTPError.cancelled)
         } else if error is CancellationError {
             finishTransfer(id: id, state: .cancelled, error: SFTPError.cancelled)
         } else {
-            let clean = SSHOutputSanitizer.clean(error.localizedDescription)
+            let clean = Self.presentConnectionError(error)
             finishTransfer(id: id, state: .failed(clean), error: error)
             errorMessage = clean
         }
@@ -218,7 +220,7 @@ extension SSHSFTPSession {
     }
 
     func finishTransfer(id: UUID, state: TransferItem.State, error: Error?) {
-        runningTransferTasks.removeValue(forKey: id)
+        guard runningTransferTasks.removeValue(forKey: id) != nil else { return }
         let callback = runningTransferCallbacks.removeValue(forKey: id)
         if let idx = transfers.firstIndex(where: { $0.id == id }) {
             if case .completed = state, let total = transfers[idx].totalBytes {

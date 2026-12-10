@@ -307,19 +307,11 @@ extension AppModel {
             sessionKey: key,
             server: state.server,
             isDemo: isDemo,
-            presenter: presenter,
+            connectionService: connectionService,
             jumpHost: jumpChannel(for: state.server),
             rootAnchorPath: rootAnchorPath,
             isLockedToRoot: isLockedToRoot,
-            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
-            netdURLProvider: { SSHAppSupport.netdURL() },
-            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
-            ensureMeshDaemonReady: { [weak self] in
-                await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            },
-            restartMeshDaemon: { [weak self] in
-                await self?.meshController.restartDaemonForBridgeUpgrade() ?? false
-            }
+            useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true }
         )
         created.didConnect = { [weak self] in self?.start(hostID, automatic: true, reveal: false) }
         created.activeTerminalProvider = { [weak self] in

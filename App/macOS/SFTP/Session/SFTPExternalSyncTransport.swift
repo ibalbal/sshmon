@@ -9,9 +9,3 @@ protocol SFTPExternalSyncTransport: AnyObject {
     func applyPermissions(_ permissions: UInt32, remotePath: String) async throws
     func close()
 }
-
-extension SFTPExternalSyncTransport {
-    func downloadExternallyEdited(remotePath: String, expectedSize: UInt64?, localURL: URL) async throws {
-        throw SFTPError.disconnected
-    }
-}

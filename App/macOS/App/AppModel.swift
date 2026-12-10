@@ -315,7 +315,7 @@ final class AppModel {
         state.persistenceWarning = services.persistenceWarning
         let connection = ConnectionController(
             model: state,
-            presenter: presenter,
+            service: connectionService,
             onPortForwardStatusesChanged: { [weak self] serverID, statuses in
                 self?.portForwardStatusesByServer[serverID] = statuses
             }
@@ -329,9 +329,6 @@ final class AppModel {
         }
         state.netdURLProvider = { SSHAppSupport.netdURL() }
         state.meshControlSocketProvider = { [weak self] in self?.meshController.controlSocketPath }
-        state.ensureMeshDaemonReady = { [weak self] in
-            await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-        }
         state.sshBypassTUNProvider = { [weak self] in
             self?.services.options.sshBypassTUNEnabled ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
         }

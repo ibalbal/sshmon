@@ -3,7 +3,7 @@ import SSHMonCore
 import SSHMonSSHMac
 
 extension SSHSFTPSession {
-    // MARK: - Staging Download & External Sync Reconnect Transport
+    // MARK: - Staging Download & External Sync Transport
 
     func downloadFileForStaging(
         _ entry: SFTPDirectoryEntry,
@@ -45,14 +45,15 @@ extension SSHSFTPSession {
             return
         }
 
-        guard status == .connected, let activeClient = client, activeClient.isConnected else {
-            throw SFTPError.disconnected
+        guard status == .connected, let activeClient = client else {
+            throw connectionFailure ?? SFTPError.disconnected
         }
 
-        var resolvedExpectedSize = entry.size
-        if resolvedExpectedSize == nil,
-           let attrs = try? await activeClient.stat(entry.path, followSymlinks: true) {
-            resolvedExpectedSize = attrs.size
+        let resolvedExpectedSize: UInt64?
+        if let size = entry.size {
+            resolvedExpectedSize = size
+        } else {
+            resolvedExpectedSize = try await activeClient.stat(entry.path, followSymlinks: true).size
         }
         if let resolvedExpectedSize, resolvedExpectedSize > maxBytes {
             throw oversizeError
@@ -83,62 +84,13 @@ extension SSHSFTPSession {
         }
     }
 
-    func ensureConnectedClientForExternalSync() async throws -> SSHSFTPClient {
-        if status == .connected, let activeClient = client, activeClient.isConnected {
-            return activeClient
+    func externalSyncTransport() throws -> any SFTPExternalSyncTransport {
+        if let testTransport = activeTestingExternalSyncTransport, testTransport.isConnected {
+            return testTransport
         }
-        guard !isDemo, status != .unsupported else {
-            throw SFTPError.disconnected
+        guard status == .connected, let activeClient = client else {
+            throw connectionFailure ?? SFTPError.disconnected
         }
-        if status != .connecting {
-            start()
-        }
-        await connectTask?.value
-        try Task.checkCancellation()
-        guard status == .connected, let activeClient = client, activeClient.isConnected else {
-            throw SFTPError.disconnected
-        }
-        return activeClient
-    }
-
-    func ensureExternalSyncTransport() async throws -> any SFTPExternalSyncTransport {
-        if let overrideConnect = externalSyncTransportConnectOverride {
-            if status == .connected,
-               let active = activeTestingExternalSyncTransport,
-               active.isConnected {
-                return active
-            }
-            guard !isDemo, status != .unsupported else {
-                throw SFTPError.disconnected
-            }
-            stopClientOnly()
-            status = .connecting
-            do {
-                let connected = try await overrideConnect()
-                try Task.checkCancellation()
-                guard connected.isConnected else {
-                    status = .failed
-                    throw SFTPError.disconnected
-                }
-                activeTestingExternalSyncTransport = connected
-                status = .connected
-                return connected
-            } catch {
-                activeTestingExternalSyncTransport?.close()
-                activeTestingExternalSyncTransport = nil
-                status = .failed
-                throw error
-            }
-        }
-        let activeClient = try await ensureConnectedClientForExternalSync()
         return LiveSFTPExternalSyncTransport(client: activeClient)
-    }
-
-    static func isDisconnectedUploadFailure(_ error: Error, transportIsConnected: Bool) -> Bool {
-        if error is CancellationError { return false }
-        if case SFTPError.cancelled = error { return false }
-        if !transportIsConnected { return true }
-        if case SFTPError.disconnected = error { return true }
-        return false
     }
 }

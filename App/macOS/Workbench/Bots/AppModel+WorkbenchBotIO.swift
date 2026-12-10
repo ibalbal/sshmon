@@ -135,6 +135,9 @@ extension AppModel {
         guard let hostState = states[nodeID] else {
             throw SSHError.localPreparationFailed("未找到目标远端节点，请检查节点配置。")
         }
+        guard let connectionService else {
+            throw AirTTYConnError(code: .daemonUnavailable, message: "连接服务不可用。", stage: .channel)
+        }
         let server = hostState.server
         let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
         let clientInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
@@ -154,11 +157,8 @@ extension AppModel {
             meshControlSocket: meshSocket,
             bypassTUN: bypassTUN
         )
-        let helper = SSHAppSupport.helperURL() ?? Bundle.main.bundleURL
-        let coordinator = SSHCoordinator(helperURL: helper, credentialStore: CredentialsStore(allowInteraction: false))
-        let result = try await coordinator.run(configuration: config, script: script, timeout: timeout) { _ in
-            .requireUserInteraction
-        }
+        let coordinator = SSHCoordinator(service: connectionService)
+        let result = try await coordinator.run(configuration: config, script: script, timeout: timeout, interactive: false)
         return (result.standardOutput, result.standardError, result.exitCode)
     }
 

@@ -17,19 +17,6 @@ struct PanelFooterTimestamp: View {
             TimelineView(.periodic(from: .now, by: 2.0)) { context in
                 liveLabel(at: context.date)
             }
-        } else if model.isWaitingToRetry {
-            HStack(spacing: 4) {
-                Text(model.connectionMessage)
-                    .foregroundStyle(MonitorColor.copper)
-                    .truncationMode(.tail)
-                    .help(model.connectionMessage)
-                Button("重试") { model.connectSelected?() }
-                    .buttonStyle(.plain)
-                    .underline()
-                    .foregroundStyle(MonitorColor.mint)
-                    .fixedSize()
-                    .help("立即重新连接")
-            }
         } else if model.connecting {
             Text("连接中…")
                 .foregroundStyle(MonitorColor.secondary)

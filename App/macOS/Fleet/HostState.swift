@@ -21,7 +21,6 @@ final class HostState {
     @ObservationIgnored var jumpHostProvider: (() -> SSHJumpChannel?)?
     @ObservationIgnored var netdURLProvider: (() -> URL?)?
     @ObservationIgnored var meshControlSocketProvider: (() -> String?)?
-    @ObservationIgnored var ensureMeshDaemonReady: (() async -> Bool)?
     @ObservationIgnored var sshBypassTUNProvider: (() -> Bool)?
     @ObservationIgnored var showHost: ((UUID) -> Void)?
     @ObservationIgnored var isDetailVisible = false
@@ -117,10 +116,6 @@ final class HostState {
     var hostKeyChanged: Bool {
         get { recordLegacyAccessIfNeeded(); return connectionState.hostKeyChanged }
         set { connectionState.hostKeyChanged = newValue }
-    }
-    var isWaitingToRetry: Bool {
-        get { recordLegacyAccessIfNeeded(); return connectionState.isWaitingToRetry }
-        set { connectionState.isWaitingToRetry = newValue }
     }
     var storedHistory: [HistoryChartPoint] {
         get { recordLegacyAccessIfNeeded(); return connectionState.storedHistory }
@@ -239,7 +234,6 @@ final class HostState {
         connecting = true
         isMonitoring = false
         liveRTTMillis = nil
-        if isWaitingToRetry { isWaitingToRetry = false }
         if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "正在连接组网节点" : "正在连接 SSH"
         diagnostic = ""
@@ -258,7 +252,6 @@ final class HostState {
         if lastChecked != nextChecked { lastChecked = nextChecked }
         if connecting { connecting = false }
         if !isMonitoring { isMonitoring = true }
-        if isWaitingToRetry { isWaitingToRetry = false }
         let liveLabel = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "组网直连 · 实时" : "SSH · 实时"
         if connectionMessage != liveLabel { connectionMessage = liveLabel }
         let currentNetwork = value.networks.first(where: { $0.name == networkName })
@@ -317,7 +310,6 @@ final class HostState {
         connecting = false
         isMonitoring = false
         liveRTTMillis = nil
-        if isWaitingToRetry { isWaitingToRetry = false }
         connectionStateDidChange?(server.id)
     }
 

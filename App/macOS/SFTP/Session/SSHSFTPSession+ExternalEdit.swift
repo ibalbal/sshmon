@@ -52,7 +52,7 @@ extension SSHSFTPSession {
             return item
         } catch {
             statusMessage = ""
-            errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+            errorMessage = Self.presentConnectionError(error)
             return nil
         }
     }
@@ -139,25 +139,11 @@ extension SSHSFTPSession {
             syncSystemSleepAssertion()
         }
 
-        var transport = try await ensureExternalSyncTransport()
-        syncSystemSleepAssertion()
-        do {
-            try await transport.uploadExternallyEdited(localURL: localURL, remotePath: entry.path)
-        } catch {
-            guard Self.isDisconnectedUploadFailure(error, transportIsConnected: transport.isConnected) else {
-                throw error
-            }
-            stopClientOnly()
-            if status == .connected {
-                status = .idle
-            }
-            transport = try await ensureExternalSyncTransport()
-            syncSystemSleepAssertion()
-            try await transport.uploadExternallyEdited(localURL: localURL, remotePath: entry.path)
-        }
+        let transport = try externalSyncTransport()
+        try await transport.uploadExternallyEdited(localURL: localURL, remotePath: entry.path)
 
         if let perms = entry.permissions {
-            try? await transport.applyPermissions(perms & 0o7777, remotePath: entry.path)
+            try await transport.applyPermissions(perms & 0o7777, remotePath: entry.path)
         }
         if SFTPPath.normalize(currentPath) == parentDir, client != nil {
             await loadDirectoryInternal(path: currentPath, recordHistory: false)

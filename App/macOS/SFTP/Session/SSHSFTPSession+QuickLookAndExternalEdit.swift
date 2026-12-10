@@ -56,7 +56,7 @@ extension SSHSFTPSession {
             onError: { [weak self] error in
                 guard let self else { return }
                 self.statusMessage = previousStatus
-                self.errorMessage = SSHOutputSanitizer.clean(error.localizedDescription)
+                self.errorMessage = Self.presentConnectionError(error)
             }
         )
         if staged != nil {

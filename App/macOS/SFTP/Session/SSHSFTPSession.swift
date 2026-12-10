@@ -16,13 +16,9 @@ final class SSHSFTPSession: Identifiable {
     let sessionKey: SFTPSessionKey
     let server: ServerDefinition
     let isDemo: Bool
-    @ObservationIgnored let presenter: AuthenticationPresenter
+    @ObservationIgnored let connectionService: (any ConnectionService)?
     let jumpHost: SSHJumpChannel?
     @ObservationIgnored let useSavedCredentials: () -> Bool
-    @ObservationIgnored let netdURLProvider: () -> URL?
-    @ObservationIgnored let meshControlSocketProvider: () -> String?
-    @ObservationIgnored let ensureMeshDaemonReady: () async -> Bool
-    @ObservationIgnored let restartMeshDaemon: () async -> Bool
 
     var status: Status = .idle
     var currentPath: String = "/"
@@ -67,12 +63,11 @@ final class SSHSFTPSession: Identifiable {
     @ObservationIgnored var activeTerminalProvider: (() -> SSHTerminalSession?)?
     @ObservationIgnored var openTerminalAction: (() -> Void)?
 
-    @ObservationIgnored let authenticationScope = UUID()
     @ObservationIgnored let sleepAssertion = SystemSleepAssertionHolder()
-    @ObservationIgnored var client: SSHSFTPClient?
-    @ObservationIgnored var externalSyncTransportConnectOverride: (@MainActor () async throws -> any SFTPExternalSyncTransport)?
+    @ObservationIgnored var client: SFTPStreamClient?
     @ObservationIgnored var activeTestingExternalSyncTransport: (any SFTPExternalSyncTransport)?
-    var usesSharedTerminalMux = false
+    @ObservationIgnored var connectionFailure: (any Error)?
+    @ObservationIgnored var endObserver: Task<Void, Never>?
     @ObservationIgnored var connectTask: Task<Void, Never>?
     @ObservationIgnored var directoryTask: Task<Void, Never>?
     @ObservationIgnored var directoryToken = UUID()
@@ -88,6 +83,11 @@ final class SSHSFTPSession: Identifiable {
     @ObservationIgnored var demoFileSystem: [String: [SFTPDirectoryEntry]] = [:]
     @ObservationIgnored var demoTextContents: [String: String] = [:]
     @ObservationIgnored var demoBinaryContents: [String: Data] = [:]
+
+    var canReconnect: Bool {
+        guard let error = connectionFailure as? AirTTYConnError else { return true }
+        return error.reason == nil && error.code != .policyDenied && error.code != .daemonRejected
+    }
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
     var canGoBack: Bool { !backHistory.isEmpty }
@@ -144,9 +144,9 @@ final class SSHSFTPSession: Identifiable {
 
     /// Resolves `path` via remote `REALPATH`. When `isLockedToRoot` is enabled, fails closed if
     /// either the anchor or target cannot be canonicalized or escapes `canonicalAnchor`.
-    func canonicalizedLockedDirectory(_ path: String, client activeClient: SSHSFTPClient) async throws -> String {
+    func canonicalizedLockedDirectory(_ path: String, client activeClient: SFTPStreamClient) async throws -> String {
         guard let anchorRaw = effectiveRootAnchorPath else {
-            return (try? await activeClient.realPath(path)) ?? SFTPPath.normalize(path)
+            return try await activeClient.realPath(path)
         }
         let canonicalAnchor = try await activeClient.realPath(anchorRaw)
         let canonicalTarget = try await activeClient.realPath(path)
@@ -161,29 +161,21 @@ final class SSHSFTPSession: Identifiable {
         sessionKey: SFTPSessionKey? = nil,
         server: ServerDefinition,
         isDemo: Bool,
-        presenter: AuthenticationPresenter,
+        connectionService: (any ConnectionService)? = nil,
         jumpHost: SSHJumpChannel? = nil,
         rootAnchorPath: String? = nil,
         isLockedToRoot: Bool = false,
-        useSavedCredentials: @escaping () -> Bool = { true },
-        netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
-        meshControlSocketProvider: @escaping () -> String? = { nil },
-        ensureMeshDaemonReady: @escaping () async -> Bool = { true },
-        restartMeshDaemon: @escaping () async -> Bool = { false }
+        useSavedCredentials: @escaping () -> Bool = { true }
     ) {
         self.id = id
         self.sessionKey = sessionKey ?? .host(server.id)
         self.server = server
         self.isDemo = isDemo
-        self.presenter = presenter
+        self.connectionService = connectionService
         self.jumpHost = jumpHost
         self.rootAnchorPath = rootAnchorPath.map(SFTPPath.normalize)
         self.isLockedToRoot = isLockedToRoot
         self.useSavedCredentials = useSavedCredentials
-        self.netdURLProvider = netdURLProvider
-        self.meshControlSocketProvider = meshControlSocketProvider
-        self.ensureMeshDaemonReady = ensureMeshDaemonReady
-        self.restartMeshDaemon = restartMeshDaemon
         self.showHiddenFiles = isDemo ? false : UserDefaults.standard.bool(forKey: Self.showHiddenKey)
         self.autoFollowTerminal = isDemo ? false : UserDefaults.standard.bool(forKey: Self.autoFollowKey)
         self.quickLookController = SFTPQuickLookController(sessionID: id)
@@ -214,7 +206,7 @@ final class SSHSFTPSession: Identifiable {
         case .connecting: return "正在连接…"
         case .connected:
             if isPeerDirect { return "直连 SFTP 已连接" }
-            return usesSharedTerminalMux ? "SFTP · 共享终端通道" : "SFTP 已连接"
+            return "SFTP 已连接"
         case .failed: return "连接失败"
         case .unsupported: return "暂不支持"
         }
@@ -258,9 +250,10 @@ final class SSHSFTPSession: Identifiable {
         }
     }
 
-    func attachConnectedClientForTesting(_ testClient: SSHSFTPClient, currentDirectory: String = "/") async {
+    func attachConnectedClientForTesting(_ testClient: SFTPStreamClient, currentDirectory: String = "/") async {
         stopClientOnly()
         client = testClient
+        observeEnd(of: testClient)
         status = .connected
         hasInitializedPath = true
         await loadDirectoryInternal(path: currentDirectory, recordHistory: false)

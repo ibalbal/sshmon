@@ -1,16 +1,20 @@
 import Foundation
-import SSHMonSSHMac
+import SSHMonCore
 
 @MainActor
 final class LiveSFTPExternalSyncTransport: SFTPExternalSyncTransport {
-    let client: SSHSFTPClient
+    let client: SFTPStreamClient
 
-    init(client: SSHSFTPClient) {
+    init(client: SFTPStreamClient) {
         self.client = client
     }
 
     var isConnected: Bool {
         client.isConnected
+    }
+
+    func downloadExternallyEdited(remotePath: String, expectedSize: UInt64?, localURL: URL) async throws {
+        try await client.downloadFile(remotePath: remotePath, expectedSize: expectedSize, localURL: localURL)
     }
 
     func uploadExternallyEdited(localURL: URL, remotePath: String) async throws {
