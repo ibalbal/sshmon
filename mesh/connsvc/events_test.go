@@ -75,6 +75,24 @@ func TestSSEReplaysAfterLastEventID(t *testing.T) {
 	}
 }
 
+func TestSSESameEpochResponseHeaderWithoutReplay(t *testing.T) {
+	svc, server := newEventTestServer(t)
+	first := openEventTestStream(t, server)
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "first", State: conn.SessionStateConnecting})
+	first.next(t)
+	lastID := first.cursor
+	first.close()
+
+	resumed := openEventStreamWithCursor(t, server, lastID)
+	if resumed.epoch != lastID.epoch {
+		t.Fatalf("response epoch = %q, want %q", resumed.epoch, lastID.epoch)
+	}
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "second", State: conn.SessionStateConnecting})
+	if got := resumed.next(t); got.kind != conn.SSEEventState || got.id != lastID.seq+1 {
+		t.Fatalf("first live event after empty replay = %+v", got)
+	}
+}
+
 func TestSSEExpiredLastEventIDReplaysSnapshot(t *testing.T) {
 	svc, server := newEventTestServer(t)
 	initial := openEventTestStream(t, server)
@@ -286,6 +304,7 @@ func TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher(t *testing.T)
 type eventTestStream struct {
 	scanner    *bufio.Scanner
 	close      func() error
+	epoch      string
 	cursor     eventCursor
 	inSnapshot bool
 }
@@ -329,7 +348,11 @@ func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eve
 	if resp.StatusCode != http.StatusOK || err != nil || contentType != "text/event-stream" {
 		t.Fatalf("SSE response = %s, Content-Type %q", resp.Status, resp.Header.Get("Content-Type"))
 	}
-	return &eventTestStream{scanner: bufio.NewScanner(resp.Body), close: resp.Body.Close}
+	epoch := resp.Header.Get("AirTTY-Event-Epoch")
+	if epoch == "" {
+		t.Fatal("SSE response omitted AirTTY-Event-Epoch")
+	}
+	return &eventTestStream{scanner: bufio.NewScanner(resp.Body), close: resp.Body.Close, epoch: epoch}
 }
 
 func (s *eventTestStream) next(t *testing.T) serviceEvent {
@@ -344,8 +367,8 @@ func (s *eventTestStream) next(t *testing.T) serviceEvent {
 			t.Fatalf("malformed SSE ID line: %q", line)
 		}
 		cursor := parseEventCursor(rawID)
-		if cursor.epoch == "" || (s.cursor.epoch != "" && cursor.epoch != s.cursor.epoch) {
-			t.Fatalf("invalid SSE ID %q after %v", rawID, s.cursor)
+		if cursor.epoch != s.epoch {
+			t.Fatalf("SSE ID %q does not match response epoch %q", rawID, s.epoch)
 		}
 		kind := conn.SSEEventType(s.field(t, "event: "))
 		if !kind.Valid() {

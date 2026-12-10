@@ -49,6 +49,7 @@ func (s *Service) handleEvents(w http.ResponseWriter, r *http.Request) {
 	controller := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("AirTTY-Event-Epoch", s.events.epoch)
 	w.WriteHeader(http.StatusOK)
 	if !writeSSE(w, controller, "") {
 		return
