@@ -31,9 +31,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
-        guard let code = Self(rawValue: raw),
-              decoder.userInfo[AirTTYConnectionJSON.wireInput] == nil
-                || (code != .daemonUnavailable && code != .daemonRejected) else {
+        guard let code = Self(rawValue: raw), code != .daemonUnavailable, code != .daemonRejected else {
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid connection error code: \(raw)")
         }
         self = code
@@ -171,14 +169,6 @@ public struct AirTTYReconnectPolicy: Codable, Hashable, Sendable, Equatable {
 
 /// 连接层契约统一的 JSON 编解码工厂（兼容 Go `time.Time` RFC3339 与 RFC3339Nano）。
 public enum AirTTYConnectionJSON {
-    fileprivate static let wireInput = CodingUserInfoKey(rawValue: "airtty.connection.wireInput")!
-
-    static func makeWireDecoder() -> JSONDecoder {
-        let decoder = makeDecoder()
-        decoder.userInfo[wireInput] = true
-        return decoder
-    }
-
     public static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in

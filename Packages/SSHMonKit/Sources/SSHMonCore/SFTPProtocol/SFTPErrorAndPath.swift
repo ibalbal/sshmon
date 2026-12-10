@@ -6,9 +6,6 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
     case remoteStatus(code: UInt32, message: String)
     case localFileError(String)
     case invalidFileName(String)
-    case unsupportedPeerDirect
-    case localMeshDaemonOutdated
-    case peerDirectFailed(String)
     case fileTooLargeForEditor(UInt64)
     case binaryFileNotEditable
     case cancelled
@@ -39,12 +36,6 @@ public enum SFTPError: Error, LocalizedError, Equatable, Sendable {
             return "本地文件读写失败：\(detail)"
         case .invalidFileName(let reason):
             return reason
-        case .unsupportedPeerDirect:
-            return "当前节点暂不支持 SFTP 文件通道。"
-        case .localMeshDaemonOutdated:
-            return "本地组网守护进程版本较旧（缺少 SFTP 桥接接口），请重启 SSH Mon 自动升级组件后再试。"
-        case .peerDirectFailed(let detail):
-            return detail
         case .fileTooLargeForEditor(let limit):
             return "文件超过在线快速编辑上限（\(limit / 1024) KiB），请下载到本地编辑。"
         case .binaryFileNotEditable:

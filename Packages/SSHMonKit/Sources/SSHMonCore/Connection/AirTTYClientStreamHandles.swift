@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 final class AirTTYClientExec: ExecHandle, Sendable {
     let sessionID: String
@@ -12,7 +13,7 @@ final class AirTTYClientExec: ExecHandle, Sendable {
         self.wire = wire
         self.sessionID = sessionID
         self.route = route
-        // Go caps combined stdout and stderr at 4 MiB. Independent buffers let callers drain either first.
+        // Go caps combined stdout and stderr. Independent buffers let callers drain either first.
         let (stdout, out) = AsyncStream<Data>.makeStream()
         let (stderr, err) = AsyncStream<Data>.makeStream()
         self.stdout = stdout
@@ -91,65 +92,73 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
     private enum Line {
         case route(AirTTYRoute)
         case metrics(String)
-        case error(String, AirTTYConnError)
+    }
+
+    private final class Input: Sendable {
+        private let channel: OSAllocatedUnfairLock<AirTTYHTTPResponse?>
+
+        init(_ wire: AirTTYHTTPResponse) {
+            channel = OSAllocatedUnfairLock(initialState: wire)
+        }
+
+        private var wire: AirTTYHTTPResponse? { channel.withLock { $0 } }
+
+        func nextLine() async throws -> String? {
+            guard let active = wire else { return nil }
+            do {
+                while true {
+                    try Task.checkCancellation()
+                    let line = try await AirTTYClientMonitor.read(on: active)
+                    guard wire != nil else { return nil }
+                    if case .metrics(let text) = line { return text }
+                }
+            } catch {
+                // An explicit close interrupts the socket read and ends the stream normally.
+                guard close() else { return nil }
+                throw AirTTYConnectionHTTP.connectionError(error)
+            }
+        }
+
+        func setDetailActive(_ active: Bool) async throws {
+            do {
+                guard let wire else { throw AirTTYSocketError.unavailable }
+                try await wire.write(Data((active ? "detail\n" : "basic\n").utf8))
+            } catch {
+                throw AirTTYConnectionHTTP.connectionError(error)
+            }
+        }
+
+        @discardableResult
+        func close() -> Bool {
+            let wire = channel.withLock { wire in
+                defer { wire = nil }
+                return wire
+            }
+            wire?.close()
+            return wire != nil
+        }
     }
 
     let sessionID: String
     let route: AirTTYRoute
-    let lines: AsyncStream<String>
-    private let wire: AirTTYHTTPResponse
-    private let reader: Task<Void, Never>
-    private let buffer: AirTTYStreamBuffer<String>
+    let lines: AsyncThrowingStream<String, any Error>
+    private let input: Input
 
     init(wire: AirTTYHTTPResponse, sessionID: String, route: AirTTYRoute) {
-        self.wire = wire
         self.sessionID = sessionID
         self.route = route
-        let buffer = AirTTYStreamBuffer<String>(capacity: 16)
-        self.buffer = buffer
-        lines = buffer.stream()
-        reader = Task {
-            defer { wire.close() }
-            do {
-                try await Self.readLines(on: wire, buffer: buffer)
-            } catch {
-                if !Task.isCancelled,
-                   let failure = AirTTYConnectionHTTP.connectionError(error) as? AirTTYConnError,
-                   let payload = try? AirTTYConnectionJSON.makeEncoder().encode(AirTTYMonitorErrorMessage(error: failure)) {
-                    let line = AirTTYConnectionWireConstants.monitorLinePrefix + String(decoding: payload, as: UTF8.self)
-                    await buffer.append(line)
-                }
-            }
-            await buffer.finish()
-        }
+        let input = Input(wire)
+        self.input = input
+        lines = AsyncThrowingStream(unfolding: { try await input.nextLine() })
     }
 
-    deinit {
-        reader.cancel()
-        wire.close()
-        let buffer = self.buffer
-        Task { await buffer.finish() }
-    }
+    deinit { input.close() }
 
     static func start(on wire: AirTTYHTTPResponse) async throws -> AirTTYRoute {
         switch try await read(on: wire) {
         case .route(let route): return route
-        case .error(_, let failure): throw failure
         case .metrics:
             throw AirTTYConnectionHTTP.protocolError("Monitor stream did not start with a route")
-        }
-    }
-
-    private static func readLines(on wire: AirTTYHTTPResponse, buffer: AirTTYStreamBuffer<String>) async throws {
-        while await buffer.waitForCapacity(), !Task.isCancelled {
-            switch try await read(on: wire) {
-            case .route: continue
-            case .metrics(let line):
-                await buffer.append(line)
-            case .error(let line, _):
-                await buffer.append(line)
-                return
-            }
         }
     }
 
@@ -161,26 +170,19 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
         guard let line = String(data: data, encoding: .utf8), line.hasPrefix(prefix) else {
             throw AirTTYConnectionHTTP.protocolError("Invalid monitor line")
         }
-        let decoder = AirTTYConnectionJSON.makeWireDecoder()
+        let decoder = AirTTYConnectionJSON.makeDecoder()
         let payload = Data(data.dropFirst(prefix.utf8.count))
         switch try decoder.decode(Kind.self, from: payload).kind {
         case AirTTYConnectionWireConstants.monitorKindRoute:
             return .route(try decoder.decode(AirTTYMonitorRouteMessage.self, from: payload).route)
         case AirTTYConnectionWireConstants.monitorKindError:
-            return .error(line, try decoder.decode(AirTTYMonitorErrorMessage.self, from: payload).error)
+            throw try decoder.decode(AirTTYMonitorFailure.self, from: payload).error
         default:
             return .metrics(line)
         }
     }
 
-    func setDetailActive(_ active: Bool) async throws {
-        do { try await wire.write(Data((active ? "detail\n" : "basic\n").utf8)) }
-        catch { throw AirTTYConnectionHTTP.connectionError(error) }
-    }
+    func setDetailActive(_ active: Bool) async throws { try await input.setDetailActive(active) }
 
-    func close() async {
-        reader.cancel()
-        wire.close()
-        await buffer.finish()
-    }
+    func close() async { input.close() }
 }

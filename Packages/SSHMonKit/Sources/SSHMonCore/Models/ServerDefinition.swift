@@ -367,6 +367,11 @@ extension ServerDefinition {
             persistentSessionName: persistentSessionName.isEmpty ? nil : persistentSessionName
         )
         result.jumpChannelID = jumpChannelID
+        result.connectionBypassOverride = switch tunBypassPolicy {
+        case .inherit: .inherit
+        case .bypass: .on
+        case .allowTUN: .off
+        }
         result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result
     }

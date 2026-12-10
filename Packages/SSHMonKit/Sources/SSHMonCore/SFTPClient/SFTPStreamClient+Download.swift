@@ -71,9 +71,9 @@ extension SFTPStreamClient {
         progress: (@Sendable (UInt64, UInt64?) -> Void)? = nil
     ) async throws {
         if Task.isCancelled { throw SFTPError.cancelled }
-        let remoteAttrs = try? await stat(remotePath, followSymlinks: true)
-        let resolvedTotal = remoteAttrs?.size ?? expectedSize
-        let remoteMtime = remoteAttrs?.modificationTime
+        let remoteAttrs = try await stat(remotePath, followSymlinks: true)
+        let resolvedTotal = remoteAttrs.size ?? expectedSize
+        let remoteMtime = remoteAttrs.modificationTime
 
         let handle = try await openFile(remotePath, pflags: Self.openRead, attrs: SFTPFileAttributes())
         let parentDir = localURL.deletingLastPathComponent()
@@ -144,7 +144,7 @@ extension SFTPStreamClient {
                     inFlight.append(readTask)
                 }
 
-                let initialDepth = adaptivePipelineDepth(chunkSize: readChunkLen)
+                let initialDepth = pipelineDepth(blockSize: readChunkLen)
                 while inFlight.count < initialDepth && requestedOffset < expectedTotal {
                     enqueueNextIfAvailable()
                 }
@@ -155,7 +155,11 @@ extension SFTPStreamClient {
                         let oldest = inFlight.removeFirst()
                         let chunk: Data
                         do {
-                            chunk = try await oldest.value
+                            chunk = try await withTaskCancellationHandler {
+                                try await oldest.value
+                            } onCancel: {
+                                oldest.cancel()
+                            }
                         } catch let partialErr as PartialChunkReadError {
                             if !partialErr.collected.isEmpty {
                                 do {
@@ -184,7 +188,7 @@ extension SFTPStreamClient {
                             inFlight.removeAll()
                             break
                         }
-                        let targetDepth = adaptivePipelineDepth(chunkSize: readChunkLen)
+                        let targetDepth = pipelineDepth(blockSize: readChunkLen)
                         while inFlight.count < targetDepth && requestedOffset < expectedTotal {
                             enqueueNextIfAvailable()
                         }
@@ -221,8 +225,8 @@ extension SFTPStreamClient {
                     progress?(offset, resolvedTotal)
                 }
             }
-            try? localWrite.synchronize()
-            try? localWrite.close()
+            try localWrite.synchronize()
+            try localWrite.close()
             try await closeHandle(handle)
             if FileManager.default.fileExists(atPath: localURL.path) {
                 _ = try FileManager.default.replaceItemAt(localURL, withItemAt: tempURL)

@@ -1,0 +1,95 @@
+import Foundation
+
+/// Collects one monitor stream and processes its samples in wire order.
+public actor AirTTYMonitorStreamRunner {
+    private enum State {
+        case idle
+        case opening
+        case streaming(any MonitorHandle)
+    }
+
+    private let service: any ConnectionService
+    private var state: State = .idle
+    private var detailActive: Bool
+
+    public init(service: any ConnectionService, detailInitiallyActive: Bool) {
+        self.service = service
+        self.detailActive = detailInitiallyActive
+    }
+
+    public func run(
+        target: AirTTYTarget,
+        interactive: Bool,
+        onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
+        onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) async -> Void
+    ) async throws {
+        guard case .idle = state else { throw SSHError.alreadyRunning }
+        state = .opening
+        defer { state = .idle }
+
+        let peerMetrics = target.peerService == .peer
+        let initialDetail = detailActive
+        let options = AirTTYMonitorOptions(
+            basicScript: peerMetrics ? nil : RemoteCollectorScript.basic,
+            slowScript: peerMetrics ? nil : RemoteCollectorScript.slow,
+            detailInitiallyActive: initialDetail
+        )
+        let handle = try await service.openMonitor(target, options: options, interactive: interactive)
+        state = .streaming(handle)
+        try await withTaskCancellationHandler {
+            do {
+                try Task.checkCancellation()
+                if detailActive != initialDetail {
+                    try await handle.setDetailActive(detailActive)
+                }
+                await onRoute(handle.route)
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    let routes = await service.events.session(handle.sessionID)
+                    group.addTask {
+                        for await session in routes {
+                            if let route = session?.route { await onRoute(route) }
+                        }
+                    }
+                    defer { group.cancelAll() }
+                    try await consume(handle, peerMetrics: peerMetrics, onSnapshot: onSnapshot)
+                }
+            } catch {
+                await handle.close()
+                throw error
+            }
+            await handle.close()
+        } onCancel: {
+            Task { await handle.close() }
+        }
+    }
+
+    public func setDetailActive(_ active: Bool) async throws {
+        guard active != detailActive else { return }
+        detailActive = active
+        if case .streaming(let handle) = state {
+            try await handle.setDetailActive(active)
+        }
+    }
+
+    private func consume(
+        _ handle: any MonitorHandle,
+        peerMetrics: Bool,
+        onSnapshot: @Sendable (LinuxMetricsSnapshot) async -> Void
+    ) async throws {
+        var decoder = LinuxFrameDecoder()
+        var processor = LinuxMetricsProcessor()
+        for try await line in handle.lines {
+            try Task.checkCancellation()
+            var bytes = Data(line.utf8)
+            bytes.append(10)
+            let frames = try decoder.append(bytes)
+            for frame in frames {
+                if let snapshot = processor.process(frame, slowHibernated: !peerMetrics && !detailActive) {
+                    await onSnapshot(snapshot)
+                }
+            }
+        }
+        try Task.checkCancellation()
+        try decoder.finish()
+    }
+}

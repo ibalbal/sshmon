@@ -106,7 +106,11 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         case syncForwards, forwardStatuses, respond, reconnectNow, evictIdle
     }
 
-    private struct ExecResult { let stdout: [Data]; let stderr: [Data]; let exitCode: Int32 }
+    private struct ExecResult {
+        let stdout: [Data]
+        let stderr: [Data]
+        let exit: Result<Int32, any Error>
+    }
 
     private struct State {
         var nextSessionNumber = 1
@@ -155,6 +159,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public var events: ConnectionEventStore { lock.airttySync { eventStore } }
     public let ptyOpenAttempts: AsyncStream<OpenedPTYRequest>
     public let openedPTYHandles: AsyncStream<FakePTYHandle>
+    public let openedMonitorHandles: AsyncStream<FakeMonitorHandle>
     public let fakeTrust: FakeTrustService
     public let fakePreferences: FakeConnectionPreferencesService
     public let fakeMaintenance: FakeConnectionMaintenanceService
@@ -168,6 +173,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     private var state = State()
     private let ptyAttemptContinuation: AsyncStream<OpenedPTYRequest>.Continuation
     private let ptyOpenContinuation: AsyncStream<FakePTYHandle>.Continuation
+    private let monitorOpenContinuation: AsyncStream<FakeMonitorHandle>.Continuation
 
     public init(
         defaultRoute: AirTTYRoute = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 10, bypassTUN: false, observedAt: Date(timeIntervalSince1970: 1_765_171_200)),
@@ -180,6 +186,9 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         )
         (openedPTYHandles, ptyOpenContinuation) = AsyncStream.makeStream(
             of: FakePTYHandle.self, bufferingPolicy: .bufferingNewest(32)
+        )
+        (openedMonitorHandles, monitorOpenContinuation) = AsyncStream.makeStream(
+            of: FakeMonitorHandle.self, bufferingPolicy: .bufferingNewest(32)
         )
         self.defaultRoute = defaultRoute; self.fakeTrust = trust
         self.fakePreferences = preferences; self.fakeMaintenance = maintenance
@@ -213,7 +222,16 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public func scriptPTYOutputStrings(_ sessions: [[String]]) { scriptPTYOutputs(sessions.map { $0.map { Data($0.utf8) } }) }
     public func scriptPTYMetadata(_ metadata: [ScriptedPTYMetadata]) { lock.airttySync { state.scriptedPTYMetadata.append(contentsOf: metadata) } }
     public func scriptExecResults(_ results: [(stdout: [Data], stderr: [Data], exitCode: Int32)]) {
-        lock.airttySync { state.scriptedExecResults.append(contentsOf: results.map { ExecResult(stdout: $0.stdout, stderr: $0.stderr, exitCode: $0.exitCode) }) }
+        lock.airttySync {
+            state.scriptedExecResults.append(contentsOf: results.map {
+                ExecResult(stdout: $0.stdout, stderr: $0.stderr, exit: .success($0.exitCode))
+            })
+        }
+    }
+    public func scriptExecFailure(_ error: any Error, stdout: [Data] = [], stderr: [Data] = []) {
+        lock.airttySync {
+            state.scriptedExecResults.append(ExecResult(stdout: stdout, stderr: stderr, exit: .failure(error)))
+        }
     }
     public func scriptSFTPReads(_ sessions: [[Data]]) { lock.airttySync { state.scriptedSFTPReads.append(contentsOf: sessions) } }
     public func scriptMonitorLines(_ sessions: [[String]]) { lock.airttySync { state.scriptedMonitorLines.append(contentsOf: sessions) } }
@@ -361,8 +379,11 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
             let id = state.nextSessionID()
             state.openedExecRequests.append(OpenedExecRequest(sessionID: id, target: target, command: command, timeoutSeconds: timeoutSeconds, interactive: interactive))
             if let error = state.popError(for: .openExec) { throw error }
-            let res = airttyPopFirst(&state.scriptedExecResults) ?? ExecResult(stdout: [], stderr: [], exitCode: 0)
-            let handle = FakeExecHandle(sessionID: id, route: airttyPopFirst(&state.scriptedRoutes) ?? defaultRoute, stdoutChunks: res.stdout, stderrChunks: res.stderr, exitCode: res.exitCode)
+            let result = airttyPopFirst(&state.scriptedExecResults) ?? ExecResult(stdout: [], stderr: [], exit: .success(0))
+            let handle = FakeExecHandle(
+                sessionID: id, route: airttyPopFirst(&state.scriptedRoutes) ?? defaultRoute,
+                stdoutChunks: result.stdout, stderrChunks: result.stderr, exit: result.exit
+            )
             state.execHandles[id] = handle
             return handle
         }
@@ -380,7 +401,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public func openMonitor(_ target: AirTTYTarget, options: AirTTYMonitorOptions, interactive: Bool) async throws -> any MonitorHandle {
-        try lock.airttySync {
+        let handle = try lock.airttySync {
             let id = state.nextSessionID()
             state.openedMonitorRequests.append(OpenedMonitorRequest(sessionID: id, target: target, options: options, interactive: interactive))
             if let error = state.popError(for: .openMonitor) { throw error }
@@ -388,6 +409,8 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
             state.monitorHandles[id] = handle
             return handle
         }
+        monitorOpenContinuation.yield(handle)
+        return handle
     }
 
     public func syncForwards(serverID: String, target: AirTTYTarget?, rules: [ForwardSpec], sessionID: String?, interactive: Bool) async throws -> [AirTTYForwardStatus] {

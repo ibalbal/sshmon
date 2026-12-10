@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 
 extension SFTPStreamClient {
@@ -92,9 +91,10 @@ extension SFTPStreamClient {
         writer.writeData(handle)
         writer.writeUInt64(offset)
         writer.writeUInt32(length)
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        let (type, payload) = try await sendRequest(id: reqID, data: writer.framedPacket(type: .read))
-        let elapsedSec = Double(DispatchTime.now().uptimeNanoseconds &- t0) / 1_000_000_000.0
+        let (type, payload) = try await sendRequest(
+            id: reqID, data: writer.framedPacket(type: .read),
+            payload: .read(bytes: Int(length), blockSize: effectiveReadChunkSize)
+        )
         if type == SFTPPacketType.status.rawValue {
             var reader = SFTPBufferReader(payload)
             _ = try reader.readUInt32()
@@ -110,23 +110,30 @@ extension SFTPStreamClient {
         }
         var reader = SFTPBufferReader(payload)
         _ = try reader.readUInt32()
-        let chunk = try reader.readData()
-        recordTransferSample(bytes: chunk.count, durationSeconds: elapsedSec)
-        return chunk
+        return try reader.readData()
     }
 
-    func writeChunk(handle: Data, offset: UInt64, data: Data) async throws {
+    func enqueueWriteChunk(handle: Data, offset: UInt64, data: Data) throws -> AirTTYSFTPRequestQueue.Request {
         let reqID = allocateRequestID()
         var writer = SFTPBufferWriter()
         writer.writeUInt32(reqID)
         writer.writeData(handle)
         writer.writeUInt64(offset)
         writer.writeData(data)
-        let t0 = DispatchTime.now().uptimeNanoseconds
-        let (type, payload) = try await sendRequest(id: reqID, data: writer.framedPacket(type: .write))
-        let elapsedSec = Double(DispatchTime.now().uptimeNanoseconds &- t0) / 1_000_000_000.0
+        return try requests.enqueue(
+            id: reqID, packet: writer.framedPacket(type: .write),
+            payload: .write(bytes: data.count, blockSize: effectiveWriteChunkSize)
+        )
+    }
+
+    func writeChunk(handle: Data, offset: UInt64, data: Data) async throws {
+        let request = try enqueueWriteChunk(handle: handle, offset: offset, data: data)
+        try await awaitWriteAcknowledgement(request)
+    }
+
+    func awaitWriteAcknowledgement(_ request: AirTTYSFTPRequestQueue.Request) async throws {
+        let (type, payload) = try await requests.response(to: request)
         try verifyOKStatus(type: type, payload: payload)
-        recordTransferSample(bytes: data.count, durationSeconds: elapsedSec)
     }
 
     func verifyOKStatus(type: UInt8, payload: Data) throws {
@@ -157,81 +164,11 @@ extension SFTPStreamClient {
         return id
     }
 
-    func sendRequest(id: UInt32, data: Data) async throws -> (UInt8, Data) {
-        try Task.checkCancellation()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                lock.lock()
-                if closed {
-                    lock.unlock()
-                    continuation.resume(throwing: SFTPError.disconnected)
-                    return
-                }
-                pendingRequests[id] = continuation
-                lock.unlock()
-                do {
-                    try writeRaw(data)
-                } catch {
-                    lock.lock()
-                    let removed = pendingRequests.removeValue(forKey: id)
-                    lock.unlock()
-                    removed?.resume(throwing: error)
-                }
-            }
-        } onCancel: { [weak self] in
-            self?.cancelRequest(id: id)
-        }
-    }
-
-    private func cancelRequest(id: UInt32) {
-        lock.lock()
-        let waiter = pendingRequests.removeValue(forKey: id)
-        lock.unlock()
-        waiter?.resume(throwing: SFTPError.cancelled)
-    }
-
-    func writeRaw(_ data: Data) throws {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        guard !writeClosed else { throw SFTPError.disconnected }
-        try withExtendedLifetime(writeHandle) {
-            let fd = writeHandle.fileDescriptor
-            guard fd >= 0 else { throw SFTPError.disconnected }
-            try data.withUnsafeBytes { raw in
-                guard let base = raw.baseAddress else { return }
-                var written = 0
-                while written < raw.count {
-                    let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
-                    if n < 0 {
-                        if errno == EINTR { continue }
-                        throw SFTPError.disconnected
-                    }
-                    if n == 0 { throw SFTPError.disconnected }
-                    written += n
-                }
-            }
-        }
-    }
-
-    static func readFDChunk(from handle: FileHandle, maxBytes: Int) -> Data? {
-        withExtendedLifetime(handle) {
-            let fd = handle.fileDescriptor
-            guard fd >= 0, maxBytes > 0 else { return nil }
-            var scratch = Data(count: maxBytes)
-            let readCount: Int = scratch.withUnsafeMutableBytes { raw in
-                guard let base = raw.baseAddress else { return -1 }
-                while true {
-                    let n = Darwin.read(fd, base, maxBytes)
-                    if n < 0 && errno == EINTR { continue }
-                    return n
-                }
-            }
-            guard readCount > 0 else { return nil }
-            if readCount < maxBytes {
-                scratch.removeSubrange(readCount..<maxBytes)
-            }
-            return scratch
-        }
+    func sendRequest(
+        id: UInt32, data: Data, payload: AirTTYSFTPRequestQueue.Payload = .control
+    ) async throws -> (UInt8, Data) {
+        let request = try requests.enqueue(id: id, packet: data, payload: payload)
+        return try await requests.response(to: request)
     }
 
     private static func readBigEndianUInt32(_ data: Data, at index: Int) -> UInt32 {
@@ -243,93 +180,47 @@ extension SFTPStreamClient {
     }
 
     func startReaderLoop() {
-        let handle = readHandle
-        let sameAsWrite = (readHandle === writeHandle)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            defer {
-                if let self {
-                    let closeDeferredRead = self.lock.withLock { () -> Bool in
-                        self.readerLoopExited = true
-                        if self.handlesClosed && !self.readHandleClosed {
-                            self.readHandleClosed = true
-                            return true
-                        }
-                        return false
-                    }
-                    if closeDeferredRead && !sameAsWrite {
-                        try? handle.close()
-                    }
-                } else if !sameAsWrite {
-                    try? handle.close()
-                }
-            }
+        Task { [weak self, handle, requests] in
             var buffer = Data()
-            var cursor = 0
-            while let chunk = Self.readFDChunk(from: handle, maxBytes: 262_144) {
-                guard let self else { return }
-                buffer.append(chunk)
-                let frameCap = self.lock.withLock { self.negotiatedMaxPacketLength }
-                do {
-                    while (buffer.count - cursor) >= 4 {
-                        let start = buffer.startIndex + cursor
-                        let packetLength = Self.readBigEndianUInt32(buffer, at: start)
-                        guard packetLength >= 1, packetLength <= frameCap else {
-                            throw SFTPError.protocolViolation("SFTP 帧长度无效 (\(packetLength))")
-                        }
-                        let totalFrame = 4 + Int(packetLength)
-                        guard (buffer.count - cursor) >= totalFrame else { break }
-                        let packetType = buffer[start + 4]
-                        let payload = Data(buffer[(start + 5)..<(start + totalFrame)])
-                        cursor += totalFrame
-                        self.dispatchInboundPacket(type: packetType, payload: payload)
-                    }
-                    if cursor > 0 {
-                        if cursor == buffer.count {
-                            buffer.removeAll(keepingCapacity: buffer.count <= 1_048_576)
-                            cursor = 0
-                        } else if cursor >= 262_144 {
-                            buffer.removeSubrange(0..<cursor)
-                            cursor = 0
-                        }
-                    }
-                } catch {
-                    self.failAllPending(with: error)
-                    return
+            do {
+                while true {
+                    let data = try await handle.read(maxBytes: 256 * 1_024)
+                    guard !data.isEmpty else { break }
+                    guard let self else { return }
+                    buffer.append(data)
+                    try self.readFrames(from: &buffer)
                 }
+                guard buffer.isEmpty else { throw SFTPError.protocolViolation("SFTP 流在响应结束前关闭") }
+                if requests.finish(.success(())) { await handle.close() }
+            } catch {
+                if requests.finish(.failure(error)) { await handle.close() }
             }
-            self?.failAllPending(with: SFTPError.disconnected)
         }
     }
 
-    private func dispatchInboundPacket(type: UInt8, payload: Data) {
-        if type == SFTPPacketType.version.rawValue {
-            lock.lock()
-            let waiter = handshakeWaiter
-            handshakeWaiter = nil
-            lock.unlock()
-            waiter?.resume(returning: (type, payload))
-            return
+    private func readFrames(from buffer: inout Data) throws {
+        var cursor = buffer.startIndex
+        while buffer.endIndex - cursor >= 4 {
+            let packetLength = Self.readBigEndianUInt32(buffer, at: cursor)
+            let frameCap = lock.withLock { negotiatedMaxPacketLength }
+            guard packetLength >= 1, packetLength <= frameCap else {
+                throw SFTPError.protocolViolation("SFTP 帧长度无效 (\(packetLength))")
+            }
+            let end = cursor + 4 + Int(packetLength)
+            guard end <= buffer.endIndex else { break }
+            let type = buffer[cursor + 4]
+            let data = Data(buffer[(cursor + 5)..<end])
+            let id: UInt32
+            if type == SFTPPacketType.version.rawValue {
+                id = 0
+            } else {
+                guard data.count >= 4 else { throw SFTPError.protocolViolation("SFTP 响应缺少请求 ID") }
+                id = Self.readBigEndianUInt32(data, at: data.startIndex)
+            }
+            requests.receive(id: id, type: type, data: data)
+            cursor = end
         }
-        guard payload.count >= 4 else { return }
-        let reqID = Self.readBigEndianUInt32(payload, at: payload.startIndex)
-        lock.lock()
-        let waiter = pendingRequests.removeValue(forKey: reqID)
-        lock.unlock()
-        waiter?.resume(returning: (type, payload))
-    }
-
-    func failAllPending(with error: Error) {
-        lock.lock()
-        closed = true
-        let handshake = handshakeWaiter
-        handshakeWaiter = nil
-        let waiters = Array(pendingRequests.values)
-        pendingRequests.removeAll()
-        lock.unlock()
-        handshake?.resume(throwing: error)
-        for waiter in waiters {
-            waiter.resume(throwing: error)
-        }
+        buffer.removeSubrange(buffer.startIndex..<cursor)
     }
 
     func readLocalChunk(from handle: FileHandle, length: Int) throws -> Data {

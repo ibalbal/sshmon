@@ -14,16 +14,21 @@ public final class PasswordSubmission: @unchecked Sendable {
     public func response(for request: SSHAuthenticationRequest) -> SSHAuthenticationResponse? {
         // Confirming an unknown host first must not consume its pending password.
         guard request.kind != .hostTrust, !request.isJumpHost else { return nil }
-        lock.lock(); defer { lock.unlock() }
-        guard let password = value else { return nil }
-        value = nil
-        // Never autofill a jump host, unresolved alias or MFA prompt. Ask for
-        // explicit input instead of sending this target's secret elsewhere.
-        guard request.kind == .password, !username.isEmpty,
-              let target = SSHPasswordPrompt.target(from: request.prompt),
-              target.username == username,
-              target.host.caseInsensitiveCompare(host) == .orderedSame else { return nil }
-        return .provide(password, remember: remember)
+        // Never autofill a jump host, unresolved alias or MFA prompt.
+        guard request.kind == .password, let target = SSHPasswordPrompt.target(from: request.prompt) else {
+            discard()
+            return nil
+        }
+        guard let credentials = takePassword(host: target.host, username: target.username) else { return nil }
+        return .provide(credentials.password, remember: credentials.remember)
+    }
+
+    public func takePassword(host: String, username: String) -> (password: String, remember: Bool)? {
+        lock.lock()
+        defer { lock.unlock(); value = nil }
+        guard let password = value, !username.isEmpty, username == self.username,
+              host.caseInsensitiveCompare(self.host) == .orderedSame else { return nil }
+        return (password, remember)
     }
     public func discard() { lock.lock(); value = nil; lock.unlock() }
 }

@@ -227,15 +227,10 @@ public struct AirTTYMonitorRouteMessage: Codable, Hashable, Sendable, Equatable 
     }
 }
 
-/// Monitor stream failure (Q41). The handle delivers it as the final `SM2\t` line.
-public struct AirTTYMonitorErrorMessage: Codable, Hashable, Sendable {
-    public let kind: String
-    public let error: AirTTYConnError
-
-    public init(error: AirTTYConnError) {
-        kind = AirTTYConnectionWireConstants.monitorKindError
-        self.error = error
-    }
+/// Wire envelope for the error thrown by the monitor stream (Q43).
+struct AirTTYMonitorFailure: Codable, Sendable {
+    let kind: String
+    let error: AirTTYConnError
 }
 
 // MARK: - SSE Event Wire Types (P1-00 §7 #11 & §8 Q3/Q5/Q9)

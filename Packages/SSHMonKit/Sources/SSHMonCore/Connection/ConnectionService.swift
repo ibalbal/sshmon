@@ -247,8 +247,8 @@ public protocol SFTPHandle: Sendable {
 /// 主机监控流句柄（P1-00 §8 Q6–Q8 冻结，支持动态切换 `detail` / `basic`）。
 public protocol MonitorHandle: Sendable {
     var sessionID: String { get }
-    /// The final line on failure is an SM2 `AirTTYMonitorErrorMessage`.
-    var lines: AsyncStream<String> { get }
+    /// Delivers metrics lines, then ends on close or throws the connection error (Q43).
+    var lines: AsyncThrowingStream<String, any Error> { get }
     var route: AirTTYRoute { get }
     func setDetailActive(_ active: Bool) async throws
     func close() async

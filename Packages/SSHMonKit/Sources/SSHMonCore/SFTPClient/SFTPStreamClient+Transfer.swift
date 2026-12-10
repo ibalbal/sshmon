@@ -59,7 +59,9 @@ extension SFTPStreamClient {
             return
         }
         if values.isDirectory == true {
-            if (try? await stat(remoteTarget, followSymlinks: true)) == nil {
+            do {
+                _ = try await stat(remoteTarget, followSymlinks: true)
+            } catch SFTPError.remoteStatus(code: SFTPError.statusNoSuchFile, _) {
                 try await makeDirectory(remoteTarget, permissions: 0o755)
             }
             let children = try FileManager.default.contentsOfDirectory(

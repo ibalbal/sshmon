@@ -55,6 +55,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var netdURL: URL?
     /// Runtime-only outer transport flag: bypasses local TUN proxy via physical NIC without touching remote shell.
     public var bypassTUN: Bool
+    var connectionBypassOverride: AirTTYBypassOverride = .inherit
     public var engineMode: SSHEngineMode
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?

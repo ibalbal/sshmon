@@ -12,7 +12,7 @@ struct AirTTYConnectionHTTP: Sendable {
         defer { response.close() }
         do {
             let data = try await response.readBody(maxBytes: 32 * 1024 * 1024)
-            return try AirTTYConnectionJSON.makeWireDecoder().decode(Value.self, from: data)
+            return try AirTTYConnectionJSON.makeDecoder().decode(Value.self, from: data)
         } catch {
             throw Self.connectionError(error)
         }
@@ -84,10 +84,13 @@ struct AirTTYConnectionHTTP: Sendable {
             }
             defer { response.close() }
             let body = try await response.readBody(maxBytes: 1024 * 1024)
-            if let error = try? AirTTYConnectionJSON.makeWireDecoder().decode(AirTTYConnError.self, from: body) {
-                throw error
+            let failure: AirTTYConnError
+            do {
+                failure = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: body)
+            } catch {
+                throw Self.protocolError("Unexpected HTTP status \(response.statusCode)")
             }
-            throw Self.protocolError("Unexpected HTTP status \(response.statusCode)")
+            throw failure
         } catch {
             throw Self.connectionError(error)
         }

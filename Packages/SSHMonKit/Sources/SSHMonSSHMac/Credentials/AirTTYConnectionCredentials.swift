@@ -2,18 +2,7 @@
 import Foundation
 import SSHMonCore
 
-/// Resolves app-owned identity, Keychain and file-bookmark data for a connection endpoint.
-public struct AirTTYConnectionCredentials: Sendable {
-    public let password: String?
-    public let wirePrivateKeyPath: String?
-    public let expandedIdentityFiles: [String]?
-    public let privateKeyPEM: String?
-    public let passphrase: String?
-    public let certificatePath: String?
-    public let certificatePEM: String?
-    public let identityAgent: String?
-    public let externalKeys: [AirTTYExternalKeySpec]?
-
+extension AirTTYConnectionCredentials {
     public static func resolve(
         configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)?
@@ -183,14 +172,6 @@ public struct AirTTYConnectionCredentials: Sendable {
             updated.identityAgent = ag
         }
         return updated
-    }
-
-    public static func wireAuthMethod(_ method: SSHAuthenticationMethod) -> String {
-        switch method {
-        case .password: return "password"
-        case .privateKey: return "privateKey"
-        case .automatic: return "agent"
-        }
     }
 
     static func expandedKeyPath(_ raw: String?) -> String? {

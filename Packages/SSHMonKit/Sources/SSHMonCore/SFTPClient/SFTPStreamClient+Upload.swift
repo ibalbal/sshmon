@@ -92,7 +92,7 @@ extension SFTPStreamClient {
     /// Removes the deterministic `.airtty-up-*` staging file for a cancelled/discarded upload.
     /// Succeeds silently if the staging file does not exist.
     public func discardUploadStaging(localURL: URL, remotePath: String) async throws {
-        let opened = try openVerifiedLocalUploadSource(at: localURL)
+        let opened = try Self.openVerifiedLocalUploadSource(at: localURL)
         defer { try? opened.handle.close() }
         let stagingPath = try Self.uploadStagingPath(
             for: remotePath,
@@ -125,7 +125,7 @@ extension SFTPStreamClient {
         if Task.isCancelled { throw SFTPError.cancelled }
         let parsed = try Self.validateRemoteUploadTargetPath(remotePath)
 
-        let source = try openVerifiedLocalUploadSource(at: localURL)
+        let source = try Self.openVerifiedLocalUploadSource(at: localURL)
         let readFile = source.handle
         defer { try? readFile.close() }
 
@@ -170,62 +170,34 @@ extension SFTPStreamClient {
             )
 
             let writeChunkLen = effectiveWriteChunkSize
-            let orderGate = SFTPUploadWriteOrderGate(client: self)
-            let tracker = SFTPUploadTaskTracker()
-            var nextTicket = 0
-            var inFlight: [(id: Int, len: UInt64, task: Task<Void, Error>)] = []
+            var inFlight: [(length: UInt64, request: AirTTYSFTPRequestQueue.Request)] = []
 
             do {
-                try await withTaskCancellationHandler {
-                    while true {
-                        if Task.isCancelled { throw SFTPError.cancelled }
-                        let chunkData = try readLocalChunk(from: readFile, length: writeChunkLen)
-                        if chunkData.isEmpty { break }
-                        let writeOffset = offset
-                        let chunkLen = UInt64(chunkData.count)
-                        let ticket = nextTicket
-                        nextTicket += 1
-                        offset += chunkLen
+                while true {
+                    if Task.isCancelled { throw SFTPError.cancelled }
+                    let chunk = try readLocalChunk(from: readFile, length: writeChunkLen)
+                    if chunk.isEmpty { break }
+                    let request = try enqueueWriteChunk(handle: handle, offset: offset, data: chunk)
+                    let length = UInt64(chunk.count)
+                    offset += length
+                    inFlight.append((length, request))
 
-                        let writeTask = Task {
-                            try await self.sendOrderedWriteChunk(
-                                handle: handle,
-                                offset: writeOffset,
-                                data: chunkData,
-                                ticket: ticket,
-                                gate: orderGate
-                            )
-                        }
-                        tracker.register(writeTask, id: ticket)
-                        inFlight.append((ticket, chunkLen, writeTask))
-
-                        let targetDepth = adaptivePipelineDepth(chunkSize: writeChunkLen)
-                        while inFlight.count >= targetDepth {
-                            if Task.isCancelled { throw SFTPError.cancelled }
-                            let oldest = inFlight.removeFirst()
-                            defer { tracker.unregister(id: oldest.id) }
-                            try await oldest.task.value
-                            completedBytes += oldest.len
-                            progress?(completedBytes, max(completedBytes, totalBytes))
-                        }
-                    }
-                    for item in inFlight {
-                        if Task.isCancelled { throw SFTPError.cancelled }
-                        defer { tracker.unregister(id: item.id) }
-                        try await item.task.value
-                        completedBytes += item.len
+                    while inFlight.count >= pipelineDepth(blockSize: writeChunkLen) {
+                        let oldest = inFlight.removeFirst()
+                        try await awaitWriteAcknowledgement(oldest.request)
+                        completedBytes += oldest.length
                         progress?(completedBytes, max(completedBytes, totalBytes))
                     }
-                    progress?(offset, max(offset, totalBytes))
-                    try await closeHandle(handle)
-                } onCancel: {
-                    orderGate.abort()
-                    tracker.cancelAll()
                 }
+                for item in inFlight {
+                    try await awaitWriteAcknowledgement(item.request)
+                    completedBytes += item.length
+                    progress?(completedBytes, max(completedBytes, totalBytes))
+                }
+                progress?(offset, max(offset, totalBytes))
+                try await closeHandle(handle)
             } catch {
-                orderGate.abort()
-                tracker.cancelAll()
-                for item in inFlight { item.task.cancel() }
+                requests.cancel(inFlight.map { $0.request.id })
                 let isCancel = (error is CancellationError) || isSFTPCancelled(error)
                 let shouldDiscard = !allowResume
                     || (isCancel && discardStagingOnCancel)
@@ -272,7 +244,7 @@ extension SFTPStreamClient {
         }
     }
 
-    private func openVerifiedLocalUploadSource(
+    static func openVerifiedLocalUploadSource(
         at localURL: URL
     ) throws -> (handle: FileHandle, size: UInt64, modifiedAt: Date, posixPermissions: UInt32) {
         let fd = Darwin.open(localURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
@@ -392,11 +364,12 @@ extension SFTPStreamClient {
                 if piece.isEmpty { break }
                 remoteTail.append(piece)
             }
-            try? await closeHandle(readHandle)
+            try await closeHandle(readHandle)
         } catch {
             try? await closeHandle(readHandle)
             if error is CancellationError || isSFTPCancelled(error) { throw SFTPError.cancelled }
             if case SFTPError.disconnected = error { throw error }
+            if error is AirTTYConnError || !requests.isOpen { throw error }
             return false
         }
         return remoteTail.count == checkLen && remoteTail == localTail
@@ -448,7 +421,7 @@ extension SFTPStreamClient {
         stagingPath: String,
         removeStaging: Bool
     ) async {
-        guard lock.withLock({ !closed }) else { return }
+        guard requests.isOpen else { return }
         await Task.detached(priority: .utility) { [self] in
             try? await self.closeHandle(handle)
             if removeStaging {
@@ -458,7 +431,7 @@ extension SFTPStreamClient {
     }
 
     private func removeStagingBestEffort(_ stagingPath: String) async {
-        guard lock.withLock({ !closed }) else { return }
+        guard requests.isOpen else { return }
         await Task.detached(priority: .utility) { [self] in
             try? await self.removeFile(stagingPath)
         }.value

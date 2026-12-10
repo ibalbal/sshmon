@@ -10,7 +10,7 @@ public final class FakeExecHandle: ExecHandle, @unchecked Sendable {
 
     private let stdoutContinuation: AsyncStream<Data>.Continuation
     private let stderrContinuation: AsyncStream<Data>.Continuation
-    private let exitCode: Int32
+    private let exit: Result<Int32, any Error>
     private let lock = NSLock()
     private var _route: AirTTYRoute
     private var _isClosed = false
@@ -19,8 +19,14 @@ public final class FakeExecHandle: ExecHandle, @unchecked Sendable {
     public var route: AirTTYRoute { lock.airttySync { _route } }
     public var isClosed: Bool { lock.airttySync { _isClosed } }
 
-    public init(sessionID: String, route: AirTTYRoute, stdoutChunks: [Data] = [], stderrChunks: [Data] = [], exitCode: Int32 = 0) {
-        self.sessionID = sessionID; self._route = route; self.exitCode = exitCode
+    public init(
+        sessionID: String,
+        route: AirTTYRoute,
+        stdoutChunks: [Data] = [],
+        stderrChunks: [Data] = [],
+        exit: Result<Int32, any Error> = .success(0)
+    ) {
+        self.sessionID = sessionID; self._route = route; self.exit = exit
         let out = AsyncStream.makeStream(of: Data.self); let err = AsyncStream.makeStream(of: Data.self)
         self.stdout = out.stream; self.stdoutContinuation = out.continuation
         self.stderr = err.stream; self.stderrContinuation = err.continuation
@@ -30,7 +36,12 @@ public final class FakeExecHandle: ExecHandle, @unchecked Sendable {
 
     func updateRoute(_ route: AirTTYRoute) { lock.airttySync { _route = route } }
     public func scriptExitError(_ error: any Error) { lock.airttySync { exitErrors.append(error) } }
-    public func waitExit() async throws -> Int32 { try lock.airttySync { if let e = airttyPopFirst(&exitErrors) { throw e }; return exitCode } }
+    public func waitExit() async throws -> Int32 {
+        try lock.airttySync {
+            if let error = airttyPopFirst(&exitErrors) { throw error }
+            return try exit.get()
+        }
+    }
     public func close() async { lock.airttySync { _isClosed = true }; stdoutContinuation.finish(); stderrContinuation.finish() }
 }
 
@@ -77,9 +88,9 @@ public final class FakeSFTPHandle: SFTPHandle, @unchecked Sendable {
 
 public final class FakeMonitorHandle: MonitorHandle, @unchecked Sendable {
     public let sessionID: String
-    public let lines: AsyncStream<String>
+    public let lines: AsyncThrowingStream<String, any Error>
 
-    private let continuation: AsyncStream<String>.Continuation
+    private let continuation: AsyncThrowingStream<String, any Error>.Continuation
     private let lock = NSLock()
     private var _route: AirTTYRoute
     private var _detailActiveHistory: [Bool] = []
@@ -92,7 +103,7 @@ public final class FakeMonitorHandle: MonitorHandle, @unchecked Sendable {
 
     public init(sessionID: String, route: AirTTYRoute, initialLines: [String] = [], finishAfterInitial: Bool = false) {
         self.sessionID = sessionID; self._route = route
-        let (stream, cont) = AsyncStream.makeStream(of: String.self)
+        let (stream, cont) = AsyncThrowingStream.makeStream(of: String.self)
         self.lines = stream; self.continuation = cont
         for line in initialLines { cont.yield(line) }
         if finishAfterInitial { cont.finish() }
@@ -100,7 +111,7 @@ public final class FakeMonitorHandle: MonitorHandle, @unchecked Sendable {
 
     func updateRoute(_ route: AirTTYRoute) { lock.airttySync { _route = route } }
     public func emitLine(_ line: String) { continuation.yield(line) }
-    public func finishLines() { continuation.finish() }
+    public func finishLines(throwing error: (any Error)? = nil) { continuation.finish(throwing: error) }
     public func scriptDetailError(_ error: any Error) { lock.airttySync { detailErrors.append(error) } }
     public func setDetailActive(_ active: Bool) async throws {
         try lock.airttySync { _detailActiveHistory.append(active); if let e = airttyPopFirst(&detailErrors) { throw e } }

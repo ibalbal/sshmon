@@ -59,7 +59,7 @@ extension SFTPStreamClient {
                 rawEntries.append(contentsOf: batch)
                 if rawEntries.count > 20_000 { break }
             }
-            try? await closeHandle(dirHandle)
+            try await closeHandle(dirHandle)
         } catch {
             try? await closeHandle(dirHandle)
             throw error
@@ -78,17 +78,20 @@ extension SFTPStreamClient {
                 try Task.checkCancellation()
                 let end = min(cursor + batchSize, symlinkIndices.count)
                 let slice = symlinkIndices[cursor..<end]
-                await withTaskGroup(of: (Int, Bool, UInt64?)?.self) { group in
+                try await withThrowingTaskGroup(of: (Int, Bool, UInt64?)?.self) { group in
                     for idx in slice {
                         let fullPath = SFTPPath.join(normalizedDir, filteredRaw[idx].name)
                         group.addTask { [self] in
-                            guard let targetAttrs = try? await self.stat(fullPath, followSymlinks: true) else {
+                            do {
+                                let targetAttrs = try await self.stat(fullPath, followSymlinks: true)
+                                return (idx, targetAttrs.isDirectory, targetAttrs.isDirectory ? nil : targetAttrs.size)
+                            } catch SFTPError.remoteStatus {
+                                // A dangling or inaccessible target is still an entry in this directory.
                                 return nil
                             }
-                            return (idx, targetAttrs.isDirectory, targetAttrs.isDirectory ? nil : targetAttrs.size)
                         }
                     }
-                    for await resolved in group {
+                    for try await resolved in group {
                         if let (idx, isDir, sz) = resolved {
                             symlinkResolutions[idx] = (isDir, sz)
                         }
