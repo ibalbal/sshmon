@@ -25,9 +25,33 @@ final class ConnectionEventSocketTests: XCTestCase {
         }
     }
 
+    func testSSERejectsMissingEpochHeaderAndMismatchedEventID() async throws {
+        let server = ConnectionSocketScript()
+        let http = AirTTYConnectionHTTP(transport: server)
+        for epoch in [nil, "different-epoch"] {
+            let event = try sseBytes("snapshot", "airtty-example-epoch:0", wireFixture("q38/events.snapshot.json"))
+            let reply = ConnectionScriptReply.stream(epoch: epoch, event)
+            await server.enqueue(scriptEvents, ConnectionScriptReply(wireData: reply.wireData + Data("0\r\n\r\n".utf8)))
+            do {
+                try await http.events(lastEventID: nil) { _, _ in
+                    XCTAssertNotNil(epoch, "A missing header must reject the response before it is connected")
+                } receive: { _ in
+                    XCTFail("A response with an invalid epoch must not deliver events")
+                }
+                XCTFail("Expected an SSE protocol error")
+            } catch let error as AirTTYConnError {
+                XCTAssertEqual(error.code, .internal)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertFalse(error.retryable)
+            }
+        }
+        await server.stop()
+    }
+
     private func exercise(_ scenario: Scenario) async throws {
         let server = ConnectionSocketScript()
-        await server.enqueue(scriptEvents, .stream())
+        let epoch = "airtty-example-epoch"
+        await server.enqueue(scriptEvents, .stream(epoch: epoch))
         let client = ConnectionClient(transport: server)
         // The client starts SSE without an interactive request or an observer.
         let first = try await server.request(scriptEvents)
@@ -39,7 +63,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         defer { collect.cancel() }
 
         XCTAssertNil(first.headers["last-event-id"], scenario.rawValue)
-        let epoch = "airtty-example-epoch"
+        try await first.socket.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
         try await first.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await first.sendSSE("prompt", "\(epoch):0", wireFixture("events.prompt.json"))
         try await first.sendSSE("route", "\(epoch):0", wireFixture("events.route.json"))
@@ -75,7 +99,8 @@ final class ConnectionEventSocketTests: XCTestCase {
             return
         }
 
-        await server.enqueue(scriptEvents, .stream())
+        let nextEpoch = scenario == .newEpoch ? "new-process" : epoch
+        await server.enqueue(scriptEvents, .stream(epoch: nextEpoch))
         first.socket.close()
         let next = try await server.request(scriptEvents, index: 1)
         XCTAssertEqual(next.headers["last-event-id"], "\(epoch):42", scenario.rawValue)
@@ -83,32 +108,33 @@ final class ConnectionEventSocketTests: XCTestCase {
         down.link = .down
         let disconnected = await recorder.waitForCount(3)
         XCTAssertEqual(disconnected, [ConnectionEventState(), baseline, down], scenario.rawValue)
+        if nextEpoch == epoch {
+            let recovered = await recorder.waitForCount(4)
+            XCTAssertEqual(recovered, [ConnectionEventState(), baseline, down, baseline], scenario.rawValue)
+        }
 
         switch scenario {
         case .replay:
             try await next.sendSSE("promptClosed", "\(epoch):43", wireFixture("events.promptClosed.json"))
             try await next.sendSSE("state", "\(epoch):44", wireFixture("events.state.closed.json"))
-            let changes = await recorder.waitForCount(5)
-            XCTAssertEqual(changes.count, 5)
-            XCTAssertEqual(changes[3].link, .up(epoch: epoch))
-            XCTAssertTrue(changes[3].prompts.isEmpty)
-            XCTAssertEqual(changes[3].sessions["session-example"], baseline.sessions["session-example"])
-            XCTAssertEqual(changes[4].sessions["session-example"]?.state.exitCode, 0)
+            let changes = await recorder.waitForCount(6)
+            XCTAssertEqual(changes[4].link, .up(epoch: epoch))
+            XCTAssertTrue(changes[4].prompts.isEmpty)
+            XCTAssertEqual(changes[4].sessions["session-example"], baseline.sessions["session-example"])
+            XCTAssertEqual(changes[5].sessions["session-example"]?.state.exitCode, 0)
         case .idleReplay:
             let current = await client.events.current
-            XCTAssertEqual(current, down)
-            try await next.socket.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
-            let changes = await recorder.waitForCount(4)
-            XCTAssertEqual(changes, [ConnectionEventState(), baseline, down, baseline])
+            XCTAssertEqual(current, baseline)
             let cursor = await client.events.lastEventID
             XCTAssertEqual(cursor, "\(epoch):42")
         case .interruptedSnapshot:
             try await proveInterruptedSnapshotRestarts(
-                next, server: server, client: client, epoch: epoch, down: down, recorder: recorder
+                next, server: server, client: client, epoch: epoch, baseline: baseline, down: down, recorder: recorder
             )
         case .expiredCursor, .newEpoch, .snapshotClosesAbsentPrompt, .snapshotClosesAbsentSession:
             try await proveReplacement(
-                scenario, request: next, client: client, oldEpoch: epoch, down: down, recorder: recorder
+                scenario, request: next, client: client, epoch: nextEpoch,
+                beforeSnapshot: nextEpoch == epoch ? baseline : down, recorder: recorder
             )
         case .firstConnection:
             XCTFail("The first-connection scenario unexpectedly reconnected")
@@ -118,7 +144,7 @@ final class ConnectionEventSocketTests: XCTestCase {
 
     private func proveInterruptedSnapshotRestarts(
         _ request: ConnectionScriptRequest, server: ConnectionSocketScript, client: ConnectionClient,
-        epoch: String, down: ConnectionEventState, recorder: EventStateRecorder
+        epoch: String, baseline: ConnectionEventState, down: ConnectionEventState, recorder: EventStateRecorder
     ) async throws {
         try await request.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await request.sendSSE("prompt", "\(epoch):0", fixtureJSON(
@@ -126,30 +152,30 @@ final class ConnectionEventSocketTests: XCTestCase {
         ))
         try await connectionTestEventually { await client.events.lastEventID == nil }
         let during = await client.events.current
-        XCTAssertEqual(during, down)
+        XCTAssertEqual(during, baseline)
 
-        await server.enqueue(scriptEvents, .stream())
+        await server.enqueue(scriptEvents, .stream(epoch: epoch))
         request.socket.close()
         let restarted = try await server.request(scriptEvents, index: 2)
         XCTAssertNil(restarted.headers["last-event-id"])
         try await restarted.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await restarted.sendSSE("state", "\(epoch):0", connectedState())
         try await restarted.sendSSE("snapshotEnd", "\(epoch):65", wireFixture("q38/events.snapshotEnd.json"))
-        let changes = await recorder.waitForCount(4)
-        XCTAssertEqual(changes.count, 4)
-        XCTAssertEqual(changes[3].link, .up(epoch: epoch))
-        XCTAssertTrue(changes[3].prompts.isEmpty)
-        XCTAssertEqual(changes[3].sessions["session-example"]?.state.phase, .connected)
+        let changes = await recorder.waitForCount(6)
+        XCTAssertEqual(changes[4], down)
+        XCTAssertEqual(changes[5].link, .up(epoch: epoch))
+        XCTAssertTrue(changes[5].prompts.isEmpty)
+        XCTAssertEqual(changes[5].sessions["session-example"]?.state.phase, .connected)
         let acceptedCursor = await client.events.lastEventID
         XCTAssertEqual(acceptedCursor, "\(epoch):65")
     }
 
     private func proveReplacement(
         _ scenario: Scenario, request: ConnectionScriptRequest, client: ConnectionClient,
-        oldEpoch: String, down: ConnectionEventState, recorder: EventStateRecorder
+        epoch: String, beforeSnapshot: ConnectionEventState, recorder: EventStateRecorder
     ) async throws {
-        let epoch = scenario == .newEpoch ? "new-process" : oldEpoch
         let sequence = scenario == .newEpoch ? 1 : 302
+        try await request.socket.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
         try await request.sendSSE("snapshot", "\(epoch):0", fixtureJSON(
             "q38/events.snapshot.json", replacing: ["epoch": epoch]
         ))
@@ -165,23 +191,24 @@ final class ConnectionEventSocketTests: XCTestCase {
         }
         try await connectionTestEventually { await client.events.lastEventID == nil }
         let current = await client.events.current
-        XCTAssertEqual(current, down, scenario.rawValue)
+        XCTAssertEqual(current, beforeSnapshot, scenario.rawValue)
 
         try await request.sendSSE("snapshotEnd", "\(epoch):\(sequence)", fixtureJSON(
             "q38/events.snapshotEnd.json", replacing: ["epoch": epoch]
         ))
-        let changes = await recorder.waitForCount(4)
-        XCTAssertEqual(changes.count, 4, scenario.rawValue)
-        XCTAssertEqual(changes[3].link, .up(epoch: epoch), scenario.rawValue)
-        XCTAssertEqual(changes[3].prompts.isEmpty, scenario == .snapshotClosesAbsentPrompt, scenario.rawValue)
+        let count = scenario == .newEpoch ? 4 : 5
+        let changes = await recorder.waitForCount(count)
+        let replacement = changes[count - 1]
+        XCTAssertEqual(replacement.link, .up(epoch: epoch), scenario.rawValue)
+        XCTAssertEqual(replacement.prompts.isEmpty, scenario == .snapshotClosesAbsentPrompt, scenario.rawValue)
         if scenario == .newEpoch {
-            XCTAssertEqual(changes[3].prompts.keys.sorted(), ["new-process-prompt"])
+            XCTAssertEqual(replacement.prompts.keys.sorted(), ["new-process-prompt"])
         }
         if scenario == .snapshotClosesAbsentSession {
-            XCTAssertEqual(changes[3].sessions["session-example"]?.state.phase, .closed)
-            XCTAssertNil(changes[3].sessions["session-example"]?.route)
+            XCTAssertEqual(replacement.sessions["session-example"]?.state.phase, .closed)
+            XCTAssertNil(replacement.sessions["session-example"]?.route)
         } else {
-            XCTAssertEqual(changes[3].sessions["session-example"]?.state.phase, .reconnecting, scenario.rawValue)
+            XCTAssertEqual(replacement.sessions["session-example"]?.state.phase, .reconnecting, scenario.rawValue)
         }
         let acceptedCursor = await client.events.lastEventID
         XCTAssertEqual(acceptedCursor, "\(epoch):\(sequence)", scenario.rawValue)
@@ -194,16 +221,15 @@ private actor EventStateRecorder {
 
     func append(_ value: ConnectionEventState) {
         values.append(value)
-        let recorded = values
         waiters.removeAll { waiter in
-            guard waiter.count <= recorded.count else { return false }
-            waiter.completion.resume(returning: recorded)
+            guard waiter.count <= values.count else { return false }
+            waiter.completion.resume(returning: Array(values.prefix(waiter.count)))
             return true
         }
     }
 
     func waitForCount(_ count: Int) async -> [ConnectionEventState] {
-        if values.count >= count { return values }
+        if values.count >= count { return Array(values.prefix(count)) }
         return await withCheckedContinuation { waiters.append((count, $0)) }
     }
 }

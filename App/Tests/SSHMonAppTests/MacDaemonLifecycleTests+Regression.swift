@@ -9,6 +9,7 @@ extension MacDaemonLifecycleTests {
         private let lock = NSLock()
         private var queuedStatuses: [MeshDaemonStatus]
         private var fallbackStatus: MeshDaemonStatus
+        private var statusFailures: [MeshIPCError] = []
         private var statusTimeouts: [TimeInterval] = []
         var shutdownDelay: Duration = .zero
         private(set) var shutdownCalls = 0
@@ -20,6 +21,10 @@ extension MacDaemonLifecycleTests {
             self.fallbackStatus = statuses.last ?? MeshDaemonStatus()
         }
 
+        func failNextStatus(with error: MeshIPCError) {
+            lock.withLock { statusFailures.append(error) }
+        }
+
         func setFallback(_ next: MeshDaemonStatus) {
             lock.withLock {
                 queuedStatuses.removeAll()
@@ -28,8 +33,9 @@ extension MacDaemonLifecycleTests {
         }
 
         func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
-            lock.withLock {
+            try lock.withLock {
                 statusTimeouts.append(timeout)
+                if !statusFailures.isEmpty { throw statusFailures.removeFirst() }
                 if !queuedStatuses.isEmpty {
                     let next = queuedStatuses.removeFirst()
                     fallbackStatus = next
@@ -85,7 +91,7 @@ extension MacDaemonLifecycleTests {
     }
 
     @MainActor
-    func testDaemonLinkEnsuresOncePerTransitionToDown() async throws {
+    func testDaemonLinkEnsuresOnDownAndRefreshesOncePerEpoch() async throws {
         let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
         let suiteName = "com.airtty.tests.daemon-link.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -96,18 +102,98 @@ extension MacDaemonLifecycleTests {
         controller.startObservingDaemonLink { states }
         let observer = try XCTUnwrap(controller.daemonLinkTask)
 
-        continuation.yield(ConnectionEventState())
+        for link: AirTTYDaemonLink in [.down, .down, .up(epoch: "first"), .up(epoch: "first"),
+                                       .down, .down, .up(epoch: "first"), .up(epoch: "second"), .up(epoch: "second")] {
+            continuation.yield(ConnectionEventState(link: link))
+        }
+        continuation.finish()
+        await observer.value
+
+        // 1.2 seconds identifies an ensure probe, and 3 seconds identifies a status refresh.
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 1.2, 3])
+        XCTAssertNil(controller.daemonLinkTask)
+    }
+
+    #if !SSHMON_MAS
+    @MainActor
+    func testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown() async throws {
+        let running = MeshDaemonStatus(running: true, pid: 101)
+        let restarted = MeshDaemonStatus(running: true, pid: 102)
+        let ipc = SequencedUpgradeIPCClient(statuses: [running, restarted])
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("at-missing-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let missingNetd = tempDir.appendingPathComponent("sshmon-netd")
+        let suiteName = "com.airtty.tests.daemon-link-ensure-failure.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = MeshDaemonController(
+            isDemo: false,
+            customSocketPath: tempDir.appendingPathComponent("c.sock").path,
+            customStateDirectory: tempDir,
+            ipcClient: ipc,
+            defaults: defaults,
+            netdURLProvider: { missingNetd }
+        )
+        defer { controller.shutdown() }
+        let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
+        controller.startObservingDaemonLink { states }
+        let observer = try XCTUnwrap(controller.daemonLinkTask)
+
+        continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
+        try await waitForAirTTYTerminalState("initial daemon status") { controller.status.pid == running.pid }
+        ipc.failNextStatus(with: .daemonUnavailable)
         continuation.yield(ConnectionEventState(link: .down))
-        continuation.yield(ConnectionEventState(link: .up(epoch: "first")))
-        continuation.yield(ConnectionEventState(link: .up(epoch: "first")))
+        try await waitForAirTTYTerminalState("daemon ensure failure banner") { controller.bannerIsError }
+        let missingBinary = cleanLabel(POSIXError(.ENOENT).localizedDescription)
+        XCTAssertEqual(controller.bannerMessage, "无法启动本地组网守护进程：\(missingBinary)")
+        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
+        XCTAssertEqual(controller.status, running)
+
         continuation.yield(ConnectionEventState(link: .down))
+        ipc.failNextStatus(with: .daemonUnavailable)
+        continuation.yield(ConnectionEventState(link: .up(epoch: "unreachable")))
+        try await waitForAirTTYTerminalState("unsuccessful restart status refresh") { !controller.status.running }
+        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
+
+        continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         continuation.yield(ConnectionEventState(link: .down))
         continuation.finish()
         await observer.value
 
-        // Ensure probes are 1.2 seconds. The one-time startup status refresh is 3 seconds.
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 1.2])
-        XCTAssertNil(controller.daemonLinkTask)
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3, 3, 1.2])
+        XCTAssertEqual(controller.status, restarted)
+        XCTAssertFalse(controller.bannerIsError)
+        XCTAssertTrue(controller.bannerMessage.isEmpty)
+        XCTAssertNil(controller.bannerSource)
+    }
+    #endif
+
+    @MainActor
+    func testDaemonLinkPreservesAnOperationErrorAcrossEpochs() async throws {
+        let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
+        let suiteName = "com.airtty.tests.daemon-link-operation-error.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
+        defer { controller.shutdown() }
+        let message = MeshIPCError.daemonUnavailable.localizedDescription
+        controller.setBanner(message, isError: true, source: .operation)
+        let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
+        controller.startObservingDaemonLink { states }
+        let observer = try XCTUnwrap(controller.daemonLinkTask)
+
+        continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
+        continuation.yield(ConnectionEventState(link: .down))
+        continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
+        continuation.finish()
+        await observer.value
+
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
+        XCTAssertEqual(controller.bannerMessage, message)
+        XCTAssertTrue(controller.bannerIsError)
+        XCTAssertEqual(controller.bannerSource, .operation)
     }
 
     @MainActor

@@ -1,0 +1,295 @@
+import Foundation
+import XCTest
+@testable import SSHMonCore
+
+@MainActor
+final class AirTTYTerminalAttachmentTests: XCTestCase {
+    private let unavailable = AirTTYConnError(code: .daemonUnavailable, message: "Lost IPC", stage: .channel)
+
+    func testManagedOutageWaitsPastOldUpAndResumesOutputAndQueuedInput() async throws {
+        let service = FakeConnectionService()
+        await service.emitLink(.up(epoch: "same"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, first) = try await start(attachment, service, events: &events)
+        old.scriptDetachOffset(320)
+        old.emitOutput("before")
+        await expect(.output(Data("before".utf8)), in: &events)
+
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        await service.emitLink(.up(epoch: "same"))
+        await attachment.write(Data("resume".utf8))
+        await expect(.input(.queued(totalBytes: 6)), in: &events)
+        await attachment.write(Data(" me".utf8))
+        await expect(.input(.queued(totalBytes: 9)), in: &events)
+        let latestSize = TerminalSize(cols: 115, rows: 36)
+        await attachment.resize(latestSize)
+        XCTAssertEqual(old.resizedSizes, [latestSize])
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "same"))
+        await expect(.input(.flushed(bytes: 9)), in: &events)
+        let resumed = try await nextAttachment(in: &events)
+        let next = try XCTUnwrap(service.ptyHandles[resumed.sessionID])
+        XCTAssertEqual(resumed.ptySessionID, first.ptySessionID)
+        XCTAssertTrue(resumed.resumed)
+        XCTAssertFalse(resumed.replacedSession)
+        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 320)
+        XCTAssertEqual(service.openedPTYRequests.last?.size, latestSize)
+        XCTAssertEqual(next.writtenData, [Data("resume me".utf8)])
+
+        next.emitOutput("after")
+        await expect(.output(Data("after".utf8)), in: &events)
+        next.scriptExitCode(17)
+        next.finishOutput()
+        await expect(.ended(exitCode: 17, error: nil), in: &events)
+        await expect(nil, in: &events)
+    }
+
+    func testMissingManagedSessionDiscardsInputAndOpensFreshShell() async throws {
+        let service = FakeConnectionService()
+        await service.emitLink(.up(epoch: "before"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        await attachment.write(Data("queued".utf8))
+        await expect(.input(.queued(totalBytes: 6)), in: &events)
+
+        service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "PTY gone"), for: .openPTY)
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "after"))
+        await expect(.input(.discarded(bytes: 6)), in: &events)
+        let fresh = try await nextAttachment(in: &events)
+        XCTAssertTrue(fresh.replacedSession)
+        XCTAssertFalse(fresh.resumed)
+        XCTAssertNotEqual(fresh.ptySessionID, old.ptySessionID)
+        XCTAssertEqual(service.openedPTYRequests.map { $0.resume?.ptySessionID }, [nil, old.ptySessionID, nil])
+        XCTAssertEqual(service.ptyHandles[fresh.sessionID]?.writtenData, [])
+        await attachment.close()
+    }
+
+    func testUnmanagedOutageDiscardsInputAndOpensWithoutResume() async throws {
+        let service = FakeConnectionService()
+        service.scriptPTYMetadata([.init(), .init()])
+        await service.emitLink(.up(epoch: "before"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        await service.emitStateUpdate(.reconnecting(attempt: 1), forSession: old.sessionID)
+        await attachment.write(Data("queued".utf8))
+        await expect(.input(.queued(totalBytes: 6)), in: &events)
+
+        old.interruptTransport(unavailable)
+        let first = await events.next(isolation: MainActor.shared)
+        let second = await events.next(isolation: MainActor.shared)
+        XCTAssertTrue(first == .daemonRestarting && second == .input(.discarded(bytes: 6))
+            || first == .input(.discarded(bytes: 6)) && second == .daemonRestarting)
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "after"))
+        let fresh = try await nextAttachment(in: &events)
+        XCTAssertTrue(fresh.replacedSession)
+        XCTAssertNil(fresh.ptySessionID)
+        XCTAssertEqual(service.openedPTYRequests.map(\.resume), [nil, nil])
+        XCTAssertEqual(service.ptyHandles[fresh.sessionID]?.writtenData, [])
+        await attachment.close()
+    }
+
+    func testReplacingUnmanagedHandleClosesIt() async throws {
+        let service = FakeConnectionService()
+        service.scriptPTYMetadata([.init()])
+        await service.emitLink(.up(epoch: "before"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        XCTAssertNil(old.ptySessionID)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        XCTAssertFalse(old.isClosed)
+
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "after"))
+        let next = try await nextAttachment(in: &events)
+        XCTAssertNotEqual(next.sessionID, old.sessionID)
+        XCTAssertTrue(old.isClosed)
+        XCTAssertFalse(old.isDetached)
+        await attachment.close()
+    }
+
+    func testLinkRecoveryBufferedBeforePTYFailureIsConsumed() async throws {
+        let service = FakeConnectionService()
+        await service.emitLink(.up(epoch: "before"))
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "after"))
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        let next = try await nextAttachment(in: &events)
+        XCTAssertTrue(next.resumed)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        await attachment.close()
+    }
+
+    func testInitialOpenRetriesOnlyAfterEachRecoveryEdge() async throws {
+        let service = FakeConnectionService()
+        service.scriptErrors([unavailable, unavailable], for: .openPTY)
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        await attachment.start()
+        await expect(.daemonRestarting, in: &events)
+        await service.emitLink(.up(epoch: "same"))
+        await expect(.daemonRestarting, in: &events)
+        await service.emitLink(.up(epoch: "same"))
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+
+        await service.emitLink(.down)
+        await service.emitLink(.up(epoch: "same"))
+        let first = try await nextAttachment(in: &events)
+        XCTAssertFalse(first.replacedSession)
+        XCTAssertEqual(service.openedPTYRequests.map(\.resume), [nil, nil, nil])
+        await attachment.close()
+    }
+
+    func testReconnectNowWhileWaitingImmediatelyAttemptsOneOpen() async throws {
+        let service = FakeConnectionService()
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        old.scriptDetachOffset(123)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+
+        await attachment.reconnectNow()
+        let resumed = try await nextAttachment(in: &events)
+        XCTAssertTrue(resumed.resumed)
+        XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 123)
+        await attachment.close()
+    }
+
+    func testUnavailableManualOpenReportsFailureThenWaitsForLink() async throws {
+        let service = FakeConnectionService()
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, _) = try await start(attachment, service, events: &events)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        service.enqueueError(unavailable, for: .openPTY)
+
+        await attachment.reconnectNow()
+        await expect(.daemonRestarting, in: &events)
+        await expect(.reconnectFailed(unavailable), in: &events)
+        XCTAssertEqual(service.openedPTYRequests.count, 2)
+        await service.emitLink(.up(epoch: "after"))
+        let next = try await nextAttachment(in: &events)
+        XCTAssertTrue(next.resumed)
+        XCTAssertEqual(old.detachCount, 1)
+        XCTAssertEqual(service.openedPTYRequests.count, 3)
+        await attachment.close()
+    }
+
+    func testReconnectCommandFailureKeepsAttachedPTYRunning() async throws {
+        let service = FakeConnectionService()
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (handle, _) = try await start(attachment, service, events: &events)
+        let failure = AirTTYConnError(code: .unreachable, message: "Reconnect rejected")
+        service.enqueueError(failure, for: .reconnectNow)
+
+        await attachment.reconnectNow()
+        await expect(.reconnectFailed(failure), in: &events)
+        handle.emitOutput("still attached")
+        await expect(.output(Data("still attached".utf8)), in: &events)
+        XCTAssertEqual(service.recordedReconnectSessionIDs, [handle.sessionID])
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        await attachment.close()
+    }
+
+    func testCloseDuringWaitFinishesStreamWithoutReopening() async throws {
+        let service = FakeConnectionService()
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (handle, _) = try await start(attachment, service, events: &events)
+        handle.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+
+        await attachment.close()
+        await expect(.ended(exitCode: nil, error: nil), in: &events)
+        await expect(nil, in: &events)
+        await service.emitLink(.up(epoch: "after"))
+        await attachment.reconnectNow()
+        XCTAssertTrue(handle.isClosed)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+    }
+
+    func testDetachDuringWaitPreservesManagedPTYAndFinishesStream() async throws {
+        let service = FakeConnectionService()
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (handle, _) = try await start(attachment, service, events: &events)
+        handle.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+
+        await attachment.detach()
+        await expect(.ended(exitCode: nil, error: nil), in: &events)
+        await expect(nil, in: &events)
+        await service.emitLink(.up(epoch: "after"))
+        XCTAssertTrue(handle.isDetached)
+        XCTAssertFalse(handle.isClosed)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+    }
+
+    func testDaemonRejectedEndsWithoutWaitingForLink() async {
+        let service = FakeConnectionService()
+        let failure = AirTTYConnError(code: .daemonRejected, message: "UID mismatch", retryable: false, stage: .channel)
+        service.enqueueError(failure, for: .openPTY)
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+
+        await attachment.start()
+        await expect(.ended(exitCode: nil, error: failure), in: &events)
+        await expect(nil, in: &events)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+    }
+
+    private func makeAttachment(_ service: FakeConnectionService) -> AirTTYTerminalAttachment {
+        AirTTYTerminalAttachment(service: service, target: connectionTestTarget, size: connectionTestSize, term: "xterm")
+    }
+
+    private func start(
+        _ attachment: AirTTYTerminalAttachment, _ service: FakeConnectionService,
+        events: inout AsyncStream<AirTTYTerminalEvent>.Iterator
+    ) async throws -> (FakePTYHandle, AirTTYTerminalAttachedInfo) {
+        await attachment.start()
+        let attached = try await nextAttachment(in: &events)
+        let handle = try XCTUnwrap(service.ptyHandles[attached.sessionID])
+        XCTAssertEqual(attached.route, handle.route)
+        XCTAssertEqual(service.openedPTYRequests.first?.size, connectionTestSize)
+        XCTAssertFalse(attached.replacedSession)
+        return (handle, attached)
+    }
+
+    private func nextAttachment(in events: inout AsyncStream<AirTTYTerminalEvent>.Iterator) async throws -> AirTTYTerminalAttachedInfo {
+        let event = await events.next(isolation: MainActor.shared)
+        guard case .attached(let attached) = event else {
+            XCTFail("Expected attached, received \(String(describing: event))")
+            throw ConnectionTestFailure.unexpectedEOF
+        }
+        return attached
+    }
+
+    private func expect(
+        _ expected: AirTTYTerminalEvent?, in events: inout AsyncStream<AirTTYTerminalEvent>.Iterator,
+        file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        let event = await events.next(isolation: MainActor.shared)
+        XCTAssertEqual(event, expected, file: file, line: line)
+    }
+}

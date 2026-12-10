@@ -112,8 +112,10 @@ struct ConnectionScriptReply: Sendable {
         return Self(wireData: head + bytes)
     }
 
-    static func stream(_ initial: Data = Data()) -> Self {
-        let head = Data("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\n\r\n".utf8)
+    static func stream(epoch: String?, _ initial: Data = Data()) -> Self {
+        let epochHeader = epoch.map { "AirTTY-Event-Epoch: \($0)\r\n" } ?? ""
+        let head = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
+            + "Transfer-Encoding: chunked\r\n" + epochHeader + "\r\n").utf8)
         return Self(wireData: head + (initial.isEmpty ? Data() : chunk(initial)))
     }
 

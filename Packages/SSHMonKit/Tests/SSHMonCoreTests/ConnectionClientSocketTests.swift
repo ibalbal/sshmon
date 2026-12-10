@@ -5,14 +5,14 @@ import XCTest
 @MainActor
 final class ConnectionClientSocketTests: XCTestCase {
     func testPTYSocketsClassifyConnectionFailuresBeforeUpgrade() async throws {
-        let cases: [(AirTTYSocketError, AirTTYConnectionErrorCode)] = [
-            (.unavailable, .daemonUnavailable),
-            (.invalidSocketPath, .daemonUnavailable),
-            (.permissionDenied, .daemonUnavailable),
-            (.peerUIDMismatch, .daemonUnavailable),
-            (.timedOut, .timedOut),
+        let cases: [(AirTTYSocketError, AirTTYConnectionErrorCode, String, Bool)] = [
+            (.unavailable, .daemonUnavailable, "Connection service unavailable", true),
+            (.invalidSocketPath, .daemonRejected, "Connection service socket path is invalid", false),
+            (.permissionDenied, .daemonRejected, "Connection service socket access was denied", false),
+            (.peerUIDMismatch, .daemonRejected, "Connection service socket belongs to a different user", false),
+            (.timedOut, .timedOut, "Connection request timed out", true),
         ]
-        for (socketError, expectedCode) in cases {
+        for (socketError, code, message, retryable) in cases {
             let client = ConnectionClient(transport: FailingConnectionTransport(error: socketError))
             do {
                 _ = try await client.openPTY(
@@ -20,27 +20,29 @@ final class ConnectionClientSocketTests: XCTestCase {
                 )
                 XCTFail("Expected PTY socket connection to fail")
             } catch let error as AirTTYConnError {
-                XCTAssertEqual(error.code, expectedCode)
-                XCTAssertEqual(error.stage, .channel)
-                XCTAssertTrue(error.retryable)
+                XCTAssertEqual(error, AirTTYConnError(code: code, message: message, retryable: retryable, stage: .channel))
             }
         }
     }
 
-    func testHTTPRejectsClientOnlyErrorFromWire() async throws {
+    func testHTTPRejectsClientOnlyErrorsFromWire() async throws {
         let server = ConnectionSocketScript()
-        let errorBody = Data(#"{"code":"daemonUnavailable","message":"wire error","retryable":true,"stage":"channel"}"#.utf8)
-        await server.enqueue(scriptTicket, .response(status: "503 Service Unavailable", body: errorBody))
         let client = ConnectionClient(transport: server)
-        do {
-            _ = try await client.openPTY(
-                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+        for code in [AirTTYConnectionErrorCode.daemonUnavailable, .daemonRejected] {
+            let errorBody = try AirTTYConnectionJSON.makeEncoder().encode(
+                AirTTYConnError(code: code, message: "wire error", stage: .channel)
             )
-            XCTFail("Expected a protocol error for a client-only wire error")
-        } catch let error as AirTTYConnError {
-            XCTAssertEqual(error.code, .internal)
-            XCTAssertEqual(error.stage, .channel)
-            XCTAssertFalse(error.retryable)
+            await server.enqueue(scriptTicket, .response(status: "503 Service Unavailable", body: errorBody))
+            do {
+                _ = try await client.openPTY(
+                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                )
+                XCTFail("Expected a protocol error for a client-only wire error")
+            } catch let error as AirTTYConnError {
+                XCTAssertEqual(error.code, .internal)
+                XCTAssertEqual(error.stage, .channel)
+                XCTAssertFalse(error.retryable)
+            }
         }
         await server.stop()
     }

@@ -6,10 +6,10 @@ import XCTest
 final class ConnectionSFTPEndTests: XCTestCase {
     func testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed() async throws {
         let server = ConnectionSocketScript()
-        await server.enqueue(scriptEvents, .stream())
+        let epoch = "first-sftp"
+        await server.enqueue(scriptEvents, .stream(epoch: epoch))
         let client = ConnectionClient(transport: server)
         let initial = try await server.request(scriptEvents)
-        let epoch = "first-sftp"
         try await sendSnapshot(on: initial, epoch: epoch, sequence: 11, includeSession: false)
         try await connectionTestEventually { await client.events.lastEventID == "first-sftp:11" }
 
@@ -17,7 +17,7 @@ final class ConnectionSFTPEndTests: XCTestCase {
         let id = sftp.sessionID
         try await initial.sendSSE("state", "first-sftp:12", connectedState(sessionID: id))
         try await connectionTestEventually { await client.events.lastEventID == "first-sftp:12" }
-        await server.enqueue(scriptEvents, .stream())
+        await server.enqueue(scriptEvents, .stream(epoch: epoch))
         initial.socket.close()
         wire.socket.close()
 
@@ -46,7 +46,7 @@ final class ConnectionSFTPEndTests: XCTestCase {
     func testEOFMissingFromReconnectSnapshotIsConnectionError() async throws {
         for knownSession in [false, true] {
             let server = ConnectionSocketScript()
-            await server.enqueue(scriptEvents, .stream())
+            await server.enqueue(scriptEvents, .stream(epoch: "old-sftp"))
             let client = ConnectionClient(transport: server)
             let (sftp, wire) = try await openSFTP(client, server: server)
             let initial = try await server.request(scriptEvents)
@@ -54,7 +54,7 @@ final class ConnectionSFTPEndTests: XCTestCase {
                 on: initial, epoch: "old-sftp", sequence: 12, includeSession: knownSession, id: sftp.sessionID
             )
             try await connectionTestEventually { await client.events.lastEventID == "old-sftp:12" }
-            await server.enqueue(scriptEvents, .stream())
+            await server.enqueue(scriptEvents, .stream(epoch: "restarted-sftp"))
             initial.socket.close()
             wire.socket.close()
 
@@ -76,7 +76,7 @@ final class ConnectionSFTPEndTests: XCTestCase {
     func testClosedEventAndLocalCloseBothReleaseEOF() async throws {
         for localClose in [false, true] {
             let server = ConnectionSocketScript()
-            await server.enqueue(scriptEvents, .stream())
+            await server.enqueue(scriptEvents, .stream(epoch: "closing-sftp"))
             let client = ConnectionClient(transport: server)
             let (sftp, wire) = try await openSFTP(client, server: server)
             let initial = try await server.request(scriptEvents)
@@ -110,11 +110,11 @@ final class ConnectionSFTPEndTests: XCTestCase {
 
     func testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous() async throws {
         let server = ConnectionSocketScript()
-        await server.enqueue(scriptEvents, .stream())
+        await server.enqueue(scriptEvents, .stream(epoch: "cold-sftp"))
         let client = ConnectionClient(transport: server)
         let (sftp, wire) = try await openSFTP(client, server: server)
         let initial = try await server.request(scriptEvents)
-        await server.enqueue(scriptEvents, .stream())
+        await server.enqueue(scriptEvents, .stream(epoch: "cold-sftp"))
         wire.socket.close()
         try await sendSnapshot(on: initial, epoch: "cold-sftp", sequence: 20, includeSession: false)
 

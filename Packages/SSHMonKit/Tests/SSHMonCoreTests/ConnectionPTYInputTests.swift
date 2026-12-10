@@ -239,7 +239,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         let initial = sseBytes("snapshot", "\(epoch):0", boundary)
             + sseBytes("snapshotEnd", "\(epoch):0", boundary)
             + sseBytes("state", "\(epoch):1", connectedState())
-        await server.enqueue(scriptEvents, .stream(initial))
+        await server.enqueue(scriptEvents, .stream(epoch: epoch, initial))
         try await enqueuePTY(server, sessionID: "session-example", managed: managed, resumed: false)
         let client = ConnectionClient(transport: server)
         let pty = try await client.openPTY(connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false)
@@ -270,11 +270,11 @@ final class ConnectionPTYInputTests: XCTestCase {
     }
 
     private func assertNext(
-        _ notices: inout AsyncStream<AirTTYPTYInputEvent>.Iterator,
+        _ iterator: inout AsyncStream<AirTTYPTYInputEvent>.Iterator,
         _ expected: AirTTYPTYInputEvent?,
         file: StaticString = #filePath, line: UInt = #line
     ) async {
-        let notice = await notices.next(isolation: MainActor.shared)
+        let notice = await iterator.next(isolation: MainActor.shared)
         XCTAssertEqual(notice, expected, file: file, line: line)
     }
 

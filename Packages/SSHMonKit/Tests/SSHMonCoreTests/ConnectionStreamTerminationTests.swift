@@ -156,7 +156,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         let server = ConnectionSocketScript()
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
         await server.enqueue(scriptUpgrade(kind), .upgrade(initial))
-        await server.enqueue(scriptEvents, .stream())
+        await server.enqueue(scriptEvents, .stream(epoch: "termination"))
         return (ConnectionClient(transport: server), server)
     }
 

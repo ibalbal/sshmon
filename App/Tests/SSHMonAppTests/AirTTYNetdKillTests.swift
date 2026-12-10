@@ -51,6 +51,7 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await waitForAirTTYTerminalState("observer started isolated netd") { daemon.status.running }
         let oldPID = try XCTUnwrap(daemon.spawnedDaemon?.pid)
         XCTAssertEqual(daemon.status.pid, Int(oldPID))
+        let oldEpoch = try await daemonEpoch(in: service)
 
         let local = terminal(ServerDefinition(id: WorkbenchNodeItem.localMacNodeID, name: "Test Mac"), service: service)
         let ssh = terminal(ServerDefinition(host: "127.0.0.1", port: endpoint.port, username: "fixture"), service: service)
@@ -65,18 +66,16 @@ final class AirTTYNetdKillTests: XCTestCase {
                 serverID: ssh.server.id.uuidString, host: "127.0.0.1", port: endpoint.port, username: "fixture",
                 authMethod: "password", password: "loopback-fixture-password", identityAgent: "none", bypassOverride: .off
             ),
-            size: ssh.currentPTYSize, for: ssh, focusOnConnect: false, replacing: nil
+            size: ssh.currentPTYSize, for: ssh
         )
         try await waitForAirTTYTerminalState("both real sessions connected") { local.status == .connected && ssh.status == .connected }
-        let localID = try XCTUnwrap(local.connectionDriver.handle?.ptySessionID)
-        let sshID = try XCTUnwrap(ssh.connectionDriver.handle?.sessionID)
-        XCTAssertNil(ssh.connectionDriver.handle?.ptySessionID)
+        let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
+        let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
+        XCTAssertNil(ssh.connectionDriver.attached?.ptySessionID)
         XCTAssertEqual(local.connectionRoute?.kind, .local)
         // The planner classifies loopback as LAN. The fixture is reached directly by sshcore.
         XCTAssertEqual(ssh.connectionRoute?.kind, .lan)
         XCTAssertEqual(ssh.connectionRoute?.engine, .sshcore)
-        let firstLink = await service.events.current.link
-        guard case .up(let oldEpoch) = firstLink else { return XCTFail("Missing initial daemon epoch") }
         try await printLocalMarker("local-before-kill", in: local)
         try await sendSSHMarker("ssh-before", in: ssh)
 
@@ -104,14 +103,13 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await waitForAirTTYTerminalState("both replacement shells connected automatically") {
             local.status == .connected && ssh.status == .connected
         }
-        let nextLink = await service.events.current.link
-        guard case .up(let newEpoch) = nextLink else { return XCTFail("Missing replacement daemon epoch") }
+        let newEpoch = try await daemonEpoch(in: service, after: oldEpoch)
         let newPID = try XCTUnwrap(daemon.spawnedDaemon?.pid)
         XCTAssertEqual(daemon.status.pid, Int(newPID))
         XCTAssertNotEqual(oldPID, newPID)
         XCTAssertNotEqual(oldEpoch, newEpoch)
-        let newLocal = try XCTUnwrap(local.connectionDriver.handle)
-        let newSSH = try XCTUnwrap(ssh.connectionDriver.handle)
+        let newLocal = try XCTUnwrap(local.connectionDriver.attached)
+        let newSSH = try XCTUnwrap(ssh.connectionDriver.attached)
         XCTAssertNotEqual(try XCTUnwrap(newLocal.ptySessionID), localID)
         XCTAssertNotEqual(newSSH.sessionID, sshID)
         XCTAssertFalse(newLocal.resumed)
@@ -132,9 +130,17 @@ final class AirTTYNetdKillTests: XCTestCase {
         }
         XCTAssertFalse(localText.contains("stale-local-input"), localText)
         XCTAssertFalse(sshText.contains("pty-reply:not-sent"), sshText)
-        print("P1-05b-r SIGKILL netd \(oldPID) -> \(newPID), epoch \(oldEpoch) -> \(newEpoch): "
+        print("P1-05b-r2 SIGKILL netd \(oldPID) -> \(newPID), epoch \(oldEpoch) -> \(newEpoch): "
               + "local and direct SSH reopened with retained output and replacement notice; "
               + "local discarded \(staleInput.count) queued bytes; direct had no resumable input queue")
+    }
+
+    private func daemonEpoch(in service: ConnectionClient, after previous: String? = nil) async throws -> String {
+        let updates = await service.events.updates()
+        while true {
+            let state = try await nextAirTTYTestEvent(updates, "daemon link up")
+            if case .up(let epoch) = state.link, epoch != previous { return epoch }
+        }
     }
 
     private func startSSH(_ process: Process, executable: URL, in scratch: URL) async throws -> SSHEndpoint {

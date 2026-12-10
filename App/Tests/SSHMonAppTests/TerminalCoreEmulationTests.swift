@@ -325,6 +325,9 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
             windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
             isARepeat: false, keyCode: 36))
         session.terminal.keyDown(with: returnKey)
+        XCTAssertEqual(reconnectCount, 0)
+        session.terminal.canReconnectProvider = { true }
+        session.terminal.keyDown(with: returnKey)
         XCTAssertEqual(reconnectCount, 1)
 
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://prod-01/var/log/nginx\u{001b}[31m")
