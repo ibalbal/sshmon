@@ -46,12 +46,6 @@ const (
 	PeerRouteHostSSH   = "HOST_SSH"
 )
 
-// Pool lanes isolate bulk file transfers from latency-sensitive interactive PTYs.
-const (
-	PoolLaneInteractive = "interactive"
-	PoolLaneBulk        = "bulk"
-)
-
 // Persistent remote session wrapping modes.
 const (
 	PersistentSessionNone   = "none"
@@ -169,10 +163,13 @@ type ConnectionRequest struct {
 	PeerRoute             string            `json:"peerRoute,omitempty"` // "" / "SUBNET_TCP" (default) | "HOST_SSH"
 	Jump                  *JumpConfig       `json:"jump,omitempty"`
 	JumpChain             []JumpConfig      `json:"jumpChain,omitempty"` // Ordered outermost hop -> innermost hop
-	PoolLane              string            `json:"poolLane,omitempty"`  // ""/"interactive" | "bulk"
 	PreferredLocale       string            `json:"preferredLocale,omitempty"`
 	PersistentSessionMode string            `json:"persistentSessionMode,omitempty"` // "none" | "tmux" | "zellij" | "auto"
 	PersistentSessionName string            `json:"persistentSessionName,omitempty"`
+	// SSH config aliases identify configuration used by OpenSSH.
+	SSHConfigAlias string   `json:"-"`
+	JumpAliases    []string `json:"-"`
+
 	// DialCommand is injected by the local route planner. Only its Transport
 	// consumes it. It is outside the connection request wire format.
 	DialCommand string `json:"-"`
@@ -335,15 +332,6 @@ func normalizeAuthMethod(m string) string {
 		return "agent"
 	default:
 		return "automatic"
-	}
-}
-
-func NormalizePoolLane(lane string) string {
-	switch strings.ToLower(strings.TrimSpace(lane)) {
-	case PoolLaneBulk:
-		return PoolLaneBulk
-	default:
-		return PoolLaneInteractive
 	}
 }
 

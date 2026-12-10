@@ -37,16 +37,15 @@ func dialLocalHostSSH(ctx context.Context, port int, dialTimeout time.Duration) 
 		return nil, fmt.Errorf("invalid host SSH port %d", port)
 	}
 	portStr := strconv.Itoa(port)
-	d4 := net.Dialer{Timeout: dialTimeout}
-	conn, err4 := d4.DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", portStr))
+	dialer := net.Dialer{Timeout: dialTimeout, Control: sockopt.SSHTransportTCPControl}
+	conn, err4 := dialer.DialContext(ctx, "tcp4", net.JoinHostPort("127.0.0.1", portStr))
 	if err4 == nil {
 		return conn, nil
 	}
 	if ctx.Err() != nil {
 		return nil, err4
 	}
-	d6 := net.Dialer{Timeout: dialTimeout}
-	conn6, err6 := d6.DialContext(ctx, "tcp6", net.JoinHostPort("::1", portStr))
+	conn6, err6 := dialer.DialContext(ctx, "tcp6", net.JoinHostPort("::1", portStr))
 	if err6 == nil {
 		return conn6, nil
 	}
@@ -286,9 +285,6 @@ func dialVerifiedInboundHostSSH(ctx context.Context, port int) (net.Conn, []byte
 	tcpConn, err := dialLocalHostSSH(ctx, port, hostSSHTunnelDialTimeout)
 	if err != nil {
 		return nil, nil, fmt.Errorf("dial local host SSH on port %d: %w", port, err)
-	}
-	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		sockopt.ApplyInteractiveTCP(tc)
 	}
 	// Verify SSH-2.0 before acknowledging the stream or forwarding client bytes.
 	_, banner, err := readAndVerifySSH2Banner(tcpConn, hostSSHBannerReadTimeout)

@@ -196,15 +196,13 @@ func (d *Daemon) serveInboundSubnetTCP(
 		return
 	}
 
-	dialer := net.Dialer{Timeout: 10 * time.Second}
+	// SUBNET_TCP can carry SSH to any port on the permitted target.
+	dialer := net.Dialer{Timeout: 10 * time.Second, Control: sockopt.SSHTransportTCPControl}
 	tcpConn, err := dialer.DialContext(ctx, "tcp", validatedAddr.String())
 	if err != nil {
 		_ = bs.respond(proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("dial target %s: %v", validatedAddr, err), LinkType: linkType})
 		_ = bs.Close()
 		return
-	}
-	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		sockopt.ApplyInteractiveTCP(tc)
 	}
 
 	if req.Resumable && sid != "" && d.resumableManager != nil {

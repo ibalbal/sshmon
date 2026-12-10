@@ -111,8 +111,7 @@ func (d *NetDialer) DialHop(ctx context.Context, addr string, hint sshcore.Trans
 		return c, meshHopRoute(c, peerID, proto.PeerServiceSubnet), nil
 	}
 
-	interactive := sshcore.NormalizePoolLane(hint.Lane) == sshcore.PoolLaneInteractive
-	c, bound, err := d.cfg.TCP(ctx, "tcp", addr, bypass.DialOptions{Bypass: hint.BypassTUN, Interactive: interactive})
+	c, bound, err := d.cfg.TCP(ctx, "tcp", addr, bypass.DialOptions{Bypass: hint.BypassTUN, SSHTransport: true})
 	if err != nil {
 		return nil, RouteInfo{}, err
 	}
@@ -126,7 +125,7 @@ func (d *NetDialer) DialHop(ctx context.Context, addr string, hint sshcore.Trans
 // Dial tries the plan's sshcore candidates in order and returns the first
 // stream that opens. For jump routes the stream reaches the outermost jump host;
 // sshcore tunnels the remaining hops over SSH.
-func (d *NetDialer) Dial(ctx context.Context, p RoutePlan, lane Lane) (net.Conn, RouteInfo, error) {
+func (d *NetDialer) Dial(ctx context.Context, p RoutePlan) (net.Conn, RouteInfo, error) {
 	if len(p.Candidates) == 0 {
 		return nil, RouteInfo{}, errors.New("route plan has no candidates")
 	}
@@ -136,7 +135,7 @@ func (d *NetDialer) Dial(ctx context.Context, p RoutePlan, lane Lane) (net.Conn,
 			errs = append(errs, fmt.Errorf("%s/%s: %w", step.Kind, step.Engine, ErrNotDialable))
 			continue
 		}
-		c, info, err := d.dialPlanStep(ctx, p.Target, step, lane)
+		c, info, err := d.dialPlanStep(ctx, p.Target, step)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.Kind, err))
 			continue
@@ -149,7 +148,7 @@ func (d *NetDialer) Dial(ctx context.Context, p RoutePlan, lane Lane) (net.Conn,
 // DialOpenSSH opens the preferred first hop for the authenticated OpenSSH helper.
 // It returns the raw transport, leaving SSH handshakes and jump forwarding to
 // the caller's OpenSSH process.
-func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan, lane Lane) (net.Conn, RouteInfo, error) {
+func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan) (net.Conn, RouteInfo, error) {
 	if len(p.Candidates) == 0 {
 		return nil, RouteInfo{}, errors.New("route plan has no candidates")
 	}
@@ -157,16 +156,15 @@ func (d *NetDialer) DialOpenSSH(ctx context.Context, p RoutePlan, lane Lane) (ne
 	if step.Engine != proto.EngineOpenSSH || step.Kind == proto.RouteLocal {
 		return nil, RouteInfo{}, ErrNotDialable
 	}
-	return d.dialPlanStep(ctx, p.Target, step, lane)
+	return d.dialPlanStep(ctx, p.Target, step)
 }
 
-func (d *NetDialer) dialPlanStep(ctx context.Context, target Target, step RouteStep, lane Lane) (net.Conn, RouteInfo, error) {
+func (d *NetDialer) dialPlanStep(ctx context.Context, target Target, step RouteStep) (net.Conn, RouteInfo, error) {
 	req := target.ToConnectionRequest(step)
 	c, info, err := d.DialHop(ctx, firstHopAddr(target), sshcore.TransportHint{
 		BypassTUN:   step.BypassTUN,
 		PeerNodeID:  req.PeerNodeID,
 		PeerRoute:   req.PeerRoute,
-		Lane:        string(lane),
 		DialCommand: req.DialCommand,
 	})
 	if err != nil {

@@ -100,8 +100,7 @@ func (st *activeStream) apiError(err error) conn.APIError {
 func (st *activeStream) acquireSSH(ctx context.Context) (*sshcore.PooledClient, proto.RouteInfo, error) {
 	s, entry := st.service, st.ticket.session
 	step := entry.plan.Candidates[0]
-	req := entry.target.ToConnectionRequest(step)
-	req.PoolLane = string(st.ticket.lane)
+	req := entry.plan.ConnectionRequest(step)
 	var promptID string
 	if st.ticket.session.interactive {
 		promptID = entry.id

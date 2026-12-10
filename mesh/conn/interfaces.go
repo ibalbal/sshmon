@@ -107,16 +107,8 @@ type Planner interface {
 // Dialer dials only EngineSSHCore network candidates from a RoutePlan.
 // RouteLocal (empty Engine) and EngineOpenSSH candidates return ErrNotDialable.
 type Dialer interface {
-	Dial(ctx context.Context, p RoutePlan, lane Lane) (net.Conn, RouteInfo, error)
+	Dial(ctx context.Context, p RoutePlan) (net.Conn, RouteInfo, error)
 }
-
-// Lane isolates interactive traffic from bulk transfers.
-type Lane string
-
-const (
-	LaneInteractive Lane = sshcore.PoolLaneInteractive
-	LaneBulk        Lane = sshcore.PoolLaneBulk
-)
 
 // TrustResult classifies a server host key against known_hosts stores.
 type TrustResult string

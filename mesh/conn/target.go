@@ -28,6 +28,13 @@ type RoutePlan struct {
 // outermost-first order. Explicit target hops have no associated config names.
 func (p RoutePlan) OpenSSHJumpAliases() []string { return append([]string(nil), p.jumpAliases...) }
 
+// ConnectionRequest resolves a candidate to its dial parameters and SSH config aliases.
+func (p RoutePlan) ConnectionRequest(step RouteStep) sshcore.ConnectionRequest {
+	r := p.Target.ToConnectionRequest(step)
+	r.JumpAliases = p.OpenSSHJumpAliases()
+	return r
+}
+
 // Target describes host identity, authentication, and high-level routing intent
 // without transport implementation details.
 //
@@ -71,15 +78,14 @@ type Target struct {
 // ToConnectionRequest is the sole migration adapter to the legacy SSH core.
 // The resolved RouteStep supplies BypassTUN (never raw Target.BypassOverride)
 // and PeerService -> PeerRoute mapping.
-// KnownHostsPath, MeshControlSocket, and PoolLane remain empty because the host's
-// TrustStore, dial options, and Dialer lane own them.
-// SSHConfigAlias is consumed by Planner via SSHConfigResolver and is not copied.
+// The connection service supplies host trust through its TrustStore.
 func (t Target) ToConnectionRequest(step RouteStep) sshcore.ConnectionRequest {
 	r := sshcore.ConnectionRequest{
 		ServerID:              t.ServerID,
 		Host:                  t.Host,
 		Port:                  t.Port,
 		Username:              t.Username,
+		SSHConfigAlias:        t.SSHConfigAlias,
 		AuthMethod:            t.AuthMethod,
 		Password:              t.Password,
 		PrivateKeyPath:        t.PrivateKeyPath,

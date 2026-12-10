@@ -108,7 +108,7 @@ Connection: Upgrade
 | `3` | `ExecFrameExit` | UTF-8 JSON `{"exitCode"?:int,"error"?:<APIError>}` | 结束帧（超时默认 60 s，上限 600 s，超时 `exitCode=124`，§8 Q6–8） |
 | `4` | `ExecFrameRoute`（**新增**） | UTF-8 JSON `RouteInfo` | 首帧先发一次，链路切换时再发 |
 
-`ExecFrameExit` 是唯一终态帧，至少包含一个字段（Q41）。远端进程退出只带 `exitCode`。超时带 `exitCode=124` 和 `error.code=timedOut`。stdout 与 stderr 累计总输出超过 `maxSSHExecOutputBytes = 4194304`（4 MiB）时，服务端关闭远端会话并发送 `exitCode=1` 和 `error.code=outputLimitExceeded`。AirTTY 自身失败只带结构化 `error`，可以在首个路由帧前结束。
+`ExecFrameExit` 是唯一终态帧，至少包含一个字段（Q41）。远端进程退出只带 `exitCode`。超时带 `exitCode=124` 和 `error.code=timedOut`。stdout 与 stderr 累计总输出超过 `maxSSHExecOutputBytes = 262144`（256 KiB）时，服务端关闭远端会话并发送 `exitCode=1` 和 `error.code=outputLimitExceeded`。AirTTY 自身失败只带结构化 `error`，可以在首个路由帧前结束。
 
 超时或流被取消后，服务端关闭远端 channel，并给剩余输出与 `ExecFrameExit` 共 2 s 的本地写入预算（3c 审查裁定）。客户端停止读取导致结束帧写不出时，流直接关闭。客户端将缺少结束帧的 EOF 视为连接错误。JSON 终态样例见 `q41/exec.{exit,timeout,output-limit,error}.json`。
 
@@ -319,3 +319,11 @@ data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDen
 - **Q22**：`sessionNotFound` 为不可重试错误（`retryable: false`）。
 - **Q23**：`GET /v1/conn/agents` 无请求体、无 `target` 参数。
 - **Q26**：增删 `mesh/conn/testdata/contract/*.json` 须在同一提交中同步更新 Swift `ConnectionContractTestHelpers.swift` 注册表与计数。
+
+## §10 连接复用
+
+依据 [P1-00 §10 Q47](../../docs/refactor/cards/P1-00-interface.md#10-增补裁定p1-03-架构设计用户于-2026-12-08-确认)，同一主机身份共用一条已认证的 SSH 传输。主机身份由目标端点、有序跳板链、凭据摘要、对端节点和服务以及 `DialCommand` 决定。PTY、exec、监控、SFTP 和端口转发各自打开 SSH channel。重连时，新传输重新认证。
+
+SSH TCP socket 启用 `TCP_NODELAY`。Darwin 和 Linux 设置 `TCP_NOTSENT_LOWAT` 为 16 KiB，Darwin 同时设置 `SO_NET_SERVICE_TYPE` 为 `NET_SERVICE_TYPE_RD`。DSCP 保持系统默认。选项只作用于当前 socket。
+
+大数据一律走 SFTP。Agent 和 Bot 的文件读写也通过 SFTP。exec 的 stdout 与 stderr 合计上限为 256 KiB。

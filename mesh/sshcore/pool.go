@@ -145,7 +145,6 @@ type TransportHint struct {
 	BypassTUN   bool
 	PeerNodeID  string
 	PeerRoute   string // "" / SUBNET_TCP | HOST_SSH
-	Lane        string // interactive | bulk
 	DialCommand string // supplied by the local planner, interpreted by Transport
 }
 
@@ -153,12 +152,11 @@ type TransportHint struct {
 // the physical interface, or a Mesh stream). mesh/conn.NetDialer implements it.
 type TransportFunc func(ctx context.Context, addr string, hint TransportHint) (net.Conn, error)
 
-func hintFor(req ConnectionRequest, lane string) TransportHint {
+func hintFor(req ConnectionRequest) TransportHint {
 	return TransportHint{
 		BypassTUN:   req.BypassTUN,
 		PeerNodeID:  strings.TrimSpace(req.PeerNodeID),
 		PeerRoute:   req.PeerRoute,
-		Lane:        NormalizePoolLane(lane),
 		DialCommand: req.DialCommand,
 	}
 }
@@ -173,19 +171,10 @@ func dialTransport(ctx context.Context, addr string, timeout time.Duration, hint
 	if hint.PeerNodeID != "" || IsHostSSHRoute(hint.PeerRoute) || hint.DialCommand != "" {
 		return nil, errors.New("route requires a configured transport (mesh/conn.NetDialer)")
 	}
-	interactive := NormalizePoolLane(hint.Lane) == PoolLaneInteractive
-	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 15 * time.Second}
-	if interactive {
-		dialer.Control = sockopt.InteractiveTCPControl
+	dialer := net.Dialer{
+		Timeout: timeout, KeepAlive: 15 * time.Second, Control: sockopt.SSHTransportTCPControl,
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return nil, err
-	}
-	if interactive {
-		sockopt.ApplyInteractiveTCP(conn)
-	}
-	return conn, nil
+	return dialer.DialContext(ctx, "tcp", addr)
 }
 
 func handshakeSSH(
@@ -290,7 +279,7 @@ func buildUpstreamJumpRequest(req ConnectionRequest, hops []JumpConfig) Connecti
 		jumpSrvID = "jump:" + id
 	}
 
-	return ConnectionRequest{
+	upstream := ConnectionRequest{
 		ServerID:        jumpSrvID,
 		Host:            inner.Host,
 		Port:            inner.Port,
@@ -311,9 +300,13 @@ func buildUpstreamJumpRequest(req ConnectionRequest, hops []JumpConfig) Connecti
 		PeerNodeID:      req.PeerNodeID,
 		PeerRoute:       req.PeerRoute,
 		JumpChain:       outer,
-		PoolLane:        PoolLaneInteractive,
 		DialCommand:     req.DialCommand,
 	}
+	if innerIndex := len(hops) - 1; innerIndex < len(req.JumpAliases) {
+		upstream.SSHConfigAlias = req.JumpAliases[innerIndex]
+		upstream.JumpAliases = req.JumpAliases[:innerIndex]
+	}
+	return upstream
 }
 
 func dialSSHClient(ctx context.Context, req ConnectionRequest, opts DialOptions) (*dialedSSH, error) {
@@ -370,7 +363,7 @@ func dialSSHClientWithPool(
 		hopIdx := len(hops) - 1
 		if pool != nil {
 			for attempt := 0; attempt < 2; attempt++ {
-				jp, jErr := pool.acquireInternal(ctx, upstreamReq, true, &hopIdx, promptServerID, opts)
+				jp, jErr := pool.acquireInternal(ctx, upstreamReq, &hopIdx, promptServerID, opts)
 				if jErr != nil {
 					return nil, fmt.Errorf("jump host %s: %w", net.JoinHostPort(strings.TrimSpace(upstreamReq.Host), strconv.Itoa(normalizePort(upstreamReq.Port))), jErr)
 				}
@@ -410,7 +403,7 @@ func dialSSHClientWithPool(
 		}
 	} else {
 		dialCtx, cancelDial := context.WithTimeout(ctx, timeout)
-		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, hintFor(req, req.PoolLane), opts)
+		rawConn, err = dialTransport(dialCtx, targetAddr, timeout, hintFor(req), opts)
 		cancelDial()
 		if err != nil {
 			if isHostSSH {
@@ -472,8 +465,7 @@ type keepaliveProbe struct {
 
 type poolEntry struct {
 	fingerprint     string
-	serverKey       string
-	lane            string
+	serverKeys      map[string]struct{} // guarded by Pool.mu
 	dialed          *dialedSSH
 	handshakeRTTMs  int
 	hasHandshakeRTT bool
@@ -617,7 +609,6 @@ func sanitizeRetainedRequestMeta(req ConnectionRequest) ConnectionRequest {
 		Host:                  req.Host,
 		Port:                  req.Port,
 		Username:              req.Username,
-		PoolLane:              req.PoolLane,
 		PreferredLocale:       req.PreferredLocale,
 		PersistentSessionMode: req.PersistentSessionMode,
 		PersistentSessionName: req.PersistentSessionName,
@@ -646,14 +637,6 @@ func (pc *PooledClient) Done() <-chan struct{} {
 		return closedSignalChan
 	}
 	return pc.entry.closedCh
-}
-
-// Lane returns the pool lane ("interactive" or "bulk") associated with this handle.
-func (pc *PooledClient) Lane() string {
-	if pc == nil || pc.entry == nil {
-		return PoolLaneInteractive
-	}
-	return pc.entry.lane
 }
 
 // ServerVersion returns the SSH server version banner observed during handshake.
@@ -720,7 +703,7 @@ func (pc *PooledClient) Invalidate() {
 	pc.Release()
 }
 
-// Pool manages ref-counted multiplexed *ssh.Client connections with keepalive, jump pooling, and lane isolation.
+// Pool manages ref-counted multiplexed *ssh.Client connections with keepalive and shared jump transports.
 type Pool struct {
 	mu                 sync.Mutex
 	entries            map[string]*poolEntry
@@ -852,16 +835,15 @@ func (p *Pool) acquireHandshakeSlot(ctx context.Context, srvKey string) (func(),
 
 // Acquire returns a ref-counted pooled *ssh.Client matching req, dialing if needed and coalescing concurrent dials.
 func (p *Pool) Acquire(ctx context.Context, req ConnectionRequest, opts DialOptions) (*PooledClient, error) {
-	return p.acquireInternal(ctx, req, false, nil, strings.TrimSpace(req.ServerID), opts)
+	return p.acquireInternal(ctx, req, nil, strings.TrimSpace(req.ServerID), opts)
 }
 
-func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJumpHop bool, jumpHop *int, promptServerID string, opts DialOptions) (*PooledClient, error) {
+func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, jumpHop *int, promptServerID string, opts DialOptions) (*PooledClient, error) {
 	if err := validateConnectionRequest(req); err != nil {
 		return nil, err
 	}
-	fp := connectionFingerprintInternal(req, isJumpHop)
+	fp := ConnectionFingerprint(req)
 	srvKey := normalizedServerKey(req)
-	lane := NormalizePoolLane(req.PoolLane)
 
 	for {
 		p.mu.Lock()
@@ -873,6 +855,7 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 			entry.mu.Lock()
 			alive := !entry.closed
 			if alive {
+				p.indexServerLocked(entry, srvKey)
 				entry.refCount++
 				if entry.idleTimer != nil {
 					entry.idleTimer.Stop()
@@ -944,7 +927,7 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 			return nil, errors.New("SSH connection pool is closed")
 		}
 
-		dialed, err := dialSSHClientWithPool(ctx, p, req, isJumpHop, jumpHop, promptServerID, opts)
+		dialed, err := dialSSHClientWithPool(ctx, p, req, jumpHop != nil, jumpHop, promptServerID, opts)
 		releaseSlot()
 
 		p.mu.Lock()
@@ -969,8 +952,7 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 		}
 		entry := &poolEntry{
 			fingerprint:     fp,
-			serverKey:       srvKey,
-			lane:            lane,
+			serverKeys:      make(map[string]struct{}),
 			dialed:          dialed,
 			handshakeRTTMs:  hsRTT,
 			hasHandshakeRTT: hasHSRTT,
@@ -980,10 +962,7 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 		}
 		entry.markAlive()
 		p.entries[fp] = entry
-		if p.byServer[srvKey] == nil {
-			p.byServer[srvKey] = make(map[string]*poolEntry)
-		}
-		p.byServer[srvKey][fp] = entry
+		p.indexServerLocked(entry, srvKey)
 		kaInterval := p.keepaliveInterval
 		kaTimeout := p.keepaliveTimeout
 		kaMaxMissed := p.keepaliveMaxMissed
@@ -1003,58 +982,40 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, isJum
 	}
 }
 
-// ActiveClient returns a ref-counted handle to an existing active connection for serverID without dialing,
-// preferring latency-sensitive interactive lane connections over bulk SFTP connections.
+// ActiveClient returns a ref-counted handle for an existing transport without dialing.
+// A server record can refer to distinct identities after its endpoint or credentials
+// change. Prefer the most borrowed live identity, then the one last seen alive.
 func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
 	return p.activeClientWithFingerprint(serverID, "")
 }
 
 func (p *Pool) activeClientWithFingerprint(serverID, fingerprint string) (*PooledClient, bool) {
-	sid := strings.TrimSpace(serverID)
-	if sid == "" {
-		return nil, false
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	set := p.byServer[sid]
-	var chosen *poolEntry
-	chosenRefs := 0
-	for key, entry := range set {
-		if fingerprint != "" && key != fingerprint {
-			continue
-		}
-		entry.mu.Lock()
-		isClosed := entry.closed
-		refs := entry.refCount
-		entry.mu.Unlock()
-		if isClosed {
-			continue
-		}
-		if chosen == nil {
-			chosen = entry
-			chosenRefs = refs
-			continue
-		}
-		// Prefer interactive lane over bulk lane.
-		if entry.lane == PoolLaneInteractive && chosen.lane != PoolLaneInteractive {
-			chosen = entry
-			chosenRefs = refs
-			continue
-		}
-		if entry.lane != PoolLaneInteractive && chosen.lane == PoolLaneInteractive {
-			continue
-		}
-		if refs > chosenRefs || entry.lastAlive().After(chosen.lastAlive()) {
-			chosen = entry
-			chosenRefs = refs
+	set := p.byServer[strings.TrimSpace(serverID)]
+	chosen := set[fingerprint]
+	if fingerprint == "" {
+		var chosenRefs int
+		var chosenAlive time.Time
+		for _, entry := range set {
+			entry.mu.Lock()
+			closed, refs, lastAlive := entry.closed, entry.refCount, entry.lastAlive()
+			entry.mu.Unlock()
+			if closed {
+				continue
+			}
+			if chosen == nil || refs > chosenRefs || (refs == chosenRefs &&
+				(lastAlive.After(chosenAlive) || (lastAlive.Equal(chosenAlive) && entry.fingerprint < chosen.fingerprint))) {
+				chosen, chosenRefs, chosenAlive = entry, refs, lastAlive
+			}
 		}
 	}
 	if chosen == nil {
 		return nil, false
 	}
 	chosen.mu.Lock()
+	defer chosen.mu.Unlock()
 	if chosen.closed {
-		chosen.mu.Unlock()
 		return nil, false
 	}
 	chosen.refCount++
@@ -1062,7 +1023,6 @@ func (p *Pool) activeClientWithFingerprint(serverID, fingerprint string) (*Poole
 		chosen.idleTimer.Stop()
 		chosen.idleTimer = nil
 	}
-	chosen.mu.Unlock()
 	return &PooledClient{pool: p, entry: chosen}, true
 }
 
@@ -1120,11 +1080,10 @@ func (p *Pool) Disconnect(serverID string) int {
 	p.mu.Lock()
 	set := p.byServer[sid]
 	var toClose []*poolEntry
-	for fp, entry := range set {
-		delete(p.entries, fp)
+	for _, entry := range set {
+		p.removeEntryLocked(entry)
 		toClose = append(toClose, entry)
 	}
-	delete(p.byServer, sid)
 	p.mu.Unlock()
 
 	for _, entry := range toClose {
@@ -1232,14 +1191,23 @@ func (p *Pool) removeEntryLocked(entry *poolEntry) {
 	if cur, ok := p.entries[entry.fingerprint]; ok && cur == entry {
 		delete(p.entries, entry.fingerprint)
 	}
-	if set := p.byServer[entry.serverKey]; set != nil {
-		if cur, ok := set[entry.fingerprint]; ok && cur == entry {
+	for key := range entry.serverKeys {
+		set := p.byServer[key]
+		if set[entry.fingerprint] == entry {
 			delete(set, entry.fingerprint)
 		}
 		if len(set) == 0 {
-			delete(p.byServer, entry.serverKey)
+			delete(p.byServer, key)
 		}
 	}
+}
+
+func (p *Pool) indexServerLocked(entry *poolEntry, key string) {
+	entry.serverKeys[key] = struct{}{}
+	if p.byServer[key] == nil {
+		p.byServer[key] = make(map[string]*poolEntry)
+	}
+	p.byServer[key][entry.fingerprint] = entry
 }
 
 func (p *Pool) keepaliveLoop(entry *poolEntry, interval, timeout time.Duration, maxMissed int, lastProbeSeq uint64) {

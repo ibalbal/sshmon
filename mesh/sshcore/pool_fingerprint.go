@@ -3,51 +3,10 @@ package sshcore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 )
-
-// hashSecret returns a short SHA-256 hex digest so pool fingerprints distinguish credentials without retaining plaintext.
-func hashSecret(s string) string {
-	if s == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:12])
-}
-
-func hashExternalKeys(specs []ExternalKeySpec) string {
-	if len(specs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, s := range specs {
-		b.WriteString(strings.TrimSpace(s.KeyRef))
-		b.WriteByte(':')
-		b.WriteString(strings.TrimSpace(s.PublicKey))
-		b.WriteByte(':')
-		b.WriteString(hashSecret(strings.TrimSpace(s.Certificate)))
-		b.WriteByte(';')
-	}
-	return hashSecret(b.String())
-}
-
-func hashIdentityFiles(files []string) string {
-	if len(files) == 0 {
-		return ""
-	}
-	expanded := make([]string, 0, len(files))
-	for _, f := range files {
-		if e := ExpandPath(f); e != "" {
-			expanded = append(expanded, e)
-		}
-	}
-	if len(expanded) == 0 {
-		return ""
-	}
-	return hashSecret(strings.Join(expanded, ","))
-}
 
 func normalizedServerKey(req ConnectionRequest) string {
 	if sid := strings.TrimSpace(req.ServerID); sid != "" {
@@ -56,66 +15,91 @@ func normalizedServerKey(req ConnectionRequest) string {
 	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
 		return fmt.Sprintf("%s@%s", strings.TrimSpace(req.Username), HostSSHScopeKey(req.PeerNodeID))
 	}
-	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), strings.ToLower(strings.TrimSpace(req.Host)), normalizePort(req.Port))
+	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), fingerprintHost(req.Host), normalizePort(req.Port))
 }
 
-// ConnectionFingerprint returns a normalized deterministic key identifying one multiplexed SSH transport.
+type endpointIdentity struct {
+	Host, User, ConfigAlias string
+	Port                    int
+	Credentials             [sha256.Size]byte
+}
+
+func fingerprintHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]"))
+}
+
+func fingerprintEndpoint(hop JumpConfig, alias string) endpointIdentity {
+	var files []string
+	for _, path := range hop.IdentityFiles {
+		if expanded := ExpandPath(path); expanded != "" {
+			files = append(files, expanded)
+		}
+	}
+	credentials := struct {
+		KeyPath, CertificatePath, Agent        string
+		Key, Certificate, Password, Passphrase [sha256.Size]byte
+		IdentityFiles, AgentSockets            []string
+		ExternalKeys                           []ExternalKeySpec
+	}{
+		KeyPath: ExpandPath(hop.PrivateKeyPath), Key: sha256.Sum256([]byte(strings.TrimSpace(hop.PrivateKeyPEM))),
+		CertificatePath: ExpandPath(hop.CertificatePath), Certificate: sha256.Sum256([]byte(strings.TrimSpace(hop.CertificatePEM))),
+		Password: sha256.Sum256([]byte(hop.Password)), Passphrase: sha256.Sum256([]byte(hop.Passphrase)),
+		Agent:         ExpandPath(hop.IdentityAgent),
+		IdentityFiles: files, AgentSockets: resolveIdentityAgentSocketPaths(hop.IdentityAgent),
+		ExternalKeys: hop.ExternalKeys,
+	}
+	return endpointIdentity{
+		Host: fingerprintHost(hop.Host), Port: normalizePort(hop.Port), User: strings.TrimSpace(hop.Username),
+		ConfigAlias: strings.TrimSpace(alias), Credentials: fingerprintFields(credentials),
+	}
+}
+
+// ConnectionFingerprint identifies one multiplexed SSH transport for both
+// sshcore and OpenSSH. The server record ID is used separately for eviction.
 func ConnectionFingerprint(req ConnectionRequest) string {
-	return connectionFingerprintInternal(req, false)
+	hops, _ := EffectiveJumpChain(req)
+	target := fingerprintEndpoint(JumpConfig{
+		Host: req.Host, Port: req.Port, Username: req.Username,
+		PrivateKeyPath: req.PrivateKeyPath, PrivateKeyPEM: req.PrivateKeyPEM,
+		Password: req.Password, Passphrase: req.Passphrase, IdentityFiles: req.IdentityFiles,
+		CertificatePath: req.CertificatePath, CertificatePEM: req.CertificatePEM,
+		IdentityAgent: req.IdentityAgent, ExternalKeys: req.ExternalKeys,
+	}, req.SSHConfigAlias)
+	peer := strings.TrimSpace(req.PeerNodeID)
+	service := ""
+	if peer != "" {
+		service = NormalizePeerRoute(req.PeerRoute)
+	}
+	if service == PeerRouteHostSSH && len(hops) == 0 {
+		target.Host, target.Port = HostSSHKnownHostAlias(peer), 22
+	}
+
+	chain := make([]endpointIdentity, 0, len(hops))
+	for i, hop := range hops {
+		alias := ""
+		if i < len(req.JumpAliases) {
+			alias = req.JumpAliases[i]
+		}
+		endpoint := fingerprintEndpoint(hop, alias)
+		if i == 0 && service == PeerRouteHostSSH {
+			endpoint.Host, endpoint.Port = HostSSHKnownHostAlias(peer), 22
+		}
+		chain = append(chain, endpoint)
+	}
+	sum := fingerprintFields(struct {
+		Target                     endpointIdentity
+		JumpChain                  []endpointIdentity
+		Peer, Service, TrustSource string
+		DialCommand                [sha256.Size]byte
+	}{
+		Target: target, JumpChain: chain, Peer: peer, Service: service,
+		TrustSource: ExpandPath(req.KnownHostsPath), DialCommand: sha256.Sum256([]byte(req.DialCommand)),
+	})
+	return hex.EncodeToString(sum[:])
 }
 
-func connectionFingerprintInternal(req ConnectionRequest, isJumpHop bool) string {
-	_, khHost, khPort := resolveTargetHostKeyIdentity(req)
-	fpHost := strings.ToLower(strings.TrimSpace(req.Host))
-	fpPort := normalizePort(req.Port)
-	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
-		fpHost = khHost
-		fpPort = khPort
-	}
-	var parts []string
-	parts = append(parts,
-		"srv="+strings.TrimSpace(req.ServerID),
-		"lane="+NormalizePoolLane(req.PoolLane),
-		"jumpRole="+strconv.FormatBool(isJumpHop),
-		"host="+fpHost,
-		"port="+strconv.Itoa(fpPort),
-		"user="+strings.TrimSpace(req.Username),
-		"auth="+normalizeAuthMethod(req.AuthMethod),
-		"kp="+ExpandPath(req.PrivateKeyPath),
-		"ifiles="+hashIdentityFiles(req.IdentityFiles),
-		"kpem="+hashSecret(strings.TrimSpace(req.PrivateKeyPEM)),
-		"pw="+hashSecret(req.Password),
-		"certp="+ExpandPath(req.CertificatePath),
-		"certpem="+hashSecret(strings.TrimSpace(req.CertificatePEM)),
-		"iagent="+ExpandPath(req.IdentityAgent),
-		"extk="+hashExternalKeys(req.ExternalKeys),
-		"kh="+ExpandPath(req.KnownHostsPath),
-		"bypass="+strconv.FormatBool(req.BypassTUN),
-		"peer="+strings.TrimSpace(req.PeerNodeID),
-		"proute="+NormalizePeerRoute(req.PeerRoute),
-	)
-	if req.DialCommand != "" {
-		parts = append(parts, "proxyCommand="+hashSecret(req.DialCommand))
-	}
-	hops, _ := EffectiveJumpChain(req)
-	for idx, hop := range hops {
-		prefix := fmt.Sprintf("j%d_", idx)
-		parts = append(parts,
-			prefix+"id="+strings.TrimSpace(hop.ID),
-			prefix+"host="+strings.ToLower(strings.TrimSpace(hop.Host)),
-			prefix+"port="+strconv.Itoa(normalizePort(hop.Port)),
-			prefix+"user="+strings.TrimSpace(hop.Username),
-			prefix+"auth="+normalizeAuthMethod(hop.AuthMethod),
-			prefix+"kp="+ExpandPath(hop.PrivateKeyPath),
-			prefix+"ifiles="+hashIdentityFiles(hop.IdentityFiles),
-			prefix+"kpem="+hashSecret(strings.TrimSpace(hop.PrivateKeyPEM)),
-			prefix+"pw="+hashSecret(hop.Password),
-			prefix+"certp="+ExpandPath(hop.CertificatePath),
-			prefix+"certpem="+hashSecret(strings.TrimSpace(hop.CertificatePEM)),
-			prefix+"iagent="+ExpandPath(hop.IdentityAgent),
-			prefix+"extk="+hashExternalKeys(hop.ExternalKeys),
-		)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
-	return hex.EncodeToString(sum[:])
+func fingerprintFields(fields any) [sha256.Size]byte {
+	// Only primitive fields, arrays, and structs defined here are encoded.
+	encoded, _ := json.Marshal(fields)
+	return sha256.Sum256(encoded)
 }

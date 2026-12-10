@@ -18,7 +18,6 @@ const ticketTTL = 60 * time.Second
 type ticket struct {
 	session   *session
 	request   conn.TicketRequest
-	lane      conn.Lane
 	expiresAt time.Time
 	timer     *time.Timer
 }
@@ -38,10 +37,6 @@ func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan) (conn
 		return conn.TicketResponse{}, err
 	}
 	token := hex.EncodeToString(raw[:])
-	lane := conn.LaneBulk
-	if req.Kind == conn.StreamKindPTY {
-		lane = conn.LaneInteractive
-	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -54,7 +49,7 @@ func (s *Service) issueTicket(req conn.TicketRequest, plan conn.RoutePlan) (conn
 		interactive: req.Interactive == nil || *req.Interactive, ctx: ctx, cancel: cancel,
 	}
 	t := &ticket{
-		session: entry, request: req, lane: lane,
+		session: entry, request: req,
 		expiresAt: s.now().UTC().Add(ticketTTL),
 	}
 	t.timer = time.AfterFunc(ticketTTL, func() { s.expireTicket(token) })

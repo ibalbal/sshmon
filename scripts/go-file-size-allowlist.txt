@@ -67,7 +67,7 @@ mesh/server/snapshots.go 789
 mesh/server/udp_relay.go 999
 mesh/server/webauthn.go 1209
 mesh/sshcore/auth.go 850
-mesh/sshcore/pool.go 1334
+mesh/sshcore/pool.go 1302
 mesh/sshcore/reverse_hook_tunnel.go 529
 mesh/worktree/config.go 1788
 mesh/worktree/manager.go 1530

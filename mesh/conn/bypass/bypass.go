@@ -1056,9 +1056,8 @@ type DialOptions struct {
 	// Bypass pins the socket to the physical interface when the system route
 	// for the target goes through a proxy TUN. It never changes OS routing.
 	Bypass bool
-	// Interactive marks the socket low-delay (TCP_NODELAY + QoS). Bulk
-	// transfers leave it false so they do not compete with typing.
-	Interactive bool
+	// SSHTransport tunes every socket this dial opens for SSH.
+	SSHTransport bool
 }
 
 // Bound reports which physical interface a dial was pinned to. The zero
@@ -1088,15 +1087,19 @@ func boundFor(ifIdx int) Bound {
 // normal system path if pinning fails.
 func Dial(ctx context.Context, network, addr string, o DialOptions) (net.Conn, Bound, error) {
 	plainDial := func(dctx context.Context, dnet, daddr string, control func(string, string, syscall.RawConn) error) (net.Conn, error) {
-		d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second, Control: control}
-		if o.Interactive && control == nil {
-			d.Control = sockopt.InteractiveTCPControl
+		dialControl := control
+		if o.SSHTransport {
+			dialControl = func(network, address string, raw syscall.RawConn) error {
+				if control != nil {
+					if err := control(network, address, raw); err != nil {
+						return err
+					}
+				}
+				return sockopt.SSHTransportTCPControl(network, address, raw)
+			}
 		}
-		conn, err := d.DialContext(dctx, dnet, daddr)
-		if err == nil && o.Interactive {
-			sockopt.ApplyInteractiveTCP(conn)
-		}
-		return conn, err
+		d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second, Control: dialControl}
+		return d.DialContext(dctx, dnet, daddr)
 	}
 	if !o.Bypass || !SupportsPhysicalInterfaceBind() {
 		c, err := plainDial(ctx, network, addr, nil)
@@ -1148,9 +1151,6 @@ func Dial(ctx context.Context, network, addr string, o DialOptions) (net.Conn, B
 		conn, derr := plainDial(actx, dialNet, target, makeBindInterfaceControl(ifIdx))
 		cancel()
 		if derr == nil {
-			if o.Interactive {
-				sockopt.ApplyInteractiveTCP(conn)
-			}
 			bound := Bound{}
 			if SupportsPhysicalInterfaceBind() { // bind control swallows EPERM and flips this flag
 				bound = boundFor(ifIdx)

@@ -13,9 +13,10 @@ import (
 // Each retry gets a fresh Master so the outcome of a failed process remains
 // available to its own caller.
 type Master struct {
-	manager *MasterManager
-	path    string
-	ready   chan struct{}
+	manager   *MasterManager
+	path      string
+	ready     chan struct{}
+	serverIDs map[string]struct{} // guarded by MasterManager.mu
 
 	mu            sync.Mutex
 	resolved      bool
@@ -27,12 +28,15 @@ type Master struct {
 // Acquire lets one process start each master. Concurrent launches wait for
 // authentication or the starter's release. Release after the process is
 // reaped, or immediately if it fails to start.
-func (m *MasterManager) Acquire(ctx context.Context, key string) (*Master, func(), error) {
+func (m *MasterManager) Acquire(ctx context.Context, key, serverID string) (*Master, func(), error) {
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		master := m.masters[key]
 		if master == nil {
-			master = &Master{manager: m, path: key, ready: make(chan struct{})}
+			master = &Master{
+				manager: m, path: key, ready: make(chan struct{}),
+				serverIDs: map[string]struct{}{serverID: {}},
+			}
 			m.masters[key] = master
 			m.mu.Unlock()
 			go master.watchSocket()
@@ -48,10 +52,19 @@ func (m *MasterManager) Acquire(ctx context.Context, key string) (*Master, func(
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
-		if master.reusable() {
+		if !master.reusable() {
+			m.forget(master)
+			continue
+		}
+		m.mu.Lock()
+		current := m.masters[key] == master
+		if current {
+			master.serverIDs[serverID] = struct{}{}
+		}
+		m.mu.Unlock()
+		if current {
 			return master, func() {}, nil
 		}
-		m.forget(master)
 	}
 	return nil, nil, ctx.Err()
 }

@@ -5,25 +5,26 @@ import (
 	"syscall"
 )
 
-// InteractiveTCPControl is a net.Dialer.Control hook that marks an interactive
-// TCP socket as low-delay before connect.
-func InteractiveTCPControl(_, _ string, rawConn syscall.RawConn) error {
+const sshTransportNotsentLowat = 16 * 1024
+
+// SSHTransportTCPControl applies the shared SSH transport options before connect.
+func SSHTransportTCPControl(_, _ string, rawConn syscall.RawConn) error {
 	if rawConn != nil {
-		_ = rawConn.Control(applyLowDelayFD)
+		_ = rawConn.Control(applySSHTransportFD)
 	}
 	return nil
 }
 
-// ApplyInteractiveTCP enables TCP_NODELAY and low-delay QoS on an established
-// interactive TCP connection. Non-TCP connections are left untouched.
-func ApplyInteractiveTCP(conn net.Conn) {
+// ApplySSHTransportTCP applies the shared SSH transport options to an open TCP
+// connection. Other connection types are left untouched.
+func ApplySSHTransportTCP(conn net.Conn) {
 	tcpConn, ok := conn.(*net.TCPConn)
 	if !ok || tcpConn == nil {
 		return
 	}
 	_ = tcpConn.SetNoDelay(true)
 	if rawConn, err := tcpConn.SyscallConn(); err == nil {
-		_ = rawConn.Control(applyLowDelayFD)
+		_ = rawConn.Control(applySSHTransportFD)
 	}
 }
 

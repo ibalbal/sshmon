@@ -17,6 +17,8 @@ func DiscoverAgentSockets() []AgentSocketCandidate {
 	return nil
 }
 
+func resolveIdentityAgentSocketPaths(string) []string { return nil }
+
 func AgentContainsKeys(context.Context, string, []ssh.PublicKey) bool { return false }
 
 func collectAgentSigners() ([]ssh.Signer, func(), bool) {

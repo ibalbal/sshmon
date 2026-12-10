@@ -20,7 +20,6 @@ const (
 	// ssh binds a temporary ControlPath with a dot and a random 16-byte suffix
 	// before atomically linking it to the final path.
 	controlSuffixBytes = 17
-	serverDirBytes     = 12
 	masterExitBudget   = time.Second
 )
 
@@ -77,7 +76,7 @@ func chooseControlDirectory(candidates []string) (string, error) {
 	var failures []error
 	for _, dir := range candidates {
 		dir = filepath.Clean(dir)
-		if len(dir)+1+serverDirBytes+1+controlHashBytes+controlSuffixBytes >= unixSocketPathBytes ||
+		if len(dir)+1+controlHashBytes+controlSuffixBytes >= unixSocketPathBytes ||
 			!validConfigLiteral(dir) {
 			continue
 		}
@@ -117,7 +116,22 @@ func digest(value string, bytes int) string {
 }
 
 func (m *MasterManager) Evict(serverID string) int {
-	return m.exitDirectory(filepath.Join(m.dir, digest(serverID, serverDirBytes/2)))
+	m.mu.Lock()
+	var paths []string
+	for path, master := range m.masters {
+		if _, ok := master.serverIDs[serverID]; ok {
+			paths = append(paths, path)
+		}
+	}
+	m.mu.Unlock()
+
+	count := 0
+	for _, path := range paths {
+		if m.exitMaster(path) {
+			count++
+		}
+	}
+	return count
 }
 
 func (m *MasterManager) Close() {
@@ -131,30 +145,12 @@ func (m *MasterManager) sweep() {
 	entries, _ := os.ReadDir(m.dir)
 	for _, entry := range entries {
 		path := filepath.Join(m.dir, entry.Name())
-		if isHex(entry.Name(), serverDirBytes) && entry.IsDir() {
-			m.exitDirectory(path)
+		if entry.Type()&os.ModeSocket != 0 && isControlSocketName(entry.Name()) {
+			m.exitMaster(path)
 		} else if strings.HasPrefix(entry.Name(), "stage-") && checkPrivateDirectory(path) == nil {
 			_ = os.RemoveAll(path)
 		}
 	}
-}
-
-func (m *MasterManager) exitDirectory(dir string) int {
-	if checkPrivateDirectory(dir) != nil {
-		return 0
-	}
-	entries, _ := os.ReadDir(dir)
-	count := 0
-	for _, entry := range entries {
-		if entry.Type()&os.ModeSocket == 0 || !isControlSocketName(entry.Name()) {
-			continue
-		}
-		path := filepath.Join(dir, entry.Name())
-		if m.exitMaster(path) {
-			count++
-		}
-	}
-	return count
 }
 
 func (m *MasterManager) exitMaster(path string) bool {

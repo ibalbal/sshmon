@@ -201,11 +201,7 @@ func (s *Service) handleOpenSSHDial(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := grant.requestContext(r.Context())
 	dialCtx, stopDial := context.WithTimeout(ctx, openSSHDialTimeout(grant.target.TimeoutSeconds))
 	defer cancel()
-	lane := conn.LaneBulk
-	if grant.kind == conn.StreamKindPTY {
-		lane = conn.LaneInteractive
-	}
-	remote, route, err := s.dialer.DialOpenSSH(dialCtx, grant.plan, lane)
+	remote, route, err := s.dialer.DialOpenSSH(dialCtx, grant.plan)
 	stopDial()
 	if err != nil {
 		s.recordHelperFailure(grant, err)

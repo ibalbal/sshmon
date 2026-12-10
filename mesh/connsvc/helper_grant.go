@@ -16,7 +16,6 @@ type helperGrant struct {
 	digest [32]byte
 	target conn.Target
 	plan   conn.RoutePlan
-	kind   conn.StreamKind
 	master *openssh.Master
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -49,7 +48,7 @@ func newHelperGrant(ctx context.Context, entry *session) (*helperGrant, string, 
 	ctx, cancel := context.WithCancel(ctx)
 	return &helperGrant{
 		digest: sha256.Sum256([]byte(token)), target: entry.target, plan: entry.plan,
-		kind: entry.kind, ctx: ctx, cancel: cancel,
+		ctx: ctx, cancel: cancel,
 		usedCredentials: make(map[openSSHCredential]bool),
 	}, token, nil
 }

@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sshmon/mesh/conn/sockopt"
-
 	"sshmon/mesh/proto"
 )
 
@@ -274,7 +272,6 @@ func (m *MeshForwardManager) acceptLoop(fwd *managedLocalForward) {
 			}
 			continue
 		}
-		sockopt.ApplyInteractiveTCP(localConn)
 		go m.bridgeAcceptedConn(fwd, localConn)
 	}
 }

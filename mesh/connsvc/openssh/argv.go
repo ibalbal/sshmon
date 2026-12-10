@@ -72,13 +72,10 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 		return Invocation{}, errors.New("OpenSSH jump aliases do not match the route")
 	}
 	opts.Target = resolveIdentityAgents(opts.Target)
-	socket, err := m.controlPath(opts)
-	if err != nil {
-		return Invocation{}, err
-	}
+	socket := m.controlPath(opts)
 	// A preceding startup can pin a host while this invocation waits.
 	// Select known_hosts files only after taking the startup slot.
-	master, release, err := m.Acquire(ctx, socket)
+	master, release, err := m.Acquire(ctx, socket, opts.Target.ServerID)
 	if err != nil {
 		return Invocation{}, err
 	}

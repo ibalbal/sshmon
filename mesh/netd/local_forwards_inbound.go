@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"sshmon/mesh/conn/sockopt"
-
 	"sshmon/mesh/proto"
 )
 
@@ -82,9 +80,6 @@ func (d *Daemon) serveInboundLocalPort(
 		})
 		_ = bs.Close()
 		return
-	}
-	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		sockopt.ApplyInteractiveTCP(tc)
 	}
 
 	if ctx.Err() != nil {

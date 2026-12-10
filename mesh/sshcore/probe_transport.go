@@ -32,7 +32,7 @@ func (p *connectionProbe) dial(ctx, dialCtx context.Context, hops []JumpConfig) 
 
 func (p *connectionProbe) dialDirect(ctx context.Context) error {
 	start := time.Now()
-	raw, err := dialTransport(ctx, p.targetAddr, p.timeout, hintFor(p.req, PoolLaneInteractive), p.opts)
+	raw, err := dialTransport(ctx, p.targetAddr, p.timeout, hintFor(p.req), p.opts)
 	p.rawConn = raw
 	p.report.TCPConnectMs = time.Since(start).Milliseconds()
 	stage := ProbeStage{Name: "tcp", Label: "TCP 连接", DurationMs: p.report.TCPConnectMs}
@@ -84,7 +84,7 @@ func (p *connectionProbe) dialHop(ctx, dialCtx context.Context, idx int, hop Jum
 func (p *connectionProbe) openHopTransport(ctx, dialCtx context.Context, idx int, addr, suffix string) (net.Conn, string, error) {
 	if idx == 0 {
 		start := time.Now()
-		raw, err := dialTransport(dialCtx, addr, p.timeout, hintFor(p.req, PoolLaneInteractive), p.opts)
+		raw, err := dialTransport(dialCtx, addr, p.timeout, hintFor(p.req), p.opts)
 		p.report.TCPConnectMs = time.Since(start).Milliseconds()
 		stage := ProbeStage{Name: "tcp", Label: "TCP 连接", DurationMs: p.report.TCPConnectMs}
 		stage.Status, stage.Detail = "ok", fmt.Sprintf("已连接到跳板机%s %s", suffix, addr)

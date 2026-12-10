@@ -467,7 +467,7 @@ func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		ReadBufferSize:   32 * 1024,
 		WriteBufferSize:  32 * 1024,
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: m.bypassTUN.Load(), Interactive: true})
+			c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: m.bypassTUN.Load()})
 			return c, err
 		},
 	}

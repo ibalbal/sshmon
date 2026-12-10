@@ -2593,7 +2593,7 @@ func (d *Daemon) GetNetPreferences() proto.NetPreferences {
 }
 
 func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled(), Interactive: true})
+	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled()})
 	return c, err
 }
 

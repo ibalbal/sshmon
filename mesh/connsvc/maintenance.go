@@ -70,7 +70,7 @@ func sshMaintenanceRequest(plan conn.RoutePlan) (sshcore.ConnectionRequest, erro
 	step := plan.Candidates[0]
 	switch step.Engine {
 	case proto.EngineSSHCore:
-		return plan.Target.ToConnectionRequest(step), nil
+		return plan.ConnectionRequest(step), nil
 	case proto.EngineOpenSSH:
 		return sshcore.ConnectionRequest{}, conn.APIError{
 			Code: conn.ErrCodeOpenSSHUnsupported, Message: "target requires OpenSSH", Stage: conn.StageRoute,

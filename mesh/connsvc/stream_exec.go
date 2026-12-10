@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	maxSSHExecOutputBytes = 4 * 1024 * 1024
+	maxSSHExecOutputBytes = 256 * 1024
 	// execExitWriteBudget bounds the output still being written, and the exit
 	// frame, once the command deadline passes or the stream is cancelled.
 	execExitWriteBudget = 2 * time.Second
