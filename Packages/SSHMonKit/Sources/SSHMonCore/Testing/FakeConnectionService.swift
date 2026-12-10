@@ -153,6 +153,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public var events: ConnectionEventStore { lock.airttySync { eventStore } }
+    public let ptyOpenAttempts: AsyncStream<OpenedPTYRequest>
     public let openedPTYHandles: AsyncStream<FakePTYHandle>
     public let fakeTrust: FakeTrustService
     public let fakePreferences: FakeConnectionPreferencesService
@@ -165,6 +166,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     private let lock = NSLock()
     private var eventStore = ConnectionEventStore()
     private var state = State()
+    private let ptyAttemptContinuation: AsyncStream<OpenedPTYRequest>.Continuation
     private let ptyOpenContinuation: AsyncStream<FakePTYHandle>.Continuation
 
     public init(
@@ -173,6 +175,9 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         preferences: FakeConnectionPreferencesService = FakeConnectionPreferencesService(),
         maintenance: FakeConnectionMaintenanceService = FakeConnectionMaintenanceService()
     ) {
+        (ptyOpenAttempts, ptyAttemptContinuation) = AsyncStream.makeStream(
+            of: OpenedPTYRequest.self, bufferingPolicy: .bufferingNewest(32)
+        )
         (openedPTYHandles, ptyOpenContinuation) = AsyncStream.makeStream(
             of: FakePTYHandle.self, bufferingPolicy: .bufferingNewest(32)
         )
@@ -262,6 +267,10 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         )))
     }
 
+    public func emitLink(_ link: AirTTYDaemonLink) async {
+        await events.updateLink(link)
+    }
+
     public func reset() async {
         let previous = lock.airttySync {
             let previous = eventStore
@@ -286,7 +295,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
 
     public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool) async throws -> any PTYHandle {
         let previous = lock.airttySync { resume.flatMap { state.ptyAttachments[$0.ptySessionID] } }
-        if let previous, previous.queuedInputBytes > 0, !previous.isDetached {
+        if let previous, !previous.isDetached {
             _ = await previous.detach()
         }
 
@@ -303,7 +312,15 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         if let previous {
             let same = handle.resumed && handle.ptySessionID == resume?.ptySessionID
             let pending = previous.relinquishInput(toSameSession: same)
-            if !pending.isEmpty { try await handle.write(pending) }
+            if same {
+                do {
+                    try await handle.write(pending)
+                    previous.finishInputTransfer(bytes: pending.count, sent: true)
+                } catch {
+                    previous.finishInputTransfer(bytes: pending.count, sent: false)
+                    throw error
+                }
+            }
         }
         ptyOpenContinuation.yield(handle)
         return handle
@@ -314,7 +331,11 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     ) throws -> FakePTYHandle {
         try lock.airttySync {
             let id = state.nextSessionID()
-            state.openedPTYRequests.append(OpenedPTYRequest(sessionID: id, target: target, size: size, term: term, resume: resume, interactive: interactive))
+            let attempt = OpenedPTYRequest(
+                sessionID: id, target: target, size: size, term: term, resume: resume, interactive: interactive
+            )
+            state.openedPTYRequests.append(attempt)
+            ptyAttemptContinuation.yield(attempt)
             if let error = state.popError(for: .openPTY) { throw error }
             let meta = airttyPopFirst(&state.scriptedPTYMetadata) ?? ScriptedPTYMetadata(
                 ptySessionID: resume?.ptySessionID ?? "fake-pty-\(id)",

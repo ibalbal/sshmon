@@ -7,30 +7,24 @@ public struct UnixSocketTransport: ConnectionTransport {
     private let socketPath: String
     private let stateDirectory: String?
     private let fdProvider: (@Sendable () throws -> Int32)?
-    private let prepare: (@Sendable () async throws -> Void)?
 
     public init(
         socketPath: String = DaemonSocketPathResolver.resolvePath(),
-        stateDirectory: String? = DaemonSocketPathResolver.defaultStateDirectoryPath(),
-        prepare: (@Sendable () async throws -> Void)? = nil
+        stateDirectory: String? = DaemonSocketPathResolver.defaultStateDirectoryPath()
     ) {
         self.socketPath = socketPath
         self.stateDirectory = stateDirectory
         self.fdProvider = nil
-        self.prepare = prepare
     }
 
     package init(socketPath: String, fdProvider: @escaping @Sendable () throws -> Int32) {
         self.socketPath = socketPath
         self.stateDirectory = nil
         self.fdProvider = fdProvider
-        self.prepare = nil
     }
 
     public func connect() async throws -> FileDescriptorStream {
-        try Task.checkCancellation()
-        try await prepare?()
-        return try await connectOnBlockingQueue { try connectSocket() }
+        try await connectOnBlockingQueue { try connectSocket() }
     }
 
     private func connectSocket() throws -> FileDescriptorStream {

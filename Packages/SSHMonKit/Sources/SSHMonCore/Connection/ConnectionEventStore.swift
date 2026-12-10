@@ -10,11 +10,22 @@ public struct AirTTYSessionSnapshot: Sendable, Equatable {
     }
 }
 
+public enum AirTTYDaemonLink: Sendable, Equatable {
+    case down
+    case up(epoch: String)
+}
+
 public struct ConnectionEventState: Sendable, Equatable {
+    public var link: AirTTYDaemonLink
     public var prompts: [String: AirTTYPrompt]
     public var sessions: [String: AirTTYSessionSnapshot]
 
-    public init(prompts: [String: AirTTYPrompt] = [:], sessions: [String: AirTTYSessionSnapshot] = [:]) {
+    public init(
+        prompts: [String: AirTTYPrompt] = [:],
+        sessions: [String: AirTTYSessionSnapshot] = [:],
+        link: AirTTYDaemonLink = .down
+    ) {
+        self.link = link
         self.prompts = prompts
         self.sessions = sessions
     }
@@ -66,7 +77,7 @@ public actor ConnectionEventStore {
     private static let maximumRetryDelay: Duration = .seconds(5)
     public private(set) var current = ConnectionEventState()
     var lastEventID: String? { cursor?.rawValue }
-    private var subscription: UInt64 = 0
+    private var subscription: UInt64 = 1
     private var cursor: AirTTYEventCursor?
     private var pending: PendingSnapshot?
     private var latestSnapshotSubscription: UInt64 = 0
@@ -106,7 +117,6 @@ public actor ConnectionEventStore {
     }
 
     public func updates() -> AsyncStream<ConnectionEventState> {
-        start()
         let id = UUID()
         let (stream, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         listeners[id] = continuation
@@ -118,7 +128,6 @@ public actor ConnectionEventStore {
     }
 
     public func session(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> {
-        start()
         let subscription = UUID()
         let (stream, continuation) = AsyncStream<AirTTYSessionSnapshot?>.makeStream()
         sessionListeners[id, default: [:]][subscription] = continuation
@@ -134,7 +143,6 @@ public actor ConnectionEventStore {
     }
 
     func observeSession(_ id: String) -> AsyncStream<AirTTYSessionObservation> {
-        start()
         let subscription = UUID()
         let (stream, continuation) = AsyncStream<AirTTYSessionObservation>.makeStream()
         observers[id, default: [:]][subscription] = continuation
@@ -163,7 +171,6 @@ public actor ConnectionEventStore {
 
     func start() {
         guard reader == nil, let http else { return }
-        subscription &+= 1
         let sleep = self.sleep
         reader = Task { [weak self] in
             while !Task.isCancelled {
@@ -171,9 +178,11 @@ public actor ConnectionEventStore {
                 let lastEventID = await self?.lastEventID
                 // The weak capture in the callback lets the connection close when the store is released.
                 do {
-                    try await http.events(lastEventID: lastEventID, connected: { [weak self] response in
+                    try await http.events(lastEventID: lastEventID) { [weak self] response in
                         await self?.connected(response)
-                    }) { [weak self] event in
+                    } keepalive: { [weak self] in
+                        await self?.receivedKeepalive()
+                    } receive: { [weak self] event in
                         guard let self else { throw CancellationError() }
                         try await self.apply(event)
                     }
@@ -197,6 +206,13 @@ public actor ConnectionEventStore {
     private func connected(_ response: AirTTYHTTPResponse) {
         eventResponse = response
         retryDelay = Self.initialRetryDelay
+    }
+
+    private func receivedKeepalive() {
+        // Go sends keepalives after initial replay. An idle replay has no event
+        // that could otherwise confirm the epoch of the re-established stream.
+        guard pending == nil, current.link == .down, let cursor else { return }
+        updateLink(.up(epoch: cursor.epoch))
     }
 
     private func retryAfterDisconnect() -> Duration {
@@ -225,6 +241,7 @@ public actor ConnectionEventStore {
                 throw AirTTYConnectionHTTP.protocolError("Unmatched SSE snapshot end")
             }
             var state = pending.state
+            state.link = .up(epoch: boundary.epoch)
             sessionsMissingFromSnapshot.subtract(state.sessions.keys)
             for (id, previous) in current.sessions where state.sessions[id] == nil {
                 if previous.state.phase != .closed && previous.state.phase != .failed {
@@ -252,7 +269,7 @@ public actor ConnectionEventStore {
             }
             guard incoming.sequence > cursor.sequence else { return }
             self.cursor = incoming
-            apply(event.payload)
+            apply(event.payload, link: .up(epoch: incoming.epoch))
         }
     }
 
@@ -261,10 +278,18 @@ public actor ConnectionEventStore {
             pending = nil
             cursor = nil
         }
+        if current.link != .down { updateLink(.down) }
     }
 
-    func apply(_ payload: AirTTYSSEEventPayload) {
+    func updateLink(_ link: AirTTYDaemonLink) {
         var state = current
+        state.link = link
+        replace(with: state)
+    }
+
+    func apply(_ payload: AirTTYSSEEventPayload, link: AirTTYDaemonLink? = nil) {
+        var state = current
+        if let link { state.link = link }
         if case .state(let event) = payload {
             sessionsMissingFromSnapshot.remove(event.sessionID)
         }
@@ -322,7 +347,7 @@ public actor ConnectionEventStore {
         // A snapshot from the subscription already in flight at upgrade may predate the ticket.
         let missingSession = sessionsMissingFromSnapshot.contains(id) ||
             (state == nil && latestSnapshotSubscription > checkpoint.subscription)
-        let disconnected = AirTTYConnError(code: .unreachable, message: "SFTP connection ended", stage: .channel)
+        let disconnected = AirTTYConnError(code: .daemonUnavailable, message: "SFTP connection ended", stage: .channel)
         if missingSession { return .failure(disconnected) }
         if state?.phase == .failed { return .failure(state?.error ?? disconnected) }
         guard state?.phase == .closed else { return nil }

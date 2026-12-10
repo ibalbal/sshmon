@@ -197,6 +197,8 @@ public extension ConnectionMaintenanceService {
 
 /// 重连期间终端输入队列的反馈。
 public enum AirTTYPTYInputEvent: Equatable, Sendable {
+    case queued(totalBytes: Int)
+    case flushed(bytes: Int)
     case discarded(bytes: Int)
     case queueFull(rejectedBytes: Int)
 }
@@ -212,9 +214,6 @@ public protocol PTYHandle: Sendable {
     var resumed: Bool { get }
     var output: AsyncStream<Data> { get }
     var inputEvents: AsyncStream<AirTTYPTYInputEvent> { get }
-    var queuedInputBytes: Int { get async }
-    /// Whether this attachment lost its transport before a terminal frame arrived.
-    var wasTransportInterrupted: Bool { get async }
     var route: AirTTYRoute { get }
     func write(_ data: Data) async throws
     func resize(_ size: TerminalSize) async throws
@@ -223,10 +222,6 @@ public protocol PTYHandle: Sendable {
     /// 等待远端退出并返回退出码。本地 close 或 detach 主动中断等待时返回 `nil`。
     func waitExit() async throws -> Int32?
     func close() async
-}
-
-public extension PTYHandle {
-    var wasTransportInterrupted: Bool { get async { false } }
 }
 
 /// 单次命令执行会话句柄（P1-00 §8 Q6–Q8 冻结）。

@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
 
-/// 连接层冻结错误码全集（19 项，对应 Go `conn.ErrorCode`）。
+/// Go `conn.ErrorCode` 的 19 个错误码，以及 Q44 客户端专用错误码。
 public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case authRequired
     case authFailed
@@ -23,8 +23,20 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     case trustReadOnly
     case invalidRequest
     case `internal`
+    /// App 与连接服务之间的通道中断。服务端不得发送此错误码。
+    case daemonUnavailable
 
-    /// 冻结默认重试分类（严格对齐 P1-00 §8 Q10 与 Go `ErrorCode.Retryable()`）。
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let code = Self(rawValue: raw),
+              code != .daemonUnavailable || decoder.userInfo[AirTTYConnectionJSON.wireInput] == nil else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid connection error code: \(raw)")
+        }
+        self = code
+    }
+
+    /// 默认重试分类（P1-00 §8 Q10 与 §10 Q44）。
     public var isRetryableByDefault: Bool {
         switch self {
         case .authRequired,
@@ -46,7 +58,8 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .unreachable,
              .routeUnavailable,
              .maxSessions,
-             .internal:
+             .internal,
+             .daemonUnavailable:
             return true
         }
     }
@@ -154,6 +167,14 @@ public struct AirTTYReconnectPolicy: Codable, Hashable, Sendable, Equatable {
 
 /// 连接层契约统一的 JSON 编解码工厂（兼容 Go `time.Time` RFC3339 与 RFC3339Nano）。
 public enum AirTTYConnectionJSON {
+    fileprivate static let wireInput = CodingUserInfoKey(rawValue: "airtty.connection.wireInput")!
+
+    static func makeWireDecoder() -> JSONDecoder {
+        let decoder = makeDecoder()
+        decoder.userInfo[wireInput] = true
+        return decoder
+    }
+
     public static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
