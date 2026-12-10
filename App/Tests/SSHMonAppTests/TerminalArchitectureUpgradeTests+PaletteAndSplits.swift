@@ -154,7 +154,8 @@ extension TerminalArchitectureUpgradeTests {
         )
         XCTAssertTrue(reloadedStore.snippets.contains(where: { $0.id == customSnippet.id }))
 
-        // 5B. Main Menu Shortcuts (`⇧⌘P` & `⌘O` -> Command Palette, while `⌘K` stays `clearScreen` and `⇧⌘O` stays Console!)
+        // 5B. Main Menu Shortcuts (`⇧⌘P` & `⌘O` -> Command Palette, `⌘K` -> Bot Command Bar, `⌥⌘K` -> Clear Screen, `⇧⌘O` -> Console)
+        // P5 将重定快捷键表（⌘K 归命令面板）
         let model = AppModel(isDemo: true)
         let delegate = ApplicationDelegate()
         delegate.configureForTesting(model: model)
@@ -166,6 +167,11 @@ extension TerminalArchitectureUpgradeTests {
         XCTAssertEqual(consoleItem.keyEquivalent, "o")
         XCTAssertEqual(consoleItem.keyEquivalentModifierMask, [.command, .shift])
 
+        // P5 将重定快捷键表（⌘K 归命令面板）
+        let botCommandBarItem = try XCTUnwrap(shellMenu.item(withTitle: "召唤 / 聚焦 Bot 指令栏"))
+        XCTAssertEqual(botCommandBarItem.keyEquivalent, "k")
+        XCTAssertEqual(botCommandBarItem.keyEquivalentModifierMask, [.command])
+
         let paletteItem = try XCTUnwrap(shellMenu.item(withTitle: "命令面板与代码片段库…"))
         XCTAssertEqual(paletteItem.keyEquivalent, "p")
         XCTAssertEqual(paletteItem.keyEquivalentModifierMask, [.command, .shift])
@@ -174,9 +180,10 @@ extension TerminalArchitectureUpgradeTests {
         XCTAssertEqual(quickOpenItem.keyEquivalent, "o")
         XCTAssertEqual(quickOpenItem.keyEquivalentModifierMask, [.command])
 
+        // P5 将重定快捷键表（⌘K 归命令面板）
         let clearItem = try XCTUnwrap(shellMenu.item(withTitle: "清屏"))
         XCTAssertEqual(clearItem.keyEquivalent, "k")
-        XCTAssertEqual(clearItem.keyEquivalentModifierMask, [.command])
+        XCTAssertEqual(clearItem.keyEquivalentModifierMask, [.command, .option])
 
         let broadcastItem = try XCTUnwrap(shellMenu.item(withTitle: "广播输入到所有分屏"))
         XCTAssertEqual(broadcastItem.keyEquivalent, "i")

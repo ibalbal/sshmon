@@ -79,23 +79,6 @@
         }
       }
     },
-    " (默认)" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (Default)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (默认)"
-          }
-        }
-      }
-    },
     " · %lld 个回传失败" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -130,6 +113,23 @@
         }
       }
     },
+    " (默认)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (Default)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (默认)"
+          }
+        }
+      }
+    },
     " 文件" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -147,22 +147,281 @@
         }
       }
     },
+    "-- ms" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "-- ms"
+          }
+        }
+      }
+    },
+    "-%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "-%lld"
+          }
+        }
+      }
+    },
+    "—" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "—"
+          }
+        }
+      }
+    },
+    ".." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ".."
+          }
+        }
+      }
+    },
+    "…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "…"
+          }
+        }
+      }
+    },
+    "·" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "·"
+          }
+        }
+      }
+    },
+    "· %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· %@"
+          }
+        }
+      }
+    },
+    "· GPU %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· GPU %@"
+          }
+        }
+      }
+    },
+    "· 共 %lld 台" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· %lld Total"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "· 共 %lld 台"
+          }
+        }
+      }
+    },
+    "（其中 %lld 个私钥已安全导入钥匙串）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (%lld private keys imported into Keychain)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（其中 %lld 个私钥已安全导入钥匙串）"
+          }
+        }
+      }
+    },
+    "（双击打开，右键更多操作）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (Double-click to open, right-click for more)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（双击打开，右键更多操作）"
+          }
+        }
+      }
+    },
+    "（未追加自定义放行规则，沿用内置安全默认策略）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "(No custom allow rules added; using built-in safe defaults)"
+          }
+        }
+      }
+    },
+    "（空格快速预览，双击下载，右键外部编辑自动回传）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (Space for Quick Look, double-click to download, right-click to edit)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（空格快速预览，双击下载，右键外部编辑自动回传）"
+          }
+        }
+      }
+    },
+    "（默认）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : " (Default)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "（默认）"
+          }
+        }
+      }
+    },
+    "[凭据已隐藏]" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[Credentials Redacted]"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "[凭据已隐藏]"
+          }
+        }
+      }
+    },
+    "「%@」关联清单" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked to “%@”"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」关联清单"
+          }
+        }
+      }
+    },
+    "/path/to/agent.sock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/path/to/agent.sock"
+          }
+        }
+      }
+    },
+    "/tmp/local.sock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/tmp/local.sock"
+          }
+        }
+      }
+    },
+    "/tmp/remote.sock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/tmp/remote.sock"
+          }
+        }
+      }
+    },
+    "/tmp/sshmon-docker.sock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/tmp/sshmon-docker.sock"
+          }
+        }
+      }
+    },
+    "/Users/dev/workspace/project" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/Users/dev/workspace/project"
+          }
+        }
+      }
+    },
+    "/var/run/docker.sock" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/var/run/docker.sock"
+          }
+        }
+      }
+    },
     "#%lld" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "#%lld"
-          }
-        }
-      }
-    },
-    "$ %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "$ %@"
           }
         }
       }
@@ -183,67 +442,18 @@
         }
       }
     },
-    "%@ %@" : {
+    "%@ — %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ %2$@"
+            "value" : "%1$@ — %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ %2$@"
-          }
-        }
-      }
-    },
-    "%@ (%@)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ (%2$@)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ (%2$@)"
-          }
-        }
-      }
-    },
-    "%@ / %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ / %2$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ / %2$@"
-          }
-        }
-      }
-    },
-    "%@ IO · 最近 60 秒" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ I/O · Last 60s"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ IO · 最近 60 秒"
+            "value" : "%1$@ — %2$@"
           }
         }
       }
@@ -264,34 +474,18 @@
         }
       }
     },
-    "%@ · %@%@" : {
+    "%@ · %@ · %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ · %2$@%3$@"
+            "value" : "%1$@ · %2$@ · %3$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@ · %2$@%3$@"
-          }
-        }
-      }
-    },
-    "%@ · %@%@%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ · %2$@%3$@%4$@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$@ · %2$@%3$@%4$@"
+            "value" : "%1$@ · %2$@ · %3$@"
           }
         }
       }
@@ -325,6 +519,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ · %@；悬停预览监控，单击固定详情，双击打开终端"
+          }
+        }
+      }
+    },
+    "%@ · %@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@%3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@%3$@"
+          }
+        }
+      }
+    },
+    "%@ · %@%@%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$@%3$@%4$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ · %2$@%3$@%4$@"
           }
         }
       }
@@ -379,6 +605,64 @@
         }
       }
     },
+    "%@ (%@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ (%2$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ (%2$@)"
+          }
+        }
+      }
+    },
+    "%@ (⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ (⌘T)"
+          }
+        }
+      }
+    },
+    "%@ / %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ / %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ / %2$@"
+          }
+        }
+      }
+    },
+    "%@ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ %2$@"
+          }
+        }
+      }
+    },
     "%@ → %@:%lld" : {
       "localizations" : {
         "en" : {
@@ -391,6 +675,39 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$@ → %2$@:%3$lld"
+          }
+        }
+      }
+    },
+    "%@ IO · 最近 60 秒" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ I/O · Last 60s"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ IO · 最近 60 秒"
+          }
+        }
+      }
+    },
+    "%@ 允许 · %@ 拒绝" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ Allow · %2$@ Deny"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@ 允许 · %2$@ 拒绝"
           }
         }
       }
@@ -413,6 +730,7 @@
       }
     },
     "%@ 状态" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -465,68 +783,51 @@
         }
       }
     },
-    "%@%@ · %@" : {
+    "%@, %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@%2$@ · %3$@"
+            "value" : "%1$@, %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@%2$@ · %3$@"
+            "value" : "%1$@, %2$@"
           }
         }
       }
     },
-    "%@%lld 秒前采样" : {
-      "extractionState" : "manual",
+    "%@，%@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@Sampled %lld s ago"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@%lld 秒前采样"
-          }
-        }
-      }
-    },
-    "%@%llds 前" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@%llds ago"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@%llds 前"
-          }
-        }
-      }
-    },
-    "%@@%@:%lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@@%2$@:%3$lld"
+            "value" : "%1$@, %2$@"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "%1$@@%2$@:%3$lld"
+            "value" : "%1$@，%2$@"
+          }
+        }
+      }
+    },
+    "%@，%@，CPU %@，内存 %@，下载 %@，上传 %@，磁盘 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@, %@, CPU %@, Memory %@, Down %@, Up %@, Disk %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，%@，CPU %@，内存 %@，下载 %@，上传 %@，磁盘 %@"
           }
         }
       }
@@ -582,19 +883,68 @@
         }
       }
     },
-    "%@，%@，CPU %@，内存 %@，下载 %@，上传 %@，磁盘 %@" : {
+    "%@@%@:%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@@%2$@:%3$lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@@%2$@:%3$lld"
+          }
+        }
+      }
+    },
+    "%@%@ · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@%2$@ · %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$@%2$@ · %3$@"
+          }
+        }
+      }
+    },
+    "%@%lld 秒前采样" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@, %@, CPU %@, Memory %@, Down %@, Up %@, Disk %@"
+            "value" : "%@Sampled %lld s ago"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@，%@，CPU %@，内存 %@，下载 %@，上传 %@，磁盘 %@"
+            "value" : "%@%lld 秒前采样"
+          }
+        }
+      }
+    },
+    "%@%llds 前" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@%llds ago"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@%llds 前"
           }
         }
       }
@@ -605,6 +955,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld"
+          }
+        }
+      }
+    },
+    "%lld × %lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "%1$lld × %2$lld"
           }
         }
       }
@@ -641,22 +1007,6 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld pt · %2$@"
-          }
-        }
-      }
-    },
-    "%lld × %lld" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$lld × %2$lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld × %2$lld"
           }
         }
       }
@@ -893,6 +1243,7 @@
       }
     },
     "%lld 待处理" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1024,6 +1375,16 @@
         }
       }
     },
+    "%lld 项待处理审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld pending approvals"
+          }
+        }
+      }
+    },
     "%lld 项待审批%@" : {
       "localizations" : {
         "en" : {
@@ -1073,17 +1434,8 @@
         }
       }
     },
-    "%lldms" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lldms"
-          }
-        }
-      }
-    },
     "%lld×%lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1095,6 +1447,64 @@
           "stringUnit" : {
             "state" : "new",
             "value" : "%1$lld×%2$lld"
+          }
+        }
+      }
+    },
+    "%lldms" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lldms"
+          }
+        }
+      }
+    },
+    "•" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "•"
+          }
+        }
+      }
+    },
+    "↑ 1.2 MB/s" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "↑ 1.2 MB/s"
+          }
+        }
+      }
+    },
+    "↓ 8.6 MB/s" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "↓ 8.6 MB/s"
+          }
+        }
+      }
+    },
+    "⇄ %lld 条转发" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇄ %lld Forwards"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⇄ %lld 条转发"
           }
         }
       }
@@ -1126,92 +1536,285 @@
         }
       }
     },
-    "-%lld" : {
+    "~ 或 /path/to/workspace" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "-%lld"
+            "value" : "~ or /path/to/workspace"
           }
         }
       }
     },
-    "-- ms" : {
+    "~/.ssh/id_ed25519" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "-- ms"
+            "value" : "~/.ssh/id_ed25519"
           }
         }
       }
     },
-    ".." : {
+    "~/.ssh/id_ed25519-cert.pub" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : ".."
+            "value" : "~/.ssh/id_ed25519-cert.pub"
           }
         }
       }
     },
-    "/Users/dev/workspace/project" : {
+    "⌘↩ 快速允许本次" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/Users/dev/workspace/project"
+            "value" : "⌘↩ Quick Allow Once"
           }
         }
       }
     },
-    "/path/to/agent.sock" : {
+    "⌘O" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/path/to/agent.sock"
+            "value" : "⌘O"
           }
         }
       }
     },
-    "/tmp/local.sock" : {
+    "⌘T" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/tmp/local.sock"
+            "value" : "⌘T"
           }
         }
       }
     },
-    "/tmp/remote.sock" : {
+    "⌘T 打开终端" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/tmp/remote.sock"
+            "value" : "⌘T Open Terminal"
           }
         }
       }
     },
-    "/tmp/sshmon-docker.sock" : {
+    "⌥⌘I 同步广播输入" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/tmp/sshmon-docker.sock"
+            "value" : "⌥⌘I Broadcast Input"
           }
         }
       }
     },
-    "/var/run/docker.sock" : {
+    "⌥⌘T" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "/var/run/docker.sock"
+            "value" : "⌥⌘T"
+          }
+        }
+      }
+    },
+    "⚠ 配置待修正" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⚠ Needs Attention"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⚠ 配置待修正"
+          }
+        }
+      }
+    },
+    "✓ 已切换直连" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Direct Active"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已切换直连"
+          }
+        }
+      }
+    },
+    "✓ 已切换直连%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Direct Active%@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已切换直连%@"
+          }
+        }
+      }
+    },
+    "✓ 已同步 %lld 台设备" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Synced %lld devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已同步 %lld 台设备"
+          }
+        }
+      }
+    },
+    "✓ 已同步 %lld 台远端设备" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Synced %lld remote devices"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已同步 %lld 台远端设备"
+          }
+        }
+      }
+    },
+    "✓ 已复制" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Copied"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已复制"
+          }
+        }
+      }
+    },
+    "✓ 已复制公钥" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Copied Key"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已复制公钥"
+          }
+        }
+      }
+    },
+    "✓ 已解析连接串" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Parsed Endpoint"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已解析连接串"
+          }
+        }
+      }
+    },
+    "✓ 已静默同步 %lld 台设备至服务器列表" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Silently synced %lld devices to server list"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 已静默同步 %lld 台设备至服务器列表"
+          }
+        }
+      }
+    },
+    "✓ 设备列表已同步" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ Device list synced"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✓ 设备列表已同步"
+          }
+        }
+      }
+    },
+    "✦" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "✦"
+          }
+        }
+      }
+    },
+    "$ %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "$ %@"
           }
         }
       }
@@ -1304,6 +1907,101 @@
         }
       }
     },
+    "1Password SSH Agent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1Password SSH Agent"
+          }
+        }
+      }
+    },
+    "3s 前" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3s ago"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3s 前"
+          }
+        }
+      }
+    },
+    "5 次" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 Uses"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 次"
+          }
+        }
+      }
+    },
+    "6 位动态验证码输入框" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "6-digit verification code input"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "6 位动态验证码输入框"
+          }
+        }
+      }
+    },
+    "7 天" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 Days"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "7 天"
+          }
+        }
+      }
+    },
+    "8 位应急恢复码" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "8-Character Recovery Code"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "8 位应急恢复码"
+          }
+        }
+      }
+    },
     "10 次" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1321,76 +2019,12 @@
         }
       }
     },
-    "100%" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "100%"
-          }
-        }
-      }
-    },
-    "100% 满载示例" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "100% Full-Load Sample"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "100% 满载示例"
-          }
-        }
-      }
-    },
     "12.2 / 32 GB" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "12.2 / 32 GB"
-          }
-        }
-      }
-    },
-    "127.0.0.1" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "127.0.0.1"
-          }
-        }
-      }
-    },
-    "127.0.0.1 或内网 IP" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "127.0.0.1 or LAN IP"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "127.0.0.1 或内网 IP"
-          }
-        }
-      }
-    },
-    "148 / 240 GB · 62%" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "148 / 240 GB · 62%"
           }
         }
       }
@@ -1408,36 +2042,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "18 运行 · 2 停止"
-          }
-        }
-      }
-    },
-    "192.168.1.0/24, 10.0.0.50:22" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "192.168.1.0/24, 10.0.0.50:22"
-          }
-        }
-      }
-    },
-    "192.168.1.50:22, 10.0.0.0/24:22" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "192.168.1.50:22, 10.0.0.0/24:22"
-          }
-        }
-      }
-    },
-    "1Password SSH Agent" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "1Password SSH Agent"
           }
         }
       }
@@ -1479,16 +2083,6 @@
         }
       }
     },
-    "3000, 5173, 8080" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3000, 5173, 8080"
-          }
-        }
-      }
-    },
     "32 / 32 GB" : {
       "localizations" : {
         "en" : {
@@ -1509,63 +2103,12 @@
         }
       }
     },
-    "3s 前" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3s ago"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "3s 前"
-          }
-        }
-      }
-    },
-    "5 次" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 Uses"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 次"
-          }
-        }
-      }
-    },
     "50%" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "50%"
-          }
-        }
-      }
-    },
-    "6 位动态验证码输入框" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "6-digit verification code input"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "6 位动态验证码输入框"
           }
         }
       }
@@ -1587,19 +2130,97 @@
         }
       }
     },
-    "7 天" : {
+    "99+" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "99+"
+          }
+        }
+      }
+    },
+    "100%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "100%"
+          }
+        }
+      }
+    },
+    "100% 满载示例" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "7 Days"
+            "value" : "100% Full-Load Sample"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "7 天"
+            "value" : "100% 满载示例"
+          }
+        }
+      }
+    },
+    "127.0.0.1" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "127.0.0.1"
+          }
+        }
+      }
+    },
+    "127.0.0.1 或内网 IP" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "127.0.0.1 or LAN IP"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "127.0.0.1 或内网 IP"
+          }
+        }
+      }
+    },
+    "148 / 240 GB · 62%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "148 / 240 GB · 62%"
+          }
+        }
+      }
+    },
+    "192.168.1.0/24, 10.0.0.50:22" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "192.168.1.0/24, 10.0.0.50:22"
+          }
+        }
+      }
+    },
+    "192.168.1.50:22, 10.0.0.0/24:22" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "192.168.1.50:22, 10.0.0.0/24:22"
           }
         }
       }
@@ -1614,29 +2235,12 @@
         }
       }
     },
-    "8 位应急恢复码" : {
-      "extractionState" : "manual",
+    "3000, 5173, 8080" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "8-Character Recovery Code"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "8 位应急恢复码"
-          }
-        }
-      }
-    },
-    "99+" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "99+"
+            "value" : "3000, 5173, 8080"
           }
         }
       }
@@ -1647,6 +2251,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI · Read-Only Triage"
+          }
+        }
+      }
+    },
+    "AI Agent 预设" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI Agent Presets"
           }
         }
       }
@@ -1667,6 +2281,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "AI Approval%@"
+          }
+        }
+      }
+    },
+    "ai 新会话" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI New Session"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ai 新会话"
+          }
+        }
+      }
+    },
+    "ai 终端" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI Terminal"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ai 终端"
           }
         }
       }
@@ -1698,22 +2346,32 @@
         }
       }
     },
-    "APFS clonefile 零拷贝加速（%@）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "APFS clonefile zero-copy acceleration (%@)"
-          }
-        }
-      }
-    },
     "AirTTY 强制启用分级自动审批与 Tier C 高危红线。请将 autoApproval.preset 改为 strict 或 balanced，或以只读模式打开（禁用全部钩子）。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AirTTY enforces tiered auto-approval and Tier C high-risk guardrails. Set autoApproval.preset to strict or balanced, or open in read-only mode (all hooks disabled)."
+          }
+        }
+      }
+    },
+    "airtty.yaml 已变更，需重新信任" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "airtty.yaml Changed — Re-trust Required"
+          }
+        }
+      }
+    },
+    "APFS clonefile 零拷贝加速（%@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "APFS clonefile zero-copy acceleration (%@)"
           }
         }
       }
@@ -1803,6 +2461,16 @@
         }
       }
     },
+    "autoApproval.allow 放行规则" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "autoApproval.allow Rules"
+          }
+        }
+      }
+    },
     "Autopilot 执行计划" : {
       "localizations" : {
         "en" : {
@@ -1819,6 +2487,33 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Autopilot Acceptance Summary"
+          }
+        }
+      }
+    },
+    "bastion.example.com" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bastion.example.com"
+          }
+        }
+      }
+    },
+    "Catppuccin Latte（浅色）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Catppuccin Latte (Light)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Catppuccin Latte（浅色）"
           }
         }
       }
@@ -1863,6 +2558,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "CPU / 温度"
+          }
+        }
+      }
+    },
+    "CPU %@，RAM %@，Disk %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU %1$@, RAM %2$@, Disk %3$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "CPU %1$@，RAM %2$@，Disk %3$@"
           }
         }
       }
@@ -1918,6 +2629,23 @@
         }
       }
     },
+    "CPU 最近 60 秒曲线，缺失样本留空，范围零至百分之百" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU trend over the last 60 seconds, gaps left blank, 0 to 100%"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "CPU 最近 60 秒曲线，缺失样本留空，范围零至百分之百"
+          }
+        }
+      }
+    },
     "CPU 告警阈值" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1952,23 +2680,6 @@
         }
       }
     },
-    "CPU 最近 60 秒曲线，缺失样本留空，范围零至百分之百" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU trend over the last 60 seconds, gaps left blank, 0 to 100%"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "CPU 最近 60 秒曲线，缺失样本留空，范围零至百分之百"
-          }
-        }
-      }
-    },
     "CPU 温度 " : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1986,19 +2697,12 @@
         }
       }
     },
-    "Catppuccin Latte（浅色）" : {
-      "extractionState" : "manual",
+    "DAG 编排与触发…  ⌥⌘G" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Catppuccin Latte (Light)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Catppuccin Latte（浅色）"
+            "value" : "DAG Orchestration & Triggers…  ⌥⌘G"
           }
         }
       }
@@ -2009,16 +2713,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "DEMO"
-          }
-        }
-      }
-    },
-    "DEMO 100%" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "DEMO 100%"
           }
         }
       }
@@ -2087,6 +2781,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "DEMO · 静态示例数据"
+          }
+        }
+      }
+    },
+    "DEMO 100%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DEMO 100%"
           }
         }
       }
@@ -2254,6 +2958,26 @@
         }
       }
     },
+    "ghcr.io/airtty/dev-sandbox:latest" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ghcr.io/airtty/dev-sandbox:latest"
+          }
+        }
+      }
+    },
+    "Git Worktrees…  ⌥⌘W" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Git Worktrees…  ⌥⌘W"
+          }
+        }
+      }
+    },
     "GPU 核心利用率" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2305,6 +3029,16 @@
         }
       }
     },
+    "https://api.sshmon.com" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "https://api.sshmon.com"
+          }
+        }
+      }
+    },
     "I/O 不可用" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2322,6 +3056,16 @@
         }
       }
     },
+    "id_ed25519-cert.pub" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "id_ed25519-cert.pub"
+          }
+        }
+      }
+    },
     "IP、域名或 user@host:port" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2335,6 +3079,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "IP、域名或 user@host:port"
+          }
+        }
+      }
+    },
+    "iPhone / iPad 跨设备云端同步" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone / iPad Cross-Device Cloud Sync"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone / iPad 跨设备云端同步"
+          }
+        }
+      }
+    },
+    "lastWCError: 无" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "lastWCError: None"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "lastWCError: 无"
           }
         }
       }
@@ -2451,6 +3229,33 @@
         }
       }
     },
+    "macOS 钥匙串（ThisDeviceOnly）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS Keychain (ThisDeviceOnly)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 钥匙串（ThisDeviceOnly）"
+          }
+        }
+      }
+    },
+    "main" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "main"
+          }
+        }
+      }
+    },
     "MemAvailable 口径 · 容量细条" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2502,6 +3307,26 @@
         }
       }
     },
+    "ms" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ms"
+          }
+        }
+      }
+    },
+    "node 14.2% · nginx 3.1%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "node 14.2% · nginx 3.1%"
+          }
+        }
+      }
+    },
     "OSC 52 远程剪贴板策略" : {
       "localizations" : {
         "en" : {
@@ -2525,6 +3350,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "P2P 直连与加速策略"
+          }
+        }
+      }
+    },
+    "p10k 深色" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "p10k Dark"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "p10k 深色"
           }
         }
       }
@@ -2562,12 +3404,32 @@
         }
       }
     },
+    "Pixel worker character picker" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pixel worker character picker"
+          }
+        }
+      }
+    },
     "Plain Shell" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plain Shell"
+          }
+        }
+      }
+    },
+    "postgres 12.4% · api 6.8%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "postgres 12.4% · api 6.8%"
           }
         }
       }
@@ -2585,6 +3447,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Powerlevel10k 经典深色"
+          }
+        }
+      }
+    },
+    "production-01" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "production-01"
           }
         }
       }
@@ -2619,6 +3491,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "REALPATH 未返回路径"
+          }
+        }
+      }
+    },
+    "Secretive (安全隔区代理)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Secretive (Secure Enclave Agent)"
+          }
+        }
+      }
+    },
+    "server.example.com" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "server.example.com"
           }
         }
       }
@@ -2735,23 +3627,6 @@
         }
       }
     },
-    "SFTP 文件管理已打开" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SFTP File Browser Open"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SFTP 文件管理已打开"
-          }
-        }
-      }
-    },
     "SFTP 文件管理（已打开）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2765,6 +3640,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SFTP 文件管理（已打开）"
+          }
+        }
+      }
+    },
+    "SFTP 文件管理已打开" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SFTP File Browser Open"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SFTP 文件管理已打开"
           }
         }
       }
@@ -2840,6 +3732,16 @@
         }
       }
     },
+    "Shell 语义集成 (OSC 133)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Semantic Shell Integration (OSC 133)"
+          }
+        }
+      }
+    },
     "SOCKS5 代理 (-D)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2867,6 +3769,40 @@
         }
       }
     },
+    "SSH · 实时" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH · Live"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH · 实时"
+          }
+        }
+      }
+    },
+    "SSH · 等待系统信息" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH · Waiting for host info"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH · 等待系统信息"
+          }
+        }
+      }
+    },
     "SSH / SFTP / 监控直连绕过系统 TUN 代理" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2890,6 +3826,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSH Agent Source"
+          }
+        }
+      }
+    },
+    "SSH config 文件超过 1 MB 限制，已停止解析。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH config file exceeds the 1 MB safety limit; parsing stopped."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH config 文件超过 1 MB 限制，已停止解析。"
           }
         }
       }
@@ -3009,57 +3962,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSH Mon（%lld 台异常）"
-          }
-        }
-      }
-    },
-    "SSH config 文件超过 1 MB 限制，已停止解析。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH config file exceeds the 1 MB safety limit; parsing stopped."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH config 文件超过 1 MB 限制，已停止解析。"
-          }
-        }
-      }
-    },
-    "SSH · 实时" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH · Live"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH · 实时"
-          }
-        }
-      }
-    },
-    "SSH · 等待系统信息" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH · Waiting for host info"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH · 等待系统信息"
           }
         }
       }
@@ -3414,6 +4316,23 @@
         }
       }
     },
+    "SSH 终端（已打开）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH Terminal (Open)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 终端（已打开）"
+          }
+        }
+      }
+    },
     "SSH 终端尚未连接，请先连接终端后再同步目录。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3444,23 +4363,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSH 终端已打开"
-          }
-        }
-      }
-    },
-    "SSH 终端（已打开）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH Terminal (Open)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "SSH 终端（已打开）"
           }
         }
       }
@@ -3655,22 +4557,12 @@
         }
       }
     },
-    "Secretive (安全隔区代理)" : {
+    "sshmon" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Secretive (Secure Enclave Agent)"
-          }
-        }
-      }
-    },
-    "Shell 语义集成 (OSC 133)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Semantic Shell Integration (OSC 133)"
+            "value" : "sshmon"
           }
         }
       }
@@ -3792,636 +4684,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "XXXX-XXXX"
-          }
-        }
-      }
-    },
-    "[凭据已隐藏]" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "[Credentials Redacted]"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "[凭据已隐藏]"
-          }
-        }
-      }
-    },
-    "ai 新会话" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI New Session"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ai 新会话"
-          }
-        }
-      }
-    },
-    "ai 终端" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI Terminal"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ai 终端"
-          }
-        }
-      }
-    },
-    "airtty.yaml 已变更，需重新信任" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "airtty.yaml Changed — Re-trust Required"
-          }
-        }
-      }
-    },
-    "autoApproval.allow 放行规则" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "autoApproval.allow Rules"
-          }
-        }
-      }
-    },
-    "bastion.example.com" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "bastion.example.com"
-          }
-        }
-      }
-    },
-    "ghcr.io/airtty/dev-sandbox:latest" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ghcr.io/airtty/dev-sandbox:latest"
-          }
-        }
-      }
-    },
-    "https://api.sshmon.com" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "https://api.sshmon.com"
-          }
-        }
-      }
-    },
-    "iPhone / iPad 跨设备云端同步" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone / iPad Cross-Device Cloud Sync"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "iPhone / iPad 跨设备云端同步"
-          }
-        }
-      }
-    },
-    "id_ed25519-cert.pub" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "id_ed25519-cert.pub"
-          }
-        }
-      }
-    },
-    "lastWCError: 无" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "lastWCError: None"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "lastWCError: 无"
-          }
-        }
-      }
-    },
-    "macOS 钥匙串（ThisDeviceOnly）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS Keychain (ThisDeviceOnly)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "macOS 钥匙串（ThisDeviceOnly）"
-          }
-        }
-      }
-    },
-    "main" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "main"
-          }
-        }
-      }
-    },
-    "ms" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ms"
-          }
-        }
-      }
-    },
-    "node 14.2% · nginx 3.1%" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "node 14.2% · nginx 3.1%"
-          }
-        }
-      }
-    },
-    "p10k 深色" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "p10k Dark"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "p10k 深色"
-          }
-        }
-      }
-    },
-    "postgres 12.4% · api 6.8%" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "postgres 12.4% · api 6.8%"
-          }
-        }
-      }
-    },
-    "production-01" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "production-01"
-          }
-        }
-      }
-    },
-    "server.example.com" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "server.example.com"
-          }
-        }
-      }
-    },
-    "sshmon" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "sshmon"
-          }
-        }
-      }
-    },
-    "~ 或 /path/to/workspace" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "~ or /path/to/workspace"
-          }
-        }
-      }
-    },
-    "~/.ssh/id_ed25519" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "~/.ssh/id_ed25519"
-          }
-        }
-      }
-    },
-    "~/.ssh/id_ed25519-cert.pub" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "~/.ssh/id_ed25519-cert.pub"
-          }
-        }
-      }
-    },
-    "·" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "·"
-          }
-        }
-      }
-    },
-    "· %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "· %@"
-          }
-        }
-      }
-    },
-    "· GPU %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "· GPU %@"
-          }
-        }
-      }
-    },
-    "· 共 %lld 台" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "· %lld Total"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "· 共 %lld 台"
-          }
-        }
-      }
-    },
-    "—" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "—"
-          }
-        }
-      }
-    },
-    "•" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "•"
-          }
-        }
-      }
-    },
-    "…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "…"
-          }
-        }
-      }
-    },
-    "↑ 1.2 MB/s" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "↑ 1.2 MB/s"
-          }
-        }
-      }
-    },
-    "↓ 8.6 MB/s" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "↓ 8.6 MB/s"
-          }
-        }
-      }
-    },
-    "⇄ %lld 条转发" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⇄ %lld Forwards"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⇄ %lld 条转发"
-          }
-        }
-      }
-    },
-    "⌘O" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⌘O"
-          }
-        }
-      }
-    },
-    "⌘T" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⌘T"
-          }
-        }
-      }
-    },
-    "⌘↩ 快速允许本次" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⌘↩ Quick Allow Once"
-          }
-        }
-      }
-    },
-    "⌥⌘I 同步广播输入" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⌥⌘I Broadcast Input"
-          }
-        }
-      }
-    },
-    "⚠ 配置待修正" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⚠ Needs Attention"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "⚠ 配置待修正"
-          }
-        }
-      }
-    },
-    "✓ 已切换直连" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Direct Active"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已切换直连"
-          }
-        }
-      }
-    },
-    "✓ 已切换直连%@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Direct Active%@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已切换直连%@"
-          }
-        }
-      }
-    },
-    "✓ 已同步 %lld 台设备" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Synced %lld devices"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已同步 %lld 台设备"
-          }
-        }
-      }
-    },
-    "✓ 已同步 %lld 台远端设备" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Synced %lld remote devices"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已同步 %lld 台远端设备"
-          }
-        }
-      }
-    },
-    "✓ 已复制" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Copied"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已复制"
-          }
-        }
-      }
-    },
-    "✓ 已复制公钥" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Copied Key"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已复制公钥"
-          }
-        }
-      }
-    },
-    "✓ 已解析连接串" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Parsed Endpoint"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已解析连接串"
-          }
-        }
-      }
-    },
-    "✓ 已静默同步 %lld 台设备至服务器列表" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Silently synced %lld devices to server list"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 已静默同步 %lld 台设备至服务器列表"
-          }
-        }
-      }
-    },
-    "✓ 设备列表已同步" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ Device list synced"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✓ 设备列表已同步"
-          }
-        }
-      }
-    },
-    "✦" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "✦"
-          }
-        }
-      }
-    },
-    "「%@」关联清单" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Linked to “%@”"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "「%@」关联清单"
           }
         }
       }
@@ -4889,6 +5151,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载所选文件"
+          }
+        }
+      }
+    },
+    "下载所选的 %lld 项" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download %lld selected items"
           }
         }
       }
@@ -6043,6 +6315,16 @@
         }
       }
     },
+    "休眠最久闲置 Worktree" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep Oldest Idle Worktree"
+          }
+        }
+      }
+    },
     "休眠唤醒后待重连" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -6070,12 +6352,12 @@
         }
       }
     },
-    "休眠最久闲置 Worktree" : {
+    "会话" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sleep Oldest Idle Worktree"
+            "value" : "Sessions"
           }
         }
       }
@@ -6963,6 +7245,7 @@
       }
     },
     "偏好设置 (⌘,)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7006,23 +7289,6 @@
         }
       }
     },
-    "停止「%@」(已回传 %lld 次)" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop “%@” (uploaded %lld times)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停止「%@」(已回传 %lld 次)"
-          }
-        }
-      }
-    },
     "停止「%@」· 回传失败：%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7036,6 +7302,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止「%@」· 回传失败：%@"
+          }
+        }
+      }
+    },
+    "停止「%@」(已回传 %lld 次)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop “%@” (uploaded %lld times)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止「%@」(已回传 %lld 次)"
           }
         }
       }
@@ -7184,6 +7467,16 @@
         }
       }
     },
+    "像素小人角色选择" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pixel worker character picker"
+          }
+        }
+      }
+    },
     "允许 TUN" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7290,6 +7583,7 @@
       }
     },
     "允许本次" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7299,7 +7593,18 @@
         }
       }
     },
+    "允许本次 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Once %@"
+          }
+        }
+      }
+    },
     "允许本次 ⌘↩" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7472,6 +7777,23 @@
         }
       }
     },
+    "免 sshd" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No SSHD"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "免 sshd"
+          }
+        }
+      }
+    },
     "免 SSHD 将该设备开放的本地服务端口映射至当前 Mac 127.0.0.1" : {
       "localizations" : {
         "en" : {
@@ -7515,23 +7837,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "免 SSHD 直连本机 Shell（Developer ID 完整版专属）；默认关闭，开启时需验证当前 Mac Touch ID 或管理员密码"
-          }
-        }
-      }
-    },
-    "免 sshd" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No SSHD"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "免 sshd"
           }
         }
       }
@@ -8215,6 +8520,16 @@
         }
       }
     },
+    "关闭 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close %@"
+          }
+        }
+      }
+    },
     "关闭 SFTP 分栏" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8272,6 +8587,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close Session"
+          }
+        }
+      }
+    },
+    "关闭会话 (⌘W)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Close Session (⌘W)"
           }
         }
       }
@@ -8891,23 +9216,6 @@
         }
       }
     },
-    "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The native engine connects directly to the host and port without reading ~/.ssh/config aliases. Switch to System OpenSSH if you rely on SSH Config aliases."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。"
-          }
-        }
-      }
-    },
     "内建原生引擎（推荐）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -8921,6 +9229,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内建原生引擎（推荐）"
+          }
+        }
+      }
+    },
+    "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The native engine connects directly to the host and port without reading ~/.ssh/config aliases. Switch to System OpenSSH if you rely on SSH Config aliases."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。"
           }
         }
       }
@@ -9197,6 +9522,23 @@
         }
       }
     },
+    "内网穿透（经组网）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "LAN Access (via Mesh)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内网穿透（经组网）"
+          }
+        }
+      }
+    },
     "内网穿透入口 (Subnet Connector)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9227,23 +9569,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内网穿透入口与受控共享码"
-          }
-        }
-      }
-    },
-    "内网穿透（经组网）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "LAN Access (via Mesh)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "内网穿透（经组网）"
           }
         }
       }
@@ -9305,6 +9630,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "内置快速查看 / 编辑文本"
+          }
+        }
+      }
+    },
+    "最后记录 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last recorded %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最后记录 %@"
+          }
+        }
+      }
+    },
+    "最小化" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimize"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最小化"
+          }
+        }
+      }
+    },
+    "最近 7 天" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 7 Days"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 7 天"
+          }
+        }
+      }
+    },
+    "最近 24 小时" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last 24 Hours"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近 24 小时"
+          }
+        }
+      }
+    },
+    "最近一次云端摘要同步提示：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Latest cloud sync notice: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近一次云端摘要同步提示：%@"
+          }
+        }
+      }
+    },
+    "最近更新" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last Updated"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最近更新"
           }
         }
       }
@@ -9421,6 +9848,36 @@
         }
       }
     },
+    "分屏（当前不可用）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Pane (Unavailable)"
+          }
+        }
+      }
+    },
+    "分屏与广播输入 (⌘D / ⇧⌘D / ⌥⌘I)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Pane & Broadcast Input (⌘D / ⇧⌘D / ⌥⌘I)"
+          }
+        }
+      }
+    },
+    "分屏菜单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Pane Menu"
+          }
+        }
+      }
+    },
     "分支 %@（%@）触发以下删除保护条件：" : {
       "localizations" : {
         "en" : {
@@ -9491,7 +9948,18 @@
         }
       }
     },
+    "切换会话排序方式，当前%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch session sort order, currently %@"
+          }
+        }
+      }
+    },
     "切换侧边栏" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -9535,6 +10003,16 @@
         }
       }
     },
+    "切换到此会话" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to This Session"
+          }
+        }
+      }
+    },
     "切换到顶部栏弹出面板 (Popover)" : {
       "localizations" : {
         "en" : {
@@ -9546,6 +10024,7 @@
       }
     },
     "切换右侧伴侣抽屉" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10420,6 +10899,33 @@
         }
       }
     },
+    "升级直连通道" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Upgrade to Direct Channel"
+          }
+        }
+      }
+    },
+    "协调服务：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coordinator: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "协调服务：%@"
+          }
+        }
+      }
+    },
     "协调服务器" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10467,23 +10973,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "协调服务器地址无效，请输入完整的 https:// 服务器地址。"
-          }
-        }
-      }
-    },
-    "协调服务：%@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Coordinator: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "协调服务：%@"
           }
         }
       }
@@ -11214,6 +11703,16 @@
         }
       }
     },
+    "取消连接" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel Connection"
+          }
+        }
+      }
+    },
     "受信设备经端到端加密隧道连接本机「远程登录」SSH（127.0.0.1），使用 Mac 登录账号与密码或密钥获得完整终端与 SFTP；开启或修改端口时需验证 Touch ID" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11499,23 +11998,6 @@
         }
       }
     },
-    "可终端" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Shell"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可终端"
-          }
-        }
-      }
-    },
     "可视化端口转发由内建原生 SSH 引擎托管。切换至「内建原生引擎」后即可启用 -L / -R / -D 隧道。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -11529,6 +12011,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可视化端口转发由内建原生 SSH 引擎托管。切换至「内建原生引擎」后即可启用 -L / -R / -D 隧道。"
+          }
+        }
+      }
+    },
+    "可终端" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shell"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可终端"
           }
         }
       }
@@ -11876,6 +12375,7 @@
       }
     },
     "后台" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12000,6 +12500,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "向下分屏"
+          }
+        }
+      }
+    },
+    "向下分屏  ⇧⌘D" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Down  ⇧⌘D"
           }
         }
       }
@@ -12438,7 +12948,18 @@
         }
       }
     },
+    "命令面板" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command Palette"
+          }
+        }
+      }
+    },
     "命令面板 / 跳转会话…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12454,6 +12975,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Command Palette & Snippets (⇧⌘P / ⌘O)"
+          }
+        }
+      }
+    },
+    "命令面板与快速跳转 (⌘O)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command Palette & Quick Jump (⌘O)"
           }
         }
       }
@@ -12505,7 +13036,18 @@
         }
       }
     },
+    "团队治理与审计…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Team Governance & Audit…"
+          }
+        }
+      }
+    },
     "团队治理与审计哈希链" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12516,6 +13058,7 @@
       }
     },
     "团队治理与审计哈希链…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -12560,11 +13103,38 @@
       }
     },
     "在 %@ 上新建终端 (⌘T)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Terminal on %@ (⌘T)"
+          }
+        }
+      }
+    },
+    "在 %@ 启动 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launch %2$@ on %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "在 %1$@ 启动 %2$@"
+          }
+        }
+      }
+    },
+    "在 %@ 新建 Shell (⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Shell on %@ (⌘T)"
           }
         }
       }
@@ -12575,6 +13145,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Terminal on %@"
+          }
+        }
+      }
+    },
+    "在 %@ 新建终端 (⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Terminal on %@ (⌘T)"
           }
         }
       }
@@ -12599,16 +13179,6 @@
         }
       }
     },
-    "在 This Mac 新建会话 (⌘T)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New Session on This Mac (⌘T)"
-          }
-        }
-      }
-    },
     "在 macOS 系统设置中授予 SSH Mon「本地网络」访问权限" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12622,6 +13192,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 macOS 系统设置中授予 SSH Mon「本地网络」访问权限"
+          }
+        }
+      }
+    },
+    "在 This Mac 新建会话 (⌘T)" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Session on This Mac (⌘T)"
           }
         }
       }
@@ -12704,6 +13285,16 @@
         }
       }
     },
+    "在当前路径新建标签页  ⇧⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Tab in Current Directory  ⇧⌘T"
+          }
+        }
+      }
+    },
     "在当前路径新开标签页" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12721,6 +13312,16 @@
         }
       }
     },
+    "在当前选中节点打开新终端 (⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open New Terminal on Selected Node (⌘T)"
+          }
+        }
+      }
+    },
     "在悬浮面板底部点击时钟图标，可回溯 1 小时秒级或 24 小时分钟级曲线。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12734,6 +13335,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在悬浮面板底部点击时钟图标，可回溯 1 小时秒级或 24 小时分钟级曲线。"
+          }
+        }
+      }
+    },
+    "在新窗口打开" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in New Window"
           }
         }
       }
@@ -14124,7 +14735,18 @@
         }
       }
     },
+    "审批审计日志…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Approval Audit Log…"
+          }
+        }
+      }
+    },
     "审批胶囊空闲" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14466,23 +15088,6 @@
         }
       }
     },
-    "导入 SSH Mon 配置文件" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Import SSH Mon Configuration"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "导入 SSH Mon 配置文件"
-          }
-        }
-      }
-    },
     "导入 ~/.ssh/config" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14496,6 +15101,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导入 ~/.ssh/config"
+          }
+        }
+      }
+    },
+    "导入 SSH Mon 配置文件" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import SSH Mon Configuration"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "导入 SSH Mon 配置文件"
           }
         }
       }
@@ -15399,6 +16021,7 @@
       }
     },
     "展开 %@ 会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -15453,6 +16076,7 @@
       }
     },
     "展开右侧实时遥测抽屉" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -15463,6 +16087,7 @@
       }
     },
     "展开实时遥测抽屉" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -15545,6 +16170,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "展开面板"
+          }
+        }
+      }
+    },
+    "工作区与外观" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Workspace & Appearance"
           }
         }
       }
@@ -15831,23 +16466,6 @@
         }
       }
     },
-    "已关闭跟随终端目录" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stopped following terminal directory"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已关闭跟随终端目录"
-          }
-        }
-      }
-    },
     "已关闭；仅依赖 STUN 地址协商建立点对点直连" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -15861,6 +16479,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已关闭；仅依赖 STUN 地址协商建立点对点直连"
+          }
+        }
+      }
+    },
+    "已关闭跟随终端目录" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopped following terminal directory"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已关闭跟随终端目录"
           }
         }
       }
@@ -16256,6 +16891,40 @@
         }
       }
     },
+    "已开启跟随（打开终端后自动同步目录）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow enabled (will sync once terminal opens)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启跟随（打开终端后自动同步目录）"
+          }
+        }
+      }
+    },
+    "已开启跟随（终端连接后自动同步目录）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow enabled (will sync once terminal connects)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已开启跟随（终端连接后自动同步目录）"
+          }
+        }
+      }
+    },
     "已开启跟随终端目录" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16290,36 +16959,12 @@
         }
       }
     },
-    "已开启跟随（打开终端后自动同步目录）" : {
-      "extractionState" : "manual",
+    "已开启跟随终端目录（点击关闭）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Follow enabled (will sync once terminal opens)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已开启跟随（打开终端后自动同步目录）"
-          }
-        }
-      }
-    },
-    "已开启跟随（终端连接后自动同步目录）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Follow enabled (will sync once terminal connects)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已开启跟随（终端连接后自动同步目录）"
+            "value" : "Following terminal directory (click to disable)"
           }
         }
       }
@@ -16538,23 +17183,6 @@
         }
       }
     },
-    "已生成 Ed25519 密钥并存入钥匙串。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Generated Ed25519 key and stored in Keychain."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已生成 Ed25519 密钥并存入钥匙串。"
-          }
-        }
-      }
-    },
     "已生成 Ed25519 密钥并存入钥匙串，点击保存即可全局复用。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16568,6 +17196,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已生成 Ed25519 密钥并存入钥匙串，点击保存即可全局复用。"
+          }
+        }
+      }
+    },
+    "已生成 Ed25519 密钥并存入钥匙串。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generated Ed25519 key and stored in Keychain."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已生成 Ed25519 密钥并存入钥匙串。"
           }
         }
       }
@@ -16675,6 +17320,7 @@
       }
     },
     "已由分级自动审批引擎静默放行的安全操作数" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -16956,23 +17602,6 @@
         }
       }
     },
-    "已连接（凭据未能保存到钥匙串）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Connected (credentials not saved to Keychain)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已连接（凭据未能保存到钥匙串）"
-          }
-        }
-      }
-    },
     "已连接；凭据未能保存到钥匙串。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -16986,6 +17615,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已连接；凭据未能保存到钥匙串。"
+          }
+        }
+      }
+    },
+    "已连接（凭据未能保存到钥匙串）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected (credentials not saved to Keychain)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已连接（凭据未能保存到钥匙串）"
           }
         }
       }
@@ -17071,6 +17717,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常驻监控坞形态与视觉主题"
+          }
+        }
+      }
+    },
+    "广播" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Broadcast"
           }
         }
       }
@@ -17570,6 +18226,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "当前 Mac"
+          }
+        }
+      }
+    },
+    "当前：%@（点击切换为%@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current: %1$@ (click to switch to %2$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "当前：%1$@（点击切换为%2$@）"
           }
         }
       }
@@ -18095,6 +18767,7 @@
       }
     },
     "待处理 Inbox" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -18104,7 +18777,18 @@
         }
       }
     },
+    "待审批" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Awaiting Approval"
+          }
+        }
+      }
+    },
     "待审批 %lld 项" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -18297,6 +18981,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "必填，如 生产通用密钥 / 运维账号"
+          }
+        }
+      }
+    },
+    "快速启动器（预设 / 目录）…  ⌥⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Launcher (Presets / Directory)…  ⌥⌘T"
+          }
+        }
+      }
+    },
+    "快速启动预设…  ⌥⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick Launch Presets…  ⌥⌘T"
           }
         }
       }
@@ -19092,6 +19796,16 @@
         }
       }
     },
+    "打开文件 (SFTP)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Files (SFTP)"
+          }
+        }
+      }
+    },
     "打开本地网络设置…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -19331,6 +20045,7 @@
       }
     },
     "打开统一启动面板 (⌘T)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19370,6 +20085,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开进程内 SFTP 通道失败。"
+          }
+        }
+      }
+    },
+    "打开远端终端后可分屏 (⌘D / ⇧⌘D)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a remote terminal to split panes (⌘D / ⇧⌘D)"
           }
         }
       }
@@ -19487,6 +20212,7 @@
       }
     },
     "折叠 %@ 会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -19502,6 +20228,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Deny"
+          }
+        }
+      }
+    },
+    "拒绝 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deny %@"
           }
         }
       }
@@ -19757,6 +20493,16 @@
         }
       }
     },
+    "按 action 筛选（如 member.added）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filter by action (e.g. member.added)"
+          }
+        }
+      }
+    },
     "按 CPU 从高到低" : {
       "localizations" : {
         "en" : {
@@ -19769,16 +20515,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按 CPU 从高到低"
-          }
-        }
-      }
-    },
-    "按 action 筛选（如 member.added）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Filter by action (e.g. member.added)"
           }
         }
       }
@@ -21278,6 +22014,16 @@
         }
       }
     },
+    "断开当前连接" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disconnect Current Session"
+          }
+        }
+      }
+    },
     "断开监控连接" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21381,11 +22127,32 @@
       }
     },
     "新建" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "New"
+          }
+        }
+      }
+    },
+    "新建 Shell" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Shell"
+          }
+        }
+      }
+    },
+    "新建 Shell  ⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Shell  ⌘T"
           }
         }
       }
@@ -21396,6 +22163,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Worktree"
+          }
+        }
+      }
+    },
+    "新建会话预设菜单" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Session Presets Menu"
           }
         }
       }
@@ -21423,6 +22200,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新建同主机标签页"
+          }
+        }
+      }
+    },
+    "新建工作台窗口  ⌘N" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Workspace Window  ⌘N"
           }
         }
       }
@@ -21522,6 +22309,16 @@
         }
       }
     },
+    "新建终端  ⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Terminal  ⌘T"
+          }
+        }
+      }
+    },
     "新建终端会话" : {
       "localizations" : {
         "en" : {
@@ -21533,6 +22330,7 @@
       }
     },
     "新建终端会话 (⌘T)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -21627,6 +22425,26 @@
         }
       }
     },
+    "无（作为首跳直连）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None (Direct First Hop)"
+          }
+        }
+      }
+    },
+    "无（组网直达目标）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None (Direct over Mesh)"
+          }
+        }
+      }
+    },
     "无加密口令请留空" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -21696,6 +22514,7 @@
       }
     },
     "无待处理" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -21909,26 +22728,6 @@
         }
       }
     },
-    "无（作为首跳直连）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "None (Direct First Hop)"
-          }
-        }
-      }
-    },
-    "无（组网直达目标）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "None (Direct over Mesh)"
-          }
-        }
-      }
-    },
     "旧主机指纹已清除" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22025,6 +22824,7 @@
       }
     },
     "显示 / 隐藏侧边栏" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -22045,6 +22845,7 @@
       }
     },
     "显示 / 隐藏右侧伴侣抽屉" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -22055,11 +22856,22 @@
       }
     },
     "显示 / 隐藏右侧伴侣抽屉 (⌥⌘])" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show / Hide Companion Drawer (⌥⌘])"
+          }
+        }
+      }
+    },
+    "显示 / 隐藏右侧检查器 (⌥⌘])" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show / Hide Inspector (⌥⌘])"
           }
         }
       }
@@ -22115,6 +22927,16 @@
         }
       }
     },
+    "显示 Autopilot 目标栏  ⇧⌘A" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Autopilot Goal Bar  ⇧⌘A"
+          }
+        }
+      }
+    },
     "显示%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22128,6 +22950,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示%@"
+          }
+        }
+      }
+    },
+    "显示侧边栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Sidebar"
           }
         }
       }
@@ -22179,6 +23011,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示内容"
+          }
+        }
+      }
+    },
+    "显示右侧检查器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Inspector"
           }
         }
       }
@@ -22502,6 +23344,7 @@
       }
     },
     "暂无待处理审批" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -22640,6 +23483,16 @@
         }
       }
     },
+    "更多" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More"
+          }
+        }
+      }
+    },
     "更多 SFTP 选项" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22653,6 +23506,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更多 SFTP 选项"
+          }
+        }
+      }
+    },
+    "更多启动预设与自定义目录 (⌥⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Launch Presets & Custom Directory (⌥⌘T)"
+          }
+        }
+      }
+    },
+    "更多工具与终端外观" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Tools & Terminal Appearance"
           }
         }
       }
@@ -22674,6 +23547,16 @@
         }
       }
     },
+    "更多新建与 AI 预设 (⌥⌘T)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More New Options & AI Presets (⌥⌘T)"
+          }
+        }
+      }
+    },
     "更多窗口选项" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -22687,6 +23570,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更多窗口选项"
+          }
+        }
+      }
+    },
+    "更换像素小人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Change Pixel Character"
           }
         }
       }
@@ -22721,108 +23614,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更换本地文件…"
-          }
-        }
-      }
-    },
-    "最后记录 %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last recorded %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最后记录 %@"
-          }
-        }
-      }
-    },
-    "最小化" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Minimize"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最小化"
-          }
-        }
-      }
-    },
-    "最近 24 小时" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last 24 Hours"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近 24 小时"
-          }
-        }
-      }
-    },
-    "最近 7 天" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last 7 Days"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近 7 天"
-          }
-        }
-      }
-    },
-    "最近一次云端摘要同步提示：%@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Latest cloud sync notice: %@"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近一次云端摘要同步提示：%@"
-          }
-        }
-      }
-    },
-    "最近更新" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Last Updated"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近更新"
           }
         }
       }
@@ -22996,23 +23787,6 @@
         }
       }
     },
-    "服务器地址格式无效。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Invalid server URL format."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "服务器地址格式无效。"
-          }
-        }
-      }
-    },
     "服务器地址格式无效，请输入如 https://api.sshmon.com。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23026,6 +23800,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "服务器地址格式无效，请输入如 https://api.sshmon.com。"
+          }
+        }
+      }
+    },
+    "服务器地址格式无效。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid server URL format."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服务器地址格式无效。"
           }
         }
       }
@@ -23335,23 +24126,6 @@
         }
       }
     },
-    "未检测到本机 SSH 服务：请在「系统设置 › 通用 › 共享」中开启「远程登录」，并允许当前用户访问。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No SSH service detected on this Mac: turn on Remote Login in System Settings › General › Sharing and allow access for the current user."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未检测到本机 SSH 服务：请在「系统设置 › 通用 › 共享」中开启「远程登录」，并允许当前用户访问。"
-          }
-        }
-      }
-    },
     "未检测（连接局域网主机或组网节点时自动注册权限）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23365,6 +24139,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未检测（连接局域网主机或组网节点时自动注册权限）"
+          }
+        }
+      }
+    },
+    "未检测到本机 SSH 服务：请在「系统设置 › 通用 › 共享」中开启「远程登录」，并允许当前用户访问。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No SSH service detected on this Mac: turn on Remote Login in System Settings › General › Sharing and allow access for the current user."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未检测到本机 SSH 服务：请在「系统设置 › 通用 › 共享」中开启「远程登录」，并允许当前用户访问。"
           }
         }
       }
@@ -23521,23 +24312,6 @@
         }
       }
     },
-    "未连接 %lld" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Offline %lld"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未连接 %lld"
-          }
-        }
-      }
-    },
     "未连接 · 保留最后采样" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23551,6 +24325,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未连接 · 保留最后采样"
+          }
+        }
+      }
+    },
+    "未连接 %lld" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline %lld"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未连接 %lld"
           }
         }
       }
@@ -23959,6 +24750,23 @@
         }
       }
     },
+    "本地组网守护进程（sshmon-netd）尚未就绪。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Local Mesh daemon (sshmon-netd) is not ready yet."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地组网守护进程（sshmon-netd）尚未就绪。"
+          }
+        }
+      }
+    },
     "本地组网守护进程版本较旧（缺少 SFTP 桥接接口），请重启 SSH Mon 自动升级组件后再试。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -23989,23 +24797,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地组网守护进程身份校验未通过，已拒绝通信。"
-          }
-        }
-      }
-    },
-    "本地组网守护进程（sshmon-netd）尚未就绪。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local Mesh daemon (sshmon-netd) is not ready yet."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地组网守护进程（sshmon-netd）尚未就绪。"
           }
         }
       }
@@ -24156,6 +24947,23 @@
         }
       }
     },
+    "本机 · This Mac" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Mac"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机 · This Mac"
+          }
+        }
+      }
+    },
     "本机 Mac" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24292,23 +25100,6 @@
         }
       }
     },
-    "本机 SSH 隧道在线" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Host SSH Tunnel Online"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本机 SSH 隧道在线"
-          }
-        }
-      }
-    },
     "本机 SSH 隧道（系统远程登录）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24326,6 +25117,23 @@
         }
       }
     },
+    "本机 SSH 隧道在线" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host SSH Tunnel Online"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本机 SSH 隧道在线"
+          }
+        }
+      }
+    },
     "本机 SSH（经组网隧道）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24339,23 +25147,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "本机 SSH（经组网隧道）"
-          }
-        }
-      }
-    },
-    "本机 · This Mac" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This Mac"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本机 · This Mac"
           }
         }
       }
@@ -24669,6 +25460,22 @@
         }
       }
     },
+    "查找（⌘F）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find (⌘F)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找（⌘F）"
+          }
+        }
+      }
+    },
     "查找上一个" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -24754,18 +25561,12 @@
         }
       }
     },
-    "查找（⌘F）" : {
+    "查看 %@ 实时遥测 (⌃⌘S)" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Find (⌘F)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查找（⌘F）"
+            "value" : "View Live Telemetry for %@ (⌃⌘S)"
           }
         }
       }
@@ -25731,7 +26532,18 @@
         }
       }
     },
+    "沙盒隔离计划…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sandbox Isolation Plan…"
+          }
+        }
+      }
+    },
     "沙盒隔离计划与审计" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -25742,6 +26554,7 @@
       }
     },
     "沙盒隔离计划与审计…" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -26299,6 +27112,23 @@
         }
       }
     },
+    "添加服务器，开始桌面监控" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a server to start desktop monitoring"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加服务器，开始桌面监控"
+          }
+        }
+      }
+    },
     "添加服务器…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -26346,23 +27176,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加服务器后，可在此拖拽调整侧边列表顺序。"
-          }
-        }
-      }
-    },
-    "添加服务器，开始桌面监控" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Add a server to start desktop monitoring"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加服务器，开始桌面监控"
           }
         }
       }
@@ -26422,11 +27235,22 @@
       }
     },
     "添加远端 SSH / Mesh 节点" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Add Remote SSH / Mesh Node"
+          }
+        }
+      }
+    },
+    "添加远端节点…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Remote Node…"
           }
         }
       }
@@ -26448,7 +27272,18 @@
         }
       }
     },
+    "清屏  ⌘K" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear Screen  ⌘K"
+          }
+        }
+      }
+    },
     "清屏 (⌘K)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -26896,23 +27731,6 @@
         }
       }
     },
-    "演示模式不导出真实配置。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Demo mode does not export real configurations."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "演示模式不导出真实配置。"
-          }
-        }
-      }
-    },
     "演示模式：共享码已作废。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -27113,6 +27931,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "演示模式：已隔离该设备。"
+          }
+        }
+      }
+    },
+    "演示模式不导出真实配置。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demo mode does not export real configurations."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "演示模式不导出真实配置。"
           }
         }
       }
@@ -27385,6 +28220,23 @@
         }
       }
     },
+    "独立显示，保留这个浮窗" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep as Standalone Floating Panel"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "独立显示，保留这个浮窗"
+          }
+        }
+      }
+    },
     "独立显示悬浮面板" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -27415,23 +28267,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "独立显示监控浮窗"
-          }
-        }
-      }
-    },
-    "独立显示，保留这个浮窗" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Keep as Standalone Floating Panel"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "独立显示，保留这个浮窗"
           }
         }
       }
@@ -27814,23 +28649,6 @@
         }
       }
     },
-    "登录 SSH Mon 账号" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sign In to SSH Mon"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "登录 SSH Mon 账号"
-          }
-        }
-      }
-    },
     "登录 macOS 时自动启动 SSH Mon" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -27844,6 +28662,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "登录 macOS 时自动启动 SSH Mon"
+          }
+        }
+      }
+    },
+    "登录 SSH Mon 账号" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign In to SSH Mon"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录 SSH Mon 账号"
           }
         }
       }
@@ -28969,23 +29804,6 @@
         }
       }
     },
-    "磁盘 %@：容量占用 %@" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disk %@: %@ used"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "磁盘 %@：容量占用 %@"
-          }
-        }
-      }
-    },
     "磁盘 · /data" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -28999,6 +29817,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "磁盘 · /data"
+          }
+        }
+      }
+    },
+    "磁盘 %@：容量占用 %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disk %@: %@ used"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "磁盘 %@：容量占用 %@"
           }
         }
       }
@@ -29139,6 +29974,50 @@
         }
       }
     },
+    "视图" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视图"
+          }
+        }
+      }
+    },
+    "视觉响铃闪烁 (Visual Bell)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Visual Bell Flash"
+          }
+        }
+      }
+    },
+    "视觉材质与几何尺寸" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Material & Dimensions"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视觉材质与几何尺寸"
+          }
+        }
+      }
+    },
     "禁用外部代理 (none)" : {
       "localizations" : {
         "en" : {
@@ -29183,23 +30062,6 @@
         }
       }
     },
-    "私钥口令过长或包含不支持的控制字符。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Passphrase is too long or contains unsupported control characters."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "私钥口令过长或包含不支持的控制字符。"
-          }
-        }
-      }
-    },
     "私钥口令（选填）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -29213,6 +30075,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "私钥口令（选填）"
+          }
+        }
+      }
+    },
+    "私钥口令过长或包含不支持的控制字符。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passphrase is too long or contains unsupported control characters."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "私钥口令过长或包含不支持的控制字符。"
           }
         }
       }
@@ -29779,6 +30658,7 @@
       }
     },
     "等待审批" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -30959,23 +31839,6 @@
         }
       }
     },
-    "终端分屏菜单" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Split Pane Menu"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "终端分屏菜单"
-          }
-        }
-      }
-    },
     "终端分屏（⌘D 向右分屏 / ⌘⇧D 向下分屏）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30989,6 +31852,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "终端分屏（⌘D 向右分屏 / ⌘⇧D 向下分屏）"
+          }
+        }
+      }
+    },
+    "终端分屏菜单" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Pane Menu"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端分屏菜单"
           }
         }
       }
@@ -31479,6 +32359,36 @@
         }
       }
     },
+    "编排与触发" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orchestration & Triggers"
+          }
+        }
+      }
+    },
+    "编排与触发 (⌥⌘G)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orchestration & Triggers (⌥⌘G)"
+          }
+        }
+      }
+    },
+    "编程字体连字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programming Font Ligatures"
+          }
+        }
+      }
+    },
     "编程字体连字 (Ligatures)" : {
       "localizations" : {
         "en" : {
@@ -31587,6 +32497,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "编辑此通道配置"
+          }
+        }
+      }
+    },
+    "编辑节点…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit Node…"
           }
         }
       }
@@ -32008,19 +32928,12 @@
         }
       }
     },
-    "自动使用当前系统会话的 ssh-agent 密钥代理认证。" : {
-      "extractionState" : "manual",
+    "自动（按节点特征）" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Authenticates automatically via your current macOS ssh-agent session."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自动使用当前系统会话的 ssh-agent 密钥代理认证。"
+            "value" : "Auto (Match Node Profile)"
           }
         }
       }
@@ -32038,6 +32951,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自动使用当前系统会话的 ssh-agent 密钥代理认证，适合硬件密钥或统一代理。"
+          }
+        }
+      }
+    },
+    "自动使用当前系统会话的 ssh-agent 密钥代理认证。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authenticates automatically via your current macOS ssh-agent session."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动使用当前系统会话的 ssh-agent 密钥代理认证。"
           }
         }
       }
@@ -32114,6 +33044,7 @@
       }
     },
     "自动批: %lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -32299,6 +33230,16 @@
         }
       }
     },
+    "自定义目录与命令…  ⌥⌘T" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom Directory & Command…  ⌥⌘T"
+          }
+        }
+      }
+    },
     "自愈上限 ≤ %lld 次" : {
       "localizations" : {
         "en" : {
@@ -32407,90 +33348,12 @@
         }
       }
     },
-    "视图" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "视图"
-          }
-        }
-      }
-    },
-    "视觉响铃闪烁 (Visual Bell)" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visual Bell Flash"
-          }
-        }
-      }
-    },
-    "视觉材质与几何尺寸" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Material & Dimensions"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "视觉材质与几何尺寸"
-          }
-        }
-      }
-    },
     "角色" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Role"
-          }
-        }
-      }
-    },
-    "警告：服务器主机密钥已变更" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Warning: Server Host Key Changed"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "警告：服务器主机密钥已变更"
-          }
-        }
-      }
-    },
-    "警告：远端主机密钥与历史记录不一致。请务必先核实是否重装或更换主机密钥，以防中间人攻击。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Warning: The remote host key differs from your trusted record. Verify with your administrator before trusting to prevent man-in-the-middle attacks."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "警告：远端主机密钥与历史记录不一致。请务必先核实是否重装或更换主机密钥，以防中间人攻击。"
           }
         }
       }
@@ -33607,6 +34470,40 @@
         }
       }
     },
+    "警告：服务器主机密钥已变更" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warning: Server Host Key Changed"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告：服务器主机密钥已变更"
+          }
+        }
+      }
+    },
+    "警告：远端主机密钥与历史记录不一致。请务必先核实是否重装或更换主机密钥，以防中间人攻击。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warning: The remote host key differs from your trusted record. Verify with your administrator before trusting to prevent man-in-the-middle attacks."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "警告：远端主机密钥与历史记录不一致。请务必先核实是否重装或更换主机密钥，以防中间人攻击。"
+          }
+        }
+      }
+    },
     "负载 " : {
       "extractionState" : "manual",
       "localizations" : {
@@ -33998,6 +34895,26 @@
         }
       }
     },
+    "跨主机向下分屏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Down with Host"
+          }
+        }
+      }
+    },
+    "跨主机向右分屏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Split Right with Host"
+          }
+        }
+      }
+    },
     "跨所有桌面空间 (macOS Spaces)" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34130,40 +35047,6 @@
         }
       }
     },
-    "跳板 SSH" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jump SSH"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "跳板 SSH"
-          }
-        }
-      }
-    },
-    "跳板 SSH 登录" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jump Host SSH Sign-In"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "跳板 SSH 登录"
-          }
-        }
-      }
-    },
     "跳板 · " : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34194,6 +35077,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳板 · %@"
+          }
+        }
+      }
+    },
+    "跳板 SSH" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump SSH"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板 SSH"
+          }
+        }
+      }
+    },
+    "跳板 SSH 登录" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump Host SSH Sign-In"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板 SSH 登录"
           }
         }
       }
@@ -34747,6 +35664,23 @@
         }
       }
     },
+    "身份验证已取消，保持锁定阻断该节点。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Authentication cancelled; peer node remains blocked."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "身份验证已取消，保持锁定阻断该节点。"
+          }
+        }
+      }
+    },
     "身份验证已取消或失败，内网穿透入口保持关闭。" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -34794,23 +35728,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "身份验证已取消或失败，本机直连终端授信保持关闭。"
-          }
-        }
-      }
-    },
-    "身份验证已取消，保持锁定阻断该节点。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Authentication cancelled; peer node remains blocked."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "身份验证已取消，保持锁定阻断该节点。"
           }
         }
       }
@@ -35253,6 +36170,16 @@
         }
       }
     },
+    "运行中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running…"
+          }
+        }
+      }
+    },
     "运行中%@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -35266,16 +36193,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行中%@"
-          }
-        }
-      }
-    },
-    "运行中…" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Running…"
           }
         }
       }
@@ -35348,22 +36265,6 @@
         }
       }
     },
-    "返回列表" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Back to List"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "返回列表"
-          }
-        }
-      }
-    },
     "返回最新" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -35411,6 +36312,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回最新输出并恢复跟随"
+          }
+        }
+      }
+    },
+    "返回列表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to List"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回列表"
           }
         }
       }
@@ -37368,6 +38285,7 @@
       }
     },
     "重启" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -37424,6 +38342,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新信任密钥"
+          }
+        }
+      }
+    },
+    "重新启动本机终端进程" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart local terminal process"
+          }
+        }
+      }
+    },
+    "重新启动终端" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Terminal"
           }
         }
       }
@@ -37492,6 +38430,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新连接"
+          }
+        }
+      }
+    },
+    "重新连接  ⇧⌘R" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnect  ⇧⌘R"
           }
         }
       }
@@ -38239,6 +39187,26 @@
         }
       }
     },
+    "隐藏 Autopilot 目标栏  ⇧⌘A" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Autopilot Goal Bar  ⇧⌘A"
+          }
+        }
+      }
+    },
+    "隐藏侧边栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Sidebar"
+          }
+        }
+      }
+    },
     "隐藏侧边栏把手" : {
       "localizations" : {
         "en" : {
@@ -38268,6 +39236,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "隐藏内容"
+          }
+        }
+      }
+    },
+    "隐藏右侧检查器" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Inspector"
           }
         }
       }
@@ -38823,6 +39801,7 @@
       }
     },
     "高危操作仅支持单次确认" : {
+      "extractionState" : "stale",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -38954,6 +39933,40 @@
         }
       }
     },
+    "默认（30s · 跟随全局 TUN）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default (30s · Global TUN)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认（30s · 跟随全局 TUN）"
+          }
+        }
+      }
+    },
+    "默认（手动连接）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default (Manual Connect)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认（手动连接）"
+          }
+        }
+      }
+    },
     "默认保存至「下载」文件夹，可直接确定下载或修改保存位置" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -38994,6 +40007,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Default Launch"
+          }
+        }
+      }
+    },
+    "默认字号  ⌘0" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default Font Size  ⌘0"
           }
         }
       }
@@ -39168,40 +40191,6 @@
         }
       }
     },
-    "默认（30s · 跟随全局 TUN）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default (30s · Global TUN)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认（30s · 跟随全局 TUN）"
-          }
-        }
-      }
-    },
-    "默认（手动连接）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Default (Manual Connect)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认（手动连接）"
-          }
-        }
-      }
-    },
     "鼠标停留后展开服务器列表，移开后自动收起。" : {
       "localizations" : {
         "en" : {
@@ -39231,84 +40220,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "鼠标悬停自动预览详情"
-          }
-        }
-      }
-    },
-    "（其中 %lld 个私钥已安全导入钥匙串）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (%lld private keys imported into Keychain)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "（其中 %lld 个私钥已安全导入钥匙串）"
-          }
-        }
-      }
-    },
-    "（双击打开，右键更多操作）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (Double-click to open, right-click for more)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "（双击打开，右键更多操作）"
-          }
-        }
-      }
-    },
-    "（未追加自定义放行规则，沿用内置安全默认策略）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "(No custom allow rules added; using built-in safe defaults)"
-          }
-        }
-      }
-    },
-    "（空格快速预览，双击下载，右键外部编辑自动回传）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (Space for Quick Look, double-click to download, right-click to edit)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "（空格快速预览，双击下载，右键外部编辑自动回传）"
-          }
-        }
-      }
-    },
-    "（默认）" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : " (Default)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "（默认）"
           }
         }
       }
