@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"slices"
 	"sync"
@@ -32,6 +33,8 @@ type eventSubscriber struct {
 type eventHub struct {
 	mu          sync.Mutex
 	closed      bool
+	epoch       string
+	boundary    []byte
 	lastID      uint64
 	replay      [conn.SSEReplayCapacity]serviceEvent
 	prompts     map[string]serviceEvent
@@ -42,7 +45,11 @@ type eventHub struct {
 }
 
 func newEventHub(broker *conn.Broker, lifecycle *conn.SessionLifecycle) *eventHub {
+	epoch := rand.Text()
+	boundary, _ := json.Marshal(conn.SnapshotBoundary{Epoch: epoch})
 	h := &eventHub{
+		epoch:       epoch,
+		boundary:    boundary,
 		prompts:     make(map[string]serviceEvent),
 		sessions:    make(map[string]sessionEvents),
 		subscribers: make(map[*eventSubscriber]struct{}),
@@ -131,25 +138,32 @@ func (h *eventHub) removeSession(id string) {
 	h.mu.Unlock()
 }
 
-func (h *eventHub) subscribe(lastID uint64) ([]serviceEvent, *eventSubscriber) {
+func (h *eventHub) subscribe(cursor eventCursor) ([]serviceEvent, *eventSubscriber) {
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
 		return nil, nil
 	}
-	initial := h.initialEventsLocked(lastID)
+	initial := h.initialEventsLocked(cursor)
 	sub := &eventSubscriber{queue: make(chan serviceEvent, eventSubscriberCapacity), done: make(chan struct{})}
 	h.subscribers[sub] = struct{}{}
 	h.mu.Unlock()
 
-	slices.SortFunc(initial, func(a, b serviceEvent) int { return cmp.Compare(a.id, b.id) })
+	if len(initial) > 0 && initial[0].kind == conn.SSEEventSnapshot {
+		entries := initial[1 : len(initial)-1]
+		slices.SortFunc(entries, func(a, b serviceEvent) int { return cmp.Compare(a.id, b.id) })
+		// An interrupted snapshot cannot resume from a partial view. Only
+		// snapshotEnd supplies a replayable cursor for the captured state.
+		for i := range entries {
+			entries[i].id = 0
+		}
+	}
 	return initial, sub
 }
 
-func (h *eventHub) initialEventsLocked(lastID uint64) []serviceEvent {
-	// An ID outside the ring has no complete replay suffix. Snapshot entries
-	// retain their original IDs and are always followed by newer live events.
-	if lastID > 0 && lastID <= h.lastID && h.lastID-lastID < uint64(len(h.replay)) {
+func (h *eventHub) initialEventsLocked(cursor eventCursor) []serviceEvent {
+	lastID := cursor.seq
+	if cursor.epoch == h.epoch && lastID > 0 && lastID <= h.lastID && h.lastID-lastID < uint64(len(h.replay)) {
 		out := make([]serviceEvent, 0, h.lastID-lastID)
 		for id := lastID; id < h.lastID; {
 			id++
@@ -157,7 +171,8 @@ func (h *eventHub) initialEventsLocked(lastID uint64) []serviceEvent {
 		}
 		return out
 	}
-	out := make([]serviceEvent, 0, len(h.prompts)+2*len(h.sessions))
+	out := make([]serviceEvent, 0, 2+len(h.prompts)+2*len(h.sessions))
+	out = append(out, serviceEvent{kind: conn.SSEEventSnapshot, data: h.boundary})
 	for _, prompt := range h.prompts {
 		out = append(out, prompt)
 	}
@@ -169,7 +184,7 @@ func (h *eventHub) initialEventsLocked(lastID uint64) []serviceEvent {
 			out = append(out, session.state)
 		}
 	}
-	return out
+	return append(out, serviceEvent{id: h.lastID, kind: conn.SSEEventSnapshotEnd, data: h.boundary})
 }
 
 func (h *eventHub) ringIndex(id uint64) int {

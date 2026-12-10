@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +24,7 @@ func TestSSEContract(t *testing.T) {
 		t.Fatalf("events request fixture = %q, want null", got)
 	}
 	svc, server := newEventTestServer(t)
-	stream := openEventTestStream(t, server, 0)
+	stream := openEventTestStream(t, server)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -55,67 +54,187 @@ func TestSSEContract(t *testing.T) {
 
 func TestSSEReplaysAfterLastEventID(t *testing.T) {
 	svc, server := newEventTestServer(t)
-	first := openEventTestStream(t, server, 0)
+	first := openEventTestStream(t, server)
 	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "first", State: conn.SessionStateConnecting})
-	lastID := first.next(t).id
+	first.next(t)
+	lastID := first.cursor
 	first.close()
 
 	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "second", State: conn.SessionStateConnecting})
 	svc.lifecycle.CloseSession("second", nil)
-	resumed := openEventTestStream(t, server, lastID)
-	if got := resumed.next(t); got.id != lastID+1 || !bytes.Contains(got.data, []byte(`"sessionId":"second"`)) {
+	resumed := openEventStreamWithCursor(t, server, lastID)
+	if got := resumed.next(t); got.id != lastID.seq+1 || !bytes.Contains(got.data, []byte(`"sessionId":"second"`)) {
 		t.Fatalf("first replay = %d %s", got.id, got.data)
 	}
-	if got := resumed.next(t); got.id != lastID+2 || !bytes.Contains(got.data, []byte(`"state":"closed"`)) {
+	if got := resumed.next(t); got.id != lastID.seq+2 || !bytes.Contains(got.data, []byte(`"state":"closed"`)) {
 		t.Fatalf("second replay = %d %s", got.id, got.data)
 	}
 	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "third", State: conn.SessionStateConnecting})
-	if got := resumed.next(t); got.id != lastID+3 || !bytes.Contains(got.data, []byte(`"sessionId":"third"`)) {
+	if got := resumed.next(t); got.id != lastID.seq+3 || !bytes.Contains(got.data, []byte(`"sessionId":"third"`)) {
 		t.Fatalf("live event after replay = %d %s", got.id, got.data)
 	}
 }
 
 func TestSSEExpiredLastEventIDReplaysSnapshot(t *testing.T) {
 	svc, server := newEventTestServer(t)
-	initial := openEventTestStream(t, server, 0)
+	initial := openEventTestStream(t, server)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	expectEvent(t, initial, conn.SSEEventPrompt, "events.prompt.json", func(p conn.Prompt) {
-		go svc.prompts.Ask(ctx, p)
-	})
 
+	var stale conn.Prompt
+	decodeEvent(t, eventGolden(t, "events.prompt.json"), &stale)
+	go svc.prompts.Ask(ctx, stale)
+	assertSSEGolden(t, initial.next(t), conn.SSEEventPrompt, "events.prompt.json", new(conn.Prompt))
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: stale.SessionID, State: conn.SessionStateConnecting})
+	initial.next(t)
+	oldID := initial.cursor
+	initial.close()
+	if err := svc.prompts.Respond(stale.PromptID, conn.PromptAnswer{Accepted: true}); err != nil {
+		t.Fatal(err)
+	}
+	svc.lifecycle.CloseSession(stale.SessionID, nil)
+
+	var currentPrompt conn.Prompt
+	decodeEvent(t, eventGolden(t, "events.prompt.challenge.json"), &currentPrompt)
+	currentPrompt.SessionID = "current-session"
 	var route conn.RouteEvent
 	decodeEvent(t, eventGolden(t, "events.route.json"), &route)
+	route.SessionID = currentPrompt.SessionID
 	svc.lifecycle.PublishRoute(route.SessionID, route.Route)
-	originalRoute := initial.next(t)
-	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "closed-session", State: conn.SessionStateConnecting})
-	oldID := initial.next(t).id
-	initial.close()
-	svc.lifecycle.CloseSession("closed-session", nil)
-
+	promptEvents := openEventTestStream(t, server)
+	go svc.prompts.Ask(ctx, currentPrompt)
+	if ev := promptEvents.next(t); ev.kind != conn.SSEEventPrompt {
+		t.Fatalf("expected new pending prompt, got %q", ev.kind)
+	}
+	promptEvents.close()
 	for i := 0; i < conn.SSEReplayCapacity; i++ {
 		svc.lifecycle.PublishState(conn.StateEvent{SessionID: route.SessionID, State: conn.SessionStateConnected})
 	}
-	snapshot := openEventTestStream(t, server, oldID)
-	assertSSEGolden(t, snapshot.next(t), conn.SSEEventPrompt, "events.prompt.json", new(conn.Prompt))
-	currentRoute := snapshot.next(t)
-	assertSSEGolden(t, currentRoute, conn.SSEEventRoute, "events.route.json", new(conn.RouteEvent))
-	if currentRoute.id != originalRoute.id {
-		t.Fatalf("snapshot changed the route ID from %d to %d", originalRoute.id, currentRoute.id)
+	snapshot := openEventStreamWithCursor(t, server, oldID)
+	prompts, sessions := readTestSnapshot(t, snapshot)
+	if len(prompts) != 1 || !reflect.DeepEqual(prompts[currentPrompt.PromptID], currentPrompt) ||
+		len(sessions) != 1 || !reflect.DeepEqual(sessions[route.SessionID].route, route.Route) ||
+		sessions[route.SessionID].state != conn.SessionStateConnected {
+		t.Fatalf("replacement retained stale or omitted current state: prompts=%+v sessions=%+v", prompts, sessions)
 	}
-	state := snapshot.next(t)
-	if state.kind != conn.SSEEventState || !bytes.Contains(state.data, []byte(`"state":"connected"`)) {
-		t.Fatalf("snapshot state = %s %s", state.kind, state.data)
+	if snapshot.cursor.epoch != oldID.epoch || snapshot.cursor.seq <= oldID.seq {
+		t.Fatalf("expired cursor %v, replacement cursor %v", oldID, snapshot.cursor)
 	}
+	endID := snapshot.cursor.seq
 	svc.lifecycle.CloseSession(route.SessionID, nil)
-	if got := snapshot.next(t); got.id != state.id+1 || !bytes.Contains(got.data, []byte(`"state":"closed"`)) {
+	if got := snapshot.next(t); got.kind != conn.SSEEventState || got.id != endID+1 || !bytes.Contains(got.data, []byte(`"state":"closed"`)) {
 		t.Fatalf("live event after snapshot = %d %s", got.id, got.data)
+	}
+	resumed := openEventStreamWithCursor(t, server, eventCursor{epoch: snapshot.cursor.epoch, seq: endID})
+	if got := resumed.next(t); got.kind != conn.SSEEventState || got.id != endID+1 || !bytes.Contains(got.data, []byte(`"state":"closed"`)) {
+		t.Fatalf("replay from complete snapshot = %d %s", got.id, got.data)
+	}
+}
+
+func TestSSERestartReplacesSnapshotAcrossEpochs(t *testing.T) {
+	oldService, oldServer := newEventTestServer(t)
+	first := openEventTestStream(t, oldServer)
+	oldService.lifecycle.PublishState(conn.StateEvent{SessionID: "before-restart", State: conn.SessionStateConnected})
+	first.next(t)
+	old := first.cursor
+	first.close()
+	oldService.Close()
+
+	svc, server := newEventTestServer(t)
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "after-restart", State: conn.SessionStateConnecting})
+	reconnected := openEventStreamWithCursor(t, server, old)
+	prompts, sessions := readTestSnapshot(t, reconnected)
+	if len(prompts) != 0 || len(sessions) != 1 || sessions["after-restart"].state != conn.SessionStateConnecting {
+		t.Fatalf("restart replacement prompts=%+v sessions=%+v", prompts, sessions)
+	}
+	if reconnected.cursor.epoch == old.epoch || reconnected.cursor.seq != old.seq {
+		t.Fatalf("expected same sequence in a new epoch, got %v then %v", old, reconnected.cursor)
+	}
+}
+
+func TestSSEInterruptedSnapshotStartsOver(t *testing.T) {
+	svc, server := newEventTestServer(t)
+	svc.lifecycle.PublishState(conn.StateEvent{SessionID: "current", State: conn.SessionStateConnected})
+	first := openEventStreamWithCursor(t, server, eventCursor{})
+	assertSnapshotBoundary(t, first, conn.SSEEventSnapshot)
+	if next := first.next(t); next.kind != conn.SSEEventState || next.id != 0 {
+		t.Fatalf("partial snapshot advanced the replay cursor: %+v", next)
+	}
+	interrupted := first.cursor
+	first.close()
+
+	resumed := openEventStreamWithCursor(t, server, interrupted)
+	_, sessions := readTestSnapshot(t, resumed)
+	if len(sessions) != 1 || sessions["current"].state != conn.SessionStateConnected ||
+		resumed.cursor.epoch != interrupted.epoch || resumed.cursor.seq != 1 {
+		t.Fatalf("expected complete snapshot after interruption, got %+v at %v", sessions, resumed.cursor)
+	}
+}
+
+type snapshotSession struct {
+	route conn.RouteInfo
+	state conn.SessionState
+}
+
+func readTestSnapshot(t *testing.T, stream *eventTestStream) (map[string]conn.Prompt, map[string]snapshotSession) {
+	t.Helper()
+	assertSnapshotBoundary(t, stream, conn.SSEEventSnapshot)
+	prompts := make(map[string]conn.Prompt)
+	sessions := make(map[string]snapshotSession)
+	for {
+		ev := stream.next(t)
+		switch ev.kind {
+		case conn.SSEEventPrompt:
+			var p conn.Prompt
+			decodeEvent(t, ev.data, &p)
+			prompts[p.PromptID] = p
+		case conn.SSEEventRoute:
+			var r conn.RouteEvent
+			decodeEvent(t, ev.data, &r)
+			session := sessions[r.SessionID]
+			session.route = r.Route
+			sessions[r.SessionID] = session
+		case conn.SSEEventState:
+			var s conn.StateEvent
+			decodeEvent(t, ev.data, &s)
+			session := sessions[s.SessionID]
+			session.state = s.State
+			sessions[s.SessionID] = session
+		case conn.SSEEventSnapshotEnd:
+			checkSnapshotBoundary(t, stream, ev, conn.SSEEventSnapshotEnd)
+			return prompts, sessions
+		default:
+			t.Fatalf("unexpected snapshot member %q", ev.kind)
+		}
+	}
+}
+
+func assertSnapshotBoundary(t *testing.T, stream *eventTestStream, want conn.SSEEventType) {
+	t.Helper()
+	checkSnapshotBoundary(t, stream, stream.next(t), want)
+}
+
+func checkSnapshotBoundary(t *testing.T, stream *eventTestStream, ev serviceEvent, want conn.SSEEventType) {
+	t.Helper()
+	if ev.kind != want {
+		t.Fatalf("snapshot boundary = %q, want %q", ev.kind, want)
+	}
+	var got, example conn.SnapshotBoundary
+	decodeEvent(t, ev.data, &got)
+	decodeEvent(t, eventGolden(t, "q38/events."+string(want)+".json"), &example)
+	if got.Epoch == "" || got.Epoch != stream.cursor.epoch || example.Epoch == "" {
+		t.Fatalf("invalid boundary epoch %q for cursor %v", got.Epoch, stream.cursor)
+	}
+	example.Epoch = got.Epoch
+	expected, err := json.Marshal(example)
+	if err != nil || !bytes.Equal(ev.data, expected) {
+		t.Fatalf("snapshot boundary = %s, want %s (%v)", ev.data, expected, err)
 	}
 }
 
 func TestSSEServiceCloseEndsActiveStream(t *testing.T) {
 	svc, server := newEventTestServer(t)
-	stream := openEventTestStream(t, server, 0)
+	stream := openEventTestStream(t, server)
 	svc.Close()
 	if stream.scanner.Scan() || stream.scanner.Err() != nil {
 		t.Fatalf("SSE did not end cleanly after service close: %v", stream.scanner.Err())
@@ -130,7 +249,7 @@ func TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher(t *testing.T)
 	defer lifecycle.Close()
 	defer hub.Close()
 
-	_, slow := hub.subscribe(0)
+	_, slow := hub.subscribe(eventCursor{})
 	published := make(chan struct{})
 	go func() {
 		defer close(published)
@@ -149,7 +268,7 @@ func TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher(t *testing.T)
 		t.Fatal("slow subscriber was not disconnected")
 	}
 	// Resume from id 2: ids 3..capacity+1 are still inside the replay ring.
-	replay, resumed := hub.subscribe(2)
+	replay, resumed := hub.subscribe(eventCursor{epoch: hub.epoch, seq: 2})
 	if len(replay) != eventSubscriberCapacity-1 || replay[0].id != 3 || replay[len(replay)-1].id != eventSubscriberCapacity+1 {
 		t.Fatalf("replay after overflow: %d events", len(replay))
 	}
@@ -165,9 +284,10 @@ func TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher(t *testing.T)
 }
 
 type eventTestStream struct {
-	scanner *bufio.Scanner
-	close   func() error
-	lastID  uint64
+	scanner    *bufio.Scanner
+	close      func() error
+	cursor     eventCursor
+	inSnapshot bool
 }
 
 func newEventTestServer(t *testing.T) (*Service, *httptest.Server) {
@@ -182,7 +302,14 @@ func newEventTestServer(t *testing.T) (*Service, *httptest.Server) {
 	return svc, server
 }
 
-func openEventTestStream(t *testing.T, server *httptest.Server, lastID uint64) *eventTestStream {
+func openEventTestStream(t *testing.T, server *httptest.Server) *eventTestStream {
+	t.Helper()
+	stream := openEventStreamWithCursor(t, server, eventCursor{})
+	readTestSnapshot(t, stream)
+	return stream
+}
+
+func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eventCursor) *eventTestStream {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
@@ -190,8 +317,8 @@ func openEventTestStream(t *testing.T, server *httptest.Server, lastID uint64) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lastID != 0 {
-		req.Header.Set("Last-Event-ID", strconv.FormatUint(lastID, 10))
+	if cursor.epoch != "" {
+		req.Header.Set("Last-Event-ID", cursor.String())
 	}
 	resp, err := server.Client().Do(req)
 	if err != nil {
@@ -216,18 +343,28 @@ func (s *eventTestStream) next(t *testing.T) serviceEvent {
 		if !ok {
 			t.Fatalf("malformed SSE ID line: %q", line)
 		}
-		id, err := strconv.ParseUint(rawID, 10, 64)
-		if err != nil || id <= s.lastID {
-			t.Fatalf("SSE ID %q was not greater than %d", rawID, s.lastID)
+		cursor := parseEventCursor(rawID)
+		if cursor.epoch == "" || (s.cursor.epoch != "" && cursor.epoch != s.cursor.epoch) {
+			t.Fatalf("invalid SSE ID %q after %v", rawID, s.cursor)
 		}
-		s.lastID = id
 		kind := conn.SSEEventType(s.field(t, "event: "))
 		if !kind.Valid() {
 			t.Fatalf("invalid SSE event kind %q", kind)
 		}
+		switch {
+		case kind == conn.SSEEventSnapshot && s.cursor.epoch == "" && cursor.seq == 0:
+			s.inSnapshot = true
+		case kind == conn.SSEEventSnapshotEnd && s.inSnapshot:
+			s.inSnapshot = false
+		case s.inSnapshot && cursor.seq == 0 && kind != conn.SSEEventSnapshot:
+		case !s.inSnapshot && cursor.seq > s.cursor.seq && kind != conn.SSEEventSnapshot && kind != conn.SSEEventSnapshotEnd:
+		default:
+			t.Fatalf("invalid SSE sequence %q (%s) after %v", rawID, kind, s.cursor)
+		}
+		s.cursor = cursor
 		data := s.field(t, "data: ")
 		s.field(t, "")
-		return serviceEvent{id: id, kind: kind, data: []byte(data)}
+		return serviceEvent{id: cursor.seq, kind: kind, data: []byte(data)}
 	}
 	t.Fatalf("no SSE event received: %v", s.scanner.Err())
 	return serviceEvent{}
