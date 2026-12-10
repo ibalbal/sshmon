@@ -97,7 +97,19 @@ direct runtime packages (each licensed under `MIT`, `ISC`, or `Apache-2.0` as de
 
 ---
 
-## 5. License Text References
+## 5. Internal Design / Development Tooling (Not Bundled in App)
+
+| Component | Repository Path | License (SPDX) | Copyright Holder(s) |
+| --- | --- | --- | --- |
+| **apple-design-skill** (`https://github.com/dickwu/apple-design-skill`, commit `f3379aca87f2c25ce934a121aefc7c1d2e8b0cdb`) | `.claude/skills/apple-design` | `MIT` | Peilin Wu (2026) |
+
+Full MIT license text is bundled at `.claude/skills/apple-design/LICENSE`.
+
+> 注：`.claude/skills/apple-design/references/hig/` 为 Apple 文本，不在 MIT 范围内，仅供内部设计参考，不随 App 分发。
+
+---
+
+## 6. License Text References
 
 Canonical full texts for the SPDX license identifiers cited above are published by the
 SPDX project and distributed alongside each upstream module archive:
