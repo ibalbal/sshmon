@@ -6,10 +6,13 @@ import Foundation
 public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
     public let sessionID: String
     public let ptySessionID: String?
+    public let clientInstanceID = UUID().uuidString
     public let resumed: Bool
     public let output: AsyncStream<Data>
+    public let inputEvents: AsyncStream<AirTTYPTYInputEvent>
 
     private let continuation: AsyncStream<Data>.Continuation
+    private let inputContinuation: AsyncStream<AirTTYPTYInputEvent>.Continuation
     private let lock = NSLock()
     private var _route: AirTTYRoute
     private var _writtenData: [Data] = []
@@ -46,6 +49,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
         self.emittedOffset = detachOffset + initialOutputs.reduce(UInt64(0)) { $0 + UInt64($1.count) }
         let (stream, cont) = AsyncStream.makeStream(of: Data.self)
         self.output = stream; self.continuation = cont
+        (inputEvents, inputContinuation) = AsyncStream.makeStream(of: AirTTYPTYInputEvent.self)
         for chunk in initialOutputs { cont.yield(chunk) }
         if finishAfterInitial { cont.finish() }
     }
@@ -54,6 +58,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
     public func emitOutput(_ data: Data) { lock.airttySync { emittedOffset += UInt64(data.count) }; continuation.yield(data) }
     public func emitOutput(_ text: String) { emitOutput(Data(text.utf8)) }
     public func finishOutput() { continuation.finish() }
+    public func emitInputEvent(_ event: AirTTYPTYInputEvent) { inputContinuation.yield(event) }
     public func scriptDetachOffset(_ offset: UInt64) { lock.airttySync { scriptedDetachOffset = offset } }
     public func scriptExitCode(_ exitCode: Int32?) { lock.airttySync { _exitCode = exitCode } }
     public func scriptExitError(_ error: any Error) { lock.airttySync { exitErrors.append(error) } }
@@ -72,6 +77,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
             return scriptedDetachOffset ?? emittedOffset
         }
         continuation.finish()
+        inputContinuation.finish()
         return offset
     }
     public func waitExit() async throws -> Int32? {
@@ -80,7 +86,11 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
             return _isDetached ? nil : _exitCode
         }
     }
-    public func close() async { lock.airttySync { _isClosed = true }; continuation.finish() }
+    public func close() async {
+        lock.airttySync { _isClosed = true }
+        continuation.finish()
+        inputContinuation.finish()
+    }
 }
 
 public final class FakeExecHandle: ExecHandle, @unchecked Sendable {
@@ -315,7 +325,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         var testResults: [Result<AirTTYProbeReport, any Error>] = []
         var keygenResults: [Result<AirTTYGeneratedKeyPair, any Error>] = []
         var deployKeyResults: [Result<AirTTYDeployKeyResult, any Error>] = []
-        var cwdResults: [Result<AirTTYCWDResponse, any Error>] = []
+        var cwdResults: [Result<String, any Error>] = []
         var agentsResults: [Result<[AirTTYAgentSocketCandidate], any Error>] = []
         var errors: [Operation: [any Error]] = [:]
 
@@ -341,7 +351,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
     public func scriptTestResults(_ results: [Result<AirTTYProbeReport, any Error>]) { lock.airttySync { state.testResults.append(contentsOf: results) } }
     public func scriptKeygenResults(_ results: [Result<AirTTYGeneratedKeyPair, any Error>]) { lock.airttySync { state.keygenResults.append(contentsOf: results) } }
     public func scriptDeployKeyResults(_ results: [Result<AirTTYDeployKeyResult, any Error>]) { lock.airttySync { state.deployKeyResults.append(contentsOf: results) } }
-    public func scriptCWDResults(_ results: [Result<AirTTYCWDResponse, any Error>]) { lock.airttySync { state.cwdResults.append(contentsOf: results) } }
+    public func scriptCWDResults(_ results: [Result<String, any Error>]) { lock.airttySync { state.cwdResults.append(contentsOf: results) } }
     public func scriptAgentsResults(_ results: [Result<[AirTTYAgentSocketCandidate], any Error>]) { lock.airttySync { state.agentsResults.append(contentsOf: results) } }
     public func enqueueError(_ error: any Error, for operation: Operation) { lock.airttySync { state.errors[operation, default: []].append(error) } }
     public func reset() { lock.airttySync { state = State() } }
@@ -390,12 +400,12 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         }
     }
 
-    public func cwd(sessionID: String) async throws -> AirTTYCWDResponse {
+    public func cwd(sessionID: String) async throws -> String {
         try lock.airttySync {
             state.cwdSessionIDs.append(sessionID)
             if let error = state.popError(for: .cwd) { throw error }
             if let scripted = airttyPopFirst(&state.cwdResults) { return try scripted.get() }
-            return AirTTYCWDResponse(ok: true, sessionID: sessionID, cwd: "/home/fake", error: "")
+            return "/home/fake"
         }
     }
 

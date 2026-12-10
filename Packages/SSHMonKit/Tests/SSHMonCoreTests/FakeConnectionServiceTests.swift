@@ -60,22 +60,23 @@ final class FakeConnectionServiceTests: XCTestCase {
         XCTAssertEqual(pty1.route, lan)
         XCTAssertEqual(pty2.route, direct)
 
-        let liveStream = service.routeUpdates(sessionID: pty1.sessionID)
-        service.emitRouteUpdate(relay, forSession: pty1.sessionID)
+        var live = await service.events.session(pty1.sessionID).makeAsyncIterator()
+        await eq(live.next(), .some(nil))
+        await service.emitRouteUpdate(relay, forSession: pty1.sessionID)
         XCTAssertEqual(pty1.route, relay)
-        var latePTY = service.routeUpdates(sessionID: pty1.sessionID).makeAsyncIterator()
-        await eq(latePTY.next(), relay)
-        service.finishRouteUpdates(forSession: pty1.sessionID)
-        await expectNil(latePTY.next())
-        await eq(collect(liveStream), [relay])
+        var latePTY = await service.events.session(pty1.sessionID).makeAsyncIterator()
+        await eq((latePTY.next() ?? nil)?.route, relay)
+        await eq((live.next() ?? nil)?.route, relay)
 
-        service.scriptRouteUpdates([direct, peerMesh], forSession: pty2.sessionID)
-        var first = service.routeUpdates(sessionID: pty2.sessionID).makeAsyncIterator()
-        await eq(first.next(), direct)
-        await eq(first.next(), peerMesh)
-        var late = service.routeUpdates(sessionID: pty2.sessionID).makeAsyncIterator()
-        await eq(late.next(), peerMesh)
-        service.finishRouteUpdates(forSession: pty2.sessionID)
+        var first = await service.events.session(pty2.sessionID).makeAsyncIterator()
+        await eq(first.next(), .some(nil))
+        await service.scriptRouteUpdates([direct, peerMesh], forSession: pty2.sessionID)
+        await eq((first.next() ?? nil)?.route, direct)
+        await eq((first.next() ?? nil)?.route, peerMesh)
+        var late = await service.events.session(pty2.sessionID).makeAsyncIterator()
+        await eq((late.next() ?? nil)?.route, peerMesh)
+        await service.reset()
+        await eq(late.next(), .some(nil))
         await expectNil(late.next())
     }
 
@@ -85,27 +86,25 @@ final class FakeConnectionServiceTests: XCTestCase {
         let retry1 = AirTTYSessionState.reconnecting(attempt: 1, retryInSeconds: 1, error: tcpReset)
         let closed0 = AirTTYSessionState.closed(exitCode: 0)
         let scripted: [AirTTYSessionState] = [.connecting, .connected, retry1, closed0]
-        service.scriptStateUpdates(scripted, forSession: "sess-1")
-        var iter1 = service.stateUpdates(sessionID: "sess-1").makeAsyncIterator()
-        for expected in scripted { await eq(iter1.next(), expected) }
-        var late1 = service.stateUpdates(sessionID: "sess-1").makeAsyncIterator()
-        await eq(late1.next(), closed0)
-        service.finishStateUpdates(forSession: "sess-1")
-        await expectNil(late1.next())
+        var iter1 = await service.events.session("sess-1").makeAsyncIterator()
+        await eq(iter1.next(), .some(nil))
+        await service.scriptStateUpdates(scripted, forSession: "sess-1")
+        for expected in scripted { await eq((iter1.next() ?? nil)?.state, expected) }
+        var late1 = await service.events.session("sess-1").makeAsyncIterator()
+        await eq((late1.next() ?? nil)?.state, closed0)
 
-        var live = service.stateUpdates(sessionID: "sess-2").makeAsyncIterator()
-        service.emitStateUpdate(.connecting, forSession: "sess-2")
-        service.emitStateUpdate(.connected, forSession: "sess-2")
-        await eq(live.next(), AirTTYSessionState.connecting)
-        await eq(live.next(), AirTTYSessionState.connected)
-        var lateLive = service.stateUpdates(sessionID: "sess-2").makeAsyncIterator()
-        await eq(lateLive.next(), AirTTYSessionState.connected)
+        var live = await service.events.session("sess-2").makeAsyncIterator()
+        await eq(live.next(), .some(nil))
+        await service.emitStateUpdate(.connecting, forSession: "sess-2")
+        await service.emitStateUpdate(.connected, forSession: "sess-2")
+        await eq((live.next() ?? nil)?.state, AirTTYSessionState.connecting)
+        await eq((live.next() ?? nil)?.state, AirTTYSessionState.connected)
+        var lateLive = await service.events.session("sess-2").makeAsyncIterator()
+        await eq((lateLive.next() ?? nil)?.state, AirTTYSessionState.connected)
         let retry2 = AirTTYSessionState.reconnecting(attempt: 2, retryInSeconds: 2, error: tcpReset)
-        service.emitStateUpdate(retry2, forSession: "sess-2")
-        await eq(live.next(), retry2)
-        await eq(lateLive.next(), retry2)
-        service.finishStateUpdates(forSession: "sess-2")
-        await expectNil(live.next())
+        await service.emitStateUpdate(retry2, forSession: "sess-2")
+        await eq((live.next() ?? nil)?.state, retry2)
+        await eq((lateLive.next() ?? nil)?.state, retry2)
 
         try await service.reconnectNow(sessionID: "sess-2")
         service.enqueueError(err(.sessionNotFound, .channel, "Expired"), for: .reconnectNow)
@@ -127,26 +126,32 @@ final class FakeConnectionServiceTests: XCTestCase {
             username: "ops", title: "Two-factor challenge", instruction: "Answer all prompts",
             questions: [AirTTYPromptQuestion(text: "Password:", echo: false), AirTTYPromptQuestion(text: "OTP:", echo: true)]
         )
-        service.scriptPrompts([changed])
-        let promptStream = service.prompts
-        service.emitPrompt(challenge)
-        service.finishPrompts()
-        let receivedPrompts = await collect(promptStream)
-        XCTAssertEqual(receivedPrompts, [changed, challenge])
-        XCTAssertEqual(receivedPrompts[0].jumpHop, 0)
-        XCTAssertEqual(receivedPrompts[0].previousFingerprint, "SHA256:oldJumpKey")
-        XCTAssertEqual(receivedPrompts[1].questions?.count, 2)
+        await service.scriptPrompts([changed])
+        var updates = await service.events.updates().makeAsyncIterator()
+        await eq(updates.next()?.prompts, [changed.id: changed])
+        await service.emitPrompt(challenge)
+        let received = await updates.next()?.prompts
+        XCTAssertEqual(received, [changed.id: changed, challenge.id: challenge])
+        XCTAssertEqual(received?[changed.id]?.jumpHop, 0)
+        XCTAssertEqual(received?[changed.id]?.previousFingerprint, "SHA256:oldJumpKey")
+        XCTAssertEqual(received?[challenge.id]?.questions?.count, 2)
 
         let closedEvents = [
             AirTTYPromptClosedEvent(promptID: "p-hk", sessionID: "sess-1", reason: .answered),
             AirTTYPromptClosedEvent(promptID: "p-ch", sessionID: "sess-1", reason: .timedOut),
         ]
         let cancelled = AirTTYPromptClosedEvent(promptID: "p-pw", sessionID: "sess-1", reason: .cancelled)
-        service.scriptPromptClosed(closedEvents)
-        let closedStream = service.promptClosed
-        service.emitPromptClosed(cancelled)
-        service.finishPromptClosed()
-        await eq(collect(closedStream), closedEvents + [cancelled])
+        await service.scriptPromptClosed(closedEvents)
+        await eq(updates.next()?.prompts, [challenge.id: challenge])
+        await eq(updates.next()?.prompts, [:])
+        let password = AirTTYPrompt(
+            promptID: cancelled.promptID, sessionID: cancelled.sessionID, kind: .password,
+            host: "203.0.113.10", port: 22, username: "ops", title: "Password"
+        )
+        await service.emitPrompt(password)
+        await eq(updates.next()?.prompts, [password.id: password])
+        await service.emitPromptClosed(cancelled)
+        await eq(updates.next()?.prompts, [:])
 
         let ans1 = AirTTYPromptAnswer(promptID: "p-ch", accepted: true, answers: ["test-only-pw", "123456"])
         let ans2 = AirTTYPromptAnswer(accepted: false, reason: .cancelled)
@@ -165,6 +170,10 @@ final class FakeConnectionServiceTests: XCTestCase {
 
         let handle = try await proto.openPTY(target, size: size, term: "xterm-256color")
         let fakePTY = try XCTUnwrap(handle as? FakePTYHandle)
+        XCTAssertFalse(handle.clientInstanceID.isEmpty)
+        var inputEvents = handle.inputEvents.makeAsyncIterator()
+        fakePTY.emitInputEvent(.discarded(bytes: 2))
+        await eq(inputEvents.next(), .discarded(bytes: 2))
         XCTAssertTrue(service.ptyHandles[handle.sessionID] === fakePTY)
         XCTAssertEqual(service.openedPTYRequests[0], .init(sessionID: handle.sessionID, target: target, size: size, term: "xterm-256color", resume: nil, interactive: true))
         XCTAssertEqual(handle.ptySessionID, "pty-1")
@@ -198,6 +207,8 @@ final class FakeConnectionServiceTests: XCTestCase {
         service.scriptPTYOutputStrings([["hello ", "airtty"]])
         let resumed = try await service.openPTY(target, size: size, term: "xterm-256color", resume: resume, interactive: false)
         let fakeResumed = try XCTUnwrap(resumed as? FakePTYHandle)
+        XCTAssertFalse(resumed.clientInstanceID.isEmpty)
+        XCTAssertNotEqual(resumed.clientInstanceID, handle.clientInstanceID)
         XCTAssertEqual(service.openedPTYRequests[1].resume, resume)
         XCTAssertFalse(service.openedPTYRequests[1].interactive)
         XCTAssertEqual(resumed.ptySessionID, "pty-1")
@@ -333,7 +344,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         )
         let keyPair = AirTTYGeneratedKeyPair(publicKey: pubKey, privateKeyPEM: "TEST-PEM", privateKeyPath: "/tmp/id_ed25519", publicKeyPath: "/tmp/id_ed25519.pub", fingerprint: "SHA256:gen", comment: "dev@example")
         let deploy = AirTTYDeployKeyResult(ok: true, alreadyInstalled: false, fingerprint: "SHA256:gen", message: "ok")
-        let cwd = AirTTYCWDResponse(ok: true, sessionID: "sess-1", cwd: "/srv/app")
+        let cwd = "/srv/app"
         let agents = [AirTTYAgentSocketCandidate(kind: "openssh", path: "/tmp/agent.sock")]
 
         maint.scriptTestResults([.success(probe), .failure(err(.timedOut, .tcp))])
@@ -411,7 +422,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         for event: AirTTYEnvironmentEvent in [.sleep, .wake, .networkChanged] { await service.notifyEnvironment(event) }
         XCTAssertEqual(service.recordedEnvironmentEvents, [.sleep, .wake, .networkChanged])
         service.enqueueError(err(.internal), for: .openSFTP)
-        service.reset()
+        await service.reset()
         XCTAssertTrue(service.plannedTargets.isEmpty && service.openedPTYRequests.isEmpty && service.openedExecRequests.isEmpty)
         XCTAssertTrue(service.openedSFTPRequests.isEmpty && service.openedSFTPTargets.isEmpty && service.openedMonitorRequests.isEmpty && service.openedMonitorTargets.isEmpty)
         XCTAssertTrue(service.recordedForwardSyncs.isEmpty && service.recordedForwardStatusQueries.isEmpty && service.recordedPromptAnswers.isEmpty)

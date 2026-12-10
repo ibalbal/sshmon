@@ -37,6 +37,7 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .opensshUnsupported,
              .scriptTooLarge,
              .outputLimitExceeded,
+             .sessionNotFound,
              .cancelled,
              .trustReadOnly,
              .policyDenied:
@@ -45,7 +46,6 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .unreachable,
              .routeUnavailable,
              .maxSessions,
-             .sessionNotFound,
              .internal:
             return true
         }
@@ -62,23 +62,52 @@ public enum AirTTYConnectionErrorStage: String, Codable, CaseIterable, Hashable,
     case channel
 }
 
+public enum AirTTYDenyReason: String, Codable, CaseIterable, Hashable, Sendable {
+    case notPermitted
+    case revoked
+    case expired
+    case deviceRemoved
+    case unidentified
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: value) ?? .notPermitted
+    }
+}
+
+public struct AirTTYDenyDetail: Codable, Hashable, Sendable {
+    public var expiresAt: Date?
+    public var revokedAt: Date?
+
+    public init(expiresAt: Date? = nil, revokedAt: Date? = nil) {
+        self.expiresAt = expiresAt
+        self.revokedAt = revokedAt
+    }
+}
+
 /// 连接层结构化错误响应（对应 Go `conn.APIError`，P1-00 §7 #11/#15 & §8 Q10）。
 public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendable, Equatable {
     public var code: AirTTYConnectionErrorCode
     public var message: String
     public var retryable: Bool
     public var stage: AirTTYConnectionErrorStage?
+    public var reason: AirTTYDenyReason?
+    public var detail: AirTTYDenyDetail?
 
     public init(
         code: AirTTYConnectionErrorCode,
         message: String,
         retryable: Bool? = nil,
-        stage: AirTTYConnectionErrorStage? = nil
+        stage: AirTTYConnectionErrorStage? = nil,
+        reason: AirTTYDenyReason? = nil,
+        detail: AirTTYDenyDetail? = nil
     ) {
         self.code = code
         self.message = message
         self.retryable = retryable ?? code.isRetryableByDefault
         self.stage = stage
+        self.reason = reason
+        self.detail = detail
     }
 
     public var errorDescription: String? {
@@ -90,6 +119,8 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         case message
         case retryable
         case stage
+        case reason
+        case detail
     }
 }
 

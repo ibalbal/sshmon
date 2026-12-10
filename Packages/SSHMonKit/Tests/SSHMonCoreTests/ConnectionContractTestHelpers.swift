@@ -162,7 +162,8 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 68
+    static let expectedGoldenCount = 79
+    static let expectedRootGoldenCount = 68
     static let expectedNullPlaceholderCount = 12
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
 
@@ -182,11 +183,10 @@ enum ConnectionContractHarness {
     }
 
     static func diskGoldenFilenames() throws -> [String] {
-        try FileManager.default
-            .contentsOfDirectory(at: contractDirectoryURL, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }
-            .map(\.lastPathComponent)
-            .sorted()
+        guard let paths = FileManager.default.enumerator(atPath: contractDirectoryURL.path) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return paths.compactMap { $0 as? String }.filter { $0.hasSuffix(".json") }.sorted()
     }
 
     static var goldenFixtureRegistry: [GoldenFixtureEntry] {
@@ -201,8 +201,15 @@ enum ConnectionContractHarness {
             .object("ticket.response.json", as: AirTTYTicketResponse.self),
             .object("stream.request.json", as: AirTTYStreamParameters.self),
             .object("stream.exec.route.json", as: AirTTYRoute.self),
-            .object("stream.pty.route.json", as: AirTTYPTYRouteControlMessage.self),
-            .object("pty-session-control.json", as: AirTTYPTYSessionControlMessage.self),
+            .object("stream.pty.route.json", as: AirTTYPTYControlMessage.self),
+            .object("pty-session-control.json", as: AirTTYPTYControlMessage.self),
+            .object("p1-03g/pty-overflow-reset.json", as: AirTTYPTYControlMessage.self),
+            .object("q41/pty.error.json", as: AirTTYPTYControlMessage.self),
+            .object("q41/exec.exit.json", as: AirTTYExecExitPayload.self),
+            .object("q41/exec.timeout.json", as: AirTTYExecExitPayload.self),
+            .object("q41/exec.output-limit.json", as: AirTTYExecExitPayload.self),
+            .object("q41/exec.error.json", as: AirTTYExecExitPayload.self),
+            .object("q41/monitor.error.json", as: AirTTYMonitorErrorMessage.self),
             .object("stream.monitor.route.json", as: AirTTYMonitorRouteMessage.self),
             .object("events.prompt.json", as: AirTTYPrompt.self),
             .object("events.prompt.hostKeyChanged.json", as: AirTTYPrompt.self),
@@ -212,6 +219,9 @@ enum ConnectionContractHarness {
             .object("events.state.json", as: AirTTYStateEvent.self),
             .object("events.state.reconnecting.json", as: AirTTYStateEvent.self),
             .object("events.state.closed.json", as: AirTTYStateEvent.self),
+            .object("q36/events.state.failed.json", as: AirTTYStateEvent.self),
+            .object("q38/events.snapshot.json", as: AirTTYSnapshotBoundary.self),
+            .object("q38/events.snapshotEnd.json", as: AirTTYSnapshotBoundary.self),
             .object("prompts.request.json", as: AirTTYPromptAnswer.self),
             .object("prompts.challenge.request.json", as: AirTTYPromptAnswer.self),
             .object("prompts.cancel.request.json", as: AirTTYPromptAnswer.self),
@@ -239,6 +249,7 @@ enum ConnectionContractHarness {
             .object("cwd.response.json", as: AirTTYCWDResponse.self),
             .object("agents.response.json", as: AirTTYAgentsResponse.self),
             .object("error.response.json", as: AirTTYConnError.self),
+            .object("q36/error.response.json", as: AirTTYConnError.self),
             .object("reconnect-policy.json", as: AirTTYReconnectPolicy.self),
             .object("route-info.local.json", as: AirTTYRoute.self),
             .object("route-info.direct.json", as: AirTTYRoute.self),

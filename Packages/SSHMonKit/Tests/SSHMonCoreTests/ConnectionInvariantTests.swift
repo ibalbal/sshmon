@@ -311,7 +311,7 @@ final class ConnectionInvariantTests: XCTestCase {
             AirTTYPromptKind.allCases,
             [.hostKeyUnknown, .hostKeyChanged, .password, .passphrase, .oneTimeCode, .challenge, .externalSign]
         )
-        XCTAssertEqual(AirTTYSSEEventType.allCases, [.prompt, .route, .state, .promptClosed])
+        XCTAssertEqual(AirTTYSSEEventType.allCases, [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd])
         XCTAssertEqual(AirTTYPromptClosedReason.allCases, [.answered, .timedOut, .cancelled])
     }
 
@@ -361,13 +361,13 @@ final class ConnectionInvariantTests: XCTestCase {
         let nonRetryable: Set<AirTTYConnectionErrorCode> = [
             .authRequired, .authFailed, .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked,
             .invalidRequest, .opensshRequired, .opensshUnsupported, .scriptTooLarge,
-            .outputLimitExceeded, .cancelled, .trustReadOnly, .policyDenied,
+            .outputLimitExceeded, .cancelled, .sessionNotFound, .trustReadOnly, .policyDenied,
         ]
         let retryable: Set<AirTTYConnectionErrorCode> = [
-            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .sessionNotFound, .internal,
+            .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal,
         ]
-        XCTAssertEqual(nonRetryable.count, 13)
-        XCTAssertEqual(retryable.count, 6)
+        XCTAssertEqual(nonRetryable.count, 14)
+        XCTAssertEqual(retryable.count, 5)
         XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
         XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))
         for code in nonRetryable { XCTAssertFalse(code.isRetryableByDefault, "\(code) should not be retryable") }
@@ -379,6 +379,7 @@ final class ConnectionInvariantTests: XCTestCase {
         XCTAssertNil(apiError.stage)
 
         XCTAssertFalse(AirTTYConnError(code: .authFailed, message: "x").retryable)
+        XCTAssertFalse(AirTTYConnError(code: .sessionNotFound, message: "x").retryable)
         XCTAssertTrue(AirTTYConnError(code: .timedOut, message: "x").retryable)
         assertRejectsLiterals(AirTTYConnectionErrorCode.self, [#""invalid_request""#, #""auth_failed""#, #""host_key_changed""#, #""trust_readonly""#])
     }

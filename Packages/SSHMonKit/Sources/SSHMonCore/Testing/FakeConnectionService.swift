@@ -15,50 +15,6 @@ func airttyPopFirst<T>(_ queue: inout [T]) -> T? {
     queue.isEmpty ? nil : queue.removeFirst()
 }
 
-struct FakeStreamHub<Element: Sendable> {
-    let replayLatest: Bool
-    var pending: [Element] = []
-    var latest: Element?
-    var continuations: [UInt64: AsyncStream<Element>.Continuation] = [:]
-    var finished = false
-
-    init(replayLatest: Bool = false) {
-        self.replayLatest = replayLatest
-    }
-
-    mutating func enqueue(_ items: [Element]) -> [AsyncStream<Element>.Continuation] {
-        guard !finished, !items.isEmpty else { return [] }
-        latest = items.last
-        if continuations.isEmpty {
-            pending.append(contentsOf: items)
-            return []
-        }
-        return Array(continuations.values)
-    }
-
-    mutating func subscribe(_ continuation: AsyncStream<Element>.Continuation, id: UInt64) -> ([Element], Bool) {
-        let toYield: [Element]
-        if !pending.isEmpty {
-            toYield = pending
-            pending.removeAll()
-        } else if replayLatest, let latest {
-            toYield = [latest]
-        } else {
-            toYield = []
-        }
-        if finished { return (toYield, true) }
-        continuations[id] = continuation
-        return (toYield, false)
-    }
-
-    mutating func finish() -> [AsyncStream<Element>.Continuation] {
-        finished = true
-        let all = Array(continuations.values)
-        continuations.removeAll()
-        return all
-    }
-}
-
 // MARK: - FakeConnectionService
 
 /// `ConnectionService` 的 `#if DEBUG` 内存测试替身，支持脚本化路由、输出、状态、提示与错误注入。
@@ -165,10 +121,6 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         var scriptedForwardStatusResults: [Result<[AirTTYForwardStatus], any Error>] = []
         var scriptedEvictResults: [Result<Int, any Error>] = []
         var scriptedErrors: [Operation: [any Error]] = [:]
-        var promptHub = FakeStreamHub<AirTTYPrompt>(replayLatest: false)
-        var promptClosedHub = FakeStreamHub<AirTTYPromptClosedEvent>(replayLatest: false)
-        var routeHubs: [String: FakeStreamHub<AirTTYRoute>] = [:]
-        var stateHubs: [String: FakeStreamHub<AirTTYSessionState>] = [:]
         var storedForwards: [String: [AirTTYForwardStatus]] = [:]
         var plannedTargets: [AirTTYTarget] = []
         var openedPTYRequests: [OpenedPTYRequest] = []
@@ -199,6 +151,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
+    public var events: ConnectionEventStore { lock.airttySync { eventStore } }
     public let fakeTrust: FakeTrustService
     public let fakePreferences: FakeConnectionPreferencesService
     public let fakeMaintenance: FakeConnectionMaintenanceService
@@ -208,7 +161,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
 
     private let defaultRoute: AirTTYRoute
     private let lock = NSLock()
-    private var nextSubscriberID: UInt64 = 1
+    private var eventStore = ConnectionEventStore()
     private var state = State()
 
     public init(
@@ -259,79 +212,59 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public func scriptErrors(_ errors: [any Error], for operation: Operation) { lock.airttySync { state.scriptedErrors[operation, default: []].append(contentsOf: errors) } }
     public func enqueueError(_ error: any Error, for operation: Operation) { lock.airttySync { state.scriptedErrors[operation, default: []].append(error) } }
 
-    public func scriptPrompts(_ prompts: [AirTTYPrompt]) {
-        for cont in lock.airttySync({ state.promptHub.enqueue(prompts) }) { for item in prompts { cont.yield(item) } }
-    }
-    public func emitPrompt(_ prompt: AirTTYPrompt) { scriptPrompts([prompt]) }
-    public func finishPrompts() { lock.airttySync { state.promptHub.finish() }.forEach { $0.finish() } }
-
-    public func scriptPromptClosed(_ events: [AirTTYPromptClosedEvent]) {
-        for cont in lock.airttySync({ state.promptClosedHub.enqueue(events) }) { for item in events { cont.yield(item) } }
-    }
-    public func emitPromptClosed(_ event: AirTTYPromptClosedEvent) { scriptPromptClosed([event]) }
-    public func finishPromptClosed() { lock.airttySync { state.promptClosedHub.finish() }.forEach { $0.finish() } }
-
-    public func scriptRouteUpdates(_ routes: [AirTTYRoute], forSession sessionID: String) {
-        let conts = lock.airttySync { state.routeHubs[sessionID, default: FakeStreamHub(replayLatest: true)].enqueue(routes) }
-        for cont in conts { for route in routes { cont.yield(route) } }
-    }
-    public func emitRouteUpdate(_ route: AirTTYRoute, forSession sessionID: String) {
-        let handles = lock.airttySync { (state.ptyHandles[sessionID], state.execHandles[sessionID], state.sftpHandles[sessionID], state.monitorHandles[sessionID]) }
-        if let h = handles.0, !h.isClosed { h.updateRoute(route) }
-        if let h = handles.1, !h.isClosed { h.updateRoute(route) }
-        if let h = handles.2, !h.isClosed { h.updateRoute(route) }
-        if let h = handles.3, !h.isClosed { h.updateRoute(route) }
-        scriptRouteUpdates([route], forSession: sessionID)
-    }
-    public func finishRouteUpdates(forSession sessionID: String) {
-        lock.airttySync { state.routeHubs[sessionID, default: FakeStreamHub(replayLatest: true)].finish() }.forEach { $0.finish() }
+    public func scriptPrompts(_ prompts: [AirTTYPrompt]) async {
+        for prompt in prompts { await emitPrompt(prompt) }
     }
 
-    public func scriptStateUpdates(_ states: [AirTTYSessionState], forSession sessionID: String) {
-        let conts = lock.airttySync { state.stateHubs[sessionID, default: FakeStreamHub(replayLatest: true)].enqueue(states) }
-        for cont in conts { for item in states { cont.yield(item) } }
-    }
-    public func emitStateUpdate(_ state: AirTTYSessionState, forSession sessionID: String) { scriptStateUpdates([state], forSession: sessionID) }
-    public func finishStateUpdates(forSession sessionID: String) {
-        lock.airttySync { state.stateHubs[sessionID, default: FakeStreamHub(replayLatest: true)].finish() }.forEach { $0.finish() }
+    public func emitPrompt(_ prompt: AirTTYPrompt) async {
+        await events.apply(.prompt(prompt))
     }
 
-    public func reset() {
-        let (pConts, cConts, rConts, sConts) = lock.airttySync {
-            () -> ([AsyncStream<AirTTYPrompt>.Continuation], [AsyncStream<AirTTYPromptClosedEvent>.Continuation], [AsyncStream<AirTTYRoute>.Continuation], [AsyncStream<AirTTYSessionState>.Continuation]) in
-            let prompts = state.promptHub.finish()
-            let closed = state.promptClosedHub.finish()
-            var routes: [AsyncStream<AirTTYRoute>.Continuation] = []
-            for key in Array(state.routeHubs.keys) { routes.append(contentsOf: state.routeHubs[key]?.finish() ?? []) }
-            var states: [AsyncStream<AirTTYSessionState>.Continuation] = []
-            for key in Array(state.stateHubs.keys) { states.append(contentsOf: state.stateHubs[key]?.finish() ?? []) }
-            state = State()
-            return (prompts, closed, routes, states)
+    public func scriptPromptClosed(_ closedEvents: [AirTTYPromptClosedEvent]) async {
+        for event in closedEvents { await emitPromptClosed(event) }
+    }
+
+    public func emitPromptClosed(_ event: AirTTYPromptClosedEvent) async {
+        await events.apply(.promptClosed(event))
+    }
+
+    public func scriptRouteUpdates(_ routes: [AirTTYRoute], forSession sessionID: String) async {
+        for route in routes { await emitRouteUpdate(route, forSession: sessionID) }
+    }
+
+    public func emitRouteUpdate(_ route: AirTTYRoute, forSession sessionID: String) async {
+        let handles = lock.airttySync {
+            (state.ptyHandles[sessionID], state.execHandles[sessionID], state.sftpHandles[sessionID], state.monitorHandles[sessionID])
         }
-        pConts.forEach { $0.finish() }; cConts.forEach { $0.finish() }
-        rConts.forEach { $0.finish() }; sConts.forEach { $0.finish() }
+        if let handle = handles.0, !handle.isClosed { handle.updateRoute(route) }
+        if let handle = handles.1, !handle.isClosed { handle.updateRoute(route) }
+        if let handle = handles.2, !handle.isClosed { handle.updateRoute(route) }
+        if let handle = handles.3, !handle.isClosed { handle.updateRoute(route) }
+        await events.apply(.route(AirTTYRouteEvent(sessionID: sessionID, route: route)))
+    }
+
+    public func scriptStateUpdates(_ states: [AirTTYSessionState], forSession sessionID: String) async {
+        for state in states { await emitStateUpdate(state, forSession: sessionID) }
+    }
+
+    public func emitStateUpdate(_ state: AirTTYSessionState, forSession sessionID: String) async {
+        await events.apply(.state(AirTTYStateEvent(
+            sessionID: sessionID, state: state.phase, error: state.error,
+            attempt: state.attempt, retryInSeconds: state.retryInSeconds, exitCode: state.exitCode
+        )))
+    }
+
+    public func reset() async {
+        let previous = lock.airttySync {
+            let previous = eventStore
+            eventStore = ConnectionEventStore()
+            state = State()
+            return previous
+        }
+        await previous.replace(with: ConnectionEventState())
     }
 
     // MARK: ConnectionService
-
-    public var prompts: AsyncStream<AirTTYPrompt> {
-        makeStream(subscribe: { $0.promptHub.subscribe($1, id: $2) }, unsubscribe: { _ = $0.promptHub.continuations.removeValue(forKey: $1) })
-    }
-    public var promptClosed: AsyncStream<AirTTYPromptClosedEvent> {
-        makeStream(subscribe: { $0.promptClosedHub.subscribe($1, id: $2) }, unsubscribe: { _ = $0.promptClosedHub.continuations.removeValue(forKey: $1) })
-    }
-    public func routeUpdates(sessionID: String) -> AsyncStream<AirTTYRoute> {
-        makeStream(
-            subscribe: { $0.routeHubs[sessionID, default: FakeStreamHub(replayLatest: true)].subscribe($1, id: $2) },
-            unsubscribe: { _ = $0.routeHubs[sessionID]?.continuations.removeValue(forKey: $1) }
-        )
-    }
-    public func stateUpdates(sessionID: String) -> AsyncStream<AirTTYSessionState> {
-        makeStream(
-            subscribe: { $0.stateHubs[sessionID, default: FakeStreamHub(replayLatest: true)].subscribe($1, id: $2) },
-            unsubscribe: { _ = $0.stateHubs[sessionID]?.continuations.removeValue(forKey: $1) }
-        )
-    }
 
     public func plan(_ target: AirTTYTarget) async throws -> AirTTYRoutePlan {
         try lock.airttySync {
@@ -456,26 +389,5 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         lock.airttySync { state.recordedEnvironmentEvents.append(event) }
     }
 
-    private func makeStream<T: Sendable>(
-        subscribe: (inout State, AsyncStream<T>.Continuation, UInt64) -> ([T], Bool),
-        unsubscribe: @escaping @Sendable (inout State, UInt64) -> Void
-    ) -> AsyncStream<T> {
-        AsyncStream { continuation in
-            let (id, toYield, finished) = lock.airttySync { () -> (UInt64, [T], Bool) in
-                let token = nextSubscriberID; nextSubscriberID += 1
-                let (queued, done) = subscribe(&state, continuation, token)
-                return (token, queued, done)
-            }
-            for item in toYield { continuation.yield(item) }
-            if finished {
-                continuation.finish()
-            } else {
-                continuation.onTermination = { [weak self] _ in
-                    guard let self else { return }
-                    self.lock.airttySync { unsubscribe(&self.state, id) }
-                }
-            }
-        }
-    }
 }
 #endif

@@ -14,6 +14,7 @@ public enum AirTTYConnectionWireConstants {
     public static let ptyControlTypeSession = "session"
     public static let monitorLinePrefix = "SM2\t"
     public static let monitorKindRoute = "route"
+    public static let monitorKindError = "error"
 
     public static let defaultPromptTimeoutSeconds = 120
     public static let promptSubscriberBuffer = 64
@@ -160,12 +161,30 @@ public struct AirTTYStreamParameters: Codable, Hashable, Sendable, Equatable {
 
 /// Exec 退出帧（type=3）JSON payload（对应 Go `conn.ExecExitPayload`）。
 public struct AirTTYExecExitPayload: Codable, Hashable, Sendable, Equatable {
-    public var exitCode: Int
-    public var error: String?
+    public let exitCode: Int?
+    public let error: AirTTYConnError?
 
-    public init(exitCode: Int, error: String? = nil) {
+    public init(exitCode: Int, error: AirTTYConnError? = nil) {
         self.exitCode = exitCode
         self.error = error
+    }
+
+    public init(error: AirTTYConnError) {
+        exitCode = nil
+        self.error = error
+    }
+
+    private enum CodingKeys: String, CodingKey { case exitCode, error }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        exitCode = try fields.decodeIfPresent(Int.self, forKey: .exitCode)
+        error = try fields.decodeIfPresent(AirTTYConnError.self, forKey: .error)
+        guard exitCode != nil || error != nil else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .exitCode, in: fields, debugDescription: "Expected an exec exit code or error"
+            )
+        }
     }
 }
 
@@ -208,14 +227,27 @@ public struct AirTTYMonitorRouteMessage: Codable, Hashable, Sendable, Equatable 
     }
 }
 
+/// Monitor stream failure (Q41). The handle delivers it as the final `SM2\t` line.
+public struct AirTTYMonitorErrorMessage: Codable, Hashable, Sendable {
+    public let kind: String
+    public let error: AirTTYConnError
+
+    public init(error: AirTTYConnError) {
+        kind = AirTTYConnectionWireConstants.monitorKindError
+        self.error = error
+    }
+}
+
 // MARK: - SSE Event Wire Types (P1-00 §7 #11 & §8 Q3/Q5/Q9)
 
-/// `GET /v1/conn/events` SSE `event:` 类型（含 §8 Q3 新增 `promptClosed`）。
+/// `GET /v1/conn/events` 的 SSE `event:` 类型（Q38）。
 public enum AirTTYSSEEventType: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case prompt
     case route
     case state
     case promptClosed
+    case snapshot
+    case snapshotEnd
 }
 
 /// 会话生命周期阶段（对应 Go `conn.SessionState` 5 种冻结枚举值）。
@@ -227,7 +259,7 @@ public enum AirTTYSessionPhase: String, Codable, CaseIterable, Hashable, Sendabl
     case closed
 }
 
-/// 会话生命周期状态快照（P1-00 §8 Q5 / Q9），由 `ConnectionService.stateUpdates(sessionID:)` 推送。
+/// 会话生命周期状态快照，由 `ConnectionEventStore` 发布。
 public struct AirTTYSessionState: Codable, Hashable, Sendable, Equatable {
     public var phase: AirTTYSessionPhase
     public var error: AirTTYConnError?
@@ -318,7 +350,7 @@ public struct AirTTYStateEvent: Codable, Hashable, Sendable, Equatable {
         self.exitCode = exitCode
     }
 
-    /// 转换为 `ConnectionService.stateUpdates(sessionID:)` 暴露的 `AirTTYSessionState`。
+    /// 转换为 `ConnectionEventStore` 使用的会话状态。
     public var sessionState: AirTTYSessionState {
         AirTTYSessionState(
             phase: state,

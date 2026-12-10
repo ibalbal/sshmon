@@ -36,9 +36,9 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertNotNil(ConnectionContractHarness.firstSemanticMismatch(actual: .int(1), expected: .double(1.0)))
     }
 
-    // MARK: - Exhaustive 68 Golden Contract Fixtures
+    // MARK: - Exhaustive Golden Contract Fixtures
 
-    func testAll67GoldenContractFilesAreRegisteredAndRoundTrip() throws {
+    func testAllGoldenContractFilesAreRegisteredAndRoundTrip() throws {
         let diskFiles = try ConnectionContractHarness.diskGoldenFilenames()
         let registry = ConnectionContractHarness.goldenFixtureRegistry
         let registeredFiles = registry.map(\.filename)
@@ -57,13 +57,16 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 68)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 79)
+        XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 68)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
+        XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
 
         let nullCount = registry.filter(\.isNullPlaceholder).count
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 12)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
-        XCTAssertEqual(registry.count - nullCount, 56)
+        XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 56)
+        XCTAssertEqual(registry.count - nullCount, 67)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -113,6 +116,111 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             )
             let data = try ConnectionContractHarness.loadContractFixture(named: filename)
             try entry.verifyRoundTrip(data, #filePath, #line)
+        }
+    }
+
+    func testPTYControlsUseTypeDiscriminator() throws {
+        let decoder = AirTTYConnectionJSON.makeDecoder()
+        let cases: [(String, AirTTYPTYControlType)] = [
+            ("pty-session-control.json", .session),
+            ("stream.pty.route.json", .route),
+            ("p1-03g/pty-overflow-reset.json", .overflowReset),
+            ("q41/pty.error.json", .error),
+        ]
+        for (fixture, type) in cases {
+            let data = try ConnectionContractHarness.loadContractFixture(named: fixture)
+            switch (type, try decoder.decode(AirTTYPTYControlMessage.self, from: data)) {
+            case (.session, .session(let session)):
+                XCTAssertEqual(session.ptySessionId, "pty-session-example")
+                XCTAssertTrue(session.resumed)
+            case (.route, .route(let route)):
+                XCTAssertEqual(route.type, "route")
+            case (.overflowReset, .managed(let control)):
+                XCTAssertEqual(control.type, .overflowReset)
+                XCTAssertEqual(control.baseOffset, 4096)
+                XCTAssertEqual(control.recoveryBytes, 5)
+            case (.error, .error(let failure)):
+                XCTAssertEqual(failure.error.code, .policyDenied)
+                XCTAssertEqual(failure.error.reason, .revoked)
+                XCTAssertEqual(failure.error.detail?.revokedAt, ISO8601DateFormatter().date(from: "2026-12-09T14:30:00Z"))
+                XCTAssertFalse(failure.error.retryable)
+            default:
+                XCTFail("Incorrect PTY control case for \(fixture)")
+            }
+        }
+        for json in [#"{"resumed":false}"#, #"{"type":"unknown"}"#, #"{"type":"overflow_reset","recoveryBytes":"5"}"#] {
+            XCTAssertThrowsError(try decoder.decode(AirTTYPTYControlMessage.self, from: Data(json.utf8)))
+        }
+        let present = #"{"type":"presence_update","attachments":[{"id":1,"clientInstanceId":"instance-1","role":"controller"}]}"#
+        guard case let .managed(control) = try decoder.decode(AirTTYPTYControlMessage.self, from: Data(present.utf8)) else {
+            return XCTFail("Expected managed PTY presence update")
+        }
+        XCTAssertEqual(control.attachments?.first?.clientInstanceID, "instance-1")
+        for invalid in [present.replacingOccurrences(of: #""clientInstanceId":"instance-1","#, with: ""),
+                        present.replacingOccurrences(of: "instance-1", with: "")] {
+            XCTAssertThrowsError(try decoder.decode(AirTTYPTYControlMessage.self, from: Data(invalid.utf8)))
+        }
+        for retired in [#"{"type":"denied","denyReason":"deviceRemoved"}"#, #"{"type":"error"}"#] {
+            XCTAssertThrowsError(try decoder.decode(AirTTYPTYControlMessage.self, from: Data(retired.utf8)))
+        }
+    }
+
+    func testQ41ExecExitFieldCombinations() throws {
+        let decoder = AirTTYConnectionJSON.makeDecoder()
+        let cases: [(String, Int?, AirTTYConnectionErrorCode?)] = [
+            ("exec.exit", 0, nil), ("exec.timeout", 124, .timedOut),
+            ("exec.output-limit", 1, .outputLimitExceeded), ("exec.error", nil, .authFailed),
+        ]
+        for (fixture, code, error) in cases {
+            let data = try wireFixture("q41/\(fixture).json")
+            let exit = try decoder.decode(AirTTYExecExitPayload.self, from: data)
+            XCTAssertEqual(exit.exitCode, code)
+            XCTAssertEqual(exit.error?.code, error)
+        }
+        for malformed in ["{}", #"{"exitCode":1,"error":"command failed"}"#] {
+            XCTAssertThrowsError(try decoder.decode(AirTTYExecExitPayload.self, from: Data(malformed.utf8)))
+        }
+    }
+
+    func testQ36DenialReasonAndDetail() throws {
+        let decoder = AirTTYConnectionJSON.makeDecoder()
+        let data = try ConnectionContractHarness.loadContractFixture(named: "q36/error.response.json")
+        let expired = try decoder.decode(AirTTYConnError.self, from: data)
+        XCTAssertEqual(expired.code, .policyDenied)
+        XCTAssertFalse(expired.retryable)
+        XCTAssertEqual(expired.reason, .expired)
+        XCTAssertEqual(expired.detail?.expiresAt, ISO8601DateFormatter().date(from: "2026-12-09T14:30:00Z"))
+        XCTAssertNil(expired.detail?.revokedAt)
+
+        let stateData = try ConnectionContractHarness.loadContractFixture(named: "q36/events.state.failed.json")
+        let revoked = try decoder.decode(AirTTYStateEvent.self, from: stateData)
+        XCTAssertEqual(revoked.error?.reason, .revoked)
+        XCTAssertEqual(revoked.state, .failed)
+        XCTAssertEqual(revoked.error?.detail?.revokedAt, expired.detail?.expiresAt)
+        XCTAssertNil(revoked.error?.detail?.expiresAt)
+
+        let unknown = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""expired""#, with: #""futureReason""#).utf8)
+        XCTAssertEqual(try decoder.decode(AirTTYConnError.self, from: unknown).reason, .notPermitted)
+        XCTAssertThrowsError(try decoder.decode(AirTTYDenyReason.self, from: Data("123".utf8)))
+        XCTAssertEqual(AirTTYDenyReason.allCases, [.notPermitted, .revoked, .expired, .deviceRemoved, .unidentified])
+    }
+
+    func testQ38SnapshotUsesStringCursorWatermark() throws {
+        let epoch = "airtty-example-epoch"
+        for type in [AirTTYSSEEventType.snapshot, .snapshotEnd] {
+            let data = try ConnectionContractHarness.loadContractFixture(named: "q38/events.\(type.rawValue).json")
+            let payload = try AirTTYSSEEventPayload(type: type, data: data)
+            let cursor = try XCTUnwrap(AirTTYEventCursor("\(epoch):\(type == .snapshot ? 0 : 42)"))
+            XCTAssertEqual(cursor.epoch, epoch)
+            XCTAssertEqual(cursor.rawValue, "\(epoch):\(cursor.sequence)")
+            switch (type, payload) {
+            case (.snapshot, .snapshot(let boundary)), (.snapshotEnd, .snapshotEnd(let boundary)):
+                XCTAssertEqual(boundary.epoch, cursor.epoch)
+            default: XCTFail("Unexpected SSE boundary \(payload)")
+            }
+        }
+        for invalid in ["42", "epoch:", ":42", "epoch:-1", "epoch:+1", "epoch:18446744073709551616", "epoch\n:1"] {
+            XCTAssertNil(AirTTYEventCursor(invalid))
         }
     }
 

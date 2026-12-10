@@ -3,7 +3,7 @@ import XCTest
 @testable import SSHMonCore
 
 final class ConnectionUnknownFieldTests: XCTestCase {
-    // MARK: - Top-Level Unknown Field Rejection Across All 56 Typed Golden Fixtures
+    // MARK: - Top-Level Unknown Field Rejection Across All Typed Golden Fixtures
 
     func testAllTypedGoldenFixturesRejectTopLevelUnknownFields() throws {
         let typedEntries = ConnectionContractHarness.goldenFixtureRegistry.filter { !$0.isNullPlaceholder }
@@ -11,7 +11,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 56)
+        XCTAssertEqual(typedEntries.count, 67)
+        XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 56)
 
         for entry in typedEntries {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -45,6 +46,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYRouteEvent.self, fixture: "events.route.json", paths: [["route"]])
         try assertRejectsNested(AirTTYStateEvent.self, fixture: "events.state.json", paths: [["error"]])
         try assertRejectsNested(AirTTYStateEvent.self, fixture: "events.state.reconnecting.json", paths: [["error"]])
+        try assertRejectsNested(AirTTYStateEvent.self, fixture: "q36/events.state.failed.json", paths: [["error"], ["error", "detail"]])
+        try assertRejectsNested(AirTTYConnError.self, fixture: "q36/error.response.json", paths: [["detail"]])
         try assertRejectsNested(AirTTYPrompt.self, fixture: "events.prompt.challenge.json", paths: [["questions", "0"]])
         try assertRejectsNested(AirTTYForwardsSyncRequest.self, fixture: "forwards.sync.request.json", paths: [["target"], ["rules", "0"]])
         try assertRejectsNested(AirTTYForwardsSyncResponse.self, fixture: "forwards.sync.response.json", paths: [["statuses", "0"]])
@@ -53,8 +56,11 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYProbeReport.self, fixture: "test.response.json", paths: [["stages", "0"]])
         try assertRejectsNested(AirTTYDeployKeyRequest.self, fixture: "deploy-key.request.json", paths: [["target"]])
         try assertRejectsNested(AirTTYAgentsResponse.self, fixture: "agents.response.json", paths: [["agents", "0"]])
-        try assertRejectsNested(AirTTYPTYRouteControlMessage.self, fixture: "stream.pty.route.json", paths: [["route"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "stream.pty.route.json", paths: [["route"]])
         try assertRejectsNested(AirTTYMonitorRouteMessage.self, fixture: "stream.monitor.route.json", paths: [["route"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "q41/pty.error.json", paths: [["error"], ["error", "detail"]])
+        try assertRejectsNested(AirTTYExecExitPayload.self, fixture: "q41/exec.timeout.json", paths: [["error"]])
+        try assertRejectsNested(AirTTYMonitorErrorMessage.self, fixture: "q41/monitor.error.json", paths: [["error"], ["error", "detail"]])
     }
 
     // MARK: - Removed Legacy Contract Fields

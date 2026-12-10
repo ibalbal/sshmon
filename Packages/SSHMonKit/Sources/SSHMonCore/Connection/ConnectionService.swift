@@ -2,9 +2,7 @@ import Foundation
 
 // MARK: - Connection Service Protocols (P1-00 §4 & §8)
 
-/// Swift 侧唯一连接服务协议（按 P1-00 §8 增补裁定同步）。
-/// 实现：`DaemonConnectionService`（macOS 直装）、`InProcessConnectionService`（iOS / MAS）、
-/// 测试替身 `FakeConnectionService`（`#if DEBUG`）。
+/// 由 `ConnectionClient` 在 macOS 和 iOS 上提供，测试可使用 `FakeConnectionService`。
 public protocol ConnectionService: Sendable {
     func plan(_ target: AirTTYTarget) async throws -> AirTTYRoutePlan
     func openPTY(
@@ -37,14 +35,8 @@ public protocol ConnectionService: Sendable {
     /// 查询 SSH 端口转发实时状态（`serverID == nil` 查询全部主机，P1-00 §8 Q4）。
     func forwardStatuses(serverID: String?) async throws -> [AirTTYForwardStatus]
     var trust: any TrustService { get }
-    var prompts: AsyncStream<AirTTYPrompt> { get }
-    /// SSE `promptClosed` 事件流（提示已回答、超时或取消时通知 UI 关闭弹窗，P1-00 §8 Q3）。
-    var promptClosed: AsyncStream<AirTTYPromptClosedEvent> { get }
+    var events: ConnectionEventStore { get }
     func respond(promptID: String, _ answer: AirTTYPromptAnswer) async throws
-    /// 订阅会话路由变更流（订阅时先重放最新路由，P1-00 §8 Q17）。
-    func routeUpdates(sessionID: String) -> AsyncStream<AirTTYRoute>
-    /// 订阅会话生命周期状态流（订阅时先重放当前状态，P1-00 §8 Q9）。
-    func stateUpdates(sessionID: String) -> AsyncStream<AirTTYSessionState>
     /// 立即触发会话重连（对应 `POST /v1/conn/sessions/{id}/reconnect`，P1-00 §8 Q9）。
     func reconnectNow(sessionID: String) async throws
     /// 驱逐指定主机的空闲池化连接，不影响活动会话（对应 `POST /v1/conn/servers/{id}/evict`，P1-00 §8 Q13）。
@@ -172,7 +164,7 @@ public protocol ConnectionMaintenanceService: Sendable {
         interactive: Bool
     ) async throws -> AirTTYDeployKeyResult
     /// 按 `sessionID` 查询会话当前工作目录（已删除按 `serverId` 查询，P1-00 §8 Q12）。
-    func cwd(sessionID: String) async throws -> AirTTYCWDResponse
+    func cwd(sessionID: String) async throws -> String
     func agents() async throws -> [AirTTYAgentSocketCandidate]
 }
 
@@ -203,20 +195,29 @@ public extension ConnectionMaintenanceService {
 
 // MARK: - Stream Handles (P1-00 §4 & §8 Q5–Q8)
 
+/// 重连期间终端输入队列的反馈。
+public enum AirTTYPTYInputEvent: Equatable, Sendable {
+    case discarded(bytes: Int)
+    case queueFull(rejectedBytes: Int)
+}
+
 /// 交互式 PTY 会话句柄（P1-00 §4 & §8 Q5）。
 public protocol PTYHandle: Sendable {
     var sessionID: String { get }
+    /// 客户端每次附着时生成的标识。
+    var clientInstanceID: String { get }
     /// 托管持久化 PTY 会话 ID（非持久化会话可为 `nil`）。
     var ptySessionID: String? { get }
     /// 本次 `openPTY` 是否成功续连既有托管会话。
     var resumed: Bool { get }
     var output: AsyncStream<Data> { get }
+    var inputEvents: AsyncStream<AirTTYPTYInputEvent> { get }
     var route: AirTTYRoute { get }
     func write(_ data: Data) async throws
     func resize(_ size: TerminalSize) async throws
     /// 仅断开当前附着并保留远端 PTY 会话，返回最终 `resumeOffset`。
     func detach() async -> UInt64
-    /// 等待远端 PTY 退出并返回退出码（detach 或被强杀时返回 `nil`）。
+    /// 等待远端退出并返回退出码。本地 close 或 detach 主动中断等待时返回 `nil`。
     func waitExit() async throws -> Int32?
     func close() async
 }
@@ -227,6 +228,7 @@ public protocol ExecHandle: Sendable {
     var stdout: AsyncStream<Data> { get }
     var stderr: AsyncStream<Data> { get }
     var route: AirTTYRoute { get }
+    /// Returns the remote exit code or throws a structured error for a stream failure.
     func waitExit() async throws -> Int32
     func close() async
 }
@@ -243,6 +245,7 @@ public protocol SFTPHandle: Sendable {
 /// 主机监控流句柄（P1-00 §8 Q6–Q8 冻结，支持动态切换 `detail` / `basic`）。
 public protocol MonitorHandle: Sendable {
     var sessionID: String { get }
+    /// The final line on failure is an SM2 `AirTTYMonitorErrorMessage`.
     var lines: AsyncStream<String> { get }
     var route: AirTTYRoute { get }
     func setDetailActive(_ active: Bool) async throws
