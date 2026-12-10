@@ -24,7 +24,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sshmon/mesh/conn"
 	"sshmon/mesh/conn/bypass"
 	"sshmon/mesh/connsvc"
 
@@ -235,6 +234,7 @@ type Daemon struct {
 	shutdownCh   chan struct{}
 	shutdownOnce sync.Once
 	closeOnce    sync.Once
+	workerMu     sync.Mutex
 	wg           sync.WaitGroup
 
 	stateMu          sync.RWMutex
@@ -386,23 +386,9 @@ func (d *Daemon) Start() error {
 		d.lanDiscoverer = startLANDiscoverer(d, d.cfg.LANMulticastPort)
 	}
 
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		d.acceptQUICLoop()
-	}()
-
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		d.runRelayRecoveryLoop()
-	}()
-
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		d.runNATKeepaliveLoop()
-	}()
+	d.startWorker(d.acceptQUICLoop)
+	d.startWorker(d.runRelayRecoveryLoop)
+	d.startWorker(d.runNATKeepaliveLoop)
 
 	if d.cfg.ControlSocket != "" {
 		if err := d.startControlServer(d.cfg.ControlSocket); err != nil {
@@ -436,7 +422,7 @@ func (d *Daemon) Start() error {
 func (d *Daemon) Close() error {
 	d.closeOnce.Do(func() {
 		d.RequestShutdown()
-		d.cancel()
+		d.cancelWorkers()
 		if d.stopConnPrefs != nil {
 			d.stopConnPrefs()
 		}
@@ -1211,14 +1197,18 @@ func (d *Daemon) acceptQUICLoop() {
 				}
 			}
 		}
-		d.wg.Add(1)
-		go func(c quic.Connection, aux *auxSocket) {
-			defer d.wg.Done()
-			if aux != nil && d.magicsock != nil {
-				defer d.magicsock.ReleaseAux(aux)
+		if !d.startWorker(func() {
+			if retainedAux != nil {
+				defer d.magicsock.ReleaseAux(retainedAux)
 			}
-			d.serveInboundConn(c)
-		}(conn, retainedAux)
+			d.serveInboundConn(conn)
+		}) {
+			if retainedAux != nil {
+				d.magicsock.ReleaseAux(retainedAux)
+			}
+			_ = conn.CloseWithError(0, "daemon shutting down")
+			return
+		}
 	}
 }
 
@@ -1773,11 +1763,10 @@ func (d *Daemon) dialQUIC(ctx context.Context, peerID string, addr net.Addr, exp
 		return nil, err
 	}
 	// Accept any reverse streams peer might open on this connection
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		d.serveInboundConn(conn)
-	}()
+	if !d.startWorker(func() { d.serveInboundConn(conn) }) {
+		_ = conn.CloseWithError(0, "daemon shutting down")
+		return nil, d.ctx.Err()
+	}
 	return conn, nil
 }
 
@@ -1970,17 +1959,20 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	// If this connection retains a Birthday aux socket, watch for natural QUIC termination
 	// (e.g. MaxIdleTimeout or remote close) so ReleaseAux runs deterministically without leaking FDs.
 	if entry.onClose != nil {
-		d.wg.Add(1)
-		go func(pid string, e *peerConnEntry) {
-			defer d.wg.Done()
-			<-e.conn.Context().Done()
+		release := func() {
 			d.connMu.Lock()
-			if d.activeConns[pid] == e {
-				delete(d.activeConns, pid)
+			if d.activeConns[peerID] == entry {
+				delete(d.activeConns, peerID)
 			}
 			d.connMu.Unlock()
-			e.closeGracefully()
-		}(peerID, entry)
+			entry.closeGracefully()
+		}
+		if !d.startWorker(func() {
+			<-entry.conn.Context().Done()
+			release()
+		}) {
+			release()
+		}
 	}
 
 	rttMS := int64(-1)
@@ -2629,7 +2621,6 @@ func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 		return
 	}
 	bypass.InvalidateCache()
-	d.notifySSHLifecycle(conn.EnvNetworkChanged)
 	if d.httpTransport != nil {
 		d.httpTransport.CloseIdleConnections()
 	}
@@ -3334,19 +3325,16 @@ func (d *Daemon) doServerJSONWithStatus(ctx context.Context, serverURL, bearerTo
 
 func (d *Daemon) ensureSignalLoop() {
 	d.sigMu.Lock()
+	defer d.sigMu.Unlock()
 	if d.sigLoopCancel != nil {
-		d.sigMu.Unlock()
 		return
 	}
 	sigCtx, cancel := context.WithCancel(d.ctx)
+	if !d.startWorker(func() { d.runSignalLoop(sigCtx) }) {
+		cancel()
+		return
+	}
 	d.sigLoopCancel = cancel
-	d.sigMu.Unlock()
-
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		d.runSignalLoop(sigCtx)
-	}()
 }
 
 func (d *Daemon) stopSignalLoop() {

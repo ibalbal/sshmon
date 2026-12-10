@@ -982,66 +982,24 @@ func (p *Pool) acquireInternal(ctx context.Context, req ConnectionRequest, jumpH
 	}
 }
 
-// ActiveClient returns a ref-counted handle for an existing transport without dialing.
-// A server record can refer to distinct identities after its endpoint or credentials
-// change. Prefer the most borrowed live identity, then the one last seen alive.
-func (p *Pool) ActiveClient(serverID string) (*PooledClient, bool) {
-	return p.activeClientWithFingerprint(serverID, "")
-}
-
-func (p *Pool) activeClientWithFingerprint(serverID, fingerprint string) (*PooledClient, bool) {
+func (p *Pool) activeClientWithFingerprint(fingerprint string) (*PooledClient, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	set := p.byServer[strings.TrimSpace(serverID)]
-	chosen := set[fingerprint]
-	if fingerprint == "" {
-		var chosenRefs int
-		var chosenAlive time.Time
-		for _, entry := range set {
-			entry.mu.Lock()
-			closed, refs, lastAlive := entry.closed, entry.refCount, entry.lastAlive()
-			entry.mu.Unlock()
-			if closed {
-				continue
-			}
-			if chosen == nil || refs > chosenRefs || (refs == chosenRefs &&
-				(lastAlive.After(chosenAlive) || (lastAlive.Equal(chosenAlive) && entry.fingerprint < chosen.fingerprint))) {
-				chosen, chosenRefs, chosenAlive = entry, refs, lastAlive
-			}
-		}
-	}
-	if chosen == nil {
+	entry := p.entries[fingerprint]
+	if entry == nil {
 		return nil, false
 	}
-	chosen.mu.Lock()
-	defer chosen.mu.Unlock()
-	if chosen.closed {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.closed {
 		return nil, false
 	}
-	chosen.refCount++
-	if chosen.idleTimer != nil {
-		chosen.idleTimer.Stop()
-		chosen.idleTimer = nil
+	entry.refCount++
+	if entry.idleTimer != nil {
+		entry.idleTimer.Stop()
+		entry.idleTimer = nil
 	}
-	return &PooledClient{pool: p, entry: chosen}, true
-}
-
-// MeasureRTT measures round-trip latency on the active pooled SSH connection for serverID via keepalive@openssh.com.
-func (p *Pool) MeasureRTT(ctx context.Context, serverID string, timeout time.Duration) (int64, error) {
-	pc, ok := p.ActiveClient(serverID)
-	if !ok {
-		return 0, fmt.Errorf("%w: %s", ErrNotConnected, strings.TrimSpace(serverID))
-	}
-	defer pc.Release()
-
-	rttMs, transportDead, err := pc.entry.probeAlive(ctx, timeout)
-	if err != nil {
-		if transportDead {
-			pc.Invalidate()
-		}
-		return 0, err
-	}
-	return rttMs, nil
+	return &PooledClient{pool: p, entry: entry}, true
 }
 
 // EvictIdle closes and removes only unreferenced (refCount == 0) pooled SSH connections

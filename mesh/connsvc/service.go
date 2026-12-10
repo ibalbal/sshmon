@@ -41,6 +41,7 @@ type Hooks struct {
 	PTYHost                *ptyhost.Host
 	Executable             string
 	ControlSocket          string
+	RefreshMeshNetwork     func()
 }
 
 // Service owns the shared connection runtime. Hosts own authentication of the
@@ -157,9 +158,12 @@ func (s *Service) Close() {
 // Handler returns the management API, mounted at /v1/conn/ by the host.
 func (s *Service) Handler() http.Handler { return s.handler }
 
-// NotifyEnvironment forwards host power and network events to active connections.
+// NotifyEnvironment forwards host events to SSH and schedules Mesh discovery when needed.
 func (s *Service) NotifyEnvironment(event conn.EnvEvent) {
 	s.lifecycle.NotifyEnvironment(event)
+	if s.hooks.RefreshMeshNetwork != nil && (event == conn.EnvWake || event == conn.EnvNetworkChanged) {
+		s.hooks.RefreshMeshNetwork()
+	}
 }
 
 func (s *Service) dialOptions(req sshcore.ConnectionRequest, sid string) sshcore.DialOptions {

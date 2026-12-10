@@ -1,12 +1,22 @@
 package sshcore
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 )
+
+// The pool and ControlMaster identify transports with the same process key.
+// It stays in memory and is never written to the control socket directory.
+var connectionFingerprintKey = func() [32]byte {
+	var key [32]byte
+	rand.Read(key[:])
+	return key
+}()
 
 func normalizedServerKey(req ConnectionRequest) string {
 	if sid := strings.TrimSpace(req.ServerID); sid != "" {
@@ -41,9 +51,9 @@ func fingerprintEndpoint(hop JumpConfig, alias string) endpointIdentity {
 		IdentityFiles, AgentSockets            []string
 		ExternalKeys                           []ExternalKeySpec
 	}{
-		KeyPath: ExpandPath(hop.PrivateKeyPath), Key: sha256.Sum256([]byte(strings.TrimSpace(hop.PrivateKeyPEM))),
-		CertificatePath: ExpandPath(hop.CertificatePath), Certificate: sha256.Sum256([]byte(strings.TrimSpace(hop.CertificatePEM))),
-		Password: sha256.Sum256([]byte(hop.Password)), Passphrase: sha256.Sum256([]byte(hop.Passphrase)),
+		KeyPath: ExpandPath(hop.PrivateKeyPath), Key: fingerprintDigest([]byte(strings.TrimSpace(hop.PrivateKeyPEM))),
+		CertificatePath: ExpandPath(hop.CertificatePath), Certificate: fingerprintDigest([]byte(strings.TrimSpace(hop.CertificatePEM))),
+		Password: fingerprintDigest([]byte(hop.Password)), Passphrase: fingerprintDigest([]byte(hop.Passphrase)),
 		Agent:         ExpandPath(hop.IdentityAgent),
 		IdentityFiles: files, AgentSockets: resolveIdentityAgentSocketPaths(hop.IdentityAgent),
 		ExternalKeys: hop.ExternalKeys,
@@ -93,7 +103,7 @@ func ConnectionFingerprint(req ConnectionRequest) string {
 		DialCommand                [sha256.Size]byte
 	}{
 		Target: target, JumpChain: chain, Peer: peer, Service: service,
-		TrustSource: ExpandPath(req.KnownHostsPath), DialCommand: sha256.Sum256([]byte(req.DialCommand)),
+		TrustSource: ExpandPath(req.KnownHostsPath), DialCommand: fingerprintDigest([]byte(req.DialCommand)),
 	})
 	return hex.EncodeToString(sum[:])
 }
@@ -101,5 +111,11 @@ func ConnectionFingerprint(req ConnectionRequest) string {
 func fingerprintFields(fields any) [sha256.Size]byte {
 	// Only primitive fields, arrays, and structs defined here are encoded.
 	encoded, _ := json.Marshal(fields)
-	return sha256.Sum256(encoded)
+	return fingerprintDigest(encoded)
+}
+
+func fingerprintDigest(value []byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, connectionFingerprintKey[:])
+	_, _ = mac.Write(value)
+	return [sha256.Size]byte(mac.Sum(nil))
 }

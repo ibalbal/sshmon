@@ -39,6 +39,11 @@ func newRuntime(stateDir string) (*Runtime, error) {
 	}
 	base := platformHooks()
 	base.StateDir = stateDir
+	base.RefreshMeshNetwork = func() {
+		if d := engine.currentDaemon(); d != nil {
+			d.RefreshMeshNetwork()
+		}
+	}
 	service, err := connsvc.New(netd.ConnServiceHooks(engine.getDaemonForPeer, base))
 	if err != nil {
 		_ = engine.Close()

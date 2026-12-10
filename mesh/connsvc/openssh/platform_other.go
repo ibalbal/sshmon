@@ -11,10 +11,6 @@ func lockDirectory(string) (*os.File, error) {
 	return nil, errors.New("OpenSSH hosting is unavailable on this platform")
 }
 
-func openControlKey(string) (*os.File, error) {
-	return nil, errors.New("OpenSSH hosting is unavailable on this platform")
-}
-
 func ownedByCurrentUser(os.FileInfo) bool { return false }
 func detachDialHelper() error {
 	return errors.New("OpenSSH helper processes are unavailable on this platform")

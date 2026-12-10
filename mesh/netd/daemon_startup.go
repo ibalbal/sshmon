@@ -236,6 +236,7 @@ func (d *Daemon) startConnectionService() error {
 	hooks := ConnServiceHooks(func() (*Daemon, error) { return d, nil }, connsvc.Hooks{
 		StateDir: d.cfg.StateDir, Caps: platformCaps(), PTYHost: d.ptyManager,
 		LocalPTYCaller: d.connLocalPTYCaller, Executable: executable, ControlSocket: d.cfg.ControlSocket,
+		RefreshMeshNetwork: d.RefreshMeshNetwork,
 	})
 	svc, err := connsvc.New(hooks)
 	if err != nil {

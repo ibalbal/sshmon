@@ -15,7 +15,7 @@ func (s *Service) handleEnvironment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, invalidRequest("environment event is required"))
 		return
 	}
-	s.lifecycle.NotifyEnvironment(req.Event)
+	s.NotifyEnvironment(req.Event)
 	w.WriteHeader(http.StatusNoContent)
 }
 

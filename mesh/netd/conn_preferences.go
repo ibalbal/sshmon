@@ -51,17 +51,13 @@ func (d *Daemon) applyConnBypassChange() {
 	// Reconnect signal and relay sockets under the new preference without touching peer shells.
 	d.stopSignalLoop()
 	d.ensureSignalLoop()
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.startWorker(func() {
 		d.magicsock.ForceReconnectRelay()
 		d.magicsock.sendUDPRelayRegister()
-	}()
+	})
 }
 
-func (d *Daemon) notifySSHLifecycle(event conn.EnvEvent) {
-	// An injected service receives process environment events through /v1/conn/environment.
-	if d.Service != nil && d.cfg.ConnService == nil {
-		d.Service.NotifyEnvironment(event)
-	}
+// RefreshMeshNetwork schedules address discovery and peer re-punching for a host event.
+func (d *Daemon) RefreshMeshNetwork() {
+	d.startWorker(func() { d.HandleNetworkChanged(d.ctx) })
 }

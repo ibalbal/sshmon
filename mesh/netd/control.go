@@ -58,12 +58,12 @@ func (d *Daemon) startControlServer(socketPath string) error {
 	}
 	d.controlLn = ln
 	d.controlSrv = srv
-
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	if !d.startWorker(func() {
 		_ = srv.Serve(ln)
-	}()
+	}) {
+		_ = ln.Close()
+		return d.ctx.Err()
+	}
 	return nil
 }
 
@@ -575,7 +575,7 @@ func (d *Daemon) handleControlNetworkChanged(w http.ResponseWriter, r *http.Requ
 		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
 		return
 	}
-	go d.HandleNetworkChanged(d.ctx)
+	d.RefreshMeshNetwork()
 	writeControlJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

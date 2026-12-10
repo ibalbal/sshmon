@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
 )
 
@@ -38,7 +37,6 @@ func (d *Daemon) IsWSSRelayConnected() bool {
 // and idle QUIC keepalives while keeping persisted credentials, TOFU peer keys, and remote 12h PTY sessions intact.
 func (d *Daemon) Hibernate() proto.DaemonStatus {
 	d.hibernated.Store(true)
-	d.notifySSHLifecycle(conn.EnvSleep)
 	d.stopSignalLoop()
 
 	if d.lanDiscoverer != nil {
@@ -71,8 +69,6 @@ func (d *Daemon) WakeOnDemand(ctx context.Context) proto.DaemonStatus {
 	if !wasHibernated {
 		return d.BuildStatus()
 	}
-	d.notifySSHLifecycle(conn.EnvWake)
-
 	d.stateMu.RLock()
 	loggedIn := d.session.LoggedIn && d.session.ServerURL != "" && d.session.AccessToken != ""
 	serverURL := d.session.ServerURL

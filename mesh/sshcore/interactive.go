@@ -317,23 +317,6 @@ func RemoteCWDProbeScript() string {
 	return remoteCWDProbeScript
 }
 
-// ProbeInteractiveCWD performs an out-of-band working directory probe on an active pooled SSH connection
-// for serverID without injecting any escape sequences into interactive PTY streams.
-func ProbeInteractiveCWD(ctx context.Context, pool *Pool, serverID string) (string, error) {
-	if pool == nil {
-		return "", ErrNotConnected
-	}
-	pc, ok := pool.ActiveClient(serverID)
-	if !ok || !pc.IsAlive() {
-		if pc != nil {
-			pc.Release()
-		}
-		return "", fmt.Errorf("%w: %s", ErrNotConnected, strings.TrimSpace(serverID))
-	}
-	defer pc.Release()
-	return ProbeInteractiveCWDOnClient(ctx, pc)
-}
-
 // ProbeInteractiveCWDOnClient queries the transport associated with a specific session.
 func ProbeInteractiveCWDOnClient(ctx context.Context, pc *PooledClient) (string, error) {
 	if !pc.IsAlive() {

@@ -206,7 +206,7 @@ func (m *ForwardManager) acquireClient(
 	if req != nil {
 		return m.pool.Acquire(ctx, *req, opts)
 	}
-	if pc, ok := m.pool.activeClientWithFingerprint(sid, fingerprint); ok {
+	if pc, ok := m.pool.activeClientWithFingerprint(fingerprint); ok {
 		if pc.IsAlive() {
 			return pc, nil
 		}

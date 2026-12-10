@@ -27,7 +27,6 @@ type MasterManager struct {
 	executable string
 	dir        string
 	lock       *os.File
-	controlKey [controlKeySize]byte
 	closeOnce  sync.Once
 
 	mu      sync.Mutex
@@ -50,13 +49,8 @@ func NewMasterManager(executable, stateDir string) (*MasterManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := loadControlKey(dir)
-	if err != nil {
-		_ = lock.Close()
-		return nil, fmt.Errorf("OpenSSH control key: %w", err)
-	}
 	manager := &MasterManager{
-		executable: executable, dir: dir, lock: lock, controlKey: key,
+		executable: executable, dir: dir, lock: lock,
 		masters: make(map[string]*Master),
 	}
 	manager.sweep()
