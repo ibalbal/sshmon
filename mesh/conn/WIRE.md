@@ -149,7 +149,7 @@ stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4
   - `resumeOffset` 由客户端自行累计（起点为续连成功时的 `resume.resumeOffset`，否则为 `0`，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
   - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"type":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。Golden 见 `p1-03g/pty-overflow-reset.json`。
 - **SSHCore PTY（`session` 帧不带 `ptySessionId`）的 close / detach**（3c 审查裁定）：此类会话没有可续连的托管进程，`detach`（`9`）与 `close`（`4`）效果相同：关闭当前 SSH channel，结束本流。持久化模式（tmux / zellij）下关闭 channel 只结束附着，AirTTY **不终止**远端 tmux / zellij 会话（会话归用户所有）；下次连接用同一启动命令重新附着。客户端看到 `ptySessionId` 缺省时不应提供「分离后续连」。
-- **SSHCore PTY 流内重连期间的输入**（3c 审查裁定）：SSE `state` 为 `reconnecting` / `connecting` 时，服务端丢弃收到的 data 帧，不缓存、不在新 channel 上重放（新 shell 中重放旧按键可能执行用户未预期的命令）。客户端须在该状态下禁用输入并给出提示；重连成功后服务端发送新的 `route` 帧，SSE 回到 `connected`。resize 在此期间仍被记录，新 channel 按最新尺寸打开。
+- **SSHCore PTY 流内重连期间的输入**（3c 审查裁定）：SSE `state` 为 `reconnecting` / `connecting` 时，服务端丢弃收到的 data 帧，不缓存、不在新 channel 上重放（新 shell 中重放旧按键可能执行用户未预期的命令）。客户端在该状态下不把输入发给服务端，而是本地排队；新 shell 上一律丢弃并提示，只有续上同一托管会话时才补发（P1-00 §10 Q40）；重连成功后服务端发送新的 `route` 帧，SSE 回到 `connected`。resize 在此期间仍被记录，新 channel 按最新尺寸打开。
 
 ```text
 # type=0x08 (control), length=0x0000008f (143)
