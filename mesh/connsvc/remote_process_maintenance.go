@@ -14,16 +14,16 @@ import (
 
 const maxMaintenanceDiagnosticBytes = 64 * 1024
 
-func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (conn.TestResponse, error) {
+func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (sshcore.ProbeReport, error) {
 	ctx, entry, finish, err := s.registerOpenSSHMaintenance(ctx, sid, plan, interactive)
 	if err != nil {
-		return conn.TestResponse{}, err
+		return sshcore.ProbeReport{}, err
 	}
 	start := time.Now()
 	stdout, exit, err := s.runOpenSSHMaintenance(ctx, entry, "uname -srm", "")
 	finish(exit, err)
 	duration := time.Since(start).Milliseconds()
-	report := conn.TestResponse{
+	report := sshcore.ProbeReport{
 		OK: err == nil, Authenticated: err == nil, TotalMs: duration, AvailableAuthMethods: []string{},
 	}
 	stage := sshcore.ProbeStage{Name: "probe", Label: "远端系统探测", Status: "ok", DurationMs: duration}

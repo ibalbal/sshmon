@@ -41,6 +41,12 @@ func WithSSHBinary(path string) SSHConfigOption {
 		}
 	}
 }
+
+// WithSSHConfigFile uses an explicit config in place of the default user and system configs.
+func WithSSHConfigFile(path string) SSHConfigOption {
+	return func(r *OpenSSHConfigResolver) { r.configFile = path }
+}
+
 func WithSSHConfigTimeout(d time.Duration) SSHConfigOption {
 	return func(r *OpenSSHConfigResolver) {
 		if d > 0 {
@@ -72,10 +78,12 @@ type sshConfigCacheEntry struct {
 // `ssh -G` with a bounded timeout, bounded stdout capture, and bounded TTL cache.
 type OpenSSHConfigResolver struct {
 	binary      string
+	configFile  string
 	timeout     time.Duration
 	outputLimit int64
 	cacheTTL    time.Duration
 	cacheCap    int
+	offline     bool
 
 	now func() time.Time
 	run func(ctx context.Context, binary string, args []string) (string, error)
@@ -145,8 +153,14 @@ func (r *OpenSSHConfigResolver) Resolve(ctx context.Context, host, username stri
 		return hit, nil
 	}
 
-	args := make([]string, 0, 5)
+	args := make([]string, 0, 11)
 	args = append(args, "-G")
+	if r.configFile != "" {
+		args = append(args, "-F", r.configFile)
+	}
+	if r.offline {
+		args = append(args, "-o", "CanonicalizeHostname=no", "-o", "CanonicalizePermittedCNAMEs=none")
+	}
 	if u != "" {
 		args = append(args, "-l", u)
 	}

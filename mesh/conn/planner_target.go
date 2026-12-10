@@ -10,6 +10,14 @@ import (
 )
 
 func validatePlanInput(t Target, kind StreamKind) error {
+	if !t.Engine.Valid() {
+		return fmt.Errorf("%w: invalid engine preference %q", ErrInvalidTarget, t.Engine)
+	}
+	if t.PeerService == proto.PeerServicePeer && !t.Engine.automatic() {
+		return APIError{Code: ErrCodeInvalidRequest, Stage: StageRoute,
+			Message:       "native Mesh peers require automatic engine selection",
+			engineReasons: &[]EngineReason{EngineReasonMeshPeer}}
+	}
 	if !kind.Valid() {
 		return fmt.Errorf("%w: invalid stream kind %q", ErrInvalidTarget, kind)
 	}
@@ -25,13 +33,32 @@ func validatePlanInput(t Target, kind StreamKind) error {
 	return checkTargetControlChars(t)
 }
 
+func (p *RoutePlanner) prepareTarget(t Target) (Target, string, error) {
+	resolved := clonePlannerTarget(t)
+	var localReason string
+	if resolved.Local {
+		if resolved.Host != "" || resolved.PeerNodeID != "" || len(resolved.JumpChain) > 0 || resolved.PeerService != "" {
+			return Target{}, "", fmt.Errorf("%w: local target must not set host, peerNodeId, peerService, or jumpChain", ErrInvalidTarget)
+		}
+		localReason = "local target"
+	} else if resolved.PeerNodeID != "" && p.cfg.SelfNodeID != nil {
+		if self := strings.TrimSpace(p.cfg.SelfNodeID()); self != "" && strings.EqualFold(resolved.PeerNodeID, self) {
+			localReason = fmt.Sprintf("local node (%s)", resolved.PeerNodeID)
+		}
+	}
+	if localReason != "" && !t.Engine.automatic() {
+		return Target{}, "", fmt.Errorf("%w: local targets require automatic engine selection", ErrInvalidTarget)
+	}
+	return resolved, localReason, nil
+}
+
 // Resolve configuration only for an explicit alias (P1-00 §8 Q19).
-func (p *RoutePlanner) resolveTarget(ctx context.Context, resolved *Target) (SSHConfigResult, bool, error) {
+func resolveTarget(ctx context.Context, resolved *Target, lookup SSHConfigResolver) (SSHConfigResult, bool, error) {
 	var cfg SSHConfigResult
 	var merged bool
-	if resolved.SSHConfigAlias != "" && p.cfg.SSHConfig != nil {
+	if resolved.SSHConfigAlias != "" && lookup != nil {
 		var err error
-		cfg, err = p.cfg.SSHConfig.Resolve(ctx, resolved.SSHConfigAlias, resolved.Username)
+		cfg, err = lookup.Resolve(ctx, resolved.SSHConfigAlias, resolved.Username)
 		if err != nil {
 			return cfg, false, fmt.Errorf("resolve ssh_config alias %q: %w", resolved.SSHConfigAlias, err)
 		}

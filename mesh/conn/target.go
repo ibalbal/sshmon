@@ -18,10 +18,11 @@ type (
 // RoutePlan holds the ordered candidate routes resolved by Planner for Target.
 // Defined concretely in conn (no generics) to avoid a proto -> conn -> proto import cycle.
 type RoutePlan struct {
-	Target      Target      `json:"target"`
-	Candidates  []RouteStep `json:"candidates"` // Ordered; Dialer tries sequentially.
-	Reason      string      `json:"reason"`     // Human-readable explanation for UI and logs.
-	jumpAliases []string    `json:"-"`
+	Target        Target         `json:"target"`
+	Candidates    []RouteStep    `json:"candidates"` // Ordered; Dialer tries sequentially.
+	Reason        string         `json:"reason"`     // Human-readable explanation for UI and logs.
+	EngineReasons []EngineReason `json:"-"`
+	jumpAliases   []string       `json:"-"`
 }
 
 // OpenSSHJumpAliases returns the ssh_config names of resolved jump hops in
@@ -51,6 +52,7 @@ type Target struct {
 	Port                  int                       `json:"port"`
 	Username              string                    `json:"username"`
 	SSHConfigAlias        string                    `json:"sshConfigAlias,omitempty"`
+	Engine                EnginePreference          `json:"engine,omitempty"`
 	AuthMethod            string                    `json:"authMethod"`
 	Password              string                    `json:"password,omitempty"`
 	PrivateKeyPath        string                    `json:"privateKeyPath,omitempty"`

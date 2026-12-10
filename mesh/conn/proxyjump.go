@@ -11,7 +11,7 @@ import (
 	"sshmon/mesh/sshcore"
 )
 
-func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, directive string) ([]string, error) {
+func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, directive string, lookup SSHConfigResolver) ([]string, error) {
 	var chain []Target
 	for directive != "" {
 		tokens := strings.Split(directive, ",")
@@ -21,7 +21,7 @@ func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, dir
 		outer := make([]Target, len(tokens), len(tokens)+len(chain))
 		var firstCfg SSHConfigResult
 		for i, token := range tokens {
-			hop, cfg, err := p.resolveProxyJumpHop(ctx, strings.TrimSpace(token), target.Username)
+			hop, cfg, err := p.resolveProxyJumpHop(ctx, strings.TrimSpace(token), target.Username, lookup)
 			if err != nil {
 				return nil, fmt.Errorf("ProxyJump hop %d: %w", i+1, err)
 			}
@@ -44,7 +44,7 @@ func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, dir
 		directive = effectiveProxy(firstCfg.ProxyJump)
 		if proxy := effectiveProxy(firstCfg.ProxyCommand); proxy != "" {
 			if !p.cfg.Caps.OpenSSH {
-				return nil, ErrOpenSSHUnsupported
+				return proxyJumpAliases(chain), ErrOpenSSHUnsupported
 			}
 			var err error
 			target.DialCommand, err = expandProxyCommand(proxy, chain[0])
@@ -54,24 +54,30 @@ func (p *RoutePlanner) resolveProxyJump(ctx context.Context, target *Target, dir
 			break
 		}
 	}
-	aliases := make([]string, 0, len(chain))
 	for _, hop := range chain {
-		aliases = append(aliases, hop.SSHConfigAlias)
 		target.JumpChain = append(target.JumpChain, sshcore.JumpConfig{
 			Host: hop.Host, Port: hop.Port, Username: hop.Username,
 			IdentityFiles: hop.IdentityFiles, IdentityAgent: hop.IdentityAgent,
 		})
 	}
-	return aliases, validateResolvedTarget(target)
+	return proxyJumpAliases(chain), validateResolvedTarget(target)
 }
 
-func (p *RoutePlanner) resolveProxyJumpHop(ctx context.Context, raw, defaultUser string) (Target, SSHConfigResult, error) {
+func proxyJumpAliases(chain []Target) []string {
+	aliases := make([]string, len(chain))
+	for i, hop := range chain {
+		aliases[i] = hop.SSHConfigAlias
+	}
+	return aliases
+}
+
+func (p *RoutePlanner) resolveProxyJumpHop(ctx context.Context, raw, defaultUser string, lookup SSHConfigResolver) (Target, SSHConfigResult, error) {
 	alias, user, port, err := parseProxyJumpHop(raw)
 	if err != nil {
 		return Target{}, SSHConfigResult{}, err
 	}
 	hop := Target{SSHConfigAlias: alias, Username: user, Port: port}
-	cfg, err := p.cfg.SSHConfig.Resolve(ctx, alias, user)
+	cfg, err := lookup.Resolve(ctx, alias, user)
 	if err != nil {
 		return hop, cfg, err
 	}

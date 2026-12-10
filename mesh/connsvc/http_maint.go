@@ -9,6 +9,7 @@ import (
 )
 
 func (s *Service) registerMaintenanceRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /v1/conn/engine-options", s.handleEngineOptions)
 	mux.HandleFunc("POST /v1/conn/test", s.handleTest)
 	mux.HandleFunc("POST /v1/conn/keygen", s.handleKeygen)
 	mux.HandleFunc("POST /v1/conn/deploy-key", s.handleDeployKey)
@@ -16,6 +17,15 @@ func (s *Service) registerMaintenanceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/conn/agents", s.handleAgents)
 	mux.HandleFunc("GET /v1/conn/forwards/status", s.handleForwardStatuses)
 	mux.HandleFunc("POST /v1/conn/forwards/sync", s.handleSyncForwards)
+}
+
+func (s *Service) handleEngineOptions(w http.ResponseWriter, r *http.Request) {
+	var req conn.EngineOptionsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	options, err := s.planner.EngineOptions(r.Context(), req.Target)
+	writeMaintenanceResult(w, options, err, &req.Target)
 }
 
 func (s *Service) handleTest(w http.ResponseWriter, r *http.Request) {

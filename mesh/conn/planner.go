@@ -67,47 +67,30 @@ func (p *RoutePlanner) PlanFor(ctx context.Context, t Target, kind StreamKind) (
 		return RoutePlan{}, err
 	}
 
-	resolved := clonePlannerTarget(t)
-
-	// Local targets (P1-00 §8 Q1).
-	if resolved.Local {
-		if resolved.Host != "" || resolved.PeerNodeID != "" || len(resolved.JumpChain) > 0 || resolved.PeerService != "" {
-			return RoutePlan{}, fmt.Errorf("%w: local target must not set host, peerNodeId, peerService, or jumpChain", ErrInvalidTarget)
-		}
-		return validatedPlan(resolved, []RouteStep{{Kind: proto.RouteLocal}}, "local target")
-	}
-	if resolved.PeerNodeID != "" && p.cfg.SelfNodeID != nil {
-		if self := strings.TrimSpace(p.cfg.SelfNodeID()); self != "" && strings.EqualFold(resolved.PeerNodeID, self) {
-			return validatedPlan(resolved, []RouteStep{{Kind: proto.RouteLocal}}, fmt.Sprintf("local node (%s)", resolved.PeerNodeID))
-		}
-	}
-
-	sshCfg, mergedSSHConfigIdentities, err := p.resolveTarget(ctx, &resolved)
+	resolved, localReason, err := p.prepareTarget(t)
 	if err != nil {
 		return RoutePlan{}, err
 	}
-
-	jumpAliases, err := p.resolveSSHProxy(ctx, &resolved, sshCfg)
-	if err == ErrOpenSSHUnsupported {
-		return RoutePlan{Target: resolved, Reason: ReasonOpenSSHUnsupported}, err
+	if localReason != "" {
+		return validatedPlan(resolved, []RouteStep{{Kind: proto.RouteLocal}}, localReason)
 	}
+	if t.Engine == EnginePreferOpenSSH && !p.cfg.Caps.OpenSSH {
+		return RoutePlan{}, opensshUnsupported([]EngineReason{EngineReasonPlatformUnsupported})
+	}
+
+	options, jumpAliases, err := p.resolveEngines(ctx, &resolved, p.cfg.SSHConfig)
 	if err != nil {
 		return RoutePlan{}, err
 	}
-
-	engine := proto.EngineSSHCore
-	var fallbackTriggers []string
-	if resolved.PeerService != proto.PeerServicePeer {
-		fallbackTriggers = detectOpenSSHFallback(ctx, resolved, sshCfg, mergedSSHConfigIdentities, jumpAliases, p.cfg.ManagedHosts)
-		if len(fallbackTriggers) > 0 {
-			if !p.cfg.Caps.OpenSSH {
-				return RoutePlan{Target: resolved, Reason: ReasonOpenSSHUnsupported}, ErrOpenSSHUnsupported
-			}
-			engine = proto.EngineOpenSSH
-		}
+	selection, err := options.selectEngine(t.Engine)
+	if err != nil {
+		return RoutePlan{}, err
 	}
 	if resolved.DialCommand != "" && len(resolved.JumpChain) == 0 {
-		return validatedPlan(resolved, []RouteStep{{Kind: proto.RouteDirect, Engine: engine}}, formatPlanReason("ProxyCommand", "", fallbackTriggers))
+		plan, err := validatedPlan(resolved, []RouteStep{{Kind: proto.RouteDirect, Engine: selection.Engine}},
+			formatPlanReason("ProxyCommand", "", selection.Reasons))
+		plan.EngineReasons = selection.Reasons
+		return plan, err
 	}
 
 	var prefs Preferences
@@ -116,15 +99,13 @@ func (p *RoutePlanner) PlanFor(ctx context.Context, t Target, kind StreamKind) (
 	}
 	bypass := resolved.DialCommand == "" && ResolveBypassTUN(p.cfg.Caps, prefs, resolved.ServerID, resolved.BypassOverride)
 
-	plan, err := p.planNetworkRoutes(ctx, resolved, kind, engine, bypass, fallbackTriggers)
+	plan, err := p.planNetworkRoutes(ctx, resolved, kind, selection.Engine, bypass, selection.Reasons)
 	plan.jumpAliases = jumpAliases
+	plan.EngineReasons = selection.Reasons
 	return plan, err
 }
 
-func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *Target, cfg SSHConfigResult) ([]string, error) {
-	if target.PeerService == proto.PeerServicePeer {
-		return nil, nil
-	}
+func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *Target, cfg SSHConfigResult, lookup SSHConfigResolver) ([]string, error) {
 	// Explicit Mesh and jump routes take precedence over ssh_config transport.
 	hasExplicitPath := target.PeerNodeID != "" || len(target.JumpChain) != 0
 	if proxy := effectiveProxy(cfg.ProxyCommand); proxy != "" {
@@ -137,12 +118,12 @@ func (p *RoutePlanner) resolveSSHProxy(ctx context.Context, target *Target, cfg 
 			return nil, err
 		}
 	} else if jump := effectiveProxy(cfg.ProxyJump); jump != "" && !hasExplicitPath {
-		return p.resolveProxyJump(ctx, target, jump)
+		return p.resolveProxyJump(ctx, target, jump, lookup)
 	}
 	return nil, nil
 }
 
-func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, kind StreamKind, engine Engine, bypass bool, fallbackTriggers []string) (RoutePlan, error) {
+func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, kind StreamKind, engine Engine, bypass bool, engineReasons []EngineReason) (RoutePlan, error) {
 	peerID, svc := resolved.PeerNodeID, resolved.PeerService
 
 	// Snapshot Mesh peer state once for native service selection and route ordering.
@@ -154,7 +135,7 @@ func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, k
 
 	// Native services for hostSSH targets follow P1-00 Q1/Q35.
 	var offloadReason string
-	if svc == proto.PeerServiceHostSSH && engine == proto.EngineSSHCore && peerFound {
+	if svc == proto.PeerServiceHostSSH && engine == proto.EngineSSHCore && resolved.Engine.automatic() && peerFound {
 		switch {
 		case kind == StreamKindMonitor && peerState.SupportsPeerMetrics:
 			offloadReason = "monitor offloaded from hostSSH to peer metrics (netd)"
@@ -170,7 +151,7 @@ func (p *RoutePlanner) planNetworkRoutes(ctx context.Context, resolved Target, k
 	if err != nil {
 		return RoutePlan{Target: resolved, Reason: baseReason}, err
 	}
-	return validatedPlan(resolved, candidates, formatPlanReason(baseReason, offloadReason, fallbackTriggers))
+	return validatedPlan(resolved, candidates, formatPlanReason(baseReason, offloadReason, engineReasons))
 }
 
 func (p *RoutePlanner) buildCandidates(ctx context.Context, resolved Target, peerID string, svc PeerService, engine Engine, bypass bool, peerState PeerRouteState, peerFound bool) ([]RouteStep, string, error) {
@@ -312,26 +293,6 @@ func (p *RoutePlanner) isLANHost(ctx context.Context, host string) bool {
 	return false
 }
 
-func detectOpenSSHFallback(ctx context.Context, t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool, jumpAliases []string, managed func(string) bool) []string {
-	var triggers []string
-	for _, alias := range jumpAliases {
-		if managed == nil || !managed(alias) {
-			triggers = append(triggers, "ProxyJump")
-			break
-		}
-	}
-	if requiresOpenSSHFIDO2(ctx, t, sshCfg, mergedSSHConfigIdentities) {
-		triggers = append(triggers, "FIDO2/sk-key")
-	}
-	if sshCfg.GSSAPIAuthentication {
-		triggers = append(triggers, "GSSAPIAuthentication")
-	}
-	if v := strings.TrimSpace(sshCfg.PKCS11Provider); v != "" && !strings.EqualFold(v, "none") {
-		triggers = append(triggers, "PKCS11Provider")
-	}
-	return triggers
-}
-
 func effectiveProxy(value string) string {
 	value = strings.TrimSpace(value)
 	if strings.EqualFold(value, "none") {
@@ -347,13 +308,17 @@ func stripIPv6Brackets(host string) string {
 	return host
 }
 
-func formatPlanReason(base, offloadReason string, fallbackTriggers []string) string {
+func formatPlanReason(base, offloadReason string, engineReasons []EngineReason) string {
 	parts := []string{base}
 	if offloadReason != "" {
 		parts = append(parts, offloadReason)
 	}
-	if len(fallbackTriggers) > 0 {
-		parts = append(parts, "openssh fallback: "+strings.Join(fallbackTriggers, ", "))
+	if len(engineReasons) > 0 && engineReasons[0] != EngineReasonMeshPeer {
+		codes := make([]string, len(engineReasons))
+		for i, reason := range engineReasons {
+			codes[i] = string(reason)
+		}
+		parts = append(parts, fmt.Sprintf("openssh fallback: %s", strings.Join(codes, ", ")))
 	}
 	return strings.Join(parts, "; ")
 }

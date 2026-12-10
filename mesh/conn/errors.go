@@ -19,12 +19,21 @@ import (
 // APIError is the unified HTTP error response body for /v1/conn/* endpoints and
 // the optional error payload carried by SSE `state` events.
 type APIError struct {
-	Code      ErrorCode         `json:"code"`
-	Message   string            `json:"message"`
-	Retryable bool              `json:"retryable"`
-	Stage     ErrorStage        `json:"stage,omitempty"`
-	Reason    proto.DenyReason  `json:"reason,omitempty"`
-	Detail    *proto.DenyDetail `json:"detail,omitempty"`
+	Code          ErrorCode         `json:"code"`
+	Message       string            `json:"message"`
+	Retryable     bool              `json:"retryable"`
+	Stage         ErrorStage        `json:"stage,omitempty"`
+	Reason        proto.DenyReason  `json:"reason,omitempty"`
+	Detail        *proto.DenyDetail `json:"-"`
+	engineReasons *[]EngineReason
+}
+
+// EngineReasons returns the Q48 detail codes when the error concerns engine selection.
+func (e APIError) EngineReasons() []EngineReason {
+	if e.engineReasons == nil {
+		return nil
+	}
+	return append([]EngineReason{}, (*e.engineReasons)...)
 }
 
 func (e APIError) Error() string {
@@ -32,6 +41,11 @@ func (e APIError) Error() string {
 		return e.Message
 	}
 	return string(e.Code) + ": " + e.Message
+}
+
+func (e APIError) Is(target error) bool {
+	return (e.Code == ErrCodeOpenSSHUnsupported && target == ErrOpenSSHUnsupported) ||
+		(e.Code == ErrCodeInvalidRequest && target == ErrInvalidTarget)
 }
 
 const redactedPlaceholder = "[REDACTED]"

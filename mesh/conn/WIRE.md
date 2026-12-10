@@ -31,7 +31,7 @@
 | 9 | `GET /v1/conn/forwards/status` | query: `serverId`（可选） | 无请求体 → `ForwardsStatusResponse` | `200` | `400` / `405` | `forwards.status.request.json`, `forwards.status.response.json` |
 | 10 | `POST /v1/conn/forwards/sync` | — | `ForwardsSyncRequest` → `ForwardsSyncResponse` | `200` | `400` / `405` / `502` | `forwards.sync.request.json`, `forwards.sync.response.json` |
 | 11 | `POST /v1/conn/sessions/{sessionId}/close` | path: `sessionId` | 无请求体 → `SessionCloseResponse` | `200` | `400` / `405` | `sessions.close.request.json`, `sessions.close.response.json` |
-| 12 | `POST /v1/conn/test` | — | `TestRequest` → `sshcore.ProbeReport` | `200` | `400` / `405` | `test.request.json`, `test.response.json` |
+| 12 | `POST /v1/conn/test` | — | `TestRequest` → `TestResponse` | `200` | `400` / `405` | `test.request.json`, `test.response.json` |
 | 13 | `POST /v1/conn/keygen` | — | `KeygenRequest` → `sshcore.GeneratedKeyPair` | `200` | `400` / `405` | `keygen.request.json`, `keygen.response.json` |
 | 14 | `POST /v1/conn/deploy-key` | — | `DeployKeyRequest` → `sshcore.DeployKeyResult` | `200` | `400` / `405` | `deploy-key.request.json`, `deploy-key.response.json` |
 | 15 | `POST /v1/conn/cwd` | — | `CWDRequest` → `CWDResponse` | `200` | `400` / `405` | `cwd.request.json`, `cwd.response.json` |
@@ -327,3 +327,22 @@ data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDen
 SSH TCP socket 启用 `TCP_NODELAY`。Darwin 和 Linux 设置 `TCP_NOTSENT_LOWAT` 为 16 KiB，Darwin 同时设置 `SO_NET_SERVICE_TYPE` 为 `NET_SERVICE_TYPE_RD`。DSCP 保持系统默认。选项只作用于当前 socket。
 
 大数据一律走 SFTP。Agent 和 Bot 的文件读写也通过 SFTP。exec 的 stdout 与 stderr 合计上限为 256 KiB。
+
+## §11 SSH 引擎选择（P1-00 §10 Q48）
+
+`Target.engine` 接受 `auto`、`sshcore`、`openssh`。字段缺省或为 `""` 时按 `auto` 处理。未知值和非字符串得到 HTTP 400 `invalidRequest`。显式选择的引擎失败后直接返回错误。
+
+- `auto` 根据本地配置选择。未托管的 ProxyJump、agent 中没有对应密钥的 FIDO2、GSSAPI、PKCS#11 依次记为 `proxyJump`、`fido2`、`gssapi`、`pkcs11`。每种原因最多出现一次。需要 OpenSSH 且平台不支持时返回 `opensshUnsupported`，原因追加 `platformUnsupported`。
+- 强制 `sshcore` 遇到这些 OpenSSH 功能要求时返回 `opensshRequired`，附功能原因。强制 `openssh` 在平台支持时选择 OpenSSH，在平台不支持时返回 `opensshUnsupported`，原因是 `platformUnsupported`。
+- 原生 Mesh 对端（`peerService=peer`）只接受 `auto`，结果使用 `netd`。显式选 SSH 引擎返回 `invalidRequest`，原因是 `meshPeer`。`hostSSH` 的监控及 SFTP 原生分流继续用于 `auto`。
+- 引擎选择错误为 HTTP 400，`retryable=false`，`detail` 是原因码数组。Q36 授权错误的 `detail` 仍携带时间对象。Go 和 Swift 将未知的引擎原因码视为协议错误。
+
+| 方法 | 路径 | 请求 | 响应 | Golden |
+| --- | --- | --- | --- | --- |
+| POST | `/v1/conn/engine-options` | `{target}` | `{auto: {engine, reasons}, sshcore: {available, reasons}, openssh: {available, reasons}}` | `q48/engine-options.{request,response}.json` |
+
+三个 `reasons` 字段始终是数组。查询根据主机配置计算三个选项，显式的 `target.engine` 只参与输入校验。需要 OpenSSH 但平台不支持时，`auto.engine` 仍是 `openssh` 并附 `platformUnsupported`，`openssh.available` 为 false。本机 PTY 省略 `auto.engine`。
+
+查询仅使用本地配置、平台能力和用于 FIDO2 的本地 Unix agent 公钥清单。它不调用路由发现、DNS 或 SSH 拨号。对显式别名，`ssh -G` 读取静态配置快照，关闭主机名规范化和 CNAME 解析。含 `Match exec` 或动态 `Include` 的配置无法离线求值，查询返回 `invalidRequest`。
+
+`POST /v1/conn/test` 返回原探测字段加实际使用的 `engine` 和必填的 `engineReasons` 数组。规划阶段即发现路由不可用时仍返回诊断报告，且省略 `engine`。引擎选择错误使用上述 HTTP 错误契约。样例见 `test.response.json` 与 `q48/error.*.json`。

@@ -12,20 +12,24 @@ import (
 
 func (s *Service) testTarget(ctx context.Context, sid string, target conn.Target, interactive bool) (conn.TestResponse, error) {
 	plan, err := s.planner.Plan(ctx, target)
+	result := conn.TestResponse{EngineReasons: append([]conn.EngineReason{}, plan.EngineReasons...)}
 	if err == nil && plan.Candidates[0].Engine == proto.EngineOpenSSH {
-		return s.testOpenSSH(ctx, sid, plan, interactive)
+		result.Engine = proto.EngineOpenSSH
+		result.ProbeReport, err = s.testOpenSSH(ctx, sid, plan, interactive)
+		return result, err
 	}
 	defer s.prompts.CancelSession(sid)
 	if errors.Is(err, conn.ErrRouteUnavailable) {
 		message := conn.SanitizeErrorMessage(err.Error())
-		return sshcore.ProbeReport{
+		result.ProbeReport = sshcore.ProbeReport{
 			FailedStage:          "route",
 			Error:                message,
 			AvailableAuthMethods: []string{},
 			Stages: []sshcore.ProbeStage{{
 				Name: "route", Label: "路由规划", Status: "failed", Detail: message,
 			}},
-		}, nil
+		}
+		return result, nil
 	}
 	if err != nil {
 		return conn.TestResponse{}, err
@@ -42,7 +46,9 @@ func (s *Service) testTarget(ctx context.Context, sid string, target conn.Target
 	for i := range report.Stages {
 		report.Stages[i].Detail = conn.SanitizeErrorMessage(report.Stages[i].Detail, secrets...)
 	}
-	return report, interactionError(cause, &plan.Target, interactive)
+	result.Engine = proto.EngineSSHCore
+	result.ProbeReport = report
+	return result, interactionError(cause, &plan.Target, interactive)
 }
 
 func (s *Service) deployTarget(ctx context.Context, sid string, target conn.Target, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
@@ -73,7 +79,7 @@ func sshMaintenanceRequest(plan conn.RoutePlan) (sshcore.ConnectionRequest, erro
 		return plan.ConnectionRequest(step), nil
 	case proto.EngineOpenSSH:
 		return sshcore.ConnectionRequest{}, conn.APIError{
-			Code: conn.ErrCodeOpenSSHUnsupported, Message: "target requires OpenSSH", Stage: conn.StageRoute,
+			Code: conn.ErrCodeOpenSSHUnsupported, Message: "SSH port forwarding is unavailable with OpenSSH", Stage: conn.StageRoute,
 		}
 	default:
 		return sshcore.ConnectionRequest{}, invalidRequest("operation requires an SSH server")

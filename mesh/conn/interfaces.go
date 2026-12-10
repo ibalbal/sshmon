@@ -17,10 +17,6 @@ const (
 	DefaultPromptTimeout    = 120 * time.Second
 	SSEReplayCapacity       = 256
 	RouteRTTRefreshInterval = 10 * time.Second
-
-	// ReasonOpenSSHUnsupported is the user-facing reason returned when a target
-	// requires system OpenSSH on a platform whose PlatformCaps.OpenSSH is false.
-	ReasonOpenSSHUnsupported = "此主机需要系统 OpenSSH（ProxyCommand/FIDO2…），当前平台不支持"
 )
 
 // Sentinel errors shared across Planner, Dialer, TrustStore, and PromptBroker.
@@ -32,7 +28,7 @@ var (
 
 	// ErrOpenSSHUnsupported is returned by Planner when a host requires system
 	// OpenSSH (ProxyCommand, FIDO2/sk- keys, GSSAPI, PKCS11) but PlatformCaps.OpenSSH is false.
-	ErrOpenSSHUnsupported = errors.New(ReasonOpenSSHUnsupported)
+	ErrOpenSSHUnsupported = errors.New("system OpenSSH is unavailable for this connection")
 
 	// ErrPromptTimedOut aliases sshcore.ErrPromptTimedOut for the 120s default timeout.
 	ErrPromptTimedOut = sshcore.ErrPromptTimedOut

@@ -171,7 +171,11 @@ type TestRequest struct {
 }
 
 // TestResponse is the JSON response body for POST /v1/conn/test.
-type TestResponse = sshcore.ProbeReport
+type TestResponse struct {
+	sshcore.ProbeReport
+	Engine        Engine         `json:"engine,omitempty"`
+	EngineReasons []EngineReason `json:"engineReasons"`
+}
 
 // KeygenRequest is the JSON request body for POST /v1/conn/keygen.
 type KeygenRequest struct {
