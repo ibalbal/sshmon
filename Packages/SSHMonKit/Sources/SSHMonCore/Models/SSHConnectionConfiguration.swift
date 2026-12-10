@@ -54,9 +54,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var meshControlSocket: String?
     public var netdURL: URL?
     /// Runtime-only outer transport flag: bypasses local TUN proxy via physical NIC without touching remote shell.
-    public var bypassTUN: Bool
-    var connectionBypassOverride: AirTTYBypassOverride = .inherit
-    public var engineMode: SSHEngineMode
+    public var enginePreference: AirTTYEnginePreference
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?
     public var certificateBookmarkBase64: String?
@@ -94,28 +92,6 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         peerRouteMode == .hostSSH && !(peerNodeID?.isEmpty ?? true)
     }
 
-    /// Canonical OpenSSH `known_hosts` hostname used by Go `sshcore` for direct `HOST_SSH` peers (`mesh-host-ssh-<nodeId>`).
-    public var hostSSHKnownHostToken: String? {
-        guard usesPeerHostSSH,
-              effectiveJumpChain.isEmpty,
-              let peerID = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !peerID.isEmpty else {
-            return nil
-        }
-        return "mesh-host-ssh-\(peerID)"
-    }
-
-    /// Canonical `HostKeyTrustStore` scope key used by Go `sshcore` for direct `HOST_SSH` peers (`mesh-host-ssh:<nodeId>`).
-    public var hostSSHTrustScopeKey: String? {
-        guard usesPeerHostSSH,
-              effectiveJumpChain.isEmpty,
-              let peerID = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !peerID.isEmpty else {
-            return nil
-        }
-        return "mesh-host-ssh:\(peerID)"
-    }
-
     public init(identifier: String = UUID().uuidString, host: String, username: String? = nil,
                 port: Int? = nil, authentication: SSHAuthenticationMethod = .automatic,
                 identityFile: String? = nil,
@@ -125,8 +101,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
                 usesSSHConfig: Bool = true, useSavedCredentials: Bool = true,
                 allowsAuthenticationInteraction: Bool = true, connectionTimeoutSeconds: Int = 30,
                 peerNodeID: String? = nil, meshControlSocket: String? = nil, netdURL: URL? = nil,
-                bypassTUN: Bool = false,
-                engineMode: SSHEngineMode = .native,
+                enginePreference: AirTTYEnginePreference = .auto,
                 portForwards: [SSHPortForwardRule] = [],
                 passwordOverride: String? = nil,
                 privateKeyPEMOverride: String? = nil,
@@ -155,8 +130,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.jumpHost = jumpChain.last
         self.jumpProxyCommand = nil
         self.peerNodeID = peerNodeID; self.meshControlSocket = meshControlSocket; self.netdURL = netdURL
-        self.bypassTUN = bypassTUN
-        self.engineMode = engineMode
+        self.enginePreference = enginePreference
         self.portForwards = portForwards
         self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
         self.certificateBookmarkBase64 = certificateBookmarkBase64
@@ -176,7 +150,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     enum CodingKeys: CodingKey {
         case identifier, host, username, port, authentication, identityFile, identityFiles, certificatePath, identityAgent
         case useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds
-        case jumpChannelID, jumpHost, jumpChain, peerNodeID, engineMode, portForwards
+        case jumpChannelID, jumpHost, jumpChain, peerNodeID, enginePreference, portForwards
         case privateKeyBookmarkBase64, certificateBookmarkBase64, identityID, peerRouteMode
         case persistentSessionMode, persistentSessionName
     }
@@ -204,7 +178,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         jumpChain = try c.decodeIfPresent([SSHJumpChannel].self, forKey: .jumpChain) ?? []
         peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
         peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
-        engineMode = try c.decodeIfPresent(SSHEngineMode.self, forKey: .engineMode) ?? .native
+        enginePreference = try c.decodeIfPresent(AirTTYEnginePreference.self, forKey: .enginePreference) ?? .auto
         portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
@@ -215,7 +189,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         let decodedSessionName = try c.decodeIfPresent(String.self, forKey: .persistentSessionName)
         persistentSessionName = (decodedSessionName?.isEmpty == false) ? decodedSessionName : nil
         identityProfile = nil
-        meshControlSocket = nil; netdURL = nil; bypassTUN = false
+        meshControlSocket = nil; netdURL = nil
         poolLane = nil; preferredLocale = nil
         passwordOverride = nil; privateKeyPEMOverride = nil; passphraseOverride = nil; certificatePEMOverride = nil
         jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil

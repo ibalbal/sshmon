@@ -261,7 +261,7 @@ public protocol MonitorHandle: Sendable {
 public protocol TrustService: Sendable {
     func list() async throws -> [AirTTYTrustEntry]
     func accept(host: String, port: Int, publicKey: String, replace: Bool) async throws
-    func reset(host: String, port: Int) async throws
+    func reset(target: AirTTYTarget) async throws
 }
 
 /// TUN 绕过偏好设置服务（对应 `/v1/conn/preferences`，P1-00 §3, §7 #4 & §8 Q20）。

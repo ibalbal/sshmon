@@ -426,7 +426,14 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
                 state.storedForwards.removeValue(forKey: serverID)
                 return []
             }
-            let statuses = rules.map { AirTTYForwardStatus(ruleID: $0.id, state: $0.enabled ? .active : .stopped, boundAddress: "\($0.bindHost):\($0.bindPort)") }
+            let previous = state.storedForwards[serverID] ?? []
+            let statuses = rules.enumerated().map { index, rule in
+                let bound = "\(rule.bindHost):\(rule.bindPort == 0 ? 49_152 + index : rule.bindPort)"
+                let existing = previous.first(where: { $0.ruleID == rule.id })?.boundAddress
+                return AirTTYForwardStatus(
+                    ruleID: rule.id, state: rule.enabled ? .active : .stopped, boundAddress: existing ?? bound
+                )
+            }
             state.storedForwards[serverID] = statuses
             return statuses
         }

@@ -30,11 +30,16 @@ public actor SSHCoordinator {
         configuration: SSHConnectionConfiguration,
         peerNodeID: String?,
         interactive: Bool,
+        onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
+        onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
         onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
         onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) async -> Void
     ) async throws {
         let target = try configuration.connectionTarget(peerNodeID: peerNodeID)
-        try await monitorRunner.run(target: target, interactive: interactive, onRoute: onRoute, onSnapshot: onSnapshot)
+        try await monitorRunner.run(
+            target: target, interactive: interactive, onOpen: onOpen, onSessionState: onSessionState,
+            onRoute: onRoute, onSnapshot: onSnapshot
+        )
     }
 
     public func setDetailActive(_ active: Bool) async throws {

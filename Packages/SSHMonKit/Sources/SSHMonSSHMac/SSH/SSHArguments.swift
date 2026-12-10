@@ -51,19 +51,6 @@ package enum SSHArguments {
         return "\(shellQuote(netdPath)) dial-tcp --control-socket \(shellQuote(controlSocket)) --peer \(shellQuote(peerNodeID)) --target '%h:%p'"
     }
 
-    static func directDialProxyCommand(_ value: SSHConnectionConfiguration) -> String? {
-        guard value.bypassTUN,
-              let netdPath = value.netdURL?.path, !netdPath.isEmpty,
-              !netdPath.contains(where: { $0 == "\0" || $0 == "\n" || $0 == "\r" }) else {
-            return nil
-        }
-        func shellQuote(_ literal: String) -> String {
-            "'" + literal.replacingOccurrences(of: "%", with: "%%").replacingOccurrences(of: "'", with: "'\\''") + "'"
-        }
-        let timeout = max(5, min(300, value.connectionTimeoutSeconds))
-        return "\(shellQuote(netdPath)) direct-dial --target '%h:%p' --timeout \(timeout)"
-    }
-
     static func make(_ value: SSHConnectionConfiguration, ephemeralAgentSocketPath: String? = nil) -> [String] {
         var arguments = ["-T", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask",
                          "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=\(value.connectionTimeoutSeconds)",
@@ -80,8 +67,6 @@ package enum SSHArguments {
             arguments += ["-o", "ProxyCommand=" + (value.jumpProxyCommand ?? "/usr/bin/false"), "-o", "ProxyJump=none"]
         } else if value.peerNodeID != nil {
             arguments += ["-o", "ProxyCommand=" + meshProxyCommand(value), "-o", "ProxyJump=none"]
-        } else if let directProxy = directDialProxyCommand(value) {
-            arguments += ["-o", "ProxyCommand=" + directProxy, "-o", "ProxyJump=none"]
         }
         if let alias = hostKeyAlias(value) {
             arguments += ["-o", "HostKeyAlias=" + alias]
@@ -184,7 +169,6 @@ package enum SSHArguments {
         muxOnly.jumpProxyCommand = "/usr/bin/false"
         muxOnly.netdURL = nil
         muxOnly.meshControlSocket = nil
-        muxOnly.bypassTUN = false
         let options = Array(make(muxOnly).dropLast(4)).map {
             switch $0 {
             case "BatchMode=no": return "BatchMode=yes"

@@ -188,9 +188,11 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         )
     }
 
-    public func reset(host: String, port: Int) async throws {
-        let query = [URLQueryItem(name: "host", value: host), URLQueryItem(name: "port", value: String(port))]
-        try await http.empty("DELETE", AirTTYConnectionHTTP.path("/trust", query: query))
+    public func reset(target: AirTTYTarget) async throws {
+        try await http.empty(
+            "DELETE", AirTTYConnectionHTTP.path("/trust"),
+            body: AirTTYConnectionJSON.makeEncoder().encode(AirTTYTrustDeleteRequest(target: target))
+        )
     }
 
     public func get() async throws -> AirTTYConnectionPreferences {

@@ -76,10 +76,7 @@ extension AirTTYConnectionCredentials {
             wirePrivateKeyPath = expandedKeyPath
         }
 
-        let expandedFiles = configuration.identityFiles
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.lowercased().hasPrefix("keychain://") && !$0.lowercased().hasPrefix("se://") }
-            .map { NSString(string: $0).expandingTildeInPath }
+        let expandedFiles = Self.expandedIdentityFiles(configuration)
 
         let resolvedPassword: String?
         if let override = configuration.passwordOverride, !override.isEmpty {
@@ -119,6 +116,25 @@ extension AirTTYConnectionCredentials {
             externalKeys: externalKeys
         )
     }
+    public static func forEngineInspection(_ configuration: SSHConnectionConfiguration) -> AirTTYConnectionCredentials {
+        let keyPath = expandedKeyPath(configuration.identityFile)
+        let prefix = keyPath?.lowercased() ?? ""
+        let files = expandedIdentityFiles(configuration)
+        return AirTTYConnectionCredentials(
+            wirePrivateKeyPath: prefix.hasPrefix("keychain://") || prefix.hasPrefix("se://") ? nil : keyPath,
+            expandedIdentityFiles: files.isEmpty ? nil : files,
+            certificatePath: expandedKeyPath(configuration.certificatePath),
+            identityAgent: configuration.identityAgent
+        )
+    }
+
+    private static func expandedIdentityFiles(_ configuration: SSHConnectionConfiguration) -> [String] {
+        configuration.identityFiles
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.lowercased().hasPrefix("keychain://") && !$0.lowercased().hasPrefix("se://") }
+            .map { NSString(string: $0).expandingTildeInPath }
+    }
+
     static func resolveIdentity(
         for identityID: UUID?,
         explicit: SSHIdentityProfile?,

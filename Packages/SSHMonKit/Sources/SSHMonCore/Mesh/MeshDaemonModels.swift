@@ -4,23 +4,20 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
     public var enablePortMap: Bool
     public var enablePublicStun: Bool
     public var directOnly: Bool
-    public var bypassTun: Bool
     public var publicStunServers: [String]
 
     public init(enablePortMap: Bool = true,
                 enablePublicStun: Bool = true,
                 directOnly: Bool = false,
-                bypassTun: Bool = true,
                 publicStunServers: [String] = []) {
         self.enablePortMap = enablePortMap
         self.enablePublicStun = enablePublicStun
         self.directOnly = directOnly
-        self.bypassTun = bypassTun
         self.publicStunServers = publicStunServers
     }
 
     enum CodingKeys: String, CodingKey {
-        case enablePortMap, enablePublicStun, directOnly, bypassTun, publicStunServers
+        case enablePortMap, enablePublicStun, directOnly, publicStunServers
     }
 
     public init(from decoder: Decoder) throws {
@@ -28,7 +25,6 @@ public struct MeshNetPreferences: Codable, Equatable, Sendable {
         enablePortMap = try c.decodeIfPresent(Bool.self, forKey: .enablePortMap) ?? true
         enablePublicStun = try c.decodeIfPresent(Bool.self, forKey: .enablePublicStun) ?? true
         directOnly = try c.decodeIfPresent(Bool.self, forKey: .directOnly) ?? false
-        bypassTun = try c.decodeIfPresent(Bool.self, forKey: .bypassTun) ?? true
         publicStunServers = try c.decodeIfPresent([String].self, forKey: .publicStunServers) ?? []
     }
 }

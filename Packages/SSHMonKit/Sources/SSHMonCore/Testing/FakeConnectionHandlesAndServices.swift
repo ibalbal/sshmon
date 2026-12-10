@@ -126,6 +126,9 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
     private let now: @Sendable () -> Date
     private var entries: [AirTTYTrustEntry]
     private var errors: [any Error] = []
+    private var resetRequests: [AirTTYTarget] = []
+
+    public var resetTargets: [AirTTYTarget] { lock.airttySync { resetRequests } }
 
     public init(entries: [AirTTYTrustEntry] = [], now: @escaping @Sendable () -> Date = { Date(timeIntervalSince1970: 1_765_171_200) }) {
         self.entries = entries; self.now = now
@@ -165,9 +168,12 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
         }
     }
 
-    public func reset(host: String, port: Int) async throws {
+    public func reset(target: AirTTYTarget) async throws {
         try lock.airttySync {
+            resetRequests.append(target)
             if let error = airttyPopFirst(&errors) { throw error }
+            let host = target.host
+            let port = target.port == 0 ? 22 : target.port
             let matching = entries.filter { $0.host == host && $0.port == port }
             if matching.contains(where: \.hashed) || (!matching.isEmpty && matching.allSatisfy({ $0.source == .user })) {
                 throw AirTTYConnError(
@@ -320,6 +326,20 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
             state.testCalls.append(TestCall(target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: interactive))
             if let error = state.popError(for: .test) { throw error }
             if let scripted = airttyPopFirst(&state.testResults) { return try scripted.get() }
+            if target.peerService == .peer {
+                let route = AirTTYRoute(
+                    kind: .meshDirect, engine: .netd, via: target.peerNodeID.map { [$0] },
+                    rttMs: 3, peerService: .peer, observedAt: Date(timeIntervalSince1970: 1_765_171_200)
+                )
+                return AirTTYProbeReport(
+                    ok: true, tcpConnectMs: 0, jumpConnectMs: 0, sshHandshakeMs: 0, totalMs: 3,
+                    serverVersion: "", hostKeyAlgorithm: "", hostKeyFingerprint: "",
+                    availableAuthMethods: [], authenticated: false,
+                    remoteSystemSummary: "", failedStage: "", error: "",
+                    stages: [.init(name: "route", label: "Mesh", status: "ok", durationMs: 3, detail: "reachable")],
+                    engine: .netd, engineReasons: [.meshPeer], route: route
+                )
+            }
             return AirTTYProbeReport(
                 ok: true, tcpConnectMs: 5, jumpConnectMs: 0, sshHandshakeMs: 12, totalMs: 17,
                 serverVersion: "SSH-2.0-FakeAirTTY", hostKeyAlgorithm: "ssh-ed25519",
@@ -356,6 +376,12 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
             state.deployKeyCalls.append(DeployKeyCall(target: target, publicKey: publicKey, sessionID: sessionID, interactive: interactive))
             if let error = state.popError(for: .deployKey) { throw error }
             if let scripted = airttyPopFirst(&state.deployKeyResults) { return try scripted.get() }
+            guard target.peerService != .peer else {
+                throw AirTTYConnError(
+                    code: .invalidRequest, message: "Native Mesh peers do not use SSH public keys",
+                    stage: .route, engineReasons: [.meshPeer]
+                )
+            }
             return AirTTYDeployKeyResult(ok: true, alreadyInstalled: false, fingerprint: "SHA256:fake-deployed-key", message: "deployed")
         }
     }

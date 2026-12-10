@@ -33,17 +33,15 @@ final class SSHJumpTransport: @unchecked Sendable {
                     timeout: configuration.connectionTimeoutSeconds
                 )
                 if index == 0 {
-                    // Outermost hop inherits Mesh / BypassTUN outer transport!
+                    // Outermost hop inherits the outer Mesh transport.
                     endpoint.peerNodeID = configuration.peerNodeID
                     endpoint.peerRouteMode = configuration.peerRouteMode
                     endpoint.meshControlSocket = configuration.meshControlSocket
                     endpoint.netdURL = configuration.netdURL
-                    endpoint.bypassTUN = configuration.bypassTUN && configuration.peerNodeID == nil
                     if configuration.usesPeerHostSSH {
                         endpoint.host = ServerDefinition.hostSSHPlaceholderHost
                     }
                 } else {
-                    endpoint.bypassTUN = false
                     endpoint.netdURL = configuration.netdURL
                     // Mark that an upstream jump master will inject jumpProxyCommand during prepare().
                     endpoint.jumpProxyCommand = "/usr/bin/false"

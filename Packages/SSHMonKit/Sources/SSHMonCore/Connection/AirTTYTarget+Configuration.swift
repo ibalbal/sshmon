@@ -110,7 +110,7 @@ extension SSHConnectionConfiguration {
             identityAgent: credentials.identityAgent,
             externalKeys: credentials.externalKeys,
             timeoutSeconds: usesSSH ? connectionTimeoutSeconds : 15,
-            bypassOverride: usesSSH ? connectionBypassOverride : .inherit,
+            engine: usesSSH ? enginePreference : .auto,
             peerNodeID: peerID,
             peerService: peerService,
             sshConfigAlias: alias,

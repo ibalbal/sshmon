@@ -15,28 +15,6 @@ public enum AuthenticationMethod: String, Codable, CaseIterable, Sendable {
     }
 }
 
-public enum SSHTUNBypassPolicy: String, Codable, CaseIterable, Sendable {
-    case inherit
-    case bypass
-    case allowTUN
-
-    public var title: String {
-        switch self {
-        case .inherit: return L10n.tr("跟随全局")
-        case .bypass: return L10n.tr("绕过 TUN 直连")
-        case .allowTUN: return L10n.tr("允许走系统 TUN")
-        }
-    }
-
-    public func resolvesToBypass(globalEnabled: Bool) -> Bool {
-        switch self {
-        case .inherit: return globalEnabled
-        case .bypass: return true
-        case .allowTUN: return false
-        }
-    }
-}
-
 /// Which Mesh stream carries an SSH session to `peerNodeID` (only meaningful when
 /// `peerNodeID != nil && !isPeerSelfHost`; `isPeerSelfHost` entries always use zero-SSHD `PEER_PTY`).
 public enum MeshPeerRouteMode: String, Codable, CaseIterable, Sendable {
@@ -76,8 +54,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
     public var jumpChannelID: UUID?
     public var peerNodeID: String?
     public var isPeerSelfHost: Bool
-    public var tunBypassPolicy: SSHTUNBypassPolicy
-    public var sshEngineMode: SSHEngineMode
+    public var enginePreference: AirTTYEnginePreference
     public var portForwards: [SSHPortForwardRule]
     public var privateKeyBookmarkBase64: String?
     public var certificateBookmarkBase64: String?
@@ -95,8 +72,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
                 identityAgent: String? = nil,
                 usesSSHConfig: Bool = true, connectionTimeoutSeconds: Int = 30,
                 jumpChannelID: UUID? = nil, peerNodeID: String? = nil, isPeerSelfHost: Bool = false,
-                tunBypassPolicy: SSHTUNBypassPolicy = .inherit,
-                sshEngineMode: SSHEngineMode = .native,
+                enginePreference: AirTTYEnginePreference = .auto,
                 portForwards: [SSHPortForwardRule] = [],
                 privateKeyBookmarkBase64: String? = nil,
                 certificateBookmarkBase64: String? = nil,
@@ -119,8 +95,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
         self.jumpChannelID = jumpChannelID
         self.peerNodeID = peerNodeID
         self.isPeerSelfHost = isPeerSelfHost
-        self.tunBypassPolicy = tunBypassPolicy
-        self.sshEngineMode = sshEngineMode
+        self.enginePreference = enginePreference
         self.portForwards = portForwards
         self.privateKeyBookmarkBase64 = privateKeyBookmarkBase64
         self.certificateBookmarkBase64 = certificateBookmarkBase64
@@ -162,7 +137,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
     enum CodingKeys: CodingKey {
         case id, name, host, port, username, authentication, privateKeyPath, identityFiles, certificatePath, identityAgent
         case usesSSHConfig, connectionTimeoutSeconds, jumpChannelID, peerNodeID, isPeerSelfHost
-        case tunBypassPolicy, sshEngineMode, portForwards, privateKeyBookmarkBase64, certificateBookmarkBase64
+        case enginePreference, portForwards, privateKeyBookmarkBase64, certificateBookmarkBase64
         case identityID, peerRouteMode, persistentSessionMode, persistentSessionName
     }
 
@@ -187,14 +162,7 @@ public struct ServerDefinition: Identifiable, Codable, Equatable, Hashable, Send
         let decodedPeer = try c.decodeIfPresent(String.self, forKey: .peerNodeID)?.trimmingCharacters(in: .whitespacesAndNewlines)
         peerNodeID = (decodedPeer?.isEmpty == false) ? decodedPeer : nil
         isPeerSelfHost = try c.decodeIfPresent(Bool.self, forKey: .isPeerSelfHost) ?? false
-        tunBypassPolicy = try c.decodeIfPresent(SSHTUNBypassPolicy.self, forKey: .tunBypassPolicy) ?? .inherit
-        if let decodedEngineMode = try c.decodeIfPresent(SSHEngineMode.self, forKey: .sshEngineMode) {
-            sshEngineMode = decodedEngineMode
-        } else if authentication == .agent && usesSSHConfig && privateKeyPath.isEmpty && jumpChannelID == nil && peerNodeID == nil {
-            sshEngineMode = .systemOpenSSH
-        } else {
-            sshEngineMode = .native
-        }
+        enginePreference = try c.decodeIfPresent(AirTTYEnginePreference.self, forKey: .enginePreference) ?? .auto
         portForwards = try c.decodeIfPresent([SSHPortForwardRule].self, forKey: .portForwards) ?? []
         let decodedBookmark = try c.decodeIfPresent(String.self, forKey: .privateKeyBookmarkBase64)
         privateKeyBookmarkBase64 = (decodedBookmark?.isEmpty == false) ? decodedBookmark : nil
@@ -304,7 +272,6 @@ extension ServerDefinition {
                                  jumpChain: [SSHJumpChannel]? = nil,
                                  netdURL: URL? = nil,
                                  meshControlSocket: String? = nil,
-                                 bypassTUN: Bool = false,
                                  identity: SSHIdentityProfile? = nil) -> SSHConnectionConfiguration {
         let resolvedIdentity = identity ?? identityID.flatMap { SSHIdentityRegistry.shared.profile(for: $0) }
         let effectiveAuth = resolvedIdentity?.authentication ?? authentication
@@ -319,7 +286,6 @@ extension ServerDefinition {
         let effectiveCertPath = resolvedIdentity?.certificatePath ?? certificatePath
         let effectiveCertBookmark = resolvedIdentity?.certificateBookmarkBase64 ?? certificateBookmarkBase64
         let effectiveAgent = resolvedIdentity?.identityAgent ?? identityAgent
-        let effectiveBypass = bypassTUN && peerNodeID == nil
         let resolvedChain: [SSHJumpChannel]
         if let jumpChain {
             resolvedChain = jumpChain
@@ -355,8 +321,7 @@ extension ServerDefinition {
             peerNodeID: peerNodeID,
             meshControlSocket: meshControlSocket,
             netdURL: netdURL,
-            bypassTUN: effectiveBypass,
-            engineMode: sshEngineMode,
+            enginePreference: enginePreference,
             portForwards: portForwards,
             privateKeyBookmarkBase64: effectiveBookmark,
             certificateBookmarkBase64: effectiveCertBookmark,
@@ -367,11 +332,6 @@ extension ServerDefinition {
             persistentSessionName: persistentSessionName.isEmpty ? nil : persistentSessionName
         )
         result.jumpChannelID = jumpChannelID
-        result.connectionBypassOverride = switch tunBypassPolicy {
-        case .inherit: .inherit
-        case .bypass: .on
-        case .allowTUN: .off
-        }
         result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result
     }

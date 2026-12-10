@@ -176,7 +176,6 @@ extension SSHConfigImporter {
             usesSSHConfig: false,
             connectionTimeoutSeconds: entry.connectTimeout.map { min(300, max(5, $0)) } ?? 30,
             jumpChannelID: jumpChannelID,
-            sshEngineMode: .native,
             portForwards: entry.portForwards
         )
     }

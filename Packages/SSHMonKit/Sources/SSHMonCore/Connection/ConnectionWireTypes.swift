@@ -405,14 +405,12 @@ public struct AirTTYTrustAcceptRequest: Codable, Hashable, Sendable, Equatable {
     }
 }
 
-/// `DELETE /v1/conn/trust?host=&port=` query 参数快照（对应 Go `conn.TrustDeleteQuery`）。
-public struct AirTTYTrustDeleteQuery: Codable, Hashable, Sendable, Equatable {
-    public var host: String
-    public var port: Int
+/// `DELETE /v1/conn/trust` 请求体。
+public struct AirTTYTrustDeleteRequest: Codable, Hashable, Sendable, Equatable {
+    public var target: AirTTYTarget
 
-    public init(host: String, port: Int) {
-        self.host = host
-        self.port = port
+    public init(target: AirTTYTarget) {
+        self.target = target
     }
 }
 

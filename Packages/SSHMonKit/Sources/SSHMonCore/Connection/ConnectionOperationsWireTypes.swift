@@ -176,6 +176,7 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
     public var stages: [AirTTYProbeStage]
     public var engine: AirTTYEngine?
     public var engineReasons: [AirTTYEngineReason]
+    public var route: AirTTYRoute?
 
     public init(
         ok: Bool,
@@ -193,7 +194,8 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
         error: String,
         stages: [AirTTYProbeStage],
         engine: AirTTYEngine? = nil,
-        engineReasons: [AirTTYEngineReason] = []
+        engineReasons: [AirTTYEngineReason] = [],
+        route: AirTTYRoute? = nil
     ) {
         self.ok = ok
         self.tcpConnectMs = tcpConnectMs
@@ -211,6 +213,7 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
         self.stages = stages
         self.engine = engine
         self.engineReasons = engineReasons
+        self.route = route
     }
 }
 

@@ -22,6 +22,7 @@ public enum AirTTYEngineReason: String, Codable, CaseIterable, Hashable, Sendabl
     case fido2
     case gssapi
     case pkcs11
+    case proxyCommand
     case platformUnsupported
     case meshPeer
 }

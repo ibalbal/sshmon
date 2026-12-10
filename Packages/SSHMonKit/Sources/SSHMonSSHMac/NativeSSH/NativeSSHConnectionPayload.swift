@@ -222,7 +222,6 @@ public struct NativeSSHConnectionPayload: Codable, Equatable, Sendable {
             externalKeys: targetAuth.externalKeys?.map(NativeSSHExternalKeySpec.init),
             knownHostsPath: knownHosts,
             timeoutSeconds: effectiveConfig.connectionTimeoutSeconds,
-            bypassTUN: effectiveConfig.bypassTUN && effectiveConfig.peerNodeID == nil,
             peerNodeId: effectiveConfig.peerNodeID,
             peerRoute: effectiveConfig.usesPeerHostSSH ? Self.hostSSHPeerRoute : nil,
             meshControlSocket: effectiveConfig.peerNodeID != nil ? effectiveConfig.meshControlSocket : nil,

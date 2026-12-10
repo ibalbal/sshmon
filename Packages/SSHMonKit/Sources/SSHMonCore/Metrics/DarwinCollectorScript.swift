@@ -28,7 +28,9 @@ package enum DarwinCollectorScript {
         """#
     }
 
-    package static let preamble = #"""
+    package static let preamble = makePreamble(perlClock: "time()")
+
+    private static func makePreamble(perlClock: String) -> String { #"""
     LC_ALL=C
     export LC_ALL
     trap 'exit 0' HUP INT TERM
@@ -48,7 +50,7 @@ package enum DarwinCollectorScript {
     fi
     now_uptime() {
       if [ "$has_perl_hires" -eq 1 ]; then
-        /usr/bin/perl -MTime::HiRes=time -e 'my $u = time() - $ARGV[0]; $u = 0 if $u < 0; printf "%.3f\n", $u' "$boot"
+        /usr/bin/perl -MTime::HiRes=time -e 'my $u = (\#(perlClock)) - $ARGV[0]; $u = 0 if $u < 0; printf "%.3f\n", $u' "$boot" "${seq:-0}"
       else
         printf '%d\n' "$(($(date +%s) - boot))"
       fi
@@ -85,9 +87,16 @@ package enum DarwinCollectorScript {
         [ -n "$_v" ] && printf '%s: %s\n' "$_oid" "$_v"
       done
     }
-    """#
+    """# }
 
-    package static var basic: String { preamble + "\n" + #"""
+    package static let basic = preamble + "\n" + basicSamples
+
+    /// Render with a Perl epoch clock expression. The sampler exposes its sequence as `$ARGV[1]`.
+    static func basic(perlClock: String) -> String {
+        makePreamble(perlClock: perlClock) + "\n" + basicSamples
+    }
+
+    private static let basicSamples = #"""
     seq=0
     gpu_cache=""
     while :; do
@@ -379,6 +388,6 @@ package enum DarwinCollectorScript {
       fi
       seq=$((seq + 1))
     done
-    """# }
+    """#
 
 }
