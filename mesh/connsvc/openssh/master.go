@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"sync"
-	"time"
 
 	"sshmon/mesh/proto"
 )
@@ -13,36 +12,60 @@ import (
 // Each retry gets a fresh Master so the outcome of a failed process remains
 // available to its own caller.
 type Master struct {
-	manager   *MasterManager
-	path      string
-	ready     chan struct{}
-	serverIDs map[string]struct{} // guarded by MasterManager.mu
+	manager    *MasterManager
+	path       string
+	ready      chan struct{}
+	stopWatch  func()
+	trustNames map[trustEndpoint]struct{}
+	serverIDs  map[string]struct{} // guarded by MasterManager.mu
+	retiring   chan struct{}       // guarded by MasterManager.mu
 
 	mu            sync.Mutex
 	resolved      bool
 	authenticated bool
+	socket        os.FileInfo
+	watchErr      error
 	route         proto.RouteInfo
 	transportDone bool
+
+	forwardMu sync.Mutex
+	forwards  map[forwardSpec]*Forward
 }
 
-// Acquire lets one process start each master. Concurrent launches wait for
+// acquire lets one process start each master. Concurrent launches wait for
 // authentication or the starter's release. Release after the process is
 // reaped, or immediately if it fails to start.
-func (m *MasterManager) Acquire(ctx context.Context, key, serverID string) (*Master, func(), error) {
+func (m *MasterManager) acquire(ctx context.Context, key, serverID string, trustNames map[trustEndpoint]struct{}) (*Master, func(), error) {
 	for ctx.Err() == nil {
 		m.mu.Lock()
 		master := m.masters[key]
 		if master == nil {
+			watch, err := watchControlDirectory(m.dir)
+			if err != nil {
+				m.mu.Unlock()
+				return nil, nil, err
+			}
 			master = &Master{
-				manager: m, path: key, ready: make(chan struct{}),
-				serverIDs: map[string]struct{}{serverID: {}},
+				manager: m, path: key, ready: make(chan struct{}), stopWatch: watch.stop,
+				trustNames: trustNames,
+				serverIDs:  map[string]struct{}{serverID: {}},
+				forwards:   make(map[forwardSpec]*Forward),
 			}
 			m.masters[key] = master
 			m.mu.Unlock()
-			go master.watchSocket()
+			go master.watchSocket(watch)
 			return master, master.release, nil
 		}
+		retiring := master.retiring
 		m.mu.Unlock()
+		if retiring != nil {
+			select {
+			case <-retiring:
+				continue
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		}
 
 		select {
 		case <-ctx.Done():
@@ -52,12 +75,18 @@ func (m *MasterManager) Acquire(ctx context.Context, key, serverID string) (*Mas
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
+		master.mu.Lock()
+		watchErr := master.watchErr
+		master.mu.Unlock()
+		if watchErr != nil {
+			return nil, nil, watchErr
+		}
 		if !master.reusable() {
 			m.forget(master)
 			continue
 		}
 		m.mu.Lock()
-		current := m.masters[key] == master
+		current := m.masters[key] == master && master.retiring == nil
 		if current {
 			master.serverIDs[serverID] = struct{}{}
 		}
@@ -71,14 +100,18 @@ func (m *MasterManager) Acquire(ctx context.Context, key, serverID string) (*Mas
 
 func (m *Master) reusable() bool {
 	m.mu.Lock()
-	live := m.authenticated && !m.transportDone
+	socket, live := m.socket, m.authenticated && !m.transportDone
 	m.mu.Unlock()
-	return live && m.socketExists()
+	if !live {
+		return false
+	}
+	current := m.socketInfo()
+	return current != nil && os.SameFile(socket, current)
 }
 
 func (m *MasterManager) forget(master *Master) {
 	m.mu.Lock()
-	if m.masters[master.path] == master {
+	if m.masters[master.path] == master && master.retiring == nil {
 		delete(m.masters, master.path)
 	}
 	m.mu.Unlock()
@@ -114,62 +147,93 @@ func (m *Master) Route(ctx context.Context, done <-chan struct{}) (proto.RouteIn
 	case <-ctx.Done():
 		return proto.RouteInfo{}, false, ctx.Err()
 	case <-done:
-		m.Authenticated()
+		m.authenticatedSocket()
 	case <-m.ready:
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.watchErr != nil {
+		return m.route, false, m.watchErr
+	}
 	return m.route, m.authenticated, ctx.Err()
 }
 
-// Authenticated also recognizes a socket created just before the starter
-// exited, without waiting for the polling interval.
-func (m *Master) Authenticated() bool {
+// Authenticated also recognizes a socket created just before the starter exits.
+func (m *Master) Authenticated() bool { return m.authenticatedSocket() != nil }
+
+func (m *Master) authenticatedSocket() os.FileInfo {
 	m.mu.Lock()
-	resolved, authenticated, routed := m.resolved, m.authenticated, m.route.Kind != ""
+	resolved, socket, routed := m.resolved, m.socket, m.route.Kind != ""
 	m.mu.Unlock()
-	if !resolved && routed && m.socketExists() {
-		return m.resolve(true)
+	if !resolved && routed {
+		if current := m.socketInfo(); current != nil {
+			return m.resolve(current)
+		}
 	}
-	return authenticated
+	return socket
 }
 
 func (m *Master) release() {
-	m.resolve(m.Authenticated())
+	m.resolve(m.authenticatedSocket())
 }
 
-func (m *Master) resolve(authenticated bool) bool {
+func (m *Master) resolve(socket os.FileInfo) os.FileInfo {
 	m.mu.Lock()
 	if !m.resolved {
-		m.resolved, m.authenticated = true, authenticated
+		m.resolved, m.authenticated, m.socket = true, socket != nil, socket
 		close(m.ready)
+		m.stopWatch()
 	}
-	authenticated = m.authenticated
-	retire := !authenticated || m.transportDone
+	socket = m.socket
+	retire := !m.authenticated || m.transportDone
 	m.mu.Unlock()
 	if retire {
 		m.manager.forget(m)
 	}
-	return authenticated
+	return socket
 }
 
-func (m *Master) watchSocket() {
-	// The ProxyCommand sees transport bytes before SSH authentication and
-	// OpenSSH gives its parent no mux-ready notification. The socket appears
-	// only after authentication, so sample it until ready or process exit.
-	ticker := time.NewTicker(20 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+func (m *Master) watchSocket(watch controlDirectoryWatch) {
+	// OpenSSH links the final socket into this directory after authentication.
+	// The watch is installed before launching SSH so that link cannot be missed.
+	defer watch.close()
+	for !m.Authenticated() {
+		if err := watch.wait(); err != nil {
+			m.failSocketWatch(err)
+			return
+		}
 		select {
 		case <-m.ready:
 			return
-		case <-ticker.C:
-			m.Authenticated()
+		default:
 		}
 	}
 }
 
-func (m *Master) socketExists() bool {
+type controlDirectoryWatch interface {
+	wait() error
+	stop()
+	close()
+}
+
+func (m *Master) failSocketWatch(err error) {
+	m.mu.Lock()
+	if m.resolved {
+		m.mu.Unlock()
+		return
+	}
+	m.resolved = true
+	m.watchErr = err
+	close(m.ready)
+	m.stopWatch()
+	m.mu.Unlock()
+	m.manager.forget(m)
+}
+
+func (m *Master) socketInfo() os.FileInfo {
 	info, err := os.Lstat(m.path)
-	return err == nil && info.Mode()&os.ModeSocket != 0
+	if err == nil && info.Mode()&os.ModeSocket != 0 {
+		return info
+	}
+	return nil
 }

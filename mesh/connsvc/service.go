@@ -37,6 +37,10 @@ type Hooks struct {
 	OpenPeerStream         func(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error)
 	PeerStreamRoute        func(peerID string, stream io.ReadWriteCloser, response proto.StreamOpenResponse) proto.RouteInfo
 	WatchPeerStreamUpgrade func(peerID string, stream io.ReadWriteCloser) (<-chan struct{}, func())
+	ProbePeer              func(context.Context, string) (proto.RouteInfo, error)
+	StartLocalForward      func(ctx context.Context, peerID string, remotePort, localPort int) (proto.LocalForwardStatus, error)
+	StopLocalForward       func(id string, localPort int) error
+	ListLocalForwards      func(peerID string) []proto.LocalForwardStatus
 	LocalPTYCaller         func() (ptyhost.Caller, error)
 	PTYHost                *ptyhost.Host
 	Executable             string
@@ -47,19 +51,20 @@ type Hooks struct {
 // Service owns the shared connection runtime. Hosts own authentication of the
 // transport and the lifetime of resources passed in Hooks.
 type Service struct {
-	hooks     Hooks
-	prefs     *preferenceStore
-	pool      *sshcore.Pool
-	forwards  *sshcore.ForwardManager
-	prompts   *conn.Broker
-	trust     *conn.FileTrustStore
-	dialer    *conn.NetDialer
-	planner   *conn.RoutePlanner
-	lifecycle *conn.SessionLifecycle
-	events    *eventHub
-	handler   http.Handler
-	masters   *openssh.MasterManager
-	masterErr error
+	hooks        Hooks
+	prefs        *preferenceStore
+	pool         *sshcore.Pool
+	forwards     *sshcore.ForwardManager
+	forwardRules forwardRegistry
+	prompts      *conn.Broker
+	trust        *conn.FileTrustStore
+	dialer       *conn.NetDialer
+	planner      *conn.RoutePlanner
+	lifecycle    *conn.SessionLifecycle
+	events       *eventHub
+	handler      http.Handler
+	masters      *openssh.MasterManager
+	masterErr    error
 
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -146,6 +151,7 @@ func (s *Service) Close() {
 		s.streamWork.Wait()
 		s.events.Close()
 		s.sshWork.Wait()
+		s.forwardRules.closeAll()
 		if s.masters != nil {
 			s.masters.Close()
 		}
@@ -167,7 +173,13 @@ func (s *Service) NotifyEnvironment(event conn.EnvEvent) {
 }
 
 func (s *Service) dialOptions(req sshcore.ConnectionRequest, sid string) sshcore.DialOptions {
-	opts := sshcore.DialOptions{Transport: s.dialer.Transport()}
+	opts := sshcore.DialOptions{
+		Transport: s.dialer.Transport(),
+		TrustAddress: func(req sshcore.ConnectionRequest) (string, int) {
+			host, port, _ := conn.TrustNameForRequest(req)
+			return host, port
+		},
+	}
 	var broker conn.PromptBroker
 	sid = strings.TrimSpace(sid)
 	if sid != "" {

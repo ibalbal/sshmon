@@ -59,6 +59,36 @@ func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) conns
 		}
 		return nil, errMeshNotConnected
 	}
+	base.ProbePeer = func(ctx context.Context, peerID string) (proto.RouteInfo, error) {
+		if d := current(); d != nil {
+			status, err := d.PingPeer(ctx, peerID)
+			if err != nil {
+				return proto.RouteInfo{}, connPeerStreamError(err, peerGrantRef{})
+			}
+			if route := d.PeerRouteInfo(peerID, status.LinkType); route != nil {
+				return *route, nil
+			}
+		}
+		return proto.RouteInfo{}, errMeshNotConnected
+	}
+	base.StartLocalForward = func(ctx context.Context, peerID string, remotePort, localPort int) (proto.LocalForwardStatus, error) {
+		if d := current(); d != nil {
+			return d.startLocalForward(ctx, peerID, remotePort, localPort, false)
+		}
+		return proto.LocalForwardStatus{}, errMeshNotConnected
+	}
+	base.StopLocalForward = func(id string, localPort int) error {
+		if d := current(); d != nil {
+			return d.StopLocalForward(id, localPort)
+		}
+		return errMeshNotConnected
+	}
+	base.ListLocalForwards = func(peerID string) []proto.LocalForwardStatus {
+		if d := current(); d != nil {
+			return d.ListLocalForwards(peerID)
+		}
+		return nil
+	}
 	base.OpenPeerStream = func(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 		if d := current(); d != nil {
 			return d.openConnPeerStream(ctx, peerID, req)

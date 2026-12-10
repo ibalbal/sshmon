@@ -2,6 +2,7 @@ package connsvc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -9,111 +10,215 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/connsvc/openssh"
+	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
 const maxMaintenanceDiagnosticBytes = 64 * 1024
 
-func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (sshcore.ProbeReport, error) {
-	ctx, entry, finish, err := s.registerOpenSSHMaintenance(ctx, sid, plan, interactive)
-	if err != nil {
-		return sshcore.ProbeReport{}, err
-	}
+type openSSHMaintenanceResult struct {
+	master        *openssh.Master
+	route         *proto.RouteInfo
+	authenticated bool
+	reused        bool
+	connectMs     int64
+	commandMs     int64
+	stdout        string
+	exit          *int
+}
+
+func (s *Service) testOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
 	start := time.Now()
-	stdout, exit, err := s.runOpenSSHMaintenance(ctx, entry, "uname -srm", "")
-	finish(exit, err)
-	duration := time.Since(start).Milliseconds()
+	result, cause := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.Command, "uname -srm", "")
+	secrets := targetSecrets(plan.Target)
 	report := sshcore.ProbeReport{
-		OK: err == nil, Authenticated: err == nil, TotalMs: duration, AvailableAuthMethods: []string{},
+		OK: cause == nil, Authenticated: result.authenticated, TotalMs: time.Since(start).Milliseconds(),
+		AvailableAuthMethods: []string{},
 	}
-	stage := sshcore.ProbeStage{Name: "probe", Label: "远端系统探测", Status: "ok", DurationMs: duration}
-	if err != nil {
-		api := conn.ToAPIError(err, "", targetSecrets(plan.Target)...)
-		stage.Name = string(api.Stage)
-		if stage.Name == "" || api.Stage == conn.StageChannel {
-			stage.Name = "probe"
-		} else {
-			stage.Label = "SSH 连接"
-		}
-		stage.Status, stage.Detail = "failed", api.Message
-		report.FailedStage, report.Error = stage.Name, stage.Detail
+	if cause == nil {
+		report.RemoteSystemSummary = result.stdout
 	} else {
-		report.RemoteSystemSummary = conn.SanitizeErrorMessage(strings.TrimSpace(stdout), targetSecrets(plan.Target)...)
-		stage.Detail = report.RemoteSystemSummary
+		api := conn.ToAPIError(cause, "", secrets...)
+		report.Error = api.Message
+		report.FailedStage = openSSHFailedProbeStage(api.Stage, result)
 	}
-	report.Stages = []sshcore.ProbeStage{stage}
-	return report, interactionError(err, &plan.Target, interactive)
+	report.Stages = openSSHProbeStages(report, result)
+	return report, result.route, cause
+}
+
+func openSSHFailedProbeStage(stage conn.ErrorStage, result openSSHMaintenanceResult) string {
+	switch stage {
+	case conn.StageRoute, conn.StageTCP, conn.StageHandshake, conn.StageAuth:
+		return string(stage)
+	case conn.StageHostIdentity:
+		return "hostKey"
+	case conn.StageChannel:
+		return "probe"
+	}
+	if result.authenticated {
+		return "probe"
+	}
+	if result.route != nil {
+		return "auth"
+	}
+	return "tcp"
+}
+
+func openSSHProbeStages(report sshcore.ProbeReport, result openSSHMaintenanceResult) []sshcore.ProbeStage {
+	stages := []sshcore.ProbeStage{
+		{Name: "route", Label: "路由规划", Status: "ok"},
+		{Name: "tcp", Label: "TCP 连接", Status: "ok"},
+		{Name: "handshake", Label: "SSH 握手", Status: "ok"},
+		{Name: "hostKey", Label: "主机指纹校验", Status: "ok"},
+		{Name: "auth", Label: "SSH 连接与认证", Status: "ok", DurationMs: result.connectMs},
+		{Name: "probe", Label: "远端系统探测", Status: "ok", DurationMs: result.commandMs, Detail: report.RemoteSystemSummary},
+	}
+	if result.reused {
+		for i := 1; i < len(stages)-1; i++ {
+			stages[i].Detail = "复用现有 SSH 连接"
+		}
+	}
+	for i := range stages {
+		if stages[i].Name == report.FailedStage {
+			stages[i].Status, stages[i].Detail = "failed", report.Error
+			return stages[:i+1]
+		}
+	}
+	return stages
 }
 
 func (s *Service) deployOpenSSH(ctx context.Context, sid string, plan conn.RoutePlan, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
-	ctx, entry, finish, err := s.registerOpenSSHMaintenance(ctx, sid, plan, interactive)
-	if err != nil {
-		return conn.DeployKeyResponse{}, err
-	}
-	var exit *int
-	result, cause := sshcore.DeployPublicKeyWithCommand(publicKey, func(command, input string) (string, error) {
-		stdout, code, err := s.runOpenSSHMaintenance(ctx, entry, command, input)
-		exit = code
-		return stdout, err
+	return sshcore.DeployPublicKeyWithCommand(publicKey, func(command, input string) (string, error) {
+		result, err := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.Command, command, input)
+		return result.stdout, err
 	})
-	finish(exit, cause)
-	result.Message = conn.SanitizeErrorMessage(result.Message, targetSecrets(plan.Target)...)
-	return result, interactionError(cause, &plan.Target, interactive)
 }
 
-func (s *Service) runOpenSSHMaintenance(ctx context.Context, entry *session, command, input string) (string, *int, error) {
-	seconds := entry.target.TimeoutSeconds
-	if seconds <= 0 {
-		seconds = 15
+func (s *Service) openSSHForwardIdentity(plan conn.RoutePlan) (string, error) {
+	if err := s.openSSHAvailable(""); err != nil {
+		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(min(max(seconds, 3), 300))*time.Second)
-	defer cancel()
-	proc, err := s.launchOpenSSH(ctx, entry, openssh.Command, command)
+	return openssh.ForwardIdentity(plan.Target, plan.OpenSSHJumpAliases()), nil
+}
+
+func (s *Service) openSSHForwardMaster(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool) (*openssh.Master, error) {
+	result, err := s.runOpenSSHMaintenance(ctx, sid, plan, interactive, openssh.MasterOnly, "", "")
+	return result.master, err
+}
+
+func (s *Service) runOpenSSHMaintenance(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool, mode openssh.Mode, command, input string) (result openSSHMaintenanceResult, cause error) {
+	ctx, entry, finish, err := s.registerOpenSSHMaintenance(ctx, sid, plan, interactive)
 	if err != nil {
-		return "", nil, err
+		return result, err
+	}
+	defer func() { finish(result.exit, cause) }()
+	connectStart := time.Now()
+	inv, grant, err := s.prepareOpenSSH(ctx, entry, mode, command)
+	if err != nil {
+		return result, err
+	}
+	result.master, result.reused = inv.Master, inv.Reused
+	if mode == openssh.MasterOnly && inv.Reused {
+		defer inv.Cleanup()
+		return s.finishOpenSSHMaintenance(ctx, entry, grant, result, connectStart, nil, nil)
+	}
+	proc, err := inv.Start(ctx, targetSecrets(entry.target)...)
+	if err != nil {
+		return result, err
 	}
 	defer proc.Close()
-	stop := context.AfterFunc(ctx, func() { _ = proc.Close() })
-	defer stop()
-	route, _, err := proc.route(ctx)
-	if err != nil {
-		return "", nil, err
+	remote := &recordedOpenSSHProcess{Process: proc, service: s, grant: grant}
+	return s.finishOpenSSHMaintenance(ctx, entry, grant, result, connectStart, remote, collectOpenSSHMaintenance(remote, input))
+}
+
+func (s *Service) finishOpenSSHMaintenance(ctx context.Context, entry *session, grant *helperGrant, result openSSHMaintenanceResult, connectStart time.Time, proc *recordedOpenSSHProcess, done <-chan openSSHCommandResult) (openSSHMaintenanceResult, error) {
+	var exited <-chan struct{}
+	if proc != nil {
+		exited = proc.Done()
 	}
-	stdout, code, err := collectRemoteCommand(proc, input)
-	if ctx.Err() != nil {
-		return "", nil, ctx.Err()
+	route, authenticated, err := grant.master.Route(ctx, exited)
+	if route.Kind != "" {
+		result.route = &route
 	}
-	if err == nil {
+	result.authenticated = authenticated
+	result.connectMs = time.Since(connectStart).Milliseconds()
+	if authenticated {
 		s.mu.Lock()
 		if s.sessions[entry.id] == entry {
 			s.lifecycle.MarkConnected(entry.id, route)
 		}
 		s.mu.Unlock()
 	}
-	return stdout, remoteExitCode(code), err
-}
-
-func collectRemoteCommand(proc remoteProcess, input string) (string, int, error) {
-	inputDone := writeRemoteInput(proc.Stdin(), input)
-	stderr := make(chan string, 1)
-	go func() { stderr <- readRemoteDiagnostic(proc.Stderr()) }()
-	stdout := readRemoteDiagnostic(proc.Stdout())
-	diagnostic := <-stderr
-	<-inputDone
-	code, err := proc.Wait()
-	if err == nil && code != 0 {
-		if diagnostic == "" {
-			diagnostic = fmt.Sprintf("remote command exited with status %d", code)
+	if proc != nil {
+		if err != nil {
+			err = errors.Join(err, proc.Close())
 		}
-		err = conn.APIError{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: diagnostic}
+		commandStart := time.Now()
+		output := <-done
+		result.stdout, result.exit = output.stdout, remoteExitCode(output.code)
+		result.commandMs = time.Since(commandStart).Milliseconds()
+		if err == nil {
+			err = output.err
+		}
 	}
-	return stdout, code, err
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
+	if err == nil && !authenticated {
+		err = sshcore.ErrNotConnected
+	}
+	return result, err
 }
 
-func readRemoteDiagnostic(r io.Reader) string {
+type openSSHCommandResult struct {
+	stdout string
+	code   int
+	err    error
+}
+
+type openSSHDiagnostic struct {
+	text string
+	err  error
+}
+
+func collectOpenSSHMaintenance(proc remoteProcess, input string) <-chan openSSHCommandResult {
+	done := make(chan openSSHCommandResult, 1)
+	go func() {
+		inputDone := make(chan error, 1)
+		go func() {
+			stdin := proc.Stdin()
+			_, err := io.WriteString(stdin, input)
+			inputDone <- errors.Join(err, stdin.Close())
+		}()
+		stderr := make(chan openSSHDiagnostic, 1)
+		go func() {
+			text, err := readRemoteDiagnostic(proc.Stderr())
+			stderr <- openSSHDiagnostic{text: text, err: err}
+		}()
+		stdout, stdoutErr := readRemoteDiagnostic(proc.Stdout())
+		diagnostic, inputErr := <-stderr, <-inputDone
+		code, err := proc.Wait()
+		if err == nil && code != 0 {
+			message := diagnostic.text
+			if message == "" {
+				message = fmt.Sprintf("remote command exited with status %d", code)
+			}
+			err = conn.APIError{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: message}
+		}
+		err = errors.Join(err, inputErr, stdoutErr, diagnostic.err)
+		done <- openSSHCommandResult{stdout: stdout, code: code, err: err}
+	}()
+	return done
+}
+
+func readRemoteDiagnostic(r io.Reader) (string, error) {
 	var out strings.Builder
-	if _, err := io.CopyN(&out, r, maxMaintenanceDiagnosticBytes); err == nil {
-		_, _ = io.Copy(io.Discard, r)
+	if _, err := io.CopyN(&out, r, maxMaintenanceDiagnosticBytes); err != nil {
+		if errors.Is(err, io.EOF) {
+			return strings.TrimSpace(out.String()), nil
+		}
+		return strings.TrimSpace(out.String()), err
 	}
-	return strings.TrimSpace(out.String())
+	_, err := io.Copy(io.Discard, r)
+	return strings.TrimSpace(out.String()), err
 }

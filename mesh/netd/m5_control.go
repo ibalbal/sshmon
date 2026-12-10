@@ -1,7 +1,9 @@
 package netd
 
 import (
+	"container/list"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +27,7 @@ const (
 	m5ProbeTimeout            = 6 * time.Second
 	m5SessionsRoutePrefix     = "/v1/agent/sessions/"
 	m5TranscriptRouteSuffix   = "/transcript"
+	maxM5TranscriptSessions   = 256
 )
 
 var (
@@ -32,26 +35,33 @@ var (
 	m5DaemonRuntimes sync.Map // map[*Daemon]*m5ControlRuntime
 )
 
-type bridgedSessionCursor struct {
-	seq      int64
-	lastTick uint64
+type m5TranscriptSession struct {
+	ring        *transport.TranscriptRing
+	lastBridged int64
+	access      *list.Element
+}
+
+// The broker identifies sessions before display redaction. Keep that identity
+// distinct even if multiple session IDs display as the same redacted string.
+type m5TranscriptKey [sha256.Size]byte
+
+func m5TranscriptKeyFor(sessionID string) m5TranscriptKey {
+	return sha256.Sum256([]byte(strings.TrimSpace(sessionID)))
 }
 
 type m5ControlRuntime struct {
-	transcripts *transport.TranscriptRing
+	mu        sync.RWMutex
+	cmdRunner agent.CommandRunner
 
-	mu          sync.RWMutex
-	cmdRunner   agent.CommandRunner
-	bridgeMu    sync.Mutex
-	bridgeTick  uint64
-	lastBridged map[string]bridgedSessionCursor
+	transcriptMu  sync.Mutex
+	transcripts   map[m5TranscriptKey]*m5TranscriptSession
+	transcriptLRU list.List
 }
 
 func newM5ControlRuntime() *m5ControlRuntime {
 	return &m5ControlRuntime{
-		transcripts: transport.NewTranscriptRing(transport.MaxTranscriptEntriesPerSession),
+		transcripts: make(map[m5TranscriptKey]*m5TranscriptSession),
 		cmdRunner:   agent.ExecRunner{},
-		lastBridged: make(map[string]bridgedSessionCursor),
 	}
 }
 
@@ -100,7 +110,12 @@ func (d *Daemon) RecordTranscriptEntry(entry transport.StructuredEntry) transpor
 	if err != nil {
 		return transport.StructuredEntry{}
 	}
-	return rt.transcripts.Append(entry)
+	if transport.RedactAndClamp(entry.SessionID, transport.MaxTranscriptIDBytes) == "" {
+		return transport.StructuredEntry{}
+	}
+	rt.transcriptMu.Lock()
+	defer rt.transcriptMu.Unlock()
+	return rt.transcriptSessionLocked(m5TranscriptKeyFor(entry.SessionID)).ring.Append(entry)
 }
 
 // SetSessionTransport sets the active transport kind label for sessionID.
@@ -109,7 +124,31 @@ func (d *Daemon) SetSessionTransport(sessionID, transportKind string) {
 	if err != nil {
 		return
 	}
-	rt.transcripts.SetSessionTransport(sessionID, transportKind)
+	if transport.RedactAndClamp(sessionID, transport.MaxTranscriptIDBytes) == "" {
+		return
+	}
+	rt.transcriptMu.Lock()
+	defer rt.transcriptMu.Unlock()
+	rt.transcriptSessionLocked(m5TranscriptKeyFor(sessionID)).ring.SetSessionTransport(sessionID, transportKind)
+}
+
+// Keep the broker cursor and its per-session ring under the same eviction policy.
+func (rt *m5ControlRuntime) transcriptSessionLocked(key m5TranscriptKey) *m5TranscriptSession {
+	if session := rt.transcripts[key]; session != nil {
+		rt.transcriptLRU.MoveToBack(session.access)
+		return session
+	}
+	if len(rt.transcripts) == maxM5TranscriptSessions {
+		oldest := rt.transcriptLRU.Front()
+		delete(rt.transcripts, oldest.Value.(m5TranscriptKey))
+		rt.transcriptLRU.Remove(oldest)
+	}
+	session := &m5TranscriptSession{
+		ring:   transport.NewTranscriptRing(transport.MaxTranscriptEntriesPerSession),
+		access: rt.transcriptLRU.PushBack(key),
+	}
+	rt.transcripts[key] = session
+	return session
 }
 
 func (d *Daemon) registerM5ControlRoutes(mux *http.ServeMux) {
@@ -203,51 +242,43 @@ func parseM5TranscriptPath(r *http.Request) (string, int, error) {
 	return sessionID, http.StatusOK, nil
 }
 
-func (d *Daemon) syncBrokerEventsToTranscript(ctx context.Context, rt *m5ControlRuntime, sessionID string) {
-	if d == nil || rt == nil {
-		return
-	}
+func (d *Daemon) snapshotM5Transcript(ctx context.Context, rt *m5ControlRuntime, sessionID string, sinceSeq int64, limit int) transport.TranscriptSlice {
 	d.agentMu.Lock()
 	agentRT := d.agentRT
 	d.agentMu.Unlock()
-	if agentRT == nil {
-		return
+	if agentRT != nil {
+		agentRT.flush(ctx)
 	}
-	agentRT.flush(ctx)
 
-	rt.bridgeMu.Lock()
-	defer rt.bridgeMu.Unlock()
-	cur, existed := rt.lastBridged[sessionID]
-	lastSeq := cur.seq
-	events, nextSeq, _ := agentRT.snapshotEvents(lastSeq, transport.MaxTranscriptEntriesPerSession, sessionID)
-	for _, ev := range events {
-		rt.transcripts.Append(transport.EntryFromAgentEvent(ev))
+	key := m5TranscriptKeyFor(sessionID)
+	rt.transcriptMu.Lock()
+	defer rt.transcriptMu.Unlock()
+	session := rt.transcripts[key]
+	if session != nil {
+		rt.transcriptLRU.MoveToBack(session.access)
 	}
-	if nextSeq > lastSeq || existed {
-		rt.bridgeTick++
-		if !existed {
-			for len(rt.lastBridged) >= 256 {
-				var oldestKey string
-				var oldestTick uint64
-				first := true
-				for k, v := range rt.lastBridged {
-					if first || v.lastTick < oldestTick {
-						oldestKey = k
-						oldestTick = v.lastTick
-						first = false
-					}
-				}
-				if first {
-					break
-				}
-				delete(rt.lastBridged, oldestKey)
+	if agentRT != nil {
+		var lastSeq int64
+		if session != nil {
+			lastSeq = session.lastBridged
+		}
+		events, nextSeq, _ := agentRT.snapshotEvents(lastSeq, transport.MaxTranscriptEntriesPerSession, sessionID)
+		if len(events) > 0 {
+			if session == nil {
+				session = rt.transcriptSessionLocked(key)
 			}
+			for _, ev := range events {
+				session.ring.Append(transport.EntryFromAgentEvent(ev))
+			}
+			session.lastBridged = nextSeq
 		}
-		if nextSeq > lastSeq {
-			lastSeq = nextSeq
-		}
-		rt.lastBridged[sessionID] = bridgedSessionCursor{seq: lastSeq, lastTick: rt.bridgeTick}
 	}
+	if session != nil {
+		return session.ring.Snapshot(sessionID, sinceSeq, limit)
+	}
+	// Snapshot the empty ring without adding a cache entry for an unknown session.
+	var empty transport.TranscriptRing
+	return empty.Snapshot(sessionID, sinceSeq, limit)
 }
 
 func (d *Daemon) handleControlAgentSessionSubroute(w http.ResponseWriter, r *http.Request) {
@@ -285,8 +316,7 @@ func (d *Daemon) handleControlAgentSessionSubroute(w http.ResponseWriter, r *htt
 		writeWorkspaceControlError(w, http.StatusServiceUnavailable, err)
 		return
 	}
-	d.syncBrokerEventsToTranscript(r.Context(), rt, sessionID)
-	slice := rt.transcripts.Snapshot(sessionID, sinceSeq, limit)
+	slice := d.snapshotM5Transcript(r.Context(), rt, sessionID, sinceSeq, limit)
 	writeControlJSON(w, http.StatusOK, slice)
 }
 

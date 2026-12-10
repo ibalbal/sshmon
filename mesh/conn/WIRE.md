@@ -24,7 +24,7 @@
 | 5 | `POST /v1/conn/prompts/{id}` | path: `id`（权威） | `PromptRespondRequest` → 空响应体 | `204` | `400` / `405` / `409` | `prompts.request.json`, `prompts.response.json` |
 | 6a | `GET /v1/conn/trust` | — | 无请求体 → `[]TrustEntry` | `200` | `405` | `trust.get.request.json`, `trust.get.response.json` |
 | 6b | `POST /v1/conn/trust` | — | `TrustAcceptRequest` → 空响应体 | `204` | `400` / `405` / `409` | `trust.post.request.json`, `trust.post.response.json` |
-| 6c | `DELETE /v1/conn/trust` | query: `host`, `port` | 无请求体 → 空响应体 | `204` | `400` / `405` / `409` | `trust.delete.request.json`, `trust.delete.response.json` |
+| 6c | `DELETE /v1/conn/trust` | — | `TrustResetRequest {target}` → 空响应体 | `204` | `400` / `405` / `409` | `trust.delete.request.json`, `trust.delete.response.json` |
 | 7 | `POST /v1/conn/environment` | — | `EnvironmentRequest` → 空响应体 | `204` | `400` / `405` | `environment.request.json`, `environment.response.json` |
 | 8a | `GET /v1/conn/preferences` | — | 无请求体 → `Preferences` | `200` | `405` | `preferences.get.request.json`, `preferences.get.response.json` |
 | 8b | `PUT /v1/conn/preferences` | — | `Preferences` → `Preferences`（归一化后） | `200` | `400` / `405` | `preferences.put.request.json`, `preferences.put.response.json` |
@@ -278,9 +278,8 @@ data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDen
 1. **`null` 占位（共 9 份）**：真实 HTTP 传输**绝不发送**字面量 `null`！
    - **无请求体**（5 份）：`events.request.json`、`trust.get.request.json`、`preferences.get.request.json`、`sessions.close.request.json`、`agents.request.json`。
    - **`HTTP 204 No Content` 空响应体**（4 份）：`prompts.response.json`、`trust.post.response.json`、`trust.delete.response.json`、`environment.response.json`。
-2. **URL 路径 / Query 参数快照（共 3 份）**：真实 HTTP **无请求体**，JSON 仅作契约测试的参数名与类型快照。
+2. **URL 路径 / Query 参数快照（共 2 份）**：真实 HTTP **无请求体**，JSON 仅作契约测试的参数名与类型快照。
    - `stream.request.json`：`kind` 在路径（`/v1/conn/stream/{kind}`），`ticket` 在 query（`?ticket=`）。
-   - `trust.delete.request.json`：`host`、`port` 在 query（`?host=&port=`）。
    - `forwards.status.request.json`：`serverId` 在 query（`?serverId=`）。
 3. **SSE 与流帧 payload（共 6 份）**：`stream.exec.route.json`、`stream.pty.route.json`、`stream.monitor.route.json`、`events.prompt.json`、`events.route.json`、`events.state.json` **仅覆盖 JSON payload**，不包含 SSE `id:` / `event:` / `data:` 前缀、5 字节二进制帧头或 `SM2\t` 前缀与尾部 `\n`。
 
@@ -297,6 +296,8 @@ data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDen
 | 迁移辅助路由 | 10 | `test.request.json`, `test.response.json`, `keygen.request.json`, `keygen.response.json`, `deploy-key.request.json`, `deploy-key.response.json`, `cwd.request.json`, `cwd.response.json`, `agents.request.json`, `agents.response.json` |
 | 通用错误与策略 | 2 | `error.response.json`, `reconnect-policy.json` |
 | 路由观测样例 | 6 | `route-info.local.json`, `route-info.direct.json`, `route-info.lan.json`, `route-info.meshDirect.json`, `route-info.meshRelay.json`, `route-info.jump.json` |
+
+Q49 更新了 `trust.delete.request.json` 的 JSON 请求体。维护响应增补 `test.openssh.response.json`、`test.mesh.response.json`、`deploy-key.mesh.response.json`、`forwards.sync.openssh.response.json` 和 `forwards.sync.mesh.response.json`。探测报告的可选 `route` 记录观测到的路由。转发状态查询仍按 `serverId` 使用最近一次同步的目标。
 
 ## §8 增补（2026-12-08）
 

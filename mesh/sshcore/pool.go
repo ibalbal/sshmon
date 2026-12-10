@@ -87,15 +87,17 @@ func (b *bannerSniffConn) ServerVersion() string {
 }
 
 type dialedSSH struct {
-	client             *ssh.Client
-	rawConn            net.Conn
-	jumpPooled         *PooledClient
-	jumpStandalone     *dialedSSH
-	serverVersion      string
-	hostKeyAlgorithm   string
-	hostKeyFingerprint string
-	handshakeRTTMs     int
-	hasHandshakeRTT    bool
+	client                               *ssh.Client
+	rawConn                              net.Conn
+	jumpPooled                           *PooledClient
+	jumpStandalone                       *dialedSSH
+	serverVersion                        string
+	hostKeyAlgorithm, hostKeyFingerprint string
+	trustHost                            string
+	trustPort                            int
+	authMethods                          []string
+	handshakeRTTMs                       int
+	hasHandshakeRTT                      bool
 }
 
 func (d *dialedSSH) meshLinkType() string {
@@ -338,19 +340,6 @@ func dialSSHClientWithPool(
 	targetAddr := net.JoinHostPort(displayHost, strconv.Itoa(port))
 	handshakeAddr := net.JoinHostPort(khHost, strconv.Itoa(khPort))
 
-	targetAuth, cleanupTargetAuth, err := buildAuthMethods(
-		ctx,
-		authSpecFromRequest(req, promptServerID, jumpHop, displayHost, port, opts),
-		opts.Broker,
-		opts.PromptSessionID,
-		nil,
-		false,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer cleanupTargetAuth()
-
 	var (
 		rawConn        net.Conn
 		jumpPooled     *PooledClient
@@ -413,6 +402,25 @@ func dialSSHClientWithPool(
 		}
 	}
 
+	// Both probes and regular channels use this transport. Once the route
+	// succeeds, release its resources if preparing authentication fails.
+	dialed := &dialedSSH{rawConn: rawConn, jumpPooled: jumpPooled, jumpStandalone: jumpStandalone}
+
+	auth := newAuthObserver()
+	targetAuth, cleanupTargetAuth, err := buildAuthMethods(
+		ctx,
+		authSpecFromRequest(req, promptServerID, jumpHop, displayHost, port, opts),
+		opts.Broker,
+		opts.PromptSessionID,
+		auth,
+		false,
+	)
+	if err != nil {
+		dialed.closeAll()
+		return nil, err
+	}
+	defer cleanupTargetAuth()
+
 	var seenAlgo, seenFP string
 	targetHK := wrapHostKeyCallback(ctx, promptServerID, isJumpHop, jumpHop, khHost, khPort, user, opts, func(algo, fp string) {
 		seenAlgo = algo
@@ -429,12 +437,7 @@ func dialSSHClientWithPool(
 	client, serverVer, err := handshakeSSH(hsCtx, rawConn, handshakeAddr, user, targetAuth, targetHK, timeout, opts.Broker != nil)
 	cancelHS()
 	if err != nil {
-		if jumpPooled != nil {
-			jumpPooled.Release()
-		}
-		if jumpStandalone != nil {
-			jumpStandalone.closeAll()
-		}
+		dialed.closeAll()
 		return nil, err
 	}
 
@@ -443,17 +446,14 @@ func dialSSHClientWithPool(
 		rttMs = 0
 	}
 
-	return &dialedSSH{
-		client:             client,
-		rawConn:            rawConn,
-		jumpPooled:         jumpPooled,
-		jumpStandalone:     jumpStandalone,
-		serverVersion:      serverVer,
-		hostKeyAlgorithm:   seenAlgo,
-		hostKeyFingerprint: seenFP,
-		handshakeRTTMs:     rttMs,
-		hasHandshakeRTT:    true,
-	}, nil
+	dialed.client = client
+	dialed.serverVersion = serverVer
+	dialed.hostKeyAlgorithm = seenAlgo
+	dialed.hostKeyFingerprint = seenFP
+	dialed.trustHost, dialed.trustPort = poolTrustAddress(req, opts)
+	dialed.authMethods = auth.list()
+	dialed.handshakeRTTMs, dialed.hasHandshakeRTT = rttMs, true
+	return dialed, nil
 }
 
 type keepaliveProbe struct {

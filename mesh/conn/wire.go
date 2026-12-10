@@ -106,11 +106,9 @@ type TrustAcceptRequest struct {
 	Replace   bool   `json:"replace"`
 }
 
-// TrustDeleteQuery snapshots URL query parameters for DELETE /v1/conn/trust?host=&port= (returns 204).
-// Real HTTP DELETE requests carry host and port in the query string with no body.
-type TrustDeleteQuery struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
+// TrustResetRequest is the JSON request body for DELETE /v1/conn/trust (returns 204).
+type TrustResetRequest struct {
+	Target Target `json:"target"`
 }
 
 // EnvironmentRequest is the JSON request body for POST /v1/conn/environment (returns 204).
@@ -175,6 +173,7 @@ type TestResponse struct {
 	sshcore.ProbeReport
 	Engine        Engine         `json:"engine,omitempty"`
 	EngineReasons []EngineReason `json:"engineReasons"`
+	Route         *RouteInfo     `json:"route,omitempty"`
 }
 
 // KeygenRequest is the JSON request body for POST /v1/conn/keygen.

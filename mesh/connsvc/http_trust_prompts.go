@@ -2,7 +2,6 @@ package connsvc
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -65,22 +64,34 @@ func (s *Service) handleTrustAccept(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleTrustReset(w http.ResponseWriter, r *http.Request) {
-	if !requireNoBody(w, r) {
+	if _, ok := query(w, r); !ok {
 		return
 	}
-	q, ok := query(w, r, "host", "port")
-	if !ok {
+	var req conn.TrustResetRequest
+	if !decodeJSON(w, r, &req) {
 		return
 	}
-	host := strings.TrimSpace(q.Get("host"))
-	port, err := strconv.Atoi(q.Get("port"))
-	if err != nil || !validTrustAddress(host, port) {
-		writeError(w, invalidRequest("valid host and port are required"))
+	secrets := targetSecrets(req.Target)
+	target, err := s.planner.ResolveTrustTarget(r.Context(), req.Target)
+	if err != nil {
+		writeError(w, err, secrets...)
+		return
+	}
+	host, port, _ := conn.TrustName(target)
+	if !validTrustAddress(host, port) {
+		writeError(w, invalidRequest("target has no valid SSH host key address"))
 		return
 	}
 	if err := s.trust.Reset(host, port); err != nil {
-		writeError(w, err)
+		writeError(w, err, secrets...)
 		return
+	}
+	s.pool.DisconnectTrust(host, port)
+	if s.masters != nil {
+		if err := s.masters.EvictTrust(r.Context(), host, port); err != nil {
+			writeError(w, err, secrets...)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

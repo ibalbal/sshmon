@@ -25,6 +25,7 @@ const (
 	PTY
 	SFTP
 	Command
+	MasterOnly
 )
 
 const (
@@ -56,6 +57,7 @@ type Invocation struct {
 	Env           map[string]string
 	ControlSocket string
 	Master        *Master
+	Reused        bool
 	Cleanup       func()
 }
 
@@ -75,7 +77,7 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 	socket := m.controlPath(opts)
 	// A preceding startup can pin a host while this invocation waits.
 	// Select known_hosts files only after taking the startup slot.
-	master, release, err := m.Acquire(ctx, socket, opts.Target.ServerID)
+	master, release, err := m.acquire(ctx, socket, opts.Target.ServerID, targetTrustEndpoints(opts.Target))
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -84,6 +86,15 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 			release()
 		}
 	}()
+	if master.Authenticated() {
+		args := append(controlArguments(socket, ""), "-o", "ProxyCommand=/usr/bin/false")
+		args, err = commandArguments(args, opts)
+		if err != nil {
+			return Invocation{}, err
+		}
+		return Invocation{Executable: m.executable, Args: args, Env: opts.Helper.env(), ControlSocket: socket,
+			Master: master, Reused: true, Cleanup: release}, nil
+	}
 	stage, err := os.MkdirTemp(m.dir, "stage-")
 	if err != nil {
 		return Invocation{}, err
@@ -209,7 +220,7 @@ func endpointArguments(target conn.Target, config, knownHosts, trustAlias, proxy
 
 func commandArguments(args []string, opts Options) ([]string, error) {
 	destination := sshDestination(opts.Target)
-	if opts.Mode != SFTP {
+	if opts.Mode != SFTP && opts.Mode != MasterOnly {
 		args = append(args, "-o", "SessionType=default")
 	}
 	switch opts.Mode {
@@ -226,6 +237,8 @@ func commandArguments(args []string, opts Options) ([]string, error) {
 		return append(args, "-T", "-s", "--", destination, "sftp"), nil
 	case Command:
 		return append(args, "-T", "--", destination, opts.Command), nil
+	case MasterOnly:
+		return append(args, "-fN", "--", destination), nil
 	default:
 		return nil, errors.New("invalid OpenSSH invocation mode")
 	}
@@ -339,5 +352,17 @@ func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''
 func proxyWord(s string) string { return shellWord(strings.ReplaceAll(s, "%", "%%")) }
 
 func controlExitArguments(path string) []string {
-	return []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-S", strings.ReplaceAll(path, "%", "%%"), "-O", "exit", "--", "localhost"}
+	return append(controlArguments(path, "exit"), "--", "localhost")
+}
+
+func controlArguments(path, action string) []string {
+	args := []string{"-F", "/dev/null", "-o", "BatchMode=yes", "-S", strings.ReplaceAll(path, "%", "%%")}
+	if action != "" {
+		return append(args, "-O", action)
+	}
+	return args
+}
+
+func controlEnvironment() []string {
+	return []string{"PATH=/usr/bin:/bin", "LC_ALL=C", "SSH_ASKPASS_REQUIRE=never"}
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -14,6 +15,29 @@ import (
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
+
+// ResolveTrustTarget resolves the configuration used for host-key verification
+// without requiring a reachable route or an available SSH engine.
+func (p *RoutePlanner) ResolveTrustTarget(ctx context.Context, target Target) (Target, error) {
+	if err := validatePlanInput(target, StreamKindPTY); err != nil {
+		return Target{}, err
+	}
+	resolved, local, err := p.prepareTarget(target)
+	if err != nil {
+		return Target{}, err
+	}
+	if local != "" || resolved.PeerService == proto.PeerServicePeer {
+		return Target{}, fmt.Errorf("%w: target has no SSH host key", ErrInvalidTarget)
+	}
+	cfg, _, err := resolveTarget(ctx, &resolved, p.cfg.SSHConfig)
+	if err != nil {
+		return Target{}, err
+	}
+	if _, err := p.resolveSSHProxy(ctx, &resolved, cfg, p.cfg.SSHConfig); err != nil && !errors.Is(err, ErrOpenSSHUnsupported) {
+		return Target{}, err
+	}
+	return resolved, nil
+}
 
 // TrustName computes the canonical known_hosts host token, port, and display scope (P1-00 §8 Q14).
 func TrustName(t Target) (host string, port int, scope string) {

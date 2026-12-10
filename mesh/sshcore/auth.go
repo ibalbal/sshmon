@@ -731,8 +731,8 @@ func buildAuthMethods(
 
 	case "password":
 		if spec.Password == "" && broker == nil {
-			cleanup()
-			return nil, nil, fmt.Errorf("%w: missing SSH password", ErrAuthFailed)
+			// Defer the missing credential error until SSH has verified the host key.
+			return []ssh.AuthMethod{makePasswordCallback()}, cleanup, nil
 		}
 		methods = append(methods, makePasswordCallback())
 		hasPassword = true
@@ -799,10 +799,10 @@ func buildAuthMethods(
 		}
 	}
 
-	if len(methods) == 0 {
-		cleanup()
-		return nil, nil, fmt.Errorf("%w: no authentication method configured", ErrAuthFailed)
-	}
+	// An empty method list still permits SSH to verify the server host key.
+	// The built-in "none" exchange can only authenticate if the server uses
+	// no client authentication. Otherwise the handshake returns the same
+	// authentication failure as it does for an exhausted method list.
 	return methods, cleanup, nil
 }
 

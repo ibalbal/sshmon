@@ -43,6 +43,7 @@ const (
 	EngineReasonFIDO2               EngineReason = "fido2"
 	EngineReasonGSSAPI              EngineReason = "gssapi"
 	EngineReasonPKCS11              EngineReason = "pkcs11"
+	EngineReasonProxyCommand        EngineReason = "proxyCommand"
 	EngineReasonPlatformUnsupported EngineReason = "platformUnsupported"
 	EngineReasonMeshPeer            EngineReason = "meshPeer"
 )
@@ -54,7 +55,7 @@ func (r *EngineReason) UnmarshalJSON(data []byte) error {
 	}
 	switch v := EngineReason(raw); v {
 	case EngineReasonProxyJump, EngineReasonFIDO2, EngineReasonGSSAPI, EngineReasonPKCS11,
-		EngineReasonPlatformUnsupported, EngineReasonMeshPeer:
+		EngineReasonProxyCommand, EngineReasonPlatformUnsupported, EngineReasonMeshPeer:
 		*r = v
 		return nil
 	default:
@@ -91,13 +92,13 @@ func assessEngines(caps PlatformCaps, required []EngineReason, proxyUnsupported 
 	if !caps.OpenSSH {
 		options.OpenSSH.Reasons = []EngineReason{EngineReasonPlatformUnsupported}
 	}
-	if len(required) > 0 || proxyUnsupported {
+	if proxyUnsupported {
+		required = appendEngineReason(required, EngineReasonProxyCommand)
+	}
+	if len(required) > 0 {
 		options.SSHCore.Available = false
 		options.SSHCore.Reasons = required
 		options.Auto = AutomaticEngine{Engine: proto.EngineOpenSSH, Reasons: required}
-		if len(required) == 0 {
-			options.SSHCore.Reasons = []EngineReason{EngineReasonPlatformUnsupported}
-		}
 		if !caps.OpenSSH {
 			options.Auto.Reasons = appendEngineReason(required, EngineReasonPlatformUnsupported)
 		}
@@ -124,9 +125,6 @@ func (options EngineOptions) selectEngine(preference EnginePreference) (Automati
 			return AutomaticEngine{Engine: proto.EngineSSHCore, Reasons: options.SSHCore.Reasons}, nil
 		}
 		reasons := options.SSHCore.Reasons
-		if len(reasons) == 1 && reasons[0] == EngineReasonPlatformUnsupported {
-			return AutomaticEngine{}, opensshUnsupported(reasons)
-		}
 		return AutomaticEngine{}, APIError{Code: ErrCodeOpenSSHRequired, Stage: StageRoute,
 			Message: "target requires system OpenSSH", engineReasons: &reasons}
 	case EnginePreferOpenSSH:
@@ -149,6 +147,14 @@ func (options EngineOptions) selectEngine(preference EnginePreference) (Automati
 func opensshUnsupported(reasons []EngineReason) APIError {
 	return APIError{Code: ErrCodeOpenSSHUnsupported, Stage: StageRoute,
 		Message: ErrOpenSSHUnsupported.Error(), engineReasons: &reasons}
+}
+
+// MeshPeerKeyDeploymentError reports that a native Mesh peer has no SSH account.
+func MeshPeerKeyDeploymentError() APIError {
+	return APIError{
+		Code: ErrCodeInvalidRequest, Stage: StageRoute,
+		Message: "native Mesh peers do not use SSH public keys", engineReasons: &[]EngineReason{EngineReasonMeshPeer},
+	}
 }
 
 func detectOpenSSHFallback(ctx context.Context, t Target, sshCfg SSHConfigResult, mergedSSHConfigIdentities bool, jumpAliases []string, managed func(string) bool) []EngineReason {

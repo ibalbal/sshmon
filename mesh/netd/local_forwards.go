@@ -8,12 +8,13 @@ import (
 	"net"
 	"net/http"
 	"sort"
-	"sshmon/mesh/frame"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 )
 
@@ -27,6 +28,7 @@ type managedLocalForward struct {
 	ln         *net.TCPListener
 	ctx        context.Context
 	cancel     context.CancelFunc
+	standalone bool
 
 	activeConns atomic.Int32
 	bytesTX     atomic.Int64
@@ -89,8 +91,11 @@ type MeshForwardManager struct {
 	daemon   *Daemon
 	mu       sync.Mutex
 	forwards map[string]*managedLocalForward
-	seq      uint64
 }
+
+// The connection service can outlive an individual daemon after Mesh logout.
+// Forward IDs must remain unique across daemon instances in the same process.
+var meshForwardSequence atomic.Uint64
 
 func newMeshForwardManager(d *Daemon) *MeshForwardManager {
 	return &MeshForwardManager{
@@ -160,7 +165,7 @@ func (m *MeshForwardManager) List(peerNodeID string) []proto.LocalForwardStatus 
 	return out
 }
 
-func (m *MeshForwardManager) Start(peerNodeID string, remotePort, localPort int) (proto.LocalForwardStatus, error) {
+func (m *MeshForwardManager) start(ctx context.Context, peerNodeID string, remotePort, localPort int, standalone bool) (proto.LocalForwardStatus, error) {
 	if m == nil || m.daemon == nil {
 		return proto.LocalForwardStatus{}, errors.New("forward manager unavailable")
 	}
@@ -193,25 +198,31 @@ func (m *MeshForwardManager) Start(peerNodeID string, remotePort, localPort int)
 	}
 
 	m.mu.Lock()
-	for _, existing := range m.forwards {
-		if existing.peerNodeID == peerNodeID && existing.remotePort == remotePort && (localPort == 0 || existing.localPort == localPort) {
-			st := existing.status(m.daemon)
-			m.mu.Unlock()
-			return st, nil
+	defer m.mu.Unlock()
+	if err := m.daemon.ctx.Err(); err != nil {
+		return proto.LocalForwardStatus{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return proto.LocalForwardStatus{}, err
+	}
+	if standalone {
+		for _, existing := range m.forwards {
+			if existing.standalone && existing.peerNodeID == peerNodeID && existing.remotePort == remotePort && (localPort == 0 || existing.localPort == localPort) {
+				return existing.status(m.daemon), nil
+			}
 		}
 	}
-	m.mu.Unlock()
 
-	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: localPort})
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(localPort))
+	var listen net.ListenConfig
+	ln, err := listen.Listen(ctx, "tcp4", addr)
 	if err != nil {
-		return proto.LocalForwardStatus{}, fmt.Errorf("listen 127.0.0.1:%d: %w", localPort, err)
+		return proto.LocalForwardStatus{}, fmt.Errorf("listen %s: %w", addr, err)
 	}
 	boundAddr := ln.Addr().(*net.TCPAddr)
 	fCtx, fCancel := context.WithCancel(m.daemon.ctx)
 
-	m.mu.Lock()
-	m.seq++
-	fid := fmt.Sprintf("fwd-%d-%d", boundAddr.Port, m.seq)
+	fid := fmt.Sprintf("fwd-%d-%d", boundAddr.Port, meshForwardSequence.Add(1))
 	fwd := &managedLocalForward{
 		id:         fid,
 		peerNodeID: peerNodeID,
@@ -219,13 +230,13 @@ func (m *MeshForwardManager) Start(peerNodeID string, remotePort, localPort int)
 		remotePort: remotePort,
 		bindAddr:   boundAddr.String(),
 		createdAt:  time.Now().UTC(),
-		ln:         ln,
+		ln:         ln.(*net.TCPListener),
 		ctx:        fCtx,
 		cancel:     fCancel,
+		standalone: standalone,
 		conns:      make(map[uint64]io.Closer),
 	}
 	m.forwards[fid] = fwd
-	m.mu.Unlock()
 
 	go m.acceptLoop(fwd)
 	return fwd.status(m.daemon), nil
@@ -298,12 +309,10 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 		_ = localConn.Close()
 	}()
 
-	dialCtx, cancelDial := context.WithTimeout(fwd.ctx, 10*time.Second)
-	qstream, resp, err := m.daemon.OpenPeerStream(dialCtx, fwd.peerNodeID, proto.StreamOpenRequest{
+	qstream, resp, err := m.daemon.OpenPeerStream(fwd.ctx, fwd.peerNodeID, proto.StreamOpenRequest{
 		Kind:       proto.StreamLocalPort,
 		RemotePort: uint16(fwd.remotePort),
 	})
-	cancelDial()
 	if err != nil {
 		fwd.metaMu.Lock()
 		fwd.lastError = err.Error()
@@ -311,6 +320,11 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 		return
 	}
 	defer qstream.Close()
+	stopStream := context.AfterFunc(fwd.ctx, func() {
+		qstream.CancelRead(0)
+		qstream.CancelWrite(0)
+	})
+	defer stopStream()
 
 	fwd.metaMu.Lock()
 	fwd.lastLinkType = resp.LinkType
@@ -366,13 +380,17 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 }
 
 func (d *Daemon) StartLocalForward(peerNodeID string, remotePort, localPort int) (proto.LocalForwardStatus, error) {
+	return d.startLocalForward(d.ctx, peerNodeID, remotePort, localPort, true)
+}
+
+func (d *Daemon) startLocalForward(ctx context.Context, peerNodeID string, remotePort, localPort int, standalone bool) (proto.LocalForwardStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return proto.LocalForwardStatus{}, err
+	}
 	if d.IsHibernated() {
-		d.WakeOnDemand(d.ctx)
+		d.WakeOnDemand(ctx)
 	}
-	if d.forwardManager == nil {
-		d.forwardManager = newMeshForwardManager(d)
-	}
-	return d.forwardManager.Start(peerNodeID, remotePort, localPort)
+	return d.forwardManager.start(ctx, peerNodeID, remotePort, localPort, standalone)
 }
 
 func (d *Daemon) StopLocalForward(id string, localPort int) error {

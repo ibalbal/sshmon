@@ -293,6 +293,8 @@ type DialOptions struct {
 	// HostKeyCallback verifies each hop's server host key. Provided by
 	// mesh/conn.FileTrustStore; when nil sshcore fails closed with ErrHostKeyUnknown.
 	HostKeyCallback HostKeyCallbackFunc
+	// TrustAddress identifies the pin checked by HostKeyCallback for this connection.
+	TrustAddress func(ConnectionRequest) (host string, port int)
 	// ExternalSign invokes platform hardware crypto (e.g. Apple Secure Enclave or FIDO2 bridge).
 	ExternalSign ExternalSignFunc
 	// Broker handles interactive passphrase, password, 2FA/OTP, challenge, and externalSign prompts.

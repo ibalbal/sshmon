@@ -40,7 +40,12 @@ func (s *Service) handleEvict(w http.ResponseWriter, r *http.Request) {
 	}
 	evicted := s.pool.EvictIdle(id)
 	if s.masters != nil {
-		evicted += s.masters.Evict(id)
+		count, err := s.masters.Evict(r.Context(), id)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		evicted += count
 	}
 	writeJSON(w, http.StatusOK, conn.EvictResponse{OK: true, ServerID: id, Evicted: evicted})
 }

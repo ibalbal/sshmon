@@ -106,7 +106,8 @@ func (s *Service) handleForwardStatuses(w http.ResponseWriter, r *http.Request) 
 	if !ok || !requireNoBody(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, s.forwardStatuses(q.Get("serverId")))
+	result, err := s.forwardStatuses(r.Context(), q.Get("serverId"))
+	writeMaintenanceResult(w, result, err, nil)
 }
 
 func (s *Service) handleSyncForwards(w http.ResponseWriter, r *http.Request) {

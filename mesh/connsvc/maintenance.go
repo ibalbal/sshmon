@@ -3,87 +3,133 @@ package connsvc
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
 )
 
-func (s *Service) testTarget(ctx context.Context, sid string, target conn.Target, interactive bool) (conn.TestResponse, error) {
+type maintenanceBackend struct {
+	test     func(context.Context, string, bool) (sshcore.ProbeReport, *proto.RouteInfo, error)
+	deploy   func(context.Context, string, string, bool) (conn.DeployKeyResponse, error)
+	forwards func(string) forwardRoute
+}
+
+// maintenance selects the backend once for all maintenance operations.
+func (s *Service) maintenance(ctx context.Context, target conn.Target) (conn.RoutePlan, maintenanceBackend, error) {
 	plan, err := s.planner.Plan(ctx, target)
-	result := conn.TestResponse{EngineReasons: append([]conn.EngineReason{}, plan.EngineReasons...)}
-	if err == nil && plan.Candidates[0].Engine == proto.EngineOpenSSH {
-		result.Engine = proto.EngineOpenSSH
-		result.ProbeReport, err = s.testOpenSSH(ctx, sid, plan, interactive)
-		return result, err
+	if err != nil {
+		return plan, maintenanceBackend{}, err
 	}
+
+	step := plan.Candidates[0]
+	switch step.Engine {
+	case proto.EngineSSHCore:
+		return plan, s.sshCoreMaintenance(plan.ConnectionRequest(step)), nil
+	case proto.EngineOpenSSH:
+		return plan, maintenanceBackend{
+			test: func(ctx context.Context, sid string, interactive bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
+				return s.testOpenSSH(ctx, sid, plan, interactive)
+			},
+			deploy: func(ctx context.Context, sid, key string, interactive bool) (conn.DeployKeyResponse, error) {
+				return s.deployOpenSSH(ctx, sid, plan, key, interactive)
+			},
+			forwards: func(serverID string) forwardRoute {
+				return s.openSSHForwardRoute(serverID, plan)
+			},
+		}, nil
+	case proto.EngineNetd:
+		return plan, maintenanceBackend{
+			test: func(ctx context.Context, _ string, _ bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
+				return s.testMeshPeer(ctx, plan.Target.PeerNodeID)
+			},
+			deploy: func(context.Context, string, string, bool) (conn.DeployKeyResponse, error) {
+				return conn.DeployKeyResponse{}, conn.MeshPeerKeyDeploymentError()
+			},
+			forwards: func(serverID string) forwardRoute {
+				return s.meshForwardRoute(serverID, plan.Target.PeerNodeID)
+			},
+		}, nil
+	default:
+		return plan, maintenanceBackend{}, invalidRequest("local sessions have no remote maintenance target")
+	}
+}
+
+func (s *Service) sshCoreMaintenance(req sshcore.ConnectionRequest) maintenanceBackend {
+	return maintenanceBackend{
+		test: func(ctx context.Context, sid string, _ bool) (sshcore.ProbeReport, *proto.RouteInfo, error) {
+			report, cause := sshcore.ProbePooledConnection(ctx, s.pool, req, s.dialOptions(req, sid))
+			return report, nil, cause
+		},
+		deploy: func(ctx context.Context, sid, key string, _ bool) (conn.DeployKeyResponse, error) {
+			return sshcore.DeployPublicKeyWithPool(ctx, s.pool, req, key, s.dialOptions(req, sid))
+		},
+		forwards: func(serverID string) forwardRoute {
+			return s.sshCoreForwardRoute(serverID, req)
+		},
+	}
+}
+
+func (s *Service) testTarget(ctx context.Context, sid string, target conn.Target, interactive bool) (conn.TestResponse, error) {
 	defer s.prompts.CancelSession(sid)
+	plan, backend, err := s.maintenance(ctx, target)
+	result := conn.TestResponse{EngineReasons: append([]conn.EngineReason{}, plan.EngineReasons...)}
 	if errors.Is(err, conn.ErrRouteUnavailable) {
-		message := conn.SanitizeErrorMessage(err.Error())
-		result.ProbeReport = sshcore.ProbeReport{
-			FailedStage:          "route",
-			Error:                message,
-			AvailableAuthMethods: []string{},
-			Stages: []sshcore.ProbeStage{{
-				Name: "route", Label: "路由规划", Status: "failed", Detail: message,
-			}},
+		result.ProbeReport = failedProbe("route", "路由规划", err)
+		if slices.Contains(plan.EngineReasons, conn.EngineReasonMeshPeer) {
+			result.Engine = proto.EngineNetd
 		}
+		sanitizeProbe(&result.ProbeReport, targetSecrets(target))
 		return result, nil
 	}
 	if err != nil {
 		return conn.TestResponse{}, err
 	}
-	req, err := sshMaintenanceRequest(plan)
-	if err != nil {
-		return conn.TestResponse{}, err
+	result.Engine = plan.Candidates[0].Engine
+	report, route, cause := backend.test(ctx, sid, interactive)
+	if cause != nil && report.Stages == nil {
+		return conn.TestResponse{}, cause
 	}
-	report, cause := sshcore.ProbeConnection(ctx, req, s.dialOptions(req, sid))
-	secrets := targetSecrets(plan.Target)
+	result.ProbeReport, result.Route = report, route
+	sanitizeProbe(&result.ProbeReport, targetSecrets(plan.Target))
+	return result, interactionError(cause, &plan.Target, interactive)
+}
+
+func failedProbe(stage, label string, err error) sshcore.ProbeReport {
+	return sshcore.ProbeReport{
+		FailedStage: stage, Error: err.Error(), AvailableAuthMethods: []string{},
+		Stages: []sshcore.ProbeStage{{Name: stage, Label: label, Status: "failed", Detail: err.Error()}},
+	}
+}
+
+func sanitizeProbe(report *sshcore.ProbeReport, secrets []string) {
 	report.Error = conn.SanitizeErrorMessage(report.Error, secrets...)
 	report.ServerVersion = conn.SanitizeErrorMessage(report.ServerVersion, secrets...)
 	report.RemoteSystemSummary = conn.SanitizeErrorMessage(report.RemoteSystemSummary, secrets...)
 	for i := range report.Stages {
 		report.Stages[i].Detail = conn.SanitizeErrorMessage(report.Stages[i].Detail, secrets...)
 	}
-	result.Engine = proto.EngineSSHCore
-	result.ProbeReport = report
-	return result, interactionError(cause, &plan.Target, interactive)
 }
 
 func (s *Service) deployTarget(ctx context.Context, sid string, target conn.Target, publicKey string, interactive bool) (conn.DeployKeyResponse, error) {
-	plan, err := s.planner.Plan(ctx, target)
-	if err == nil && plan.Candidates[0].Engine == proto.EngineOpenSSH {
-		return s.deployOpenSSH(ctx, sid, plan, publicKey, interactive)
-	}
 	defer s.prompts.CancelSession(sid)
+	plan, backend, err := s.maintenance(ctx, target)
 	if errors.Is(err, conn.ErrRouteUnavailable) {
-		return conn.DeployKeyResponse{Message: conn.SanitizeErrorMessage(err.Error())}, nil
-	}
-	if err != nil {
-		return conn.DeployKeyResponse{}, err
-	}
-	req, err := sshMaintenanceRequest(plan)
-	if err != nil {
-		return conn.DeployKeyResponse{}, err
-	}
-	result, cause := sshcore.DeployPublicKeyWithPool(ctx, s.pool, req, publicKey, s.dialOptions(req, sid))
-	result.Message = conn.SanitizeErrorMessage(result.Message, targetSecrets(plan.Target)...)
-	return result, interactionError(cause, &plan.Target, interactive)
-}
-
-func sshMaintenanceRequest(plan conn.RoutePlan) (sshcore.ConnectionRequest, error) {
-	step := plan.Candidates[0]
-	switch step.Engine {
-	case proto.EngineSSHCore:
-		return plan.ConnectionRequest(step), nil
-	case proto.EngineOpenSSH:
-		return sshcore.ConnectionRequest{}, conn.APIError{
-			Code: conn.ErrCodeOpenSSHUnsupported, Message: "SSH port forwarding is unavailable with OpenSSH", Stage: conn.StageRoute,
+		if slices.Contains(plan.EngineReasons, conn.EngineReasonMeshPeer) {
+			return conn.DeployKeyResponse{}, conn.MeshPeerKeyDeploymentError()
 		}
-	default:
-		return sshcore.ConnectionRequest{}, invalidRequest("operation requires an SSH server")
+		return conn.DeployKeyResponse{Message: conn.SanitizeErrorMessage(err.Error(), targetSecrets(target)...)}, nil
 	}
+	if err != nil {
+		return conn.DeployKeyResponse{}, err
+	}
+	result, cause := backend.deploy(ctx, sid, publicKey, interactive)
+	result.Message = conn.SanitizeErrorMessage(result.Message, targetSecrets(plan.Target)...)
+	if cause != nil && result == (conn.DeployKeyResponse{}) {
+		return result, cause
+	}
+	return result, interactionError(cause, &plan.Target, interactive)
 }
 
 func agentSockets() conn.AgentsResponse {
@@ -92,66 +138,4 @@ func agentSockets() conn.AgentsResponse {
 		agents = []sshcore.AgentSocketCandidate{}
 	}
 	return conn.AgentsResponse{OK: true, Agents: agents}
-}
-
-func (s *Service) syncForwards(ctx context.Context, sid string, request conn.ForwardsSyncRequest, interactive bool) (conn.ForwardsSyncResponse, error) {
-	serverID := strings.TrimSpace(request.ServerID)
-	if serverID == "" {
-		return conn.ForwardsSyncResponse{}, invalidRequest("serverId is required")
-	}
-	defer s.prompts.CancelSession(sid)
-
-	result := conn.ForwardsSyncResponse{ServerID: serverID}
-	var req *sshcore.ConnectionRequest
-	var opts sshcore.DialOptions
-	target := request.Target
-	if target != nil {
-		resolved := *target
-		if strings.TrimSpace(resolved.ServerID) == "" {
-			resolved.ServerID = serverID
-		}
-		plan, err := s.planner.Plan(ctx, resolved)
-		if errors.Is(err, conn.ErrRouteUnavailable) {
-			result.Statuses = []sshcore.PortForwardStatus{}
-			result.Error = conn.SanitizeErrorMessage(err.Error())
-			return result, nil
-		}
-		if err != nil {
-			return conn.ForwardsSyncResponse{}, err
-		}
-		planned, err := sshMaintenanceRequest(plan)
-		if err != nil {
-			return conn.ForwardsSyncResponse{}, err
-		}
-		req, opts, target = &planned, s.dialOptions(planned, sid), &plan.Target
-	}
-
-	statuses, cause := s.forwards.SyncForwards(ctx, serverID, req, request.Rules, opts)
-	var secrets []string
-	if target != nil {
-		secrets = targetSecrets(*target)
-	}
-	result.OK = cause == nil
-	result.Statuses = sanitizeForwardStatuses(statuses, secrets)
-	if cause != nil {
-		result.Error = conn.SanitizeErrorMessage(cause.Error(), secrets...)
-	}
-	return result, interactionError(cause, target, interactive)
-}
-
-func (s *Service) forwardStatuses(serverID string) conn.ForwardsStatusResponse {
-	serverID = strings.TrimSpace(serverID)
-	return conn.ForwardsStatusResponse{
-		OK: true, ServerID: serverID, Statuses: sanitizeForwardStatuses(s.forwards.ListForwards(serverID), nil),
-	}
-}
-
-func sanitizeForwardStatuses(statuses []sshcore.PortForwardStatus, secrets []string) []sshcore.PortForwardStatus {
-	if statuses == nil {
-		return []sshcore.PortForwardStatus{}
-	}
-	for i := range statuses {
-		statuses[i].Error = conn.SanitizeErrorMessage(statuses[i].Error, secrets...)
-	}
-	return statuses
 }

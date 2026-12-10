@@ -81,7 +81,8 @@ func NewForwardManager(pool *Pool, policy ForwardReconnectPolicy) *ForwardManage
 	}
 }
 
-func normalizeForwardRule(rule PortForwardRule) (PortForwardRule, error) {
+// NormalizeForwardRule validates a rule and applies the shared forwarding defaults.
+func NormalizeForwardRule(rule PortForwardRule) (PortForwardRule, error) {
 	r := rule
 	r.ID = strings.TrimSpace(r.ID)
 	r.Label = strings.TrimSpace(r.Label)
@@ -160,7 +161,8 @@ func normalizeForwardRule(rule PortForwardRule) (PortForwardRule, error) {
 	return r, nil
 }
 
-func rulesEquivalent(a, b PortForwardRule) bool {
+// ForwardRulesEquivalent compares the listener and destination of normalized rules.
+func ForwardRulesEquivalent(a, b PortForwardRule) bool {
 	return a.ID == b.ID &&
 		a.Kind == b.Kind &&
 		a.BindHost == b.BindHost &&
@@ -388,8 +390,8 @@ func (m *ForwardManager) SyncForwards(
 			toStop = append(toStop, existing)
 			continue
 		}
-		norm, err := normalizeForwardRule(want)
-		if err != nil || !rulesEquivalent(existing.rule, norm) ||
+		norm, err := NormalizeForwardRule(want)
+		if err != nil || !ForwardRulesEquivalent(existing.rule, norm) ||
 			existing.status().State != ForwardStateActive || (startWatch && isRemoteBoundRule(norm)) {
 			delete(sf.entries, id)
 			toStop = append(toStop, existing)
@@ -421,8 +423,8 @@ func (m *ForwardManager) SyncForwards(
 		}
 		existing := sf.entries[rid]
 		m.mu.Unlock()
-		norm, ruleErr := normalizeForwardRule(rawRule)
-		if ruleErr == nil && existing != nil && existing.status().State == ForwardStateActive && rulesEquivalent(existing.rule, norm) {
+		norm, ruleErr := NormalizeForwardRule(rawRule)
+		if ruleErr == nil && existing != nil && existing.status().State == ForwardStateActive && ForwardRulesEquivalent(existing.rule, norm) {
 			statuses = append(statuses, existing.status())
 			continue
 		}

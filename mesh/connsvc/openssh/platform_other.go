@@ -16,6 +16,10 @@ func detachDialHelper() error {
 	return errors.New("OpenSSH helper processes are unavailable on this platform")
 }
 
+func watchControlDirectory(string) (controlDirectoryWatch, error) {
+	return nil, errors.New("OpenSSH hosting is unavailable on this platform")
+}
+
 func verifyPeer(int, int) error {
 	return errors.New("OpenSSH helper peer verification is unavailable on this platform")
 }
