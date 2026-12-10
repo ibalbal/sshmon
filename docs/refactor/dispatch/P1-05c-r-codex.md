@@ -1,6 +1,6 @@
 你是 Codex，执行 AirTTY 重构任务 **P1-05 5c-r：P1-03h 与 5c-1 审查返工，并清理之前遗留的欠账**。
 
-**执行方说明**：本步获准修改 `mesh/**`、`Packages/SSHMonKit/**`、`App/macOS/**`、`App/Tests/**`。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。工作区里有 P1-03h 和 5c-1 未提交的改动（已经审查，主体通过），在它们的基础上修改。不要 commit。
+**执行方说明**：本步获准修改 `mesh/**`、`Packages/SSHMonKit/**`、`App/macOS/**`、`App/Tests/**`。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。P1-03h 和 5c-1 已审查并提交（HEAD 8e08338），工作区是干净的。不要 commit。
 产品尚无正式用户：不兼容旧版本，旧写法直接删除。
 
 **并行执行**：下面 G 组（Go）和 S 组（Swift）的文件互不重叠，按 AGENTS.md 拆给子 agent 并行；E 项同时涉及 Go 和 Swift，由主 agent 先定好 Go 接口，子 agent 只读不改。
