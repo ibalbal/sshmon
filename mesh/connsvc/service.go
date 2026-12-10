@@ -1,0 +1,178 @@
+// Package connsvc serves the AirTTY connection management API for daemon and
+// in-process hosts.
+package connsvc
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/connsvc/openssh"
+	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
+	"sshmon/mesh/sshcore"
+)
+
+// Hooks supplies the host capabilities and persistence used by Service.
+// Mesh hooks may be nil on hosts without a Mesh session.
+type Hooks struct {
+	StateDir        string
+	Caps            conn.PlatformCaps
+	SSHConfig       conn.SSHConfigResolver
+	SelfNodeID      func() string
+	PeerLookup      func(peerID string) (conn.PeerRouteState, bool)
+	DialPeerSubnet  func(ctx context.Context, peerID, addr string) (net.Conn, error)
+	DialPeerHostSSH func(ctx context.Context, peerID string) (net.Conn, error)
+	DialTCP         func(ctx context.Context, network, addr string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error)
+	// OpenPeerStream returns a classified error for any rejected or failed open.
+	// Its transport also classifies read and write failures and preserves EOF.
+	// A PEER_SFTP transport implements CloseWrite for half-closed transfers.
+	OpenPeerStream         func(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error)
+	PeerStreamRoute        func(peerID string, stream io.ReadWriteCloser, response proto.StreamOpenResponse) proto.RouteInfo
+	WatchPeerStreamUpgrade func(peerID string, stream io.ReadWriteCloser) (<-chan struct{}, func())
+	LocalPTYCaller         func() (ptyhost.Caller, error)
+	PTYHost                *ptyhost.Host
+	Executable             string
+	ControlSocket          string
+}
+
+// Service owns the shared connection runtime. Hosts own authentication of the
+// transport and the lifetime of resources passed in Hooks.
+type Service struct {
+	hooks     Hooks
+	prefs     *preferenceStore
+	pool      *sshcore.Pool
+	forwards  *sshcore.ForwardManager
+	prompts   *conn.Broker
+	trust     *conn.FileTrustStore
+	dialer    *conn.NetDialer
+	planner   *conn.RoutePlanner
+	lifecycle *conn.SessionLifecycle
+	events    *eventHub
+	handler   http.Handler
+	masters   *openssh.MasterManager
+	masterErr error
+
+	ctx       context.Context
+	cancel    context.CancelFunc
+	closeOnce sync.Once
+
+	mu       sync.Mutex
+	sessions map[string]*session
+	tickets  map[string]*ticket
+	helpers  map[[32]byte]*helperGrant
+	sshWork  sync.WaitGroup
+	now      func() time.Time
+}
+
+// New creates the connection runtime and its management handler.
+func New(h Hooks) (*Service, error) {
+	var trustPath string
+	var opts []conn.TrustStoreOption
+	if dir := strings.TrimSpace(h.StateDir); dir != "" {
+		trustPath = filepath.Join(dir, "known_hosts")
+		opts = append(opts, conn.WithLegacyJSONPath(filepath.Join(dir, "known_hosts.json")))
+	} else {
+		opts = append(opts, conn.WithUserKnownHostsPath(""))
+	}
+	trust, err := conn.NewFileTrustStore(trustPath, opts...)
+	if err != nil {
+		return nil, err
+	}
+	prefs, err := newPreferenceStore(strings.TrimSpace(h.StateDir), h.Caps.BypassTUN)
+	if err != nil {
+		return nil, err
+	}
+	if h.Caps.OpenSSH && h.SSHConfig == nil {
+		h.SSHConfig = conn.NewOpenSSHConfigResolver()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	pool := sshcore.NewPool()
+	lifecycle := conn.NewLifecycle(conn.LifecycleConfig{
+		OnSleep: func() { pool.SetKeepalivePaused(true) },
+		OnWake: func() {
+			pool.SetKeepalivePaused(false)
+			pool.TriggerProbeNow()
+		},
+		OnNetworkChanged: pool.TriggerProbeNow,
+	})
+	s := &Service{
+		hooks: h, prefs: prefs, pool: pool, trust: trust, lifecycle: lifecycle,
+		forwards: sshcore.NewForwardManager(pool, lifecycle.ForwardReconnectPolicy()),
+		prompts:  conn.NewPromptBroker(),
+		dialer: conn.NewNetDialer(conn.NetDialerConfig{
+			MeshSubnet: h.DialPeerSubnet, MeshHostSSH: h.DialPeerHostSSH, TCP: h.DialTCP,
+		}),
+		ctx: ctx, cancel: cancel, now: time.Now,
+		sessions: make(map[string]*session),
+		tickets:  make(map[string]*ticket),
+		helpers:  make(map[[32]byte]*helperGrant),
+	}
+	s.initOpenSSH()
+	s.planner = conn.NewPlanner(conn.PlannerConfig{
+		Caps: h.Caps, SSHConfig: h.SSHConfig, SelfNodeID: h.SelfNodeID,
+		PeerLookup: h.PeerLookup, Preferences: s.Preferences,
+	})
+	s.events = newEventHub(s.prompts, s.lifecycle)
+	s.handler = s.managementHandler()
+	return s, nil
+}
+
+// Close stops requests, pending tickets, sessions, and connection resources.
+func (s *Service) Close() {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.events.Close()
+		s.mu.Lock()
+		sessions := s.sessions
+		for _, t := range s.tickets {
+			t.timer.Stop()
+		}
+		clear(s.tickets)
+		s.sessions = nil
+		s.mu.Unlock()
+
+		for _, entry := range sessions {
+			if entry.close != nil {
+				entry.close()
+			}
+		}
+		s.sshWork.Wait()
+		if s.masters != nil {
+			s.masters.Close()
+		}
+		s.prompts.Close()
+		s.lifecycle.Close()
+		s.forwards.CloseAll()
+		s.pool.Close()
+	})
+}
+
+// Handler returns the management API, mounted at /v1/conn/ by the host.
+func (s *Service) Handler() http.Handler { return s.handler }
+
+// NotifyEnvironment forwards host power and network events to active connections.
+func (s *Service) NotifyEnvironment(event conn.EnvEvent) {
+	s.lifecycle.NotifyEnvironment(event)
+}
+
+func (s *Service) dialOptions(req sshcore.ConnectionRequest, sid string) sshcore.DialOptions {
+	opts := sshcore.DialOptions{Transport: s.dialer.Transport()}
+	var broker conn.PromptBroker
+	sid = strings.TrimSpace(sid)
+	if sid != "" {
+		broker = s.prompts
+		opts.Broker = s.prompts
+		opts.PromptSessionID = sid
+	}
+	opts.HostKeyCallback = s.trust.HostKeyCallbackForRequest(req, broker, sid, sid != "")
+	return opts
+}

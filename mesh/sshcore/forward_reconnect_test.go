@@ -60,13 +60,20 @@ func waitAttempt(t *testing.T, ch <-chan int, desc string) {
 	}
 }
 
+func testForwardReconnectPolicy() ForwardReconnectPolicy {
+	return ForwardReconnectPolicy{
+		BackoffDelay: func(int) time.Duration { return time.Second },
+		StableReset:  time.Second,
+	}
+}
+
 func startForwardReconnectFixture(t *testing.T, vnet *memNet, serverID string, policy ForwardReconnectPolicy, transport TransportFunc, hostKey HostKeyCallbackFunc) (*testSSHServer, *ForwardManager) {
 	t.Helper()
 	srv := startTestSSHServer(t, vnet, "ops", "secret", "", nil)
 	host, port := srv.addr()
 	pool := NewPool()
 	t.Cleanup(pool.Close)
-	fm := NewForwardManager(pool, WithForwardReconnectPolicy(policy))
+	fm := NewForwardManager(pool, policy)
 	fm.LocalListen = vnet.Listen
 	t.Cleanup(fm.CloseAll)
 	if transport == nil {
@@ -83,21 +90,28 @@ func startForwardReconnectFixture(t *testing.T, vnet *memNet, serverID string, p
 	return srv, fm
 }
 
-func TestForwardReconnectPolicyDefaults(t *testing.T) {
-	want := []time.Duration{time.Second, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 16 * time.Second}
-	for _, fm := range []*ForwardManager{NewForwardManager(nil), NewForwardManager(nil, WithForwardReconnectPolicy(ForwardReconnectPolicy{}))} {
-		if got := fm.stableReset(); got != 30*time.Second {
-			t.Fatalf("stableReset() = %v, want 30s", got)
-		}
-		for attempt, wantDelay := range want {
-			if got := fm.backoffDelay(attempt); got != wantDelay {
-				t.Fatalf("backoffDelay(%d) = %v, want %v", attempt, got, wantDelay)
-			}
-		}
+func TestForwardReconnectPolicyRequired(t *testing.T) {
+	valid := testForwardReconnectPolicy()
+	for _, tc := range []struct {
+		name   string
+		policy ForwardReconnectPolicy
+	}{
+		{"missing backoff", ForwardReconnectPolicy{StableReset: valid.StableReset}},
+		{"missing stable reset", ForwardReconnectPolicy{BackoffDelay: valid.BackoffDelay}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("NewForwardManager accepted %s", tc.name)
+				}
+			}()
+			NewForwardManager(nil, tc.policy)
+		})
 	}
-	clamped := NewForwardManager(nil, WithForwardReconnectPolicy(ForwardReconnectPolicy{
+	clamped := NewForwardManager(nil, ForwardReconnectPolicy{
 		BackoffDelay: func(int) time.Duration { return -5 * time.Second },
-	}))
+		StableReset:  valid.StableReset,
+	})
 	if got := clamped.backoffDelay(1); got != 0 {
 		t.Fatalf("negative backoffDelay = %v, want 0", got)
 	}
@@ -161,7 +175,8 @@ func TestForwardReconnectSleepPauseAndWakeNetworkChanged(t *testing.T) {
 			attemptCh <- attempt
 			return time.Duration(delayNs.Load())
 		},
-		EnvState: env.state,
+		StableReset: time.Second,
+		EnvState:    env.state,
 	}
 	srv, fm := startForwardReconnectFixture(t, newMemNet(), "srv-env", policy, nil, nil)
 
@@ -227,7 +242,10 @@ func TestForwardReconnectStopsOnAuthAndHostKeyFailures(t *testing.T) {
 				}
 				return nil
 			}
-			policy := ForwardReconnectPolicy{BackoffDelay: func(int) time.Duration { return 15 * time.Millisecond }}
+			policy := ForwardReconnectPolicy{
+				BackoffDelay: func(int) time.Duration { return 15 * time.Millisecond },
+				StableReset:  time.Second,
+			}
 			srvOK, fm := startForwardReconnectFixture(t, vnet, sid, policy, transport, hostKey)
 			failReconnect.Store(true)
 			srvOK.dropAllConnections()

@@ -337,7 +337,7 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 
-	fm := NewForwardManager(pool, WithForwardReconnectPolicy(ForwardReconnectPolicy{
+	fm := NewForwardManager(pool, ForwardReconnectPolicy{
 		BackoffDelay: func(attempt int) time.Duration {
 			switch attempt {
 			case 1:
@@ -348,7 +348,8 @@ func TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal(t *testing.T) {
 				return 120 * time.Millisecond
 			}
 		},
-	}))
+		StableReset: 30 * time.Second,
+	})
 	fm.LocalListen = func(network, address string) (net.Listener, error) {
 		if network == "unix" {
 			return listenUnixMem(address)

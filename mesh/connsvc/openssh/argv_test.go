@@ -1,0 +1,222 @@
+//go:build (darwin && !ios) || linux
+
+package openssh
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/sshcore"
+)
+
+func TestControlDirectoryLengthAndOwner(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "at-unit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	long := filepath.Join(dir, strings.Repeat("z", unixSocketPathBytes))
+	world := filepath.Join(dir, "unsafe")
+	if err := os.Mkdir(world, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	usable := filepath.Join(dir, "good")
+	got, err := chooseControlDirectory([]string{long, world, link, usable})
+	if err != nil || got != usable {
+		t.Fatalf("control directory = %q, %v, want %q", got, err, usable)
+	}
+	if err := checkPrivateDirectory(got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(long); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oversized directory unexpectedly created: %v", err)
+	}
+}
+
+func prepareTestManager(t *testing.T, binary string) (*MasterManager, Options) {
+	t.Helper()
+	dir := t.TempDir()
+	m, err := NewMasterManager(binary, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		m.Close()
+		if filepath.Dir(m.dir) != dir {
+			_ = os.RemoveAll(m.dir)
+		}
+	})
+	trust, err := conn.NewFileTrustStore(filepath.Join(dir, "App Hosts %test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{
+		Target: conn.Target{ServerID: "fixture", Host: "EXAMPLE.com", Port: 2222, Username: "fixture"},
+		Trust:  trust,
+		Helper: HelperEnv{Executable: "/tmp/test's % netd", Socket: "/tmp/test.sock", Token: "session-only"},
+	}
+	return m, opts
+}
+
+func TestBuildArgumentsAndEnvironment(t *testing.T) {
+	m, opts := prepareTestManager(t, "/usr/bin/ssh")
+	opts.Target.Host = "-oDangerous"
+	opts.Target.Username = "-lnot-an-option"
+	opts.Target.IdentityFiles = []string{"/tmp/private key", "/tmp/private key"}
+	t.Setenv("SSHMON_CONTROL_TOKEN", "control")
+	t.Setenv("AIRTTY_CONTROL_TOKEN", "control")
+	t.Setenv("LC_ALL", "local")
+
+	for _, indiv := range []struct {
+		mode   Mode
+		suffix []string
+	}{
+		{Script, []string{"-T", "--", opts.Target.Host, "LC_ALL=C sh -s"}},
+		{PTY, []string{"-tt", "-o", "SetEnv=COLORTERM=truecolor", "--", opts.Target.Host}},
+		{SFTP, []string{"-T", "-s", "--", opts.Target.Host, "sftp"}},
+	} {
+		opts.Mode = indiv.mode
+		inv, err := m.Prepare(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer inv.Cleanup()
+		if got := inv.Args[len(inv.Args)-len(indiv.suffix):]; !slices.Equal(got, indiv.suffix) {
+			t.Fatalf("arguments end with %q, want %q", got, indiv.suffix)
+		}
+		if !slices.Contains(inv.Args, "-lnot-an-option") || !slices.Contains(inv.Args, "ControlMaster=auto") ||
+			!slices.Contains(inv.Args, "ControlPersist=600") ||
+			!slices.Contains(inv.Args, "ProxyCommand='/tmp/test'\\''s %% netd' direct-dial %h %p") {
+			t.Fatalf("bad options: %q", inv.Args)
+		}
+		env := inv.Environment("xterm-256color")
+		if !slices.Contains(env, "LC_ALL=C") || !slices.Contains(env, "AIRTTY_HELPER_TOKEN=session-only") ||
+			slices.ContainsFunc(env, func(v string) bool { return strings.Contains(v, "CONTROL_TOKEN=") }) {
+			t.Fatal("helper or locale missing, or control credentials inherited")
+		}
+		inv.Cleanup()
+		if len(inv.ControlSocket)+controlSuffixBytes >= unixSocketPathBytes {
+			t.Fatalf("ControlSocket too long: %q", inv.ControlSocket)
+		}
+	}
+	opts.Target.Host = "server;touch file"
+	if _, err := m.Prepare(context.Background(), opts); !errors.Is(err, conn.ErrInvalidTarget) {
+		t.Fatalf("metacharacter-bearing proxy host accepted: %v", err)
+	}
+}
+
+func TestExpandedControlPathMatchesOpenSSH(t *testing.T) {
+	ssh := testOpenSSH(t)
+	m, opts := prepareTestManager(t, ssh)
+	for _, mode := range []Mode{Script, PTY, SFTP, Command} {
+		opts.Mode = mode
+		inv, err := m.Prepare(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(ssh, append([]string{"-G"}, inv.Args...)...).CombinedOutput()
+		inv.Cleanup()
+		if err != nil {
+			t.Fatalf("ssh -G (mode %d): %v\n%s", mode, err, out)
+		}
+		if want := "controlpath " + inv.ControlSocket + "\n"; !strings.Contains(string(out), want) {
+			t.Fatalf("ssh expansion did not include %q\n%s", want, out)
+		}
+	}
+}
+
+func TestControlPathSeparatesIdentityFiles(t *testing.T) {
+	m, opts := prepareTestManager(t, "/usr/bin/ssh")
+	prepare := func(path string) Invocation {
+		t.Helper()
+		opts.Target.IdentityFiles = []string{path}
+		inv, err := m.Prepare(context.Background(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv.Cleanup()
+		if !isHex(filepath.Base(inv.ControlSocket), controlHashBytes) ||
+			!slices.Contains(inv.Args, "ControlPath="+configLiteral(inv.ControlSocket)) {
+			t.Fatalf("invalid explicit ControlPath: %q, args %q", inv.ControlSocket, inv.Args)
+		}
+		return inv
+	}
+	first := prepare("/tmp/first.key")
+	second := prepare("/tmp/second.key")
+	repeated := prepare("/tmp/first.key")
+	if first.ControlSocket == second.ControlSocket || first.ControlSocket != repeated.ControlSocket {
+		t.Fatalf("control sockets: first %q, second %q, repeated %q",
+			first.ControlSocket, second.ControlSocket, repeated.ControlSocket)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	initial, release, err := m.Acquire(ctx, first.ControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	other, releaseOther, err := m.Acquire(ctx, second.ControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseOther()
+	if initial == other {
+		t.Fatal("distinct identity files acquired the same master")
+	}
+}
+
+func TestPrepareJumpStartsNetdOnlyAtFirstHop(t *testing.T) {
+	m, opts := prepareTestManager(t, "/usr/bin/ssh")
+	opts.Target.JumpChain = []sshcore.JumpConfig{
+		{Host: "198.51.100.1", Port: 2223, Username: "first"},
+		{Host: "198.51.100.2", Username: "second"},
+	}
+	opts.JumpAliases = []string{"first-alias", "second-alias"}
+	inv, err := m.Prepare(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inv.Cleanup()
+	stages, err := filepath.Glob(filepath.Join(m.dir, "stage-*"))
+	if err != nil || len(stages) != 1 {
+		t.Fatalf("stages = %q, %v", stages, err)
+	}
+	first, err := os.ReadFile(filepath.Join(stages[0], "hop-0.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := os.ReadFile(filepath.Join(stages[0], "hop-1.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(first), "direct-dial %h %p") || !strings.Contains(string(first), "'198.51.100.2:22'") ||
+		strings.Contains(string(second), "direct-dial") || !strings.Contains(string(second), "'EXAMPLE.com:2222'") ||
+		strings.Contains(string(first)+string(second), opts.Helper.Token) {
+		t.Fatalf("jump wrappers unexpected:\n%s\n%s", first, second)
+	}
+	inv.Cleanup()
+	if _, err := os.Stat(stages[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged jump files remain: %v", err)
+	}
+}
+
+func testOpenSSH(t *testing.T) string {
+	t.Helper()
+	binary := conn.NewOpenSSHConfigResolver().Executable()
+	if _, err := os.Stat(binary); err != nil {
+		t.Skipf("local OpenSSH unavailable: %v", err)
+	}
+	return binary
+}

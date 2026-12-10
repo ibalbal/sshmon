@@ -175,75 +175,81 @@ func DeployPublicKey(ctx context.Context, req ConnectionRequest, publicKeyLine s
 
 // DeployPublicKeyWithPool deploys a public key reusing pool when provided (or dialing standalone when nil).
 func DeployPublicKeyWithPool(ctx context.Context, pool *Pool, req ConnectionRequest, publicKeyLine string, opts DialOptions) (DeployKeyResult, error) {
+	return DeployPublicKeyWithCommand(publicKeyLine, func(command, input string) (string, error) {
+		var client *ssh.Client
+		if pool != nil {
+			pc, err := pool.Acquire(ctx, req, opts)
+			if err != nil {
+				return "", err
+			}
+			defer pc.Release()
+			client = pc.Client()
+		} else {
+			dialed, err := dialSSHClient(ctx, req, opts)
+			if err != nil {
+				return "", err
+			}
+			defer dialed.closeAll()
+			client = dialed.client
+		}
+		return runDeploySSHCommand(ctx, client, command, input)
+	})
+}
+
+// DeployPublicKeyWithCommand shares key validation, script and result handling
+// with engines that run remote commands using a different transport.
+func DeployPublicKeyWithCommand(publicKeyLine string, run func(command, input string) (string, error)) (DeployKeyResult, error) {
 	cleanLine, fp, err := ValidateAuthorizedKeyLine(publicKeyLine)
 	if err != nil {
+		return DeployKeyResult{Fingerprint: fp, Message: err.Error()}, err
+	}
+	// Keep the script a single shell argument, including its printf quotes
+	// and backslash escapes.
+	script := strings.ReplaceAll(deployAuthorizedKeyScript, "'", "'\\''")
+	stdout, err := run("LC_ALL=C sh -c '"+script+"'", cleanLine+"\n")
+	if err != nil {
+		return DeployKeyResult{Fingerprint: fp, Message: err.Error()}, err
+	}
+	if strings.Contains(stdout, "ALREADY_INSTALLED") {
 		return DeployKeyResult{
-			OK:          false,
-			Fingerprint: fp,
-			Message:     err.Error(),
-		}, err
+			OK:               true,
+			AlreadyInstalled: true,
+			Fingerprint:      fp,
+			Message:          "公钥已存在于远端 authorized_keys",
+		}, nil
 	}
+	return DeployKeyResult{
+		OK:          true,
+		Fingerprint: fp,
+		Message:     "公钥已成功部署至远端 authorized_keys",
+	}, nil
+}
 
-	var client *ssh.Client
-	if pool != nil {
-		pc, aerr := pool.Acquire(ctx, req, opts)
-		if aerr != nil {
-			return DeployKeyResult{OK: false, Fingerprint: fp, Message: aerr.Error()}, aerr
-		}
-		defer pc.Release()
-		client = pc.Client()
-	} else {
-		dialed, derr := dialSSHClient(ctx, req, opts)
-		if derr != nil {
-			return DeployKeyResult{OK: false, Fingerprint: fp, Message: derr.Error()}, derr
-		}
-		defer dialed.closeAll()
-		client = dialed.client
-	}
-
+func runDeploySSHCommand(ctx context.Context, client *ssh.Client, command, input string) (string, error) {
 	sess, err := client.NewSession()
 	if err != nil {
-		return DeployKeyResult{OK: false, Fingerprint: fp, Message: err.Error()}, err
+		return "", err
 	}
 	defer sess.Close()
 
 	var stdout, stderr bytes.Buffer
-	sess.Stdin = strings.NewReader(cleanLine + "\n")
+	sess.Stdin = strings.NewReader(input)
 	sess.Stdout = &stdout
 	sess.Stderr = &stderr
 
 	done := make(chan error, 1)
-	go func() {
-		done <- sess.Run("LC_ALL=C sh -c '" + deployAuthorizedKeyScript + "'")
-	}()
-
+	go func() { done <- sess.Run(command) }()
 	select {
 	case <-ctx.Done():
 		_ = sess.Close()
-		return DeployKeyResult{OK: false, Fingerprint: fp, Message: ctx.Err().Error()}, ctx.Err()
+		return "", ctx.Err()
 	case err := <-done:
-		outText := strings.TrimSpace(stdout.String())
-		errText := strings.TrimSpace(stderr.String())
 		if err != nil {
-			msg := errText
-			if msg == "" {
-				msg = err.Error()
+			if msg := strings.TrimSpace(stderr.String()); msg != "" {
+				return "", errors.New(msg)
 			}
-			return DeployKeyResult{OK: false, Fingerprint: fp, Message: msg}, errors.New(msg)
+			return "", err
 		}
-		if strings.Contains(outText, "ALREADY_INSTALLED") {
-			return DeployKeyResult{
-				OK:               true,
-				AlreadyInstalled: true,
-				Fingerprint:      fp,
-				Message:          "公钥已存在于远端 authorized_keys",
-			}, nil
-		}
-		return DeployKeyResult{
-			OK:               true,
-			AlreadyInstalled: false,
-			Fingerprint:      fp,
-			Message:          "公钥已成功部署至远端 authorized_keys",
-		}, nil
+		return stdout.String(), nil
 	}
 }

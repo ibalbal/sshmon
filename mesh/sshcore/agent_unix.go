@@ -4,6 +4,7 @@ package sshcore
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -96,6 +97,40 @@ func resolveIdentityAgentSocketPaths(identityAgent string) []string {
 
 var agentDialUnix = func(sock string) (net.Conn, error) {
 	return net.DialTimeout("unix", sock, 1500*time.Millisecond)
+}
+
+// AgentContainsKeys reports whether the configured agents advertise every
+// requested public key. The planner bounds this lookup independently of auth.
+func AgentContainsKeys(ctx context.Context, identityAgent string, keys []ssh.PublicKey) bool {
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	unmatched := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		unmatched[string(key.Marshal())] = struct{}{}
+	}
+	dialer := &net.Dialer{}
+	for _, path := range resolveIdentityAgentSocketPaths(identityAgent) {
+		c, err := dialer.DialContext(ctx, "unix", path)
+		if err != nil {
+			continue
+		}
+		deadline, _ := ctx.Deadline()
+		_ = c.SetDeadline(deadline)
+		stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+		list, err := agent.NewClient(c).List()
+		stop()
+		_ = c.Close()
+		if err != nil {
+			continue
+		}
+		for _, key := range list {
+			delete(unmatched, string(key.Blob))
+		}
+		if len(unmatched) == 0 {
+			break
+		}
+	}
+	return len(unmatched) == 0
 }
 
 func collectAgentSigners() ([]ssh.Signer, func(), bool) {

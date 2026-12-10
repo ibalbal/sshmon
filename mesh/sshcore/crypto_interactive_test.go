@@ -16,13 +16,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/agent"
 )
 
 func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
@@ -107,7 +107,8 @@ func TestExternalSignerSecureEnclaveP256AndBrokerBridge(t *testing.T) {
 	}
 }
 
-func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T) {
+func userCertificateFixture(t *testing.T) (ConnectionRequest, DialOptions, func(ssh.PublicKey, string) string) {
+	t.Helper()
 	// Create a User CA
 	_, caPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -124,7 +125,7 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	defer ln.Close()
+	t.Cleanup(func() { _ = ln.Close() })
 	hostSigner, _, _ := generateTestKey(t, "")
 
 	checker := &ssh.CertChecker{
@@ -160,11 +161,13 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 		}
 	}()
 
-	sHost, sPortStr, _ := net.SplitHostPort(ln.Addr().String())
-	var sPort int
-	_, _ = io.WriteString(io.Discard, sPortStr)
-	for i := 0; i < len(sPortStr); i++ {
-		sPort = sPort*10 + int(sPortStr[i]-'0')
+	sHost, sPortStr, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sPort, err := strconv.Atoi(sPortStr)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	signUserCert := func(pub ssh.PublicKey, principal string) string {
@@ -188,7 +191,12 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 		HostKeyCallback: acceptAnyHostKey,
 	}
 
-	// Case 1: Companion `<key>-cert.pub` auto-discovery + multi-IdentityFile fallback
+	return ConnectionRequest{Host: sHost, Port: sPort}, opts, signUserCert
+}
+
+func TestSSHUserCertificateCompanion(t *testing.T) {
+	req, opts, signUserCert := userCertificateFixture(t)
+	// Companion `<key>-cert.pub` auto-discovery + multi-IdentityFile fallback
 	keyDir := t.TempDir()
 	_, userPub1, userPEM1 := generateTestKey(t, "")
 	keyPath1 := filepath.Join(keyDir, "id_ed25519")
@@ -202,91 +210,18 @@ func TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent(t *testing.T)
 	pool := NewPool()
 	defer pool.Close()
 
-	pc1, err := pool.Acquire(context.Background(), ConnectionRequest{
-		ServerID:   "cert-companion",
-		Host:       sHost,
-		Port:       sPort,
-		Username:   "alice",
-		AuthMethod: "privateKey",
-		IdentityFiles: []string{
-			filepath.Join(keyDir, "nonexistent_id_rsa"),
-			keyPath1,
-		},
-	}, opts)
+	req.ServerID = "cert-companion"
+	req.Username = "alice"
+	req.AuthMethod = "privateKey"
+	req.IdentityFiles = []string{filepath.Join(keyDir, "nonexistent_id_rsa"), keyPath1}
+	pc1, err := pool.Acquire(context.Background(), req, opts)
 	if err != nil {
 		t.Fatalf("companion -cert.pub + multi-IdentityFile auth failed: %v", err)
 	}
 	pc1.Release()
+}
 
-	// Case 2: Custom `IdentityAgent` Unix socket + explicit `CertificatePEM` bound to agent key!
-	shortDir, err := os.MkdirTemp("/tmp", "smag-*")
-	if err != nil {
-		t.Fatalf("mkdirtemp: %v", err)
-	}
-	defer os.RemoveAll(shortDir)
-	agentSock := filepath.Join(shortDir, "custom-1p.sock")
-
-	keyring := agent.NewKeyring()
-	agPubRaw, agPrivRaw, _ := ed25519.GenerateKey(rand.Reader)
-	if err := keyring.Add(agent.AddedKey{PrivateKey: agPrivRaw, Comment: "1p-agent-key"}); err != nil {
-		t.Fatalf("keyring add: %v", err)
-	}
-	agSSHPub, _ := ssh.NewPublicKey(agPubRaw)
-	explicitCert := signUserCert(agSSHPub, "bob")
-
-	agLn, err := net.Listen("unix", agentSock)
-	if err != nil {
-		t.Fatalf("listen agent unix: %v", err)
-	}
-	defer agLn.Close()
-	// Verify DiscoverAgentSockets detects real AF_UNIX sockets
-	t.Setenv("SSH_AUTH_SOCK", agentSock)
-	discovered := DiscoverAgentSockets()
-	foundCustomSock := false
-	for _, cand := range discovered {
-		if cand.Path == agentSock {
-			foundCustomSock = true
-			break
-		}
-	}
-	if !foundCustomSock {
-		t.Fatalf("expected DiscoverAgentSockets to discover %s, got %+v", agentSock, discovered)
-	}
-
-	prevAgentDial := agentDialUnix
-	agentDialUnix = func(sock string) (net.Conn, error) {
-		if ExpandPath(sock) != agentSock {
-			return nil, errors.New("unexpected agent socket: " + sock)
-		}
-		c1, c2 := newMemConnPair("sshcore-client", agentSock)
-		go func() {
-			defer c2.Close()
-			_ = agent.ServeAgent(keyring, c2)
-		}()
-		return c1, nil
-	}
-	defer func() { agentDialUnix = prevAgentDial }()
-
-	pc2, err := pool.Acquire(context.Background(), ConnectionRequest{
-		ServerID:       "cert-custom-agent",
-		Host:           sHost,
-		Port:           sPort,
-		Username:       "bob",
-		AuthMethod:     "agent",
-		IdentityAgent:  agentSock,
-		CertificatePEM: explicitCert,
-	}, opts)
-	if err != nil {
-		t.Fatalf("custom IdentityAgent + explicit CertificatePEM failed: %v", err)
-	}
-	pc2.Release()
-
-	// Verify IdentityAgent="none" strictly disables agent access
-	if signers, _, ok := collectAgentSignersWithConfig("none"); ok || len(signers) != 0 {
-		t.Fatalf("expected IdentityAgent=none to return zero signers, got %d", len(signers))
-	}
-
-	// Case 3: FIDO2 sk-ssh-ed25519@openssh.com stub extraction
+func TestExtractFIDO2PublicKeyFromStub(t *testing.T) {
 	skRawPub, _, _ := ed25519.GenerateKey(rand.Reader)
 	skWirePub := ssh.Marshal(struct {
 		KeyType     string

@@ -331,7 +331,14 @@ func ProbeInteractiveCWD(ctx context.Context, pool *Pool, serverID string) (stri
 		return "", fmt.Errorf("%w: %s", ErrNotConnected, strings.TrimSpace(serverID))
 	}
 	defer pc.Release()
+	return ProbeInteractiveCWDOnClient(ctx, pc)
+}
 
+// ProbeInteractiveCWDOnClient queries the transport associated with a specific session.
+func ProbeInteractiveCWDOnClient(ctx context.Context, pc *PooledClient) (string, error) {
+	if !pc.IsAlive() {
+		return "", ErrNotConnected
+	}
 	probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	cwd, err := runShortProbeCommand(probeCtx, pc.Client(), remoteCWDProbeScript)

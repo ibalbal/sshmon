@@ -991,7 +991,7 @@ func TestPortForwardLocalRemoteAndDynamicSOCKS5(t *testing.T) {
 
 	pool := NewPool()
 	defer pool.Close()
-	fm := NewForwardManager(pool)
+	fm := NewForwardManager(pool, testForwardReconnectPolicy())
 	fm.LocalListen = vnet.Listen
 	fm.LocalDial = vnet.Dial
 	defer fm.CloseAll()

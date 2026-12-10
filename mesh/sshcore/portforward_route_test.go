@@ -25,7 +25,7 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 	}
 	pool := NewPool()
 	defer pool.Close()
-	manager := NewForwardManager(pool)
+	manager := NewForwardManager(pool, testForwardReconnectPolicy())
 	manager.LocalListen = network.Listen
 	defer manager.CloseAll()
 
@@ -127,7 +127,7 @@ func TestForwardSyncReplacesRouteAndRetiresItsStreams(t *testing.T) {
 func TestForwardCloseCancelsPendingRouteSync(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
-	manager := NewForwardManager(pool)
+	manager := NewForwardManager(pool, testForwardReconnectPolicy())
 	defer manager.CloseAll()
 
 	const serverID = "pending-forward"

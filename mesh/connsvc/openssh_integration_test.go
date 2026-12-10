@@ -1,0 +1,99 @@
+//go:build darwin
+
+package connsvc
+
+import (
+	"net"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/ptyhost"
+)
+
+var (
+	helperBuildOnce sync.Once
+	helperBuildDir  string
+	helperBuildErr  error
+	helperBuildLog  []byte
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if helperBuildDir != "" {
+		_ = os.RemoveAll(helperBuildDir)
+	}
+	os.Exit(code)
+}
+
+func newOpenSSHIntegration(t *testing.T, _ string, hooks Hooks) (*Service, *httptest.Server) {
+	t.Helper()
+	sshPath := conn.NewOpenSSHConfigResolver().Executable()
+	if _, err := exec.LookPath(sshPath); err != nil {
+		t.Skipf("local OpenSSH binary unavailable: %v", err)
+	}
+	helperBuildOnce.Do(func() {
+		helperBuildDir, helperBuildErr = os.MkdirTemp("/tmp", "airtty-3d-netd-")
+		if helperBuildErr != nil {
+			return
+		}
+		cmd := exec.Command("go", "build", "-o", filepath.Join(helperBuildDir, "netd"), "./netd/cmd/sshmon-netd")
+		cmd.Dir = ".."
+		helperBuildLog, helperBuildErr = cmd.CombinedOutput()
+	})
+	if helperBuildErr != nil {
+		t.Fatalf("build netd helper: %v\n%s", helperBuildErr, helperBuildLog)
+	}
+	dir, err := os.MkdirTemp("/tmp", "airtty-3d-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	hooks.Caps.OpenSSH = true
+	if hooks.SSHConfig == nil {
+		hooks.SSHConfig = streamOpenSSHResolver{}
+	}
+	hooks.StateDir = dir
+	hooks.Executable = filepath.Join(helperBuildDir, "netd")
+	hooks.ControlSocket = filepath.Join(dir, "netd.sock")
+	if hooks.PTYHost == nil {
+		hooks.PTYHost = ptyhost.NewHost()
+	}
+	listener, err := net.Listen("unix", hooks.ControlSocket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(hooks)
+	if err != nil {
+		_ = listener.Close()
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(s.Handler())
+	_ = server.Listener.Close()
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+	t.Cleanup(s.Close)
+	return s, server
+}
+
+func sshFixtureTarget(addr string) conn.Target {
+	host, port, _ := net.SplitHostPort(addr)
+	number, _ := strconv.Atoi(port)
+	return conn.Target{Host: host, Port: number, Username: "fixture", ServerID: "fixture", SSHConfigAlias: "fixture"}
+}
+
+func seedSSHFixtureTrust(t *testing.T, s *Service, target conn.Target, key ssh.PublicKey) {
+	t.Helper()
+	host, port, scope := conn.TrustName(target)
+	if err := s.trust.AcceptWithScope(host, port, key, false, scope); err != nil {
+		t.Fatal(err)
+	}
+}

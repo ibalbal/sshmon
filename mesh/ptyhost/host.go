@@ -1,0 +1,211 @@
+package ptyhost
+
+import (
+	"sort"
+	"sync"
+	"time"
+
+	"sshmon/mesh/proto"
+)
+
+// Host owns every persistent PTY session on this machine: creation under memory and grant
+// budgets, lookup, listing, multi-client attachment, detach/resume, and teardown.
+type Host struct {
+	mu                sync.Mutex
+	sessions          map[string]*Session
+	pendingSessions   int
+	pendingRingBytes  int64
+	pendingByGrant    map[string]int
+	pendingRingGrant  map[string]int64
+	detachedTTL       time.Duration
+	exitedTTL         time.Duration
+	ringCap           int
+	maxTotalRingBytes int64
+	maxGrantRingBytes int64
+	startFn           StartFunc
+}
+
+// StartFunc launches the process behind a new session.
+type StartFunc func(cols, rows uint16, spec LaunchSpec) (Handle, error)
+
+// Option configures a Host.
+type Option func(*Host)
+
+// WithStarter replaces the process launcher (tests inject fake handles; OpenSSH hosting injects ssh).
+func WithStarter(fn StartFunc) Option {
+	return func(h *Host) { h.startFn = fn }
+}
+
+// WithRingCapacity sets the default per-session replay ring size in bytes (n <= 0 keeps the default).
+func WithRingCapacity(n int) Option {
+	return func(h *Host) {
+		if n > 0 {
+			h.ringCap = n
+		}
+	}
+}
+
+// WithGrantRingBudget caps the replay-ring bytes one grant may hold across its sessions.
+func WithGrantRingBudget(n int64) Option {
+	return func(h *Host) {
+		if n > 0 {
+			h.maxGrantRingBytes = n
+		}
+	}
+}
+
+// NewHost returns an empty Host with production limits.
+func NewHost(opts ...Option) *Host {
+	h := &Host{
+		sessions:          make(map[string]*Session),
+		detachedTTL:       defaultPTYDetachedTTL,
+		exitedTTL:         defaultPTYExitedTTL,
+		ringCap:           defaultPTYRingCapacity,
+		maxTotalRingBytes: maxTotalPTYRingBytes,
+		maxGrantRingBytes: maxGrantPTYRingBytes,
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	return h
+}
+
+func (m *Host) SetDetachedTTLForTest(d time.Duration) {
+	m.mu.Lock()
+	if d > 0 {
+		m.detachedTTL = d
+	}
+	m.mu.Unlock()
+}
+
+func (m *Host) getDetachedTTL() time.Duration {
+	m.mu.Lock()
+	d := m.detachedTTL
+	m.mu.Unlock()
+	if d <= 0 {
+		return defaultPTYDetachedTTL
+	}
+	return d
+}
+
+func (m *Host) getExitedTTL() time.Duration {
+	m.mu.Lock()
+	d := m.exitedTTL
+	m.mu.Unlock()
+	if d <= 0 {
+		return defaultPTYExitedTTL
+	}
+	return d
+}
+
+func (m *Host) ActiveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.sessions)
+}
+
+func (m *Host) Lookup(sessionID string) *Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[sessionID]
+}
+
+func (m *Host) List(caller Caller) []proto.ManagedPTYSessionInfo {
+	m.mu.Lock()
+	snapshot := make([]*Session, 0, len(m.sessions))
+	for _, sess := range m.sessions {
+		snapshot = append(snapshot, sess)
+	}
+	m.mu.Unlock()
+
+	out := make([]proto.ManagedPTYSessionInfo, 0, len(snapshot))
+	for _, sess := range snapshot {
+		if err := sess.AuthorizeCaller(caller); err != nil {
+			continue
+		}
+		info, ok := sess.SnapshotInfo()
+		if ok {
+			out = append(out, info)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].SessionID < out[j].SessionID
+	})
+	return out
+}
+
+func (m *Host) Remove(sessionID string, target *Session) {
+	m.mu.Lock()
+	if cur, ok := m.sessions[sessionID]; ok && (target == nil || cur == target) {
+		delete(m.sessions, sessionID)
+	}
+	m.mu.Unlock()
+}
+
+func (m *Host) TerminateSession(sessionID string) {
+	m.mu.Lock()
+	sess := m.sessions[sessionID]
+	delete(m.sessions, sessionID)
+	m.mu.Unlock()
+	if sess != nil {
+		sess.Terminate()
+	}
+}
+
+func (m *Host) TerminateIfMatch(sessionID string, target *Session) {
+	if target == nil {
+		return
+	}
+	m.mu.Lock()
+	if cur, ok := m.sessions[sessionID]; ok && cur == target {
+		delete(m.sessions, sessionID)
+	}
+	m.mu.Unlock()
+	target.Terminate()
+}
+
+func (m *Host) CloseSessionClean(sessionID string, target *Session) {
+	m.mu.Lock()
+	sess := m.sessions[sessionID]
+	if sess != nil && (target == nil || sess == target) {
+		delete(m.sessions, sessionID)
+	} else {
+		sess = nil
+	}
+	m.mu.Unlock()
+	if sess != nil {
+		sess.Terminate()
+	}
+}
+
+func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
+	var victims []*Session
+	m.mu.Lock()
+	for id, sess := range m.sessions {
+		if (grantID != "" && sess.grantID == grantID) || (shareID != "" && sess.shareID == shareID) {
+			victims = append(victims, sess)
+			delete(m.sessions, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range victims {
+		s.Terminate()
+	}
+	return len(victims)
+}
+
+func (m *Host) CloseAll() {
+	m.mu.Lock()
+	victims := make([]*Session, 0, len(m.sessions))
+	for id, sess := range m.sessions {
+		victims = append(victims, sess)
+		delete(m.sessions, id)
+	}
+	m.mu.Unlock()
+	for _, s := range victims {
+		s.Terminate()
+	}
+}

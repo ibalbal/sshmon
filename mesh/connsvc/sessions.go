@@ -1,0 +1,70 @@
+package connsvc
+
+import (
+	"context"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/sshcore"
+)
+
+// session holds the identity, execution plan and active transport of a ticketed
+// connection. Mutable fields are protected by Service.mu. Lifecycle owns the
+// current route and state for the same ID.
+type session struct {
+	id          string
+	kind        conn.StreamKind
+	target      conn.Target
+	plan        conn.RoutePlan
+	interactive bool
+	ctx         context.Context
+	cancel      context.CancelFunc
+
+	pendingTicket string
+	close         func()
+	ssh           *sshcore.PooledClient
+}
+
+func (s *Service) sessionSSH(id string) (*session, *sshcore.PooledClient) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entry := s.sessions[id]
+	if entry == nil {
+		return nil, nil
+	}
+	return entry, entry.ssh
+}
+
+func (s *Service) removeSessionLocked(id string, exitCode *int) *session {
+	entry := s.sessions[id]
+	if entry == nil {
+		return nil
+	}
+	if t := s.tickets[entry.pendingTicket]; t != nil {
+		t.timer.Stop()
+		delete(s.tickets, entry.pendingTicket)
+	}
+	delete(s.sessions, id)
+	entry.cancel()
+	s.lifecycle.CloseSession(id, exitCode)
+	s.prompts.CancelSession(id)
+	return entry
+}
+
+func (s *Service) closeSession(id string) bool {
+	s.mu.Lock()
+	entry := s.removeSessionLocked(id, nil)
+	s.mu.Unlock()
+	if entry == nil {
+		return false
+	}
+	if entry.close != nil {
+		entry.close()
+	}
+	return true
+}
+
+func (s *Service) reconnectSession(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[id] != nil && s.lifecycle.ReconnectNow(id)
+}

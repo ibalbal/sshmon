@@ -12,7 +12,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// Prompt kinds emitted through PromptBroker and /v1/ssh/prompts/poll.
+// Prompt kinds emitted through PromptBroker.
 const (
 	PromptHostKeyUnknown = "hostKeyUnknown"
 	PromptHostKeyChanged = "hostKeyChanged"
@@ -173,6 +173,9 @@ type ConnectionRequest struct {
 	PreferredLocale       string            `json:"preferredLocale,omitempty"`
 	PersistentSessionMode string            `json:"persistentSessionMode,omitempty"` // "none" | "tmux" | "zellij" | "auto"
 	PersistentSessionName string            `json:"persistentSessionName,omitempty"`
+	// DialCommand is injected by the local route planner. Only its Transport
+	// consumes it. It is outside the connection request wire format.
+	DialCommand string `json:"-"`
 }
 
 // ProbeStage records one step of a multi-stage SSH connectivity probe.

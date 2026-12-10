@@ -2,7 +2,11 @@
 
 package sshcore
 
-import "golang.org/x/crypto/ssh"
+import (
+	"context"
+
+	"golang.org/x/crypto/ssh"
+)
 
 type AgentSocketCandidate struct {
 	Kind string `json:"kind"`
@@ -12,6 +16,8 @@ type AgentSocketCandidate struct {
 func DiscoverAgentSockets() []AgentSocketCandidate {
 	return nil
 }
+
+func AgentContainsKeys(context.Context, string, []ssh.PublicKey) bool { return false }
 
 func collectAgentSigners() ([]ssh.Signer, func(), bool) {
 	return nil, nil, false

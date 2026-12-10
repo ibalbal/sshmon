@@ -1,0 +1,117 @@
+package connsvc
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"time"
+
+	"sshmon/mesh/frame"
+	"sshmon/mesh/proto"
+)
+
+const peerPTYMigrationDrain = 250 * time.Millisecond
+
+// ErrPeerPTYInputStopped allows a peer transport to stop further input while
+// keeping the output half available for a final control frame.
+var ErrPeerPTYInputStopped = errors.New("peer PTY stopped reading input")
+
+type peerPTYFrameReader interface {
+	ReadPTYFrame(scratch []byte) (byte, []byte, []byte, error)
+}
+
+func readPeerPTYInput(r io.Reader, forward func(byte, []byte) (bool, error)) error {
+	buffered := bufio.NewReaderSize(r, 32*1024)
+	scratch := make([]byte, 0, 4096)
+	for {
+		kind, payload, nextScratch, err := frame.ReadInto(buffered, scratch)
+		if err != nil {
+			return err
+		}
+		scratch = nextScratch
+		keepReading, err := forward(kind, payload)
+		if err != nil || !keepReading {
+			return err
+		}
+	}
+}
+
+func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []byte), writeFailed func(error)) (*int, error) {
+	readFrame := func(scratch []byte) (byte, []byte, []byte, error) { return frame.ReadInto(peer, scratch) }
+	if reader, ok := peer.(peerPTYFrameReader); ok {
+		readFrame = reader.ReadPTYFrame
+	}
+	scratch := make([]byte, 0, 16*1024)
+	for {
+		kind, payload, nextScratch, err := readFrame(scratch)
+		if err != nil {
+			return nil, err
+		}
+		scratch = nextScratch
+		if err := fw.WriteFrame(kind, payload); err != nil {
+			if writeFailed != nil {
+				writeFailed(err)
+			}
+			return nil, err
+		}
+		if output != nil {
+			output(kind, payload)
+		}
+		if kind == proto.PTYFrameExit {
+			var exit frame.ExitPayload
+			if err := json.Unmarshal(payload, &exit); err != nil {
+				return nil, err
+			}
+			return &exit.ExitCode, nil
+		}
+	}
+}
+
+func watchPeerPTYUpgrade(peer io.ReadWriteCloser, upgrade <-chan struct{}) func() {
+	if upgrade == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		select {
+		case <-upgrade:
+			// Keep the write half open for any input frame in progress.
+			interruptPeerPTYRead(peer)
+		case <-done:
+		}
+	}()
+	return func() {
+		close(done)
+		<-stopped
+	}
+}
+
+func interruptPeerPTYRead(peer io.ReadWriteCloser) {
+	if interrupt, ok := peer.(interface{ InterruptRead() }); ok {
+		interrupt.InterruptRead()
+	} else if deadline, ok := peer.(interface{ SetReadDeadline(time.Time) error }); ok {
+		_ = deadline.SetReadDeadline(time.Now())
+	} else {
+		_ = peer.Close()
+	}
+}
+
+func setPTYWriteDeadline(peer io.Writer, deadline time.Time) {
+	if conn, ok := peer.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = conn.SetWriteDeadline(deadline)
+	}
+}
+
+func writePeerPTYDetach(leg *peerPTYLeg) error {
+	setPTYWriteDeadline(leg.stream, time.Now().Add(peerPTYMigrationDrain))
+	if err := leg.writer.WriteDetach(); err != nil {
+		return err
+	}
+	if writer, ok := leg.stream.(interface{ CloseWrite() error }); ok {
+		return writer.CloseWrite()
+	}
+	return nil
+}

@@ -142,10 +142,11 @@ func (d *dialedSSH) closeAll() {
 // It is decided by mesh/conn (Planner) and carried here only so the injected
 // Transport can open the right stream.
 type TransportHint struct {
-	BypassTUN  bool
-	PeerNodeID string
-	PeerRoute  string // "" / SUBNET_TCP | HOST_SSH
-	Lane       string // interactive | bulk
+	BypassTUN   bool
+	PeerNodeID  string
+	PeerRoute   string // "" / SUBNET_TCP | HOST_SSH
+	Lane        string // interactive | bulk
+	DialCommand string // supplied by the local planner, interpreted by Transport
 }
 
 // TransportFunc opens the byte stream for one SSH hop (plain TCP, TCP bound to
@@ -154,10 +155,11 @@ type TransportFunc func(ctx context.Context, addr string, hint TransportHint) (n
 
 func hintFor(req ConnectionRequest, lane string) TransportHint {
 	return TransportHint{
-		BypassTUN:  req.BypassTUN,
-		PeerNodeID: strings.TrimSpace(req.PeerNodeID),
-		PeerRoute:  req.PeerRoute,
-		Lane:       NormalizePoolLane(lane),
+		BypassTUN:   req.BypassTUN,
+		PeerNodeID:  strings.TrimSpace(req.PeerNodeID),
+		PeerRoute:   req.PeerRoute,
+		Lane:        NormalizePoolLane(lane),
+		DialCommand: req.DialCommand,
 	}
 }
 
@@ -168,8 +170,8 @@ func dialTransport(ctx context.Context, addr string, timeout time.Duration, hint
 	if opts.Transport != nil {
 		return opts.Transport(ctx, addr, hint)
 	}
-	if hint.PeerNodeID != "" || IsHostSSHRoute(hint.PeerRoute) {
-		return nil, errors.New("mesh route requires a configured transport (mesh/conn.NetDialer)")
+	if hint.PeerNodeID != "" || IsHostSSHRoute(hint.PeerRoute) || hint.DialCommand != "" {
+		return nil, errors.New("route requires a configured transport (mesh/conn.NetDialer)")
 	}
 	interactive := NormalizePoolLane(hint.Lane) == PoolLaneInteractive
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 15 * time.Second}
@@ -310,6 +312,7 @@ func buildUpstreamJumpRequest(req ConnectionRequest, hops []JumpConfig) Connecti
 		PeerRoute:       req.PeerRoute,
 		JumpChain:       outer,
 		PoolLane:        PoolLaneInteractive,
+		DialCommand:     req.DialCommand,
 	}
 }
 
@@ -458,115 +461,6 @@ func dialSSHClientWithPool(
 		handshakeRTTMs:     rttMs,
 		hasHandshakeRTT:    true,
 	}, nil
-}
-
-// hashSecret returns a short SHA-256 hex digest so pool fingerprints distinguish credentials without retaining plaintext.
-func hashSecret(s string) string {
-	if s == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:12])
-}
-
-func hashExternalKeys(specs []ExternalKeySpec) string {
-	if len(specs) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	for _, s := range specs {
-		b.WriteString(strings.TrimSpace(s.KeyRef))
-		b.WriteByte(':')
-		b.WriteString(strings.TrimSpace(s.PublicKey))
-		b.WriteByte(':')
-		b.WriteString(hashSecret(strings.TrimSpace(s.Certificate)))
-		b.WriteByte(';')
-	}
-	return hashSecret(b.String())
-}
-
-func hashIdentityFiles(files []string) string {
-	if len(files) == 0 {
-		return ""
-	}
-	expanded := make([]string, 0, len(files))
-	for _, f := range files {
-		if e := ExpandPath(f); e != "" {
-			expanded = append(expanded, e)
-		}
-	}
-	if len(expanded) == 0 {
-		return ""
-	}
-	return hashSecret(strings.Join(expanded, ","))
-}
-
-func normalizedServerKey(req ConnectionRequest) string {
-	if sid := strings.TrimSpace(req.ServerID); sid != "" {
-		return sid
-	}
-	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
-		return fmt.Sprintf("%s@%s", strings.TrimSpace(req.Username), HostSSHScopeKey(req.PeerNodeID))
-	}
-	return fmt.Sprintf("%s@%s:%d", strings.TrimSpace(req.Username), strings.ToLower(strings.TrimSpace(req.Host)), normalizePort(req.Port))
-}
-
-// ConnectionFingerprint returns a normalized deterministic key identifying one multiplexed SSH transport.
-func ConnectionFingerprint(req ConnectionRequest) string {
-	return connectionFingerprintInternal(req, false)
-}
-
-func connectionFingerprintInternal(req ConnectionRequest, isJumpHop bool) string {
-	_, khHost, khPort := resolveTargetHostKeyIdentity(req)
-	fpHost := strings.ToLower(strings.TrimSpace(req.Host))
-	fpPort := normalizePort(req.Port)
-	if IsHostSSHRoute(req.PeerRoute) && !hasAnyJumpHop(req) {
-		fpHost = khHost
-		fpPort = khPort
-	}
-	var parts []string
-	parts = append(parts,
-		"srv="+strings.TrimSpace(req.ServerID),
-		"lane="+NormalizePoolLane(req.PoolLane),
-		"jumpRole="+strconv.FormatBool(isJumpHop),
-		"host="+fpHost,
-		"port="+strconv.Itoa(fpPort),
-		"user="+strings.TrimSpace(req.Username),
-		"auth="+normalizeAuthMethod(req.AuthMethod),
-		"kp="+ExpandPath(req.PrivateKeyPath),
-		"ifiles="+hashIdentityFiles(req.IdentityFiles),
-		"kpem="+hashSecret(strings.TrimSpace(req.PrivateKeyPEM)),
-		"pw="+hashSecret(req.Password),
-		"certp="+ExpandPath(req.CertificatePath),
-		"certpem="+hashSecret(strings.TrimSpace(req.CertificatePEM)),
-		"iagent="+ExpandPath(req.IdentityAgent),
-		"extk="+hashExternalKeys(req.ExternalKeys),
-		"kh="+ExpandPath(req.KnownHostsPath),
-		"bypass="+strconv.FormatBool(req.BypassTUN),
-		"peer="+strings.TrimSpace(req.PeerNodeID),
-		"proute="+NormalizePeerRoute(req.PeerRoute),
-	)
-	hops, _ := EffectiveJumpChain(req)
-	for idx, hop := range hops {
-		prefix := fmt.Sprintf("j%d_", idx)
-		parts = append(parts,
-			prefix+"id="+strings.TrimSpace(hop.ID),
-			prefix+"host="+strings.ToLower(strings.TrimSpace(hop.Host)),
-			prefix+"port="+strconv.Itoa(normalizePort(hop.Port)),
-			prefix+"user="+strings.TrimSpace(hop.Username),
-			prefix+"auth="+normalizeAuthMethod(hop.AuthMethod),
-			prefix+"kp="+ExpandPath(hop.PrivateKeyPath),
-			prefix+"ifiles="+hashIdentityFiles(hop.IdentityFiles),
-			prefix+"kpem="+hashSecret(strings.TrimSpace(hop.PrivateKeyPEM)),
-			prefix+"pw="+hashSecret(hop.Password),
-			prefix+"certp="+ExpandPath(hop.CertificatePath),
-			prefix+"certpem="+hashSecret(strings.TrimSpace(hop.CertificatePEM)),
-			prefix+"iagent="+ExpandPath(hop.IdentityAgent),
-			prefix+"extk="+hashExternalKeys(hop.ExternalKeys),
-		)
-	}
-	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
-	return hex.EncodeToString(sum[:])
 }
 
 type keepaliveProbe struct {

@@ -332,16 +332,9 @@ func attachExplicitCertificateToSigners(signers []ssh.Signer, cert *ssh.Certific
 	return out, nil
 }
 
-// extractFIDO2SKPublicKeyFromOpenSSHPrivateKey extracts the unencrypted public key embedded
-// in an `OPENSSH PRIVATE KEY` (`openssh-key-v1`) stub (or companion `.pub` file) when the key
-// uses `sk-ssh-ed25519@openssh.com` or `sk-ecdsa-sha2-nistp256@openssh.com`.
 func extractFIDO2SKPublicKeyFromPrivateKeyStub(pemBytes []byte, privateKeyPath string) (ssh.PublicKey, bool) {
-	if len(pemBytes) > 0 {
-		if block, _ := pem.Decode(pemBytes); block != nil && block.Type == "OPENSSH PRIVATE KEY" {
-			if pub, ok := parseOpenSSHKeyV1FirstPublicKey(block.Bytes); ok && isFIDO2SecurityKeyType(pub.Type()) {
-				return pub, true
-			}
-		}
+	if pub, ok := ParseFIDO2PublicKey(pemBytes); ok {
+		return pub, true
 	}
 	expanded := ExpandPath(privateKeyPath)
 	if expanded != "" {
@@ -350,14 +343,25 @@ func extractFIDO2SKPublicKeyFromPrivateKeyStub(pemBytes []byte, privateKeyPath s
 			pubPath += ".pub"
 		}
 		if rawPub, err := os.ReadFile(pubPath); err == nil {
-			if pub, _, _, _, perr := ssh.ParseAuthorizedKey(bytes.TrimSpace(rawPub)); perr == nil {
-				if cert, ok := pub.(*ssh.Certificate); ok {
-					pub = cert.Key
-				}
-				if isFIDO2SecurityKeyType(pub.Type()) {
-					return pub, true
-				}
-			}
+			return ParseFIDO2PublicKey(rawPub)
+		}
+	}
+	return nil, false
+}
+
+// ParseFIDO2PublicKey extracts a security-key public identity from an OpenSSH
+// private key stub, certificate, or public key file.
+func ParseFIDO2PublicKey(raw []byte) (ssh.PublicKey, bool) {
+	if block, _ := pem.Decode(raw); block != nil && block.Type == "OPENSSH PRIVATE KEY" {
+		pub, ok := parseOpenSSHKeyV1FirstPublicKey(block.Bytes)
+		return pub, ok && isFIDO2SecurityKeyType(pub.Type())
+	}
+	if pub, _, _, _, err := ssh.ParseAuthorizedKey(bytes.TrimSpace(raw)); err == nil {
+		if cert, ok := pub.(*ssh.Certificate); ok {
+			pub = cert.Key
+		}
+		if isFIDO2SecurityKeyType(pub.Type()) {
+			return pub, true
 		}
 	}
 	return nil, false
