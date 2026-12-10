@@ -33,7 +33,7 @@
 | P1-04b | agy | P1-04, P1-02 契约增量 | ✅ | Swift 契约同步 P1-00 §8（Q1–Q20 裁定）[卡](cards/P1-04b.md) · [结果](cards/P1-04b.result.md) · [审查](cards/P1-04b.review.md) |
 | P1-02 | agy | P1-01b | ✅ | Go 连接内核 + 迁移拨号 [卡](cards/P1-02.md) · [交接](cards/P1-02.progress.md) · [结果](cards/P1-02.result.md) · [审查](cards/P1-02.review.md)。复审通过（M1–M4 已核验） |
 | P1-03 | Codex（3a–3g 已通过 Claude 审查；Go 侧完成，待与 P1-05 一起合并） | P1-02 | ✅ | netd `/v1/conn/*`、事件流、OpenSSH 托管、cbridge 与 E2E 脚本。[卡](cards/P1-03.md) · [结果](cards/P1-03.result.md) · [进度交接](cards/P1-03.progress.md) |
-| P1-05 | Codex（agy 额度未恢复，用户 2026-12-10 改派；分步 5a–5f，5a 已通过审查，下一步 5b） | P1-03, P1-04b | 🔄 | Swift 服务实现 + 迁移全部调用方 + 删除引擎梯子 [卡](cards/P1-05.md)。第 0 步按 P1-00 §9 修改契约尾项：Q21 解码 `session` 控制消息，Q22 Swift 侧 `sessionNotFound` 改为不可重试，Q25 `cwd` 返回 `String`；按 WIRE §3.4（3c 审查补充）实现 `overflow_reset` 的 resumeOffset 累计规则，重连期间输入按 §10 Q40 本地排队（续上原会话才发出，新会话丢弃并提示）；客户端按 D1 只写一个 `ConnectionClient`，事件 API 按 Q39 · [5a 进度与验收](cards/P1-05.progress.md) |
+| P1-05 | Codex（agy 额度未恢复，用户 2026-12-10 改派；分步 5a–5f，5a、5a-r 已通过审查，进行中 5b） | P1-03, P1-04b | 🔄 | Swift 服务实现 + 迁移全部调用方 + 删除引擎梯子 [卡](cards/P1-05.md)。第 0 步按 P1-00 §9 修改契约尾项：Q21 解码 `session` 控制消息，Q22 Swift 侧 `sessionNotFound` 改为不可重试，Q25 `cwd` 返回 `String`；按 WIRE §3.4（3c 审查补充）实现 `overflow_reset` 的 resumeOffset 累计规则，重连期间输入按 §10 Q40 本地排队（续上原会话才发出，新会话丢弃并提示）；客户端按 D1 只写一个 `ConnectionClient`，事件 API 按 Q39 · [5a 进度与验收](cards/P1-05.progress.md) |
 | P1-06 | agy | P1-05 | ⬜ | 统一链路枚举 + 路由徽标（SwiftUI 原型先审）[卡](cards/P1-06.md) |
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06 | ⬜ | 阶段 1 端到端验收 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |
