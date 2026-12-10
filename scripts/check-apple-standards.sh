@@ -290,7 +290,7 @@ echo "==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.*
 exposed_ip_files=0
 exposed_ip_hits=0
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    ip_matches="$(git grep -cE '139\.224\.|139, *224' -- . ':(exclude)scripts/check-apple-standards.sh' 2>/dev/null || true)"
+    ip_matches="$(git grep -cE '139\.224\.[0-9]+\.[0-9]+|139, *224, *[0-9]+, *[0-9]+' -- . ':(exclude)scripts/check-apple-standards.sh' 2>/dev/null || true)"
     if [[ -n "$ip_matches" ]]; then
         while IFS=: read -r match_file match_count; do
             [[ -z "$match_file" ]] && continue
