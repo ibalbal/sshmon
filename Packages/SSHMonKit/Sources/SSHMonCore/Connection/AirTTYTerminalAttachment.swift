@@ -1,0 +1,267 @@
+import Foundation
+
+public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
+    public let sessionID: String
+    public let ptySessionID: String?
+    public let route: AirTTYRoute
+    public let resumed: Bool
+    public let replacedSession: Bool
+}
+
+public enum AirTTYTerminalEvent: Sendable, Equatable {
+    case attached(AirTTYTerminalAttachedInfo)
+    case output(Data)
+    case input(AirTTYPTYInputEvent)
+    case daemonRestarting
+    case reconnectFailed(AirTTYConnError)
+    case ended(exitCode: Int32?, error: AirTTYConnError?)
+}
+
+/// Owns one terminal attachment for the lifetime of its event stream.
+public actor AirTTYTerminalAttachment {
+    private enum Shutdown {
+        case close
+        case detach
+
+        func end(_ handle: any PTYHandle) async {
+            if self == .detach, handle.ptySessionID != nil {
+                _ = await handle.detach()
+            } else {
+                await handle.close()
+            }
+        }
+    }
+
+    private enum Phase {
+        case idle
+        case opening
+        case attached
+        case waiting(LinkEdges)
+        case stopped(Shutdown)
+        case finished
+    }
+
+    public nonisolated let events: AsyncStream<AirTTYTerminalEvent>
+    private let publish: AsyncStream<AirTTYTerminalEvent>.Continuation
+    private let service: any ConnectionService
+    private let target: AirTTYTarget
+    private let term: String
+    private var size: TerminalSize
+    private var phase = Phase.idle
+    private var handle: (any PTYHandle)?
+    private var inputForwarder: Task<Void, Never>?
+    private var task: Task<Void, Never>?
+
+    public init(service: any ConnectionService, target: AirTTYTarget, size: TerminalSize, term: String) {
+        self.service = service
+        self.target = target
+        self.size = size
+        self.term = term
+        (events, publish) = AsyncStream.makeStream()
+    }
+
+    public func start() {
+        guard case .idle = phase else { return }
+        phase = .opening
+        task = Task { await run() }
+    }
+
+    public func write(_ data: Data) async {
+        // The read side delivers the terminal result, including write and resize failures.
+        try? await handle?.write(data)
+    }
+
+    public func resize(_ size: TerminalSize) async {
+        self.size = size
+        try? await handle?.resize(size)
+    }
+
+    public func reconnectNow() async {
+        if case .waiting(let edges) = phase {
+            edges.requestReconnect()
+            return
+        }
+        guard let handle else { return }
+        do {
+            try await service.reconnectNow(sessionID: handle.sessionID)
+        } catch {
+            guard !Task.isCancelled, self.handle?.clientInstanceID == handle.clientInstanceID else { return }
+            publish.yield(.reconnectFailed(connectionError(error)))
+        }
+    }
+
+    public func detach() async { await stop(.detach) }
+
+    public func close() async { await stop(.close) }
+
+    private func stop(_ shutdown: Shutdown) async {
+        switch phase {
+        case .stopped, .finished:
+            await task?.value
+        default:
+            let running = task
+            // End an active PTY before cancelling its output iterator so the close or
+            // detach frame can reach the peer. A link wait has no live output to drain.
+            switch phase {
+            case .attached: break
+            default: running?.cancel()
+            }
+            phase = .stopped(shutdown)
+            let handle = self.handle
+            self.handle = nil
+            publish.yield(.ended(exitCode: nil, error: nil))
+            publish.finish()
+            if let handle { await shutdown.end(handle) }
+            running?.cancel()
+            // An explicit detach can leave managed input pending for a future attachment.
+            inputForwarder?.cancel()
+            await inputForwarder?.value
+            inputForwarder = nil
+            await running?.value
+        }
+    }
+
+    private func run() async {
+        defer { task = nil }
+        var resume: AirTTYPTYResume?
+        var trigger: LinkEdges.Trigger?
+        while !Task.isCancelled {
+            // Subscribe before the open so an edge can be buffered before a PTY failure.
+            let edges = await LinkEdges(events: service.events)
+            defer { edges.cancel() }
+            do {
+                let (opened, requestedSize) = try await open(resume: &resume)
+                await attach(opened, resuming: resume)
+                guard case .attached = phase else { return }
+                if size != requestedSize { try? await opened.resize(size) }
+                let exitCode = try await forwardOutput(from: opened)
+                await finish(exitCode: exitCode, error: nil)
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                if case .stopped = phase { return }
+                let failure = connectionError(error)
+                guard failure.code == .daemonUnavailable else {
+                    await finish(exitCode: nil, error: failure)
+                    return
+                }
+
+                // An open failure keeps the resume offset from the last detached handle.
+                let interrupted: (any PTYHandle)? = if case .attached = phase { handle } else { nil }
+                phase = .waiting(edges)
+                publish.yield(.daemonRestarting)
+                if trigger == .reconnect, interrupted == nil { publish.yield(.reconnectFailed(failure)) }
+                guard let next = await edges.next(), !Task.isCancelled else { return }
+                trigger = next
+                phase = .opening
+                if let interrupted {
+                    if let id = interrupted.ptySessionID {
+                        resume = .init(ptySessionID: id, resumeOffset: await interrupted.detach())
+                    } else {
+                        resume = nil
+                    }
+                }
+            }
+        }
+    }
+
+    private func attach(_ opened: any PTYHandle, resuming resume: AirTTYPTYResume?) async {
+        if case .stopped(let shutdown) = phase {
+            await shutdown.end(opened)
+            return
+        }
+        let previous = handle
+        handle = opened
+        if let previous, previous.ptySessionID == nil { await previous.close() }
+        // Opening a replacement relinquishes managed input. Closing an unmanaged handle
+        // also ends its input stream. Deliver those notices before reporting the new handle.
+        await inputForwarder?.value
+        guard case .opening = phase else { return }
+
+        phase = .attached
+        publish.yield(.attached(.init(
+            sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
+            resumed: opened.resumed,
+            replacedSession: previous != nil && (resume == nil || !opened.resumed || opened.ptySessionID != resume?.ptySessionID)
+        )))
+        inputForwarder = Task { [publish] in
+            for await notice in opened.inputEvents { publish.yield(.input(notice)) }
+        }
+    }
+
+    private func forwardOutput(from handle: any PTYHandle) async throws -> Int32? {
+        for await bytes in handle.output {
+            guard case .attached = phase, !Task.isCancelled else { return nil }
+            publish.yield(.output(bytes))
+        }
+        guard case .attached = phase, !Task.isCancelled else { return nil }
+        return try await handle.waitExit()
+    }
+
+    private func open(resume: inout AirTTYPTYResume?) async throws -> (any PTYHandle, TerminalSize) {
+        try Task.checkCancellation()
+        let requestedSize = size
+        do {
+            return (try await service.openPTY(target, size: requestedSize, term: term, resume: resume), requestedSize)
+        } catch let error as AirTTYConnError where error.code == .sessionNotFound && resume != nil {
+            try Task.checkCancellation()
+            resume = nil
+            let requestedSize = size
+            return (try await service.openPTY(target, size: requestedSize, term: term), requestedSize)
+        }
+    }
+
+    private func finish(exitCode: Int32?, error: AirTTYConnError?) async {
+        if case .stopped = phase { return }
+        await handle?.close()
+        await inputForwarder?.value
+        guard !Task.isCancelled else { return }
+        if case .stopped = phase { return }
+        inputForwarder = nil
+        handle = nil
+        phase = .finished
+        publish.yield(.ended(exitCode: exitCode, error: error))
+        publish.finish()
+    }
+
+    private func connectionError(_ error: any Error) -> AirTTYConnError {
+        (error as? AirTTYConnError) ?? AirTTYConnError(code: .internal, message: error.localizedDescription)
+    }
+}
+
+private struct LinkEdges: Sendable {
+    enum Trigger: Sendable {
+        case linkReady
+        case reconnect
+    }
+
+    private let triggers: AsyncStream<Trigger>
+    private let send: AsyncStream<Trigger>.Continuation
+    private let observer: Task<Void, Never>
+
+    init(events: ConnectionEventStore) async {
+        let updates = await events.updates()
+        let (triggers, send) = AsyncStream<Trigger>.makeStream()
+        self.triggers = triggers
+        self.send = send
+        observer = Task {
+            var previous: AirTTYDaemonLink?
+            for await update in updates {
+                if previous == .down, case .up = update.link { send.yield(.linkReady) }
+                previous = update.link
+            }
+        }
+    }
+
+    func next() async -> Trigger? {
+        for await trigger in triggers { return trigger }
+        return nil
+    }
+
+    func requestReconnect() { send.yield(.reconnect) }
+
+    func cancel() {
+        send.finish()
+        observer.cancel()
+    }
+}

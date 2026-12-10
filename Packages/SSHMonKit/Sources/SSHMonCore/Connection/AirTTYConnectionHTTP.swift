@@ -35,23 +35,31 @@ struct AirTTYConnectionHTTP: Sendable {
 
     func events(
         lastEventID: String?,
-        connected: @Sendable (AirTTYHTTPResponse) async -> Void,
-        keepalive: @Sendable () async -> Void,
+        connected: @Sendable (AirTTYHTTPResponse, String) async -> Void,
         receive: @Sendable (AirTTYSSEEventEnvelope) async throws -> Void
     ) async throws {
         var headers = ["Accept": "text/event-stream"]
         headers["Last-Event-ID"] = lastEventID
         let response = try await open(method: "GET", path: Self.path("/events"), headers: headers)
         defer { response.close() }
+        guard response.statusCode == 200 else {
+            throw Self.protocolError("Unexpected SSE HTTP status \(response.statusCode)")
+        }
         guard response.headers["content-type"]?.lowercased().hasPrefix("text/event-stream") == true else {
             throw Self.protocolError("Invalid SSE content type")
         }
-        await connected(response)
+        guard let epoch = response.headers["airtty-event-epoch"], !epoch.isEmpty else {
+            throw Self.protocolError("Missing AirTTY-Event-Epoch response header")
+        }
+        await connected(response, epoch)
         let reader = AirTTYSSEReader(response: response)
-        while let event = try await reader.next(keepalive: keepalive) {
+        while let event = try await reader.next() {
             guard let cursor = AirTTYEventCursor(event.id),
                   let type = AirTTYSSEEventType(rawValue: event.event) else {
                 throw Self.protocolError("Invalid SSE event identifier or type")
+            }
+            guard cursor.epoch == epoch else {
+                throw Self.protocolError("SSE event epoch does not match AirTTY-Event-Epoch")
             }
             let payload = try AirTTYSSEEventPayload(type: type, data: event.data)
             try await receive(AirTTYSSEEventEnvelope(cursor: cursor, payload: payload))
@@ -109,10 +117,12 @@ struct AirTTYConnectionHTTP: Sendable {
         case AirTTYSocketError.timedOut:
             return AirTTYConnError(code: .timedOut, message: "Connection request timed out", stage: .channel)
         case AirTTYSocketError.permissionDenied:
-            return AirTTYConnError(code: .daemonUnavailable, message: "Connection service socket access was denied", stage: .channel)
+            return AirTTYConnError(code: .daemonRejected, message: "Connection service socket access was denied", stage: .channel)
         case AirTTYSocketError.peerUIDMismatch:
-            return AirTTYConnError(code: .daemonUnavailable, message: "Connection service socket belongs to a different user", stage: .channel)
-        case is AirTTYSocketError, AirTTYHTTPError.unexpectedEOF:
+            return AirTTYConnError(code: .daemonRejected, message: "Connection service socket belongs to a different user", stage: .channel)
+        case AirTTYSocketError.invalidSocketPath:
+            return AirTTYConnError(code: .daemonRejected, message: "Connection service socket path is invalid", stage: .channel)
+        case AirTTYSocketError.unavailable, AirTTYHTTPError.unexpectedEOF:
             return AirTTYConnError(code: .daemonUnavailable, message: "Connection service unavailable", stage: .channel)
         default:
             return protocolError("Invalid response from the connection service")

@@ -178,10 +178,8 @@ public actor ConnectionEventStore {
                 let lastEventID = await self?.lastEventID
                 // The weak capture in the callback lets the connection close when the store is released.
                 do {
-                    try await http.events(lastEventID: lastEventID) { [weak self] response in
-                        await self?.connected(response)
-                    } keepalive: { [weak self] in
-                        await self?.receivedKeepalive()
+                    try await http.events(lastEventID: lastEventID) { [weak self] response, epoch in
+                        await self?.connected(response, epoch: epoch)
                     } receive: { [weak self] event in
                         guard let self else { throw CancellationError() }
                         try await self.apply(event)
@@ -203,16 +201,14 @@ public actor ConnectionEventStore {
         subscription &+= 1
     }
 
-    private func connected(_ response: AirTTYHTTPResponse) {
+    private func connected(_ response: AirTTYHTTPResponse, epoch: String) {
         eventResponse = response
         retryDelay = Self.initialRetryDelay
-    }
-
-    private func receivedKeepalive() {
-        // Go sends keepalives after initial replay. An idle replay has no event
-        // that could otherwise confirm the epoch of the re-established stream.
-        guard pending == nil, current.link == .down, let cursor else { return }
-        updateLink(.up(epoch: cursor.epoch))
+        if cursor?.epoch == epoch {
+            updateLink(.up(epoch: epoch))
+        } else {
+            cursor = nil
+        }
     }
 
     private func retryAfterDisconnect() -> Duration {
@@ -269,7 +265,7 @@ public actor ConnectionEventStore {
             }
             guard incoming.sequence > cursor.sequence else { return }
             self.cursor = incoming
-            apply(event.payload, link: .up(epoch: incoming.epoch))
+            apply(event.payload)
         }
     }
 
@@ -287,9 +283,8 @@ public actor ConnectionEventStore {
         replace(with: state)
     }
 
-    func apply(_ payload: AirTTYSSEEventPayload, link: AirTTYDaemonLink? = nil) {
+    func apply(_ payload: AirTTYSSEEventPayload) {
         var state = current
-        if let link { state.link = link }
         if case .state(let event) = payload {
             sessionsMissingFromSnapshot.remove(event.sessionID)
         }

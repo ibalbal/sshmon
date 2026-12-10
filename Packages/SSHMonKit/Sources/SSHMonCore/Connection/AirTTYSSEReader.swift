@@ -15,28 +15,20 @@ public actor AirTTYSSEReader {
     }
 
     /// Reads one complete SSE event. An interrupted event is discarded.
-    public func next(keepalive: @Sendable () async -> Void = {}) async throws -> AirTTYSSEMessage? {
+    public func next() async throws -> AirTTYSSEMessage? {
         var id: String?
         var event: String?
         var data = Data()
         var hasData = false
-        var hasKeepalive = false
         while let line = try await response.readLine(maxBytes: Self.maxEventBytes) {
             if line.isEmpty {
                 if hasData {
                     guard let id, let event else { throw AirTTYHTTPError.malformedResponse }
                     return AirTTYSSEMessage(id: id, event: event, data: data)
                 }
-                if hasKeepalive { await keepalive() }
                 id = nil
                 event = nil
                 data.removeAll(keepingCapacity: true)
-                hasData = false
-                hasKeepalive = false
-                continue
-            }
-            if line.elementsEqual(": keepalive".utf8) {
-                hasKeepalive = true
                 continue
             }
             guard let colon = line.firstIndex(of: 58), colon != line.startIndex else { continue }

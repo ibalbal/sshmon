@@ -249,8 +249,11 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
 
     private let lock = NSLock()
     private var state = State()
+    private let cwdAction: @Sendable (String) async throws -> String
 
-    public init() {}
+    public init(cwdAction: @escaping @Sendable (String) async throws -> String = { _ in "/home/fake" }) {
+        self.cwdAction = cwdAction
+    }
 
     public var testCalls: [TestCall] { lock.airttySync { state.testCalls } }
     public var keygenCalls: [KeygenCall] { lock.airttySync { state.keygenCalls } }
@@ -311,12 +314,13 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
     }
 
     public func cwd(sessionID: String) async throws -> String {
-        try lock.airttySync {
+        let scripted = try lock.airttySync {
             state.cwdSessionIDs.append(sessionID)
             if let error = state.popError(for: .cwd) { throw error }
-            if let scripted = airttyPopFirst(&state.cwdResults) { return try scripted.get() }
-            return "/home/fake"
+            return try airttyPopFirst(&state.cwdResults)?.get()
         }
+        if let scripted { return scripted }
+        return try await cwdAction(sessionID)
     }
 
     public func agents() async throws -> [AirTTYAgentSocketCandidate] {

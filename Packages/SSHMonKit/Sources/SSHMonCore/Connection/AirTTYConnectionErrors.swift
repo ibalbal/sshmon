@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
 
-/// Go `conn.ErrorCode` 的 19 个错误码，以及 Q44 客户端专用错误码。
+/// Go `conn.ErrorCode` 的 19 个错误码，以及 Q44/Q45 客户端专用错误码。
 public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case authRequired
     case authFailed
@@ -25,18 +25,21 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
     case `internal`
     /// App 与连接服务之间的通道中断。服务端不得发送此错误码。
     case daemonUnavailable
+    /// App 的本地连接服务通道被拒。服务端不得发送此错误码。
+    case daemonRejected
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         let raw = try container.decode(String.self)
         guard let code = Self(rawValue: raw),
-              code != .daemonUnavailable || decoder.userInfo[AirTTYConnectionJSON.wireInput] == nil else {
+              decoder.userInfo[AirTTYConnectionJSON.wireInput] == nil
+                || (code != .daemonUnavailable && code != .daemonRejected) else {
             throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid connection error code: \(raw)")
         }
         self = code
     }
 
-    /// 默认重试分类（P1-00 §8 Q10 与 §10 Q44）。
+    /// 默认重试分类（P1-00 §8 Q10 与 §10 Q44/Q45）。
     public var isRetryableByDefault: Bool {
         switch self {
         case .authRequired,
@@ -52,7 +55,8 @@ public enum AirTTYConnectionErrorCode: String, Codable, CaseIterable, Hashable, 
              .sessionNotFound,
              .cancelled,
              .trustReadOnly,
-             .policyDenied:
+             .policyDenied,
+             .daemonRejected:
             return false
         case .timedOut,
              .unreachable,
