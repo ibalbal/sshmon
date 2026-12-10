@@ -1,0 +1,49 @@
+=== RUN   TestConnScripts
+    conn_selftest_test.go:37: listen tcp4 127.0.0.1:0: bind: operation not permitted
+--- FAIL: TestConnScripts (0.00s)
+FAIL
+FAIL	sshmon/mesh/internal/testkit/e2e	0.548s
+FAIL
+FAIL: connection scripts selftest
+
+=== Rerun with local socket permissions ===
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-10T00:06:47.61278Z"}
+        airtty-e2e-6fc74e12b5054088bff78fa2545ddfe3
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: FIDO2/sk-key
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-10T00:06:48.29207Z"}
+        airtty-e2e-795bab419df14aed9815726547ae53a0
+        PASS
+--- PASS: TestConnScripts (0.86s)
+    --- PASS: TestConnScripts/direct (0.11s)
+    --- PASS: TestConnScripts/openssh (0.69s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	1.396s
+PASS
+
+=== Final tree ===
+$ ./scripts/e2e/selftest.sh
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":1,"bypassTUN":false,"observedAt":"2026-12-10T00:09:33.973991Z"}
+        airtty-e2e-e17be32f137446f993c0567cda60d1fd
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: FIDO2/sk-key
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-10T00:09:34.425326Z"}
+        airtty-e2e-39b21a702fab4538a07912b370b982a6
+        PASS
+--- PASS: TestConnScripts (0.83s)
+    --- PASS: TestConnScripts/direct (0.09s)
+    --- PASS: TestConnScripts/openssh (0.45s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	2.657s
+PASS
+exit=0

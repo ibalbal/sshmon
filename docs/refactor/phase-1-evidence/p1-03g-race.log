@@ -1,0 +1,111 @@
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	13.126s
+ok  	sshmon/mesh/agent	13.357s
+ok  	sshmon/mesh/agent/adapters	5.253s
+ok  	sshmon/mesh/agent/adapters/agy	7.369s
+ok  	sshmon/mesh/agent/adapters/claude	4.373s
+ok  	sshmon/mesh/agent/adapters/codex	7.466s
+ok  	sshmon/mesh/agent/adapters/gemini	4.847s
+ok  	sshmon/mesh/agent/adapters/opencode	6.120s
+ok  	sshmon/mesh/agent/transport	3.108s
+ok  	sshmon/mesh/aiops	3.203s
+ok  	sshmon/mesh/autopilot	3.949s
+ok  	sshmon/mesh/cmd/airtty	7.550s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.459s
+ok  	sshmon/mesh/conn	9.652s
+ok  	sshmon/mesh/conn/bypass	12.715s
+ok  	sshmon/mesh/conn/sockopt	4.974s
+ok  	sshmon/mesh/connectors	4.881s
+ok  	sshmon/mesh/connsvc	16.577s
+ok  	sshmon/mesh/connsvc/openssh	4.428s
+ok  	sshmon/mesh/diff	5.491s
+ok  	sshmon/mesh/dispatch	5.057s
+ok  	sshmon/mesh/frame	4.609s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	4.061s
+?   	sshmon/mesh/internal/winshell	[no test files]
+--- FAIL: TestRuntimeMigratesLegacyTrustOnInit (0.01s)
+    runtime_test.go:83: stat /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestRuntimeMigratesLegacyTrustOnInit1625459880/001/known_hosts.json.migrated: no such file or directory
+FAIL
+FAIL	sshmon/mesh/mobile	10.514s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+--- FAIL: TestMeshNetPreferencesExcludeConnectionBypass (0.03s)
+    net_prefs_test.go:35: Mesh route changed connection bypass: 200 {"running":true,"version":"0.7.9","pid":10111,"loggedIn":false,"serverUrl":"","signalConnected":false,"selfNodeId":"9a260408-289b-40bc-9fd6-ab5531be691e","selfPublicKey":"McBJoIHrTrADikKP/5U6YS9jFWoz52KKkcX5p35YG1Q=","selfNatType":"unknown","selfPolicy":{"allowHostMetrics":true,"allowHostPTY":false,"allowHostSSH":false,"hostSSHPort":22,"allowLocalForwards":false,"actAsConnector":false,"subnetPolicy":{"mode":"none"}},"netPrefs":{"enablePortMap":false,"enablePublicStun":false,"directOnly":true},"portMapStatus":"disabled","peers":[],"myShares":[],"receivedGrants":[],"activePTYCount":0}
+2026/12/10 08:08:22 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad563274279/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	52.963s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.200s
+ok  	sshmon/mesh/proto	2.308s
+ok  	sshmon/mesh/ptyhost	3.404s
+ok  	sshmon/mesh/sandbox	3.036s
+ok  	sshmon/mesh/server	24.351s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	6.182s
+ok  	sshmon/mesh/worktree	4.655s
+FAIL
+exit=1
+
+$ go test -race -count=3 ./conn/... ./connsvc/... ./ptyhost/... ./frame/...
+ok  	sshmon/mesh/conn	6.010s
+ok  	sshmon/mesh/conn/bypass	23.337s
+ok  	sshmon/mesh/conn/sockopt	1.302s
+ok  	sshmon/mesh/connsvc	26.774s
+ok  	sshmon/mesh/connsvc/openssh	1.745s
+ok  	sshmon/mesh/ptyhost	4.529s
+ok  	sshmon/mesh/frame	2.187s
+exit=0
+
+=== Final tree ===
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	10.460s
+ok  	sshmon/mesh/agent	8.352s
+ok  	sshmon/mesh/agent/adapters	2.439s
+ok  	sshmon/mesh/agent/adapters/agy	3.739s
+ok  	sshmon/mesh/agent/adapters/claude	1.461s
+ok  	sshmon/mesh/agent/adapters/codex	3.099s
+ok  	sshmon/mesh/agent/adapters/gemini	3.446s
+ok  	sshmon/mesh/agent/adapters/opencode	3.942s
+ok  	sshmon/mesh/agent/transport	4.292s
+ok  	sshmon/mesh/aiops	4.677s
+ok  	sshmon/mesh/autopilot	4.673s
+ok  	sshmon/mesh/cmd/airtty	4.690s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	4.204s
+ok  	sshmon/mesh/conn	6.183s
+ok  	sshmon/mesh/conn/bypass	10.803s
+ok  	sshmon/mesh/conn/sockopt	2.394s
+ok  	sshmon/mesh/connectors	2.560s
+ok  	sshmon/mesh/connsvc	13.253s
+ok  	sshmon/mesh/connsvc/openssh	2.874s
+ok  	sshmon/mesh/diff	4.019s
+ok  	sshmon/mesh/dispatch	3.692s
+ok  	sshmon/mesh/frame	3.163s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	2.311s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.029s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	52.028s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.568s
+ok  	sshmon/mesh/proto	3.330s
+ok  	sshmon/mesh/ptyhost	3.941s
+ok  	sshmon/mesh/sandbox	1.840s
+ok  	sshmon/mesh/server	23.885s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.780s
+ok  	sshmon/mesh/worktree	5.087s
+exit=0
+
+$ go test -race -count=3 ./conn/... ./connsvc/... ./ptyhost/... ./frame/...
+ok  	sshmon/mesh/conn	5.824s
+ok  	sshmon/mesh/conn/bypass	22.954s
+ok  	sshmon/mesh/conn/sockopt	1.805s
+ok  	sshmon/mesh/connsvc	27.352s
+ok  	sshmon/mesh/connsvc/openssh	3.098s
+ok  	sshmon/mesh/ptyhost	4.592s
+ok  	sshmon/mesh/frame	2.842s
+exit=0
+
+=== SSE full snapshot payload comparison ===
+$ go test -race -count=3 ./connsvc -run "^(TestSSE|TestEventHub)"
+ok  	sshmon/mesh/connsvc	1.930s
+exit=0

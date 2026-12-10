@@ -32,7 +32,7 @@
 | P1-04 | agy | P1-01b | ✅ | Swift 契约类型 + 契约测试（可与 P1-02 并行）[卡](cards/P1-04.md) · [审查](cards/P1-04.review.md) |
 | P1-04b | agy | P1-04, P1-02 契约增量 | ✅ | Swift 契约同步 P1-00 §8（Q1–Q20 裁定）[卡](cards/P1-04b.md) · [结果](cards/P1-04b.result.md) · [审查](cards/P1-04b.review.md) |
 | P1-02 | agy | P1-01b | ✅ | Go 连接内核 + 迁移拨号 [卡](cards/P1-02.md) · [交接](cards/P1-02.progress.md) · [结果](cards/P1-02.result.md) · [审查](cards/P1-02.review.md)。复审通过（M1–M4 已核验） |
-| P1-03 | Codex（3a–3f 已通过审查；`/v1/bridge/*` 删除待裁定；下一步 3g） | P1-02 | 🔄 | netd `/v1/conn/*` + 事件流 + OpenSSH 托管 + cbridge [卡](cards/P1-03.md) · [架构设计（已批准）](cards/P1-03-arch.md) · **[进度交接（从这里接着做）](cards/P1-03.progress.md)**。抖动测试已修复。**P1-02 审查转交**：PTY/monitor 会话接入 `conn.Lifecycle`（`RegisterSession` / `RunReconnect` / `MarkConnected` / `Routes` 推送 / resumable 续连）；`Preferences` / `environment` 路由接 `UpdateConnPreferences` / `NotifyEnvironment`；随旧路由删除共享的提示轮询适配器与 `Broker.Pending` 的轮询用途。会话级接线完成后，`sshcore.ForwardManager` 的重连策略改为必填，并删除 `sshcore` 里的默认退避表（P1-02 复审 R4.1）。另：`TestNoOSNetworkMutation` 扫描范围扩大到整个 `mesh/`（见 BACKLOG） |
+| P1-03 | Codex（3a–3g 已通过 Claude 审查；Go 侧完成，待与 P1-05 一起合并） | P1-02 | ✅ | netd `/v1/conn/*`、事件流、OpenSSH 托管、cbridge 与 E2E 脚本。[卡](cards/P1-03.md) · [结果](cards/P1-03.result.md) · [进度交接](cards/P1-03.progress.md) |
 | P1-05 | agy | P1-03, P1-04b | ⬜ | Swift 服务实现 + 迁移全部调用方 + 删除引擎梯子 [卡](cards/P1-05.md)。第 0 步按 P1-00 §9 修改契约尾项：Q21 解码 `session` 控制消息，Q22 Swift 侧 `sessionNotFound` 改为不可重试，Q25 `cwd` 返回 `String`；按 WIRE §3.4（3c 审查补充）实现 `overflow_reset` 的 resumeOffset 累计规则，并在 SSE `reconnecting`/`connecting` 时禁用 SSHCore PTY 输入 |
 | P1-06 | agy | P1-05 | ⬜ | 统一链路枚举 + 路由徽标（SwiftUI 原型先审）[卡](cards/P1-06.md) |
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06 | ⬜ | 阶段 1 端到端验收 [卡](cards/P1-07.md) |

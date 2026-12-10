@@ -1,0 +1,78 @@
+$ gofmt -l .
+server/relay.go
+server/udp_relay.go
+exit=0
+
+$ go vet ./... && GOOS=windows go vet ./connsvc/... ./ptyhost ./netd ./internal/... ./frame ./sshcore && GOOS=linux go vet ./connsvc/... ./netd ./sshcore
+exit=0
+
+$ GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go build ./connsvc/... ./conn/... ./mobile
+exit=0
+
+$ CGO_ENABLED=1 go build -buildmode=c-archive -o ../.build/cbridge-darwin.a ./mobile/cbridge
+exit=0
+
+$ git grep -E old SSH routes
+git grep exit=1 (1 means no matches)
+
+$ go list -deps ./connsvc/... | check for netd/mobile
+dependency search exit=1 (1 means no matches)
+
+$ git diff --exit-code -- go.mod
+exit=0
+
+$ ./scripts/check-go-file-size.sh
+PASS: Go file size limits (319 non-test files scanned, 71 legacy exceptions).
+exit=0
+
+$ ./scripts/check-unwired-hooks.sh
+PASS: All non-allowlisted optional hooks are wired (143 scanned, 125 wired, 18 allowlisted across 659 files).
+exit=0
+
+=== Final tree cross-platform checks ===
+$ go vet ./... && GOOS=windows go vet ./connsvc/... ./ptyhost ./netd ./internal/... ./frame ./sshcore && GOOS=linux go vet ./connsvc/... ./netd ./sshcore
+exit=0
+
+$ GOOS=ios GOARCH=arm64 CGO_ENABLED=0 go build ./connsvc/... ./conn/... ./mobile
+exit=0
+
+$ CGO_ENABLED=1 go build -buildmode=c-archive -o ../.build/cbridge-darwin.a ./mobile/cbridge
+exit=0
+
+$ go test -v ./conn/bypass -run "^TestNoOSNetworkMutation"
+=== RUN   TestNoOSNetworkMutation
+    no_os_mutation_test.go:108: scanned 319 production Go files under mesh and 9 E2E scripts
+--- PASS: TestNoOSNetworkMutation (0.35s)
+=== RUN   TestNoOSNetworkMutationDetector
+--- PASS: TestNoOSNetworkMutationDetector (0.00s)
+PASS
+ok  	sshmon/mesh/conn/bypass	0.912s
+exit=0
+
+$ Go AST split verification
+Previous declaration changed: const (
+Previous declaration changed: // Valid reports whether t is prompt, route, or state.
+mesh/conn/wire.go: 64/66 original declarations are byte-identical
+mesh/sshcore/portforward.go: 45/45 original declarations are byte-identical
+
+$ format changed Go files
+exit=0
+
+$ bash -n and SKIP branches
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-bypass-tun.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-direct.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-jump.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-lan.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-mesh-direct.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-mesh-relay.sh exit=77
+SKIP: missing AIRTTY_E2E_CONTROL_SOCKET
+scripts/e2e/conn-openssh.sh exit=77
+shellcheck unavailable
+PASS: Go file size limits (319 non-test files scanned, 71 legacy exceptions).
+PASS: All non-allowlisted optional hooks are wired (143 scanned, 125 wired, 18 allowlisted across 659 files).
