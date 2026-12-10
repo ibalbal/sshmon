@@ -67,6 +67,16 @@ public actor AirTTYTerminalAttachment {
     }
 
     public func write(_ data: Data) async {
+        await write(data, to: handle)
+    }
+
+    /// Writes input derived from one attachment only while its handle is current.
+    public func write(_ data: Data, forSessionID sessionID: String) async {
+        guard case .attached = phase, let handle, handle.sessionID == sessionID else { return }
+        await write(data, to: handle)
+    }
+
+    private func write(_ data: Data, to handle: (any PTYHandle)?) async {
         // The read side delivers the terminal result, including write and resize failures.
         try? await handle?.write(data)
     }

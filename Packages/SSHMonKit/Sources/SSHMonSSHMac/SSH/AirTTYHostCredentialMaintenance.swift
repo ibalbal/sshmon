@@ -37,9 +37,6 @@ public actor AirTTYHostCredentialMaintenance {
     ) throws {
         // Stable server scope survives edits to username, port, key, or SSH-config mode.
         try credentialStore.delete(prefix: SSHCredentialReference.serverPrefix(configuration))
-        // The pre-release v1 hash had no recoverable server index. Remove the
-        // current legacy context too; unrelated legacy contexts are not guessed.
-        try credentialStore.delete(prefix: SSHCredentialReference.legacyPrefix(configuration))
     }
 }
 #endif

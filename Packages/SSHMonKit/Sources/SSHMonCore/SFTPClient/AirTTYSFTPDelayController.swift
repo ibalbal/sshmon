@@ -6,6 +6,10 @@ struct AirTTYSFTPDelayController {
     static let maximumWindowBytes = 2 * 1_024 * 1_024
     private static let minute: UInt64 = 60_000_000_000
 
+    private enum WindowAdjustment {
+        case slowStart, ledbat
+    }
+
     private struct Sample {
         let receivedAt: UInt64
         let duration: UInt64
@@ -40,6 +44,7 @@ struct AirTTYSFTPDelayController {
 
     let now: @Sendable () -> UInt64
     private var buckets: [MinuteBucket] = []
+    private var adjustment = WindowAdjustment.slowStart
     private var window: Double = 0
     private(set) var baseDelayNanoseconds: UInt64?
     private(set) var queueDelayNanoseconds: UInt64?
@@ -67,9 +72,15 @@ struct AirTTYSFTPDelayController {
         baseDelayNanoseconds = base
         queueDelayNanoseconds = queue
 
+        let currentWindow = boundedWindow(window, blockSize: blockSize)
+        if adjustment == .slowStart, queue < Self.targetNanoseconds / 2 {
+            window = boundedWindow(currentWindow + Double(blockSize), blockSize: blockSize)
+            return
+        }
+
+        adjustment = .ledbat
         let target = Double(Self.targetNanoseconds)
         let offTarget = (target - Double(queue)) / target
-        let currentWindow = boundedWindow(window, blockSize: blockSize)
         let delta = offTarget * Double(acknowledgedBytes) * Double(blockSize) / currentWindow
         window = boundedWindow(currentWindow + delta, blockSize: blockSize)
     }

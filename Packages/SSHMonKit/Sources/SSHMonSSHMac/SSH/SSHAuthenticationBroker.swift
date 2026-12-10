@@ -144,7 +144,7 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
 
 enum SSHCredentialReference {
     static func prefix(_ configuration: SSHConnectionConfiguration) -> String {
-        serverPrefix(configuration) + legacyPrefix(configuration)
+        serverPrefix(configuration) + contextPrefix(configuration)
     }
 
     static func serverPrefix(_ configuration: SSHConnectionConfiguration) -> String {
@@ -158,7 +158,7 @@ enum SSHCredentialReference {
         return "v2:" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined() + ":"
     }
 
-    static func legacyPrefix(_ configuration: SSHConnectionConfiguration) -> String {
+    private static func contextPrefix(_ configuration: SSHConnectionConfiguration) -> String {
         var context = [configuration.identifier, configuration.host, configuration.username ?? "",
                      String(configuration.port ?? 22), configuration.authentication.rawValue,
                      configuration.identityFile ?? "", String(configuration.usesSSHConfig)]

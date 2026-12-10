@@ -61,7 +61,6 @@ public protocol MeshIPCClientProtocol: Sendable {
     func pingPeer(nodeID: String, preferCached: Bool, maxAgeMs: Int64?, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
     func upgradePeerDirect(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus
     func updateNetPreferences(_ prefs: MeshNetPreferences, timeout: TimeInterval) async throws -> MeshDaemonStatus
-    func notifyNetworkChanged(timeout: TimeInterval) async throws
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus
     func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus
     func deletePeerNode(nodeID: String, timeout: TimeInterval) async throws -> MeshDaemonStatus
@@ -179,12 +178,6 @@ public extension MeshIPCClientProtocol {
 
     func updateNetPreferences(_ prefs: MeshNetPreferences) async throws -> MeshDaemonStatus {
         try await updateNetPreferences(prefs, timeout: 10)
-    }
-
-    func notifyNetworkChanged(timeout: TimeInterval) async throws {}
-
-    func notifyNetworkChanged() async throws {
-        try await notifyNetworkChanged(timeout: 5)
     }
 
     func refreshPeers() async throws -> MeshDaemonStatus {

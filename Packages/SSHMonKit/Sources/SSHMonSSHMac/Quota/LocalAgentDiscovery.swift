@@ -5,6 +5,8 @@ import SSHMonCore
 
 /// Unified local 5-engine AI CLI discovery resilient to stripped GUI/`launchd` `PATH`.
 public enum LocalAgentDiscovery: Sendable {
+    typealias VersionProbe = @Sendable (String, [String], [String: String], TimeInterval) async throws -> LocalSubprocessResult
+
     public static let disableLoginShellProbeEnv = "AIRTTY_DISABLE_LOGIN_SHELL_PROBE"
     public static let defaultProbeTimeoutSeconds: Double = 2.5
 
@@ -79,6 +81,20 @@ public enum LocalAgentDiscovery: Sendable {
         probeVersions: Bool = true,
         perBinaryTimeoutSeconds: Double = defaultProbeTimeoutSeconds
     ) async -> [DetectedAgentCLI] {
+        await detectAll(
+            nodeID: nodeID, basePATH: basePATH, homeDirectory: homeDirectory,
+            probeVersions: probeVersions, perBinaryTimeoutSeconds: perBinaryTimeoutSeconds, runVersion: runVersion
+        )
+    }
+
+    static func detectAll(
+        nodeID: String,
+        basePATH: String?,
+        homeDirectory: URL,
+        probeVersions: Bool,
+        perBinaryTimeoutSeconds: Double,
+        runVersion: @escaping VersionProbe
+    ) async -> [DetectedAgentCLI] {
         let trimmedNode = nodeID.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedNodeID = trimmedNode.isEmpty ? "local" : trimmedNode
         let descriptors = AgentCLICatalog.all
@@ -96,7 +112,7 @@ public enum LocalAgentDiscovery: Sendable {
                     let item = await probeSingle(
                         descriptor: descriptor, nodeID: normalizedNodeID, homeDirectory: homeDirectory,
                         enrichedPATH: enriched, baseEnv: baseEnv, probeVersions: probeVersions,
-                        timeout: timeout, probedAtUnixMs: probedAtUnixMs
+                        timeout: timeout, probedAtUnixMs: probedAtUnixMs, runVersion: runVersion
                     )
                     return (index, item)
                 }
@@ -128,6 +144,15 @@ public enum LocalAgentDiscovery: Sendable {
         return deduplicatedPATH(entries)
     }
 
+    static func runVersion(
+        _ executablePath: String, _ arguments: [String], _ environment: [String: String], _ timeout: TimeInterval
+    ) async throws -> LocalSubprocessResult {
+        try await LocalSubprocessRunner.run(
+            executablePath: executablePath, arguments: arguments, environment: environment, timeout: timeout,
+            maxStdoutBytes: 16_384, maxStderrBytes: 16_384, truncateStdoutOnLimit: true
+        )
+    }
+
     private static func probeSingle(
         descriptor: AgentCLIDescriptor,
         nodeID: String,
@@ -136,7 +161,8 @@ public enum LocalAgentDiscovery: Sendable {
         baseEnv: [String: String],
         probeVersions: Bool,
         timeout: Double,
-        probedAtUnixMs: Int64
+        probedAtUnixMs: Int64,
+        runVersion: VersionProbe
     ) async -> DetectedAgentCLI {
         let cfgPath = homeDirectory.appendingPathComponent(descriptor.relativeConfigDir, isDirectory: true).path
         let hasConfig = isDirectory(atPath: cfgPath)
@@ -152,16 +178,17 @@ public enum LocalAgentDiscovery: Sendable {
             var env = baseEnv
             env["PATH"] = mergeExecutionPATH(binaryPath: binPath, enrichedPATH: enrichedPATH)
             let args = descriptor.versionArguments.isEmpty ? ["--version"] : descriptor.versionArguments
-            if let result = try? await LocalSubprocessRunner.run(
-                executablePath: binPath, arguments: args, environment: env, timeout: timeout,
-                maxStdoutBytes: 16_384, maxStderrBytes: 16_384, truncateStdoutOnLimit: true
-            ) {
+            do {
+                let result = try await runVersion(binPath, args, env, timeout)
                 if result.exitCode == 0 {
                     let stdout = String(decoding: result.stdout, as: UTF8.self)
                     let stderr = String(decoding: result.stderr, as: UTF8.self)
                     let combined = stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? stderr : stdout
                     version = AgentCLICatalog.extractVersion(from: combined)
                 }
+            } catch {
+                // A failed version probe leaves discovery's executable and config results intact.
+                version = nil
             }
         }
         return DetectedAgentCLI.from(

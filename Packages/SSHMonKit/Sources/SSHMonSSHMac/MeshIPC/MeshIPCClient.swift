@@ -130,10 +130,6 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         try await request(method: "PUT", path: "/v1/net-prefs", body: prefs, timeout: timeout)
     }
 
-    public func notifyNetworkChanged(timeout: TimeInterval = 5) async throws {
-        let _: MeshOKResponse = try await request(method: "POST", path: "/v1/network-changed", body: EmptyBody(), timeout: timeout)
-    }
-
     public func refreshPeers(timeout: TimeInterval = 15) async throws -> MeshDaemonStatus {
         try await request(method: "POST", path: "/v1/peers/refresh", body: EmptyBody(), timeout: timeout)
     }
