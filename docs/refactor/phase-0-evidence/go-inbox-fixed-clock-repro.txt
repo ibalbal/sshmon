@@ -1,0 +1,10 @@
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1797: reconnect clock: injected=2026-12-07T15:00:00Z real=2026-12-08T06:08:36.50463Z target=181ab902-a292-43bd-b5a1-fa71bb56234c
+    inbox_test.go:1809: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1802: reconnect drain ended: read pipe: i/o timeout
+    inbox_test.go:1818: target after reconnect: status=expired expiresAt=2026-12-07T15:15:00Z
+    inbox_test.go:1820: expected unacked delivered command 181ab902-a292-43bd-b5a1-fa71bb56234c to be re-flushed on WS reconnect
+--- FAIL: TestInboxAndAPNsReviewHardeningRegressions (2.55s)
+FAIL
+FAIL	sshmon/mesh/server	3.052s
+FAIL

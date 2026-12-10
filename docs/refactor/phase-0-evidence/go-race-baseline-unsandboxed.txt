@@ -1,0 +1,91 @@
+ok  	sshmon/mesh	12.810s
+ok  	sshmon/mesh/agent	8.806s
+ok  	sshmon/mesh/agent/adapters	4.243s
+ok  	sshmon/mesh/agent/adapters/agy	5.835s
+ok  	sshmon/mesh/agent/adapters/claude	4.656s
+ok  	sshmon/mesh/agent/adapters/codex	5.450s
+ok  	sshmon/mesh/agent/adapters/gemini	5.749s
+ok  	sshmon/mesh/agent/adapters/opencode	6.198s
+ok  	sshmon/mesh/agent/transport	5.051s
+ok  	sshmon/mesh/aiops	5.224s
+ok  	sshmon/mesh/autopilot	6.274s
+ok  	sshmon/mesh/cmd/airtty	6.314s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	2.502s
+ok  	sshmon/mesh/connectors	1.617s
+ok  	sshmon/mesh/diff	2.995s
+ok  	sshmon/mesh/dispatch	2.224s
+ok  	sshmon/mesh/mobile	15.586s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+2026/12/08 14:14:16 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad4081901800/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+==================
+WARNING: DATA RACE
+Write at 0x0001035dd760 by goroutine 4796:
+  sshmon/mesh/netd.TestDarwinSandboxPhysicalBindAndSysctlRouting()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass_darwin_test.go:34 +0x1a8
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x180
+  testing.(*T).Run.gowrap1()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x40
+
+Previous read at 0x0001035dd760 by goroutine 4758:
+  sshmon/mesh/netd.isMacAppSandbox()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass_darwin.go:54 +0x28
+  sshmon/mesh/netd.discoverLocalNonFakeDNSServers()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass_darwin.go:441 +0x2c
+  sshmon/mesh/netd.getBypassDNSServers()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass.go:937 +0x1d8
+  sshmon/mesh/netd.resolveHostBypassTUN()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass.go:1096 +0x638
+  sshmon/mesh/netd.dialContextBypassTUN()
+      /Users/y/data/ios/sshmon/mesh/netd/tun_bypass.go:1211 +0x2ac
+  sshmon/mesh/netd.NewMagicSock.func1()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:466 +0x70
+  github.com/gorilla/websocket.(*Dialer).DialContext.func1()
+      /Users/y/data/ios/sshmon/.build/gopath/pkg/mod/github.com/gorilla/websocket@v1.5.3/client.go:255 +0x80
+  github.com/gorilla/websocket.(*Dialer).DialContext.func5()
+      /Users/y/data/ios/sshmon/.build/gopath/pkg/mod/github.com/gorilla/websocket@v1.5.3/client.go:287 +0x6c
+  github.com/gorilla/websocket.(*Dialer).DialContext()
+      /Users/y/data/ios/sshmon/.build/gopath/pkg/mod/github.com/gorilla/websocket@v1.5.3/client.go:321 +0x1638
+  sshmon/mesh/netd.(*MagicSock).dialRelayWithAuth()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3264 +0x314
+  sshmon/mesh/netd.(*MagicSock).runRelayDial()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3376 +0x370
+  sshmon/mesh/netd.(*MagicSock).startRelayDialLocked.gowrap1()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3293 +0xb0
+
+Goroutine 4796 (running) created at:
+  testing.(*T).Run()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x684
+  testing.runTests.func1()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:2279 +0x7c
+  testing.tRunner()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x180
+  testing.runTests()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:2277 +0x77c
+  testing.(*M).Run()
+      /opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:2142 +0xb68
+  main.main()
+      _testmain.go:375 +0x110
+
+Goroutine 4758 (finished) created at:
+  sshmon/mesh/netd.(*MagicSock).startRelayDialLocked()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3293 +0x598
+  sshmon/mesh/netd.(*MagicSock).ensureRelayConnected()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3306 +0x44
+  sshmon/mesh/netd.(*MagicSock).relayMaintainLoop()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:3226 +0x110
+  sshmon/mesh/netd.NewMagicSock.gowrap5()
+      /Users/y/data/ios/sshmon/mesh/netd/magicsock.go:478 +0x34
+==================
+--- FAIL: TestDarwinSandboxPhysicalBindAndSysctlRouting (0.00s)
+    testing.go:1490: race detected during execution of test
+FAIL
+FAIL	sshmon/mesh/netd	51.683s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.345s
+ok  	sshmon/mesh/proto	1.649s
+ok  	sshmon/mesh/sandbox	1.547s
+ok  	sshmon/mesh/server	23.318s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	2.622s
+ok  	sshmon/mesh/worktree	2.904s
+FAIL

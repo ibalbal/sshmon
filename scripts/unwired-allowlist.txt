@@ -1,0 +1,31 @@
+# Baseline allowlist for scripts/check-unwired-hooks.sh (established in P0-02, 2026-12-08).
+# Format: <relative-path>:<property-name>  # <phase>: <delete or wire plan>
+# Do NOT add new fake/unwired UI hooks here; remove entries as each refactor phase clears them.
+
+# --- Autopilot (M4 stub; removed wholesale in Phase 4.0) ---
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchStore.swift:startRunHandler  # P4.0: delete App/macOS/Workbench/Autopilot/ and rebuild on netd orchestration
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchStore.swift:cancelRunHandler  # P4.0: delete App/macOS/Workbench/Autopilot/ and rebuild on netd orchestration
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchStore.swift:launchRaceHandler  # P4.0: delete App/macOS/Workbench/Autopilot/ and rebuild on netd orchestration
+
+# --- Worktree (M4 stub; removed wholesale in Phase 4.0) ---
+App/macOS/Workbench/Worktree/WorktreeWorkbenchStore.swift:onCreateWorktree  # P4.0: delete App/macOS/Workbench/Worktree/ and rebuild on real netd git worktree API
+App/macOS/Workbench/Worktree/WorktreeWorkbenchStore.swift:onSleepWorktree  # P4.0: delete App/macOS/Workbench/Worktree/ and rebuild on real netd git worktree API
+App/macOS/Workbench/Worktree/WorktreeWorkbenchStore.swift:onWakeWorktree  # P4.0: delete App/macOS/Workbench/Worktree/ and rebuild on real netd git worktree API
+App/macOS/Workbench/Worktree/WorktreeWorkbenchStore.swift:onCloseWorktree  # P4.0: delete App/macOS/Workbench/Worktree/ and rebuild on real netd git worktree API
+App/macOS/Workbench/Worktree/WorktreeWorkbenchStore.swift:onOpenReadOnlyConfig  # P4.0: delete App/macOS/Workbench/Worktree/ and rebuild on real netd git worktree API
+
+# --- Quota & Bots (Agent CLI / Bot layer; converged in Phase 3 / Phase 4) ---
+App/macOS/Workbench/Bots/WorkbenchBotStore.swift:onCustomTurnStream  # P3/P4: test-only stream injection seam; delete when Bot execution moves to netd SessionManager
+App/macOS/Workbench/Quota/QuotaFooterSlotView.swift:onOpenAutonomySettings  # P3/P5: pass-through only (never supplied by WorkbenchTelemetryFooterBar); wire to Settings or remove
+App/macOS/Workbench/Quota/QuotaPopoverView.swift:onOpenAutonomySettings  # P3/P5: pass-through only (never supplied by caller); wire to Settings or remove
+App/macOS/Workbench/Quota/QuotaPopoverView.swift:onCopyClaudeSetupCommand  # P3: wire to Go Adapter setup command or delete when quota popover is refactored
+
+# --- Connection & Daemon layer (converged in Phase 1) ---
+App/macOS/Mesh/MeshDaemonController.swift:onPendingDaemonUpgrade  # P1: never assigned in prod (test-only in MacDaemonLifecycleTests); wire upgrade prompt or delete in DaemonConnectionService
+App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect  # P1/P2: self-forwarded across split panes only (never assigned in prod); delete when route switching moves to ConnectionService
+
+# --- Terminal layer & legacy test seams (converged in Phase 2 / Phase 5) ---
+App/macOS/Terminal/TerminalView/SSHShellView.swift:onLiveResizeDimensionsChanged  # P2: never assigned in prod (test-only in ITermResizeAndSmoothScrollTests); wire HUD overlay or remove during Metal renderer refactor
+App/macOS/Terminal/TerminalView/SSHShellView.swift:onPtyWindowSizeAppliedForTesting  # P2: test-only seam on SSHShellView; replace with protocol spy in TerminalSessionCore
+App/macOS/Terminal/Session/SSHTerminalSession.swift:onRequestUserAttentionForTesting  # P2: test-only seam on SSHTerminalSession; replace with protocol spy in TerminalSessionCore
+App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift:onExecutedCommandForTesting  # P5: test-only seam on command palette; replace with init-injected dependency

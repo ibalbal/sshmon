@@ -1,0 +1,81 @@
+ok  	sshmon/mesh	2.501s
+ok  	sshmon/mesh/agent	12.637s
+ok  	sshmon/mesh/agent/adapters	5.620s
+ok  	sshmon/mesh/agent/adapters/agy	2.308s
+ok  	sshmon/mesh/agent/adapters/claude	2.762s
+ok  	sshmon/mesh/agent/adapters/codex	4.608s
+ok  	sshmon/mesh/agent/adapters/gemini	4.135s
+ok  	sshmon/mesh/agent/adapters/opencode	5.142s
+ok  	sshmon/mesh/agent/transport	3.408s
+ok  	sshmon/mesh/aiops	3.615s
+ok  	sshmon/mesh/autopilot	0.902s
+ok  	sshmon/mesh/cmd/airtty	6.520s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.061s
+ok  	sshmon/mesh/conn	9.077s
+ok  	sshmon/mesh/conn/bypass	5.311s
+ok  	sshmon/mesh/conn/sockopt	5.554s
+ok  	sshmon/mesh/connectors	5.301s
+ok  	sshmon/mesh/diff	6.544s
+ok  	sshmon/mesh/dispatch	6.019s
+ok  	sshmon/mesh/mobile	8.927s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	51.998s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.938s
+ok  	sshmon/mesh/proto	4.350s
+ok  	sshmon/mesh/sandbox	4.827s
+ok  	sshmon/mesh/server	8.423s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	6.953s
+ok  	sshmon/mesh/worktree	6.727s
+ok  	sshmon/mesh/conn	2.996s
+ok  	sshmon/mesh/conn/bypass	4.875s
+ok  	sshmon/mesh/conn/sockopt	1.985s
+ok  	sshmon/mesh/netd	50.521s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.091s
+ok  	sshmon/mesh/sshcore	4.764s
+ok  	sshmon/mesh/mobile	15.245s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+=== RUN   TestNoOSNetworkMutation
+--- PASS: TestNoOSNetworkMutation (0.13s)
+=== RUN   TestNoOSNetworkMutationDetector
+--- PASS: TestNoOSNetworkMutationDetector (0.00s)
+PASS
+ok  	sshmon/mesh/conn/bypass	0.381s
+=== RUN   TestLegacyPromptPollerDeduplicationAndCleanup
+--- PASS: TestLegacyPromptPollerDeduplicationAndCleanup (0.05s)
+=== RUN   TestLegacyPromptPollerClosedOverflowResubscribesWithoutLeak
+--- PASS: TestLegacyPromptPollerClosedOverflowResubscribesWithoutLeak (0.02s)
+=== RUN   TestNetdPlanSSHConnectionSingleBypassSource
+--- PASS: TestNetdPlanSSHConnectionSingleBypassSource (0.22s)
+PASS
+ok  	sshmon/mesh/netd	1.824s
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-off
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on-per-host-off
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-off-per-host-on
+=== RUN   TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on-other-host-unaffected
+--- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP (0.08s)
+    --- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-off (0.01s)
+    --- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on (0.01s)
+    --- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on-per-host-off (0.01s)
+    --- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-off-per-host-on (0.01s)
+    --- PASS: TestMobilePlannerConsistentBypassAndPoolKeyAcrossPTYExecSFTP/global-on-other-host-unaffected (0.01s)
+PASS
+ok  	sshmon/mesh/mobile	1.586s
+=== RUN   TestForwardReconnectPolicyDefaults
+--- PASS: TestForwardReconnectPolicyDefaults (0.00s)
+=== RUN   TestForwardReconnectBackoffAndStableReset
+--- PASS: TestForwardReconnectBackoffAndStableReset (0.15s)
+=== RUN   TestForwardReconnectSleepPauseAndWakeNetworkChanged
+--- PASS: TestForwardReconnectSleepPauseAndWakeNetworkChanged (0.38s)
+=== RUN   TestForwardReconnectStopsOnAuthAndHostKeyFailures
+=== RUN   TestForwardReconnectStopsOnAuthAndHostKeyFailures/auth_failed
+=== RUN   TestForwardReconnectStopsOnAuthAndHostKeyFailures/host_key_changed
+=== RUN   TestForwardReconnectStopsOnAuthAndHostKeyFailures/host_key_revoked
+--- PASS: TestForwardReconnectStopsOnAuthAndHostKeyFailures (0.53s)
+    --- PASS: TestForwardReconnectStopsOnAuthAndHostKeyFailures/auth_failed (0.17s)
+    --- PASS: TestForwardReconnectStopsOnAuthAndHostKeyFailures/host_key_changed (0.18s)
+    --- PASS: TestForwardReconnectStopsOnAuthAndHostKeyFailures/host_key_revoked (0.18s)
+PASS
+ok  	sshmon/mesh/sshcore	2.492s

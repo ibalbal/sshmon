@@ -1,0 +1,20 @@
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 12 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2545 (ceiling <= 0), iOS 0/787
+  - Advisory >350-line warnings: iOS SwiftUI views=9, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 491 (App/macOS/Mesh/MeshDaemonController+DaemonProcess.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
+APPLE_EXIT=0
+== unwired
+PASS: All non-allowlisted optional hooks are wired (143 scanned, 125 wired, 18 allowlisted across 659 files).
+UNWIRED_EXIT=0
+== line counts
+     470 mesh/conn/lifecycle.go
+     374 mesh/netd/conn_runtime.go
+     140 mesh/netd/legacy_prompt_poller.go
+    1267 mesh/sshcore/portforward.go
+     244 mesh/sshcore/forward_reconnect_test.go
+     579 mesh/conn/wire.go
+    3074 total

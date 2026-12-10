@@ -1,0 +1,165 @@
+--- FAIL: TestFullSystemServerAndMultiPeerE2E (6.96s)
+    e2e_integration_test.go:101: server.New: listen stun udp :0: listen udp :0: bind: operation not permitted
+FAIL
+FAIL	sshmon/mesh	7.449s
+ok  	sshmon/mesh/agent	4.232s
+ok  	sshmon/mesh/agent/adapters	1.784s
+ok  	sshmon/mesh/agent/adapters/agy	2.302s
+ok  	sshmon/mesh/agent/adapters/claude	2.094s
+ok  	sshmon/mesh/agent/adapters/codex	2.171s
+ok  	sshmon/mesh/agent/adapters/gemini	1.382s
+ok  	sshmon/mesh/agent/adapters/opencode	1.542s
+ok  	sshmon/mesh/agent/transport	1.915s
+ok  	sshmon/mesh/aiops	1.389s
+ok  	sshmon/mesh/autopilot	1.909s
+ok  	sshmon/mesh/cmd/airtty	2.022s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	1.888s
+ok  	sshmon/mesh/connectors	1.358s
+ok  	sshmon/mesh/diff	2.739s
+ok  	sshmon/mesh/dispatch	2.221s
+--- FAIL: TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired (0.02s)
+    auth_bridge_test.go:176: EnsureDaemon failed: listen udp port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestMobileInProcessHostSSHTunnelEndToEndAndHostKeyIsolation (0.00s)
+    host_ssh_mobile_test.go:165: listen loopback mock sshd: listen tcp4 127.0.0.1:0: bind: operation not permitted
+--- FAIL: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (6.93s)
+panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted [recovered]
+	panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted
+
+goroutine 12 [running]:
+testing.tRunner.func1.2({0x105a282a0, 0xc004e00730})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1734 +0x2bc
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1737 +0x47c
+panic({0x105a282a0?, 0xc004e00730?})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/panic.go:792 +0x124
+net/http/httptest.newLocalListener()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:71 +0x144
+net/http/httptest.NewUnstartedServer(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:119
+net/http/httptest.NewServer({0x105bac0a0, 0xc004e0e040})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:106 +0x30
+sshmon/mesh/mobile.TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(0xc0005a2a80)
+	/Users/y/data/ios/sshmon/mesh/mobile/machine_id_control_test.go:33 +0x150
+testing.tRunner(0xc0005a2a80, 0x105ba44c0)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x184
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x688
+FAIL	sshmon/mesh/mobile	7.326s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+--- FAIL: TestHostSSHProbeEndpointAndBannerValidation (0.00s)
+    host_ssh_test.go:126: listen loopback mock sshd: listen tcp4 127.0.0.1:0: bind: operation not permitted
+--- FAIL: TestHostSSHZeroTrustSandboxPersistenceAndAntiEscalation (0.01s)
+    host_ssh_test.go:240: NewDaemon d1: listen udp port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation (0.00s)
+    host_ssh_test.go:358: listen loopback mock sshd: listen tcp4 127.0.0.1:0: bind: operation not permitted
+--- FAIL: TestHostSSHLegacyServerCompatAndExplicitError (0.01s)
+    host_ssh_test.go:704: NewDaemon: listen udp port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect (0.01s)
+    local_forwards_lan_test.go:27: NewDaemon A: listen udp port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestLocalForwardPolicyIsolationForwardManagerAndHibernation (0.00s)
+panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted [recovered]
+	panic: httptest: failed to listen on a port: listen tcp6 [::1]:0: bind: operation not permitted
+
+goroutine 72 [running]:
+testing.tRunner.func1.2({0x1033baaa0, 0xc000331c60})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1734 +0x2bc
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1737 +0x47c
+panic({0x1033baaa0?, 0xc000331c60?})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/panic.go:792 +0x124
+net/http/httptest.newLocalListener()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:71 +0x144
+net/http/httptest.NewUnstartedServer(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:119
+net/http/httptest.NewServer({0x1034daa80, 0x1034d48e8})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/httptest/server.go:106 +0x30
+sshmon/mesh/netd.TestLocalForwardPolicyIsolationForwardManagerAndHibernation(0xc000183dc0)
+	/Users/y/data/ios/sshmon/mesh/netd/local_forwards_lan_test.go:128 +0x40
+testing.tRunner(0xc000183dc0, 0x1034d4398)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x184
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x688
+FAIL	sshmon/mesh/netd	0.721s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.320s
+ok  	sshmon/mesh/proto	1.192s
+ok  	sshmon/mesh/sandbox	1.730s
+--- FAIL: TestHandleAuthLogin_CaseInsensitiveFallbackAndAmbiguityGuard (6.61s)
+    auth_login_test.go:31: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestHandleAuthLogin_StructuredTOTPRequiredContract (0.04s)
+    auth_login_test.go:136: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestHostSSHPolicyZeroTrustSharesAndProjection (0.04s)
+    host_ssh_test.go:15: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestInboxAndAPNsReviewHardeningRegressions (2.21s)
+    inbox_test.go:1810: expected unacked delivered command 613d0042-83aa-499c-9515-d53f108a76f1 to be re-flushed on WS reconnect
+--- FAIL: TestMachineID_DeduplicationLegacyCleanupCrossUserAndKeyRotation (0.05s)
+    machine_id_approval_test.go:72: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestNodeApproval_DefaultAutoApproveAutoRecoveryAndOptInQuarantine (0.05s)
+    machine_id_approval_test.go:385: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestRelayHubForwardFromUDPNonBlockingOnSlowWSSPeer (0.05s)
+    relay_hotpath_test.go:39: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestRelayHubServeWSNonBlockingRateLimitAndDynamicUpdate (0.05s)
+    relay_hotpath_test.go:103: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestRelayAuthCacheSWRAndImmediateRevocationSafety (0.05s)
+    relay_hotpath_test.go:230: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestUDPRelayOwnerMetaSWRRevocationAndPooledHMAC (0.05s)
+    relay_hotpath_test.go:367: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestUDPRelayServerPMTUCompatibilityAndAntiAmplification (0.05s)
+    relay_hotpath_test.go:450: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestSecurityHardening_PasswordPolicyBruteForceTOTPAndSessionRevocation (0.05s)
+    security_test.go:19: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestSecurityHardening_SignedNodePolicyAntiEscalationAndQuarantine (0.06s)
+    security_test.go:200: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestExtractClientIP_TrustedProxiesAndXFF (0.05s)
+    --- FAIL: TestExtractClientIP_TrustedProxiesAndXFF/AuthRateLimiter_isolates_clients_behind_trusted_reverse_proxy (0.05s)
+        security_test.go:440: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestIsAllowedBrowserOrigin_SplitDomainAllowedOrigins (0.05s)
+    security_test.go:527: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestGrantTicketFiniteShortTTLAndSnapshotRevocations (0.05s)
+    security_test.go:554: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestBuildRevocationsForNodeFiltersExpiredBeforeLimit (0.05s)
+    security_test.go:821: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestAuthLifecycleAndAdminBootstrap (0.05s)
+    server_test.go:183: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestNodesAdminCRUDAndSettings (0.04s)
+    server_test.go:290: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestShareRedeemLimitsGrantTicketsAndRevokePush (0.04s)
+    server_test.go:451: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestWebSocketPunchSignalingAndUnauthorizedRejection (0.04s)
+    server_test.go:650: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestDualPortSTUNServer (0.04s)
+    server_test.go:816: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestZeroKnowledgeRelayForwardingAndImmediateRevokeBlock (0.04s)
+    server_test.go:921: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestServerKeyPersistenceAndBootstrapAdmin (0.10s)
+    server_test.go:1057: New srv1: listen udp relay port 3480: listen udp :3480: bind: operation not permitted
+--- FAIL: TestSnapshotPoolRingBufferAdaptiveRateAndWatchCatalog (0.04s)
+    snapshots_alerts_apns_test.go:96: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestWatchTokenLifecycleAndReadOnlyScoping (0.04s)
+    snapshots_alerts_apns_test.go:349: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestAlertEngineHysteresisCooldownOfflineAndPluggableNotifier (0.05s)
+    snapshots_alerts_apns_test.go:434: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestOfficialAPNsHTTP2ES256SigningMaskingAnd410Cleanup (0.04s)
+    snapshots_alerts_apns_test.go:676: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestPureClientNodeFilteringAndSnapshotNameEmojiBidiSanitization (0.04s)
+    snapshots_alerts_apns_test.go:882: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestGetSnapshotsExcludesCallerSelfNodeWhileKeepingReportedSSHHosts (0.04s)
+    snapshots_alerts_apns_test.go:1068: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestUDPRelayAuthForwardingAndWSSBridge (0.05s)
+    udp_relay_test.go:44: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestUDPRelayNonBlockingTailDropAndMultiRegionApproval (0.05s)
+    udp_relay_test.go:221: server.New: listen udp relay port 0: listen udp :0: bind: operation not permitted
+--- FAIL: TestWebAuthnPasskeys_ES256_EdDSA_RS256_iCloudZeroSignCount_DiscoverableAndSecurity (0.05s)
+    webauthn_test.go:215: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+--- FAIL: TestWebAuthnSplitDomain_RS256_AndAdminResetTOTP (0.05s)
+    webauthn_test.go:655: server.New failed: listen stun udp :0: listen udp :0: bind: operation not permitted
+FAIL
+FAIL	sshmon/mesh/server	16.948s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+--- FAIL: TestSSHUserCertificateCompanionExplicitAndCustomIdentityAgent (0.01s)
+    crypto_interactive_test.go:239: listen agent unix: listen unix /tmp/smag-3006123026/custom-1p.sock: bind: operation not permitted
+--- FAIL: TestForwardManagerSelfHealingHostSSHAndUnixStreamLocal (0.00s)
+    forward_selfheal_unix_test.go:290: listenLocalUnixSocket failed: listen local unix socket /tmp/smu-1218810665/perm-check.sock: listen unix /tmp/smu-1218810665/perm-check.sock: bind: operation not permitted
+FAIL
+FAIL	sshmon/mesh/sshcore	1.805s
+ok  	sshmon/mesh/worktree	2.962s
+FAIL

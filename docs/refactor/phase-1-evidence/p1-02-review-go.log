@@ -1,0 +1,40 @@
+BUILD_VET_EXIT=0
+ok  	sshmon/mesh	3.362s
+ok  	sshmon/mesh/agent	13.505s
+ok  	sshmon/mesh/agent/adapters	1.972s
+ok  	sshmon/mesh/agent/adapters/agy	6.046s
+ok  	sshmon/mesh/agent/adapters/claude	1.487s
+ok  	sshmon/mesh/agent/adapters/codex	4.350s
+ok  	sshmon/mesh/agent/adapters/gemini	6.030s
+ok  	sshmon/mesh/agent/adapters/opencode	0.989s
+ok  	sshmon/mesh/agent/transport	3.213s
+ok  	sshmon/mesh/aiops	3.863s
+ok  	sshmon/mesh/autopilot	6.502s
+ok  	sshmon/mesh/cmd/airtty	6.040s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.636s
+ok  	sshmon/mesh/conn	12.275s
+ok  	sshmon/mesh/conn/bypass	6.285s
+ok  	sshmon/mesh/conn/sockopt	5.433s
+ok  	sshmon/mesh/connectors	5.706s
+ok  	sshmon/mesh/diff	6.676s
+ok  	sshmon/mesh/dispatch	6.101s
+ok  	sshmon/mesh/mobile	7.974s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	53.273s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	5.375s
+ok  	sshmon/mesh/proto	5.863s
+ok  	sshmon/mesh/sandbox	5.289s
+ok  	sshmon/mesh/server	8.797s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	6.640s
+ok  	sshmon/mesh/worktree	6.953s
+TEST_EXIT=0
+ok  	sshmon/mesh/conn	5.097s
+ok  	sshmon/mesh/conn/bypass	3.745s
+ok  	sshmon/mesh/conn/sockopt	2.484s
+ok  	sshmon/mesh/netd	51.372s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.576s
+ok  	sshmon/mesh/sshcore	3.852s
+ok  	sshmon/mesh/mobile	17.287s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+RACE_EXIT=0

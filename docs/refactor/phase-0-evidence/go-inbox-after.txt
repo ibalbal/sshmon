@@ -1,0 +1,62 @@
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=f1216279-e47a-43d4-8c5a-90527ef1fd99
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (0.52s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.02s)
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=2c394f16-817f-423a-9501-ea36f6de184d
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (0.04s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.02s)
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=9304f09d-7534-4442-822c-a96e6d221ffc
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (0.04s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.02s)
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=7061465a-2231-4393-b0aa-eaad8f454c47
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (0.04s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.02s)
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=7ec950a9-1a1b-4fed-a5d0-7932aa258c37
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (0.04s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.02s)
+PASS
+ok  	sshmon/mesh/server	4.072s

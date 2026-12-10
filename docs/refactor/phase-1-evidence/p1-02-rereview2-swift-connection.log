@@ -1,0 +1,148 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+Build complete! (0.57秒)
+Test Suite 'Selected tests' started at 2026-12-08 19:11:25.720.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-08 19:11:25.721.
+Test Suite 'SharedTests' started at 2026-12-08 19:11:25.721.
+Test Case '-[SSHMonSharedTests.SharedTests testSnapshotFreshnessUsesCaptureTimeAndConnectionState]' started.
+Test Case '-[SSHMonSharedTests.SharedTests testSnapshotFreshnessUsesCaptureTimeAndConnectionState]' passed (0.001 seconds).
+Test Suite 'SharedTests' passed at 2026-12-08 19:11:25.722.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'WidgetSnapshotTests' started at 2026-12-08 19:11:25.722.
+Test Case '-[SSHMonSharedTests.WidgetSnapshotTests testDeepLinksRejectConnectionParametersAndMalformedPaths]' started.
+Test Case '-[SSHMonSharedTests.WidgetSnapshotTests testDeepLinksRejectConnectionParametersAndMalformedPaths]' passed (0.000 seconds).
+Test Suite 'WidgetSnapshotTests' passed at 2026-12-08 19:11:25.722.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-08 19:11:25.722.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'Selected tests' passed at 2026-12-08 19:11:25.722.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-08 19:11:25.795.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-08 19:11:25.796.
+Test Suite 'HybridSSHEngineTests' started at 2026-12-08 19:11:25.796.
+Test Case '-[SSHMonSSHMacTests.HybridSSHEngineTests testNativeSSHConnectionPayloadEncodingAndCredentialResolution]' started.
+Test Case '-[SSHMonSSHMacTests.HybridSSHEngineTests testNativeSSHConnectionPayloadEncodingAndCredentialResolution]' passed (0.002 seconds).
+Test Suite 'HybridSSHEngineTests' passed at 2026-12-08 19:11:25.799.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'SSHAuthenticationTests' started at 2026-12-08 19:11:25.799.
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testCompletedConnectionCannotResaveCredentialAfterForgetFence]' started.
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testCompletedConnectionCannotResaveCredentialAfterForgetFence]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testConnectionFailureKeepsStageAndRetryCategoryWithoutLeakingSecret]' started.
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testConnectionFailureKeepsStageAndRetryCategoryWithoutLeakingSecret]' passed (0.002 seconds).
+Test Suite 'SSHAuthenticationTests' passed at 2026-12-08 19:11:25.802.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'SSHInteractiveTests' started at 2026-12-08 19:11:25.802.
+Test Case '-[SSHMonSSHMacTests.SSHInteractiveTests testMissingInteractiveMasterFailsClosedWithoutDirectNetworkConnection]' started.
+Test Case '-[SSHMonSSHMacTests.SSHInteractiveTests testMissingInteractiveMasterFailsClosedWithoutDirectNetworkConnection]' passed (0.077 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHInteractiveTests testUnconnectedInteractiveConnectionCheckAliveReturnsFalse]' started.
+Test Case '-[SSHMonSSHMacTests.SSHInteractiveTests testUnconnectedInteractiveConnectionCheckAliveReturnsFalse]' passed (0.005 seconds).
+Test Suite 'SSHInteractiveTests' passed at 2026-12-08 19:11:25.884.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.082 (0.082) seconds
+Test Suite 'SSHMonitorArgumentsTests' started at 2026-12-08 19:11:25.884.
+Test Case '-[SSHMonSSHMacTests.SSHMonitorArgumentsTests testMissingMasterFallsBackToFalseProxyWithoutOpeningNewNetworkConnection]' started.
+Test Case '-[SSHMonSSHMacTests.SSHMonitorArgumentsTests testMissingMasterFallsBackToFalseProxyWithoutOpeningNewNetworkConnection]' passed (0.078 seconds).
+Test Suite 'SSHMonitorArgumentsTests' passed at 2026-12-08 19:11:25.962.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.078 (0.078) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-08 19:11:25.962.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.165 (0.166) seconds
+Test Suite 'Selected tests' passed at 2026-12-08 19:11:25.962.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.165 (0.167) seconds
+Test Suite 'Selected tests' started at 2026-12-08 19:11:26.032.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-08 19:11:26.033.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-08 19:11:26.033.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-08 19:11:26.033.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-08 19:11:26.099.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-08 19:11:26.099.
+Test Suite 'ConnectionGoldenRoundTripTests' started at 2026-12-08 19:11:26.099.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAll67GoldenContractFilesAreRegisteredAndRoundTrip]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAll67GoldenContractFilesAreRegisteredAndRoundTrip]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractJSONValueDistinguishesBoolIntAndDouble]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractJSONValueDistinguishesBoolIntAndDouble]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testOptionalOmitEmptyBooleansRoundTripFaithfully]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testOptionalOmitEmptyBooleansRoundTripFaithfully]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testReconnectPolicyAndConnErrorRoundTrip]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testReconnectPolicyAndConnErrorRoundTrip]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testRFC3339DateParsingFractionalAndWholeSeconds]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testRFC3339DateParsingFractionalAndWholeSeconds]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testSection8NewGoldenFixturesAreAllPresentAndRoundTrip]' started.
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testSection8NewGoldenFixturesAreAllPresentAndRoundTrip]' passed (0.002 seconds).
+Test Suite 'ConnectionGoldenRoundTripTests' passed at 2026-12-08 19:11:26.120.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.020 (0.020) seconds
+Test Suite 'ConnectionInvariantTests' started at 2026-12-08 19:11:26.120.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testRouteCombinationValidationMatrix]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testRouteCombinationValidationMatrix]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testRouteInfoGoldensAndNoLegacyHostSSHFile]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testRouteInfoGoldensAndNoLegacyHostSSHFile]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8ErrorCodesStagesAndRetryableClassification]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8ErrorCodesStagesAndRetryableClassification]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8LocalTargetAndTicketInvariants]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8LocalTargetAndTicketInvariants]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8PromptAnswerAndPromptClosedInvariants]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8PromptAnswerAndPromptClosedInvariants]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8StateEventAndReconnectPolicyInvariants]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8StateEventAndReconnectPolicyInvariants]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8TrustPreferencesCWDAndEvictInvariants]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testSection8TrustPreferencesCWDAndEvictInvariants]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testStrictEnumDecodingAndBypassOverrideNormalization]' started.
+Test Case '-[SSHMonCoreTests.ConnectionInvariantTests testStrictEnumDecodingAndBypassOverrideNormalization]' passed (0.001 seconds).
+Test Suite 'ConnectionInvariantTests' passed at 2026-12-08 19:11:26.129.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.009 (0.010) seconds
+Test Suite 'ConnectionUnknownFieldTests' started at 2026-12-08 19:11:26.130.
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testAllTypedGoldenFixturesRejectTopLevelUnknownFields]' started.
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testAllTypedGoldenFixturesRejectTopLevelUnknownFields]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testGoldenFixturesRejectNestedUnknownFields]' started.
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testGoldenFixturesRejectNestedUnknownFields]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testRemovedLegacyFieldsRejectedOnGoldenFixtures]' started.
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testRemovedLegacyFieldsRejectedOnGoldenFixtures]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testStrictJSONSchemaValidatorCatchesNestedUnknownKeys]' started.
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testStrictJSONSchemaValidatorCatchesNestedUnknownKeys]' passed (0.000 seconds).
+Test Suite 'ConnectionUnknownFieldTests' passed at 2026-12-08 19:11:26.151.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.021 (0.021) seconds
+Test Suite 'FakeConnectionServiceTests' started at 2026-12-08 19:11:26.151.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testErrorInjectionAcrossAllOperationsAndReset]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testErrorInjectionAcrossAllOperationsAndReset]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testExecTimeoutSFTPAndMonitorOptionsScripting]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testExecTimeoutSFTPAndMonitorOptionsScripting]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testFakePreferencesPreservesBypassTUNSupportedOnUpdate]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testFakePreferencesPreservesBypassTUNSupportedOnUpdate]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testFakeTrustServiceReplaceScopedUserAndHashedEntries]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testFakeTrustServiceReplaceScopedUserAndHashedEntries]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testMaintenanceSubServiceScriptingAndErrors]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testMaintenanceSubServiceScriptingAndErrors]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testPromptChallengeHostKeyChangedPromptClosedAndAnswerRecording]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testPromptChallengeHostKeyChangedPromptClosedAndAnswerRecording]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testPTYResumeMetadataOutputDetachWaitExitWriteResizeAndClose]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testPTYResumeMetadataOutputDetachWaitExitWriteResizeAndClose]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testRouteSequenceLiveUpdatesAndLateSubscriberReplay]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testRouteSequenceLiveUpdatesAndLateSubscriberReplay]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testStateUpdatesSequenceReplayAndReconnectNow]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testStateUpdatesSequenceReplayAndReconnectNow]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testSyncForwardsForwardStatusesAndEvictIdle]' started.
+Test Case '-[SSHMonCoreTests.FakeConnectionServiceTests testSyncForwardsForwardStatusesAndEvictIdle]' passed (0.000 seconds).
+Test Suite 'FakeConnectionServiceTests' passed at 2026-12-08 19:11:26.156.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Suite 'MonitorDockSupplementTests' started at 2026-12-08 19:11:26.156.
+Test Case '-[SSHMonCoreTests.MonitorDockSupplementTests testConnectionAndBasicStalenessTakePriorityOverTemperature]' started.
+Test Case '-[SSHMonCoreTests.MonitorDockSupplementTests testConnectionAndBasicStalenessTakePriorityOverTemperature]' passed (0.000 seconds).
+Test Suite 'MonitorDockSupplementTests' passed at 2026-12-08 19:11:26.156.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'SSHIdentityAndProbeTests' started at 2026-12-08 19:11:26.156.
+Test Case '-[SSHMonCoreTests.SSHIdentityAndProbeTests testConnectionStringParserHandlesUserHostPortAndSSHCLI]' started.
+Test Case '-[SSHMonCoreTests.SSHIdentityAndProbeTests testConnectionStringParserHandlesUserHostPortAndSSHCLI]' passed (0.000 seconds).
+Test Suite 'SSHIdentityAndProbeTests' passed at 2026-12-08 19:11:26.157.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'SessionPolicyTests' started at 2026-12-08 19:11:26.157.
+Test Case '-[SSHMonCoreTests.SessionPolicyTests testStableConnectionRestartsRetryBudgetWithoutResumingManualStop]' started.
+Test Case '-[SSHMonCoreTests.SessionPolicyTests testStableConnectionRestartsRetryBudgetWithoutResumingManualStop]' passed (0.000 seconds).
+Test Suite 'SessionPolicyTests' passed at 2026-12-08 19:11:26.157.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-08 19:11:26.157.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 0.053 (0.057) seconds
+Test Suite 'Selected tests' passed at 2026-12-08 19:11:26.157.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 0.053 (0.058) seconds
+SWIFT_EXIT=0

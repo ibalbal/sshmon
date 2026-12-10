@@ -1,0 +1,42 @@
+ok  	sshmon/mesh	1.237s
+ok  	sshmon/mesh/agent	10.082s
+ok  	sshmon/mesh/agent/adapters	1.512s
+ok  	sshmon/mesh/agent/adapters/agy	1.829s
+ok  	sshmon/mesh/agent/adapters/claude	1.058s
+ok  	sshmon/mesh/agent/adapters/codex	1.790s
+ok  	sshmon/mesh/agent/adapters/gemini	2.598s
+ok  	sshmon/mesh/agent/adapters/opencode	3.103s
+ok  	sshmon/mesh/agent/transport	1.455s
+ok  	sshmon/mesh/aiops	2.825s
+ok  	sshmon/mesh/autopilot	2.433s
+ok  	sshmon/mesh/cmd/airtty	3.786s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	2.861s
+ok  	sshmon/mesh/conn	6.018s
+ok  	sshmon/mesh/conn/bypass	2.877s
+ok  	sshmon/mesh/conn/sockopt	2.536s
+ok  	sshmon/mesh/connectors	3.010s
+ok  	sshmon/mesh/diff	4.058s
+ok  	sshmon/mesh/dispatch	3.593s
+ok  	sshmon/mesh/mobile	6.798s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	51.569s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.084s
+ok  	sshmon/mesh/proto	3.151s
+ok  	sshmon/mesh/sandbox	3.043s
+ok  	sshmon/mesh/server	7.666s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.266s
+ok  	sshmon/mesh/worktree	5.065s
+ok  	sshmon/mesh/conn	3.097s
+ok  	sshmon/mesh/conn/bypass	3.920s
+ok  	sshmon/mesh/conn/sockopt	2.452s
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.02s)
+    netd_test.go:1149: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+2026/12/08 18:30:26 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad1270179528/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	52.216s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.575s
+ok  	sshmon/mesh/sshcore	3.407s
+ok  	sshmon/mesh/mobile	16.112s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+FAIL

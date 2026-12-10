@@ -1,0 +1,8 @@
+Tue Dec  8 06:07:48 UTC 2026
+go version go1.24.3 darwin/arm64
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: expected unacked delivered command 37aab1de-af48-4df7-b0a3-81a69a0d2dc8 to be re-flushed on WS reconnect
+--- FAIL: TestInboxAndAPNsReviewHardeningRegressions (2.54s)
+FAIL
+FAIL	sshmon/mesh/server	2.804s
+FAIL

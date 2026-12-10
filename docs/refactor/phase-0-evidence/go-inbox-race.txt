@@ -1,0 +1,14 @@
+=== RUN   TestInboxAndAPNsReviewHardeningRegressions
+    inbox_test.go:1810: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1810: reconnect message[2]: type=approval_decision commandId=2c166edd-f4fc-4892-af15-778639abec6b
+--- PASS: TestInboxAndAPNsReviewHardeningRegressions (6.59s)
+=== RUN   TestAirTTYInboxReconnectReplayOrder
+    inbox_test.go:1946: reconnect message[1]: type=peers_snapshot commandId=
+    inbox_test.go:1946: reconnect message[2]: type=approval_decision commandId=cmd-replay-0
+    inbox_test.go:1946: reconnect message[3]: type=approval_decision commandId=cmd-replay-1
+    inbox_test.go:1946: reconnect message[4]: type=approval_decision commandId=cmd-replay-2
+    inbox_test.go:1946: reconnect message[5]: type=approval_decision commandId=cmd-replay-3
+    inbox_test.go:1946: reconnect message[6]: type=approval_decision commandId=cmd-replay-4
+--- PASS: TestAirTTYInboxReconnectReplayOrder (0.11s)
+PASS
+ok  	sshmon/mesh/server	8.313s

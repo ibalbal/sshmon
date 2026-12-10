@@ -1,0 +1,118 @@
+{
+  "concurrentSecondsTarget" : 10,
+  "concurrentSessionsTarget" : 5,
+  "displayMode" : "non-ticking\/headless display -> 120 Hz main-thread DispatchSourceTimer + MetalTerminalRenderer.drawNowOnActiveVSync",
+  "hasLiveDisplay" : false,
+  "metalHardwareSupported" : true,
+  "modes" : {
+    "local" : {
+      "cat50MB" : {
+        "elapsedSeconds" : 14.629326291673351,
+        "maxFrameIntervalMs" : 13241.205916681793,
+        "metalFramesDrawn" : 7,
+        "p95FrameIntervalMs" : 1276.9861666602083,
+        "targetFPS" : 120,
+        "throughputMiBPerSec" : 3.417792385180359,
+        "vsyncDropRatePercent" : 99.77194982896236,
+        "vsyncDroppedFrames" : 1750,
+        "vsyncTicksDelivered" : 4
+      },
+      "concurrent5" : {
+        "avgCPUPercent" : 61.25689617106489,
+        "avgFootprintMiB" : 228.67728665000513,
+        "avgRSSMiB" : 378.8889802631579,
+        "baselineFootprintMiB" : 125.32933807373047,
+        "baselineRSSMiB" : 315,
+        "peakCPUPercent" : 65.96142182616246,
+        "peakFootprintMiB" : 234.11067962646484,
+        "peakRSSMiB" : 384.140625,
+        "sampleCount" : 38,
+        "sampleDurationSeconds" : 10.32941891666269,
+        "sessionCount" : 5,
+        "targetLinesPerSecPerSession" : 2000
+      },
+      "modeLabel" : "local",
+      "scroll100k" : {
+        "fillElapsedSeconds" : 2.4921930416603573,
+        "metalAvgFPS" : 118.42269950808489,
+        "metalFramesDrawn" : 1187,
+        "metalMaxIntervalMs" : 18.90324999112636,
+        "metalWorst1sFPS" : 116,
+        "scrollDurationSeconds" : 10.031487708329223,
+        "scrollStepsApplied" : 603,
+        "scrollbackLinesActual" : 99973,
+        "targetFPS" : 120,
+        "vsyncAvgFPS" : 60.1086408766363,
+        "vsyncDroppedFrames" : 584,
+        "vsyncMaxIntervalMs" : 19.51141667086631,
+        "vsyncP95IntervalMs" : 17.864708381239325,
+        "vsyncP99IntervalMs" : 18.191874958574772,
+        "vsyncWorst1sFPS" : 59,
+        "vsyncWorstInstantFPS" : 51.252044732003554
+      },
+      "terminalCols" : 137,
+      "terminalRows" : 35,
+      "usingMetalRenderer" : true
+    },
+    "ssh" : {
+      "cat50MB" : {
+        "elapsedSeconds" : 15.95875187497586,
+        "maxFrameIntervalMs" : 102.59933333145455,
+        "metalFramesDrawn" : 318,
+        "p95FrameIntervalMs" : 86.55249996809289,
+        "targetFPS" : 120,
+        "throughputMiBPerSec" : 3.133077097238573,
+        "vsyncDropRatePercent" : 88.72260823089258,
+        "vsyncDroppedFrames" : 1660,
+        "vsyncTicksDelivered" : 211
+      },
+      "concurrent5" : {
+        "avgCPUPercent" : 64.63851711573743,
+        "avgFootprintMiB" : 251.87164507414164,
+        "avgRSSMiB" : 781.3347039473684,
+        "baselineFootprintMiB" : 187.51715850830078,
+        "baselineRSSMiB" : 756.1875,
+        "peakCPUPercent" : 74.01411136516526,
+        "peakFootprintMiB" : 252.81407928466797,
+        "peakRSSMiB" : 781.78125,
+        "sampleCount" : 38,
+        "sampleDurationSeconds" : 10.41687683336204,
+        "sessionCount" : 5,
+        "targetLinesPerSecPerSession" : 2000
+      },
+      "modeLabel" : "ssh(native)",
+      "scroll100k" : {
+        "fillElapsedSeconds" : 2.6904192499932833,
+        "metalAvgFPS" : 117.97587252340463,
+        "metalFramesDrawn" : 1186,
+        "metalMaxIntervalMs" : 22.31416665017605,
+        "metalWorst1sFPS" : 117,
+        "scrollDurationSeconds" : 10.045709458354395,
+        "scrollStepsApplied" : 603,
+        "scrollbackLinesActual" : 99976,
+        "targetFPS" : 120,
+        "vsyncAvgFPS" : 60.03690000502505,
+        "vsyncDroppedFrames" : 584,
+        "vsyncMaxIntervalMs" : 23.14345835475251,
+        "vsyncP95IntervalMs" : 17.972583358641714,
+        "vsyncP99IntervalMs" : 19.11087497137487,
+        "vsyncWorst1sFPS" : 60,
+        "vsyncWorstInstantFPS" : 43.20875405358983
+      },
+      "terminalCols" : 137,
+      "terminalRows" : 35,
+      "usingMetalRenderer" : true
+    }
+  },
+  "notes" : [
+    "当前会话的 CADisplayLink 在 200ms 探测期内未触发（无活跃物理显示输出 \/ 锁屏或虚拟屏，CVDisplayLink -6661），脚本自动切换至 120 Hz 严格主线程 DispatchSourceTimer，并在脏帧\/滚动 tick 上同步调用 MetalTerminalRenderer.drawNowOnActiveVSync() 驱动真实 Metal GPU 渲染。"
+  ],
+  "payloadBytes" : 52428800,
+  "pid" : 58772,
+  "screenBackingScale" : 1,
+  "screenMaxFPS" : 120,
+  "scrollLinesTarget" : 100000,
+  "scrollSecondsTarget" : 10,
+  "streamLinesPerSecPerSession" : 2000,
+  "timestampISO8601" : "2026-12-08T06:31:04Z"
+}

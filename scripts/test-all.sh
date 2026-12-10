@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unified Apple-standard verification pipeline for SSHMon:
-# 1. Static architecture, line-limit & dual-track gate (check-apple-standards.sh)
+# 1. Static architecture, line limits, dual-track and unwired hooks gates
 # 2. Modular SwiftPM package unit tests (Packages/SSHMonKit)
 # 3. Hosted macOS app unit tests (SSHMonAppTests via BUNDLE_LOADER)
 # 4. iOS app + WidgetKit Simulator build (build-ios.sh)
@@ -47,9 +47,11 @@ done
 sshmon_resolve_track "$cli_track" "direct"
 
 echo "=================================================================="
-echo "[1/4] Running Apple development standards gate (${SSHMON_TRACK_LABEL})..."
+echo "[1/4] Running Apple development standards, unwired hooks and Go file size gates (${SSHMON_TRACK_LABEL})..."
 echo "=================================================================="
 SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" bash scripts/check-apple-standards.sh
+bash scripts/check-unwired-hooks.sh
+bash scripts/check-go-file-size.sh
 
 echo "=================================================================="
 echo "[2/4] Running SSHMonKit SwiftPM unit tests..."
