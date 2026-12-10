@@ -1,6 +1,6 @@
 你是 Codex，执行 AirTTY 重构任务 P1-05 的 **5c-2：控制面调用方改走连接服务（测试连接、密钥、部署公钥、端口转发、信任、偏好），删除 App 侧的引擎与绕过计算，并修两个不稳定的测试**。
 
-**执行方说明**：本步获准修改 `App/macOS/**`、`App/Tests/**`、`Packages/SSHMonKit/**`，以及 `mesh/netd` 中与下文 F 项有关的测试和代码、`mesh/conn/engine.go`（G 项）。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。工作区是干净的（HEAD = 5c-r 的提交）。不要 commit。
+**执行方说明**：本步获准修改 `App/macOS/**`、`App/Tests/**`、`Packages/SSHMonKit/**`，以及 `mesh/netd` 中与下文 F 项有关的测试和代码、`mesh/conn/engine.go`（G 项）。不得修改 `App/iOS/**`（5d）、`Packages/SwiftTerm/**` 和 P1-00。工作区是干净的（HEAD 已包含 5c-r 与 P1-03i 的提交）。不要 commit。
 产品尚无正式用户：不兼容旧版本，不做数据迁移，旧写法直接删除（新建 → 迁移全部调用方 → 删除旧实现，三步都做完）。
 
 ## 先读
@@ -40,7 +40,7 @@
 - 删除 `resolvesToBypass`、`sshBypassTUNProvider`、`preferredSSHBypassTUNEnabled`、`sshBypassTUNEnabled`、`SSHConnectionConfiguration.bypassTUN`，以及 App 侧其他计算绕过的代码。Bot 的 `executeBotRemoteShell` 不再自己计算绕过和 `netdURL`，改走 `connectionService.exec`。
 - UI 改动（删除开关、移动位置）按 `.claude/skills/apple-design/SKILL.md` 的五个维度自查，Critical 和 High 必须为 0。保留现有的视觉风格，不新增组件。
 
-### E. 引擎选择改为接到 Q48（依赖 P1-03i 已合入）
+### E. 引擎选择改为接到 Q48（P1-03i 已合入）
 - 删除 App 侧旧的 `SSHEngineMode`、`ServerDefinition.engineMode`、`SSHConnectionConfiguration.engineMode` 及其所有判断。服务器配置改存 `AirTTYEnginePreference`（默认 `.auto`），由 `SSHConnectionConfiguration.connectionTarget` 唯一一处写入 `AirTTYTarget.engine`。
 - `ServerInspectorEngineSection` 保留并重新接线，具体按 P1-00 Q48 的 UI 规则：
   - 选项为「自动（推荐）/ 内置 / 系统 OpenSSH」。
