@@ -1,0 +1,9 @@
+{
+  "exitCode": 1,
+  "error": {
+    "code": "outputLimitExceeded",
+    "message": "command output exceeded limit",
+    "retryable": false,
+    "stage": "channel"
+  }
+}

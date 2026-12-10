@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 )
@@ -49,6 +50,28 @@ func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []by
 			return nil, err
 		}
 		scratch = nextScratch
+		switch kind {
+		case proto.PTYFrameExit:
+			var exit struct{ ExitCode *int }
+			if err := json.Unmarshal(payload, &exit); err != nil || exit.ExitCode == nil {
+				return nil, invalidRequest("invalid peer PTY exit frame")
+			}
+			return exit.ExitCode, nil
+		case proto.PTYFrameControl:
+			var header struct{ Type string }
+			if json.Unmarshal(payload, &header) == nil {
+				switch header.Type {
+				case proto.PTYControlTypeDenied:
+					var denied proto.PTYDenialControl
+					if err := json.Unmarshal(payload, &denied); err != nil {
+						return nil, invalidRequest("invalid peer PTY denial frame")
+					}
+					return nil, denied.PeerDenial
+				case conn.PTYControlTypeError:
+					return nil, invalidRequest("unexpected peer PTY error control frame")
+				}
+			}
+		}
 		if err := fw.WriteFrame(kind, payload); err != nil {
 			if writeFailed != nil {
 				writeFailed(err)
@@ -57,13 +80,6 @@ func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []by
 		}
 		if output != nil {
 			output(kind, payload)
-		}
-		if kind == proto.PTYFrameExit {
-			var exit frame.ExitPayload
-			if err := json.Unmarshal(payload, &exit); err != nil {
-				return nil, err
-			}
-			return &exit.ExitCode, nil
 		}
 	}
 }

@@ -167,7 +167,27 @@ func extractAPIError(err error) (APIError, bool) {
 	if errors.As(err, &apiErrPtr) && apiErrPtr != nil {
 		return *apiErrPtr, true
 	}
-	return APIError{}, false
+	return peerDenialAPIError(err)
+}
+
+func peerDenialAPIError(err error) (APIError, bool) {
+	var denial proto.PeerDenial
+	if !errors.As(err, &denial) {
+		var ptr *proto.PeerDenial
+		if !errors.As(err, &ptr) || ptr == nil {
+			return APIError{}, false
+		}
+		denial = *ptr
+	}
+	reason := denial.DenyReason.Normalize()
+	var detail *proto.DenyDetail
+	switch {
+	case reason == proto.DenyExpired && denial.ExpiresAt != nil:
+		detail = &proto.DenyDetail{ExpiresAt: denial.ExpiresAt}
+	case reason == proto.DenyRevoked && denial.RevokedAt != nil:
+		detail = &proto.DenyDetail{RevokedAt: denial.RevokedAt}
+	}
+	return APIError{Code: ErrCodePolicyDenied, Message: denial.Error(), Stage: StageRoute, Reason: reason, Detail: detail}, true
 }
 
 func isHostIdentityError(err error) bool {

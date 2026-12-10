@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "authFailed",
+    "message": "SSH authentication failed",
+    "retryable": false,
+    "stage": "auth"
+  }
+}

@@ -76,10 +76,12 @@ func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
 
 func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Duration) (*int, error) {
 	inputDone := make(chan struct{})
+	stopIO := context.AfterFunc(b.ctx, b.st.interruptPTYIO)
+	defer stopIO()
 	go b.readInput(inputDone)
 	defer func() {
 		b.cancel(nil)
-		_ = b.st.wire.Close()
+		b.st.interruptPTYIO()
 		<-inputDone
 	}()
 
@@ -112,6 +114,7 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 		code, err := s.runPeerPTYLeg(b, peer, resp)
 		switch {
 		case code != nil:
+			_ = b.st.writePTYExit(b.writer, *code)
 			return code, nil
 		case b.ctx.Err() != nil:
 			return nil, peerPTYContextError(b.ctx)
@@ -318,7 +321,6 @@ func (b *peerPTYBridge) readInput(done chan<- struct{}) {
 	err := readPeerPTYInput(b.st.wire, b.sendInput)
 	if err != nil {
 		b.cancel(err)
-		_ = b.st.wire.Close()
 	}
 }
 

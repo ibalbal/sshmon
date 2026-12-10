@@ -1,8 +1,10 @@
 package connsvc
 
 import (
+	"bufio"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -41,6 +43,7 @@ func TestHostedPTYAttachResizeDetachResumeAndClose(t *testing.T) {
 	if err := writer.WriteDetach(); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, stream, conn.ErrCodeCancelled)
 	assertHostedEOF(t, stream)
 	if host.Lookup(id) == nil {
 		t.Fatal("detach terminated the shell")
@@ -59,6 +62,7 @@ func TestHostedPTYAttachResizeDetachResumeAndClose(t *testing.T) {
 	if err := frame.NewWriter(reattached).WriteClose(); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, reattached, conn.ErrCodeCancelled)
 	assertHostedEOF(t, reattached)
 	assertHostedTerminated(t, host, process, id)
 }
@@ -74,8 +78,59 @@ func TestHostedPTYSessionAPIClose(t *testing.T) {
 	if !closed.Closed {
 		t.Fatal("active stream did not close")
 	}
+	readPTYError(t, stream, conn.ErrCodeCancelled)
 	assertHostedEOF(t, stream)
 	assertHostedTerminated(t, host, process, id)
+}
+
+func TestHostedPTYRejectsUnavailableReplayOffsetOnStream(t *testing.T) {
+	s, _, _ := newHostedTestService(t)
+	issued := requestHostedTicket(t, s, nil)
+	stream := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
+	id := checkHostedPTYStart(t, stream, false)
+
+	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: 1})
+	badStream := openTestStream(t, s, conn.StreamKindPTY, resumed.Ticket)
+	readPTYError(t, badStream, conn.ErrCodeInvalidRequest)
+	assertHostedEOF(t, badStream)
+}
+
+func TestHostedPTYCanReattachAfterAppWriteFails(t *testing.T) {
+	s, host, process := newHostedTestService(t)
+	issued := requestHostedTicket(t, s, nil)
+	local, client := peerPTYPipe(t)
+	r := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+issued.Ticket, nil)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "sshmon-bridge")
+	go s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), failingHostedPTYOutput{local}}, r)
+	reader := bufio.NewReader(client)
+	response, err := http.ReadResponse(reader, r)
+	if err != nil || response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("HTTP upgrade = %v, %v", response, err)
+	}
+	id := checkHostedPTYStart(t, reader, false)
+	feedHostedOutput(t, process, "retained output")
+	assertHostedEOF(t, reader)
+	if host.Lookup(id) == nil {
+		t.Fatal("failed App write terminated the hosted PTY")
+	}
+	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id})
+	stream := openTestStream(t, s, conn.StreamKindPTY, resumed.Ticket)
+	if got := checkHostedPTYStart(t, stream, true); got != id {
+		t.Fatalf("resumed %s, want %s", got, id)
+	}
+	if got := readHostedFrame(t, stream, proto.PTYFrameData); string(got) != "retained output" {
+		t.Fatalf("resumed output = %q", got)
+	}
+}
+
+type failingHostedPTYOutput struct{ net.Conn }
+
+func (w failingHostedPTYOutput) Write(p []byte) (int, error) {
+	if len(p) > 0 && p[0] == proto.PTYFrameData {
+		return 0, io.ErrClosedPipe
+	}
+	return w.Conn.Write(p)
 }
 
 func TestHostedPTYProcessExitPublishesExitCode(t *testing.T) {
@@ -192,6 +247,15 @@ func assertHostedEOF(t *testing.T, stream io.Reader) {
 	if _, _, err := frame.Read(stream); !errors.Is(err, io.EOF) {
 		t.Fatalf("want EOF from closed attachment, got %v", err)
 	}
+}
+
+func readPTYError(t *testing.T, stream io.Reader, want conn.ErrorCode) conn.APIError {
+	t.Helper()
+	message := decodeHTTPContract[conn.PTYErrorControlMessage](t, readHostedFrame(t, stream, proto.PTYFrameControl))
+	if message.Type != conn.PTYControlTypeError || message.Error.Code != want {
+		t.Fatalf("PTY error = %+v, want %s", message, want)
+	}
+	return message.Error
 }
 
 func assertHostedTerminated(t *testing.T, host *ptyhost.Host, process *testkit.FakePTYHandle, id string) {

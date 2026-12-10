@@ -11,7 +11,7 @@ import (
 
 // readAttachmentInput reads client frames from bs and applies them to the session until the
 // stream fails, the client detaches or closes, or a is no longer attached.
-func (s *Session) readAttachmentInput(bs io.Reader, a *ptyAttachment) {
+func (s *Session) readAttachmentInput(bs io.Reader, a *ptyAttachment) error {
 	scratch := make([]byte, 0, 4096)
 	for {
 		var ft byte
@@ -19,10 +19,10 @@ func (s *Session) readAttachmentInput(bs io.Reader, a *ptyAttachment) {
 		var err error
 		ft, payload, scratch, err = frame.ReadInto(bs, scratch)
 		if err != nil {
-			return
+			return err
 		}
 		if !s.handleInputFrame(a, ft, payload) {
-			return
+			return nil
 		}
 	}
 }

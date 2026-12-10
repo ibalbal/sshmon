@@ -13,21 +13,21 @@ func (s *Session) runAttachmentPump(
 	myAttach *ptyAttachment,
 	fw *frame.Writer,
 	cursor uint64,
-	onOutput func(),
-) *int {
+	hooks AttachmentHooks,
+) (*int, error) {
 	outScratch := make([]byte, 0, 16*1024)
 	recoveryBytes := []byte(OverflowRecoverySequence)
 	for {
 		s.mu.Lock()
 		if s.attachments[myAttach.gen] != myAttach {
 			s.mu.Unlock()
-			return nil
+			return nil, nil
 		}
 		if myAttach.pendingPong {
 			myAttach.pendingPong = false
 			s.mu.Unlock()
 			if err := fw.WritePong(); err != nil {
-				return nil
+				return nil, err
 			}
 			continue
 		}
@@ -38,15 +38,15 @@ func (s *Session) runAttachmentPump(
 			myAttach.pendingCtrl = myAttach.pendingCtrl[:len(myAttach.pendingCtrl)-1]
 			s.mu.Unlock()
 			if err := fw.WriteFrame(proto.PTYFrameControl, ctrlRaw); err != nil {
-				return nil
+				return nil, err
 			}
 			continue
 		}
 
 		rawBase := s.baseOffsetLocked()
 		if cursor < rawBase {
-			if err := s.writeOverflowResetAndUnlock(myAttach, fw, rawBase, &cursor, &outScratch, recoveryBytes, onOutput); err != nil {
-				return nil
+			if err := s.writeOverflowResetAndUnlock(myAttach, fw, rawBase, &cursor, &outScratch, recoveryBytes, hooks.Output); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -56,8 +56,8 @@ func (s *Session) runAttachmentPump(
 			var nextCursor uint64
 			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, maxPTYOutboundChunk, outScratch)
 			s.mu.Unlock()
-			if err := s.writeAttachmentChunk(myAttach, fw, chunk, &cursor, nextCursor, onOutput); err != nil {
-				return nil
+			if err := s.writeAttachmentChunk(myAttach, fw, chunk, &cursor, nextCursor, hooks.Output); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -65,17 +65,11 @@ func (s *Session) runAttachmentPump(
 		if s.exited {
 			code := s.exitCode
 			s.mu.Unlock()
-			if err := fw.WriteExit(code); err == nil {
-				s.mu.Lock()
-				s.exitDelivered = true
-				s.mu.Unlock()
-				return &code
-			}
-			return nil
+			return s.writeAttachmentExit(fw, code, hooks.WriteExit)
 		}
 		if s.closed {
 			s.mu.Unlock()
-			return nil
+			return nil, nil
 		}
 		wakeCh := myAttach.wakeCh
 		s.mu.Unlock()
@@ -83,9 +77,22 @@ func (s *Session) runAttachmentPump(
 		select {
 		case <-wakeCh:
 		case <-attachCtx.Done():
-			return nil
+			return nil, nil
 		}
 	}
+}
+
+func (s *Session) writeAttachmentExit(fw *frame.Writer, code int, write func(*frame.Writer, int) error) (*int, error) {
+	if write == nil {
+		write = func(fw *frame.Writer, code int) error { return fw.WriteExit(code) }
+	}
+	if err := write(fw, code); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	s.exitDelivered = true
+	s.mu.Unlock()
+	return &code, nil
 }
 
 // writeOverflowResetAndUnlock must be called with s.mu held and returns with it released: it

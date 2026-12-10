@@ -16,13 +16,18 @@ import (
 )
 
 const (
-	monitorPrefix          = "SM2\t"
+	monitorPrefix          = conn.MonitorLinePrefix
 	maxMonitorLineBytes    = 2 * 1024 * 1024
 	maxMonitorControlBytes = 64 * 1024
+	monitorEndWriteBudget  = 2 * time.Second
 )
 
 func writeMonitorRoute(w io.Writer, route conn.RouteInfo) error {
-	raw, err := json.Marshal(conn.MonitorRouteMessage{Kind: conn.MonitorKindRoute, Route: route})
+	return writeMonitorMessage(w, conn.MonitorRouteMessage{Kind: conn.MonitorKindRoute, Route: route})
+}
+
+func writeMonitorMessage(w io.Writer, payload any) error {
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -81,7 +86,6 @@ func (ctrl *monitorControls) read(wire net.Conn) {
 		err = context.Canceled
 	}
 	ctrl.cancel(err)
-	_ = wire.SetWriteDeadline(time.Now())
 }
 
 type monitorLine struct {
@@ -102,10 +106,7 @@ func collectorLines(ctx context.Context, proc remoteProcess, script string) (<-c
 		defer stop()
 		stdinDone := writeRemoteInput(proc.Stdin(), script)
 		diagnostics := drainDiagnostics(proc)
-		err := scanBoundedStreamLines(proc.Stdout(), maxMonitorLineBytes, func(line string) error {
-			if !strings.HasPrefix(line, monitorPrefix) {
-				return nil
-			}
+		err := scanMonitorSamples(proc.Stdout(), func(line string) error {
 			select {
 			case lines <- monitorLine{text: line}:
 				return nil
@@ -138,6 +139,33 @@ func collectorLines(ctx context.Context, proc remoteProcess, script string) (<-c
 
 var errMonitorLineLimit = conn.APIError{
 	Code: conn.ErrCodeOutputLimitExceeded, Message: "stream line exceeded maximum size", Stage: conn.StageChannel,
+}
+
+func scanMonitorSamples(r io.Reader, emit func(string) error) error {
+	return scanBoundedStreamLines(r, maxMonitorLineBytes, func(line string) error {
+		payload, ok := strings.CutPrefix(line, monitorPrefix)
+		if !ok {
+			return nil
+		}
+		var sample struct {
+			Kind monitorSampleKind `json:"kind"`
+		}
+		if json.Unmarshal([]byte(payload), &sample) == nil && sample.Kind.reserved {
+			return errors.New("monitor collector emitted a reserved error line")
+		}
+		return emit(line)
+	})
+}
+
+type monitorSampleKind struct{ reserved bool }
+
+func (k *monitorSampleKind) UnmarshalJSON(raw []byte) error {
+	var value string
+	if json.Unmarshal(raw, &value) == nil && value == conn.MonitorKindError {
+		// Preserve the match even when the collector sends duplicate keys.
+		k.reserved = true
+	}
+	return nil
 }
 
 func scanBoundedStreamLines(r io.Reader, maxLineBytes int, onLine func(string) error) error {

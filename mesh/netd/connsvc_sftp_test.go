@@ -273,9 +273,9 @@ func assertPeerTicketRejected(t *testing.T, wire *peerTicketWire) {
 	}
 }
 
-func assertPeerTicketDenial(t *testing.T, states *bufio.Scanner, id string, reason proto.DenyReason, timestamp *time.Time) {
+func assertPeerTicketDenial(t *testing.T, states *bufio.Scanner, id string, reason proto.DenyReason, timestamp *time.Time) conn.APIError {
 	t.Helper()
-	failed := false
+	var failure *conn.APIError
 	for states.Scan() {
 		raw, ok := strings.CutPrefix(states.Text(), "data: ")
 		if !ok {
@@ -290,11 +290,11 @@ func assertPeerTicketDenial(t *testing.T, states *bufio.Scanner, id string, reas
 		}
 		switch state.State {
 		case conn.SessionStateConnecting, conn.SessionStateConnected:
-			if failed {
+			if failure != nil {
 				t.Fatalf("state after failure: %+v", state)
 			}
 		case conn.SessionStateFailed:
-			if failed || state.Error == nil || state.Error.Code != conn.ErrCodePolicyDenied ||
+			if failure != nil || state.Error == nil || state.Error.Code != conn.ErrCodePolicyDenied ||
 				state.Error.Retryable || state.Error.Stage != conn.StageRoute || state.Error.Reason != reason {
 				t.Fatalf("failure = %+v (%+v), want terminal policyDenied/%s at route stage", state, state.Error, reason)
 			}
@@ -312,15 +312,16 @@ func assertPeerTicketDenial(t *testing.T, states *bufio.Scanner, id string, reas
 					t.Fatalf("%s detail = %+v, want %s", reason, state.Error.Detail, timestamp)
 				}
 			}
-			failed = true
+			failure = state.Error
 		case conn.SessionStateClosed:
-			if !failed {
+			if failure == nil {
 				t.Fatalf("peer session %s closed before failed(policyDenied)", id)
 			}
-			return
+			return *failure
 		default:
 			t.Fatalf("peer denial produced unexpected state %+v", state)
 		}
 	}
 	t.Fatalf("peer session %s missing failed/closed states: %v", id, states.Err())
+	return conn.APIError{}
 }

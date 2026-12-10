@@ -27,6 +27,7 @@ var ErrResumeOffsetUnavailable = errors.New("pty resume offset is outside availa
 type AttachmentHooks struct {
 	Open              func(proto.StreamOpenResponse) error
 	Output            func()
+	WriteExit         func(*frame.Writer, int) error // Defaults to PTYFrameExit.
 	AdminClose        func() bool
 	ExactResumeOffset bool
 }
@@ -77,7 +78,7 @@ func (s *Session) AttachWithCaller(
 
 // AttachStream serves an already authorized caller. The handshake is performed
 // before any PTY frames are written. The result carries a process exit code
-// only when the final exit frame was delivered.
+// only when the final message was delivered.
 func (s *Session) AttachStream(
 	ctx context.Context,
 	stream io.ReadWriteCloser,
@@ -94,10 +95,10 @@ func (s *Session) AttachStream(
 		return nil, rejectAttach(stream, hooks.Open, modeErr)
 	}
 
-	attachCtx, cancelAttach := context.WithCancel(ctx)
-	defer cancelAttach()
+	attachCtx, cancelAttach := context.WithCancelCause(ctx)
+	defer cancelAttach(nil)
 
-	open, err := s.openAttachment(caller, req, attachMode, resumed, cancelAttach, stream, hooks.ExactResumeOffset)
+	open, err := s.openAttachment(caller, req, attachMode, resumed, func() { cancelAttach(nil) }, stream, hooks.ExactResumeOffset)
 	if err != nil {
 		return nil, rejectAttach(stream, hooks.Open, err)
 	}
@@ -141,7 +142,7 @@ func (s *Session) AttachStream(
 		_ = s.pty.RefreshSize(req.Cols, req.Rows)
 	}
 
-	return s.serveAttachment(attachCtx, cancelAttach, stream, myAttach, open.cursor, hooks), nil
+	return s.serveAttachment(attachCtx, cancelAttach, stream, myAttach, open.cursor, hooks)
 }
 
 func rejectAttach(stream io.ReadWriteCloser, handshake func(proto.StreamOpenResponse) error, err error) error {
@@ -268,33 +269,33 @@ func (s *Session) finishAttachmentOpenLocked(a *ptyAttachment, demotedPrev bool)
 // attachCtx ends.
 func (s *Session) serveAttachment(
 	attachCtx context.Context,
-	cancelAttach context.CancelFunc,
+	cancelAttach context.CancelCauseFunc,
 	bs io.ReadWriteCloser,
 	a *ptyAttachment,
 	cursor uint64,
 	hooks AttachmentHooks,
-) *int {
+) (*int, error) {
 	// Inbound client frames -> PTY master / control arbitration.
 	// All outbound writes are delegated to runAttachmentPump so a stalled outbound stream
 	// never blocks inbound detach, close, or control arbitration frames.
 	inDone := make(chan struct{})
 	go func() {
 		defer close(inDone)
-		defer cancelAttach()
-		s.readAttachmentInput(bs, a)
+		cancelAttach(s.readAttachmentInput(bs, a))
 	}()
 
 	// Dedicated per-attachment bounded outbound pump goroutine driven from the shared ring buffer.
-	// Defer order is intentional (LIFO): close(outDone) executes before cancelAttach() so teardown
-	// observes outDone already closed on normal PTYFrameExit and sends a clean FIN without setting
+	// Close outDone before cancelling so teardown observes outDone already
+	// closed on normal exit and sends a clean FIN without setting
 	// an expired write deadline.
 	fw := frame.NewWriter(bs)
 	outDone := make(chan struct{})
 	var exitCode *int
 	go func() {
-		defer cancelAttach()
-		defer close(outDone)
-		exitCode = s.runAttachmentPump(attachCtx, a, fw, cursor, hooks.Output)
+		var err error
+		exitCode, err = s.runAttachmentPump(attachCtx, a, fw, cursor, hooks)
+		close(outDone)
+		cancelAttach(err)
 	}()
 
 	<-attachCtx.Done()
@@ -306,7 +307,11 @@ func (s *Session) serveAttachment(
 	closePTYAttachmentStreamClean(bs, outDone, alreadyCancelled)
 	<-outDone
 	<-inDone
-	return exitCode
+	err := context.Cause(attachCtx)
+	if errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		err = nil
+	}
+	return exitCode, err
 }
 
 func (s *Session) finishAttachment(a *ptyAttachment, adminClose func() bool) {

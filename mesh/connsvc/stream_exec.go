@@ -1,12 +1,10 @@
 package connsvc
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,7 +27,7 @@ func (s *Service) streamExec(st *activeStream) (*int, error) {
 	defer cancel()
 	leg, route, err := st.openRemote(ctx, false)
 	if err != nil {
-		return nil, err
+		return remoteExecResult(ctx.Err(), nil, -1, err)
 	}
 	defer leg.close()
 	leg.connect(st, route, conn.SessionHooks{})
@@ -42,8 +40,7 @@ func (s *Service) streamExec(st *activeStream) (*int, error) {
 			return writeExecRoute(fw, route)
 		}), nil
 	}
-	secrets := targetSecrets(st.ticket.session.target)
-	return runRemoteExec(ctx, leg.process, options.Command, st.wire, fw, st.output, secrets, startRoute)
+	return runRemoteExec(ctx, leg.process, options.Command, fw, st.output, st.limitExecWrites, startRoute)
 }
 
 func writeExecRoute(fw *frame.Writer, route proto.RouteInfo) error {
@@ -54,11 +51,11 @@ func writeExecRoute(fw *frame.Writer, route proto.RouteInfo) error {
 	return fw.WriteFrame(conn.ExecFrameRoute, raw)
 }
 
-func runRemoteExec(ctx context.Context, proc remoteProcess, command string, wire net.Conn, fw *frame.Writer, onOutput func(), secrets []string, startRoute func() (func(), error)) (*int, error) {
+func runRemoteExec(ctx context.Context, proc remoteProcess, command string, fw *frame.Writer, onOutput, limitWrites func(), startRoute func() (func(), error)) (*int, error) {
 	// The output pumps and exit frame share one write budget after stopping
 	// the command, including when the client is stalled on the initial route.
 	abort := sync.OnceFunc(func() {
-		_ = wire.SetWriteDeadline(time.Now().Add(execExitWriteBudget))
+		limitWrites()
 		_ = proc.Close()
 	})
 	stop := context.AfterFunc(ctx, abort)
@@ -68,7 +65,7 @@ func runRemoteExec(ctx context.Context, proc remoteProcess, command string, wire
 		var err error
 		stopRoute, err = startRoute()
 		if err != nil {
-			return nil, cmp.Or(ctx.Err(), err)
+			return remoteExecResult(ctx.Err(), nil, -1, err)
 		}
 	}
 	stdinDone := writeRemoteInput(proc.Stdin(), command)
@@ -86,18 +83,12 @@ func runRemoteExec(ctx context.Context, proc remoteProcess, command string, wire
 	outputErr := errors.Join(<-results, <-results)
 	code, waitErr := proc.Wait()
 	<-stdinDone
-	payload, exitErr := remoteExecResult(ctx.Err(), outputErr, code, waitErr)
+	exitCode, exitErr := remoteExecResult(ctx.Err(), outputErr, code, waitErr)
 	if stopRoute != nil {
+		limitWrites()
 		stopRoute()
 	}
-	payload.Error = conn.SanitizeErrorMessage(payload.Error, secrets...)
-	raw, _ := json.Marshal(payload)
-	if err := fw.WriteFrame(conn.ExecFrameExit, raw); err != nil {
-		// Report why the command ended (for example its deadline) rather than
-		// the write failure it caused.
-		return &payload.ExitCode, cmp.Or(exitErr, err)
-	}
-	return &payload.ExitCode, exitErr
+	return exitCode, exitErr
 }
 
 var errSSHExecOutputLimit = conn.APIError{
@@ -128,17 +119,41 @@ func pumpExecOutput(fw *frame.Writer, ft byte, data io.Reader, total *atomic.Int
 	}
 }
 
-func remoteExecResult(ctxErr, outputErr error, code int, waitErr error) (conn.ExecExitPayload, error) {
+func remoteExecResult(ctxErr, outputErr error, code int, waitErr error) (*int, error) {
 	switch {
 	case errors.Is(outputErr, errSSHExecOutputLimit):
-		return conn.ExecExitPayload{ExitCode: 1, Error: errSSHExecOutputLimit.Message}, errSSHExecOutputLimit
+		return remoteExitCode(1), errSSHExecOutputLimit
+	case errors.Is(ctxErr, context.DeadlineExceeded):
+		return remoteExitCode(124), ctxErr
 	case ctxErr != nil:
-		return conn.ExecExitPayload{ExitCode: 124, Error: ctxErr.Error()}, ctxErr
+		return nil, ctxErr
 	case outputErr != nil:
-		return conn.ExecExitPayload{ExitCode: 1, Error: outputErr.Error()}, outputErr
-	case waitErr != nil:
-		return conn.ExecExitPayload{ExitCode: code, Error: waitErr.Error()}, waitErr
-	default:
-		return conn.ExecExitPayload{ExitCode: code}, nil
+		return remoteExitCode(1), outputErr
+	case code < 0 && waitErr == nil:
+		return nil, io.ErrUnexpectedEOF
+	}
+	return remoteExitCode(code), waitErr
+}
+
+func (st *activeStream) limitExecWrites() {
+	st.execWriteOnce.Do(func() { _ = st.wire.SetWriteDeadline(time.Now().Add(execExitWriteBudget)) })
+}
+
+func (st *activeStream) writeExecExit(exitCode *int, err error) {
+	payload := conn.ExecExitPayload{ExitCode: exitCode}
+	if err != nil {
+		apiError := st.apiError(err)
+		payload.Error = &apiError
+		// Process status remains visible in SSE. Only the two defined command
+		// interruptions carry an exit code alongside an error on the wire.
+		isCommandTimeout := exitCode != nil && *exitCode == 124 && errors.Is(err, context.DeadlineExceeded)
+		if !isCommandTimeout && !errors.Is(err, errSSHExecOutputLimit) {
+			payload.ExitCode = nil
+		}
+	}
+	raw, marshalErr := json.Marshal(payload)
+	if marshalErr == nil {
+		st.limitExecWrites()
+		_ = frame.NewWriter(st.wire).WriteFrame(conn.ExecFrameExit, raw)
 	}
 }

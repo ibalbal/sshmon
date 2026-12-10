@@ -58,7 +58,8 @@ func checkOpenSSHExec(t *testing.T, s *Service, target conn.Target) {
 			stderr.Write(raw)
 		case conn.ExecFrameExit:
 			exit := decodeHTTPContract[conn.ExecExitPayload](t, raw)
-			if exit.ExitCode != 0 || exit.Error != "" || stdout.String() != "test exec\n" || !strings.Contains(stderr.String(), "test stderr\n") {
+			if exit.ExitCode == nil || *exit.ExitCode != 0 || exit.Error != nil ||
+				stdout.String() != "test exec\n" || !strings.Contains(stderr.String(), "test stderr\n") {
 				t.Fatalf("exec exit = %+v, stdout = %q, stderr = %q", exit, stdout.String(), stderr.String())
 			}
 			assertHostedEOF(t, wire)

@@ -887,7 +887,8 @@ func assertHostSSHExec(t *testing.T, stream io.Reader, peerID string) {
 			output.Write(data)
 		case conn.ExecFrameExit:
 			var reply conn.ExecExitPayload
-			if err := json.Unmarshal(data, &reply); err != nil || reply.ExitCode != 0 || !strings.Contains(output.String(), "Darwin") {
+			if err := json.Unmarshal(data, &reply); err != nil || reply.ExitCode == nil || *reply.ExitCode != 0 ||
+				reply.Error != nil || !strings.Contains(output.String(), "Darwin") {
 				t.Fatalf("HOST_SSH exec exit %s, output %q (%v)", data, output.String(), err)
 			}
 			return

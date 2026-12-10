@@ -89,20 +89,23 @@ type sshPTYBridge struct {
 	leg    atomic.Pointer[sshPTYLeg]
 	size   atomic.Uint32
 	output func()
+	done   chan struct{}
 }
 
 func newSSHPTYBridge(ctx context.Context, wire net.Conn, opts conn.PTYTicketOptions, output func()) *sshPTYBridge {
 	ctx, cancel := context.WithCancelCause(ctx)
-	b := &sshPTYBridge{ctx: ctx, cancel: cancel, wire: wire, writer: frame.NewWriter(wire), output: output}
+	b := &sshPTYBridge{ctx: ctx, cancel: cancel, wire: wire, writer: frame.NewWriter(wire), output: output, done: make(chan struct{})}
 	b.size.Store(ptySize(opts.Cols, opts.Rows))
+	context.AfterFunc(ctx, func() { _ = wire.Close() })
 	go b.readInput()
 	return b
 }
 
 func (b *sshPTYBridge) readInput() {
+	defer close(b.done)
 	r := bufio.NewReaderSize(b.wire, frame.DataChunk)
 	scratch := make([]byte, 0, 4096)
-	for {
+	for b.ctx.Err() == nil {
 		kind, payload, next, err := frame.ReadInto(r, scratch)
 		scratch = next
 		if err != nil {
@@ -138,6 +141,12 @@ func (b *sshPTYBridge) readInput() {
 	}
 }
 
+func (b *sshPTYBridge) stop() {
+	b.cancel(context.Canceled)
+	_ = b.wire.Close()
+	<-b.done
+}
+
 func (b *sshPTYBridge) runLeg(leg *sshPTYLeg) (int, error) {
 	b.leg.Store(leg)
 	defer b.leg.Store(nil)
@@ -145,7 +154,6 @@ func (b *sshPTYBridge) runLeg(leg *sshPTYLeg) (int, error) {
 		_ = leg.session.WindowChange(int(uint16(size)), int(size>>16))
 	}
 	stop := context.AfterFunc(b.ctx, func() {
-		_ = b.wire.Close()
 		_ = leg.session.Close()
 	})
 	defer stop()

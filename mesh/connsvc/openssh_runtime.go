@@ -64,7 +64,7 @@ func (s *Service) registerOpenSSHMaintenance(ctx context.Context, id string, pla
 	ctx, cancel := context.WithCancel(ctx)
 	entry := &session{
 		id: id, target: plan.Target, plan: plan, interactive: interactive,
-		ctx: ctx, cancel: cancel, close: cancel,
+		ctx: ctx, cancel: cancel,
 	}
 	s.sessions[id] = entry
 	s.lifecycle.PublishState(conn.StateEvent{SessionID: id, State: conn.SessionStateConnecting})

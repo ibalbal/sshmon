@@ -54,6 +54,7 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	if err := frame.NewWriter(wire).WriteDetach(); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, wire, conn.ErrCodeCancelled)
 	assertHostedEOF(t, wire)
 	if s.hooks.PTYHost.Lookup(id) != physical {
 		t.Fatal("detach ended the OpenSSH PTY")
@@ -83,6 +84,7 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	if err := writer.WriteClose(); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, wire, conn.ErrCodeCancelled)
 	assertHostedEOF(t, wire)
 	select {
 	case <-physical.Done():
@@ -219,7 +221,7 @@ func readSuccessfulOpenSSHExec(t *testing.T, wire io.Reader) {
 			t.Fatal(err)
 		}
 		if kind == conn.ExecFrameExit {
-			if got := decodeHTTPContract[conn.ExecExitPayload](t, data); got.ExitCode != 0 || got.Error != "" {
+			if got := decodeHTTPContract[conn.ExecExitPayload](t, data); got.ExitCode == nil || *got.ExitCode != 0 || got.Error != nil {
 				t.Fatalf("noninteractive reuse: %+v", got)
 			}
 			return
@@ -299,7 +301,7 @@ func TestOpenSSHNonInteractiveReportsFailureAndExit(t *testing.T) {
 			}
 			if kind == conn.ExecFrameExit {
 				exit := decodeHTTPContract[conn.ExecExitPayload](t, data)
-				if exit.ExitCode != 255 || exit.Error == "" {
+				if exit.ExitCode != nil || exit.Error == nil || exit.Error.Code != want {
 					t.Fatalf("SSH exit = %+v", exit)
 				}
 				break
@@ -317,6 +319,21 @@ func TestOpenSSHNonInteractiveReportsFailureAndExit(t *testing.T) {
 	check(conn.ErrCodeHostKeyUnknown)
 	seedSSHFixtureTrust(t, s, target, f.key)
 	check(conn.ErrCodeAuthRequired)
+}
+
+func TestHostedOpenSSHPTYNonInteractiveAuthFailureOnStream(t *testing.T) {
+	f := newPTYSSHFixture(t, "a-password", nil)
+	s, _ := newOpenSSHIntegration(t, f.addr, Hooks{})
+	target := sshFixtureTarget(f.addr)
+	seedSSHFixtureTrust(t, s, target, f.key)
+	interactive := false
+	issued := issueStreamTicket(t, s, conn.TicketRequest{
+		Kind: conn.StreamKindPTY, Target: target, Interactive: &interactive,
+	})
+	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
+	readOpenSSHPTYStart(t, wire, false)
+	readPTYError(t, wire, conn.ErrCodeAuthRequired)
+	assertHostedEOF(t, wire)
 }
 
 type observedTransport struct {
@@ -355,6 +372,7 @@ func TestOpenSSHServiceCloseReapsDetachedPTY(t *testing.T) {
 	if err := frame.NewWriter(wire).WriteDetach(); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, wire, conn.ErrCodeCancelled)
 	assertHostedEOF(t, wire)
 	s.Close()
 	select {

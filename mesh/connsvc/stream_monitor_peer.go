@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"sync/atomic"
 
 	"sshmon/mesh/conn"
@@ -116,12 +115,7 @@ func (s *Service) relayPeerMonitor(ctx context.Context, peerID string, peer io.R
 		}
 		migrated <- goingDirect
 	}()
-	err := scanBoundedStreamLines(peer, maxMonitorLineBytes, func(line string) error {
-		if strings.HasPrefix(line, monitorPrefix) {
-			return emit(line)
-		}
-		return nil
-	})
+	err := scanMonitorSamples(peer, emit)
 	close(finished)
 	return <-migrated, err
 }

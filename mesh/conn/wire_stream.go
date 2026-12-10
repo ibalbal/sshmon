@@ -20,6 +20,7 @@ const (
 	PTYControlTypeSession = "session"
 	MonitorLinePrefix     = "SM2\t"
 	MonitorKindRoute      = "route"
+	MonitorKindError      = "error"
 )
 
 // StreamKind identifies stream types opened via POST /v1/conn/ticket and
@@ -117,8 +118,8 @@ type StreamParameters struct {
 
 // ExecExitPayload is the JSON payload carried by ExecFrameExit (frame type 3).
 type ExecExitPayload struct {
-	ExitCode int    `json:"exitCode"`
-	Error    string `json:"error,omitempty"`
+	ExitCode *int      `json:"exitCode,omitempty"`
+	Error    *APIError `json:"error,omitempty"`
 }
 
 // PTYRouteControlMessage is the JSON payload carried inside proto.PTYFrameControl
@@ -141,4 +142,10 @@ type PTYSessionControlMessage struct {
 type MonitorRouteMessage struct {
 	Kind  string    `json:"kind"` // Always "route" (MonitorKindRoute).
 	Route RouteInfo `json:"route"`
+}
+
+// MonitorErrorMessage reports why the monitor stream ended.
+type MonitorErrorMessage struct {
+	Kind  string   `json:"kind"` // Always "error" (MonitorKindError).
+	Error APIError `json:"error"`
 }

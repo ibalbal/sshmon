@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,8 +31,8 @@ func TestConnPeerMonitorGrantExpiry(t *testing.T) {
 		f.owner.syncGivenGrants(grant.NodeID, []proto.ShareGrantInfo{grant})
 		states := openPeerTicketEvents(t, f.http)
 		wire, ticket := openPeerTicketWire(t, f.http, f.request)
-		assertPeerTicketRejected(t, wire)
-		assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyExpired, &expiry)
+		failure := readMonitorTicketFailure(t, wire, bufio.NewReader(wire), time.Now().Add(3*time.Second), false)
+		assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyExpired, &expiry)
 	})
 	t.Run("active", func(t *testing.T) {
 		f := newSharedPolicyPeers(t)
@@ -49,8 +50,8 @@ func TestConnPeerMonitorGrantExpiry(t *testing.T) {
 		f.client.receivedGrants = []proto.ShareGrantInfo{grant}
 		f.client.stateMu.Unlock()
 		f.owner.syncGivenGrants(grant.NodeID, []proto.ShareGrantInfo{grant})
-		assertPeerTicketEnds(t, wire, reader, expiry.Add(3*time.Second))
-		assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyExpired, &expiry)
+		failure := readMonitorTicketFailure(t, wire, reader, expiry.Add(3*time.Second), true)
+		assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyExpired, &expiry)
 	})
 }
 
@@ -76,8 +77,8 @@ func TestConnPeerMonitorGrantRevocationIsolatesSameQUICConnection(t *testing.T) 
 	f.client.processSignalEnvelope(notice)
 	deadline := time.Now().Add(3 * time.Second)
 	f.owner.processSignalEnvelope(notice)
-	assertPeerTicketEnds(t, affected, affectedReader, deadline)
-	assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyRevoked, &revokedAt)
+	failure := readMonitorTicketFailure(t, affected, affectedReader, deadline, true)
+	assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyRevoked, &revokedAt)
 
 	if err := survivor.SetReadDeadline(deadline); err != nil {
 		t.Fatal(err)
@@ -102,12 +103,12 @@ func TestConnPeerMonitorDeviceRemoval(t *testing.T) {
 	readPolicyTestMetricAfter(t, reader, -1)
 	deadline := time.Now().Add(3 * time.Second)
 	owner.RemovePeerLocal(client.SelfNodeID())
-	assertPeerTicketEnds(t, wire, reader, deadline)
-	assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyDeviceRemoved, nil)
+	failure := readMonitorTicketFailure(t, wire, reader, deadline, true)
+	assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyDeviceRemoved, nil)
 
 	denied, next := openPeerTicketWire(t, server, request)
-	assertPeerTicketRejected(t, denied)
-	assertPeerTicketDenial(t, states, next.SessionID, proto.DenyDeviceRemoved, nil)
+	failure = readMonitorTicketFailure(t, denied, bufio.NewReader(denied), time.Now().Add(3*time.Second), false)
+	assertMonitorTicketDenial(t, failure, states, next.SessionID, proto.DenyDeviceRemoved, nil)
 }
 
 func TestConnPeerMonitorUnidentifiedCaller(t *testing.T) {
@@ -117,8 +118,8 @@ func TestConnPeerMonitorUnidentifiedCaller(t *testing.T) {
 	f.client.UpsertPeer(f.ownerInfo)
 	states := openPeerTicketEvents(t, f.http)
 	wire, ticket := openPeerTicketWire(t, f.http, f.request)
-	assertPeerTicketRejected(t, wire)
-	assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyUnidentified, nil)
+	failure := readMonitorTicketFailure(t, wire, bufio.NewReader(wire), time.Now().Add(3*time.Second), false)
+	assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyUnidentified, nil)
 }
 
 func TestConnPeerMonitorUnknownWireDenial(t *testing.T) {
@@ -131,8 +132,8 @@ func TestConnPeerMonitorUnknownWireDenial(t *testing.T) {
 	server := newPolicyTestHTTP(t, client)
 	states := openPeerTicketEvents(t, server)
 	wire, ticket := openPeerTicketWire(t, server, peerMonitorTicket(peerID))
-	assertPeerTicketRejected(t, wire)
-	assertPeerTicketDenial(t, states, ticket.SessionID, proto.DenyNotPermitted, nil)
+	failure := readMonitorTicketFailure(t, wire, bufio.NewReader(wire), time.Now().Add(3*time.Second), false)
+	assertMonitorTicketDenial(t, failure, states, ticket.SessionID, proto.DenyNotPermitted, nil)
 }
 
 func TestConnPeerPolicyDenialHTTPErrorBody(t *testing.T) {
@@ -261,13 +262,37 @@ func peerMonitorTicket(id string) conn.TicketRequest {
 	}
 }
 
-func assertPeerTicketEnds(t *testing.T, wire *peerTicketWire, reader io.Reader, deadline time.Time) {
+func readMonitorTicketFailure(t *testing.T, wire *peerTicketWire, reader *bufio.Reader, deadline time.Time, allowOutput bool) conn.APIError {
 	t.Helper()
 	if err := wire.SetReadDeadline(deadline); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(io.Discard, reader); err != nil {
-		t.Fatalf("peer ticket did not reach EOF before deadline: %v", err)
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			t.Fatalf("peer monitor closed before its error line: %v", err)
+		}
+		data, ok := strings.CutPrefix(line, conn.MonitorLinePrefix)
+		var terminal conn.MonitorErrorMessage
+		if !ok || json.Unmarshal([]byte(data), &terminal) != nil {
+			t.Fatalf("invalid SM2 line: %q", line)
+		}
+		if terminal.Kind == conn.MonitorKindError {
+			if _, err := reader.ReadByte(); err != io.EOF {
+				t.Fatalf("expected EOF after peer monitor error, got %v", err)
+			}
+			return terminal.Error
+		}
+		if !allowOutput {
+			t.Fatalf("expected peer monitor startup error, got %q", line)
+		}
+	}
+}
+
+func assertMonitorTicketDenial(t *testing.T, wire conn.APIError, states *bufio.Scanner, id string, reason proto.DenyReason, timestamp *time.Time) {
+	t.Helper()
+	if sse := assertPeerTicketDenial(t, states, id, reason, timestamp); !reflect.DeepEqual(wire, sse) {
+		t.Fatalf("peer monitor denial: stream=%+v SSE=%+v", wire, sse)
 	}
 }
 

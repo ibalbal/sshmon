@@ -113,12 +113,12 @@ func TestExecDeadlineEndsWithStalledClient(t *testing.T) {
 	pumping := make(chan struct{}, 1)
 	result := make(chan error, 1)
 	go func() {
-		_, err := runRemoteExec(ctx, script, "review test", local, frame.NewWriter(local), func() {
+		_, err := runRemoteExec(ctx, script, "review test", frame.NewWriter(local), func() {
 			select {
 			case pumping <- struct{}{}:
 			default:
 			}
-		}, nil, nil)
+		}, func() { _ = local.SetWriteDeadline(time.Now().Add(execExitWriteBudget)) }, nil)
 		result <- err
 	}()
 	select {

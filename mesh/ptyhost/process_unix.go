@@ -18,6 +18,7 @@ import (
 type unixPTYHandle struct {
 	cmd                  *exec.Cmd
 	ptmx                 *os.File
+	ioctlMu              sync.Mutex // Serializes raw-fd ioctls with Close.
 	waitOnce             sync.Once
 	exitCode             int
 	terminateProcessOnly bool
@@ -80,6 +81,8 @@ func (h *unixPTYHandle) Write(p []byte) (int, error) {
 }
 
 func (h *unixPTYHandle) Resize(cols, rows uint16) error {
+	h.ioctlMu.Lock()
+	defer h.ioctlMu.Unlock()
 	return pty.Setsize(h.ptmx, &pty.Winsize{Cols: cols, Rows: rows})
 }
 
@@ -102,6 +105,8 @@ func (h *unixPTYHandle) signalWinch() error {
 // foreground process group even when dimensions are unchanged (kernels suppress SIGWINCH
 // on no-op TIOCSWINSZ).
 func (h *unixPTYHandle) RefreshSize(cols, rows uint16) error {
+	h.ioctlMu.Lock()
+	defer h.ioctlMu.Unlock()
 	prev, prevErr := pty.GetsizeFull(h.ptmx)
 	var resizeErr error
 	if cols > 0 && rows > 0 {
@@ -129,7 +134,7 @@ func (h *unixPTYHandle) Wait() int {
 }
 
 func (h *unixPTYHandle) Terminate() {
-	_ = h.ptmx.Close()
+	_ = h.Close()
 	if h.terminateProcessOnly {
 		_ = h.cmd.Process.Kill()
 		return
@@ -138,6 +143,8 @@ func (h *unixPTYHandle) Terminate() {
 }
 
 func (h *unixPTYHandle) Close() error {
+	h.ioctlMu.Lock()
+	defer h.ioctlMu.Unlock()
 	return h.ptmx.Close()
 }
 

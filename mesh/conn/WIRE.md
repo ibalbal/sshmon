@@ -83,7 +83,7 @@ Connection: Upgrade
 
 ```
 
-握手完成（`\r\n\r\n`）后（参见 `mesh/netd/control.go` `upgradeUnixConn`），连接立即切换为对应 `kind` 的流协议。除 `sftp` 外，**每个流启动时先发送一次 `route` 通知，链路切换时再发送一次**。
+握手完成（`\r\n\r\n`）后（参见 `mesh/connsvc/http_upgrade.go`），连接立即切换为对应 `kind` 的流协议。PTY、exec 和 monitor 在启动成功时发送 `route` 通知，链路切换时再发送。PTY 的首个 `route` 之前发送 `session`。启动失败可直接发送终态。
 
 ### 3.2 通用 5 字节二进制帧头（`pty` 与 `exec`）
 
@@ -105,12 +105,12 @@ Connection: Upgrade
 | --- | --- | --- | --- |
 | `1` | `ExecFrameStdout` | 原始字节 | 远端 stdout |
 | `2` | `ExecFrameStderr` | 原始字节 | 远端 stderr |
-| `3` | `ExecFrameExit` | UTF-8 JSON `{"exitCode":int,"error"?:string}` | 结束帧（超时默认 60 s，上限 600 s，超时 `exitCode=124`，§8 Q6–8） |
+| `3` | `ExecFrameExit` | UTF-8 JSON `{"exitCode"?:int,"error"?:<APIError>}` | 结束帧（超时默认 60 s，上限 600 s，超时 `exitCode=124`，§8 Q6–8） |
 | `4` | `ExecFrameRoute`（**新增**） | UTF-8 JSON `RouteInfo` | 首帧先发一次，链路切换时再发 |
 
-stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4 MiB）；超限时服务端关闭远端会话并发送 `ExecFrameExit`（`exitCode=1`，`error="command output exceeded limit"`）。
+`ExecFrameExit` 是唯一终态帧，至少包含一个字段（Q41）。远端进程退出只带 `exitCode`。超时带 `exitCode=124` 和 `error.code=timedOut`。stdout 与 stderr 累计总输出超过 `maxSSHExecOutputBytes = 4194304`（4 MiB）时，服务端关闭远端会话并发送 `exitCode=1` 和 `error.code=outputLimitExceeded`。AirTTY 自身失败只带结构化 `error`，可以在首个路由帧前结束。
 
-超时或流被取消后，服务端关闭远端 channel，并给剩余输出与 `ExecFrameExit` 共 2 s 的本地写入预算（3c 审查裁定）。客户端停止读取导致结束帧写不出时，流直接关闭，SSE 以 `failed`（`error.code = timedOut`）报告终态，随后 `closed`。
+超时或流被取消后，服务端关闭远端 channel，并给剩余输出与 `ExecFrameExit` 共 2 s 的本地写入预算（3c 审查裁定）。客户端停止读取导致结束帧写不出时，流直接关闭。客户端将缺少结束帧的 EOF 视为连接错误。JSON 终态样例见 `q41/exec.{exit,timeout,output-limit,error}.json`。
 
 **字节示例**（route 首帧 118 B + stdout 6 B + exit 14 B）：
 
@@ -142,10 +142,11 @@ stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4
 | `9` | `PTYFrameDetach` | C → S | 空（`length=0`） | **仅断开当前附着，保留远端 PTY 会话** |
 
 - **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 显式终止远端 PTY 进程；`PTYFrameDetach` 仅卸载当前客户端附着，远端会话继续存活并可后续续连。
-- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
+- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`error`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
   - `{"type":"session","ptySessionId"?:string,"resumed":bool}`（`PTYSessionControlMessage`，§9 Q21）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。
   - `{"type":"route","route":<RouteInfo>}`（`PTYRouteControlMessage`）：紧随 `session` 发送一次，链路切换时再发。
-  - 解码器先读 `"type"`，`session` 与 `route` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码。
+  - `{"type":"error","error":<APIError>}`（`PTYErrorControlMessage`，Q41）：除远端进程退出使用 `PTYFrameExit` 外，所有结束路径均发送此终态帧，包括首个 `session` 之前的失败。授权拒绝或撤权的原因和时间放在 `error.reason` / `error.detail`。对端 netd 的 QUIC 拒绝控制帧由 connsvc 转换为此错误帧。JSON 样例见 `q41/pty.error.json`。终态写入超过预算时直接关闭。缺少终态帧的 EOF 为连接错误。
+  - 解码器先读 `"type"`，`session`、`route` 与 `error` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码。
   - `resumeOffset` 由客户端自行累计（起点为续连成功时的 `resume.resumeOffset`，否则为 `0`，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
   - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"type":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。Golden 见 `p1-03g/pty-overflow-reset.json`。
 - **SSHCore PTY（`session` 帧不带 `ptySessionId`）的 close / detach**（3c 审查裁定）：此类会话没有可续连的托管进程，`detach`（`9`）与 `close`（`4`）效果相同：关闭当前 SSH channel，结束本流。持久化模式（tmux / zellij）下关闭 channel 只结束附着，AirTTY **不终止**远端 tmux / zellij 会话（会话归用户所有）；下次连接用同一启动命令重新附着。客户端看到 `ptySessionId` 缺省时不应提供「分离后续连」。
@@ -174,11 +175,15 @@ stdout 与 stderr 累计总输出上限为 `maxSSHExecOutputBytes = 4194304`（4
 SM2\t{"kind":"route","route":{"kind":"lan","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-08T00:00:00Z"}}\n
 ```
 
-> **解码顺序要求**：解码器去掉 `SM2\t` 前缀后，**必须**在校验指标帧的 `uptime`、`sequence`、`bootID` 等字段之前先按 `kind == "route"` 分流，避免将路由通知误判为损坏的指标行。
+- **终态 `error` 消息（Q41）**：异常结束前发送 `SM2\t{"kind":"error","error":<APIError>}\n`，也可以出现在首个 `route` 之前。正常 `close` 不发。JSON 样例见 `q41/monitor.error.json`。客户端未主动关闭且未收到终态时，将 EOF 视为连接错误。
+
+> **解码顺序要求**：解码器去掉 `SM2\t` 前缀后，先按 `kind` 分流 `route` 和 `error`，再校验指标帧的 `uptime`、`sequence`、`bootID` 等字段。
 
 ### 3.6 `sftp` 流（裸字节流）
 
 升级 `101` 后直接双向透传 SSH `sftp` 子系统原始字节流，**不加任何 5 字节帧头、文本前缀或首帧 `route`**。路由信息仅通过 `POST /v1/conn/ticket` 响应中的 `plan` 以及 `GET /v1/conn/events` SSE 的 `route` 事件获取。
+
+SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），再关闭 App fd（Q41）。客户端 EOF 后等待该会话的终态，无固定时限。SSE 重连后按游标补发或应用完整快照。快照中缺席该会话时报告连接错误。客户端主动 `close()` 立即唤醒本地读取。
 
 ---
 
@@ -206,6 +211,8 @@ data: <单行 UTF-8 JSON>
 2. **`promptClosed`**（`PromptClosedEvent`）：`{"promptId":"...","sessionId":"...","reason":"answered|timedOut|cancelled"}`（§8 Q3）。
 3. **`route`**（`RouteEvent`）：`{"sessionId":"...","route":<RouteInfo>}`。链路切换时立即推送，并每 **10 s**（`RouteRTTRefreshInterval`）刷新推送一次 `rttMs`（取代已删除的 `/v1/ssh/rtt`）。
 4. **`state`**（`StateEvent`）：`{"sessionId":"...","state":"connecting|connected|reconnecting|failed|closed","error"?:<APIError>,"attempt"?:int,"retryInSeconds"?:int,"exitCode"?:int}`。
+
+PTY、exec 和 monitor 只用流内终态解释结束原因。SSE `state` 继续供会话观察者使用。SFTP 按 §3.6 从 SSE 获取终态。
 
 **补发与快照**
 - 每次 netd 启动生成随机且不透明的 `epoch`。cbridge 以进程级连接服务的生命周期为准。实时事件的 `seq` 从 1 开始单调递增。
@@ -264,7 +271,7 @@ data: {"sessionId":"session-example","state":"failed","error":{"code":"policyDen
 
 ## 6. Golden 契约文件约定与清单（裁定 15）
 
-基础 golden 存放于 `mesh/conn/testdata/contract/*.json`，由 Go 与 Swift 契约测试共同校验。Q36、Q38 和 3g PTY 控制帧的新增 fixture 存放在对应子目录，Swift 消费端在 P1-05 接入。
+基础 golden 存放于 `mesh/conn/testdata/contract/*.json`，由 Go 与 Swift 契约测试共同校验。Q36、Q38、Q41 和 3g PTY 控制帧的新增 fixture 存放在对应子目录，Swift 消费端在 P1-05 接入。
 
 ### 6.1 特殊占位与快照约定
 

@@ -295,7 +295,8 @@ func assertRuntimeExecFrames(t *testing.T, stream io.Reader) {
 			stderr.Write(payload)
 		case conn.ExecFrameExit:
 			exit := decodeRuntimeFrame[conn.ExecExitPayload](t, payload)
-			if exit.ExitCode != 7 || exit.Error != "" || stdout.String() != runtimeExecScript+"\n" || stderr.String() != "fixture stderr\n" {
+			if exit.ExitCode == nil || *exit.ExitCode != 7 || exit.Error != nil ||
+				stdout.String() != runtimeExecScript+"\n" || stderr.String() != "fixture stderr\n" {
 				t.Fatalf("exec exit = %+v, stdout = %q, stderr = %q", exit, stdout.String(), stderr.String())
 			}
 			return

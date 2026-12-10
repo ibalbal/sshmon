@@ -78,8 +78,12 @@ func TestHTTPMaintenanceGoldens(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer active.Release()
+		sessionCtx, sessionCancel := context.WithCancel(s.ctx)
 		s.mu.Lock()
-		s.sessions[cwdSample.SessionID] = &session{id: cwdSample.SessionID, kind: conn.StreamKindPTY, target: target, ssh: active}
+		s.sessions[cwdSample.SessionID] = &session{
+			id: cwdSample.SessionID, kind: conn.StreamKindPTY, target: target, ssh: active,
+			ctx: sessionCtx, cancel: sessionCancel,
+		}
 		s.mu.Unlock()
 		res := requestHTTPGolden(t, s, http.MethodPost, "cwd", "cwd")
 		got := assertHTTPGolden[conn.CWDResponse](t, res, http.StatusOK, "cwd")

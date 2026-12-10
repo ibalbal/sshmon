@@ -48,7 +48,7 @@ func TestSSHExecStream(t *testing.T) {
 			stderr.Write(payload)
 		case conn.ExecFrameExit:
 			exit := decodeHTTPContract[conn.ExecExitPayload](t, payload)
-			if exit.ExitCode != 0 || exit.Error != "" || stdout.String() != "test exec\n" || stderr.String() != "test stderr\n" {
+			if exit.ExitCode == nil || *exit.ExitCode != 0 || exit.Error != nil || stdout.String() != "test exec\n" || stderr.String() != "test stderr\n" {
 				t.Fatalf("exec exit = %+v, stdout = %q, stderr = %q", exit, stdout.String(), stderr.String())
 			}
 			assertHostedEOF(t, wire)
@@ -404,6 +404,12 @@ func serveAuxiliarySSHChannel(channel ssh.Channel, requests <-chan *ssh.Request)
 				ssh.DiscardRequests(requests)
 			case "monitor detail":
 				_, _ = io.WriteString(channel, "SM2\t{\"kind\":\"detail\"}\n")
+			case "monitor reserved error":
+				_, _ = io.WriteString(channel, "SM2\t"+`{"kind":"error","error":{"code":"policyDenied"},"kind":"basic"}`+"\n")
+			case "exec output limit":
+				_, _ = channel.Write(make([]byte, maxSSHExecOutputBytes+1))
+			case "exec command timeout":
+				ssh.DiscardRequests(requests)
 			default:
 				_, _ = channel.Write(script)
 				_, _ = io.WriteString(channel.Stderr(), "test stderr\n")

@@ -14,7 +14,7 @@ func (s *Service) streamSSHPTY(st *activeStream) (*int, error) {
 		return nil, sessionNotFound()
 	}
 	bridge := newSSHPTYBridge(st.ctx, st.wire, opts, st.output)
-	defer bridge.cancel(context.Canceled)
+	defer bridge.stop()
 
 	openLeg := func(ctx context.Context) (*sshPTYLeg, proto.RouteInfo, error) {
 		pc, route, err := st.acquireSSH(ctx)
@@ -49,7 +49,7 @@ func (s *Service) streamSSHPTY(st *activeStream) (*int, error) {
 	}()
 	st.connected(leg.pc, route, hooks)
 	if err := writePTYStart(bridge.writer, "", false, route); err != nil {
-		return nil, nil
+		return nil, err
 	}
 	bridge.ready.Store(true)
 
@@ -63,7 +63,10 @@ func (s *Service) streamSSHPTY(st *activeStream) (*int, error) {
 			return nil, bridge.result(err)
 		}
 		if err == nil {
-			_ = bridge.writer.WriteExit(code)
+			leg.close()
+			leg = nil
+			bridge.stop()
+			_ = st.writePTYExit(bridge.writer, code)
 			return &code, nil
 		}
 		st.bindSSH(nil)
@@ -77,7 +80,7 @@ func (s *Service) streamSSHPTY(st *activeStream) (*int, error) {
 			return nil, bridge.result(err)
 		}
 		if err := writePTYRoute(bridge.writer, route); err != nil {
-			return nil, nil
+			return nil, err
 		}
 	}
 }

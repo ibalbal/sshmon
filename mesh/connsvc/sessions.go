@@ -20,7 +20,7 @@ type session struct {
 	cancel      context.CancelFunc
 
 	pendingTicket string
-	close         func()
+	close         func(admin bool)
 	ssh           *sshcore.PooledClient
 }
 
@@ -52,13 +52,13 @@ func (s *Service) removeSessionLocked(id string, exitCode *int) *session {
 
 func (s *Service) closeSession(id string) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	entry := s.removeSessionLocked(id, nil)
-	s.mu.Unlock()
 	if entry == nil {
 		return false
 	}
 	if entry.close != nil {
-		entry.close()
+		entry.close(true)
 	}
 	return true
 }

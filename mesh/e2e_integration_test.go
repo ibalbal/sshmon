@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -273,13 +274,13 @@ func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, node
 		assertE2EState(t, events, monitorID, conn.SessionStateConnected)
 
 		pty, ptyReader, deniedID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindPTY)
-		_, _, err := frame.Read(ptyReader)
+		wireDenial := readE2EPTYFailure(t, ptyReader, false)
 		_ = pty.Close()
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("metrics-only grant should end the PTY stream before its first frame, got %v", err)
-		}
 		assertE2EState(t, events, deniedID, conn.SessionStateConnecting)
-		assertE2EPolicyClosed(t, events, deniedID, proto.DenyNotPermitted)
+		sseDenial := assertE2EPolicyClosed(t, events, deniedID, proto.DenyNotPermitted)
+		if !reflect.DeepEqual(wireDenial, *sseDenial) {
+			t.Fatalf("metrics-only PTY denial: stream=%+v SSE=%+v", wireDenial, *sseDenial)
+		}
 
 		// Confirm the monitor remains active after the PTY denial, before revoking its grant.
 		readE2EPeerMetric(t, metricsScan)
@@ -400,14 +401,69 @@ func assertE2ERevocation(t *testing.T, owner *http.Client, shareID string, wire 
 	if err := wire.SetReadDeadline(started.Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.Copy(io.Discard, reader); err != nil {
-		t.Fatalf("expected revoked stream %s to reach EOF within 3 seconds: %v", sessionID, err)
+	var wireDenial conn.APIError
+	if requireTime {
+		wireDenial = readE2EPTYFailure(t, reader, true)
+	} else {
+		wireDenial = readE2EMonitorFailure(t, reader)
 	}
 	denial := assertE2EPolicyClosed(t, events, sessionID, proto.DenyRevoked)
+	if !reflect.DeepEqual(wireDenial, *denial) {
+		t.Fatalf("revocation: stream=%+v SSE=%+v", wireDenial, *denial)
+	}
 	if requireTime && (denial.Detail == nil || denial.Detail.RevokedAt == nil ||
 		denial.Detail.RevokedAt.Before(started.Truncate(time.Second)) || denial.Detail.RevokedAt.After(time.Now())) {
 		t.Fatalf("expected PTY revoke time between %s and now, got %+v", started, denial.Detail)
 	}
+}
+
+func readE2EPTYFailure(t *testing.T, reader io.Reader, allowOutput bool) conn.APIError {
+	t.Helper()
+	for {
+		kind, payload, err := frame.Read(reader)
+		if err != nil {
+			t.Fatalf("expected PTY failure frame: %v", err)
+		}
+		if kind == proto.PTYFrameControl {
+			var terminal conn.PTYErrorControlMessage
+			if err := json.Unmarshal(payload, &terminal); err != nil {
+				t.Fatalf("decode PTY control: %v", err)
+			}
+			if terminal.Type == conn.PTYControlTypeError {
+				if _, _, err := frame.Read(reader); !errors.Is(err, io.EOF) {
+					t.Fatalf("expected EOF after PTY failure: %v", err)
+				}
+				return terminal.Error
+			}
+		}
+		if !allowOutput || kind == proto.PTYFrameExit {
+			t.Fatalf("expected PTY failure, got frame %d: %s", kind, payload)
+		}
+	}
+}
+
+func readE2EMonitorFailure(t *testing.T, reader io.Reader) conn.APIError {
+	t.Helper()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 4096), 2*1024*1024)
+	for scanner.Scan() {
+		payload, ok := strings.CutPrefix(scanner.Text(), conn.MonitorLinePrefix)
+		if !ok {
+			t.Fatalf("invalid monitor line: %q", scanner.Text())
+		}
+		var terminal conn.MonitorErrorMessage
+		if err := json.Unmarshal([]byte(payload), &terminal); err != nil {
+			t.Fatalf("decode monitor line: %v", err)
+		}
+		if terminal.Kind == conn.MonitorKindError {
+			if scanner.Scan() || scanner.Err() != nil {
+				t.Fatalf("expected EOF after monitor failure: %v", scanner.Err())
+			}
+			return terminal.Error
+		}
+	}
+	t.Fatalf("monitor ended before its failure line: %v", scanner.Err())
+	return conn.APIError{}
 }
 
 func openE2EStateEvents(t *testing.T, client *http.Client) *bufio.Scanner {

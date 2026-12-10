@@ -45,7 +45,7 @@ func (s *Service) hostedPTYMetadata(pty *ptyhost.Session) hostedPTY {
 func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*int, error) {
 	host := s.hooks.PTYHost
 	if host == nil {
-		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: "local PTY hosting is unavailable"}
+		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: "local PTY hosting is unavailable", Reason: proto.DenyNotPermitted}
 	}
 	caller := ptyhost.Caller{Local: true}
 	if s.hooks.LocalPTYCaller != nil {
@@ -75,12 +75,13 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 		return nil, err
 	}
 	metadata := s.hostedPTYMetadata(session)
-
+	var opened bool
+	var processErr error
 	fw := frame.NewWriter(st.wire)
 	code, err := session.AttachStream(st.ctx, st.wire, caller, req, resumed, ptyhost.AttachmentHooks{
 		Open: func(resp proto.StreamOpenResponse) error {
 			if !resp.OK {
-				return nil // Report the preamble failure on SSE.
+				return nil // AttachStream returns the preamble failure to connsvc.
 			}
 			if resumed {
 				metadata.bind(st.ticket.session)
@@ -92,23 +93,32 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 			if ready {
 				st.connected(nil, route, conn.SessionHooks{})
 			}
-			return writePTYStart(fw, session.ID(), resumed, route)
+			err = writePTYStart(fw, session.ID(), resumed, route)
+			opened = err == nil
+			return err
+		},
+		WriteExit: func(fw *frame.Writer, code int) error {
+			processErr = metadata.exitError(code)
+			if processErr != nil {
+				return st.writePTYError(fw, processErr)
+			}
+			return st.writePTYExit(fw, code)
 		},
 		Output:            st.output,
-		AdminClose:        st.adminClosed,
+		AdminClose:        func() bool { return st.adminClosed() || s.ctx.Err() != nil },
 		ExactResumeOffset: true,
 	})
-	if err != nil && !resumed {
+	if err != nil && !resumed && !opened {
 		host.TerminateIfMatch(session.ID(), session)
+	}
+	if processErr != nil {
+		return code, processErr
 	}
 	if errors.Is(err, ptyhost.ErrSessionClosed) {
 		return nil, sessionNotFound()
 	}
-	if errors.Is(err, ptyhost.ErrResumeOffsetUnavailable) {
+	if errors.Is(err, ptyhost.ErrResumeOffsetUnavailable) || errors.Is(err, frame.ErrPayloadTooLarge) {
 		return nil, invalidRequest(err.Error())
-	}
-	if code != nil && err == nil {
-		err = metadata.exitError(*code)
 	}
 	return code, err
 }
@@ -153,7 +163,7 @@ func (st *activeStream) resumeHostedPTY(host *ptyhost.Host, caller ptyhost.Calle
 		return nil, sessionNotFound()
 	}
 	if err := pty.AuthorizeCaller(caller); err != nil {
-		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: err.Error()}
+		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: err.Error(), Reason: proto.DenyNotPermitted}
 	}
 	if !st.service.hostedPTYMetadata(pty).matches(st.ticket.session) {
 		return nil, sessionNotFound()

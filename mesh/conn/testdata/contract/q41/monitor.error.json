@@ -1,0 +1,13 @@
+{
+  "kind": "error",
+  "error": {
+    "code": "policyDenied",
+    "message": "peer stream denied: expired",
+    "retryable": false,
+    "stage": "route",
+    "reason": "expired",
+    "detail": {
+      "expiresAt": "2026-12-09T14:30:00Z"
+    }
+  }
+}

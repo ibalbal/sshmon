@@ -19,13 +19,6 @@ func (s *upgradedStream) Read(p []byte) (int, error) {
 	return s.Conn.Read(p)
 }
 
-func (s *upgradedStream) CloseWrite() error {
-	if writer, ok := s.Conn.(interface{ CloseWrite() error }); ok {
-		return writer.CloseWrite()
-	}
-	return nil
-}
-
 // upgradeStream switches a control connection to the SSH bridge protocol,
 // preserving data the HTTP server read beyond the end of the request.
 func upgradeStream(w http.ResponseWriter) (net.Conn, error) {

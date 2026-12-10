@@ -188,6 +188,7 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 	res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/close", nil)
 	assertHTTPGolden[conn.SessionCloseResponse](t, res, http.StatusOK, "sessions.close")
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateClosed)
+	readPTYError(t, wire, conn.ErrCodeCancelled)
 	if _, err := wire.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 		t.Fatalf("closed stream read err = %v", err)
 	}
@@ -213,6 +214,7 @@ func TestSSHPTYExitStatusClosesSession(t *testing.T) {
 			if closed.ExitCode == nil || *closed.ExitCode != int(exitCode) {
 				t.Fatalf("closed event = %+v", closed)
 			}
+			assertHostedEOF(t, wire)
 		})
 	}
 }
@@ -255,8 +257,23 @@ func TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors(t *testing.T) {
 				t.Fatalf("failed event = %+v", failed.Error)
 			}
 			waitStreamState(t, events, ticket.SessionID, conn.SessionStateClosed)
+			if got := readPTYError(t, wire, tc.code); got != *failed.Error {
+				t.Fatalf("PTY error = %+v, want %+v", got, failed.Error)
+			}
+			assertHostedEOF(t, wire)
 		})
 	}
+}
+
+func TestSSHPTYInitialAuthFailureOnStream(t *testing.T) {
+	f := newPTYSSHFixture(t, "server-password", nil)
+	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
+	trustPTYFixture(t, s, target, f)
+	interactive := false
+	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target, Interactive: &interactive})
+	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
+	readPTYError(t, wire, conn.ErrCodeAuthRequired)
+	assertHostedEOF(t, wire)
 }
 
 func newPTYStreamService(t *testing.T, backend func() *ptySSHFixture) (*Service, conn.Target) {

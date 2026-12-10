@@ -1,12 +1,14 @@
 package connsvc
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -103,6 +105,7 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 	if closed.ExitCode == nil || *closed.ExitCode != 0 {
 		t.Fatalf("closed state %+v", closed)
 	}
+	assertHostedEOF(t, wire)
 }
 
 func assertPeerPTYCloseDenied(t *testing.T, wire, peer net.Conn) {
@@ -147,18 +150,21 @@ func TestPeerPTYRecoveryWindowPublishesFailed(t *testing.T) {
 	_, events := s.events.subscribe(eventCursor{})
 	defer s.events.disconnect(events)
 	st := &activeStream{service: s, ticket: entry, wire: local, ctx: context.Background()}
+	st.preparePTYWire()
 	ctx, cancel := context.WithCancelCause(st.ctx)
 	defer cancel(nil)
 	bridge := &peerPTYBridge{
-		ctx: ctx, cancel: cancel, st: st, writer: frame.NewWriter(local), peerID: "peer",
+		ctx: ctx, cancel: cancel, st: st, writer: frame.NewWriter(st.wire), peerID: "peer",
 		req:     proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: ticket.SessionID, ClientInstanceID: ticket.SessionID},
 		changed: make(chan struct{}, 1),
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer local.Close()
 		exit, err := s.runPeerPTY(bridge, false, 20*time.Millisecond)
 		st.finish(exit, err)
+		st.writePTYEnd(exit, err)
 	}()
 	nextPeerPTYControl[conn.PTYSessionControlMessage](t, client)
 	checkPeerPTYRoute(t, client, proto.RouteMeshRelay)
@@ -184,6 +190,8 @@ func TestPeerPTYRecoveryWindowPublishesFailed(t *testing.T) {
 			break
 		}
 	}
+	readPTYError(t, client, conn.ErrCodeTimedOut)
+	assertHostedEOF(t, client)
 	<-done
 }
 
@@ -206,6 +214,7 @@ func TestPeerPTYAdministrativeCloseReachesPeer(t *testing.T) {
 	if err != nil || kind != proto.PTYFrameClose || len(payload) != 0 {
 		t.Fatalf("expected peer close frame, got %d %q %v", kind, payload, err)
 	}
+	readPTYError(t, wire, conn.ErrCodeCancelled)
 	if _, _, err := frame.Read(wire); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected closed client stream, got %v", err)
 	}
@@ -240,7 +249,11 @@ func TestPeerPTYTransportDenialDoesNotResume(t *testing.T) {
 	for _, operation := range []string{"read during migration", "write", "close write", "input stopped before denial"} {
 		t.Run(operation, func(t *testing.T) {
 			peer, remote := peerPTYPipe(t)
-			denial := conn.APIError{Code: conn.ErrCodePolicyDenied, Stage: conn.StageRoute, Message: "peer access revoked"}
+			revoked := time.Date(2026, 12, 9, 14, 30, 0, 0, time.UTC)
+			denial := conn.APIError{
+				Code: conn.ErrCodePolicyDenied, Stage: conn.StageRoute, Message: "peer access revoked",
+				Reason: proto.DenyRevoked, Detail: &proto.DenyDetail{RevokedAt: &revoked},
+			}
 			stream := &deniedPeerPTYStream{Conn: peer, operation: operation, denial: denial, inputStopped: make(chan struct{})}
 			upgrade := make(chan struct{})
 			var opens atomic.Int32
@@ -282,11 +295,14 @@ func TestPeerPTYTransportDenialDoesNotResume(t *testing.T) {
 			case "input stopped before denial":
 				checkPeerPTYOutputAfterInputStopped(t, wire, remote, stream.inputStopped)
 			}
+			if got := readPTYError(t, wire, conn.ErrCodePolicyDenied); !reflect.DeepEqual(got, denial) {
+				t.Fatalf("PTY error = %+v, want %+v", got, denial)
+			}
 			if _, _, err := frame.Read(wire); !errors.Is(err, io.EOF) {
 				t.Fatalf("expected HTTP stream EOF after denial, got %v", err)
 			}
 			failed := expectPeerPTYState(t, events, ticket.SessionID, conn.SessionStateFailed)
-			if failed.Error == nil || *failed.Error != denial {
+			if failed.Error == nil || !reflect.DeepEqual(*failed.Error, denial) {
 				t.Fatalf("unexpected failure %+v, want %+v", failed.Error, denial)
 			}
 			expectPeerPTYState(t, events, ticket.SessionID, conn.SessionStateClosed)
@@ -341,8 +357,110 @@ func TestPeerPTYDetachWhenPeerStopsReading(t *testing.T) {
 	}
 	_ = remote.Close()
 	expectPeerPTYState(t, events, ticket.SessionID, conn.SessionStateClosed)
+	readPTYError(t, wire, conn.ErrCodeCancelled)
+	assertHostedEOF(t, wire)
 	if got := opens.Load(); got != 1 {
 		t.Fatalf("opened %d peer streams, want 1", got)
+	}
+}
+
+func TestPeerPTYSendsTerminalErrorWhenOpenFails(t *testing.T) {
+	for _, denial := range []conn.APIError{
+		{Code: conn.ErrCodePolicyDenied, Reason: proto.DenyNotPermitted, Stage: conn.StageRoute, Message: "peer access denied"},
+		{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: "invalid response", Retryable: true},
+	} {
+		t.Run(string(denial.Code), func(t *testing.T) {
+			s := newPeerPTYService(t, Hooks{
+				OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+					return nil, proto.StreamOpenResponse{}, denial
+				},
+			})
+			ticket := issuePeerPTYTicket(t, s)
+			wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
+			if got := readPTYError(t, wire, denial.Code); got != denial {
+				t.Fatalf("PTY error = %+v, want %+v", got, denial)
+			}
+			assertHostedEOF(t, wire)
+		})
+	}
+}
+
+func TestPeerPTYConvertsInternalDenialControl(t *testing.T) {
+	peer, remote := peerPTYPipe(t)
+	var opens atomic.Int32
+	s := newPeerPTYService(t, Hooks{
+		OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+			opens.Add(1)
+			return peer, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect}, nil
+		},
+	})
+	ticket := issuePeerPTYTicket(t, s)
+	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
+	nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
+	checkPeerPTYRoute(t, wire, proto.RouteMeshDirect)
+	expiresAt := time.Date(2026, 12, 9, 14, 30, 0, 0, time.UTC)
+	denial := proto.PTYDenialControl{
+		Type:       proto.PTYControlTypeDenied,
+		PeerDenial: proto.PeerDenial{DenyReason: proto.DenyExpired, DenyDetail: proto.DenyDetail{ExpiresAt: &expiresAt}},
+	}
+	if err := frame.NewWriter(remote).WriteControlJSON(denial); err != nil {
+		t.Fatal(err)
+	}
+	got := readPTYError(t, wire, conn.ErrCodePolicyDenied)
+	if got.Reason != proto.DenyExpired || got.Detail == nil || !reflect.DeepEqual(*got.Detail, denial.DenyDetail) || got.Retryable {
+		t.Fatalf("PTY error = %+v (%+v), want %s at %s", got, got.Detail, denial.DenyReason, expiresAt)
+	}
+	assertHostedEOF(t, wire)
+	if opens.Load() != 1 {
+		t.Fatalf("opened %d peer streams, want 1", opens.Load())
+	}
+}
+
+func TestPeerPTYSendsTerminalErrorOnServiceClose(t *testing.T) {
+	opening := make(chan struct{})
+	s := newPeerPTYService(t, Hooks{
+		OpenPeerStream: func(ctx context.Context, _ string, _ proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+			close(opening)
+			<-ctx.Done()
+			return nil, proto.StreamOpenResponse{}, ctx.Err()
+		},
+	})
+	ticket := issuePeerPTYTicket(t, s)
+	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
+	select {
+	case <-opening:
+	case <-time.After(time.Second):
+		t.Fatal("peer open did not begin")
+	}
+	s.Close()
+	readPTYError(t, wire, conn.ErrCodeCancelled)
+	assertHostedEOF(t, wire)
+}
+
+func TestPTYTerminalWriteDoesNotBlockWhenAppStopsReading(t *testing.T) {
+	s := newPeerPTYService(t, Hooks{
+		OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+			return nil, proto.StreamOpenResponse{}, conn.ErrRouteUnavailable
+		},
+	})
+	ticket := issuePeerPTYTicket(t, s)
+	local, client := peerPTYPipe(t)
+	r := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+ticket.Ticket, nil)
+	r.Header.Set("Connection", "Upgrade")
+	r.Header.Set("Upgrade", "sshmon-bridge")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), local}, r)
+	}()
+	response, err := http.ReadResponse(bufio.NewReader(client), r)
+	if err != nil || response.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("HTTP upgrade = %v, %v", response, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("PTY stream remained open with a stalled App reader")
 	}
 }
 

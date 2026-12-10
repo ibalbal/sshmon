@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -20,6 +21,8 @@ func (s *Service) streamMonitor(st *activeStream) (*int, error) {
 	}
 	ctrl := readMonitorControls(st.ctx, st.wire, options.DetailInitiallyActive)
 	defer ctrl.cancel(nil)
+	stopWrites := context.AfterFunc(ctrl.ctx, st.limitMonitorWrites)
+	defer stopWrites()
 	var exit *int
 	var err error
 	if st.ticket.session.plan.Candidates[0].Engine == proto.EngineNetd {
@@ -33,7 +36,23 @@ func (s *Service) streamMonitor(st *activeStream) (*int, error) {
 		}
 		return nil, cause
 	}
+	if err == nil {
+		// The basic collector is expected to run until the client closes.
+		err = io.ErrUnexpectedEOF
+	}
 	return exit, err
+}
+
+func (st *activeStream) limitMonitorWrites() {
+	st.monitorWriteOnce.Do(func() { _ = st.wire.SetWriteDeadline(time.Now().Add(monitorEndWriteBudget)) })
+}
+
+func (st *activeStream) writeMonitorEnd(err error) {
+	if err == nil || st.adminClosed() {
+		return
+	}
+	st.limitMonitorWrites()
+	_ = writeMonitorMessage(st.wire, conn.MonitorErrorMessage{Kind: conn.MonitorKindError, Error: st.apiError(err)})
 }
 
 func streamRemoteMonitor(st *activeStream, ctrl *monitorControls, options conn.MonitorTicketOptions) (*int, error) {

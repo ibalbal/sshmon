@@ -64,12 +64,13 @@ type Service struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 
-	mu       sync.Mutex
-	sessions map[string]*session
-	tickets  map[string]*ticket
-	helpers  map[[32]byte]*helperGrant
-	sshWork  sync.WaitGroup
-	now      func() time.Time
+	mu         sync.Mutex
+	sessions   map[string]*session
+	tickets    map[string]*ticket
+	helpers    map[[32]byte]*helperGrant
+	sshWork    sync.WaitGroup
+	streamWork sync.WaitGroup
+	now        func() time.Time
 }
 
 // New creates the connection runtime and its management handler.
@@ -129,21 +130,20 @@ func New(h Hooks) (*Service, error) {
 func (s *Service) Close() {
 	s.closeOnce.Do(func() {
 		s.cancel()
-		s.events.Close()
 		s.mu.Lock()
-		sessions := s.sessions
-		for _, t := range s.tickets {
-			t.timer.Stop()
-		}
-		clear(s.tickets)
-		s.sessions = nil
-		s.mu.Unlock()
-
-		for _, entry := range sessions {
+		for id, entry := range s.sessions {
 			if entry.close != nil {
-				entry.close()
+				entry.close(false)
+			} else {
+				s.removeSessionLocked(id, nil)
 			}
 		}
+		s.mu.Unlock()
+		// Closing pooled transports unblocks channel I/O while stream handlers
+		// finish publishing their terminal events.
+		s.pool.Close()
+		s.streamWork.Wait()
+		s.events.Close()
 		s.sshWork.Wait()
 		if s.masters != nil {
 			s.masters.Close()
@@ -151,7 +151,6 @@ func (s *Service) Close() {
 		s.prompts.Close()
 		s.lifecycle.Close()
 		s.forwards.CloseAll()
-		s.pool.Close()
 	})
 }
 

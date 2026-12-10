@@ -104,11 +104,10 @@ func connPeerStreamError(err error, grant peerGrantRef) error {
 		return nil
 	}
 	if denial, denied := peerStreamDenial(err); denied {
-		denial.DenyReason = denial.DenyReason.Normalize()
-		return conn.APIError{
-			Code: conn.ErrCodePolicyDenied, Message: denial.Error(), Stage: conn.StageRoute,
-			Reason: denial.DenyReason, Detail: grant.detail(denial),
+		if detail := grant.detail(denial); detail != nil {
+			denial.DenyDetail = *detail
 		}
+		return conn.ToAPIError(denial, conn.StageRoute)
 	}
 	var rejected peerStreamOpenRejection
 	var protocolErr peerStreamProtocolError

@@ -37,7 +37,6 @@ func (s *Service) streamSFTP(st *activeStream) (*int, error) {
 	// server file handles may still be pending.
 	proc := leg.process
 	stdin := proc.Stdin()
-	client := sftpEndpoint{st.wire, streamOutputWriter{st.wire, st.output}, st.wire.Close, st.wire.Close}
 	backend := sftpEndpoint{proc.Stdout(), stdin, func() error {
 		// An SSH subsystem may close stdin first while still returning data.
 		_ = stdin.Close()
@@ -45,7 +44,7 @@ func (s *Service) streamSFTP(st *activeStream) (*int, error) {
 	}, proc.Close}
 	diagnostics := drainDiagnostics(proc)
 	var exit *int
-	err = relaySFTP(st.ctx, client, backend, func() error {
+	err = relaySFTP(st.ctx, st.wire, st.output, backend, func() error {
 		kill := time.AfterFunc(openssh.MuxClientExitGrace, func() { _ = proc.Close() })
 		defer kill.Stop()
 		<-diagnostics
@@ -75,9 +74,8 @@ func (s *Service) streamPeerSFTP(st *activeStream) (*int, error) {
 	}
 	st.connected(nil, s.peerRoute(peerID, peer, response), conn.SessionHooks{})
 	// netd resumes the same SFTP byte stream, keeping server handles alive.
-	client := sftpEndpoint{st.wire, streamOutputWriter{st.wire, st.output}, st.wire.(*upgradedStream).CloseWrite, st.wire.Close}
 	backend := sftpEndpoint{peer, peer, writeSide.CloseWrite, peer.Close}
-	return nil, relaySFTP(st.ctx, client, backend, nil)
+	return nil, relaySFTP(st.ctx, st.wire, st.output, backend, nil)
 }
 
 type sftpEndpoint struct {
@@ -87,35 +85,37 @@ type sftpEndpoint struct {
 	close      func() error
 }
 
-func relaySFTP(ctx context.Context, client, backend sftpEndpoint, wait func() error) error {
-	closeBoth := sync.OnceFunc(func() {
-		_ = client.close()
+func relaySFTP(ctx context.Context, wire net.Conn, onOutput func(), backend sftpEndpoint, wait func() error) error {
+	var stopping atomic.Bool
+	stopRelay := sync.OnceFunc(func() {
+		stopping.Store(true)
+		// Wake the copy pumps without sending FIN. The HTTP handler publishes
+		// the session's terminal event before it closes the App's descriptor.
+		_ = wire.SetDeadline(time.Now())
 		_ = backend.close()
 	})
-	stop := context.AfterFunc(ctx, closeBoth)
+	stop := context.AfterFunc(ctx, stopRelay)
 	defer stop()
-	defer closeBoth()
 	inDone := make(chan error, 1)
 	go func() {
-		err := copySFTPHalf(backend, client.reader)
-		if errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) || errors.Is(err, net.ErrClosed) {
-			err = nil // The remote closed stdin or this relay closed the wire.
+		err := copySFTPInput(backend, wire)
+		if sftpInputStopped(err, stopping.Load()) {
+			err = nil
 		}
 		if err != nil {
-			closeBoth()
+			stopRelay()
 		}
 		inDone <- err
 	}()
-	outputErr := copySFTPHalf(client, backend.reader)
+	_, outputErr := io.CopyBuffer(streamOutputWriter{wire, onOutput}, backend.reader, make([]byte, 64*1024))
 	if outputErr != nil {
-		closeBoth()
+		stopRelay()
 	}
 	var waitErr error
 	if wait != nil {
 		waitErr = wait()
-		// The process can exit with a copy still blocked on its input pipe.
-		closeBoth()
 	}
+	stopRelay()
 	inputErr := <-inDone
 	// Closing either direction can interrupt the other. Keep a terminal peer
 	// error even if the other pump also reported a transport failure.
@@ -128,12 +128,18 @@ func relaySFTP(ctx context.Context, client, backend sftpEndpoint, wait func() er
 	return cmp.Or(waitErr, errors.Join(outputErr, inputErr))
 }
 
-func copySFTPHalf(dst sftpEndpoint, src io.Reader) error {
+func copySFTPInput(dst sftpEndpoint, src io.Reader) error {
 	_, err := io.CopyBuffer(dst.writer, src, make([]byte, 64*1024))
 	if err != nil {
 		return err
 	}
 	return dst.closeWrite()
+}
+
+func sftpInputStopped(err error, stopping bool) bool {
+	return errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) ||
+		errors.Is(err, os.ErrClosed) || errors.Is(err, net.ErrClosed) ||
+		stopping && errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 type streamOutputWriter struct {
