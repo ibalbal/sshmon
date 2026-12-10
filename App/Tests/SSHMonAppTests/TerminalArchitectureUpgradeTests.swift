@@ -365,7 +365,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         )
         XCTAssertEqual(appModel.existingActiveBoundLocalPort(for: modelHost.id, remotePort: 3000), bound3000)
         XCTAssertEqual(appModel.existingActiveBoundLocalPort(for: modelHost.id, remotePort: 5173), bound5173)
-        XCTAssertEqual(EphemeralPortForwardRegistry.shared.rules(for: modelHost.id, model: appModel).count, 2)
+        XCTAssertEqual(appModel.portForwards.ephemeralRules(for: modelHost.id).count, 2)
 
         modelSession.overlayState.activeEphemeralForwards = [
             SSHTerminalSession.EphemeralPortForward(
@@ -376,9 +376,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
             )
         ]
         modelSession.stop()
-        try await Task.sleep(for: .milliseconds(60))
-        XCTAssertTrue(EphemeralPortForwardRegistry.shared.rules(for: modelHost.id, model: appModel).isEmpty)
-        XCTAssertNil(appModel.existingActiveBoundLocalPort(for: modelHost.id, remotePort: 3000))
+        XCTAssertTrue(appModel.portForwards.ephemeralRules(for: modelHost.id).isEmpty)
         await appModel.shutdown()
     }
 }

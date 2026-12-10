@@ -1,0 +1,71 @@
+$ ./scripts/e2e/selftest.sh
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-10T12:27:29.160062Z"}
+        airtty-e2e-8335a08763104e8faa1c64a8ec0293e9
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: fido2
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-10T12:27:30.671603Z"}
+        airtty-e2e-69d83d785bfa4bf3b7911a01e79a60b6
+        PASS
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:126: concurrent PTY, SFTP, monitor, exec via real netd on Unix socket: TCP dials=1, SSH password callbacks=1, SSE password prompts=1
+=== RUN   TestConnScripts/openssh-maintenance
+    conn_selftest_test.go:55: forced OpenSSH: terminal, probe, deploy, idempotent deploy, TCP forwarding, empty sync and master exit passed on one TCP dial, one password callback and one SSE prompt
+    conn_selftest_test.go:55: fresh OpenSSH login using only the deployed key succeeded on a second transport with no additional password authentication
+=== RUN   TestConnScripts/scoped-trust-reset
+    conn_selftest_test.go:58: private subnet fixture: real netd reset by target without a server ID removed only the scoped trust record; the next SSH connection requested the same host fingerprint again
+--- PASS: TestConnScripts (1.85s)
+    --- PASS: TestConnScripts/direct (0.07s)
+    --- PASS: TestConnScripts/openssh (1.52s)
+    --- PASS: TestConnScripts/shared-password-transport (0.05s)
+    --- PASS: TestConnScripts/openssh-maintenance (0.16s)
+    --- PASS: TestConnScripts/scoped-trust-reset (0.02s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	2.472s
+PASS
+exit 0
+
+$ cd mesh && go test -race -count=5 -run '^TestConnMaintenanceNativeMesh$' -v ./netd
+=== RUN   TestConnMaintenanceNativeMesh
+    connsvc_maintenance_test.go:141: real netd peers over lan, 10 ms RTT: probe, two live TCP forwards transferred data, then rule removal and empty synchronization closed both; independent Mesh listener still present
+--- PASS: TestConnMaintenanceNativeMesh (0.09s)
+=== RUN   TestConnMaintenanceNativeMesh
+    connsvc_maintenance_test.go:141: real netd peers over lan, 9 ms RTT: probe, two live TCP forwards transferred data, then rule removal and empty synchronization closed both; independent Mesh listener still present
+--- PASS: TestConnMaintenanceNativeMesh (0.07s)
+=== RUN   TestConnMaintenanceNativeMesh
+    connsvc_maintenance_test.go:141: real netd peers over lan, 9 ms RTT: probe, two live TCP forwards transferred data, then rule removal and empty synchronization closed both; independent Mesh listener still present
+--- PASS: TestConnMaintenanceNativeMesh (0.09s)
+=== RUN   TestConnMaintenanceNativeMesh
+    connsvc_maintenance_test.go:141: real netd peers over lan, 9 ms RTT: probe, two live TCP forwards transferred data, then rule removal and empty synchronization closed both; independent Mesh listener still present
+--- PASS: TestConnMaintenanceNativeMesh (0.09s)
+=== RUN   TestConnMaintenanceNativeMesh
+    connsvc_maintenance_test.go:141: real netd peers over lan, 9 ms RTT: probe, two live TCP forwards transferred data, then rule removal and empty synchronization closed both; independent Mesh listener still present
+--- PASS: TestConnMaintenanceNativeMesh (0.07s)
+PASS
+ok  	sshmon/mesh/netd	2.086s
+exit 0
+
+$ cd mesh && go test -v -run 'TestConnServiceHooksUnavailableDaemon|TestLocalForwardPolicyIsolationForwardManagerAndHibernation|TestHostSSH' ./netd
+=== RUN   TestConnServiceHooksUnavailableDaemon
+=== RUN   TestConnServiceHooksUnavailableDaemon/absent
+=== RUN   TestConnServiceHooksUnavailableDaemon/failed
+--- PASS: TestConnServiceHooksUnavailableDaemon (0.00s)
+    --- PASS: TestConnServiceHooksUnavailableDaemon/absent (0.00s)
+    --- PASS: TestConnServiceHooksUnavailableDaemon/failed (0.00s)
+=== RUN   TestHostSSHProbeEndpointAndBannerValidation
+--- PASS: TestHostSSHProbeEndpointAndBannerValidation (0.06s)
+=== RUN   TestHostSSHZeroTrustSandboxPersistenceAndAntiEscalation
+--- PASS: TestHostSSHZeroTrustSandboxPersistenceAndAntiEscalation (0.06s)
+=== RUN   TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation
+--- PASS: TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation (0.87s)
+=== RUN   TestHostSSHLegacyServerCompatAndExplicitError
+--- PASS: TestHostSSHLegacyServerCompatAndExplicitError (0.07s)
+=== RUN   TestLocalForwardPolicyIsolationForwardManagerAndHibernation
+--- PASS: TestLocalForwardPolicyIsolationForwardManagerAndHibernation (0.08s)
+PASS
+ok  	sshmon/mesh/netd	1.566s
+exit 0

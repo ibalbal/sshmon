@@ -6,54 +6,6 @@ import XCTest
 @testable import SSHMonSSHMac
 
 final class M2SFTPFilesAndPortForwardTests: XCTestCase {
-    private final class ForwardStubMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
-        let lock = NSLock()
-        var receivedRequests: [MeshStartLocalForwardRequest] = []
-        var receivedStopRequests: [MeshStopLocalForwardRequest] = []
-        var nextResponse: MeshLocalForwardsResponse?
-        var nextError: Error?
-
-        func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
-            MeshDaemonStatus(running: true, loggedIn: true, serverUrl: "https://mesh.example", signalConnected: true, selfNodeId: "self-1")
-        }
-        func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { try await status(timeout: timeout) }
-        func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus { try await status(timeout: timeout) }
-        func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus { try await status(timeout: timeout) }
-        func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus { try await status(timeout: timeout) }
-        func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-            MeshShareCodeInfo(id: "s", code: "AT-0000-0000", shareUrl: "airtty://share/AT-0000-0000", nodeId: createRequest.nodeId)
-        }
-        func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
-        func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}
-        func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo {
-            MeshShareGrantInfo(id: "g", code: code, nodeId: "node-g")
-        }
-        func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-            MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), linkType: .direct, rttMillis: 5)
-        }
-        func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { try await status(timeout: timeout) }
-        func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {
-            MeshSnapshotReportResponse(ok: true, nextIntervalSeconds: 15)
-        }
-        func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {
-            MeshWatchTokenResponse(token: "t", createdAt: "2026-12-07T00:00:00Z")
-        }
-        func startLocalForward(_ request: MeshStartLocalForwardRequest, timeout: TimeInterval) async throws -> MeshLocalForwardsResponse {
-            lock.withLock { receivedRequests.append(request) }
-            if let err = lock.withLock({ nextError }) {
-                throw err
-            }
-            if let resp = lock.withLock({ nextResponse }) {
-                return resp
-            }
-            return MeshLocalForwardsResponse(ok: false, forward: nil, forwards: [])
-        }
-        func stopLocalForward(_ request: MeshStopLocalForwardRequest, timeout: TimeInterval) async throws -> [MeshLocalForwardStatus] {
-            lock.withLock { receivedStopRequests.append(request) }
-            return []
-        }
-    }
-
     @MainActor
     func testExternalEditDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink() throws {
         let sessionID = UUID()
@@ -178,131 +130,48 @@ final class M2SFTPFilesAndPortForwardTests: XCTestCase {
     }
 
     @MainActor
-    func testStartMeshDirectPortForwardRoutesViaActiveDaemonIPCAndHandlesErrors() async throws {
-        let stub = ForwardStubMeshIPCClient()
-        let fwd = MeshLocalForwardStatus(
-            id: "fwd-1",
-            peerNodeId: "node-worker-1",
-            localPort: 41_234,
-            remotePort: 8_080,
-            bindAddr: "127.0.0.1:41234",
-            localUrl: "http://127.0.0.1:41234",
-            activeConnections: 0,
-            linkType: .direct
-        )
-        stub.nextResponse = MeshLocalForwardsResponse(ok: true, forward: fwd, forwards: [fwd])
-
-        let suiteName = "airtty.test.directfwd.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let mesh = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: false,
-            ipcClient: stub,
-            defaults: defaults
-        )
+    func testTerminalForwardUsesConnectionServiceAndClearsOwnedRules() async throws {
+        let defaultsName = "airtty.test.ephemeral-forward.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let service = FakeConnectionService()
+        let server = ServerDefinition(host: "host.example", username: "alice", usesSSHConfig: false)
         let model = AppModel(
-            isDemo: false,
-            autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
-            customMeshController: mesh,
-            initialServers: []
+            isDemo: false, autoLaunchMeshDaemon: false, customDefaults: defaults,
+            initialServers: [server], connectionService: service
         )
-
-        // 1. Routes through active IPC client (detached airtty-netd path) without requiring InProcessSSHClient.
-        let localPort = try await model.startMeshDirectPortForward(peerNodeID: "node-worker-1", remotePort: 8_080)
-        XCTAssertEqual(localPort, 41_234)
-        XCTAssertEqual(
-            stub.lock.withLock { stub.receivedRequests },
-            [MeshStartLocalForwardRequest(peerNodeId: "node-worker-1", remotePort: 8_080, localPort: 0)]
-        )
-        XCTAssertEqual(mesh.status.localForwards, [fwd])
-
-        // 2. Rejects invalid peer / port before calling IPC.
+        let owner = UUID()
         do {
-            _ = try await model.startMeshDirectPortForward(peerNodeID: "  ", remotePort: 8_080)
-            XCTFail("Expected invalidConfiguration for empty peerNodeID")
+            _ = try await model.establishEphemeralLocalPortForward(for: server.id, ownerSessionID: owner, remotePort: 0)
+            XCTFail("Expected invalid port to be rejected before syncing")
         } catch SSHError.invalidConfiguration {}
-        do {
-            _ = try await model.startMeshDirectPortForward(peerNodeID: "node-worker-1", remotePort: 0)
-            XCTFail("Expected invalidConfiguration for port 0")
-        } catch SSHError.invalidConfiguration {}
-        XCTAssertEqual(stub.lock.withLock { stub.receivedRequests.count }, 1)
+        XCTAssertTrue(service.recordedForwardSyncs.isEmpty)
 
-        // 3. Clean error when IPC returns ok: false / invalid port or daemonUnavailable.
-        stub.nextResponse = MeshLocalForwardsResponse(ok: false, forward: nil, forwards: [])
-        do {
-            _ = try await model.startMeshDirectPortForward(peerNodeID: "node-worker-1", remotePort: 9_000)
-            XCTFail("Expected failure when ok == false")
-        } catch SSHError.invalidConfiguration {}
+        let port = try await model.establishEphemeralLocalPortForward(for: server.id, ownerSessionID: owner, remotePort: 8080)
+        let reused = try await model.establishEphemeralLocalPortForward(for: server.id, ownerSessionID: owner, remotePort: 8080)
+        XCTAssertEqual(port, reused)
+        XCTAssertTrue((1...65_535).contains(port))
+        XCTAssertEqual(service.recordedForwardSyncs.count, 1)
+        let start = try XCTUnwrap(service.recordedForwardSyncs.first)
+        XCTAssertEqual(start.target?.host, server.host)
+        XCTAssertEqual(start.rules.first?.bindPort, 0)
+        XCTAssertEqual(start.rules.first?.targetPort, 8080)
 
-        stub.nextError = MeshIPCError.daemonUnavailable
-        do {
-            _ = try await model.startMeshDirectPortForward(peerNodeID: "node-worker-1", remotePort: 9_000)
-            XCTFail("Expected failure when daemonUnavailable")
-        } catch SSHError.invalidConfiguration {}
+        await model.cleanupEphemeralLocalPortForwards(for: server.id, ownerSessionID: owner)?.value
+        XCTAssertEqual(service.recordedForwardSyncs.count, 2)
+        let cleanup = try XCTUnwrap(service.recordedForwardSyncs.last)
+        XCTAssertNil(cleanup.target)
+        XCTAssertTrue(cleanup.rules.isEmpty)
+        XCTAssertNil(model.existingActiveBoundLocalPort(for: server.id, remotePort: 8080))
 
-        // 4. End-to-end establish + reuse + cleanup for isPeerSelfHost tracks & stops ephemeral Mesh forward,
-        //    and surfaces errors instead of falling through to SSH peer.local:22!
-        let peerServer = ServerDefinition(
-            id: UUID(),
-            name: "peer-worker",
-            host: "peer.local",
-            port: 22,
-            username: "",
-            peerNodeID: "node-worker-1",
-            isPeerSelfHost: true
-        )
-        let peerModel = AppModel(
-            isDemo: false,
-            autoLaunchMeshDaemon: false,
-            customDefaults: defaults,
-            customMeshController: mesh,
-            initialServers: [peerServer]
-        )
-        let ownerTabID = UUID()
-        stub.lock.withLock {
-            stub.nextError = nil
-            stub.nextResponse = MeshLocalForwardsResponse(ok: true, forward: fwd, forwards: [fwd])
-            stub.receivedRequests.removeAll()
-            stub.receivedStopRequests.removeAll()
+        service.scriptErrors([AirTTYConnError(code: .daemonUnavailable, message: "offline")], for: .syncForwards)
+        do {
+            _ = try await model.establishEphemeralLocalPortForward(for: server.id, ownerSessionID: owner, remotePort: 9090)
+            XCTFail("Expected the service error")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .daemonUnavailable)
         }
-        let firstPort = try await peerModel.establishEphemeralLocalPortForward(
-            for: peerServer.id,
-            ownerSessionID: ownerTabID,
-            remotePort: 8_080
-        )
-        XCTAssertEqual(firstPort, 41_234)
-        let reusedPort = try await peerModel.establishEphemeralLocalPortForward(
-            for: peerServer.id,
-            ownerSessionID: ownerTabID,
-            remotePort: 8_080
-        )
-        XCTAssertEqual(reusedPort, 41_234)
-        XCTAssertEqual(stub.lock.withLock { stub.receivedRequests.count }, 1, "Tracked ephemeral Mesh forward should be reused")
-
-        peerModel.cleanupEphemeralLocalPortForwards(for: peerServer.id, ownerSessionID: ownerTabID)
-        let deadline = Date().addingTimeInterval(2.0)
-        while stub.lock.withLock({ stub.receivedStopRequests.isEmpty }) && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(15))
-        }
-        XCTAssertEqual(
-            stub.lock.withLock { stub.receivedStopRequests },
-            [MeshStopLocalForwardRequest(id: "fwd-1", localPort: 41_234)]
-        )
-
-        stub.lock.withLock { stub.nextError = MeshIPCError.daemonUnavailable }
-        do {
-            _ = try await peerModel.establishEphemeralLocalPortForward(
-                for: peerServer.id,
-                ownerSessionID: ownerTabID,
-                remotePort: 9_999
-            )
-            XCTFail("Expected SSHError.invalidConfiguration instead of falling through to SSH peer.local:22")
-        } catch SSHError.invalidConfiguration {}
-
-        await peerModel.shutdown()
+        XCTAssertTrue(model.portForwards.ephemeralRules(for: server.id).isEmpty)
         await model.shutdown()
     }
 }

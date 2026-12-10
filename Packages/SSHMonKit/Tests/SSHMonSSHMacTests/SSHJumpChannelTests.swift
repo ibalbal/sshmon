@@ -95,7 +95,7 @@ final class SSHJumpChannelTests: XCTestCase {
         let alias = SSHArguments.hostKeyAlias(value)!
         XCTAssertEqual(broker.handle(.init(token: "test", prompt: "operator@\(alias)'s password: ", hint: nil)).value, "synthetic")
     }
-    func testMultipleJumpChannelsWithOverlappingTargetsIsolateTrustAndCredentialCleanup() async throws {
+    func testMultipleJumpChannelsWithOverlappingTargetsIsolateTrustAndCredentialCleanup() throws {
         let channelA = SSHJumpChannel(name: "Office-A", host: "jump-a.example.invalid", port: 22, username: "relay")
         let channelB = SSHJumpChannel(name: "Office-B", host: "jump-b.example.invalid", port: 22, username: "relay")
         var serverA = SSHConnectionConfiguration(identifier: "server-a", host: "10.0.0.10", username: "ubuntu", port: 22, usesSSHConfig: false)
@@ -118,7 +118,7 @@ final class SSHJumpChannelTests: XCTestCase {
         try store.save("secret-jump-b", reference: refJumpB)
         try store.save("secret-target-a", reference: refTargetA)
 
-        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: editedChannelA.configuration(useSavedCredentials: false), credentialStore: store)
+        try store.deleteSavedSSHCredentials(for: editedChannelA.configuration(useSavedCredentials: false))
 
         XCTAssertNil(try store.read(reference: refJumpA))
         XCTAssertNil(try store.read(reference: refEditedJumpA))

@@ -4,7 +4,6 @@ package openssh
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -35,9 +34,9 @@ func TestStartupSweepsOrphanedOpenSSHMaster(t *testing.T) {
 	}
 	socket := filepath.Join(root, strings.Repeat("a", controlHashBytes))
 	stale := &MasterManager{executable: binary, dir: root}
-	defer stale.exitMaster(socket)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	defer stale.exitMaster(ctx, socket)
 	cmd := exec.CommandContext(ctx, binary, "-F", "/dev/null", "-S", socket, "-fN",
 		"-o", "ControlMaster=yes", "-o", "ControlPersist=600", "-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
@@ -54,14 +53,9 @@ func TestStartupSweepsOrphanedOpenSSHMaster(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer manager.Close()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Lstat(socket); errors.Is(err, os.ErrNotExist) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("orphaned OpenSSH master retained its socket after startup sweep: %v", err)
 	}
-	t.Fatal("orphaned OpenSSH master retained its socket after startup sweep")
 }
 
 func TestControlPathSharesStreamModesAndSeparatesCredentials(t *testing.T) {

@@ -453,10 +453,16 @@ final class FakeConnectionServiceTests: XCTestCase {
         XCTAssertEqual(replaced?.publicKey, key2)
         XCTAssertEqual(replaced?.source, .app)
 
-        try await trust.reset(host: "203.0.113.10", port: 22)
-        try await trust.reset(host: "192.0.2.30", port: 2222)
-        await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) { try await trust.reset(host: "198.51.100.20", port: 22) }
-        await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) { try await trust.reset(host: "(hashed)", port: 22) }
+        let directTarget = AirTTYTarget(serverID: "direct", host: "203.0.113.10")
+        try await trust.reset(target: directTarget)
+        try await trust.reset(target: AirTTYTarget(serverID: "scoped", host: "192.0.2.30", port: 2222))
+        await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
+            try await trust.reset(target: AirTTYTarget(serverID: "user", host: "198.51.100.20"))
+        }
+        await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
+            try await trust.reset(target: AirTTYTarget(serverID: "hashed", host: "(hashed)"))
+        }
+        XCTAssertEqual(trust.resetTargets.first, directTarget)
         let preserved = try await trust.list()
         XCTAssertEqual(preserved, [userEntry, hashedApp])
         XCTAssertEqual(preserved.map(\.scope), ["via bastion-1", "mesh:peer-node-1"])

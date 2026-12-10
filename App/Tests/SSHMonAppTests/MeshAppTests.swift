@@ -325,7 +325,6 @@ final class MeshAppTests: XCTestCase {
             authentication: .privateKey,
             usesSSHConfig: false,
             connectionTimeoutSeconds: 60,
-            tunBypassPolicy: .bypass,
             portForwards: [
                 SSHPortForwardRule(enabled: true, label: "PG", kind: .local, bindHost: "127.0.0.1", bindPort: 15432, targetHost: "127.0.0.1", targetPort: 5432)
             ],
@@ -333,15 +332,14 @@ final class MeshAppTests: XCTestCase {
         )
         let defaultPills = ServerInspectorAdvancedSection.summaryPills(
             for: ServerDefinition(host: "10.0.1.20", username: "ubuntu", usesSSHConfig: false),
-            restoreAtLaunch: false,
-            supportsSystemOpenSSH: false
+            restoreAtLaunch: false
         )
         XCTAssertTrue(defaultPills.isEmpty)
 
         let customPills = ServerInspectorAdvancedSection.summaryPills(
             for: customDraft,
             restoreAtLaunch: true,
-            supportsSystemOpenSSH: true
+            bypassOverride: .on
         )
         XCTAssertEqual(customPills.map(\.id), ["forwards", "restore", "tun", "timeout"])
         XCTAssertTrue(customPills.contains { $0.text == "⇄ 1 条转发" })

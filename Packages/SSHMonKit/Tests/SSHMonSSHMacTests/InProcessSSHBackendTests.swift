@@ -1,5 +1,3 @@
-import CryptoKit
-import Darwin
 import Foundation
 import XCTest
 @testable import SSHMonCore
@@ -28,8 +26,7 @@ final class InProcessSSHBackendTests: XCTestCase {
             port: 22,
             authentication: .privateKey,
             identityFile: kcPath,
-            usesSSHConfig: false,
-            engineMode: .native
+            usesSSHConfig: false
         )
         XCTAssertNoThrow(try SSHArguments.validate(config))
         XCTAssertEqual(store.resolvePrivateKeyPEM(for: config), pem)
@@ -53,7 +50,6 @@ final class InProcessSSHBackendTests: XCTestCase {
             authentication: .privateKey,
             identityFile: keyURL.path,
             usesSSHConfig: false,
-            engineMode: .native,
             privateKeyBookmarkBase64: bookmarkData.base64EncodedString()
         )
         let bmPayload = NativeSSHConnectionPayload.from(configuration: bookmarkConfig, credentialStore: store)
@@ -64,9 +60,9 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertNil(try store.readSSHPrivateKey(for: serverID))
     }
 
-    // MARK: - 2. InProcessSSHClient Actions & PromptBridge & Coordinator Exec/Reset
+    // MARK: - 2. InProcessSSHClient Actions & PromptBridge
 
-    func testInProcessSSHClientActionsPromptBridgeAndHostTrustReset() async throws {
+    func testInProcessSSHClientActionsAndPromptBridge() async throws {
         let mock = MockInProcessCoreBackend()
         SSHInProcessCoreRegistry.shared.backend = mock
         XCTAssertTrue(SSHInProcessCoreRegistry.shared.isAvailable)
@@ -107,18 +103,15 @@ final class InProcessSSHBackendTests: XCTestCase {
         let tempDir = URL(fileURLWithPath: "/tmp/sm-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
-        let khURL = tempDir.appendingPathComponent("known_hosts")
-
         var config = SSHConnectionConfiguration(
             identifier: "srv-inproc-1",
             host: "10.0.0.42",
             username: "ops",
             port: 2222,
             authentication: .password,
-            usesSSHConfig: false,
-            engineMode: .native
+            usesSSHConfig: false
         )
-        config.knownHostsPath = khURL.path
+        config.knownHostsPath = tempDir.appendingPathComponent("known_hosts").path
 
         let report = try await {
             mock.enableMockPrompts = true
@@ -145,30 +138,7 @@ final class InProcessSSHBackendTests: XCTestCase {
         let deploy = try await client.deployPublicKey(configuration: config, publicKey: key.publicKey, credentialStore: store)
         XCTAssertTrue(deploy.ok)
         XCTAssertTrue(deploy.alreadyInstalled)
-
-        // Reset bridged trust and remove the app's plain and hashed known_hosts entries.
-        let salt = Data("0123456789abcdef".utf8)
-        let hashedMAC = HMAC<Insecure.SHA1>.authenticationCode(for: Data("[10.0.0.42]:2222".utf8), using: SymmetricKey(data: salt))
-        let hashedHost = "|1|\(salt.base64EncodedString())|\(Data(hashedMAC).base64EncodedString())"
-        let khSeed = """
-        [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaPlain
-        \(hashedHost) ssh-ed25519 AAAAC3NzaHashed
-        @revoked [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaRevoked
-        @cert-authority [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaAuthority
-        keep.example.com ssh-ed25519 AAAAC3NzaKeep
-        """
-        try Data(khSeed.utf8).write(to: khURL)
-        try await AirTTYHostCredentialMaintenance.shared.resetHostTrust(configuration: config, includeUserKnownHosts: false)
-        XCTAssertEqual(mock.lastActionPayload("resetKnownHost")?["host"] as? String, "10.0.0.42")
-        XCTAssertEqual(mock.lastActionPayload("resetKnownHost")?["port"] as? Int, 2222)
-        let remaining = try String(contentsOf: khURL, encoding: .utf8)
-        XCTAssertFalse(remaining.contains("AAAAC3NzaPlain"))
-        XCTAssertFalse(remaining.contains("AAAAC3NzaHashed"))
-        XCTAssertTrue(remaining.contains("@revoked [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaRevoked"))
-        XCTAssertTrue(remaining.contains("@cert-authority [10.0.0.42]:2222 ssh-ed25519 AAAAC3NzaAuthority"))
-        XCTAssertTrue(remaining.contains("keep.example.com"))
     }
-
 }
 
 final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendable {
@@ -204,8 +174,6 @@ final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendab
             return #"{"ok":true,"serverId":"srv-1","statuses":[{"ruleId":"r-1","state":"active","boundAddress":"127.0.0.1:5432","activeConnections":4,"error":""}]}"#
         case "disconnectSSH":
             return #"{"ok":true,"closed":true}"#
-        case "resetKnownHost":
-            return #"{"ok":true,"removed":true}"#
         case "meshControl":
             return #"{"ok":true,"statusCode":200,"body":"{\"loggedIn\":false}","error":""}"#
         case "pollSSHPrompts":

@@ -142,7 +142,7 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
         XCTAssertTrue(AppModel.connectionParametersChanged(from: base, to: changedPeer))
 
         var changedEngine = base
-        changedEngine.sshEngineMode = .systemOpenSSH
+        changedEngine.enginePreference = .openssh
         XCTAssertTrue(AppModel.connectionParametersChanged(from: base, to: changedEngine))
 
         var changedTunnel = base

@@ -57,16 +57,16 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 84)
-        XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 68)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 89)
+        XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 73)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
 
         let nullCount = registry.filter(\.isNullPlaceholder).count
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 12)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
-        XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 56)
-        XCTAssertEqual(registry.count - nullCount, 72)
+        XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 61)
+        XCTAssertEqual(registry.count - nullCount, 77)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)

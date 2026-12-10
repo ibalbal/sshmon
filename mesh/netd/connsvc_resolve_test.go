@@ -31,6 +31,18 @@ func TestConnServiceHooksUnavailableDaemon(t *testing.T) {
 			if c, err := hooks.DialPeerHostSSH(ctx, "peer"); c != nil || !errors.Is(err, errMeshNotConnected) {
 				t.Fatalf("host SSH dial: conn=%v, error=%v", c, err)
 			}
+			if route, err := hooks.ProbePeer(ctx, "peer"); route.Kind != "" || !errors.Is(err, errMeshNotConnected) {
+				t.Fatalf("peer probe: route=%+v, error=%v", route, err)
+			}
+			if status, err := hooks.StartLocalForward(ctx, "peer", 8080, 0); status.ID != "" || !errors.Is(err, errMeshNotConnected) {
+				t.Fatalf("peer forward start: status=%+v, error=%v", status, err)
+			}
+			if err := hooks.StopLocalForward("missing", 0); !errors.Is(err, errMeshNotConnected) {
+				t.Fatalf("peer forward stop: %v", err)
+			}
+			if statuses := hooks.ListLocalForwards("peer"); len(statuses) != 0 {
+				t.Fatalf("peer forward list: %+v", statuses)
+			}
 			req := proto.StreamOpenRequest{Kind: proto.StreamPeerPTY}
 			if stream, _, err := hooks.OpenPeerStream(ctx, "peer", req); stream != nil || !errors.Is(err, errMeshNotConnected) {
 				t.Fatalf("peer stream: stream=%v, error=%v", stream, err)

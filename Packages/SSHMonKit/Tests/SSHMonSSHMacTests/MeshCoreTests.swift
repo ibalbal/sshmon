@@ -284,7 +284,7 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(SSHArguments.meshProxyCommand(config), "/usr/bin/false")
     }
 
-    func testHostKeyAliasAndCredentialIsolationAcrossMeshPeers() async throws {
+    func testHostKeyAliasAndCredentialIsolationAcrossMeshPeers() throws {
         let peerA = SSHConnectionConfiguration(
             identifier: "same-server-id",
             host: "192.168.1.50",
@@ -328,7 +328,7 @@ final class MeshCoreTests: XCTestCase {
         try store.save("secret-a", reference: refA)
         try store.save("secret-b", reference: refB)
 
-        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: peerA, credentialStore: store)
+        try store.deleteSavedSSHCredentials(for: peerA)
 
         XCTAssertNil(try store.read(reference: refA))
         XCTAssertEqual(try store.read(reference: refB), "secret-b")

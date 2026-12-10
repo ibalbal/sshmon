@@ -162,8 +162,8 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 84
-    static let expectedRootGoldenCount = 68
+    static let expectedGoldenCount = 89
+    static let expectedRootGoldenCount = 73
     static let expectedNullPlaceholderCount = 12
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
 
@@ -227,7 +227,7 @@ enum ConnectionContractHarness {
             .object("prompts.cancel.request.json", as: AirTTYPromptAnswer.self),
             .arrayOfObjects("trust.get.response.json", element: AirTTYTrustEntry.self),
             .object("trust.post.request.json", as: AirTTYTrustAcceptRequest.self),
-            .object("trust.delete.request.json", as: AirTTYTrustDeleteQuery.self),
+            .object("trust.delete.request.json", as: AirTTYTrustDeleteRequest.self),
             .object("environment.request.json", as: AirTTYEnvironmentRequest.self),
             .object("preferences.get.response.json", as: AirTTYConnectionPreferences.self),
             .object("preferences.get.ios.response.json", as: AirTTYConnectionPreferences.self),
@@ -237,10 +237,15 @@ enum ConnectionContractHarness {
             .object("forwards.status.response.json", as: AirTTYForwardsStatusResponse.self),
             .object("forwards.sync.request.json", as: AirTTYForwardsSyncRequest.self),
             .object("forwards.sync.response.json", as: AirTTYForwardsSyncResponse.self),
+            .object("forwards.sync.mesh.response.json", as: AirTTYForwardsSyncResponse.self),
+            .object("forwards.sync.openssh.response.json", as: AirTTYForwardsSyncResponse.self),
             .object("sessions.close.response.json", as: AirTTYSessionCloseResponse.self),
             .object("servers.evict.response.json", as: AirTTYEvictResponse.self),
             .object("test.request.json", as: AirTTYTestRequest.self),
             .object("test.response.json", as: AirTTYProbeReport.self),
+            .object("test.mesh.response.json", as: AirTTYProbeReport.self),
+            .object("test.openssh.response.json", as: AirTTYProbeReport.self),
+            .object("deploy-key.mesh.response.json", as: AirTTYConnError.self),
             .object("q48/engine-options.request.json", as: AirTTYEngineOptionsRequest.self),
             .object("q48/engine-options.response.json", as: AirTTYEngineOptions.self),
             .object("q48/error.openssh-required.json", as: AirTTYConnError.self),

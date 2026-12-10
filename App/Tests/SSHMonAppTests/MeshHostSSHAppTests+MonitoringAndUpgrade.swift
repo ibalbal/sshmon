@@ -32,7 +32,7 @@ extension MeshHostSSHAppTests {
             usesSSHConfig: false,
             peerNodeID: "node-mas-mac-42",
             isPeerSelfHost: false,
-            sshEngineMode: .native,
+            enginePreference: .sshcore,
             peerRouteMode: .hostSSH
         )
         let hostSSHMissingUserServer = ServerDefinition(
@@ -44,7 +44,7 @@ extension MeshHostSSHAppTests {
             usesSSHConfig: false,
             peerNodeID: "node-mas-mac-43",
             isPeerSelfHost: false,
-            sshEngineMode: .native,
+            enginePreference: .sshcore,
             peerRouteMode: .hostSSH
         )
         let subnetPeerServer = ServerDefinition(
@@ -56,7 +56,7 @@ extension MeshHostSSHAppTests {
             usesSSHConfig: false,
             peerNodeID: "node-connector-01",
             isPeerSelfHost: false,
-            sshEngineMode: .native,
+            enginePreference: .sshcore,
             peerRouteMode: .subnet
         )
         let plainSSHServer = ServerDefinition(

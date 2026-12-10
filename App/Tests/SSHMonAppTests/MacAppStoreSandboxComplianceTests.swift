@@ -159,10 +159,10 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         let staging = try XCTUnwrap(model.servers.first { $0.name == "staging-db" })
         importedKeychainServerIDs.append(prod.id)
 
-        XCTAssertEqual(prod.sshEngineMode, .native)
+        XCTAssertEqual(prod.enginePreference, .auto)
         XCTAssertFalse(prod.usesSSHConfig)
         XCTAssertEqual(prod.authentication, .privateKey)
-        XCTAssertEqual(staging.sshEngineMode, .native)
+        XCTAssertEqual(staging.enginePreference, .auto)
         XCTAssertFalse(staging.usesSSHConfig)
         XCTAssertEqual(staging.port, 2200)
         XCTAssertEqual(staging.username, "globalops")
@@ -189,13 +189,13 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         let bookmarkServer = ServerDefinition(
             name: "bookmark-key-host", host: "10.20.30.55", port: 22, username: "deploy",
             authentication: .privateKey, privateKeyPath: keyURL.path, usesSSHConfig: false,
-            sshEngineMode: .native, privateKeyBookmarkBase64: bookmarkBase64
+            enginePreference: .auto, privateKeyBookmarkBase64: bookmarkBase64
         )
         let keychainURIServerID = UUID()
         let keychainURIServer = ServerDefinition(
             id: keychainURIServerID, name: "keychain-uri-host", host: "10.20.30.56", port: 22, username: "deploy",
             authentication: .privateKey, privateKeyPath: ServerDefinition.keychainPrivateKeyPath(for: keychainURIServerID),
-            usesSSHConfig: false, sshEngineMode: .native
+            usesSSHConfig: false, enginePreference: .auto
         )
         for extra in [bookmarkServer, keychainURIServer] {
             model.save(server: extra, connect: false, reveal: false)
@@ -209,7 +209,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertEqual(reloaded.servers.count, 5)
         let reloadedBookmark = try XCTUnwrap(reloaded.servers.first { $0.id == bookmarkServer.id })
         XCTAssertEqual(reloadedBookmark.privateKeyBookmarkBase64, bookmarkBase64)
-        XCTAssertEqual(reloadedBookmark.sshEngineMode, .native)
+        XCTAssertEqual(reloadedBookmark.enginePreference, .auto)
         XCTAssertFalse(reloadedBookmark.usesSSHConfig)
         let bookmarkConfig = reloadedBookmark.sshConfiguration()
         XCTAssertEqual(bookmarkConfig.privateKeyBookmarkBase64, bookmarkBase64)
@@ -255,7 +255,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             serverUrl: "https://mesh.example.test", signalConnected: true,
             selfNodeId: "node-mas-inproc", selfPublicKey: "pub-mas-inproc", selfNatType: .easyCone,
             selfPolicy: MeshNodeSelfPolicy(allowHostMetrics: true, allowHostPTY: false, actAsConnector: false),
-            netPrefs: MeshNetPreferences(enablePortMap: true, enablePublicStun: true, directOnly: false, bypassTun: true),
+            netPrefs: MeshNetPreferences(enablePortMap: true, enablePublicStun: true, directOnly: false),
             portMapStatus: "mapped", udpRelayActive: false,
             user: MeshUserInfo(id: "u-1", username: "alice"), peers: [expectedPeer]
         )

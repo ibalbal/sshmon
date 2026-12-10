@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,13 +178,21 @@ func TestOpenSSHMaintenance(t *testing.T) {
 	seedSSHFixtureTrust(t, s, target, key)
 
 	resp := requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{Target: target}))
-	shape := httpGolden[map[string]any](t, "test.response")
 	reasons := []conn.EngineReason{conn.EngineReasonGSSAPI}
-	shape["engineReasons"] = reasons
-	report := assertHTTPResponse[conn.TestResponse](t, resp, http.StatusOK, marshalHTTPFixture(t, shape))
+	report := assertHTTPGolden[conn.TestResponse](t, resp, http.StatusOK, "test.openssh")
 	if !report.OK || !report.Authenticated || report.RemoteSystemSummary != "fixture-os 1.0 arm64" ||
-		report.Engine != proto.EngineOpenSSH || !slices.Equal(report.EngineReasons, reasons) {
+		report.Engine != proto.EngineOpenSSH || !slices.Equal(report.EngineReasons, reasons) || report.Route == nil {
 		t.Fatalf("test connection report = %+v", report)
+	}
+	assertOpenSSHStreamRoute(t, *report.Route)
+	stages := []string{"route", "tcp", "handshake", "hostKey", "auth", "probe"}
+	if len(report.Stages) != len(stages) {
+		t.Fatalf("test connection stages = %+v", report.Stages)
+	}
+	for i, stage := range report.Stages {
+		if stage.Name != stages[i] || stage.Status != "ok" {
+			t.Fatalf("test connection stage %d = %+v", i, stage)
+		}
 	}
 	pair, err := sshcore.GenerateEd25519KeyPair("OpenSSH fixture", "", false)
 	if err != nil {
@@ -200,6 +209,47 @@ func TestOpenSSHMaintenance(t *testing.T) {
 	installed, err := os.ReadFile(filepath.Join(remoteHome, ".ssh", "authorized_keys"))
 	if err != nil || string(installed) != pair.PublicKey+"\n" {
 		t.Fatalf("authorized_keys = %q: %v", installed, err)
+	}
+}
+
+func TestOpenSSHTrustResetOnlyEvictsCanonicalEndpoint(t *testing.T) {
+	firstAddr, firstKey, _ := startAuxiliarySSHServer(t)
+	otherAddr, otherKey, otherConnections := startAuxiliarySSHServer(t)
+	s, _ := newOpenSSHIntegration(t, firstAddr, Hooks{})
+	first, other := sshFixtureTarget(firstAddr), sshFixtureTarget(otherAddr)
+	// Deliberately give both records the same ID. Reset uses the target
+	// endpoint even when the caller does not pass an App server ID.
+	seedSSHFixtureTrust(t, s, first, firstKey)
+	seedSSHFixtureTrust(t, s, other, otherKey)
+	interactive := false
+	probe := func(target conn.Target) *httptest.ResponseRecorder {
+		return requestHTTP(t, s, http.MethodPost, "test", marshalHTTPFixture(t, conn.TestRequest{
+			Target: target, Interactive: &interactive,
+		}))
+	}
+	for _, target := range []conn.Target{first, other} {
+		if result := assertHTTPGolden[conn.TestResponse](t, probe(target), http.StatusOK, "test.openssh"); !result.OK {
+			t.Fatalf("initial probe for %s:%d = %+v", target.Host, target.Port, result)
+		}
+	}
+	select {
+	case <-otherConnections:
+	default:
+		t.Fatal("did not record the unrelated endpoint's master")
+	}
+	first.ServerID = ""
+	reset := requestHTTP(t, s, http.MethodDelete, "trust", marshalHTTPFixture(t, conn.TrustResetRequest{Target: first}))
+	if reset.Code != http.StatusNoContent {
+		t.Fatalf("reset result = %d %s", reset.Code, reset.Body)
+	}
+	assertHTTPAPIError(t, probe(first), http.StatusBadRequest, conn.ErrCodeHostKeyUnknown)
+	if result := assertHTTPGolden[conn.TestResponse](t, probe(other), http.StatusOK, "test.openssh"); !result.OK {
+		t.Fatalf("probe for the unrelated endpoint after reset = %+v", result)
+	}
+	select {
+	case <-otherConnections:
+		t.Fatal("reset discarded the unrelated endpoint's master")
+	default:
 	}
 }
 

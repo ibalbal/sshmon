@@ -60,7 +60,6 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
             authentication: .privateKey,
             usesSSHConfig: false,
             connectionTimeoutSeconds: 45,
-            tunBypassPolicy: .bypass,
             portForwards: [
                 SSHPortForwardRule(enabled: true, label: "Redis", kind: .local, bindHost: "127.0.0.1", bindPort: 16379, targetHost: "127.0.0.1", targetPort: 6379)
             ]
@@ -68,7 +67,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         let enPills = ServerInspectorAdvancedSection.summaryPills(
             for: draft,
             restoreAtLaunch: true,
-            supportsSystemOpenSSH: false
+            bypassOverride: .on
         )
         XCTAssertTrue(enPills.contains { $0.text == "⇄ 1 Forwards" })
         XCTAssertTrue(enPills.contains { $0.text == "Auto-Restore" })
@@ -84,7 +83,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         let zhPills = ServerInspectorAdvancedSection.summaryPills(
             for: draft,
             restoreAtLaunch: true,
-            supportsSystemOpenSSH: false
+            bypassOverride: .on
         )
         XCTAssertTrue(zhPills.contains { $0.text == "⇄ 1 条转发" })
         XCTAssertTrue(zhPills.contains { $0.text == "自启恢复" })

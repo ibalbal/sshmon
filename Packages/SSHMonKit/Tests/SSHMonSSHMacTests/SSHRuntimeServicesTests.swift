@@ -4,7 +4,7 @@ import Foundation
 @testable import SSHMonSSHMac
 
 final class SSHRuntimeServicesTests: XCTestCase {
-    func testAppScopedKnownHostsOptionAndSurgicalTrustReset() throws {
+    func testLegacySSHUsesAppKnownHostsPath() throws {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("sshmon-kh test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -32,20 +32,6 @@ final class SSHRuntimeServicesTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0)
         XCTAssertTrue(parsed.contains(khFile.path), parsed)
 
-        let alias = try XCTUnwrap(SSHArguments.hostKeyAlias(config))
-        let dummyKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILM+fK8b2fakekeymaterialforunittestonly0000"
-        let initialContent = """
-        \(alias) \(dummyKey)
-        [10.0.0.15]:2222 \(dummyKey)
-        unrelated-server.example.com \(dummyKey)
-        """
-        try Data(initialContent.utf8).write(to: khFile)
-
-        try SSHKnownHostsStore.resetHostTrust(for: config, appFile: khFile, includeUserKnownHosts: false)
-        let remaining = try String(contentsOf: khFile, encoding: .utf8)
-        XCTAssertFalse(remaining.contains(alias))
-        XCTAssertFalse(remaining.contains("[10.0.0.15]:2222"))
-        XCTAssertTrue(remaining.contains("unrelated-server.example.com"))
     }
 
     func testOrphanSweeperRemovesDeadAppDirectoryAndKeepsLiveDirectory() throws {

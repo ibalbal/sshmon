@@ -48,6 +48,15 @@ func TestConnScripts(t *testing.T) {
 	t.Run("shared-password-transport", func(t *testing.T) {
 		testSharedPasswordTransport(t, root)
 	})
+	t.Run("openssh-maintenance", func(t *testing.T) {
+		if !executable(filepath.Join(root, "netd")) {
+			t.Skip("/usr/bin/ssh is unavailable")
+		}
+		testOpenSSHMaintenance(t, root)
+	})
+	t.Run("scoped-trust-reset", func(t *testing.T) {
+		testScopedTrustReset(t, root)
+	})
 }
 
 func startNetd(t *testing.T, root string, sshListener net.Listener, hostKey ssh.PublicKey) string {
@@ -156,10 +165,10 @@ func writeSecurityKeyFixture(t *testing.T, dir string) string {
 
 func startSSHServer(t *testing.T) (net.Listener, ssh.Signer) {
 	t.Helper()
-	return startSSHFixture(t, &ssh.ServerConfig{NoClientAuth: true}, nil, serveEcho)
+	return startSSHFixture(t, &ssh.ServerConfig{NoClientAuth: true}, nil, serveEcho, nil)
 }
 
-func startSSHFixture(t *testing.T, config *ssh.ServerConfig, onAccept func(), serveChannel func(ssh.Channel, <-chan *ssh.Request)) (net.Listener, ssh.Signer) {
+func startSSHFixture(t *testing.T, config *ssh.ServerConfig, onAccept func(), serveChannel func(ssh.Channel, <-chan *ssh.Request), serveDirectTCP func(ssh.NewChannel)) (net.Listener, ssh.Signer) {
 	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -184,13 +193,13 @@ func startSSHFixture(t *testing.T, config *ssh.ServerConfig, onAccept func(), se
 			if onAccept != nil {
 				onAccept()
 			}
-			go serveSSH(raw, config, serveChannel)
+			go serveSSH(raw, config, serveChannel, serveDirectTCP)
 		}
 	}()
 	return listener, signer
 }
 
-func serveSSH(raw net.Conn, config *ssh.ServerConfig, serveChannel func(ssh.Channel, <-chan *ssh.Request)) {
+func serveSSH(raw net.Conn, config *ssh.ServerConfig, serveChannel func(ssh.Channel, <-chan *ssh.Request), serveDirectTCP func(ssh.NewChannel)) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(time.Minute))
 	connection, channels, requests, err := ssh.NewServerConn(raw, config)
@@ -200,6 +209,10 @@ func serveSSH(raw net.Conn, config *ssh.ServerConfig, serveChannel func(ssh.Chan
 	defer connection.Close()
 	go ssh.DiscardRequests(requests)
 	for channel := range channels {
+		if channel.ChannelType() == "direct-tcpip" && serveDirectTCP != nil {
+			go serveDirectTCP(channel)
+			continue
+		}
 		if channel.ChannelType() != "session" {
 			_ = channel.Reject(ssh.UnknownChannelType, "only session channels are supported")
 			continue

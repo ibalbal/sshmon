@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -11,13 +12,23 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+	"sshmon/mesh/sshcore"
 )
+
+type sshFixture struct {
+	home          string
+	deployCommand string
+	echoAddress   *net.TCPAddr
+}
 
 func main() {
 	if len(os.Args) != 2 {
@@ -27,6 +38,26 @@ func main() {
 	check(err)
 	signer, err := ssh.NewSignerFromKey(key)
 	check(err)
+	echoListener, err := net.Listen("tcp4", "127.0.0.1:0")
+	check(err)
+	defer echoListener.Close()
+	go func() {
+		check(http.Serve(echoListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(w, http.MaxBytesReader(w, r.Body, 4096))
+		})))
+	}()
+	fixture := sshFixture{
+		home:        filepath.Join(filepath.Dir(os.Args[1]), "fixture-home"),
+		echoAddress: echoListener.Addr().(*net.TCPAddr),
+	}
+	check(os.Mkdir(fixture.home, 0700))
+	publicKey := string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	// The fixture only executes the canonical key installation script in its private home.
+	_, err = sshcore.DeployPublicKeyWithCommand(strings.TrimSpace(publicKey), func(command, _ string) (string, error) {
+		fixture.deployCommand = command
+		return "", nil
+	})
+	check(err)
 	config := &ssh.ServerConfig{
 		PasswordCallback: func(meta ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
 			if meta.User() != "fixture" || string(password) != "loopback-fixture-password" {
@@ -34,6 +65,7 @@ func main() {
 			}
 			return nil, nil
 		},
+		PublicKeyCallback: fixture.authorizeKey,
 	}
 	config.AddHostKey(signer)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -43,7 +75,8 @@ func main() {
 	ready := struct {
 		Port      int    `json:"port"`
 		PublicKey string `json:"publicKey"`
-	}{listener.Addr().(*net.TCPAddr).Port, strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))}
+		EchoPort  int    `json:"echoPort"`
+	}{listener.Addr().(*net.TCPAddr).Port, strings.TrimSpace(publicKey), fixture.echoAddress.Port}
 	data, err := json.Marshal(ready)
 	check(err)
 	check(os.WriteFile(os.Args[1]+".tmp", data, 0600))
@@ -51,7 +84,7 @@ func main() {
 	for {
 		raw, err := listener.Accept()
 		check(err)
-		go serveSSH(raw, config)
+		go fixture.serveSSH(raw, config)
 	}
 }
 
@@ -61,7 +94,21 @@ func check(err error) {
 	}
 }
 
-func serveSSH(raw net.Conn, config *ssh.ServerConfig) {
+func (f sshFixture) authorizeKey(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+	if meta.User() == "fixture" {
+		data, err := os.ReadFile(filepath.Join(f.home, ".ssh", "authorized_keys"))
+		for err == nil && len(data) != 0 {
+			var authorized ssh.PublicKey
+			authorized, _, _, data, err = ssh.ParseAuthorizedKey(data)
+			if err == nil && bytes.Equal(authorized.Marshal(), key.Marshal()) {
+				return nil, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("fixture public key is not installed")
+}
+
+func (f sshFixture) serveSSH(raw net.Conn, config *ssh.ServerConfig) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(time.Minute))
 	connection, channels, requests, err := ssh.NewServerConn(raw, config)
@@ -71,18 +118,52 @@ func serveSSH(raw net.Conn, config *ssh.ServerConfig) {
 	defer connection.Close()
 	go ssh.DiscardRequests(requests)
 	for channel := range channels {
+		if channel.ChannelType() == "direct-tcpip" {
+			go f.serveForward(channel)
+			continue
+		}
 		if channel.ChannelType() != "session" {
 			_ = channel.Reject(ssh.UnknownChannelType, "fixture accepts only session channels")
 			continue
 		}
 		stream, requests, err := channel.Accept()
 		if err == nil {
-			go serveSession(stream, requests)
+			go f.serveSession(stream, requests)
 		}
 	}
 }
 
-func serveSession(stream ssh.Channel, requests <-chan *ssh.Request) {
+func (f sshFixture) serveForward(channel ssh.NewChannel) {
+	var address struct {
+		Host       string
+		Port       uint32
+		OriginHost string
+		OriginPort uint32
+	}
+	if ssh.Unmarshal(channel.ExtraData(), &address) != nil || address.Host != "127.0.0.1" || int(address.Port) != f.echoAddress.Port {
+		_ = channel.Reject(ssh.Prohibited, "fixture only forwards to its loopback echo endpoint")
+		return
+	}
+	echo, err := net.DialTCP("tcp4", nil, f.echoAddress)
+	if err != nil {
+		_ = channel.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	defer echo.Close()
+	stream, requests, err := channel.Accept()
+	if err != nil {
+		return
+	}
+	defer stream.Close()
+	go ssh.DiscardRequests(requests)
+	go func() {
+		_, _ = io.Copy(echo, stream)
+		_ = echo.CloseWrite()
+	}()
+	_, _ = io.Copy(stream, echo)
+}
+
+func (f sshFixture) serveSession(stream ssh.Channel, requests <-chan *ssh.Request) {
 	defer stream.Close()
 	for request := range requests {
 		switch request.Type {
@@ -111,26 +192,53 @@ func serveSession(stream ssh.Channel, requests <-chan *ssh.Request) {
 			return
 		case "exec":
 			var argv struct{ Command string }
-			if ssh.Unmarshal(request.Payload, &argv) != nil ||
-				(argv.Command != "sh -s" && argv.Command != "LC_ALL=C sh -s") {
+			if ssh.Unmarshal(request.Payload, &argv) != nil {
 				_ = request.Reply(false, nil)
 				continue
 			}
-			_ = request.Reply(true, nil)
-			command, err := io.ReadAll(io.LimitReader(stream, 4096))
-			status := uint32(2)
-			script := strings.TrimSpace(string(command))
-			if err == nil && script == "airtty fixture monitor" {
-				_, _ = fmt.Fprintln(stream, "SM2\t"+`{"kind":"basic","sequence":1,"uptime":42,"bootID":"fixture","hostname":"loopback-fixture","coreCount":2,"cpuPercent":17}`)
-				status = 0
-			} else if marker, ok := strings.CutPrefix(script, "echo "); err == nil && ok {
-				_, _ = fmt.Fprintln(stream, marker)
-				status = 0
+			switch argv.Command {
+			case "uname -srm", "sh -s", "LC_ALL=C sh -s", f.deployCommand:
+				_ = request.Reply(true, nil)
+				status := f.runCommand(stream, argv.Command)
+				_, _ = stream.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+				return
+			default:
+				_ = request.Reply(false, nil)
 			}
-			_, _ = stream.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
-			return
 		default:
 			_ = request.Reply(false, nil)
 		}
 	}
+}
+
+func (f sshFixture) runCommand(stream ssh.Channel, command string) uint32 {
+	if command == "uname -srm" {
+		_, _ = fmt.Fprintln(stream, "Loopback 1.0 fixture")
+		return 0
+	}
+	input, err := io.ReadAll(io.LimitReader(stream, 4096))
+	if err != nil {
+		return 2
+	}
+	if command == f.deployCommand {
+		child := exec.Command("/bin/sh", "-c", command)
+		child.Dir = f.home
+		child.Env = []string{"HOME=" + f.home, "PATH=/usr/bin:/bin"}
+		child.Stdin = bytes.NewReader(input)
+		child.Stdout, child.Stderr = stream, stream.Stderr()
+		if child.Run() != nil {
+			return 2
+		}
+		return 0
+	}
+	script := strings.TrimSpace(string(input))
+	if script == "airtty fixture monitor" {
+		_, _ = fmt.Fprintln(stream, "SM2\t"+`{"kind":"basic","sequence":1,"uptime":42,"bootID":"fixture","hostname":"loopback-fixture","coreCount":2,"cpuPercent":17}`)
+		return 0
+	}
+	if marker, ok := strings.CutPrefix(script, "echo "); ok {
+		_, _ = fmt.Fprintln(stream, marker)
+		return 0
+	}
+	return 2
 }

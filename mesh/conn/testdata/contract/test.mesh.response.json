@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "tcpConnectMs": 0,
+  "jumpConnectMs": 0,
+  "sshHandshakeMs": 0,
+  "totalMs": 12,
+  "serverVersion": "",
+  "hostKeyAlgorithm": "",
+  "hostKeyFingerprint": "",
+  "availableAuthMethods": [],
+  "authenticated": false,
+  "remoteSystemSummary": "",
+  "failedStage": "",
+  "error": "",
+  "engine": "netd",
+  "engineReasons": [
+    "meshPeer"
+  ],
+  "stages": [
+    {
+      "name": "route",
+      "label": "Mesh 对端连通性",
+      "status": "ok",
+      "durationMs": 12,
+      "detail": ""
+    }
+  ],
+  "route": {
+    "kind": "meshDirect",
+    "engine": "netd",
+    "via": [
+      "native-test-peer"
+    ],
+    "rttMs": 12,
+    "bypassTUN": false,
+    "peerService": "peer",
+    "observedAt": "2026-12-10T00:00:00Z"
+  }
+}

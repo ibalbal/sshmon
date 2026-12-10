@@ -203,10 +203,6 @@ func checkMasterReusedAndEvicted(t *testing.T, s *Service, target conn.Target, s
 	if res.Code != http.StatusOK || evict.Evicted != 1 {
 		t.Fatalf("evict master: HTTP %d %+v", res.Code, evict)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for fixtureSocketPresent(socket) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
 	if fixtureSocketPresent(socket) {
 		t.Fatal("mux socket remains after eviction")
 	}

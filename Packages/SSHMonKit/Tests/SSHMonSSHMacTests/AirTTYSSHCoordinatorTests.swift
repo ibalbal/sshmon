@@ -9,7 +9,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let service = FakeConnectionService()
         let coordinator = SSHCoordinator(service: service)
         let configuration = SSHConnectionConfiguration(
-            identifier: "alias-server", host: "workbox", useSavedCredentials: false, engineMode: .systemOpenSSH
+            identifier: "alias-server", host: "workbox", useSavedCredentials: false, enginePreference: .openssh
         )
         let output = Data("准备好了".utf8)
         service.scriptExecResults([(stdout: [Data(output.prefix(2)), Data(output.dropFirst(2))],
@@ -54,6 +54,8 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let session = Task {
             try await coordinator.monitor(
                 configuration: configuration, peerNodeID: nil, interactive: false,
+                onOpen: { _ in },
+                onSessionState: { _ in },
                 onRoute: { route in routeSink.yield(route) },
                 onSnapshot: { snapshot in snapshotSink.yield(snapshot) }
             )

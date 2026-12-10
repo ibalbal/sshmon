@@ -306,44 +306,82 @@ func TestM5BrokerBridgeLRUEvictionPreservesActiveSession(t *testing.T) {
 		t.Fatal("nil broker")
 	}
 
-	ingest := func(sid, eid string, seq int64) {
+	ingest := func(sid, eid string, occurredAtUnixMs int64) {
 		t.Helper()
 		if _, err := broker.IngestEvent(proto.AgentEvent{
 			EventID:          eid,
 			SessionID:        sid,
-			Seq:              seq,
+			Seq:              1,
 			Kind:             proto.EventTurnCompleted,
 			AgentKind:        proto.AgentKindAgy,
 			Source:           proto.IntegrationAdapterL1,
 			TurnState:        proto.TurnStateTurnDone,
 			SummaryRedacted:  "ok",
-			OccurredAtUnixMs: 1700000500000 + seq,
+			OccurredAtUnixMs: occurredAtUnixMs,
 		}); err != nil {
 			t.Fatalf("ingest %s: %v", eid, err)
 		}
 	}
 
 	h := d.ControlHandler()
-	ingest("hot-sess", "ev-hot-1", 1)
-	_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript", nil)
+	readTranscript := func(sid string, sinceSeq int64) transport.TranscriptSlice {
+		t.Helper()
+		path := fmt.Sprintf("/v1/agent/sessions/%s/transcript?sinceSeq=%d", sid, sinceSeq)
+		rec := doRawControlRequest(t, h, "", http.MethodGet, path, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("read %s transcript: %d %s", sid, rec.Code, rec.Body.String())
+		}
+		var slice transport.TranscriptSlice
+		if err := json.Unmarshal(rec.Body.Bytes(), &slice); err != nil {
+			t.Fatal(err)
+		}
+		return slice
+	}
+	// The hot session has the oldest event but is read periodically. Recency of
+	// access must determine eviction regardless of event timestamps.
+	d.RecordTranscriptEntry(transport.StructuredEntry{
+		SessionID:        "hot-sess",
+		Kind:             transport.EntryAssistantText,
+		OccurredAtUnixMs: 1700000500000,
+	})
+	ingest("hot-sess", "ev-hot-1", 1700000500000)
+	readTranscript("hot-sess", 0)
+	d.RecordTranscriptEntry(transport.StructuredEntry{
+		SessionID:        "cold-0",
+		Kind:             transport.EntryAssistantText,
+		OccurredAtUnixMs: 1700000500001,
+	})
 
 	// Poll 260 distinct cold sessions while periodically touching hot-sess so it remains active (MRU).
 	for i := 0; i < 260; i++ {
 		sid := fmt.Sprintf("cold-%d", i)
-		ingest(sid, fmt.Sprintf("ev-cold-%d", i), 1)
-		_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/"+sid+"/transcript", nil)
+		ingest(sid, fmt.Sprintf("ev-cold-%d", i), 1700000500001)
+		readTranscript(sid, 0)
 		if i%50 == 0 {
-			_ = doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript", nil)
+			readTranscript("hot-sess", 0)
 		}
 	}
 
-	// hot-sess must NOT duplicate its bridged event on re-poll.
-	rec := doRawControlRequest(t, h, "", http.MethodGet, "/v1/agent/sessions/hot-sess/transcript?sinceSeq=0&limit=100", nil)
-	var slice transport.TranscriptSlice
-	if err := json.Unmarshal(rec.Body.Bytes(), &slice); err != nil {
-		t.Fatal(err)
+	// The local entry proves that the hot transcript survived without replay.
+	hot := readTranscript("hot-sess", 0)
+	if len(hot.Entries) != 2 || hot.NextSeq != 2 || hot.Entries[0].Kind != transport.EntryAssistantText || hot.Entries[1].Kind != transport.EntryTurnStop {
+		t.Fatalf("expected hot-sess to retain its local entry and one bridged entry: %+v", hot)
 	}
-	if len(slice.Entries) != 1 {
-		t.Fatalf("expected hot-sess to retain 1 bridged entry without duplication, got %d", len(slice.Entries))
+	// The least recently accessed session is rebuilt with one entry when it is
+	// read again. Retaining either its old ring or its cursor would corrupt it.
+	cold := readTranscript("cold-0", 2)
+	if len(cold.Entries) != 1 || cold.NextSeq != 1 || !cold.Truncated || cold.Entries[0].Kind != transport.EntryTurnStop {
+		t.Fatalf("expected cold-0 to rebuild one bridged entry: %+v", cold)
+	}
+	missing := readTranscript("unknown-sess", 2)
+	if len(missing.Entries) != 0 || missing.NextSeq != 0 || !missing.Truncated {
+		t.Fatalf("expected unknown-sess to reset the cursor: %+v", missing)
+	}
+	// Two IDs that redact to the same display value still have distinct cursors.
+	for i, sid := range []string{"sk-example00001", "sk-example00002"} {
+		ingest(sid, fmt.Sprintf("ev-redacted-%d", i), 1700000500002)
+		if slice := readTranscript(sid, 0); len(slice.Entries) != 1 || slice.NextSeq != 1 {
+			t.Fatalf("expected an independent transcript for redacted ID %d: %+v", i, slice)
+		}
 	}
 }

@@ -64,8 +64,7 @@ final class SSHHardwareCryptoAndEphemeralAgentTests: XCTestCase {
             port: 22,
             authentication: .privateKey,
             identityFile: ServerDefinition.keychainPrivateKeyPath(for: kcServerID),
-            usesSSHConfig: false,
-            engineMode: .systemOpenSSH
+            usesSSHConfig: false
         )
 
         let agent = try XCTUnwrap(SSHEphemeralAgentServer.makeIfNeeded(

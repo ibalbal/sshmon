@@ -178,7 +178,7 @@ final class SSHAuthenticationTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(isolatedArgs.contains("/dev/null"))
     }
 
-    func testForgetServerDeletesEveryContextAndLeavesOtherServerUntouched() async throws {
+    func testForgetServerDeletesEveryContextAndLeavesOtherServerUntouched() throws {
         let store = MemoryCredentials()
         let first = configuration
         var edited = first
@@ -194,7 +194,7 @@ final class SSHAuthenticationTests: XCTestCase, @unchecked Sendable {
         }
         XCTAssertEqual(SSHCredentialReference.serverPrefix(first), SSHCredentialReference.serverPrefix(edited))
         XCTAssertNotEqual(SSHCredentialReference.prefix(first), SSHCredentialReference.prefix(edited))
-        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: first, credentialStore: store)
+        try store.deleteSavedSSHCredentials(for: first)
         XCTAssertNil(try store.read(reference: firstReference))
         XCTAssertNil(try store.read(reference: editedReference))
         XCTAssertEqual(try store.read(reference: otherReference), "synthetic")

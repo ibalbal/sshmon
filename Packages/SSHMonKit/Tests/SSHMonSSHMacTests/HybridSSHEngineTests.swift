@@ -5,11 +5,10 @@ import XCTest
 @testable import SSHMonSSHMac
 
 final class HybridSSHEngineTests: XCTestCase {
-    // MARK: - 1. SSHEngineMode & ServerDefinition Legacy Compatibility
+    // MARK: - 1. Server engine preference
 
-    func testServerDefinitionLegacyDecodingPreservesSystemOpenSSHForSSHConfigAgentOnly() throws {
-        // Legacy host using ~/.ssh/config + .agent + no privateKeyPath/jump/peer -> .systemOpenSSH
-        let legacyAliasJSON = """
+    func testServerDefinitionDefaultsToAutomaticEngine() throws {
+        let json = """
         {
           "id": "11111111-1111-1111-1111-111111111111",
           "name": "corp-alias",
@@ -18,66 +17,15 @@ final class HybridSSHEngineTests: XCTestCase {
           "usesSSHConfig": true
         }
         """
-        let legacyAlias = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyAliasJSON.utf8))
-        XCTAssertEqual(legacyAlias.sshEngineMode, .systemOpenSSH)
-        XCTAssertEqual(legacyAlias.portForwards, [])
+        let server = try JSONDecoder().decode(ServerDefinition.self, from: Data(json.utf8))
+        XCTAssertEqual(server.enginePreference, .auto)
+        XCTAssertEqual(server.portForwards, [])
+        let target = try server.sshConfiguration().connectionTarget { _ in AirTTYConnectionCredentials() }
+        XCTAssertEqual(target.engine, .auto)
+        XCTAssertEqual(target.sshConfigAlias, "prod-bastion")
+    }
 
-        // Legacy direct password host (no sshEngineMode field) -> .native
-        let legacyPasswordJSON = """
-        {
-          "id": "22222222-2222-2222-2222-222222222222",
-          "name": "direct-pw",
-          "host": "10.0.0.10",
-          "username": "ubuntu",
-          "authentication": "password",
-          "usesSSHConfig": false
-        }
-        """
-        let legacyPassword = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyPasswordJSON.utf8))
-        XCTAssertEqual(legacyPassword.sshEngineMode, .native)
-
-        // Legacy private key host -> .native
-        let legacyKeyJSON = """
-        {
-          "id": "33333333-3333-3333-3333-333333333333",
-          "host": "10.0.0.11",
-          "username": "deploy",
-          "authentication": "privateKey",
-          "privateKeyPath": "~/.ssh/id_ed25519",
-          "usesSSHConfig": true
-        }
-        """
-        let legacyKey = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyKeyJSON.utf8))
-        XCTAssertEqual(legacyKey.sshEngineMode, .native)
-
-        // Legacy jump-channel host with agent + usesSSHConfig=true -> .native
-        let legacyJumpJSON = """
-        {
-          "id": "44444444-4444-4444-4444-444444444444",
-          "host": "10.1.0.5",
-          "username": "ops",
-          "authentication": "agent",
-          "usesSSHConfig": true,
-          "jumpChannelID": "55555555-5555-5555-5555-555555555555"
-        }
-        """
-        let legacyJump = try JSONDecoder().decode(ServerDefinition.self, from: Data(legacyJumpJSON.utf8))
-        XCTAssertEqual(legacyJump.sshEngineMode, .native)
-
-        // Explicit sshEngineMode always wins even on ssh-config + agent hosts
-        let explicitNativeJSON = """
-        {
-          "id": "66666666-6666-6666-6666-666666666666",
-          "host": "prod-bastion",
-          "authentication": "agent",
-          "usesSSHConfig": true,
-          "sshEngineMode": "native"
-        }
-        """
-        let explicitNative = try JSONDecoder().decode(ServerDefinition.self, from: Data(explicitNativeJSON.utf8))
-        XCTAssertEqual(explicitNative.sshEngineMode, .native)
-
-        // Round-trip ServerDefinition with portForwards and sshConfiguration propagation
+    func testServerEnginePreferenceRoundTripsThroughTheTarget() throws {
         let rule = SSHPortForwardRule(
             label: "Postgres",
             kind: .local,
@@ -86,25 +34,26 @@ final class HybridSSHEngineTests: XCTestCase {
             targetHost: "127.0.0.1",
             targetPort: 5432
         )
-        let def = ServerDefinition(
-            name: "db-01",
-            host: "10.0.0.20",
-            port: 2222,
-            username: "postgres",
-            authentication: .password,
-            usesSSHConfig: false,
-            sshEngineMode: .native,
-            portForwards: [rule]
-        )
-        let roundTripped = try JSONDecoder().decode(ServerDefinition.self, from: JSONEncoder().encode(def))
-        XCTAssertEqual(roundTripped, def)
-        let sshConfig = roundTripped.sshConfiguration()
-        XCTAssertEqual(sshConfig.engineMode, .native)
-        XCTAssertEqual(sshConfig.portForwards, [rule])
-        XCTAssertEqual(SSHEngineMode.native.displayName, "内建原生引擎")
-        XCTAssertEqual(SSHEngineMode.systemOpenSSH.displayName, "系统 OpenSSH")
-        XCTAssertFalse(SSHEngineMode.native.subtitle.isEmpty)
-        XCTAssertFalse(SSHEngineMode.systemOpenSSH.subtitle.isEmpty)
+        for engine in [AirTTYEnginePreference.sshcore, .openssh] {
+            let server = ServerDefinition(
+                name: "db-01",
+                host: "10.0.0.20",
+                port: 2222,
+                username: "postgres",
+                authentication: .password,
+                usesSSHConfig: false,
+                enginePreference: engine,
+                portForwards: [rule]
+            )
+            let decoded = try JSONDecoder().decode(ServerDefinition.self, from: JSONEncoder().encode(server))
+            XCTAssertEqual(decoded, server)
+            let configuration = decoded.sshConfiguration()
+            XCTAssertEqual(configuration.enginePreference, engine)
+            XCTAssertEqual(configuration.portForwards, [rule])
+            let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
+            XCTAssertEqual(target.engine, engine)
+            XCTAssertEqual(target.bypassOverride, .inherit)
+        }
     }
 
     // MARK: - 2. SSHPortForwardRule Validation & CLI Summary
@@ -277,9 +226,7 @@ final class HybridSSHEngineTests: XCTestCase {
             identityFile: "~/.ssh/id_ed25519",
             usesSSHConfig: false,
             useSavedCredentials: true,
-            connectionTimeoutSeconds: 45,
-            bypassTUN: true,
-            engineMode: .native
+            connectionTimeoutSeconds: 45
         )
         config.jumpChannelID = jump.id
         config.jumpHost = jump
@@ -304,7 +251,6 @@ final class HybridSSHEngineTests: XCTestCase {
         XCTAssertEqual(payload.passphrase, "key-passphrase-123")
         XCTAssertEqual(payload.knownHostsPath, "/tmp/test-known-hosts")
         XCTAssertEqual(payload.timeoutSeconds, 45)
-        XCTAssertTrue(payload.bypassTUN)
         XCTAssertEqual(payload.jump?.host, "jump.internal")
         XCTAssertEqual(payload.jump?.port, 2200)
         XCTAssertEqual(payload.jump?.authMethod, "password")
@@ -333,7 +279,6 @@ final class HybridSSHEngineTests: XCTestCase {
         let connObj = try XCTUnwrap(json["connection"] as? [String: Any])
         XCTAssertEqual(connObj["serverId"] as? String, "srv-hybrid-1")
         XCTAssertEqual(connObj["authMethod"] as? String, "privateKey")
-        XCTAssertEqual(connObj["bypassTUN"] as? Bool, true)
 
         // Ensure runtime-only overrides are NEVER encoded into SSHConnectionConfiguration JSON
         var secretConfig = config

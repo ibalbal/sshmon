@@ -234,9 +234,10 @@ final class MeshHostSSHTests: XCTestCase {
         XCTAssertFalse(subnetConfig.usesPeerHostSSH)
         XCTAssertEqual(hostSSHConfig.host, "127.0.0.1")
         XCTAssertFalse(hostSSHConfig.usesSSHConfig)
-        XCTAssertEqual(hostSSHConfig.hostSSHKnownHostToken, "mesh-host-ssh-node-mas-01")
-        XCTAssertEqual(hostSSHConfig.hostSSHTrustScopeKey, "mesh-host-ssh:node-mas-01")
-        XCTAssertNil(subnetConfig.hostSSHKnownHostToken)
+        let hostTarget = try hostSSHConfig.connectionTarget { _ in AirTTYConnectionCredentials() }
+        let subnetTarget = try subnetConfig.connectionTarget { _ in AirTTYConnectionCredentials() }
+        XCTAssertEqual(hostTarget.peerService, .hostSSH)
+        XCTAssertEqual(subnetTarget.peerService, .subnet)
 
         // NativeSSHConnectionPayload sets peerRoute = "HOST_SSH" only for hostSSH
         let hostPayload = NativeSSHConnectionPayload.from(configuration: hostSSHConfig)
@@ -265,23 +266,6 @@ final class MeshHostSSHTests: XCTestCase {
             SSHCredentialReference.serverPrefix(hostSSHConfig),
             SSHCredentialReference.serverPrefix(subnetConfig)
         )
-
-        // Pure-Swift known_hosts reset removes mesh-host-ssh-<nodeId> without wiping unrelated 127.0.0.1
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-hostssh-kh-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-        let khURL = tempDir.appendingPathComponent("known_hosts")
-        let initialKH = """
-        127.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILocalhostKeyShouldStay
-        mesh-host-ssh-node-mas-01 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPeerKeyShouldBeRemoved
-        """
-        try Data(initialKH.utf8).write(to: khURL)
-
-        try SSHKnownHostsStore.resetHostTrustPureSwift(for: hostSSHConfig, appFile: khURL)
-        let afterKH = try String(contentsOf: khURL, encoding: .utf8)
-        XCTAssertTrue(afterKH.contains("127.0.0.1"))
-        XCTAssertFalse(afterKH.contains("mesh-host-ssh-node-mas-01"))
     }
 
     // MARK: - Probe Control Endpoint over Unix Socket IPC

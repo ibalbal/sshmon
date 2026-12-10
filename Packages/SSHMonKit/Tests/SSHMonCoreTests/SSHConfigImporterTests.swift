@@ -126,7 +126,7 @@ final class SSHConfigImporterTests: XCTestCase {
         XCTAssertEqual(keyServer.privateKeyPath, "~/.ssh/prod_key")
         XCTAssertFalse(keyServer.usesSSHConfig)
         XCTAssertEqual(keyServer.connectionTimeoutSeconds, 20)
-        XCTAssertEqual(keyServer.sshEngineMode, .native)
+        XCTAssertEqual(keyServer.enginePreference, .auto)
         XCTAssertNil(keyServer.validationMessage)
 
         let pwEntry = ImportedSSHHostEntry(alias: "legacy-box", hostName: "10.0.2.8", port: 22, username: "ops", connectTimeout: 2)
@@ -134,7 +134,7 @@ final class SSHConfigImporterTests: XCTestCase {
         XCTAssertEqual(pwServer.authentication, .password)
         XCTAssertEqual(pwServer.privateKeyPath, "")
         XCTAssertEqual(pwServer.connectionTimeoutSeconds, 5)
-        XCTAssertEqual(pwServer.sshEngineMode, .native)
+        XCTAssertEqual(pwServer.enginePreference, .auto)
         XCTAssertNil(pwServer.validationMessage)
     }
 
@@ -151,7 +151,6 @@ final class SSHConfigImporterTests: XCTestCase {
             authentication: .privateKey,
             privateKeyPath: kcPath,
             usesSSHConfig: false,
-            sshEngineMode: .native,
             privateKeyBookmarkBase64: "Ym9va21hcms="
         )
         XCTAssertTrue(server.usesKeychainPrivateKey)

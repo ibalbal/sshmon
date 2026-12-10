@@ -1,0 +1,32 @@
+{
+  "ok": true,
+  "tcpConnectMs": 0,
+  "jumpConnectMs": 0,
+  "sshHandshakeMs": 0,
+  "totalMs": 42,
+  "serverVersion": "",
+  "hostKeyAlgorithm": "",
+  "hostKeyFingerprint": "",
+  "availableAuthMethods": [],
+  "authenticated": true,
+  "remoteSystemSummary": "fixture-os 1.0 arm64",
+  "failedStage": "",
+  "error": "",
+  "engine": "openssh",
+  "engineReasons": ["gssapi"],
+  "route": {
+    "kind": "lan",
+    "engine": "openssh",
+    "rttMs": -1,
+    "bypassTUN": false,
+    "observedAt": "2026-12-10T08:00:00Z"
+  },
+  "stages": [
+    {"name": "route", "label": "路由规划", "status": "ok", "durationMs": 0, "detail": ""},
+    {"name": "tcp", "label": "TCP 连接", "status": "ok", "durationMs": 0, "detail": ""},
+    {"name": "handshake", "label": "SSH 握手", "status": "ok", "durationMs": 0, "detail": ""},
+    {"name": "hostKey", "label": "主机指纹校验", "status": "ok", "durationMs": 0, "detail": ""},
+    {"name": "auth", "label": "SSH 连接与认证", "status": "ok", "durationMs": 28, "detail": ""},
+    {"name": "probe", "label": "远端系统探测", "status": "ok", "durationMs": 14, "detail": "fixture-os 1.0 arm64"}
+  ]
+}

@@ -12,6 +12,7 @@ final class AirTTYNetdKillTests: XCTestCase {
     private struct SSHEndpoint: Decodable {
         let port: Int
         let publicKey: String
+        let echoPort: Int
     }
 
     func testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested() async throws {
@@ -130,19 +131,101 @@ final class AirTTYNetdKillTests: XCTestCase {
     }
 
     func testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested() async throws {
+        try await withLoopbackService("streams") { service, endpoint, scratch in
+            try await verifySFTPAndMonitor(service, target: loopbackTarget(loopbackServer(endpoint)), in: scratch)
+        }
+    }
+
+    func testRealNetdControlPlaneWhenRequested() async throws {
+        try await withLoopbackService("control") { service, endpoint, _ in
+            let server = loopbackServer(endpoint)
+            let passwordTarget = try loopbackTarget(server)
+            let report = try await service.maintenance.test(
+                passwordTarget, sessionID: nil, timeoutSeconds: nil, interactive: false
+            )
+            XCTAssertTrue(report.ok, report.error)
+            XCTAssertTrue(report.authenticated)
+            XCTAssertEqual(report.engine, .sshcore)
+            XCTAssertEqual(report.remoteSystemSummary, "Loopback 1.0 fixture")
+
+            let key = try await service.maintenance.generateKey(comment: "airtty-control-fixture", savePath: nil, overwrite: false)
+            let deployment = try await service.maintenance.deployKey(
+                passwordTarget, publicKey: key.publicKey, sessionID: nil, interactive: false
+            )
+            XCTAssertTrue(deployment.ok, deployment.message)
+            XCTAssertFalse(deployment.alreadyInstalled)
+            XCTAssertEqual(deployment.fingerprint, key.fingerprint)
+
+            var keyServer = server
+            keyServer.authentication = .privateKey
+            let keyTarget = try keyServer.sshConfiguration(
+                useSavedCredentials: false, allowsAuthenticationInteraction: false
+            ).connectionTarget { _ in AirTTYConnectionCredentials(privateKeyPEM: key.privateKeyPEM, identityAgent: "none") }
+            let keyReport = try await service.maintenance.test(
+                keyTarget, sessionID: nil, timeoutSeconds: nil, interactive: false
+            )
+            XCTAssertTrue(keyReport.ok, keyReport.error)
+            XCTAssertTrue(keyReport.authenticated)
+
+            try await verifyForward(service, target: keyTarget, echoPort: endpoint.echoPort)
+
+            let initial = try await service.preferences.get()
+            XCTAssertTrue(initial.bypassTUNSupported)
+            var changed = initial
+            changed.bypassTUN.toggle()
+            try await service.preferences.update(changed)
+            let current = try await service.preferences.get()
+            XCTAssertEqual(current, changed)
+
+            let trustTarget = try server.sshConfiguration(useSavedCredentials: false)
+                .connectionTarget { _ in AirTTYConnectionCredentials() }
+            try await service.trust.reset(target: trustTarget)
+            let trustEntries = try await service.trust.list()
+            XCTAssertFalse(trustEntries.contains { $0.host == "127.0.0.1" && $0.port == endpoint.port })
+            print("P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference \(initial.bypassTUN) → \(current.bypassTUN), trust reset.")
+        }
+    }
+
+    private func verifyForward(_ service: ConnectionClient, target: AirTTYTarget, echoPort: Int) async throws {
+        let rule = ForwardSpec(id: "control-fixture", kind: .local, targetHost: "127.0.0.1", targetPort: echoPort)
+        let statuses = try await service.syncForwards(
+            serverID: target.serverID, target: target, rules: [rule], sessionID: nil, interactive: false
+        )
+        let forward = try XCTUnwrap(statuses.first { $0.ruleID == rule.id })
+        XCTAssertEqual(forward.state, .active, forward.error)
+        let endpoint = try XCTUnwrap(URL(string: "http://\(forward.boundAddress)/"))
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        let expected = Data((0..<256).map { UInt8($0) })
+        let (echoed, response) = try await URLSession.shared.upload(for: request, from: expected)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(echoed, expected)
+
+        let cleared = try await service.syncForwards(
+            serverID: target.serverID, target: nil, rules: [], sessionID: nil, interactive: false
+        )
+        XCTAssertTrue(cleared.isEmpty)
+        let remaining = try await service.forwardStatuses(serverID: target.serverID)
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    private func withLoopbackService(
+        _ scenario: String,
+        run: (ConnectionClient, SSHEndpoint, URL) async throws -> Void
+    ) async throws {
         guard let fixturePath = ProcessInfo.processInfo.environment["AIRTTY_NETD_KILL_FIXTURE_DIR"] else {
-            throw XCTSkip("Set AIRTTY_NETD_KILL_FIXTURE_DIR to run real-netd SFTP and monitoring.")
+            throw XCTSkip("Set AIRTTY_NETD_KILL_FIXTURE_DIR to run the isolated real-netd \(scenario) test.")
         }
         let fixtures = URL(fileURLWithPath: fixturePath, isDirectory: true)
         let netd = fixtures.appendingPathComponent("sshmon-netd")
-        let scratch = URL(fileURLWithPath: "/tmp/airtty-streams-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        let scratch = URL(fileURLWithPath: "/tmp/airtty-\(scenario)-\(UUID().uuidString.prefix(12))", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: scratch) }
         let process = Process()
         defer { if process.isRunning { process.terminate() } }
         let endpoint = try await startSSH(process, executable: fixtures.appendingPathComponent("connection-ssh"), in: scratch)
 
-        let defaultsName = "com.airtty.tests.netd-streams.\(UUID().uuidString)"
+        let defaultsName = "com.airtty.tests.netd-\(scenario).\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
         defer { defaults.removePersistentDomain(forName: defaultsName) }
         let daemon = MeshDaemonController(
@@ -159,8 +242,10 @@ final class AirTTYNetdKillTests: XCTestCase {
         daemon.startObservingDaemonLink { await service.events.updates() }
         _ = try await daemonEpoch(in: service)
         try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
-        let target = try loopbackTarget(loopbackServer(endpoint))
+        try await run(service, endpoint, scratch)
+    }
 
+    private func verifySFTPAndMonitor(_ service: ConnectionClient, target: AirTTYTarget, in scratch: URL) async throws {
         let handle = try await service.openSFTP(target, interactive: false)
         let sftp = SFTPStreamClient(handle: handle)
         defer { sftp.close() }
@@ -212,7 +297,7 @@ final class AirTTYNetdKillTests: XCTestCase {
     private func loopbackServer(_ endpoint: SSHEndpoint) -> ServerDefinition {
         ServerDefinition(
             host: "127.0.0.1", port: endpoint.port, username: "fixture", authentication: .password,
-            identityAgent: "none", usesSSHConfig: false, tunBypassPolicy: .allowTUN
+            identityAgent: "none", usesSSHConfig: false
         )
     }
 

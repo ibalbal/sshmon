@@ -1,0 +1,9 @@
+{
+  "code": "invalidRequest",
+  "message": "native Mesh peers do not use SSH public keys",
+  "retryable": false,
+  "stage": "route",
+  "detail": [
+    "meshPeer"
+  ]
+}

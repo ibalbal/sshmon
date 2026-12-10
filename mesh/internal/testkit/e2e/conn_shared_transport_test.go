@@ -47,7 +47,7 @@ func testSharedPasswordTransport(t *testing.T, root string) {
 			return nil, nil
 		},
 	}
-	listener, signer := startSSHFixture(t, config, func() { dials.Add(1) }, serveSharedTransportChannel)
+	listener, signer := startSSHFixture(t, config, func() { dials.Add(1) }, serveSharedTransportChannel, nil)
 	target := conn.Target{
 		Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, Username: "fixture",
 		AuthMethod: "password", BypassOverride: proto.BypassOff,
@@ -134,6 +134,11 @@ func sharedTransportClient(t *testing.T, dir, socket string) *http.Client {
 	startFixtureDaemon(t, netd.Config{
 		StateDir: dir, ControlSocket: socket, LANMulticastPort: -1, DisableHardwareMachineID: true,
 	})
+	return fixtureSocketClient(t, socket)
+}
+
+func fixtureSocketClient(t *testing.T, socket string) *http.Client {
+	t.Helper()
 	var dialer net.Dialer
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {

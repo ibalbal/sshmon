@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -390,21 +389,21 @@ func TestHTTPTrustGoldens(t *testing.T) {
 	changed := requestHTTP(t, s, http.MethodPost, "trust", marshalHTTPFixture(t, change))
 	assertHTTPAPIError(t, changed, http.StatusConflict, conn.ErrCodeHostKeyChanged)
 
-	query := httpGolden[conn.TrustDeleteQuery](t, "trust.delete.request")
-	remove := requestHTTP(t, s, http.MethodDelete, trustDeletePath(query.Host, query.Port), nil)
+	remove := requestHTTPGolden(t, s, http.MethodDelete, "trust", "trust.delete")
 	assertHTTPGolden[any](t, remove, http.StatusNoContent, "trust.delete")
+	legacy := requestHTTP(t, s, http.MethodDelete, "trust?host=192.0.2.10&port=22", nil)
+	assertHTTPAPIError(t, legacy, http.StatusBadRequest, conn.ErrCodeInvalidRequest)
 
 	for _, test := range []struct {
 		host string
 		port int
 	}{{entries[1].Host, entries[1].Port}, {"hashed.example", 22}} {
-		readOnly := requestHTTP(t, s, http.MethodDelete, trustDeletePath(test.host, test.port), nil)
+		body := marshalHTTPFixture(t, conn.TrustResetRequest{
+			Target: conn.Target{Host: test.host, Port: test.port, Username: "example"},
+		})
+		readOnly := requestHTTP(t, s, http.MethodDelete, "trust", body)
 		assertHTTPAPIError(t, readOnly, http.StatusConflict, conn.ErrCodeTrustReadOnly)
 	}
-}
-
-func trustDeletePath(host string, port int) string {
-	return "trust?" + url.Values{"host": {host}, "port": {strconv.Itoa(port)}}.Encode()
 }
 
 func TestHTTPManagementErrors(t *testing.T) {

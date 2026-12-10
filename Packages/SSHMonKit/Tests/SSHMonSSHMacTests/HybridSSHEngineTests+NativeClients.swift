@@ -74,8 +74,7 @@ extension HybridSSHEngineTests {
             username: "ops",
             port: 22,
             authentication: .password,
-            usesSSHConfig: false,
-            engineMode: .native
+            usesSSHConfig: false
         )
         config.knownHostsPath = "/tmp/sm-hybrid-known-hosts-\(UUID().uuidString.prefix(8))"
         defer { if let path = config.knownHostsPath { try? FileManager.default.removeItem(atPath: path) } }

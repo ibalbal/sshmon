@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,8 +38,22 @@ func TestPlanNativeProxyCommand(t *testing.T) {
 		})
 		plan, err := planner.Plan(context.Background(), Target{SSHConfigAlias: "alias"})
 		if !caps.OpenSSH {
-			if !errors.Is(err, ErrOpenSSHUnsupported) || len(ToAPIError(err, "").EngineReasons()) != 1 || ToAPIError(err, "").EngineReasons()[0] != EngineReasonPlatformUnsupported {
+			if !errors.Is(err, ErrOpenSSHUnsupported) || !slices.Equal(ToAPIError(err, "").EngineReasons(), []EngineReason{EngineReasonProxyCommand, EngineReasonPlatformUnsupported}) {
 				t.Errorf("unsupported platform: got %q, %v", plan.Reason, err)
+			}
+			options, err := planner.EngineOptions(context.Background(), Target{SSHConfigAlias: "alias"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if options.SSHCore.Available || !slices.Equal(options.SSHCore.Reasons, []EngineReason{EngineReasonProxyCommand}) {
+				t.Errorf("sshcore availability: %+v", options.SSHCore)
+			}
+			if options.OpenSSH.Available || !slices.Equal(options.OpenSSH.Reasons, []EngineReason{EngineReasonPlatformUnsupported}) {
+				t.Errorf("OpenSSH availability: %+v", options.OpenSSH)
+			}
+			_, err = planner.Plan(context.Background(), Target{SSHConfigAlias: "alias", Engine: EnginePreferSSHCore})
+			if ToAPIError(err, "").Code != ErrCodeOpenSSHRequired || !slices.Equal(ToAPIError(err, "").EngineReasons(), []EngineReason{EngineReasonProxyCommand}) {
+				t.Errorf("forced sshcore: %v", err)
 			}
 			continue
 		}

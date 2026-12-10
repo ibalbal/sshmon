@@ -118,15 +118,3 @@ func assertHelperHTTPRejected(t *testing.T, s *Service, token string) {
 		assertHTTPAPIError(t, res, http.StatusUnauthorized, conn.ErrCodePolicyDenied)
 	}
 }
-
-func TestOpenSSHForwardsRemainUnsupported(t *testing.T) {
-	s := newHTTPContractService(t, Hooks{
-		Caps: conn.PlatformCaps{OpenSSH: true}, SSHConfig: streamOpenSSHResolver{},
-	})
-	req := conn.ForwardsSyncRequest{
-		ServerID: "openssh",
-		Target:   &conn.Target{Host: "192.0.2.1", Username: "u", SSHConfigAlias: "openssh"},
-	}
-	res := requestHTTP(t, s, http.MethodPost, "forwards/sync", marshalHTTPFixture(t, req))
-	assertHTTPAPIError(t, res, http.StatusBadRequest, conn.ErrCodeOpenSSHUnsupported)
-}

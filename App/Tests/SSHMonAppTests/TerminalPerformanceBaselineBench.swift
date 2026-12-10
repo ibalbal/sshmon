@@ -69,7 +69,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             let keyPath = env["AIRTTY_BENCH_SSH_KEY"] ?? ""
             let hostKeyPub = env["AIRTTY_BENCH_SSH_HOSTKEY_PUB"] ?? ""
             let engineRaw = (env["AIRTTY_BENCH_SSH_ENGINE"] ?? "native").lowercased()
-            let engineMode: SSHEngineMode = engineRaw == "openssh" ? .systemOpenSSH : .native
+            let enginePreference: AirTTYEnginePreference = engineRaw == "openssh" ? .openssh : .sshcore
 
             let knownHostsRestore = try installTemporaryKnownHostIfNeeded(
                 host: host,
@@ -87,10 +87,10 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 privateKeyPath: keyPath,
                 usesSSHConfig: keyPath.isEmpty,
                 connectionTimeoutSeconds: 15,
-                sshEngineMode: engineMode
+                enginePreference: enginePreference
             )
             let (sshRes, sshFallback, sshFPS) = try await runSuite(
-                kind: .ssh(server: server, engineLabel: engineMode.rawValue),
+                kind: .ssh(server: server, engineLabel: enginePreference.rawValue),
                 payloadPath: sshPayload50Path,
                 scrollLines: scrollLines,
                 scrollSeconds: scrollSeconds,
