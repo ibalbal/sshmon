@@ -7,8 +7,8 @@ import SSHMonSSHMac
 
 enum JumpChannelProbeState: Equatable {
     case untested, probing
-    case reachable(rttMs: Int, report: SSHConnectionProbeReport, testedAt: Date)
-    case failed(summary: String, report: SSHConnectionProbeReport?, testedAt: Date)
+    case reachable(rttMs: Int, report: AirTTYProbeReport, testedAt: Date)
+    case failed(summary: String, report: AirTTYProbeReport?, testedAt: Date)
     var isProbing: Bool { if case .probing = self { return true }; return false }
     var rttMilliseconds: Int? { if case .reachable(let ms, _, _) = self { return ms }; return nil }
 }
@@ -178,59 +178,45 @@ extension AppModel {
         return try saveIdentity(draft, password: password, passphrase: passphrase, privateKeyPEM: resolvedPEM, credentialStore: store)
     }
 
-    func generateEd25519KeyForIdentity(identityID: UUID, displayName: String = "") async throws -> GeneratedSSHKeyInfo {
-        let shortID = String(identityID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        let kcPath = SSHIdentityProfile.keychainPrivateKeyPath(for: identityID)
-        if isDemo {
-            return GeneratedSSHKeyInfo(publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoIdentityKey sshmon-id-\(shortID)",
-                                       privateKeyPEM: "-----BEGIN OPENSSH PRIVATE KEY-----\nDEMO\n-----END OPENSSH PRIVATE KEY-----\n",
-                                       privateKeyPath: kcPath, fingerprint: "SHA256:DemoIdentityFP\(shortID)", comment: "sshmon-id-\(shortID)")
+    func generateEd25519KeyForIdentity(identityID: UUID, displayName: String = "") async throws -> AirTTYGeneratedKeyPair {
+        var key = try await generateRawEd25519KeyPair(displayName: displayName, ownerID: identityID)
+        if !isDemo {
+            try CredentialsStore(allowInteraction: true).saveIdentityPrivateKey(key.privateKeyPEM, for: identityID)
         }
-        let generated = try await generateRawEd25519KeyPair(tagSource: displayName, fallbackShortID: shortID)
-        guard !generated.privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SSHError.localPreparationFailed("生成的私钥内容为空，未能存入钥匙串。")
-        }
-        try CredentialsStore(allowInteraction: true).saveIdentityPrivateKey(generated.privateKeyPEM, for: identityID)
-        return GeneratedSSHKeyInfo(publicKey: generated.publicKey, privateKeyPEM: generated.privateKeyPEM, privateKeyPath: kcPath, fingerprint: generated.fingerprint, comment: generated.comment)
+        key.privateKeyPath = SSHIdentityProfile.keychainPrivateKeyPath(for: identityID)
+        return key
     }
 
-    func generateEd25519KeyForJumpChannel(channelID: UUID, displayName: String = "") async throws -> GeneratedSSHKeyInfo {
-        let shortID = String(channelID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
-        let kcPath = SSHJumpChannel.keychainPrivateKeyPath(for: channelID)
-        if isDemo {
-            return GeneratedSSHKeyInfo(publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoJumpKey sshmon-jump-\(shortID)",
-                                       privateKeyPEM: "-----BEGIN OPENSSH PRIVATE KEY-----\nDEMO\n-----END OPENSSH PRIVATE KEY-----\n",
-                                       privateKeyPath: kcPath, fingerprint: "SHA256:DemoJumpFP\(shortID)", comment: "sshmon-jump-\(shortID)")
+    func generateEd25519KeyForJumpChannel(channelID: UUID, displayName: String = "") async throws -> AirTTYGeneratedKeyPair {
+        var key = try await generateRawEd25519KeyPair(displayName: displayName, ownerID: channelID)
+        if !isDemo {
+            try CredentialsStore(allowInteraction: true).saveJumpPrivateKey(key.privateKeyPEM, for: channelID)
+            cacheKeychainPublicKey(key.publicKey, fingerprint: key.fingerprint, for: channelID)
         }
-        let generated = try await generateRawEd25519KeyPair(tagSource: displayName, fallbackShortID: shortID)
-        guard !generated.privateKeyPEM.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw SSHError.localPreparationFailed("生成的私钥内容为空，未能存入钥匙串。")
-        }
-        try CredentialsStore(allowInteraction: true).saveJumpPrivateKey(generated.privateKeyPEM, for: channelID)
-        cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: channelID)
-        return GeneratedSSHKeyInfo(publicKey: generated.publicKey, privateKeyPEM: generated.privateKeyPEM, privateKeyPath: kcPath, fingerprint: generated.fingerprint, comment: generated.comment)
+        key.privateKeyPath = SSHJumpChannel.keychainPrivateKeyPath(for: channelID)
+        return key
     }
 
-    func generateSecureEnclaveKeyForIdentity(identityID: UUID, displayName: String = "") throws -> GeneratedSSHKeyInfo {
+    func generateSecureEnclaveKeyForIdentity(identityID: UUID, displayName: String = "") throws -> AirTTYGeneratedKeyPair {
         let shortID = String(identityID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         let seURI = SSHIdentityProfile.secureEnclavePrivateKeyPath(for: identityID)
         if isDemo {
-            return GeneratedSSHKeyInfo(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-id-\(shortID)",
-                                       privateKeyPEM: "", privateKeyPath: seURI, fingerprint: "SHA256:DemoSEIdentityFP\(shortID)", comment: "sshmon-se-id-\(shortID)")
+            return AirTTYGeneratedKeyPair(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-id-\(shortID)",
+                                       privateKeyPEM: "", privateKeyPath: seURI, publicKeyPath: "", fingerprint: "SHA256:DemoSEIdentityFP\(shortID)", comment: "sshmon-se-id-\(shortID)")
         }
         let safeTag = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
-        return try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo
+        return try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo.connectionKeyPair
     }
 
-    func generateSecureEnclaveKeyForJumpChannel(channelID: UUID, displayName: String = "") throws -> GeneratedSSHKeyInfo {
+    func generateSecureEnclaveKeyForJumpChannel(channelID: UUID, displayName: String = "") throws -> AirTTYGeneratedKeyPair {
         let shortID = String(channelID.uuidString.replacingOccurrences(of: "-", with: "").prefix(8)).lowercased()
         let seURI = SSHJumpChannel.secureEnclavePrivateKeyPath(for: channelID)
         if isDemo {
-            return GeneratedSSHKeyInfo(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-jump-\(shortID)",
-                                       privateKeyPEM: "", privateKeyPath: seURI, fingerprint: "SHA256:DemoSEJumpFP\(shortID)", comment: "sshmon-se-jump-\(shortID)")
+            return AirTTYGeneratedKeyPair(publicKey: "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBCE= sshmon-se-jump-\(shortID)",
+                                       privateKeyPEM: "", privateKeyPath: seURI, publicKeyPath: "", fingerprint: "SHA256:DemoSEJumpFP\(shortID)", comment: "sshmon-se-jump-\(shortID)")
         }
         let safeTag = String(displayName.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
-        let generated = try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo
+        let generated = try SecureEnclaveKeyManager.shared.generateKey(keyURI: seURI, comment: "sshmon-\(safeTag.isEmpty ? shortID : safeTag)", credentialStore: CredentialsStore(allowInteraction: true)).generatedKeyInfo.connectionKeyPair
         cacheKeychainPublicKey(generated.publicKey, fingerprint: generated.fingerprint, for: channelID)
         return generated
     }
@@ -332,78 +318,66 @@ extension AppModel {
     }
 
     @discardableResult
-    func probeJumpChannel(_ channel: SSHJumpChannel, manualPassword: String? = nil, manualPassphrase: String? = nil, allowInteraction: Bool = true) async throws -> SSHConnectionProbeReport {
-        var prepared = channel
-        prepared.name = prepared.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        prepared.host = prepared.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        prepared.username = prepared.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        prepared.identityFile = prepared.identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
-        let linked = identity(for: prepared.identityID)
-        if let message = prepared.validationMessage { throw SSHError.invalidConfiguration(message) }
-        jumpProbeStore.states[prepared.id] = .probing
-        if isDemo {
-            try? await Task.sleep(for: .milliseconds(180))
-            let effUser = prepared.username.isEmpty ? (linked?.username ?? "ops") : prepared.username
-            let report = SSHConnectionProbeReport(
-                ok: true, tcpConnectMs: 11, sshHandshakeMs: 19, totalMs: 38, serverVersion: "SSH-2.0-OpenSSH_9.6p1",
-                hostKeyAlgorithm: "ssh-ed25519", hostKeyFingerprint: "SHA256:DemoJumpHostFingerprintEd25519",
-                availableAuthMethods: ["publickey", "password"], authenticated: true, remoteSystemSummary: "Linux 6.8 x86_64",
-                stages: [
-                    SSHConnectionProbeStage(name: "tcp", label: "TCP 连接", status: "ok", durationMs: 11, detail: "\(prepared.host):\(prepared.port)"),
-                    SSHConnectionProbeStage(name: "handshake", label: "SSH 握手", status: "ok", durationMs: 19, detail: "SSH-2.0-OpenSSH_9.6p1"),
-                    SSHConnectionProbeStage(name: "auth", label: "跳板认证", status: "ok", durationMs: 8, detail: "用户 \(effUser) 认证通过")
-                ]
-            )
-            jumpProbeStore.states[prepared.id] = .reachable(rttMs: report.totalMs, report: report, testedAt: Date())
-            return report
-        }
-        if LocalNetworkPermissionService.isPrivateLANHost(prepared.host) { LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded() }
-        var poolWithPrepared = jumpChannels
-        if let idx = poolWithPrepared.firstIndex(where: { $0.id == prepared.id }) { poolWithPrepared[idx] = prepared } else { poolWithPrepared.append(prepared) }
-        let upstreamChain: [SSHJumpChannel] = try prepared.parentJumpChannelID.map { try SSHJumpChannel.resolveChain(leafID: $0, channels: poolWithPrepared) } ?? []
-        var config = prepared.configuration(useSavedCredentials: manualPassword?.isEmpty ?? true, allowsInteraction: allowInteraction, timeout: 25, identity: linked, upstreamChain: upstreamChain)
-        config.engineMode = .native; config.bypassTUN = services.options.sshBypassTUNEnabled
-        if let pw = manualPassword, !pw.isEmpty { config.passwordOverride = pw }
-        if let pp = manualPassphrase, !pp.isEmpty { config.passphraseOverride = pp }
-        let scope = UUID(); let presenter = self.presenter; let store = CredentialsStore(allowInteraction: allowInteraction)
-        let interaction: SSHInteraction? = allowInteraction ? { @Sendable req in await presenter.respond(to: req, hostID: scope) } : nil
+    func probeJumpChannel(_ channel: SSHJumpChannel, manualPassword: String? = nil, manualPassphrase: String? = nil, allowInteraction: Bool = true) async throws -> AirTTYProbeReport {
+        let id = channel.id
+        jumpProbeStore.states[id] = .probing
         do {
-            #if !SSHMON_MAS
-            _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
-            #else
-            if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await meshController.ensureDaemonRunningIfNeeded(silent: true) }
-            #endif
-            let report: SSHConnectionProbeReport
-            if let inProcess = try? InProcessSSHClient.currentClientSSH() {
-                report = try await inProcess.testConnection(configuration: config, credentialStore: store, interaction: interaction, timeout: 25)
-            } else {
-                #if SSHMON_MAS
-                throw InProcessSSHError.backendUnavailable
-                #else
-                let ready = await meshController.ensureDaemonRunningIfNeeded(silent: true)
-                guard ready, !meshController.controlSocketPath.isEmpty else { throw SSHError.localPreparationFailed("内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。") }
-                report = try await NativeSSHClient(socketPath: meshController.controlSocketPath).testConnection(configuration: config, credentialStore: store, interaction: interaction, timeout: 25)
-                #endif
-            }
+            var configuration = try jumpMaintenanceConfiguration(
+                for: channel, useSavedCredentials: manualPassword?.isEmpty ?? true, interactive: allowInteraction
+            )
+            configuration.passwordOverride = manualPassword
+            configuration.passphraseOverride = manualPassphrase
+            requestConnectionNetworkAccess(for: configuration)
+            let report = try await requireConnectionService().maintenance.test(
+                configuration.connectionTarget(), sessionID: nil, timeoutSeconds: nil, interactive: allowInteraction
+            )
+            try Task.checkCancellation()
             if report.ok || report.authenticated {
-                jumpProbeStore.states[prepared.id] = .reachable(rttMs: max(1, report.tcpConnectMs > 0 ? report.tcpConnectMs : report.totalMs), report: report, testedAt: Date())
+                let rtt = report.tcpConnectMs > 0 ? report.tcpConnectMs : report.totalMs
+                jumpProbeStore.states[id] = .reachable(rttMs: Int(max(1, rtt)), report: report, testedAt: Date())
             } else {
-                jumpProbeStore.states[prepared.id] = .failed(summary: SSHOutputSanitizer.clean(report.error.isEmpty ? "跳板机认证未通过" : report.error), report: report, testedAt: Date())
+                let summary = report.error.isEmpty ? "跳板机认证未通过" : report.error
+                jumpProbeStore.states[id] = .failed(summary: SSHOutputSanitizer.clean(summary), report: report, testedAt: Date())
             }
             return report
         } catch {
-            presenter.cancel(hostID: scope)
-            let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
-            jumpProbeStore.states[prepared.id] = .failed(summary: cleaned, report: nil, testedAt: Date())
+            if !Task.isCancelled {
+                let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
+                jumpProbeStore.states[id] = .failed(summary: cleaned, report: nil, testedAt: Date())
+            }
             throw error
         }
+    }
+
+    func jumpMaintenanceConfiguration(
+        for channel: SSHJumpChannel,
+        useSavedCredentials: Bool,
+        interactive: Bool
+    ) throws -> SSHConnectionConfiguration {
+        var draft = channel
+        draft.host = draft.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.username = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.identityFile = draft.identityFile.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let message = draft.validationMessage { throw SSHError.invalidConfiguration(message) }
+        let upstream = try draft.parentJumpChannelID.map {
+            try SSHJumpChannel.resolveChain(leafID: $0, channels: jumpChannels)
+        } ?? []
+        return draft.configuration(
+            useSavedCredentials: useSavedCredentials, allowsInteraction: interactive,
+            identity: identity(for: draft.identityID), upstreamChain: upstream
+        )
     }
 
     func triggerBackgroundJumpProbe(_ channel: SSHJumpChannel, allowInteraction: Bool = true) {
         jumpProbeStore.tasks[channel.id]?.cancel()
         jumpProbeStore.tasks[channel.id] = Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = try? await self.probeJumpChannel(channel, allowInteraction: allowInteraction); self.jumpProbeStore.tasks[channel.id] = nil
+            do {
+                _ = try await self.probeJumpChannel(channel, allowInteraction: allowInteraction)
+            } catch {
+                // The probe records its terminal state for the UI.
+            }
+            if !Task.isCancelled { self.jumpProbeStore.tasks[channel.id] = nil }
         }
     }
     func probeAllJumpChannels() { for channel in jumpChannels { triggerBackgroundJumpProbe(channel, allowInteraction: false) } }
@@ -429,25 +403,7 @@ extension AppModel {
         if jChanged { persistJumpChannels() }
     }
 
-    private func generateRawEd25519KeyPair(tagSource: String, fallbackShortID: String) async throws -> GeneratedSSHKeyInfo {
-        #if !SSHMON_MAS
-        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
-        #else
-        if !SSHInProcessCoreRegistry.shared.isAvailable { _ = await meshController.ensureDaemonRunningIfNeeded(silent: true) }
-        #endif
-        let safeTag = String(tagSource.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.filter { CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains($0) }.prefix(24))
-        let comment = "sshmon-\(safeTag.isEmpty ? fallbackShortID : safeTag)"
-        if let client = try? InProcessSSHClient.currentClientSSH() { return try await client.generateEd25519Key(comment: comment, savePath: "", overwrite: false) }
-        #if SSHMON_MAS
-        throw InProcessSSHError.backendUnavailable
-        #else
-        let ready = await meshController.ensureDaemonRunningIfNeeded(silent: true)
-        guard ready, !meshController.controlSocketPath.isEmpty else { throw SSHError.localPreparationFailed("内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。") }
-        return try await NativeSSHClient(socketPath: meshController.controlSocketPath).generateEd25519Key(comment: comment, savePath: "", overwrite: false)
-        #endif
-    }
-
-    func buildServerTopology(draft: ServerDefinition, report: SSHConnectionProbeReport?, isTesting: Bool, liveRTTMillis: Int? = nil) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
+    func buildServerTopology(draft: ServerDefinition, report: AirTTYProbeReport?, isTesting: Bool, liveRTTMillis: Int? = nil) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
         let peerSummary: SSHTopologyModelBuilder.MeshPeerTopologySummary? = draft.peerNodeID.flatMap { peerID in
             guard let peer = meshController.peer(for: peerID) else { return nil }
             return SSHTopologyModelBuilder.MeshPeerTopologySummary(
@@ -463,7 +419,6 @@ extension AppModel {
             jumpChannels: jumpChannels,
             identities: identities,
             meshPeer: peerSummary,
-            globalBypassTUN: services.options.sshBypassTUNEnabled,
             remoteLoginLabel: AppLanguageStore.shared.tr("远程登录"),
             report: report,
             isTesting: isTesting,
@@ -471,12 +426,11 @@ extension AppModel {
         )
     }
 
-    func buildJumpEditorTopology(draft: SSHJumpChannel, boundCount: Int, report: SSHConnectionProbeReport?, isTesting: Bool) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
+    func buildJumpEditorTopology(draft: SSHJumpChannel, boundCount: Int, report: AirTTYProbeReport?, isTesting: Bool) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
         return SSHTopologyModelBuilder.buildJumpEditorTopology(
             draft: draft,
             allChannels: jumpChannels,
             identities: identities,
-            globalBypassTUN: services.options.sshBypassTUNEnabled,
             boundCount: boundCount,
             report: report,
             isTesting: isTesting

@@ -132,7 +132,11 @@ struct ServerHostKeyChangedBannerCard: View {
 struct ServerPeerSelfInspectorCard: View {
     var model: AppModel
     let peerID: String
-    @Binding var name: String
+    @Binding var draft: ServerDefinition
+
+    @State private var engineInspection: AirTTYEngineInspection = .checking
+    @State private var isDeployingKey = false
+    @State private var deploymentFeedback: (ok: Bool, message: String)?
 
     var body: some View {
         let peerStatus = model.meshController.peer(for: peerID)
@@ -154,8 +158,46 @@ struct ServerPeerSelfInspectorCard: View {
             }
             SettingsCardDivider()
             SettingsInspectorRow("显示名称") {
-                SettingsTextInput(title: "例如：\(cleanLabel(peerLabel))", text: $name).frame(width: 192)
+                SettingsTextInput(title: "例如：\(cleanLabel(peerLabel))", text: $draft.name).frame(width: 192)
             }
+
+            SettingsCardDivider()
+            ServerLinkTopologySection(model: model, draft: draft)
+
+            SettingsCardDivider()
+            SettingsInspectorRow("SSH 公钥") {
+                AirTTYPublicKeyDeployButton(
+                    publicKey: model.identity(for: draft.identityID)?.publicKey,
+                    isDeploying: $isDeployingKey,
+                    onDeploy: { try await model.deploySSHPublicKey(draft: draft, publicKey: $0) },
+                    onFeedback: { deploymentFeedback = ($0, $1) }
+                )
+                .disabled(engineInspection.options?.auto.engine != .sshcore
+                    && engineInspection.options?.auto.engine != .openssh)
+            }
+            if let explanation = engineInspection.keyDeploymentUnavailableReason?.keyDeploymentFootnote {
+                Text(explanation)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if case let .failed(message) = engineInspection {
+                Text(verbatim: message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let deploymentFeedback {
+                SettingsCallout(
+                    text: deploymentFeedback.message,
+                    icon: deploymentFeedback.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill",
+                    tint: deploymentFeedback.ok ? MonitorColor.mint : MonitorColor.coral
+                )
+            }
+        }
+        .task(id: peerID) {
+            engineInspection = .checking
+            let inspection = await model.inspectEngine(for: draft)
+            if !Task.isCancelled { engineInspection = inspection }
         }
     }
 }

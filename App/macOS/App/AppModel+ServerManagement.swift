@@ -134,8 +134,7 @@ extension AppModel {
         if !previous.hasSameAuthenticationTarget(as: updated) {
             return true
         }
-        if previous.sshEngineMode != updated.sshEngineMode
-            || previous.tunBypassPolicy != updated.tunBypassPolicy
+        if previous.enginePreference != updated.enginePreference
             || previous.privateKeyBookmarkBase64 != updated.privateKeyBookmarkBase64
             || previous.certificateBookmarkBase64 != updated.certificateBookmarkBase64
             || previous.persistentSessionMode != updated.persistentSessionMode
@@ -328,7 +327,13 @@ extension AppModel {
         discardTerminal(for: server.id)
         isUpdatingServers = true
         Task {
-            credentialMessage = await connection.resetHostTrust().message
+            do {
+                let configuration = try maintenanceConfiguration(for: server, useSavedCredentials: false)
+                let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
+                credentialMessage = await connection.resetHostTrust(target: target).message
+            } catch {
+                credentialMessage = "无法重置主机指纹：\(cleanLabel(error.localizedDescription))"
+            }
             isUpdatingServers = false
         }
     }
@@ -345,7 +350,9 @@ extension AppModel {
             guard !isShuttingDown else { isUpdatingServers = false; return }
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
-                try await AirTTYHostCredentialMaintenance.shared.resetHostTrust(configuration: channel.configuration(useSavedCredentials: false))
+                let configuration = try jumpMaintenanceConfiguration(for: channel, useSavedCredentials: false, interactive: false)
+                let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
+                try await requireConnectionService().trust.reset(target: target)
                 channelMessage = "已清除跳板「\(cleanLabel(channel.displayName))」的旧主机指纹记录，下次连接或测试时将提示重新核对。"
             } catch {
                 channelMessage = "无法清除跳板指纹记录：\(cleanLabel(error.localizedDescription))"
@@ -414,7 +421,11 @@ extension AppModel {
             guard !isShuttingDown else { isUpdatingServers = false; return }
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
-                try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: channel.configuration(useSavedCredentials: false))
+                if !isDemo {
+                    try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
+                        for: channel.configuration(useSavedCredentials: false)
+                    )
+                }
                 channelMessage = "已删除“\(cleanLabel(channel.displayName))”保存的跳板凭据。下次连接需重新输入。"
             } catch {
                 channelMessage = "无法删除“\(cleanLabel(channel.displayName))”的凭据，请在钥匙串访问中检查权限后重试。"
@@ -436,7 +447,11 @@ extension AppModel {
         isUpdatingServers = true
         Task {
             do {
-                try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: channel.configuration())
+                if !isDemo {
+                    try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
+                        for: channel.configuration(useSavedCredentials: false)
+                    )
+                }
                 jumpChannels.removeAll { $0.id == channel.id }
                 persistJumpChannels()
                 channelMessage = "通道及其保存的凭据已删除。"

@@ -113,6 +113,7 @@ final class TerminalConnectionDriver {
         case .reconnectFailed(let error):
             session.reportReconnectFailure(error)
         case .ended(let exitCode, let error):
+            generation = UUID()
             forgetAttachment()
             session.finishConnection(exitCode: exitCode, error: error)
         }

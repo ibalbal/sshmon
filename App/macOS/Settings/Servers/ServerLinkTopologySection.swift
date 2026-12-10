@@ -9,7 +9,7 @@ struct ServerLinkTopologySection: View {
     var onEditMiddleHop: (() -> Void)? = nil
 
     @State private var isTesting = false
-    @State private var report: SSHConnectionProbeReport?
+    @State private var report: AirTTYProbeReport?
     @State private var errorMessage: String?
     @State private var probeTask: Task<Void, Never>?
 

@@ -1,6 +1,363 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "连接服务不可用" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The connection service is unavailable."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接服务不可用"
+          }
+        }
+      }
+    },
+    "无法读取或保存连接偏好：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t read or save connection preferences: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取或保存连接偏好：%@"
+          }
+        }
+      }
+    },
+    "正在读取连接偏好…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading connection preferences…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在读取连接偏好…"
+          }
+        }
+      }
+    },
+    "此偏好与系统页中的全局设置同步。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This is the same global setting as in the System pane."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此偏好与系统页中的全局设置同步。"
+          }
+        }
+      }
+    },
+    "内置" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Built-in"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内置"
+          }
+        }
+      }
+    },
+    "正在检查连接引擎…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking available engines…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在检查连接引擎…"
+          }
+        }
+      }
+    },
+    "无法检查连接引擎：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn’t check available engines: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法检查连接引擎：%@"
+          }
+        }
+      }
+    },
+    "自动选择不可用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic selection is unavailable."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择不可用。"
+          }
+        }
+      }
+    },
+    "自动选择不可用（%@）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic selection is unavailable (%@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择不可用（%@）"
+          }
+        }
+      }
+    },
+    "自动选择：%@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic selection: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择：%@"
+          }
+        }
+      }
+    },
+    "自动选择：%@（原因：%@）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic selection: %1$@ (%2$@)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动选择：%@（原因：%@）"
+          }
+        }
+      }
+    },
+    "%@不可用。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is unavailable."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@不可用。"
+          }
+        }
+      }
+    },
+    "%@不可用（%@）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is unavailable (%2$@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@不可用（%@）"
+          }
+        }
+      }
+    },
+    "、" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", "
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
+          }
+        }
+      }
+    },
+    "SSH 配置使用未托管的 ProxyJump" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH config uses an unmanaged ProxyJump"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 配置使用未托管的 ProxyJump"
+          }
+        }
+      }
+    },
+    "FIDO2 密钥" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FIDO2 key"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "FIDO2 密钥"
+          }
+        }
+      }
+    },
+    "GSSAPI 认证" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GSSAPI authentication"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GSSAPI 认证"
+          }
+        }
+      }
+    },
+    "PKCS#11 安全设备" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PKCS#11 security device"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PKCS#11 安全设备"
+          }
+        }
+      }
+    },
+    "当前平台无法执行 ProxyCommand" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This platform can’t run ProxyCommand"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前平台无法执行 ProxyCommand"
+          }
+        }
+      }
+    },
+    "当前平台不支持系统 OpenSSH" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System OpenSSH isn’t supported on this platform"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "当前平台不支持系统 OpenSSH"
+          }
+        }
+      }
+    },
+    "Mesh 设备直连使用原生组网引擎" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh peer uses the native mesh engine"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh 设备直连使用原生组网引擎"
+          }
+        }
+      }
+    },
     "对方设备未授权你访问此功能" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -4075,19 +4432,19 @@
         }
       }
     },
-    "SSH / SFTP / 监控直连绕过系统 TUN 代理" : {
+    "SSH 与组网连接绕过系统 TUN" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bypass System TUN Proxy for Direct SSH, SFTP & Monitoring"
+            "value" : "Bypass system TUN for SSH and mesh connections"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SSH / SFTP / 监控直连绕过系统 TUN 代理"
+            "value" : "SSH 与组网连接绕过系统 TUN"
           }
         }
       }
@@ -4098,6 +4455,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SSH Agent Source"
+          }
+        }
+      }
+    },
+    "Mesh 设备仅支持在两端回环地址之间转发 TCP 端口。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh devices can forward TCP ports between the loopback addresses on both devices."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh 设备仅支持在两端回环地址之间转发 TCP 端口。"
+          }
+        }
+      }
+    },
+    "SSH 公钥" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH Public Key"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 公钥"
           }
         }
       }
@@ -4520,19 +4911,19 @@
         }
       }
     },
-    "SSH 直连绕过系统 TUN" : {
+    "绕过系统 TUN" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bypass System TUN for Direct SSH"
+            "value" : "Bypass system TUN"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SSH 直连绕过系统 TUN"
+            "value" : "绕过系统 TUN"
           }
         }
       }
@@ -6222,19 +6613,19 @@
         }
       }
     },
-    "仅作用于本机建立外层 SSH 通道（跳板机模式下仅影响第一跳），绝不干预连上后远端终端内部的网络与 TUN 配置" : {
+    "此偏好即时保存，适用于此服务器后续建立的连接。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Applies only to the outer SSH socket from this Mac (first hop only when using a jump host) and never alters remote network or TUN routing"
+            "value" : "Changes are saved immediately and apply to new connections to this server."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "仅作用于本机建立外层 SSH 通道（跳板机模式下仅影响第一跳），绝不干预连上后远端终端内部的网络与 TUN 配置"
+            "value" : "此偏好即时保存，适用于此服务器后续建立的连接。"
           }
         }
       }
@@ -9488,36 +9879,36 @@
         }
       }
     },
-    "内建原生引擎（推荐）" : {
+    "自动（推荐）" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Native Engine (Recommended)"
+            "value" : "Auto (Recommended)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "内建原生引擎（推荐）"
+            "value" : "自动（推荐）"
           }
         }
       }
     },
-    "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。" : {
+    "填写主机地址后可检查连接引擎。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The native engine connects directly to the host and port without reading ~/.ssh/config aliases. Switch to System OpenSSH if you rely on SSH Config aliases."
+            "value" : "Enter a host address to check available engines."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "内建原生引擎直接连接主机地址与端口，不读取 ~/.ssh/config 别名；若依赖 SSH Config 别名请切换为「系统 OpenSSH」。"
+            "value" : "填写主机地址后可检查连接引擎。"
           }
         }
       }
@@ -11249,23 +11640,6 @@
         }
       }
     },
-    "单 TCP 连接多路复用（监控 / 终端 / SFTP 共享隧道），原生支持连接阶段诊断、2FA 验证码、密钥一键部署与端口转发。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Multiplexes monitoring, terminal, and SFTP over one TCP connection with stage diagnostics, 2FA prompts, key deployment, and port forwarding."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "单 TCP 连接多路复用（监控 / 终端 / SFTP 共享隧道），原生支持连接阶段诊断、2FA 验证码、密钥一键部署与端口转发。"
-          }
-        }
-      }
-    },
     "单机停留时长" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12266,23 +12640,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "可监控"
-          }
-        }
-      }
-    },
-    "可视化端口转发由内建原生 SSH 引擎托管。切换至「内建原生引擎」后即可启用 -L / -R / -D 隧道。" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visual port forwarding is powered by the Native Engine. Switch to Native Engine to enable -L, -R, and -D tunnels."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可视化端口转发由内建原生 SSH 引擎托管。切换至「内建原生引擎」后即可启用 -L / -R / -D 隧道。"
           }
         }
       }
@@ -16636,6 +16993,23 @@
         }
       }
     },
+    "已停止" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopped"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已停止"
+          }
+        }
+      }
+    },
     "已停止全部外部编辑监听" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -18084,19 +18458,19 @@
         }
       }
     },
-    "建立 SSH 连接 TUN 策略" : {
+    "保存服务器后可以单独设置 TUN 绕过。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outer SSH Connection TUN Policy"
+            "value" : "Save the server to set a TUN bypass override."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "建立 SSH 连接 TUN 策略"
+            "value" : "保存服务器后可以单独设置 TUN 绕过。"
           }
         }
       }
@@ -31299,19 +31673,19 @@
         }
       }
     },
-    "系统 OpenSSH 模式下自动匹配 Host 别名" : {
+    "按主机别名读取连接与认证配置" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatically resolves Host aliases in System OpenSSH mode"
+            "value" : "Use the host alias to load connection and authentication settings"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "系统 OpenSSH 模式下自动匹配 Host 别名"
+            "value" : "按主机别名读取连接与认证配置"
           }
         }
       }
@@ -31632,23 +32006,6 @@
         }
       }
     },
-    "组网与服务端通信绕过系统 TUN" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bypass System TUN for Mesh & Coordinator Traffic"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "组网与服务端通信绕过系统 TUN"
-          }
-        }
-      }
-    },
     "组网中心…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -31921,23 +32278,6 @@
         }
       }
     },
-    "组网绕过系统 TUN" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bypass System TUN for Mesh"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "组网绕过系统 TUN"
-          }
-        }
-      }
-    },
     "组网节点 · 免 SSHD" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -31955,19 +32295,19 @@
         }
       }
     },
-    "组网节点外层链路遵循「组网与协作」中的 TUN 绕过开关；连上后对端终端网络按对端本机配置运行，不干预。" : {
+    "当前平台不支持 TUN 绕过。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Outer Mesh transport follows the TUN bypass toggle in Mesh & Collaboration; remote shell networking runs untouched."
+            "value" : "TUN bypass isn’t supported on this platform."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "组网节点外层链路遵循「组网与协作」中的 TUN 绕过开关；连上后对端终端网络按对端本机配置运行，不干预。"
+            "value" : "当前平台不支持 TUN 绕过。"
           }
         }
       }
@@ -34725,19 +35065,19 @@
         }
       }
     },
-    "调用系统 /usr/bin/ssh，完整兼容 ~/.ssh/config、ProxyJump、硬件安全密钥（FIDO2）与系统 ssh-agent。" : {
+    "使用系统 OpenSSH 时，自动重连、Mesh 路由和延迟显示不可用。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uses macOS /usr/bin/ssh for full ~/.ssh/config, ProxyJump, FIDO2 hardware key, and ssh-agent compatibility."
+            "value" : "System OpenSSH doesn’t support automatic reconnection, Mesh routing, or latency display."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "调用系统 /usr/bin/ssh，完整兼容 ~/.ssh/config、ProxyJump、硬件安全密钥（FIDO2）与系统 ssh-agent。"
+            "value" : "使用系统 OpenSSH 时，自动重连、Mesh 路由和延迟显示不可用。"
           }
         }
       }
@@ -39729,23 +40069,6 @@
         }
       }
     },
-    "需原生引擎" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Requires Native Engine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需原生引擎"
-          }
-        }
-      }
-    },
     "需核对" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -40205,19 +40528,19 @@
         }
       }
     },
-    "默认（30s · 跟随全局 TUN）" : {
+    "默认（30s）" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default (30s · Global TUN)"
+            "value" : "Default (30s)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认（30s · 跟随全局 TUN）"
+            "value" : "默认（30s）"
           }
         }
       }
@@ -40327,19 +40650,19 @@
         }
       }
     },
-    "默认开启；仅作用于本机建立外层 SSH 连接（自动跳过 Fake-IP），连上后远端终端内部网络完全按远端本机配置运行，不干预本机或远端网络。单台服务器可在主机设置中单独覆盖；组网链路请在「组网与设备中心」单独控制。" : {
+    "仅作用于本机建立的连接。可在服务器检查器为单台服务器覆盖此偏好。" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On by default; applies only when establishing outer SSH connections from this Mac (skipping Fake-IP) without affecting local or remote shell routing. Override per server in Advanced Settings, or configure Mesh links in Mesh & Collaboration."
+            "value" : "Applies to connections opened by this Mac. You can override it for each server in the server inspector."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认开启；仅作用于本机建立外层 SSH 连接（自动跳过 Fake-IP），连上后远端终端内部网络完全按远端本机配置运行，不干预本机或远端网络。单台服务器可在主机设置中单独覆盖；组网链路请在「组网与设备中心」单独控制。"
+            "value" : "仅作用于本机建立的连接。可在服务器检查器为单台服务器覆盖此偏好。"
           }
         }
       }

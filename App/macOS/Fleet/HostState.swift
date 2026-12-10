@@ -19,9 +19,6 @@ final class HostState {
 
     @ObservationIgnored var availableServers: (() -> [ServerDefinition])?
     @ObservationIgnored var jumpHostProvider: (() -> SSHJumpChannel?)?
-    @ObservationIgnored var netdURLProvider: (() -> URL?)?
-    @ObservationIgnored var meshControlSocketProvider: (() -> String?)?
-    @ObservationIgnored var sshBypassTUNProvider: (() -> Bool)?
     @ObservationIgnored var showHost: ((UUID) -> Void)?
     @ObservationIgnored var isDetailVisible = false
     @ObservationIgnored var resetHostTrust: (() -> Void)?

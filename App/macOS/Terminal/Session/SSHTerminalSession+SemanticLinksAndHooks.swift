@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 import Foundation
 import SwiftTerm
 import SSHMonCore
@@ -204,7 +203,8 @@ extension SSHTerminalSession {
             terminal.browserOpener(url)
             return
         }
-        if let existing = overlayState.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
+        if existingBoundLocalPortProvider == nil,
+           let existing = overlayState.activeEphemeralForwards.first(where: { $0.remotePort == remotePort }) {
             let rewritten = Self.rewriteLocalhostURL(url, localPort: existing.localPort)
             terminal.browserOpener(rewritten)
             showStatusToast("已通过本地转发 127.0.0.1:\(existing.localPort) 打开")
@@ -241,17 +241,15 @@ extension SSHTerminalSession {
 
     func startEphemeralLocalhostForwardAndOpen(url: URL, remotePort: Int) {
         showStatusToast("正在建立本地端口转发 :\(remotePort)…")
+        let generation = connectionDriver.generation
         Task { @MainActor [weak self] in
             guard let self else { return }
             do {
-                let boundLocalPort: Int
-                if let forwarder = self.ephemeralPortForwarder {
-                    boundLocalPort = try await forwarder(remotePort, url)
-                } else if self.isDemo {
-                    boundLocalPort = remotePort
-                } else {
-                    boundLocalPort = Self.chooseAvailableLoopbackPort(preferred: remotePort)
+                guard let forwarder = self.ephemeralPortForwarder else {
+                    throw SSHError.invalidConfiguration("此会话尚未接入端口转发服务。")
                 }
+                let boundLocalPort = try await forwarder(remotePort, url)
+                guard self.connectionDriver.generation == generation else { return }
 
                 let rewritten = Self.rewriteLocalhostURL(url, localPort: boundLocalPort)
                 let entry = EphemeralPortForward(
@@ -265,6 +263,7 @@ extension SSHTerminalSession {
                 self.terminal.browserOpener(rewritten)
                 self.showStatusToast("已转发 127.0.0.1:\(boundLocalPort) → 远端 :\(remotePort) 并打开浏览器")
             } catch {
+                guard self.connectionDriver.generation == generation else { return }
                 let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
                 self.showStatusToast("端口转发失败：\(cleaned)", durationMilliseconds: 3_600)
             }
@@ -283,52 +282,5 @@ extension SSHTerminalSession {
         return components.url ?? original
     }
 
-    nonisolated static func chooseAvailableLoopbackPort(preferred: Int) -> Int {
-        if (1024...65_535).contains(preferred), canBindLoopbackPort(UInt16(preferred)) {
-            return preferred
-        }
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return preferred }
-        defer { _ = Darwin.close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let bound = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard bound == 0 else { return preferred }
-        var assigned = sockaddr_in()
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let got = withUnsafeMutablePointer(to: &assigned) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.getsockname(fd, sockPtr, &len)
-            }
-        }
-        guard got == 0 else { return preferred }
-        let port = Int(UInt16(bigEndian: assigned.sin_port))
-        return port > 0 ? port : preferred
-    }
 
-    private nonisolated static func canBindLoopbackPort(_ port: UInt16) -> Bool {
-        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { _ = Darwin.close(fd) }
-        var reuse: Int32 = 1
-        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
-        let res = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
-                Darwin.bind(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        return res == 0
-    }
 }

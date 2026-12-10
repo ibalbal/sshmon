@@ -125,40 +125,31 @@ extension AppModel {
         return (activeCmd, nil, redacted)
     }
 
-    /// Non-interactive remote SSH execution backed by `SSHCoordinator.run` (graceful error if offline/auth needed).
+    /// Non-interactive remote SSH execution backed by the connection service (graceful error if offline/auth needed).
     func executeBotRemoteShell(
         on nodeID: UUID,
         script: String,
         timeout: TimeInterval
     ) async throws -> (stdout: String, stderr: String, exitCode: Int32) {
-        guard !isDemo else { return ("", "", 0) }
         guard let hostState = states[nodeID] else {
             throw SSHError.localPreparationFailed("未找到目标远端节点，请检查节点配置。")
         }
         guard let connectionService else {
             throw AirTTYConnError(code: .daemonUnavailable, message: "连接服务不可用。", stage: .channel)
         }
-        let server = hostState.server
-        let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
-        let clientInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
-        if !fullInProcess && server.peerNodeID != nil {
-            _ = await meshController.ensureDaemonRunningIfNeeded(silent: true)
+        guard timeout.isFinite, timeout > 0, timeout <= Double(AirTTYConnectionWireConstants.execMaxTimeoutSeconds) else {
+            throw SSHError.invalidConfiguration("采集脚本或任务时限无效。")
         }
-        let bypassTUN = server.peerNodeID == nil
-            && server.tunBypassPolicy.resolvesToBypass(globalEnabled: services.options.sshBypassTUNEnabled)
-        let meshSocket: String? = fullInProcess
-            ? nil
-            : ((server.peerNodeID != nil || !clientInProcess) ? meshController.controlSocketPath : nil)
-        let config = server.sshConfiguration(
+        let configuration = hostState.server.sshConfiguration(
             useSavedCredentials: hostState.useSavedCredentials,
             allowsAuthenticationInteraction: false,
-            jumpHost: jumpChannel(for: server),
-            netdURL: clientInProcess ? nil : SSHAppSupport.netdURL(),
-            meshControlSocket: meshSocket,
-            bypassTUN: bypassTUN
+            jumpHost: jumpChannel(for: hostState.server)
         )
-        let coordinator = SSHCoordinator(service: connectionService)
-        let result = try await coordinator.run(configuration: config, script: script, timeout: timeout, interactive: false)
+        let server = hostState.server
+        let target = try configuration.connectionTarget(peerNodeID: server.isPeerSelfHost ? server.peerNodeID : nil)
+        let result = try await connectionService.exec(
+            target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: false
+        )
         return (result.standardOutput, result.standardError, result.exitCode)
     }
 

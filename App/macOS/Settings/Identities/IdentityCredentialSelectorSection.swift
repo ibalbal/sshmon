@@ -20,12 +20,12 @@ struct IdentityCredentialSelectorSection: View {
     var editingExisting: Bool = false; var showRememberPasswordToggle: Bool = true
     var usernamePlaceholder: String = "例如 ubuntu / root"; var invalidField: IdentitySelectorInvalidField? = nil
     var ownerServerIDForKeygen: UUID? = nil; var ownerJumpIDForKeygen: UUID? = nil
-    var ownerDisplayName: String = ""; var onDeployPublicKey: ((String) async throws -> SSHPublicKeyDeployResult)? = nil
+    var ownerDisplayName: String = ""; var onDeployPublicKey: ((String) async throws -> AirTTYDeployKeyResult)? = nil
 
     @State private var mode: IdentitySelectorMode
     @State private var overrideUsernameInSavedMode: Bool
     @State private var nestedEditorIdentity: SSHIdentityProfile?
-    @State private var generatedKeyInfo: GeneratedSSHKeyInfo?
+    @State private var generatedKeyInfo: AirTTYGeneratedKeyPair?
     @State private var isGeneratingKey = false; @State private var isDeployingKey = false
     @State private var copiedPublicKey = false; @State private var inlineFeedback: (ok: Bool, text: String)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,7 +41,7 @@ struct IdentityCredentialSelectorSection: View {
         editingExisting: Bool = false, showRememberPasswordToggle: Bool = true,
         usernamePlaceholder: String = "例如 ubuntu / root", invalidField: IdentitySelectorInvalidField? = nil,
         ownerServerIDForKeygen: UUID? = nil, ownerJumpIDForKeygen: UUID? = nil,
-        ownerDisplayName: String = "", onDeployPublicKey: ((String) async throws -> SSHPublicKeyDeployResult)? = nil
+        ownerDisplayName: String = "", onDeployPublicKey: ((String) async throws -> AirTTYDeployKeyResult)? = nil
     ) {
         self.model = model; self.title = title
         self._identityID = identityID; self._username = username; self._authentication = authentication
@@ -221,7 +221,12 @@ struct IdentityCredentialSelectorSection: View {
     @ViewBuilder private func publicKeyActions(_ profile: SSHIdentityProfile) -> some View {
         if let pub = profile.publicKey, !pub.isEmpty {
             copyPubButton(pub)
-            if let onDeployPublicKey { deployPubButton(pub, via: onDeployPublicKey) }
+            if let onDeployPublicKey {
+                AirTTYPublicKeyDeployButton(
+                    publicKey: pub, isDeploying: $isDeployingKey, onDeploy: onDeployPublicKey,
+                    onFeedback: { inlineFeedback = ($0, $1) }
+                )
+            }
         }
     }
 
@@ -285,17 +290,6 @@ struct IdentityCredentialSelectorSection: View {
             NSPasteboard.general.clearContents(); NSPasteboard.general.setString(pub, forType: .string); copiedPublicKey = true
             Task { try? await Task.sleep(for: .seconds(1.5)); copiedPublicKey = false }
         } label: { Text(copiedPublicKey ? "✓ 已复制公钥" : "复制公钥").font(.system(size: 10.5, weight: .medium)).foregroundStyle(copiedPublicKey ? MonitorColor.mint : MonitorColor.blue) }.buttonStyle(.plain)
-    }
-
-    private func deployPubButton(_ pub: String, via handler: @escaping (String) async throws -> SSHPublicKeyDeployResult) -> some View {
-        Button {
-            isDeployingKey = true; inlineFeedback = nil
-            Task {
-                defer { isDeployingKey = false }
-                do { let res = try await handler(pub); inlineFeedback = (res.ok, res.message.isEmpty ? "公钥已部署至远端 authorized_keys。" : cleanLabel(res.message)) }
-                catch { inlineFeedback = (false, SSHOutputSanitizer.clean(error.localizedDescription)) }
-            }
-        } label: { Text(isDeployingKey ? "部署中…" : "部署公钥").font(.system(size: 10.5, weight: .medium)).foregroundStyle(MonitorColor.mint) }.buttonStyle(.plain).disabled(isDeployingKey)
     }
 
     private func switchMode(to next: IdentitySelectorMode) {

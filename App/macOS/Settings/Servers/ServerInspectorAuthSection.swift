@@ -11,7 +11,7 @@ struct ServerInspectorAuthSection: View {
     @Binding var newIdentityName: String
     let editingExisting: Bool
     let invalidField: IdentitySelectorInvalidField?
-    let onDeployPublicKey: (String) async throws -> SSHPublicKeyDeployResult
+    let onDeployPublicKey: (String) async throws -> AirTTYDeployKeyResult
 
     private var optionalInConfig: Bool {
         draft.usesSSHConfig && draft.jumpChannelID == nil && draft.peerNodeID == nil

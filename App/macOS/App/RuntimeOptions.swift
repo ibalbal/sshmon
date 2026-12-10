@@ -35,21 +35,15 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     private(set) var diskThreshold: Double = 90
     private(set) var consecutiveSamples: Int = 5
     private(set) var cooldownSeconds: Double = 300
-    private(set) var sshBypassTUNEnabled: Bool = true
     @ObservationIgnored var policyDidChange: (() -> Void)?
     @ObservationIgnored var onSelectHostNotification: ((UUID) -> Void)?
     @ObservationIgnored var onSelectTerminalNotification: ((UUID, UUID?, UUID?) -> Void)?
     @ObservationIgnored var terminalNotificationSinkForTesting: ((TerminalNotificationPayload) -> Void)?
     let isDemo: Bool
     @ObservationIgnored private let defaults = UserDefaults.standard
-    nonisolated static let sshBypassTUNKey = "network.sshBypassTun.v1"
     nonisolated static let terminalNotificationsKey = "terminal.notifications.enabled.v1"
     nonisolated private static var canUseUserNotificationCenter: Bool {
         Bundle.main.bundlePath.hasSuffix(".app")
-    }
-
-    nonisolated static func preferredSSHBypassTUNEnabled(defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: sshBypassTUNKey) as? Bool ?? true
     }
 
     nonisolated static func preferredTerminalNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
@@ -67,7 +61,6 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
         diskThreshold = min(100, max(50, defaults.object(forKey: "alerts.disk.v1") as? Double ?? 90))
         consecutiveSamples = min(60, max(2, defaults.object(forKey: "alerts.samples.v1") as? Int ?? 5))
         cooldownSeconds = min(3600, max(60, defaults.object(forKey: "alerts.cooldown.v1") as? Double ?? 300))
-        sshBypassTUNEnabled = Self.preferredSSHBypassTUNEnabled(defaults: defaults)
         if Self.canUseUserNotificationCenter {
             UNUserNotificationCenter.current().delegate = self
         }
@@ -82,12 +75,6 @@ final class RuntimeOptions: NSObject, UNUserNotificationCenterDelegate {
     func setDiskThreshold(_ value: Double) { guard !isDemo else { return }; diskThreshold = min(100, max(50, value)); defaults.set(diskThreshold, forKey: "alerts.disk.v1"); policyDidChange?() }
     func setConsecutiveSamples(_ value: Int) { guard !isDemo else { return }; consecutiveSamples = min(60, max(2, value)); defaults.set(consecutiveSamples, forKey: "alerts.samples.v1"); policyDidChange?() }
     func setCooldown(_ value: Double) { guard !isDemo else { return }; cooldownSeconds = min(3600, max(60, value)); defaults.set(cooldownSeconds, forKey: "alerts.cooldown.v1"); policyDidChange?() }
-    func setSSHBypassTUNEnabled(_ enabled: Bool) {
-        guard !isDemo else { return }
-        sshBypassTUNEnabled = enabled
-        defaults.set(enabled, forKey: Self.sshBypassTUNKey)
-    }
-
     func setTerminalNotificationsEnabled(_ enabled: Bool) {
         terminalNotificationsEnabled = enabled
         if !isDemo {

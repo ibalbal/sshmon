@@ -7,7 +7,7 @@ import SSHMonCore
 struct LinkTopologyView: View {
     enum Mode {
         case inlineRoute(nodes: [TopologyHopNode], edges: [TopologyHopEdge], isTesting: Bool, liveRTTMillis: Int?,
-                         report: SSHConnectionProbeReport?, errorMessage: String?, onRunProbe: (() -> Void)?,
+                         report: AirTTYProbeReport?, errorMessage: String?, onRunProbe: (() -> Void)?,
                          onCancelProbe: (() -> Void)?, onEditMiddleHop: (() -> Void)?)
         case jumpFanOut(channel: SSHJumpChannel, identityName: String?, probeState: JumpChannelProbeState,
                         boundServers: [ServerDefinition], serverStatusProvider: (UUID) -> Bool,
@@ -32,7 +32,7 @@ struct LinkTopologyView: View {
 
     private func inlineRouteBody(
         nodes: [TopologyHopNode], edges: [TopologyHopEdge], isTesting: Bool, liveRTTMillis: Int?,
-        report: SSHConnectionProbeReport?, errorMessage: String?,
+        report: AirTTYProbeReport?, errorMessage: String?,
         onRunProbe: (() -> Void)?, onCancelProbe: (() -> Void)?, onEditMiddleHop: (() -> Void)?
     ) -> some View {
         let tint = headerStatusTint(isTesting: isTesting, report: report, errorMessage: errorMessage, liveRTTMillis: liveRTTMillis)
@@ -141,10 +141,10 @@ struct LinkTopologyView: View {
         return VStack(spacing: 2) {
             if let ms = edge.latencyMs {
                 Text("\(max(0, ms)) ms")
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced)).monospacedDigit()
+                    .font(.system(.caption2, design: .monospaced).weight(.semibold)).monospacedDigit()
                     .foregroundStyle(edge.health == .failed ? MonitorColor.coral : (ms < 60 ? MonitorColor.mint : (ms <= 160 ? MonitorColor.copper : MonitorColor.coral)))
             } else {
-                Text(edge.protocolLabel).font(.system(size: 9, weight: .medium)).foregroundStyle(tint)
+                Text(edge.protocolLabel).font(.caption2).foregroundStyle(.secondary)
             }
             HStack(spacing: 1.5) {
                 Rectangle().fill(tint.opacity(edge.health == .unreachable ? 0.35 : 0.75)).frame(width: 14, height: 1.5)
@@ -152,14 +152,24 @@ struct LinkTopologyView: View {
                     .font(.system(size: edge.health == .failed ? 9.5 : 7.5)).foregroundStyle(edge.health == .failed ? MonitorColor.coral : tint)
             }
             if edge.latencyMs != nil {
-                Text(edge.protocolLabel).font(.system(size: 8.5)).foregroundStyle(SettingsPalette.tertiaryText)
+                Text(edge.protocolLabel).font(.caption2).foregroundStyle(.secondary)
             }
-        }.padding(.horizontal, 2).fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 2)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .combine)
     }
 
-    private func stageBreakdownView(_ report: SSHConnectionProbeReport) -> some View {
+    private func stageBreakdownView(_ report: AirTTYProbeReport) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(report.stages) { stage in
+            if let engine = report.engine {
+                let details = [engine.displayName] + report.engineReasons.map { $0.settingsDescription() }
+                Text(details.joined(separator: " · "))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(report.stages.enumerated()), id: \.offset) { _, stage in
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Image(systemName: stage.status == "ok" ? "checkmark.circle.fill" : (stage.status == "failed" ? "xmark.circle.fill" : "minus.circle"))
                         .font(.system(size: 10.5, weight: .semibold))
@@ -259,20 +269,20 @@ struct LinkTopologyView: View {
     private func edgeTint(_ h: TopologyHopEdge.Health) -> Color {
         switch h { case .healthy: MonitorColor.mint; case .probing: MonitorColor.blue; case .warning: MonitorColor.copper; case .failed: MonitorColor.coral; case .unreachable: SettingsPalette.tertiaryText; case .neutral: MonitorColor.secondary }
     }
-    private func headerStatusTint(isTesting: Bool, report: SSHConnectionProbeReport?, errorMessage: String?, liveRTTMillis: Int?) -> Color {
+    private func headerStatusTint(isTesting: Bool, report: AirTTYProbeReport?, errorMessage: String?, liveRTTMillis: Int?) -> Color {
         if isTesting { return MonitorColor.blue }
         if errorMessage != nil { return MonitorColor.coral }
         if let report { return (report.ok || report.authenticated) ? MonitorColor.mint : MonitorColor.coral }
         return liveRTTMillis != nil ? MonitorColor.mint : MonitorColor.secondary
     }
-    private func headerBadgeText(isTesting: Bool, report: SSHConnectionProbeReport?, errorMessage: String?, liveRTTMillis: Int?) -> String? {
+    private func headerBadgeText(isTesting: Bool, report: AirTTYProbeReport?, errorMessage: String?, liveRTTMillis: Int?) -> String? {
         let lang = AppLanguageStore.shared
         if isTesting { return lang.tr("正在探测…") }
         if errorMessage != nil { return lang.tr("探测未通过") }
         if let report { return (report.ok || report.authenticated) ? lang.trFormat("连通 · %lld ms", max(1, report.totalMs)) : lang.trFormat("阻断 · %@", stageShortLabel(report.failedStageKind)) }
         return liveRTTMillis.flatMap { $0 > 0 ? lang.trFormat("实时 · %lld ms", $0) : nil }
     }
-    private func borderTint(isTesting: Bool, report: SSHConnectionProbeReport?, errorMessage: String?) -> Color {
+    private func borderTint(isTesting: Bool, report: AirTTYProbeReport?, errorMessage: String?) -> Color {
         if isTesting { return MonitorColor.blue.opacity(0.35) }
         if errorMessage != nil { return MonitorColor.coral.opacity(0.38) }
         if let report { return (report.ok || report.authenticated) ? MonitorColor.mint.opacity(0.30) : MonitorColor.coral.opacity(0.38) }
@@ -282,10 +292,10 @@ struct LinkTopologyView: View {
         let lang = AppLanguageStore.shared
         switch kind { case .tcp: return lang.tr("外层 TCP"); case .jumpAuth: return lang.tr("跳板认证"); case .jumpForward: return lang.tr("内网转发"); case .jump: return lang.tr("跳板链路"); case .handshake: return lang.tr("SSH 握手"); case .hostKey: return lang.tr("指纹校验"); case .auth: return lang.tr("目标认证"); case .probe: return lang.tr("远端环境"); default: return lang.tr("连接异常") }
     }
-    private func stageTitle(_ stage: SSHConnectionProbeStage) -> String {
+    private func stageTitle(_ stage: AirTTYProbeStage) -> String {
         stage.kind == .unknown ? (stage.label.isEmpty ? stage.name : cleanLabel(stage.label)) : stageShortLabel(stage.kind)
     }
-    private func localizedFaultSummary(report: SSHConnectionProbeReport?, errorMessage: String?) -> String? {
+    private func localizedFaultSummary(report: AirTTYProbeReport?, errorMessage: String?) -> String? {
         if let errorMessage, !errorMessage.isEmpty { return cleanLabel(errorMessage) }
         guard let report, !report.ok else { return nil }
         let lang = AppLanguageStore.shared

@@ -5,68 +5,82 @@ struct ServerInspectorPortForwardsSection: View {
     var model: AppModel
     @Binding var draft: ServerDefinition
     let editingExisting: Bool
+    let meshPeer: Bool
 
     @State private var expandedRuleID: UUID?
     @State private var isSyncing = false
     @State private var syncFeedback: (ok: Bool, text: String)?
 
-    private var isNativeEngine: Bool { draft.sshEngineMode == .native }
-
-    private var statusesByRuleID: [String: SSHPortForwardStatus] {
+    private var statusesByRuleID: [String: AirTTYForwardStatus] {
         let list = model.portForwardStatuses(for: draft.id)
-        return Dictionary(list.map { ($0.ruleId.lowercased(), $0) }, uniquingKeysWith: { _, latest in latest })
+        return Dictionary(list.map { ($0.ruleID.lowercased(), $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
     private var activeCount: Int {
         model.portForwardStatuses(for: draft.id).filter { $0.state == .active }.count
     }
 
+    static func validationMessage(for rule: SSHPortForwardRule, meshPeer: Bool) -> String? {
+        if meshPeer {
+            let bindHost = rule.bindHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetHost = rule.targetHost.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard rule.kind == .local, bindHost == "127.0.0.1",
+                  ["127.0.0.1", "localhost", "::1"].contains(targetHost),
+                  rule.bindSocketPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  rule.targetSocketPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return AppLanguageStore.shared.tr("Mesh 设备仅支持在两端回环地址之间转发 TCP 端口。")
+            }
+        }
+        return rule.validationMessage
+    }
+
     private var hasInvalidEnabledRule: Bool {
-        draft.portForwards.contains { $0.enabled && $0.validationMessage != nil }
+        draft.portForwards.contains { $0.enabled && Self.validationMessage(for: $0, meshPeer: meshPeer) != nil }
     }
 
     private var sectionBadge: String {
-        if !isNativeEngine { return "需原生引擎" }
         if activeCount > 0 { return "\(activeCount) 运行中" }
         return draft.portForwards.isEmpty ? "0 条规则" : "\(draft.portForwards.count) 条规则"
     }
 
     var body: some View {
         SettingsInspectorGroup("端口转发与隧道", badge: sectionBadge) {
-            if !isNativeEngine {
-                SettingsCallout(
-                    text: "可视化端口转发由内建原生 SSH 引擎托管。切换至「内建原生引擎」后即可启用 -L / -R / -D 隧道。",
-                    icon: "arrow.left.arrow.right.circle",
-                    tint: MonitorColor.copper
-                )
-            }
-
             HStack(spacing: 8) {
-                Menu {
-                    Button("本地端口转发 (-L · 访问远端内网端口)") { addRule(kind: .local) }
-                    Button("远端端口转发 (-R · 暴露本机端口给远端)") { addRule(kind: .remote) }
-                    Button("动态 SOCKS5 代理 (-D)") { addRule(kind: .dynamicSOCKS5) }
-                    Divider()
-                    Button("本地 Unix 套接字转发 (-L · 如 docker.sock)") { addRule(kind: .localUnix) }
-                    Button("远端 Unix 套接字转发 (-R · 暴露本机 Socket)") { addRule(kind: .remoteUnix) }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "plus")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        Text("添加规则")
-                            .font(.system(size: 11.5, weight: .medium))
+                if meshPeer {
+                    Button {
+                        addRule(kind: .local)
+                    } label: {
+                        Label("添加规则", systemImage: "plus")
                     }
+                    .controlSize(.small)
+                    .disabled(model.isShuttingDown)
+                } else {
+                    Menu {
+                        Button("本地端口转发 (-L · 访问远端内网端口)") { addRule(kind: .local) }
+                        Button("远端端口转发 (-R · 暴露本机端口给远端)") { addRule(kind: .remote) }
+                        Button("动态 SOCKS5 代理 (-D)") { addRule(kind: .dynamicSOCKS5) }
+                        Divider()
+                        Button("本地 Unix 套接字转发 (-L · 如 docker.sock)") { addRule(kind: .localUnix) }
+                        Button("远端 Unix 套接字转发 (-R · 暴露本机 Socket)") { addRule(kind: .remoteUnix) }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("添加规则")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .background(SettingsPalette.elevatedControl, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 1)
+                    }
+                    .fixedSize()
+                    .disabled(model.isShuttingDown)
                 }
-                .menuStyle(.borderlessButton)
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .background(SettingsPalette.elevatedControl, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(SettingsPalette.fieldBorder, lineWidth: 1)
-                }
-                .fixedSize()
-                .disabled(model.isShuttingDown)
 
                 if !draft.portForwards.isEmpty || activeCount > 0 {
                     Button {
@@ -84,19 +98,26 @@ struct ServerInspectorPortForwardsSection: View {
                     }
                     .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     .fixedSize()
-                    .disabled(!isNativeEngine || isSyncing || hasInvalidEnabledRule || model.isShuttingDown)
+                    .disabled(isSyncing || hasInvalidEnabledRule || model.isShuttingDown)
                 }
 
                 Spacer(minLength: 0)
             }
 
-            if draft.portForwards.isEmpty {
+            if meshPeer {
+                SettingsNote(
+                    text: "Mesh 设备仅支持在两端回环地址之间转发 TCP 端口。",
+                    icon: "arrow.left.arrow.right"
+                )
+                .padding(.top, 2)
+            } else if draft.portForwards.isEmpty {
                 SettingsNote(
                     text: "暂无端口转发规则。支持本地转发 (-L)、远端转发 (-R) 与动态 SOCKS5 代理 (-D)，复用当前 SSH 连接。",
                     icon: "arrow.left.arrow.right"
                 )
                 .padding(.top, 2)
-            } else {
+            }
+            if !draft.portForwards.isEmpty {
                 VStack(spacing: 7) {
                     ForEach($draft.portForwards) { $rule in
                         ruleRowCard(rule: $rule)
@@ -112,12 +133,15 @@ struct ServerInspectorPortForwardsSection: View {
                     tint: syncFeedback.ok ? MonitorColor.mint : MonitorColor.coral
                 )
                 .padding(.top, 2)
+            } else if let error = model.portForwards.errors[draft.id] {
+                SettingsCallout(text: error, icon: "exclamationmark.triangle.fill", tint: MonitorColor.coral)
+                    .padding(.top, 2)
             }
         }
         .task(id: draft.id) {
             syncFeedback = nil
             expandedRuleID = nil
-            if editingExisting && isNativeEngine {
+            if editingExisting {
                 await model.refreshPortForwardStatuses(for: draft.id)
             }
         }
@@ -127,7 +151,7 @@ struct ServerInspectorPortForwardsSection: View {
         let current = rule.wrappedValue
         let expanded = expandedRuleID == current.id
         let status = statusesByRuleID[current.id.uuidString.lowercased()]
-        let validationError = current.validationMessage
+        let validationError = Self.validationMessage(for: current, meshPeer: meshPeer)
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
@@ -135,7 +159,6 @@ struct ServerInspectorPortForwardsSection: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
-                    .disabled(!isNativeEngine)
 
                 SettingsTagPill(text: current.kind.cliFlag, tint: flagTint(for: current.kind))
 
@@ -185,7 +208,7 @@ struct ServerInspectorPortForwardsSection: View {
                 Text(validationError)
                     .font(.system(size: 10.5))
                     .foregroundStyle(MonitorColor.coral)
-            } else if let status, status.state == .error, !status.error.isEmpty {
+            } else if let status, !status.error.isEmpty {
                 Text(cleanLabel(status.error))
                     .font(.system(size: 10.5))
                     .foregroundStyle(MonitorColor.coral)
@@ -194,7 +217,7 @@ struct ServerInspectorPortForwardsSection: View {
 
             if expanded {
                 SettingsCardDivider()
-                ServerPortForwardRuleEditorView(rule: rule)
+                ServerPortForwardRuleEditorView(rule: rule, meshPeer: meshPeer)
             }
         }
         .padding(.horizontal, 10)
@@ -209,12 +232,12 @@ struct ServerInspectorPortForwardsSection: View {
     @ViewBuilder
     private func statusPill(
         for rule: SSHPortForwardRule,
-        status: SSHPortForwardStatus?,
+        status: AirTTYForwardStatus?,
         validationError: String?
     ) -> some View {
         if validationError != nil {
             SettingsTagPill(text: "配置无效", tint: MonitorColor.coral)
-        } else if !rule.enabled || !isNativeEngine {
+        } else if !rule.enabled {
             SettingsTagPill(text: "未启用", tint: MonitorColor.secondary)
         } else if let status {
             switch status.state {
@@ -226,7 +249,7 @@ struct ServerInspectorPortForwardsSection: View {
             case .error:
                 SettingsTagPill(text: "异常", tint: MonitorColor.coral)
             case .stopped:
-                SettingsTagPill(text: "未启用", tint: MonitorColor.secondary)
+                SettingsTagPill(text: "已停止", tint: MonitorColor.secondary)
             }
         } else {
             SettingsTagPill(text: "未启用", tint: MonitorColor.secondary)

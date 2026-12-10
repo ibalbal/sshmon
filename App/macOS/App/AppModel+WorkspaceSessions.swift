@@ -162,8 +162,6 @@ extension AppModel {
             jumpHost: jumpChannel(for: state.server),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             connectionService: connectionService,
-            netdURLProvider: { SSHAppSupport.netdURL() },
-            meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
             }
@@ -382,11 +380,6 @@ extension AppModel {
         terminalSessions.removeAll { $0.server.id == id }
         activeTerminalByHost.removeValue(forKey: id)
         nextTerminalInstanceByHost.removeValue(forKey: id)
-        EphemeralPortForwardRegistry.shared.clearServer(id, model: self)
-        let removedMeshForwards = EphemeralPortForwardRegistry.shared.clearServerMeshForwards(id, model: self)
-        if !removedMeshForwards.isEmpty && !isShuttingDown {
-            stopTrackedMeshDirectPortForwards(removedMeshForwards)
-        }
         for session in matching { session.stop() }
         let keysToRemove = sftpSessions.keys.filter { $0.hostID == id }
         for key in keysToRemove {

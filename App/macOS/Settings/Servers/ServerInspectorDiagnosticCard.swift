@@ -8,7 +8,7 @@ struct ServerInspectorDiagnosticCard: View {
     let password: String
 
     @State private var isTesting = false
-    @State private var report: SSHConnectionProbeReport?
+    @State private var report: AirTTYProbeReport?
     @State private var errorMessage: String?
     @State private var copiedFingerprint = false
     @State private var probeTask: Task<Void, Never>?
@@ -96,9 +96,9 @@ struct ServerInspectorDiagnosticCard: View {
         }
     }
 
-    private func stageList(for report: SSHConnectionProbeReport) -> some View {
+    private func stageList(for report: AirTTYProbeReport) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            ForEach(report.stages) { stage in
+            ForEach(Array(report.stages.enumerated()), id: \.offset) { _, stage in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Image(systemName: stageIcon(for: stage.status))
                         .font(.system(size: 11.5, weight: .semibold))
@@ -132,7 +132,7 @@ struct ServerInspectorDiagnosticCard: View {
     }
 
     @ViewBuilder
-    private func metadataSummary(for report: SSHConnectionProbeReport) -> some View {
+    private func metadataSummary(for report: AirTTYProbeReport) -> some View {
         let hasBanner = !report.serverVersion.isEmpty
         let hasFingerprint = !report.hostKeyFingerprint.isEmpty
         let hasAuthMethods = !report.availableAuthMethods.isEmpty
@@ -229,7 +229,7 @@ struct ServerInspectorDiagnosticCard: View {
         }
     }
 
-    private func stageDisplayLabel(_ stage: SSHConnectionProbeStage) -> String {
+    private func stageDisplayLabel(_ stage: AirTTYProbeStage) -> String {
         switch stage.name {
         case "tcp": return "TCP"
         case "jump": return "跳板"

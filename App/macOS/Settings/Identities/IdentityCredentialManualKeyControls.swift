@@ -16,8 +16,8 @@ struct IdentityCredentialManualKeyControls: View {
     let ownerJumpIDForKeygen: UUID?
     let ownerDisplayName: String
     let resolvedManualPublicKey: String?
-    let onDeployPublicKey: ((String) async throws -> SSHPublicKeyDeployResult)?
-    let onGeneratedKey: (GeneratedSSHKeyInfo, String) -> Void
+    let onDeployPublicKey: ((String) async throws -> AirTTYDeployKeyResult)?
+    let onGeneratedKey: (AirTTYGeneratedKeyPair, String) -> Void
     let onClearGeneratedKey: () -> Void
     let onFeedback: (Bool, String) -> Void
 
@@ -111,24 +111,10 @@ struct IdentityCredentialManualKeyControls: View {
                 .buttonStyle(.plain)
 
                 if let onDeployPublicKey {
-                    Button {
-                        isDeployingKey = true
-                        Task {
-                            defer { isDeployingKey = false }
-                            do {
-                                let res = try await onDeployPublicKey(pub)
-                                onFeedback(res.ok, res.message.isEmpty ? "公钥已部署至远端 authorized_keys。" : cleanLabel(res.message))
-                            } catch {
-                                onFeedback(false, SSHOutputSanitizer.clean(error.localizedDescription))
-                            }
-                        }
-                    } label: {
-                        Text(isDeployingKey ? "部署中…" : "部署公钥")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(MonitorColor.mint)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isDeployingKey)
+                    AirTTYPublicKeyDeployButton(
+                        publicKey: pub, isDeploying: $isDeployingKey,
+                        onDeploy: onDeployPublicKey, onFeedback: onFeedback
+                    )
                 }
             }
         }
@@ -154,7 +140,7 @@ struct IdentityCredentialManualKeyControls: View {
         Task {
             defer { isGeneratingKey = false }
             do {
-                let info: GeneratedSSHKeyInfo
+                let info: AirTTYGeneratedKeyPair
                 if let sid = ownerServerIDForKeygen {
                     info = try await model.generateEd25519SSHKey(for: sid, displayName: ownerDisplayName)
                 } else if let jid = ownerJumpIDForKeygen {
@@ -174,7 +160,7 @@ struct IdentityCredentialManualKeyControls: View {
         isGeneratingKey = true
         defer { isGeneratingKey = false }
         do {
-            let info: GeneratedSSHKeyInfo
+            let info: AirTTYGeneratedKeyPair
             if let sid = ownerServerIDForKeygen {
                 info = try model.generateSecureEnclaveSSHKey(for: sid, displayName: ownerDisplayName)
             } else if let jid = ownerJumpIDForKeygen {
@@ -188,5 +174,34 @@ struct IdentityCredentialManualKeyControls: View {
         } catch {
             onFeedback(false, SSHOutputSanitizer.clean(error.localizedDescription))
         }
+    }
+}
+
+struct AirTTYPublicKeyDeployButton: View {
+    let publicKey: String?
+    @Binding var isDeploying: Bool
+    let onDeploy: (String) async throws -> AirTTYDeployKeyResult
+    let onFeedback: (Bool, String) -> Void
+
+    var body: some View {
+        Button {
+            guard let publicKey else { return }
+            isDeploying = true
+            Task {
+                defer { isDeploying = false }
+                do {
+                    let result = try await onDeploy(publicKey)
+                    onFeedback(result.ok, result.message.isEmpty
+                        ? "公钥已部署至远端 authorized_keys。" : cleanLabel(result.message))
+                } catch {
+                    let message = (error as? AirTTYConnError)?.connectionPresentationMessage ?? error.localizedDescription
+                    onFeedback(false, SSHOutputSanitizer.clean(message))
+                }
+            }
+        } label: {
+            Text(isDeploying ? "部署中…" : "部署公钥")
+        }
+        .controlSize(.small)
+        .disabled(isDeploying || publicKey?.isEmpty != false)
     }
 }

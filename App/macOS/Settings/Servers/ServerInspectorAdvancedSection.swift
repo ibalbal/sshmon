@@ -32,18 +32,11 @@ struct ServerInspectorAdvancedSection: View {
     let invalidInput: ConnectionInput?
 
     @State private var headerHovered = false
+    @State private var inspectedEngine: (request: SSHConnectionConfiguration, result: AirTTYEngineInspection)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPeerSelf: Bool {
         draft.isPeerSelfHost && draft.peerNodeID != nil
-    }
-
-    static var supportsSystemOpenSSHEngine: Bool {
-        #if SSHMON_MAS
-        return false
-        #else
-        return true
-        #endif
     }
 
     static func hasValidationIssue(in draft: ServerDefinition) -> Bool {
@@ -51,7 +44,7 @@ struct ServerInspectorAdvancedSection: View {
         if !(5...300).contains(draft.connectionTimeoutSeconds) {
             return true
         }
-        if !isPeerSelf && draft.portForwards.contains(where: { $0.enabled && $0.validationMessage != nil }) {
+        if draft.portForwards.contains(where: { $0.enabled && ServerInspectorPortForwardsSection.validationMessage(for: $0, meshPeer: isPeerSelf) != nil }) {
             return true
         }
         return false
@@ -60,7 +53,7 @@ struct ServerInspectorAdvancedSection: View {
     static func summaryPills(
         for draft: ServerDefinition,
         restoreAtLaunch: Bool,
-        supportsSystemOpenSSH: Bool = supportsSystemOpenSSHEngine
+        bypassOverride: AirTTYBypassOverride = .inherit
     ) -> [AdvancedSummaryPill] {
         let isPeerSelf = draft.isPeerSelfHost && draft.peerNodeID != nil
         var pills: [AdvancedSummaryPill] = []
@@ -68,7 +61,7 @@ struct ServerInspectorAdvancedSection: View {
         if hasValidationIssue(in: draft) {
             pills.append(AdvancedSummaryPill(id: "invalid", text: L10n.tr("⚠ 配置待修正"), tone: .warning))
         }
-        if !isPeerSelf && !draft.portForwards.isEmpty {
+        if !draft.portForwards.isEmpty {
             let enabledCount = draft.portForwards.filter(\.enabled).count
             let count = enabledCount > 0 ? enabledCount : draft.portForwards.count
             pills.append(AdvancedSummaryPill(
@@ -80,13 +73,13 @@ struct ServerInspectorAdvancedSection: View {
         if restoreAtLaunch {
             pills.append(AdvancedSummaryPill(id: "restore", text: L10n.tr("自启恢复"), tone: .accent))
         }
-        if !isPeerSelf && draft.peerNodeID == nil {
-            switch draft.tunBypassPolicy {
+        if !isPeerSelf {
+            switch bypassOverride {
             case .inherit:
                 break
-            case .bypass:
+            case .on:
                 pills.append(AdvancedSummaryPill(id: "tun", text: L10n.tr("绕过 TUN"), tone: .info))
-            case .allowTUN:
+            case .off:
                 pills.append(AdvancedSummaryPill(id: "tun", text: L10n.tr("允许 TUN"), tone: .info))
             }
         }
@@ -97,7 +90,7 @@ struct ServerInspectorAdvancedSection: View {
                 tone: .info
             ))
         }
-        if supportsSystemOpenSSH && !isPeerSelf && draft.sshEngineMode == .systemOpenSSH {
+        if !isPeerSelf && draft.enginePreference == .openssh {
             pills.append(AdvancedSummaryPill(id: "engine", text: "OpenSSH", tone: .info))
         }
         if !isPeerSelf && draft.persistentSessionMode != .none {
@@ -111,10 +104,33 @@ struct ServerInspectorAdvancedSection: View {
     }
 
     private var pills: [AdvancedSummaryPill] {
-        Self.summaryPills(for: draft, restoreAtLaunch: restoreAtLaunch)
+        Self.summaryPills(for: draft, restoreAtLaunch: restoreAtLaunch, bypassOverride: bypassOverride)
+    }
+
+    private var bypassOverride: AirTTYBypassOverride {
+        preferences.value?.perHost[draft.id.uuidString] ?? .inherit
+    }
+
+    private var preferences: AirTTYBypassPreferences { model.airTTYBypassPreferences }
+    private var preferencesService: (any ConnectionPreferencesService)? { model.connectionService?.preferences }
+
+    private func engineRequest(for targetDraft: ServerDefinition) -> SSHConnectionConfiguration? {
+        guard !isPeerSelf && !targetDraft.host.isEmpty else { return nil }
+        var configuration = targetDraft.sshConfiguration(useSavedCredentials: false)
+        configuration.portForwards = []
+        return configuration
+    }
+
+    private func engineInspection(for request: SSHConnectionConfiguration?) -> AirTTYEngineInspection {
+        guard let request else { return .needsTarget }
+        guard let inspectedEngine, inspectedEngine.request == request else { return .checking }
+        return inspectedEngine.result
     }
 
     var body: some View {
+        let targetDraft = ServerEditorSheet.prepareDraft(draft, for: model)
+        let request = engineRequest(for: targetDraft)
+        let inspection = engineInspection(for: request)
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 if reduceMotion {
@@ -138,7 +154,7 @@ struct ServerInspectorAdvancedSection: View {
                     Spacer(minLength: 6)
 
                     if pills.isEmpty {
-                        Text(isPeerSelf ? "默认（手动连接）" : "默认（30s · 跟随全局 TUN）")
+                        Text(LocalizedStringKey(isPeerSelf ? "默认（手动连接）" : "默认（30s）"))
                             .font(.system(size: 11))
                             .foregroundStyle(SettingsPalette.tertiaryText)
                             .lineLimit(1)
@@ -175,21 +191,29 @@ struct ServerInspectorAdvancedSection: View {
 
             if isExpanded {
                 VStack(alignment: .leading, spacing: 12) {
-                    if !isPeerSelf {
-                        ServerInspectorPortForwardsSection(
-                            model: model,
-                            draft: $draft,
-                            editingExisting: editingExisting
-                        )
-                    }
+                    ServerInspectorPortForwardsSection(
+                        model: model, draft: $draft, editingExisting: editingExisting, meshPeer: isPeerSelf
+                    )
 
                     sessionAndTimeoutGroup
 
                     if !isPeerSelf {
-                        ServerInspectorEngineSection(draft: $draft)
+                        ServerInspectorEngineSection(draft: $draft, inspection: inspection)
                         tunBypassGroup
                     }
                 }
+            }
+        }
+        .task(id: request) {
+            guard let request, !Task.isCancelled else { return }
+            inspectedEngine = (request, .checking)
+            let result = await model.inspectEngine(for: targetDraft)
+            guard !Task.isCancelled else { return }
+            inspectedEngine = (request, result)
+        }
+        .onAppear {
+            if !isPeerSelf {
+                Task { await preferences.refresh(using: preferencesService) }
             }
         }
     }
@@ -254,29 +278,46 @@ struct ServerInspectorAdvancedSection: View {
 
     private var tunBypassGroup: some View {
         SettingsInspectorGroup("外层连接 TUN 策略") {
-            if draft.peerNodeID == nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("建立 SSH 连接 TUN 策略")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(MonitorColor.text)
-                    Text("仅作用于本机建立外层 SSH 通道（跳板机模式下仅影响第一跳），绝不干预连上后远端终端内部的网络与 TUN 配置")
-                        .font(.system(size: 11))
-                        .foregroundStyle(MonitorColor.secondary)
-                    SettingsSegmentedBar(
-                        options: [
-                            (label: "跟随全局", value: SSHTUNBypassPolicy.inherit),
-                            (label: "绕过 TUN", value: SSHTUNBypassPolicy.bypass),
-                            (label: "允许走 TUN", value: SSHTUNBypassPolicy.allowTUN)
-                        ],
-                        selection: $draft.tunBypassPolicy
-                    )
-                }
-            } else {
-                SettingsNote(
-                    text: "组网节点外层链路遵循「组网与协作」中的 TUN 绕过开关；连上后对端终端网络按对端本机配置运行，不干预。",
-                    icon: "network"
+            SettingsSegmentedBar(
+                options: [
+                    (label: "跟随全局", value: AirTTYBypassOverride.inherit),
+                    (label: "绕过 TUN", value: AirTTYBypassOverride.on),
+                    (label: "允许走 TUN", value: AirTTYBypassOverride.off)
+                ],
+                selection: Binding(
+                    get: { bypassOverride },
+                    set: { override in
+                        let serverID = draft.id
+                        Task { await preferences.setOverride(override, for: serverID, using: preferencesService) }
+                    }
                 )
+            )
+            .disabled(!editingExisting || !preferences.canEdit)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("外层连接 TUN 策略"))
+            .accessibilityHint(preferences.value?.bypassTUNSupported == false ? Text("当前平台不支持 TUN 绕过。") : Text(""))
+            if preferences.value?.bypassTUNSupported != false {
+                Text(LocalizedStringKey(editingExisting
+                    ? "此偏好即时保存，适用于此服务器后续建立的连接。"
+                    : "保存服务器后可以单独设置 TUN 绕过。"))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            AirTTYBypassPreferenceFeedback(preferences: preferences)
+        }
+    }
+}
+
+extension AppModel {
+    func inspectEngine(for draft: ServerDefinition) async -> AirTTYEngineInspection {
+        guard let connectionService else {
+            return .failed(L10n.tr("连接服务不可用"))
+        }
+        do {
+            return .evaluated(try await connectionService.maintenance.engineOptions(target: maintenanceTarget(for: draft)))
+        } catch {
+            return .failed(L10n.format("无法检查连接引擎：%@", error.localizedDescription))
         }
     }
 }

@@ -7,7 +7,6 @@ struct SSHJumpRouteVectorDiagram: View {
     let authCaption: String
     let probeState: JumpChannelProbeState
     let downstreamHosts: [SSHJumpDownstreamHostInfo]
-    let bypassTUNEnabled: Bool
     let onSelectServer: (ServerDefinition) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +16,7 @@ struct SSHJumpRouteVectorDiagram: View {
     private var isReachable: Bool { if case .reachable = probeState { return true }; return false }
     private var isFailed: Bool { if case .failed = probeState { return true }; return false }
 
-    private var probeReport: SSHConnectionProbeReport? {
+    private var probeReport: AirTTYProbeReport? {
         switch probeState {
         case .reachable(_, let report, _): return report
         case .failed(_, let report, _): return report
@@ -102,7 +101,7 @@ struct SSHJumpRouteVectorDiagram: View {
 
                     nodeLabel(
                         title: Text("本机 Mac"),
-                        subtitle: Text(bypassTUNEnabled ? "绕过 TUN" : "默认路由")
+                        subtitle: Text("SSH")
                     )
                     .frame(width: 84)
                     .position(x: geo.leftX, y: geo.centerY + 44)

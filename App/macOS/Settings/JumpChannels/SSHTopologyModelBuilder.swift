@@ -15,17 +15,15 @@ enum SSHTopologyModelBuilder {
         jumpChannels: [SSHJumpChannel],
         identities: [SSHIdentityProfile],
         meshPeer: MeshPeerTopologySummary?,
-        globalBypassTUN: Bool,
         remoteLoginLabel: String,
-        report: SSHConnectionProbeReport?,
+        report: AirTTYProbeReport?,
         isTesting: Bool,
         liveRTTMillis: Int?
     ) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
         let identityByID = Dictionary(identities.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
-        let bypassTUN = draft.peerNodeID == nil && draft.tunBypassPolicy.resolvesToBypass(globalEnabled: globalBypassTUN)
         let localSub = draft.peerNodeID != nil
             ? "QUIC 组网通道"
-            : (bypassTUN ? "物理网卡 · 绕过 TUN" : (draft.usesSSHConfig ? "SSH Config 路由" : "系统默认路由"))
+            : (draft.usesSSHConfig ? "SSH Config 路由" : "SSH")
         let srvIdentity = draft.identityID.flatMap { identityByID[$0] }
         let trimmedUser = draft.username.trimmingCharacters(in: .whitespacesAndNewlines)
         let effUser = trimmedUser.isEmpty ? (srvIdentity?.username ?? "") : trimmedUser
@@ -53,7 +51,24 @@ enum SSHTopologyModelBuilder {
         ]
         var edges: [TopologyHopEdge] = []
 
-        if let peerID = draft.peerNodeID, !draft.isPeerSelfHost {
+        if let peerID = draft.peerNodeID, draft.isPeerSelfHost {
+            let route = report?.route
+            let health: TopologyHopNode.Health = report.map { $0.ok ? .healthy : .unreachable } ?? .neutral
+            nodes.append(TopologyHopNode(
+                id: "target", role: .targetServer,
+                title: draft.name.isEmpty ? (meshPeer?.displayName ?? peerID) : draft.displayName,
+                subtitle: AirTTYPeerService.peer.displayName,
+                health: health
+            ))
+            edges.append(TopologyHopEdge(
+                id: "e-final", protocolLabel: route?.displayName ?? "QUIC",
+                latencyMs: route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil } ?? liveRTTMillis,
+                health: isTesting ? .probing : (report.map { $0.ok ? .healthy : .failed } ?? .neutral)
+            ))
+            return (nodes, edges)
+        }
+
+        if let peerID = draft.peerNodeID {
             let online = meshPeer?.online ?? false
             let isDirect = meshPeer?.isDirect ?? false
             let isHostSSH = draft.usesPeerHostSSH
@@ -75,7 +90,7 @@ enum SSHTopologyModelBuilder {
 
         if let jumpID = draft.jumpChannelID {
             let hop1Fail = failedKind == .tcp || resolvedChain.isEmpty
-            let jAuthFail = failedKind == .jumpAuth || (failedKind == .jump && report?.jumpAuthStage != nil)
+            let jAuthFail = failedKind == .jumpAuth
             let hop2Fail = failedKind == .jumpForward || (failedKind == .jump && !jAuthFail)
 
             if resolvedChain.isEmpty {
@@ -116,7 +131,7 @@ enum SSHTopologyModelBuilder {
                     let edgeProto = idx == 0
                         ? (draft.peerNodeID != nil ? (draft.usesPeerHostSSH ? "本机 SSH" : "子网转发") : "TCP")
                         : "SSH 级联"
-                    let edgeLatency = idx == 0 ? report.flatMap { $0.tcpConnectMs > 0 || !hop1Fail ? $0.tcpConnectMs : nil } : nil
+                    let edgeLatency = idx == 0 ? report.flatMap { $0.tcpConnectMs > 0 || !hop1Fail ? Int($0.tcpConnectMs) : nil } : nil
                     edges.append(TopologyHopEdge(
                         id: "e-hop-\(idx)",
                         protocolLabel: edgeProto,
@@ -138,7 +153,7 @@ enum SSHTopologyModelBuilder {
             edges.append(TopologyHopEdge(
                 id: "e-target",
                 protocolLabel: "SSH 隧道",
-                latencyMs: (!hop1Fail && !jAuthFail && report != nil) ? (report!.jumpForwardDurationMs + report!.sshHandshakeMs) : liveRTTMillis,
+                latencyMs: (!hop1Fail && !jAuthFail ? report.map { Int($0.jumpConnectMs + $0.sshHandshakeMs) } : nil) ?? liveRTTMillis,
                 health: isTesting ? .probing : ((hop1Fail || jAuthFail) ? .unreachable : (hop2Fail ? .failed : (report != nil ? .healthy : .neutral)))
             ))
             return (nodes, edges)
@@ -146,7 +161,7 @@ enum SSHTopologyModelBuilder {
 
         let tcpFail = failedKind == .tcp
         let tgtFail = failedKind != nil && !tcpFail
-        let isDirectHostSSH = draft.usesPeerHostSSH && !draft.isPeerSelfHost
+        let isDirectHostSSH = draft.usesPeerHostSSH
         let hostSSHSub = effUser.isEmpty ? "\(remoteLoginLabel) :\(draft.port)" : "\(effUser)@\(remoteLoginLabel) :\(draft.port)"
         nodes.append(TopologyHopNode(
             id: "target",
@@ -157,15 +172,15 @@ enum SSHTopologyModelBuilder {
             health: tcpFail ? .unreachable : (tgtFail ? .failed : ((ok || liveRTTMillis != nil) ? .healthy : .neutral))
         ))
         let finalProto: String
-        if draft.peerNodeID != nil && !draft.isPeerSelfHost {
+        if draft.peerNodeID != nil {
             finalProto = isDirectHostSSH ? "本机 SSH" : "子网转发"
         } else {
-            finalProto = draft.isPeerSelfHost ? "QUIC" : "SSH"
+            finalProto = "SSH"
         }
         edges.append(TopologyHopEdge(
             id: "e-final",
             protocolLabel: finalProto,
-            latencyMs: (draft.peerNodeID != nil && !draft.isPeerSelfHost) ? (report?.tcpConnectMs ?? liveRTTMillis) : (report?.totalMs ?? liveRTTMillis),
+            latencyMs: draft.peerNodeID != nil ? (report.map { Int($0.tcpConnectMs) } ?? liveRTTMillis) : (report.map { Int($0.totalMs) } ?? liveRTTMillis),
             health: isTesting ? .probing : (tcpFail ? .failed : ((ok || report != nil || liveRTTMillis != nil) ? .healthy : .neutral))
         ))
         return (nodes, edges)
@@ -175,9 +190,8 @@ enum SSHTopologyModelBuilder {
         draft: SSHJumpChannel,
         allChannels: [SSHJumpChannel],
         identities: [SSHIdentityProfile],
-        globalBypassTUN: Bool,
         boundCount: Int,
-        report: SSHConnectionProbeReport?,
+        report: AirTTYProbeReport?,
         isTesting: Bool
     ) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
         let identityByID = Dictionary(identities.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
@@ -186,7 +200,7 @@ enum SSHTopologyModelBuilder {
         } ?? []
 
         var nodes: [TopologyHopNode] = [
-            TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: globalBypassTUN ? "绕过 TUN" : "系统默认路由", health: .active)
+            TopologyHopNode(id: "local", role: .localMac, title: "本机 Mac", subtitle: "SSH", health: .active)
         ]
         var edges: [TopologyHopEdge] = []
 
@@ -225,7 +239,7 @@ enum SSHTopologyModelBuilder {
         edges.append(TopologyHopEdge(
             id: "e1",
             protocolLabel: upstreamHops.isEmpty ? "SSH" : "SSH 级联",
-            latencyMs: report.map { max(1, $0.totalMs) },
+            latencyMs: report.map { Int(max(1, $0.totalMs)) },
             health: isTesting ? .probing : (tcpFail ? .failed : (ok ? .healthy : (jumpFail ? .warning : .neutral)))
         ))
 

@@ -175,7 +175,6 @@ struct SSHJumpChannelsView: View {
                     linkedIdentity: model.identity(for: channel.identityID),
                     probeState: model.probeState(forJumpChannel: channel.id),
                     downstreamHosts: downstreamHosts(for: channel),
-                    bypassTUNEnabled: model.services.options.sshBypassTUNEnabled,
                     isDemo: model.isDemo,
                     busy: busy,
                     onProbe: { model.triggerBackgroundJumpProbe(channel) },

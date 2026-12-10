@@ -6,17 +6,17 @@ import SSHMonSSHMac
 final class ConnectionController {
     private weak var model: HostState?
     private let service: (any ConnectionService)?
-    private let onPortForwardStatusesChanged: ((UUID, [SSHPortForwardStatus]) -> Void)?
+    private let portForwards: AirTTYPortForwardStore
     private var coordinator: SSHCoordinator?
 
     init(
         model: HostState,
         service: (any ConnectionService)?,
-        onPortForwardStatusesChanged: ((UUID, [SSHPortForwardStatus]) -> Void)? = nil
+        portForwards: AirTTYPortForwardStore = AirTTYPortForwardStore()
     ) {
         self.model = model
         self.service = service
-        self.onPortForwardStatusesChanged = onPortForwardStatusesChanged
+        self.portForwards = portForwards
     }
 
     /// Monitoring uses Mesh `PEER_METRICS` for both zero-SSHD peer-self nodes and `HOST_SSH` peer nodes
@@ -84,20 +84,31 @@ final class ConnectionController {
                     configuration: connectionConfiguration,
                     peerNodeID: peerID,
                     interactive: !automatic,
+                    onOpen: { [weak self, weak model] target in
+                        await MainActor.run {
+                            guard let self, let model, model.connectionGeneration == generation,
+                                  peerID == nil || server.isPeerSelfHost else { return }
+                            let rules = self.portForwards.rules(for: server)
+                            guard rules.contains(where: \.enabled) else { return }
+                            _ = self.portForwards.sync(
+                                service: service, serverID: server.id, target: target, rules: rules, interactive: !automatic
+                            )
+                        }
+                    },
+                    onSessionState: { [weak self, weak model] _ in
+                        guard let self, let model, await model.connectionGeneration == generation else { return }
+                        await self.portForwards.refresh(service: service, for: server.id)
+                    },
                     onRoute: { [weak model] route in
                         await MainActor.run {
                             guard let model, model.connectionGeneration == generation else { return }
                             model.liveRTTMillis = route.hasKnownRTT ? route.rttMs : nil
                         }
                     },
-                    onSnapshot: { [weak self, weak model] snapshot in
+                    onSnapshot: { [weak model] snapshot in
                         await MainActor.run {
-                            guard let self, let model, model.connectionGeneration == generation else { return }
-                            let firstSnapshot = model.connecting
+                            guard let model, model.connectionGeneration == generation else { return }
                             model.apply(snapshot)
-                            if firstSnapshot, peerID == nil {
-                                self.startLegacyPortForwardSync(for: server, configuration: connectionConfiguration)
-                            }
                         }
                     }
                 )
@@ -127,114 +138,36 @@ final class ConnectionController {
         }
     }
 
-    func disconnect() {
-        clearNativePortForwardsIfNeeded(disconnectPool: false)
-        model?.invalidateConnection()
+    @discardableResult
+    func disconnect() -> Task<[AirTTYForwardStatus], Error>? {
+        guard let model else { return nil }
+        model.invalidateConnection()
         coordinator = nil
+        guard let service else { return nil }
+        let id = model.server.id
+        portForwards.discardEphemeral(serverID: id)
+        return portForwards.sync(service: service, serverID: id, target: nil, rules: [], interactive: false)
     }
 
     func shutdown() async {
         guard let model else { return }
         model.isShuttingDown = true
         let pending = model.connectionTask
-        clearNativePortForwardsIfNeeded(disconnectPool: true)
-        model.invalidateConnection()
-        coordinator = nil
+        let clearing = disconnect()
         await pending?.value
+        _ = await clearing?.result
+        await evictIdle()
     }
 
-    private func startLegacyPortForwardSync(for server: ServerDefinition, configuration: SSHConnectionConfiguration) {
-        guard let model, server.portForwards.contains(where: { $0.enabled && $0.validationMessage == nil }) else { return }
-        let useInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
-        let socketPath = server.sshEngineMode == .native ? model.meshControlSocketProvider?() : nil
-        var forwardingConfiguration = configuration
-        forwardingConfiguration.passwordOverride = nil
-        forwardingConfiguration.bypassTUN = server.peerNodeID == nil
-            && server.tunBypassPolicy.resolvesToBypass(
-                globalEnabled: model.sshBypassTUNProvider?() ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
-            )
-        forwardingConfiguration.netdURL = useInProcess ? nil : model.netdURLProvider?()
-        forwardingConfiguration.meshControlSocket = SSHInProcessCoreRegistry.shared.isAvailable ? nil : socketPath
-        syncNativePortForwards(
-            serverID: server.id,
-            useInProcess: useInProcess,
-            socketPath: socketPath,
-            configuration: forwardingConfiguration,
-            rules: server.portForwards
-        )
-    }
-
-    private func syncNativePortForwards(
-        serverID: UUID,
-        useInProcess: Bool,
-        socketPath: String?,
-        configuration: SSHConnectionConfiguration,
-        rules: [SSHPortForwardRule]
-    ) {
-        let callback = onPortForwardStatusesChanged
-        Task {
-            let statuses: [SSHPortForwardStatus]?
-            if useInProcess, let client = try? InProcessSSHClient.currentClientSSH() {
-                statuses = try? await client.syncPortForwards(
-                    serverID: serverID.uuidString,
-                    configuration: configuration,
-                    rules: rules,
-                    credentialStore: CredentialsStore(allowInteraction: false),
-                    interaction: nil
-                )
-            } else if let socketPath, !socketPath.isEmpty {
-                let client = NativeSSHClient(socketPath: socketPath)
-                statuses = try? await client.syncPortForwards(
-                    serverID: serverID.uuidString,
-                    configuration: configuration,
-                    rules: rules,
-                    credentialStore: CredentialsStore(allowInteraction: false),
-                    interaction: nil
-                )
-            } else {
-                statuses = nil
-            }
-            if let statuses {
-                await MainActor.run {
-                    callback?(serverID, statuses)
-                }
-            }
+    private func evictIdle() async {
+        guard let model, let service else { return }
+        do {
+            try await service.evictIdle(serverID: model.server.id.uuidString)
+        } catch {
+            model.diagnostic = SSHOutputSanitizer.clean(error.localizedDescription)
         }
     }
 
-    private func clearNativePortForwardsIfNeeded(disconnectPool: Bool) {
-        guard let model,
-              !model.isDemo,
-              !(model.server.isPeerSelfHost && model.server.peerNodeID != nil) else { return }
-        let useInProcess = SSHInProcessCoreRegistry.shared.isClientSSHAvailable
-        guard useInProcess || model.server.sshEngineMode == .native else { return }
-        let hadForwards = !model.server.portForwards.isEmpty
-        let serverID = model.server.id
-        if hadForwards || disconnectPool {
-            onPortForwardStatusesChanged?(serverID, [])
-        }
-        guard disconnectPool || hadForwards else { return }
-        if useInProcess, let client = try? InProcessSSHClient.currentClientSSH() {
-            Task {
-                if disconnectPool {
-                    try? await client.disconnect(serverID: serverID.uuidString)
-                } else if hadForwards {
-                    _ = try? await client.syncPortForwards(serverID: serverID.uuidString, configuration: nil, rules: [])
-                }
-            }
-            return
-        }
-        let sock = model.meshControlSocketProvider?()
-        guard let sock, !sock.isEmpty else { return }
-        Task {
-            let client = NativeSSHClient(socketPath: sock)
-            if disconnectPool {
-                try? await client.disconnect(serverID: serverID.uuidString)
-            } else if hadForwards {
-                _ = try? await client.syncPortForwards(serverID: serverID.uuidString, configuration: nil, rules: [])
-            }
-        }
-    }
     func setDetailActive(_ active: Bool) {
         model?.isDetailVisible = active
         guard let model, let coordinator else { return }
@@ -248,30 +181,40 @@ final class ConnectionController {
             }
         }
     }
-    func resetHostTrust() async -> (success: Bool, message: String) {
+    func resetHostTrust(target: AirTTYTarget) async -> (success: Bool, message: String) {
         guard let model else { return (false, "连接已移除。") }
         let server = model.server
         let pending = model.connectionTask
-        disconnect()
+        let clearing = disconnect()
         await pending?.value
         do {
-            try await AirTTYHostCredentialMaintenance.shared.resetHostTrust(configuration: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?()))
+            _ = try await clearing?.value
+            guard let service else {
+                throw AirTTYConnError(code: .daemonUnavailable, message: "连接服务不可用。")
+            }
+            try await service.trust.reset(target: target)
             model.hostKeyChanged = false
             model.connectionMessage = "旧主机指纹已清除"
             model.diagnostic = "已移除「\(cleanLabel(server.displayName))」的旧 SSH 主机密钥记录。点击「开始监控」或「保存并监控」即可重新核对新主机 SHA256 指纹。"
             return (true, "已清除“\(cleanLabel(server.displayName))”的旧主机指纹，下次连接将提示核对新指纹。")
         } catch {
-            return (false, "无法更新本地 known_hosts 文件：\(cleanLabel(error.localizedDescription))")
+            return (false, "无法重置主机指纹：\(cleanLabel(error.localizedDescription))")
         }
     }
     func deleteCredentials() async -> (success: Bool, message: String) {
         guard let model else { return (false, "连接已移除。") }
         let server = model.server
         let pending = model.connectionTask
-        disconnect()
+        let clearing = disconnect()
         await pending?.value
+        _ = await clearing?.result
         do {
-            try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?()))
+            if !model.isDemo {
+                try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
+                    for: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?())
+                )
+            }
+            await evictIdle()
             return (true, "已删除“\(cleanLabel(server.displayName))”保存的凭据。")
         } catch { return (false, "无法删除“\(cleanLabel(server.displayName))”的凭据，已保留服务器配置以便重试；请在钥匙串访问中检查权限。") }
     }

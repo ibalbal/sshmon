@@ -40,6 +40,7 @@ final class AppModel {
     var pendingPasswordsRevision: Int = 0
     var workspaceRevision: Int = 0
     let isDemo: Bool
+    let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
     let services: MonitoringServices
     let meshController: MeshDaemonController
@@ -51,7 +52,7 @@ final class AppModel {
     var terminalSessions: [SSHTerminalSession] = []
     var sftpSessions: [SFTPSessionKey: SSHSFTPSession] = [:]
     var activeTerminalByHost: [UUID: UUID] = [:]
-    var portForwardStatusesByServer: [UUID: [SSHPortForwardStatus]] = [:]
+    let portForwards = AirTTYPortForwardStore()
     @ObservationIgnored var nextTerminalInstanceByHost: [UUID: Int] = [:]
     @ObservationIgnored private var lastMeshStatusSignature: String?
     @ObservationIgnored var strip: MultiHostStripController?
@@ -106,7 +107,7 @@ final class AppModel {
          initialServers: [ServerDefinition]? = nil,
          connectionService: (any ConnectionService)? = nil) {
         self.isDemo = isDemo
-        self.connectionService = connectionService
+        self.connectionService = connectionService ?? (isDemo ? FakeConnectionService() : nil)
         self.defaults = customDefaults
         #if SSHMON_MAS
         if !isDemo && autoLaunchMeshDaemon && customMeshController == nil {
@@ -313,24 +314,13 @@ final class AppModel {
             self.panelPreferencesRevision &+= 1
         }
         state.persistenceWarning = services.persistenceWarning
-        let connection = ConnectionController(
-            model: state,
-            service: connectionService,
-            onPortForwardStatusesChanged: { [weak self] serverID, statuses in
-                self?.portForwardStatusesByServer[serverID] = statuses
-            }
-        )
+        let connection = ConnectionController(model: state, service: connectionService, portForwards: portForwards)
         states[server.id] = state
         connections[server.id] = connection
         state.availableServers = { [weak self] in self?.servers ?? [] }
         state.jumpHostProvider = { [weak self, weak state] in
             guard let state else { return nil }
             return self?.jumpChannel(for: state.server)
-        }
-        state.netdURLProvider = { SSHAppSupport.netdURL() }
-        state.meshControlSocketProvider = { [weak self] in self?.meshController.controlSocketPath }
-        state.sshBypassTUNProvider = { [weak self] in
-            self?.services.options.sshBypassTUNEnabled ?? RuntimeOptions.preferredSSHBypassTUNEnabled()
         }
         state.showHost = { [weak self] in self?.showPanel(for: $0) }
         state.showSettings = { [weak self] in self?.showPanelSettings(for: server.id); self?.openSettings?() }
@@ -407,7 +397,6 @@ final class AppModel {
         sftpSessions.removeAll()
         activeTerminalByHost.removeAll()
         nextTerminalInstanceByHost.removeAll()
-        portForwardStatusesByServer.removeAll()
         pendingPasswords.discardAll()
         pendingPasswordsRevision &+= 1
         for state in states.values { state.isShuttingDown = true }

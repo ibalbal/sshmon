@@ -7,7 +7,7 @@ struct ServerInspectorKeyVaultSection: View {
     @Binding var draft: ServerDefinition
     let password: String
 
-    @State private var generatedKey: GeneratedSSHKeyInfo?
+    @State private var generatedKey: AirTTYGeneratedKeyPair?
     @State private var isGenerating = false
     @State private var isDeploying = false
     @State private var copiedPublicKey = false

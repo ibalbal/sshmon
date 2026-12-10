@@ -6,17 +6,17 @@ import SSHMonCore
 /// Displays 1-line stage duration breakdown, proportional latency bar, expandable per-stage detail,
 /// and click-to-copy host key fingerprint.
 struct SSHJumpProbeWaterfallView: View {
-    let report: SSHConnectionProbeReport
+    let report: AirTTYProbeReport
 
     @State private var expanded = false
     @State private var copiedFingerprint = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var activeStages: [SSHConnectionProbeStage] {
+    private var activeStages: [AirTTYProbeStage] {
         report.stages.filter { $0.status != "skipped" }
     }
 
-    private var totalDuration: Int {
+    private var totalDuration: Int64 {
         max(1, activeStages.reduce(0) { $0 + max(1, $1.durationMs) })
     }
 
@@ -62,7 +62,7 @@ struct SSHJumpProbeWaterfallView: View {
                     weights: activeStages.map { CGFloat(max(1, $0.durationMs)) },
                     spacing: 2
                 ) {
-                    ForEach(activeStages) { stage in
+                    ForEach(Array(activeStages.enumerated()), id: \.offset) { _, stage in
                         Capsule()
                             .fill(stageBarColor(stage))
                     }
@@ -87,7 +87,7 @@ struct SSHJumpProbeWaterfallView: View {
 
     private var expandedStageRows: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(report.stages) { stage in
+            ForEach(Array(report.stages.enumerated()), id: \.offset) { _, stage in
                 stageDetailRow(stage: stage)
             }
 
@@ -120,7 +120,7 @@ struct SSHJumpProbeWaterfallView: View {
         .padding(.top, 2)
     }
 
-    private func stageDetailRow(stage: SSHConnectionProbeStage) -> some View {
+    private func stageDetailRow(stage: AirTTYProbeStage) -> some View {
         let ratio = min(1, CGFloat(max(1, stage.durationMs)) / CGFloat(totalDuration))
         return HStack(spacing: 8) {
             Text(verbatim: stageTitle(stage))
@@ -160,7 +160,7 @@ struct SSHJumpProbeWaterfallView: View {
         activeStages.map { "\(stageTitle($0)) \(max(0, $0.durationMs))ms" }.joined(separator: " · ")
     }
 
-    private func stageBarColor(_ stage: SSHConnectionProbeStage) -> Color {
+    private func stageBarColor(_ stage: AirTTYProbeStage) -> Color {
         if stage.status == "failed" { return MonitorColor.coral }
         if stage.status == "skipped" { return SettingsPalette.divider }
         switch stage.kind {
@@ -170,7 +170,7 @@ struct SSHJumpProbeWaterfallView: View {
         }
     }
 
-    private func stageTitle(_ stage: SSHConnectionProbeStage) -> String {
+    private func stageTitle(_ stage: AirTTYProbeStage) -> String {
         let clean = cleanLabel(stage.label)
         if !clean.isEmpty && clean != stage.name { return clean }
         let lang = AppLanguageStore.shared

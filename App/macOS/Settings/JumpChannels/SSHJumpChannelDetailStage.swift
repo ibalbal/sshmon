@@ -10,7 +10,6 @@ struct SSHJumpChannelDetailStage: View {
     let linkedIdentity: SSHIdentityProfile?
     let probeState: JumpChannelProbeState
     let downstreamHosts: [SSHJumpDownstreamHostInfo]
-    let bypassTUNEnabled: Bool
     let isDemo: Bool
     let busy: Bool
     let onProbe: () -> Void
@@ -37,7 +36,7 @@ struct SSHJumpChannelDetailStage: View {
         "\(effectiveUser.isEmpty ? "ssh" : effectiveUser)@\(channel.host):\(channel.port)"
     }
 
-    private var probeReport: SSHConnectionProbeReport? {
+    private var probeReport: AirTTYProbeReport? {
         switch probeState {
         case .reachable(_, let report, _): return report
         case .failed(_, let report, _): return report
@@ -88,7 +87,6 @@ struct SSHJumpChannelDetailStage: View {
                         authCaption: bastionAuthCaption,
                         probeState: probeState,
                         downstreamHosts: downstreamHosts,
-                        bypassTUNEnabled: bypassTUNEnabled,
                         onSelectServer: onSelectServer
                     )
 

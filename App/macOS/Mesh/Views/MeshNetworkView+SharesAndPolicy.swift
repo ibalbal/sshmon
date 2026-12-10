@@ -160,22 +160,15 @@ extension MeshNetworkView {
 
             SettingsInspectorGroup("P2P 直连与加速策略") {
                 SettingsInspectorRow(
-                    "组网与服务端通信绕过系统 TUN",
-                    subtitle: "默认开启；仅软件与协调服务端、STUN 及 P2P/中继外层通信经物理网卡直连并跳过 Fake-IP，绝不干预本机或远端终端内部网络，也不改变 P2P/加密中继策略"
+                    "SSH 与组网连接绕过系统 TUN",
+                    subtitle: "此偏好与系统页中的全局设置同步。"
                 ) {
-                    Toggle("组网绕过系统 TUN", isOn: Binding(
-                        get: { mesh.status.netPrefs.bypassTun },
-                        set: { enabled in
-                            var next = mesh.status.netPrefs
-                            next.bypassTun = enabled
-                            Task { await mesh.updateNetPreferences(next) }
-                        }
-                    ))
-                    .labelsHidden()
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(mesh.isBusy)
+                    AirTTYGlobalBypassToggle(
+                        preferences: model.airTTYBypassPreferences,
+                        service: model.connectionService?.preferences
+                    )
                 }
+                AirTTYBypassPreferenceFeedback(preferences: model.airTTYBypassPreferences)
 
                 SettingsCardDivider()
 

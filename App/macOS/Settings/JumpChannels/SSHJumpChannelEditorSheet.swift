@@ -25,7 +25,7 @@ struct SSHJumpChannelEditorSheet: View {
     @State private var invalidEndpoint: SettingsConnectionEndpointIssue?
     @State private var creationStep = SettingsCreationStep.setup
     @State private var testing = false
-    @State private var probeReport: SSHConnectionProbeReport?
+    @State private var probeReport: AirTTYProbeReport?
     @State private var probeError: String?
     @State private var testTask: Task<Void, Never>?
 

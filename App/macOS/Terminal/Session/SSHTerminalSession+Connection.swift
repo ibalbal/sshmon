@@ -147,7 +147,9 @@ extension SSHTerminalSession {
 
     func applyConnectionSnapshot(_ snapshot: AirTTYSessionSnapshot) {
         let wasReconnecting = isAutoReconnecting
+        let phaseChanged = connectionLifecycle?.phase != snapshot.state.phase
         connectionLifecycle = snapshot.state
+        if phaseChanged { onConnectionPhaseChange?() }
         if let route = snapshot.route { applyConnectionRoute(route) }
         switch snapshot.state.phase {
         case .connecting:
@@ -264,9 +266,6 @@ extension SSHTerminalSession {
 
     private func resetAfterStop() {
         queuedInputBytes = 0
-        let hadEphemeralForwards = !overlayState.activeEphemeralForwards.isEmpty
-        overlayState.activeEphemeralForwards.removeAll()
-        if hadEphemeralForwards { onCleanupEphemeralPortForwards?() }
         fallbackOwnedSFTPSession?.stop()
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
         copiedBannerToken = UUID(); copiedBannerTask?.cancel(); copiedBannerTask = nil
@@ -282,6 +281,8 @@ extension SSHTerminalSession {
     }
 
     func finishConnection(exitCode: Int32? = nil, error: (any Error)? = nil) {
+        overlayState.activeEphemeralForwards.removeAll()
+        onCleanupEphemeralPortForwards?()
         pendingShellStartup = nil
         directoryTracker.resetForStop()
         cancelActivityTimers()

@@ -173,8 +173,6 @@ extension SSHTerminalSession {
                 jumpHost: effectiveJump,
                 useSavedCredentials: useSavedCredentialsProvider,
                 connectionService: connectionDriver.service,
-                netdURLProvider: netdURLProvider,
-                meshControlSocketProvider: meshControlSocketProvider,
                 ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
             )
         }

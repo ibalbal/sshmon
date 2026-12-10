@@ -320,9 +320,10 @@ enum SSHMonCLIRenderer {
             }
         }
 
-        let reachableReport = SSHConnectionProbeReport(
+        let reachableReport = AirTTYProbeReport(
             ok: true,
             tcpConnectMs: 11,
+            jumpConnectMs: 0,
             sshHandshakeMs: 19,
             totalMs: 38,
             serverVersion: "SSH-2.0-OpenSSH_9.6p1",
@@ -331,23 +332,25 @@ enum SSHMonCLIRenderer {
             availableAuthMethods: ["publickey"],
             authenticated: true,
             remoteSystemSummary: "Linux 6.8 x86_64",
+            failedStage: "", error: "",
             stages: [
-                SSHConnectionProbeStage(name: "tcp", label: "TCP 连接", status: "ok", durationMs: 11, detail: "bastion-bj.prod.internal:2222"),
-                SSHConnectionProbeStage(name: "handshake", label: "SSH 握手", status: "ok", durationMs: 19, detail: "SSH-2.0-OpenSSH_9.6p1"),
-                SSHConnectionProbeStage(name: "auth", label: "跳板认证", status: "ok", durationMs: 8, detail: "用户 ops 认证通过")
+                AirTTYProbeStage(name: "tcp", label: "TCP 连接", status: "ok", durationMs: 11, detail: "bastion-bj.prod.internal:2222"),
+                AirTTYProbeStage(name: "handshake", label: "SSH 握手", status: "ok", durationMs: 19, detail: "SSH-2.0-OpenSSH_9.6p1"),
+                AirTTYProbeStage(name: "auth", label: "跳板认证", status: "ok", durationMs: 8, detail: "用户 ops 认证通过")
             ]
         )
         let failedSummary = "第 1 跳外层 TCP 连接超时 (2500ms)"
-        let failedReport = SSHConnectionProbeReport(
+        let failedReport = AirTTYProbeReport(
             ok: false,
-            tcpConnectMs: 2500,
+            tcpConnectMs: 2500, jumpConnectMs: 0, sshHandshakeMs: 0,
             totalMs: 2500,
-            failedStage: "tcp",
+            serverVersion: "", hostKeyAlgorithm: "", hostKeyFingerprint: "", availableAuthMethods: [],
+            authenticated: false, remoteSystemSummary: "", failedStage: "tcp",
             error: failedSummary,
             stages: [
-                SSHConnectionProbeStage(name: "tcp", label: "TCP 连接", status: "failed", durationMs: 2500, detail: "连接 jump-sh-dr.example.net:22 超时"),
-                SSHConnectionProbeStage(name: "handshake", label: "SSH 握手", status: "skipped", durationMs: 0, detail: ""),
-                SSHConnectionProbeStage(name: "auth", label: "跳板认证", status: "skipped", durationMs: 0, detail: "")
+                AirTTYProbeStage(name: "tcp", label: "TCP 连接", status: "failed", durationMs: 2500, detail: "连接 jump-sh-dr.example.net:22 超时"),
+                AirTTYProbeStage(name: "handshake", label: "SSH 握手", status: "skipped", durationMs: 0, detail: ""),
+                AirTTYProbeStage(name: "auth", label: "跳板认证", status: "skipped", durationMs: 0, detail: "")
             ]
         )
         model.jumpProbeStore.states[bjBastionID] = .reachable(rttMs: 38, report: reachableReport, testedAt: now)

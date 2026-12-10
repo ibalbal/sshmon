@@ -87,8 +87,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored let presenter: AuthenticationPresenter
     @ObservationIgnored let storedJumpHost: SSHJumpChannel?
     @ObservationIgnored let useSavedCredentialsProvider: () -> Bool
-    @ObservationIgnored let netdURLProvider: () -> URL?
-    @ObservationIgnored let meshControlSocketProvider: () -> String?
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
     @ObservationIgnored var _splitContainer: TerminalSplitContainer?
     @ObservationIgnored weak var owningSplitContainer: TerminalSplitContainer?
@@ -137,6 +135,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var sftpSessionProvider: (() -> SSHSFTPSession?)?
     @ObservationIgnored var ephemeralPortForwarder: ((Int, URL) async throws -> Int)?
     @ObservationIgnored var existingBoundLocalPortProvider: ((Int) -> Int?)?
+    @ObservationIgnored var onConnectionPhaseChange: (() -> Void)?
     @ObservationIgnored var onCleanupEphemeralPortForwards: (() -> Void)?
     @ObservationIgnored var crossServerSessionFactory: ((ServerDefinition, Int) -> SSHTerminalSession?)?
     @ObservationIgnored var onTerminalNotification: ((TerminalNotificationPayload) -> Void)?
@@ -162,8 +161,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         jumpHost: SSHJumpChannel? = nil,
         useSavedCredentials: @escaping () -> Bool = { true },
         connectionService: (any ConnectionService)? = nil,
-        netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
-        meshControlSocketProvider: @escaping () -> String? = { nil },
         ensureMeshDaemonReady: @escaping () async -> Bool = { true }
     ) {
         self.id = id
@@ -173,8 +170,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.presenter = presenter
         self.storedJumpHost = jumpHost
         self.useSavedCredentialsProvider = useSavedCredentials
-        self.netdURLProvider = netdURLProvider
-        self.meshControlSocketProvider = meshControlSocketProvider
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
         self.connectionDriver = TerminalConnectionDriver(service: connectionService)
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()

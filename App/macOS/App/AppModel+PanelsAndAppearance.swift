@@ -158,7 +158,6 @@ extension AppModel {
             usesSSHConfig: false,
             peerNodeID: node.id,
             isPeerSelfHost: false,
-            sshEngineMode: .native,
             peerRouteMode: .hostSSH
         )
     }

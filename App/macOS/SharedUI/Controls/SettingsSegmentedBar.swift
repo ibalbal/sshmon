@@ -52,24 +52,32 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
     }
 
     private let items: [(labelText: Text, value: Value)]
+    private let disabledOptions: Set<Value>
     @Binding var selection: Value
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.settingsCreationLayout) private var layout
 
-    init(options: [(label: LocalizedStringKey, value: Value)], selection: Binding<Value>) {
+    init(
+        options: [(label: LocalizedStringKey, value: Value)],
+        selection: Binding<Value>,
+        disabledOptions: Set<Value> = []
+    ) {
         self.items = options.map { (labelText: Text($0.label), value: $0.value) }
         self._selection = selection
+        self.disabledOptions = disabledOptions
     }
 
     @_disfavoredOverload
     init(options: [(label: String, value: Value)], selection: Binding<Value>) {
         self.items = options.map { (labelText: Text(LocalizedStringKey($0.label)), value: $0.value) }
         self._selection = selection
+        self.disabledOptions = []
     }
 
     init(verbatim options: [(label: String, value: Value)], selection: Binding<Value>) {
         self.items = options.map { (labelText: Text(verbatim: $0.label), value: $0.value) }
         self._selection = selection
+        self.disabledOptions = []
     }
 
     var body: some View {
@@ -88,6 +96,7 @@ struct SettingsSegmentedBar<Value: Hashable>: View {
                         }
                     }
                 }
+                .disabled(disabledOptions.contains(item.value))
             }
         }
         .padding(2.5)

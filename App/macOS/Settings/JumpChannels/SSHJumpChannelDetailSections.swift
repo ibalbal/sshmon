@@ -7,7 +7,7 @@ import SSHMonCore
 struct SSHJumpChannelIdentityTrustSection: View {
     let channel: SSHJumpChannel
     let linkedIdentity: SSHIdentityProfile?
-    let probeReport: SSHConnectionProbeReport?
+    let probeReport: AirTTYProbeReport?
     let onOpenIdentities: () -> Void
     let onEdit: () -> Void
 

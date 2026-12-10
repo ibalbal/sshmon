@@ -170,7 +170,7 @@ struct ServerEditorSheet: View {
             ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
         }
         if isPeerSelf, let peerID = draft.peerNodeID {
-            ServerPeerSelfInspectorCard(model: model, peerID: peerID, name: $draft.name)
+            ServerPeerSelfInspectorCard(model: model, peerID: peerID, draft: $draft)
         } else if editingExisting || creationStep == .setup {
             ServerInspectorRouteSection(
                 model: model, draft: $draft, password: password, invalidInput: invalidInput, pendingJumpChannel: pendingSavedJumpChannel,
@@ -288,7 +288,8 @@ struct ServerEditorSheet: View {
             return
         }
 
-        if let forwardError = server.portForwards.first(where: { $0.enabled && $0.validationMessage != nil })?.validationMessage {
+        if let forwardError = server.portForwards.lazy.filter(\.enabled)
+            .compactMap({ ServerInspectorPortForwardsSection.validationMessage(for: $0, meshPeer: isPeerSelf) }).first {
             ensureConnectionTab(); advancedExpanded = true; creationStep = .setup
             validation = "端口转发规则无效：\(forwardError)"; return
         }

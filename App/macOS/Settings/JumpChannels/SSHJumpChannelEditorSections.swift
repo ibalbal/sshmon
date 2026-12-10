@@ -5,7 +5,7 @@ import SSHMonSSHMac
 struct SSHJumpChannelConnectionTestRow: View {
     let testing: Bool
     let busy: Bool
-    let probeReport: SSHConnectionProbeReport?
+    let probeReport: AirTTYProbeReport?
     let probeError: String?
     let onTest: () -> Void
     let onStop: () -> Void
@@ -169,7 +169,7 @@ struct SSHJumpChannelTopologySection: View {
     let existing: Bool
     let boundCount: Int
     let testing: Bool
-    let probeReport: SSHConnectionProbeReport?
+    let probeReport: AirTTYProbeReport?
     let probeError: String?
     let onRunProbe: () -> Void
     let onCancelProbe: () -> Void
