@@ -25,7 +25,7 @@ struct AirTTYStreamFrame: Sendable {
     }
 
     func decode<Value: Decodable>(_ type: Value.Type) throws -> Value {
-        try AirTTYConnectionJSON.makeDecoder().decode(type, from: payload)
+        try AirTTYConnectionJSON.makeWireDecoder().decode(type, from: payload)
     }
 }
 

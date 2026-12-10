@@ -135,18 +135,10 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
             if Task.isCancelled || error is CancellationError { return .success(nil) }
             if await activity.stopped { return .success(nil) }
             let failure = AirTTYConnectionHTTP.connectionError(error)
-            switch error {
-            case AirTTYHTTPError.unexpectedEOF, is AirTTYSocketError:
-                await activity.streamEnded(failure: failure as? AirTTYConnError, transportInterrupted: true)
-            default:
-                await activity.streamEnded(failure: failure as? AirTTYConnError)
-            }
+            await activity.streamEnded(failure: failure as? AirTTYConnError)
             return .failure(failure)
         }
     }
-
-    var queuedInputBytes: Int { get async { await activity.queuedInputBytes } }
-    var wasTransportInterrupted: Bool { get async { await activity.wasTransportInterrupted } }
 
     func write(_ data: Data) async throws { try await activity.write(data) }
 
@@ -203,7 +195,7 @@ actor AirTTYPTYAttachments {
     private var bySession: [String: Attachment] = [:]
 
     func prepareResume(_ id: String) async {
-        if let attachment = bySession[id], await attachment.activity.hasPendingInput() {
+        if let attachment = bySession[id], !(await attachment.activity.stopped) {
             _ = await attachment.handle?.detach()
         }
     }
@@ -218,11 +210,18 @@ actor AirTTYPTYAttachments {
         if let id = handle.ptySessionID {
             bySession[id] = Attachment(handle: handle, activity: handle.activity)
         }
-        guard let previous, await previous.activity.hasPendingInput() else { return }
-        _ = await previous.handle?.detach()
+        guard let previous else { return }
         let same = handle.resumed && handle.ptySessionID == requestedID
         let pending = await previous.activity.relinquish(toSameSession: same)
-        try await handle.replay(pending)
+        guard same else { return }
+        do {
+            try await handle.replay(pending)
+            await previous.activity.finishTransfer(bytes: pending.count, sent: true)
+        } catch {
+            // The socket may have written a prefix. Replaying that prefix again is unsafe.
+            await previous.activity.finishTransfer(bytes: pending.count, sent: false)
+            throw error
+        }
     }
 
     func sessionLost(_ id: String) async {

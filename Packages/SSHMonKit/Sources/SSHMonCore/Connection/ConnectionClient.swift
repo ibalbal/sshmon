@@ -10,7 +10,9 @@ public final class ConnectionClient: ConnectionService, Sendable {
     public init(transport: any ConnectionTransport) {
         let http = AirTTYConnectionHTTP(transport: transport)
         self.http = http
-        self.events = ConnectionEventStore(http: http)
+        let events = ConnectionEventStore(http: http)
+        self.events = events
+        Task { await events.start() }
     }
 
     public var trust: any TrustService { self }
@@ -106,7 +108,6 @@ public final class ConnectionClient: ConnectionService, Sendable {
     }
 
     private func streamTicket(_ request: AirTTYTicketRequest) async throws -> AirTTYTicketResponse {
-        await events.start()
         return try await post("/ticket", request)
     }
 
@@ -117,7 +118,6 @@ public final class ConnectionClient: ConnectionService, Sendable {
         sessionID: String?,
         interactive: Bool
     ) async throws -> [AirTTYForwardStatus] {
-        if interactive { await events.start() }
         let request = AirTTYForwardsSyncRequest(
             serverID: serverID, target: target, rules: rules, sessionID: sessionID, interactive: interactive
         )
@@ -209,7 +209,6 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         timeoutSeconds: Int?,
         interactive: Bool
     ) async throws -> AirTTYProbeReport {
-        if interactive { await events.start() }
         return try await post(
             "/test", AirTTYTestRequest(
                 target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: interactive
@@ -231,7 +230,6 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         sessionID: String?,
         interactive: Bool
     ) async throws -> AirTTYDeployKeyResult {
-        if interactive { await events.start() }
         return try await post(
             "/deploy-key", AirTTYDeployKeyRequest(
                 target: target, publicKey: publicKey, sessionID: sessionID, interactive: interactive

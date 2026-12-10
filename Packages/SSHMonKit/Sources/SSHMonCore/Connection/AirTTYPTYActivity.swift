@@ -1,6 +1,12 @@
 import Foundation
 
 actor AirTTYPTYActivity {
+    private enum InputState {
+        case open
+        case awaitingReplacement
+        case closed
+    }
+
     private static let inputLimit = 64 * 1024
     private static let writeChunk = 32 * 1024
 
@@ -18,9 +24,8 @@ actor AirTTYPTYActivity {
     private var inputWaiters: [CheckedContinuation<Void, Never>] = []
     private var writeTail: Task<Void, any Error>?
     private var writeID = 0
-    private(set) var stopped = false
-    private(set) var wasTransportInterrupted = false
-    var queuedInputBytes: Int { pending.count }
+    private var inputState = InputState.open
+    var stopped: Bool { inputState != .open }
     private(set) var offset: UInt64
 
     init(
@@ -67,9 +72,12 @@ actor AirTTYPTYActivity {
         defer { endInput() }
         try Task.checkCancellation()
         sessionChanged(await events.observation(sessionID))
-        if isQueueing && !stopped {
+        if inputState == .awaitingReplacement || (inputState == .open && isQueueing) {
             let available = Self.inputLimit - pending.count
-            pending.append(data.prefix(available))
+            if available > 0 {
+                pending.append(data.prefix(available))
+                notices.yield(.queued(totalBytes: pending.count))
+            }
             if data.count > available {
                 notices.yield(.queueFull(rejectedBytes: data.count - available))
             }
@@ -102,28 +110,40 @@ actor AirTTYPTYActivity {
     }
 
     func relinquish(toSameSession: Bool) -> Data {
-        if !toSameSession { discardPending() }
+        inputState = .closed
+        guard toSameSession else {
+            discardPending()
+            notices.finish()
+            return Data()
+        }
         let bytes = pending
         pending = Data()
-        notices.finish()
         return bytes
     }
 
+    func finishTransfer(bytes: Int, sent: Bool) {
+        if bytes > 0 {
+            notices.yield(sent ? .flushed(bytes: bytes) : .discarded(bytes: bytes))
+        }
+        notices.finish()
+    }
+
     func beginStop(preservePending: Bool) -> Bool {
-        if !preservePending || pending.isEmpty {
+        let wasOpen = inputState == .open
+        if preservePending && canResume {
+            if wasOpen { inputState = .awaitingReplacement }
+        } else {
+            inputState = .closed
             discardPending()
             notices.finish()
         }
-        guard !stopped else { return false }
-        stopped = true
-        return true
+        return wasOpen
     }
 
-    func streamEnded(failure: AirTTYConnError? = nil, transportInterrupted: Bool = false) {
+    func streamEnded(failure: AirTTYConnError? = nil) {
         guard !stopped else { return }
         self.failure = failure
-        wasTransportInterrupted = transportInterrupted
-        _ = beginStop(preservePending: transportInterrupted && canResume && isQueueing)
+        _ = beginStop(preservePending: failure?.code == .daemonUnavailable)
     }
 
     func release() {

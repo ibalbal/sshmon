@@ -59,7 +59,7 @@ echo "=================================================================="
 mkdir -p "$ROOT/.build/spm-module-cache"
 CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
 SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache" \
-swift test --disable-sandbox \
+swift test --disable-sandbox --build-system native \
   --package-path "$ROOT/Packages/SSHMonKit" \
   --scratch-path "$ROOT/.build/spm-sshmonkit"
 

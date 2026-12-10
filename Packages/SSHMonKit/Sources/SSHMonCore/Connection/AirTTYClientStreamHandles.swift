@@ -161,7 +161,7 @@ final class AirTTYClientMonitor: MonitorHandle, Sendable {
         guard let line = String(data: data, encoding: .utf8), line.hasPrefix(prefix) else {
             throw AirTTYConnectionHTTP.protocolError("Invalid monitor line")
         }
-        let decoder = AirTTYConnectionJSON.makeDecoder()
+        let decoder = AirTTYConnectionJSON.makeWireDecoder()
         let payload = Data(data.dropFirst(prefix.utf8.count))
         switch try decoder.decode(Kind.self, from: payload).kind {
         case AirTTYConnectionWireConstants.monitorKindRoute:

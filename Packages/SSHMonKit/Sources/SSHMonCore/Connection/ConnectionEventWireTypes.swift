@@ -33,7 +33,7 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
     case state(AirTTYStateEvent)
 
     init(type: AirTTYSSEEventType, data: Data) throws {
-        let decoder = AirTTYConnectionJSON.makeDecoder()
+        let decoder = AirTTYConnectionJSON.makeWireDecoder()
         switch type {
         case .snapshot: self = .snapshot(try decoder.decode(AirTTYSnapshotBoundary.self, from: data))
         case .snapshotEnd: self = .snapshotEnd(try decoder.decode(AirTTYSnapshotBoundary.self, from: data))
