@@ -135,7 +135,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         )
         defer { controller.shutdown() }
 
-        controller.setBanner("上一轮残留提示", isError: true)
+        controller.setBanner("上一轮残留提示", isError: true, source: .operation)
 
         // Step 1: password with trailing CRLF is sanitized, succeeds Step 1, opens 2FA modal WITHOUT background error banner
         await controller.authenticate(
@@ -214,7 +214,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             Task { await model.shutdown() }
         }
 
-        mesh.setBanner("陈旧报错应在打开弹窗时清除", isError: true)
+        mesh.setBanner("陈旧报错应在打开弹窗时清除", isError: true, source: .operation)
         var didCloseSheet = false
 
         let window = NSWindow(

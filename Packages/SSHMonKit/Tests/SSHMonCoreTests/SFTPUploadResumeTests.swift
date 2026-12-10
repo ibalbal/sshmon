@@ -260,7 +260,7 @@ final class SFTPUploadResumeTests: XCTestCase {
             config: .init(maxWriteLength: 64 * 1024, stallAllWrites: true)
         )
         let sent = expectation(description: "server received write with no acknowledgement")
-        fs.lock.withLock { fs.onWrite = { sent.fulfill() } }
+        fs.lock.withLock { fs.onNextWrite = { sent.fulfill() } }
         let start = Date()
         let uploadTask = Task {
             try await client.uploadFile(localURL: localURL, remotePath: "/srv/small.bin")
@@ -342,7 +342,7 @@ final class SFTPUploadResumeTests: XCTestCase {
 
         // 1. Cancel with discardStagingOnCancel: false -> keeps staging file for later resume.
         let firstWrite = expectation(description: "staging written before cancellation")
-        fs.lock.withLock { fs.onWrite = { firstWrite.fulfill() } }
+        fs.lock.withLock { fs.onNextWrite = { firstWrite.fulfill() } }
         let task1 = Task {
             try await client.uploadFile(
                 localURL: localURL,
@@ -367,7 +367,7 @@ final class SFTPUploadResumeTests: XCTestCase {
 
         // 3. Cancel with discardStagingOnCancel: true -> removes `.airtty-up-*` immediately.
         let secondWrite = expectation(description: "staging written before cancellation and discard")
-        fs.lock.withLock { fs.onWrite = { secondWrite.fulfill() } }
+        fs.lock.withLock { fs.onNextWrite = { secondWrite.fulfill() } }
         let task2 = Task {
             try await client.uploadFile(
                 localURL: localURL,

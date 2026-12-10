@@ -193,7 +193,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         func sendCommand(_ command: String) {
             let bytes = Array((command + "\n").utf8)
             if let cb = terminal.inProcessCallbacks, cb.isRunning() {
-                cb.sendData(bytes)
+                cb.sendData(bytes, .interactive)
                 return
             }
             terminal.acceptsShellInput = true

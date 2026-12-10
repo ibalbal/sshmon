@@ -5,18 +5,63 @@ import XCTest
 final class SFTPDelayControllerTests: XCTestCase {
     private let block = 64 * 1_024
 
-    func testLowDelayGrowsWindowToTwoMiB() {
+    func testSlowStartDoublesWindowEachRoundTripUntilTwoMiB() {
+        let block = 32 * 1_024
         let clock = SFTPTestClock()
         var controller = AirTTYSFTPDelayController(now: { clock.now })
         XCTAssertEqual(controller.windowBytes(blockSize: block), block)
-        for _ in 0..<1_024 {
+        var responses = 0
+        for round in 1...6 {
+            let inFlight = controller.windowBytes(blockSize: block) / block
             let sentAt = clock.now
             clock.advance(milliseconds: 15)
-            controller.recordResponse(sentAt: sentAt, acknowledgedBytes: block, blockSize: block)
+            for _ in 0..<inFlight {
+                controller.recordResponse(sentAt: sentAt, acknowledgedBytes: block, blockSize: block)
+                responses += 1
+            }
+            XCTAssertEqual(controller.windowBytes(blockSize: block), block << round)
         }
+        XCTAssertEqual(controller.windowBytes(blockSize: block), 2 * 1_024 * 1_024)
+        XCTAssertEqual(responses, 63)
+
+        let sentAt = clock.now
+        clock.advance(milliseconds: 15)
+        controller.recordResponse(sentAt: sentAt, acknowledgedBytes: block, blockSize: block)
         XCTAssertEqual(controller.windowBytes(blockSize: block), 2 * 1_024 * 1_024)
         XCTAssertEqual(controller.baseDelayNanoseconds, 15_000_000)
         XCTAssertEqual(controller.queueDelayNanoseconds, 0)
+    }
+
+    func testHalfTargetEndsSlowStartForTheLifetimeOfTheChannel() {
+        let clock = SFTPTestClock()
+        var controller = AirTTYSFTPDelayController(now: { clock.now })
+
+        func respond(after milliseconds: UInt64) {
+            let sentAt = clock.now
+            clock.advance(milliseconds: milliseconds)
+            controller.recordResponse(sentAt: sentAt, acknowledgedBytes: block, blockSize: block)
+        }
+
+        respond(after: 10)
+        respond(after: 34)
+        XCTAssertEqual(controller.windowBytes(blockSize: block), 3 * block)
+
+        respond(after: 35)
+        XCTAssertEqual(controller.queueDelayNanoseconds, 25_000_000)
+        let atThreshold = Double(3 * block) + Double(block) / 6
+        XCTAssertEqual(controller.windowBytes(blockSize: block), Int(atThreshold))
+
+        respond(after: 10)
+        let belowThreshold = atThreshold + Double(block * block) / atThreshold
+        XCTAssertEqual(controller.windowBytes(blockSize: block), Int(belowThreshold))
+
+        respond(after: 1_000)
+        XCTAssertEqual(controller.windowBytes(blockSize: block), block)
+        clock.advance(milliseconds: 121_000)
+        respond(after: 10)
+        respond(after: 10)
+        XCTAssertEqual(controller.queueDelayNanoseconds, 0)
+        XCTAssertEqual(controller.windowBytes(blockSize: block), 2 * block + block / 2)
     }
 
     func testWindowShrinksAboveTargetAndStopsAtOneBlock() {

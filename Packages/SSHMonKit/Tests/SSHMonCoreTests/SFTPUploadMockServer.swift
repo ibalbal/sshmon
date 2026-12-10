@@ -32,7 +32,7 @@ final class SFTPUploadMockFS: @unchecked Sendable {
     var legacyRenameCalls: [(from: String, to: String)] = []
     var removeCalls: [String] = []
     var closedHandles = 0
-    var onWrite: (@Sendable () -> Void)?
+    var onNextWrite: (@Sendable () -> Void)?
 
     func resetTrace() {
         lock.withLock {
@@ -164,7 +164,9 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                     }
                     entry.data.replaceSubrange(Int(offset)..<end, with: chunk)
                     fs.entries[path] = entry
-                    return fs.onWrite
+                    let notify = fs.onNextWrite
+                    fs.onNextWrite = nil
+                    return notify
                 }
                 bytesWrittenThisSession += chunk.count
                 onWrite?()

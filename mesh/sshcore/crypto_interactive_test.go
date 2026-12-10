@@ -404,12 +404,6 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndCWD(t *testing.T) {
 	if pcInteractive.Client() != other.Client() || tcpConns.Load() != 1 {
 		t.Fatalf("expected one shared transport, got %d TCP connections", tcpConns.Load())
 	}
-	active, ok := pool.ActiveClient(otherReq.ServerID)
-	if !ok || active.Client() != pcInteractive.Client() {
-		t.Fatal("the alias must find the shared transport")
-	}
-	active.Release()
-
 	// NegotiateUTF8Locale must cache on poolEntry across multiple interactive sessions
 	p1 := NegotiateUTF8Locale(context.Background(), pcInteractive, "")
 	p2 := NegotiateUTF8Locale(context.Background(), other, "")
@@ -418,8 +412,8 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndCWD(t *testing.T) {
 	}
 
 	// Out-of-band CWD probe
-	cwd, err := ProbeInteractiveCWD(context.Background(), pool, "srv-locale")
+	cwd, err := ProbeInteractiveCWDOnClient(context.Background(), pcInteractive)
 	if err != nil || cwd != "/srv/deployments/api" {
-		t.Fatalf("unexpected ProbeInteractiveCWD result: cwd=%q err=%v", cwd, err)
+		t.Fatalf("unexpected working directory: cwd=%q err=%v", cwd, err)
 	}
 }

@@ -107,27 +107,14 @@ final class AgentDiscoveryTests: XCTestCase {
 
     func testDetectAllRunsParallelHandlesEnvNodeShebangAndConfigDirs() async throws {
         let home = try makeTempDir()
-        let markers = home.appendingPathComponent("markers")
-        try FileManager.default.createDirectory(at: markers, withIntermediateDirectories: true)
         let nvm22 = home.appendingPathComponent(".nvm/versions/node/v22.12.0/bin")
         let nvm20 = home.appendingPathComponent(".nvm/versions/node/v20.9.0/bin")
         let overrideBin = home.appendingPathComponent("override-bin")
 
-        func concurrentScript(tag: String, body: String) -> String {
-            """
-            #!/bin/sh
-            touch "\(markers.path)/active-\(tag)"
-            sleep 0.4
-            ls -1 "\(markers.path)"/active-* 2>/dev/null | wc -l | tr -d ' ' > "\(markers.path)/peak-\(tag)"
-            rm -f "\(markers.path)/active-\(tag)"
-            \(body)
-            """
-        }
-
         // Fake node + #!/usr/bin/env node claude in v22.12.0, older version in v20.9.0.
         try writeExecutable(
             at: nvm22.appendingPathComponent("node"),
-            content: concurrentScript(tag: "claude", body: "echo '2.1.337 (Claude Code)'")
+            content: "#!/bin/sh\necho '2.1.337 (Claude Code)'\n"
         )
         try writeExecutable(at: nvm22.appendingPathComponent("claude"), content: "#!/usr/bin/env node\nignored\n")
         try writeExecutable(at: nvm20.appendingPathComponent("claude"), content: "#!/bin/sh\necho '1.0.0'\n")
@@ -135,20 +122,20 @@ final class AgentDiscoveryTests: XCTestCase {
         // Fake agy in ~/.local/bin and fake codex/gemini/opencode in basePATH override so host brew doesn't interfere.
         try writeExecutable(
             at: home.appendingPathComponent(".local/bin/agy"),
-            content: concurrentScript(tag: "agy", body: "echo 'agy 2.0.5'")
+            content: "#!/bin/sh\necho 'agy 2.0.5'\n"
         )
         try writeExecutable(
             at: overrideBin.appendingPathComponent("codex"),
-            content: concurrentScript(tag: "codex", body: "echo 'WARNING: alias exists' >&2\necho 'codex-cli 0.169.0'")
+            content: "#!/bin/sh\necho 'WARNING: alias exists' >&2\necho 'codex-cli 0.169.0'\n"
         )
         try writeExecutable(
             at: overrideBin.appendingPathComponent("gemini"),
-            content: concurrentScript(tag: "gemini", body: "echo '0.68.0'")
+            content: "#!/bin/sh\necho '0.68.0'\n"
         )
         // Simulate non-zero crash printing runtime version to stderr -> must stay installed with nil version.
         try writeExecutable(
             at: overrideBin.appendingPathComponent("opencode"),
-            content: concurrentScript(tag: "opencode", body: "echo 'Bun v1.3.14 (crash)' >&2\nexit 1")
+            content: "#!/bin/sh\necho 'Bun v1.3.14 (crash)' >&2\nexit 1\n"
         )
 
         // Create select config directories.
@@ -157,21 +144,23 @@ final class AgentDiscoveryTests: XCTestCase {
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".config/opencode"), withIntermediateDirectories: true)
 
         let basePATH = "\(overrideBin.path):/usr/bin:/bin:/usr/sbin:/sbin"
+        let engines = ["claude", "codex", "gemini", "agy", "opencode"]
+        let barrier = AgentVersionProbeBarrier(count: engines.count)
         let detected = await LocalAgentDiscovery.detectAll(
             nodeID: "test-mac",
             basePATH: basePATH,
             homeDirectory: home,
             probeVersions: true,
             perBinaryTimeoutSeconds: 5.0
-        )
-
-        let peaks: [Int] = ["claude", "codex", "gemini", "agy", "opencode"].compactMap { tag in
-            let url = markers.appendingPathComponent("peak-\(tag)")
-            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-            return Int(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        ) { executable, arguments, environment, timeout in
+            await barrier.arrive(executable: executable)
+            try Task.checkCancellation()
+            return try await LocalAgentDiscovery.runVersion(executable, arguments, environment, timeout)
         }
-        XCTAssertGreaterThanOrEqual(peaks.max() ?? 0, 2, "Expected concurrent version probes, peaks=\(peaks)")
-        XCTAssertEqual(detected.map(\.engine), ["claude", "codex", "gemini", "agy", "opencode"])
+
+        let arrivals = await barrier.arrivals
+        XCTAssertEqual(arrivals.map { URL(fileURLWithPath: $0).lastPathComponent }.sorted(), engines.sorted())
+        XCTAssertEqual(detected.map(\.engine), engines)
 
         let byEngine = Dictionary(uniqueKeysWithValues: detected.map { ($0.engine, $0) })
         let claude = try XCTUnwrap(byEngine["claude"])
@@ -295,6 +284,26 @@ final class AgentDiscoveryTests: XCTestCase {
             LocalAgentDiscovery.extractSanitizedShellPATH(from: raw),
             "/opt/custom/bin:/usr/bin"
         )
+    }
+}
+
+private actor AgentVersionProbeBarrier {
+    private let count: Int
+    private var waiting: [AsyncStream<Void>.Continuation] = []
+    private(set) var arrivals: [String] = []
+
+    init(count: Int) { self.count = count }
+
+    func arrive(executable: String) async {
+        arrivals.append(executable)
+        let (release, signal) = AsyncStream<Void>.makeStream()
+        waiting.append(signal)
+        if arrivals.count >= count {
+            for waiter in waiting { waiter.finish() }
+            waiting.removeAll()
+        }
+        var iterator = release.makeAsyncIterator()
+        _ = await iterator.next()
     }
 }
 #endif

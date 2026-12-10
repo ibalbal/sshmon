@@ -1,7 +1,11 @@
 package sshcore
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,6 +49,44 @@ func TestSSHConnectionFingerprintIdentity(t *testing.T) {
 			scenario.update(&req)
 			if same := ConnectionFingerprint(req) == want; same != scenario.same {
 				t.Fatalf("same transport identity = %t, want %t", same, scenario.same)
+			}
+		})
+	}
+}
+
+func TestSSHConnectionFingerprintKeysCredentials(t *testing.T) {
+	base := ConnectionRequest{Host: "target.example", Username: "ops", IdentityAgent: "none"}
+	for _, scenario := range []struct {
+		name       string
+		credential *string
+	}{
+		{"password", &base.Password},
+		{"passphrase", &base.Passphrase},
+		{"private key", &base.PrivateKeyPEM},
+		{"certificate", &base.CertificatePEM},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			secret := "first " + scenario.name
+			*scenario.credential = secret
+			first := ConnectionFingerprint(base)
+			if got := ConnectionFingerprint(base); got != first {
+				t.Fatal("fingerprint changed for identical credentials")
+			}
+
+			*scenario.credential = "second " + scenario.name
+			if got := ConnectionFingerprint(base); got == first {
+				t.Fatal("different credentials returned the same fingerprint")
+			}
+			*scenario.credential = ""
+
+			sum := sha256.Sum256([]byte(secret))
+			if strings.Contains(first, secret) || strings.Contains(first, hex.EncodeToString(sum[:])) {
+				t.Fatal("fingerprint contains plaintext or an unkeyed digest")
+			}
+			mac := hmac.New(sha256.New, connectionFingerprintKey[:])
+			_, _ = mac.Write([]byte(secret))
+			if got := fingerprintDigest([]byte(secret)); !hmac.Equal(got[:], mac.Sum(nil)) {
+				t.Fatal("credential digest does not use HMAC-SHA256")
 			}
 		})
 	}

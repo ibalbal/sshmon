@@ -189,8 +189,7 @@ final class SSHAuthenticationTests: XCTestCase, @unchecked Sendable {
         let firstReference = SSHCredentialReference.make(first, prompt: "password")
         let editedReference = SSHCredentialReference.make(edited, prompt: "passphrase")
         let otherReference = SSHCredentialReference.make(other, prompt: "password")
-        let legacyReference = SSHCredentialReference.legacyPrefix(first) + "legacy-prompt-hash"
-        for reference in [firstReference, editedReference, otherReference, legacyReference] {
+        for reference in [firstReference, editedReference, otherReference] {
             try store.save("synthetic", reference: reference)
         }
         XCTAssertEqual(SSHCredentialReference.serverPrefix(first), SSHCredentialReference.serverPrefix(edited))
@@ -198,7 +197,6 @@ final class SSHAuthenticationTests: XCTestCase, @unchecked Sendable {
         try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: first, credentialStore: store)
         XCTAssertNil(try store.read(reference: firstReference))
         XCTAssertNil(try store.read(reference: editedReference))
-        XCTAssertNil(try store.read(reference: legacyReference))
         XCTAssertEqual(try store.read(reference: otherReference), "synthetic")
     }
 

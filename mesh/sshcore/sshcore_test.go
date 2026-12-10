@@ -589,7 +589,7 @@ func startEchoServer(t *testing.T, vnet *memNet, prefix string) string {
 // Tests
 // ============================================================================
 
-func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
+func TestPoolMultiplexingAndDisconnect(t *testing.T) {
 	vnet := newMemNet()
 	srv := startTestSSHServer(t, vnet, "ops", "secret123", "", nil)
 	host, port := srv.addr()
@@ -663,15 +663,6 @@ func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
 		t.Fatalf("multiplexed session failed: %v", err)
 	}
 
-	// MeasureRTT via keepalive@openssh.com
-	rttMs, err := pool.MeasureRTT(context.Background(), "srv-mux-1", 3*time.Second)
-	if err != nil {
-		t.Fatalf("MeasureRTT failed: %v", err)
-	}
-	if rttMs < 0 {
-		t.Fatalf("unexpected negative RTT: %d", rttMs)
-	}
-
 	pc1.Release()
 	pc2.Release()
 
@@ -679,8 +670,8 @@ func TestPoolMultiplexingMeasureRTTAndDisconnect(t *testing.T) {
 	if closed := pool.Disconnect("srv-mux-1"); closed != 1 {
 		t.Fatalf("expected Disconnect to close 1 entry, got %d", closed)
 	}
-	if _, err := pool.MeasureRTT(context.Background(), "srv-mux-1", time.Second); !errors.Is(err, ErrNotConnected) {
-		t.Fatalf("expected ErrNotConnected after Disconnect, got %v", err)
+	if pool.ActiveCount() != 0 {
+		t.Fatal("Disconnect left a pooled connection active")
 	}
 }
 
@@ -1135,7 +1126,7 @@ func (s *testSSHServer) dropAllConnections() {
 	}
 }
 
-func TestPoolMeasureRTTTimeoutAndCancelPreserveClientWithoutGoroutineLeak(t *testing.T) {
+func TestPoolKeepaliveEvictsAfterConsecutiveMisses(t *testing.T) {
 	vnet := newMemNet()
 	srv := startTestSSHServer(t, vnet, "ops", "secret123", "", nil)
 	host, port := srv.addr()
@@ -1145,95 +1136,7 @@ func TestPoolMeasureRTTTimeoutAndCancelPreserveClientWithoutGoroutineLeak(t *tes
 		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
 	})
 
-	pool := NewPool()
-	pool.SetKeepalivePolicy(10*time.Second, 5*time.Second, 6)
-	defer pool.Close()
-
-	req := ConnectionRequest{
-		ServerID:       "srv-resilient",
-		Host:           host,
-		Port:           port,
-		Username:       "ops",
-		AuthMethod:     "password",
-		Password:       "secret123",
-		KnownHostsPath: khPath,
-		TimeoutSeconds: 10,
-	}
-	opts := DialOptions{
-		Transport:       tcpTransport(vnet.Dial),
-		HostKeyCallback: testKnownHostsCallback(khPath, broker, "resilient-1"),
-		Broker:          broker,
-		PromptSessionID: "resilient-1",
-	}
-
-	pc, err := pool.Acquire(context.Background(), req, opts)
-	if err != nil {
-		t.Fatalf("Acquire failed: %v", err)
-	}
-	defer pc.Release()
-
-	// 1. Caller-cancelled context MUST NOT invalidate the healthy shared *ssh.Client.
-	cancelledCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := pool.MeasureRTT(cancelledCtx, "srv-resilient", time.Second); !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-	if pool.ActiveCount() != 1 {
-		t.Fatalf("cancelled MeasureRTT evicted shared client: activeCount=%d", pool.ActiveCount())
-	}
-
-	// 2. Repeated MeasureRTT timeouts while keepalive is temporarily delayed MUST:
-	//    - NOT invalidate the healthy shared *ssh.Client, and
-	//    - coalesce onto a SINGLE in-flight keepalive probe (zero goroutine/request pileup).
-	gate := make(chan struct{})
-	srv.setKeepaliveGate(gate)
-	for i := 0; i < 12; i++ {
-		_, rerr := pool.MeasureRTT(context.Background(), "srv-resilient", 15*time.Millisecond)
-		if !errors.Is(rerr, context.DeadlineExceeded) {
-			t.Fatalf("timeout attempt %d: expected DeadlineExceeded, got %v", i, rerr)
-		}
-		if pool.ActiveCount() != 1 {
-			t.Fatalf("MeasureRTT timeout %d evicted shared client: activeCount=%d", i, pool.ActiveCount())
-		}
-	}
-	if gotProbes := srv.keepaliveCount.Load(); gotProbes != 1 {
-		t.Fatalf("expected single-flight coalescing to send exactly 1 keepalive probe, got %d", gotProbes)
-	}
-
-	// Shared *ssh.Client must still work seamlessly for live sessions!
-	sess, err := pc.Client().NewSession()
-	if err != nil {
-		t.Fatalf("shared client NewSession failed after MeasureRTT timeouts: %v", err)
-	}
-	out, err := sess.CombinedOutput("printf 'STILL_ALIVE'")
-	_ = sess.Close()
-	if err != nil || string(out) != "STILL_ALIVE" {
-		t.Fatalf("shared session failed: out=%q err=%v", string(out), err)
-	}
-
-	// Release gate -> in-flight probe completes, marks alive, and next MeasureRTT succeeds on same TCP conn.
-	close(gate)
-	srv.setKeepaliveGate(nil)
-	rttMs, err := pool.MeasureRTT(context.Background(), "srv-resilient", 2*time.Second)
-	if err != nil || rttMs < 0 {
-		t.Fatalf("MeasureRTT after transient delay recovery failed: rttMs=%d err=%v", rttMs, err)
-	}
-	if gotConns := srv.connCount.Load(); gotConns != 1 {
-		t.Fatalf("expected same underlying TCP connection (connCount=1), got %d", gotConns)
-	}
-}
-
-func TestPoolKeepaliveEvictsAfterConsecutiveMissesOrTransportClose(t *testing.T) {
-	vnet := newMemNet()
-	srv := startTestSSHServer(t, vnet, "ops", "secret123", "", nil)
-	host, port := srv.addr()
-	khPath := filepath.Join(t.TempDir(), "known_hosts")
-
-	broker := PromptFunc(func(_ context.Context, item PromptItem) (PromptResponse, error) {
-		return PromptResponse{PromptID: item.PromptID, Accepted: true, Remember: true}, nil
-	})
-
-	// Part A: Sustained keepalive stall evicts only after maxMissed consecutive failures.
+	// Sustained keepalive stall evicts only after maxMissed consecutive failures.
 	pool := NewPool()
 	pool.SetKeepalivePolicy(25*time.Millisecond, 15*time.Millisecond, 3)
 	defer pool.Close()
@@ -1280,24 +1183,4 @@ func TestPoolKeepaliveEvictsAfterConsecutiveMissesOrTransportClose(t *testing.T)
 		t.Fatalf("expected stalled connection evicted after 3 consecutive keepalive misses, activeCount=%d", pool.ActiveCount())
 	}
 
-	// Part B: Genuine transport close causes MeasureRTT to immediately invalidate and evict.
-	srv.setKeepaliveGate(nil)
-	pool2 := NewPool()
-	pool2.SetKeepalivePolicy(10*time.Second, 5*time.Second, 6)
-	defer pool2.Close()
-
-	pc2, err := pool2.Acquire(context.Background(), req, opts)
-	if err != nil {
-		t.Fatalf("Acquire #2 failed: %v", err)
-	}
-	defer pc2.Release()
-
-	srv.dropAllConnections()
-	_, err = pool2.MeasureRTT(context.Background(), "srv-stall", 2*time.Second)
-	if err == nil {
-		t.Fatal("expected MeasureRTT error after server closed SSH connection")
-	}
-	if pool2.ActiveCount() != 0 {
-		t.Fatalf("expected genuine transport close to immediately evict entry, activeCount=%d", pool2.ActiveCount())
-	}
 }

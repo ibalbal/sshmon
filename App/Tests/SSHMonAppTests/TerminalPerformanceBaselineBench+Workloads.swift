@@ -350,7 +350,7 @@ extension TerminalPerformanceBaselineBench {
         vsyncC.stop()
         for s in sessionsC {
             if let cb = s.terminal.inProcessCallbacks, cb.isRunning() {
-                cb.sendData([0x03])
+                cb.sendData([0x03], .interactive)
             } else {
                 s.terminal.send(source: s.terminal, data: [0x03][...])
             }

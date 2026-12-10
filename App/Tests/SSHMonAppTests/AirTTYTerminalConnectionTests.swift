@@ -54,6 +54,121 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         XCTAssertEqual(service.openedPTYRequests.count, 1)
     }
 
+    func testShellStartupSendsQueuedCommandAfterOSC133PromptRenders() async throws {
+        for marker in ["A", "B"] {
+            let service = FakeConnectionService(defaultRoute: route)
+            let session = makeTerminal(service)
+            defer { session.stop() }
+            session.shellIntegrationAutoInject = true
+            session.persistentSessionMode = .off
+            session.sendSinglePaneShellCommand("echo \(marker)")
+            let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
+            let (writes, receipt) = AsyncStream<Data>.makeStream()
+            handle.setWriteAction { receipt.yield($0) }
+            let prompt = "ready-\(marker)$ "
+            session.terminal.outgoingDataObserver = { [weak session] _ in
+                guard let session else { return }
+                XCTAssertTrue(self.terminalText(of: session).contains(prompt))
+                XCTAssertTrue(session.hasReceivedNativeOSC133)
+            }
+
+            XCTAssertTrue(handle.writtenData.isEmpty)
+            handle.emitOutput("\u{1b}]133;\(marker)\u{07}\(prompt)")
+            let sent = try await nextAirTTYTestEvent(writes, "command after OSC 133 \(marker)")
+            XCTAssertEqual(sent, Data("echo \(marker)\r".utf8))
+            XCTAssertFalse(session.hasInjectedShellIntegration)
+        }
+    }
+
+    func testShellStartupUsesFirstUnmarkedOutputAndRunsOnce() async throws {
+        let service = FakeConnectionService(defaultRoute: route)
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        session.shellIntegrationAutoInject = true
+        session.persistentSessionMode = .off
+        session.sendSinglePaneShellCommand("pwd")
+        let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let (writes, receipt) = AsyncStream<Data>.makeStream()
+        handle.setWriteAction { receipt.yield($0) }
+        session.terminal.outgoingDataObserver = { [weak session] _ in
+            guard let session else { return }
+            XCTAssertTrue(self.terminalText(of: session).contains("plain-prompt$"))
+        }
+
+        XCTAssertTrue(handle.writtenData.isEmpty)
+        handle.emitOutput("plain-prompt$ ")
+        let hook = try await nextAirTTYTestEvent(writes, "hook after first output")
+        let command = try await nextAirTTYTestEvent(writes, "command after hook")
+        XCTAssertEqual(hook, shellIntegrationHook)
+        XCTAssertEqual(command, Data("pwd\r".utf8))
+
+        let rendered = observeAirTTYTerminalOutput(session.terminal, containing: "more-output")
+        handle.emitOutput("\r\nmore-output")
+        try await nextAirTTYTestEvent(rendered, "second output block")
+        let lastInput = Data("input fence".utf8)
+        session.terminal.sendSessionBytes(Array(lastInput))
+        let nextWrite = try await nextAirTTYTestEvent(writes, "typed input after second output")
+        XCTAssertEqual(nextWrite, lastInput)
+        XCTAssertEqual(handle.writtenData, [hook, command, lastInput])
+    }
+
+    func testReplacementShellDiscardsOldReadinessAndItsPendingWrite() async throws {
+        let service = FakeConnectionService(defaultRoute: route)
+        let session = makeTerminal(service)
+        defer { session.stop() }
+        session.shellIntegrationAutoInject = true
+        session.persistentSessionMode = .off
+        await service.emitLink(.up(epoch: "before"))
+        session.sendSinglePaneShellCommand("old-shell-command")
+        let old = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let oldGeneration = session.connectionDriver.generation
+
+        let (blocked, blockedSignal) = AsyncStream<Void>.makeStream()
+        let (release, releaseSignal) = AsyncStream<Void>.makeStream()
+        defer { releaseSignal.finish() }
+        old.setWriteAction { _ in
+            blockedSignal.yield(())
+            var gate = release.makeAsyncIterator()
+            _ = await gate.next()
+        }
+        session.terminal.sendSessionBytes(Array("old writer".utf8))
+        try await nextAirTTYTestEvent(blocked, "old input writer suspended")
+
+        let (startup, startupSignal) = AsyncStream<Data>.makeStream()
+        session.terminal.outgoingDataObserver = { startupSignal.yield(Data($0)) }
+        old.emitOutput("\u{1b}]133;A\u{07}old-prompt$ ")
+        let queued = try await nextAirTTYTestEvent(startup, "old shell startup queued behind its writer")
+        XCTAssertEqual(queued, Data("old-shell-command\r".utf8))
+        session.terminal.outgoingDataObserver = nil
+
+        try await beginDaemonOutage(session, using: service, handle: old)
+        service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "Session ended"), for: .openPTY)
+        await service.emitLink(.up(epoch: "after"))
+        let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "replacement PTY")
+        try await waitForAirTTYTerminalState("replacement attached") {
+            session.status == .connected && session.connectionDriver.attached?.replacedSession == true
+        }
+        XCTAssertNotEqual(replacement.sessionID, old.sessionID)
+        XCTAssertNotEqual(session.connectionDriver.generation, oldGeneration)
+
+        session.receiveAttachedOutput(Data("\u{1b}]133;B\u{07}stale-prompt".utf8), generation: oldGeneration)
+        XCTAssertFalse(terminalText(of: session).contains("stale-prompt"))
+        XCTAssertFalse(session.hasReceivedNativeOSC133)
+        XCTAssertFalse(session.hasInjectedShellIntegration)
+        XCTAssertTrue(replacement.writtenData.isEmpty)
+
+        let (writes, receipt) = AsyncStream<Data>.makeStream()
+        replacement.setWriteAction { receipt.yield($0) }
+        releaseSignal.finish()
+        session.sendSinglePaneShellCommand("new-shell-command")
+        replacement.emitOutput("\r\nnew-prompt$ ")
+        let hook = try await nextAirTTYTestEvent(writes, "replacement shell hook")
+        let command = try await nextAirTTYTestEvent(writes, "replacement shell command")
+        XCTAssertEqual(hook, shellIntegrationHook)
+        XCTAssertEqual(command, Data("new-shell-command\r".utf8))
+        XCTAssertEqual(replacement.writtenData, [hook, command])
+    }
+
     func testDisconnectedStatesStartNewPTYAndFirstConnectionCannotReconnect() async throws {
         let statuses: [SSHTerminalSession.Status] = [.idle, .ended, .failed]
         for status in statuses {
@@ -259,6 +374,10 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
 
     private var daemonUnavailable: AirTTYConnError {
         AirTTYConnError(code: .daemonUnavailable, message: "Transport lost", retryable: true, stage: .channel)
+    }
+
+    private var shellIntegrationHook: Data {
+        Data((TerminalShellIntegration.buildZeroInvasionBootstrapCommand() + "\r").utf8)
     }
 
     private func beginDaemonOutage(

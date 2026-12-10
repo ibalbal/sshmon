@@ -66,6 +66,36 @@ func TestPoolEvictIdleOnlyEvictsUnreferenced(t *testing.T) {
 	}
 }
 
+func TestPoolActiveClientWithFingerprintUsesExactIdentity(t *testing.T) {
+	vnet := newMemNet()
+	host, port := startTestSSHServer(t, vnet, "ops", "pw", "", nil).addr()
+	pool := NewPool()
+	t.Cleanup(pool.Close)
+	opts := DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: acceptAnyHostKey}
+	base := ConnectionRequest{ServerID: "record", Host: host, Port: port, Username: "ops", Password: "pw"}
+	second := base
+	second.Passphrase = "distinct identity"
+	firstClient := mustAcquire(t, pool, base, opts)
+	defer firstClient.Release()
+	secondClient := mustAcquire(t, pool, second, opts)
+	defer secondClient.Release()
+
+	if candidate, ok := pool.activeClientWithFingerprint(""); ok {
+		candidate.Release()
+		t.Fatal("an absent fingerprint selected a connection")
+	}
+
+	second.ServerID = "unindexed alias"
+	match, ok := pool.activeClientWithFingerprint(ConnectionFingerprint(second))
+	if !ok {
+		t.Fatal("the requested identity was not found")
+	}
+	defer match.Release()
+	if match.Client() != secondClient.Client() || match.Client() == firstClient.Client() {
+		t.Fatal("lookup selected a connection with different credentials")
+	}
+}
+
 func TestPoolMaxConcurrentHandshakesPerServer(t *testing.T) {
 	vnet := newMemNet()
 	host, port := startTestSSHServer(t, vnet, "ops", "pw", "", nil).addr()

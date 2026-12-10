@@ -270,6 +270,31 @@ func TestHTTPPreferencesAndEnvironmentGoldens(t *testing.T) {
 	}
 }
 
+func TestHTTPEnvironmentDispatchesEachEventOnce(t *testing.T) {
+	meshRefreshes := 0
+	s := newHTTPContractService(t, Hooks{RefreshMeshNetwork: func() { meshRefreshes++ }})
+	for _, tc := range []struct {
+		event    conn.EnvEvent
+		sleeping bool
+		wakes    uint64
+		mesh     int
+	}{
+		{conn.EnvSleep, true, 0, 0},
+		{conn.EnvWake, false, 1, 1},
+		{conn.EnvNetworkChanged, false, 2, 2},
+	} {
+		body := marshalHTTPFixture(t, conn.EnvironmentRequest{Event: tc.event})
+		resp := requestHTTP(t, s, http.MethodPost, "environment", body)
+		if resp.Code != http.StatusNoContent {
+			t.Fatalf("%s: HTTP %d %s", tc.event, resp.Code, resp.Body)
+		}
+		if sleeping, wakes, _ := s.lifecycle.EnvState(); sleeping != tc.sleeping || wakes != tc.wakes || meshRefreshes != tc.mesh {
+			t.Fatalf("%s: sleeping=%v, Lifecycle sequence=%d, Mesh refreshes=%d; want %v, %d, %d",
+				tc.event, sleeping, wakes, meshRefreshes, tc.sleeping, tc.wakes, tc.mesh)
+		}
+	}
+}
+
 func prepareHTTPPrompt(t *testing.T, s *Service, p conn.Prompt) <-chan conn.PromptAnswer {
 	t.Helper()
 	published, unsub := subscribeTestPrompts(s.prompts)
