@@ -4,7 +4,7 @@ import Observation
 import SSHMonCore
 
 extension SSHTerminalSession {
-    enum Status { case idle, preview, connecting, connected, ended, failed }
+    enum Status { case idle, preview, connecting, daemonRestarting, connected, ended, failed }
 
     enum TabActivityState: Equatable, Sendable {
         case unstarted

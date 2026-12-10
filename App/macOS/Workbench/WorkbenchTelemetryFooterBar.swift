@@ -135,7 +135,7 @@ struct WorkbenchTelemetryFooterBar: View {
         if let pane = focusedRemotePane {
             switch pane.tabState.status {
             case .connected, .preview: return pane.isRelayFallback ? MonitorColor.copper : MonitorColor.mint
-            case .connecting: return MonitorColor.copper
+            case .connecting, .daemonRestarting: return MonitorColor.copper
             case .failed, .ended: return MonitorColor.coral
             case .idle: return node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary
             }
@@ -157,6 +157,7 @@ struct WorkbenchTelemetryFooterBar: View {
         if let pane = focusedRemotePane {
             switch pane.tabState.status {
             case .connecting: return "连接中…"
+            case .daemonRestarting: return AppLanguageStore.shared.tr("连接服务重启中…")
             case .failed: return "连接失败"
             case .ended: return "已断开"
             case .connected, .preview, .idle:

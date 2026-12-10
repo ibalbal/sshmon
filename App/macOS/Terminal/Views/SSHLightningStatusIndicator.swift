@@ -26,7 +26,7 @@ struct SSHLightningStatusIndicator: View {
 
     private var iconName: String {
         switch tabState.status {
-        case .connected, .connecting, .preview:
+        case .connected, .connecting, .daemonRestarting, .preview:
             return "bolt.fill"
         case .ended, .failed:
             return "bolt.slash.fill"
@@ -40,7 +40,7 @@ struct SSHLightningStatusIndicator: View {
         if isAbnormal { return .red }
         switch tabState.status {
         case .connected, .preview: return mint
-        case .connecting: return .orange
+        case .connecting, .daemonRestarting: return .orange
         case .failed, .ended: return .red
         case .idle: return secondary.opacity(0.45)
         }

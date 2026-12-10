@@ -9,6 +9,18 @@ final class TerminalConnectionDriver {
         case size(TerminalSize)
     }
 
+    private struct Opening {
+        let target: AirTTYTarget
+        let size: TerminalSize
+        let focusOnConnect: Bool
+    }
+
+    private enum OpenSignal: Sendable {
+        case open
+        case tryNow
+        case linkReady(UInt64)
+    }
+
     let service: (any ConnectionService)?
     private(set) var generation = UUID()
     private(set) var handle: (any PTYHandle)?
@@ -20,7 +32,10 @@ final class TerminalConnectionDriver {
     private var inputTask: Task<Void, Never>?
     private var inputs: AsyncStream<Input>.Continuation?
     private var closeTask: Task<Void, Never>?
-    private var resume: AirTTYPTYResume?
+    private var daemonLinkTask: Task<Void, Never>?
+    private var daemonLink: AirTTYDaemonLink = .down
+    private var readyVersion: UInt64 = 0
+    private var openSignals: AsyncStream<OpenSignal>.Continuation?
 
     init(service: (any ConnectionService)?) {
         self.service = service
@@ -28,6 +43,7 @@ final class TerminalConnectionDriver {
 
     deinit {
         openTask?.cancel()
+        daemonLinkTask?.cancel()
         outputTask?.cancel()
         stateTask?.cancel()
         noticeTask?.cancel()
@@ -40,7 +56,25 @@ final class TerminalConnectionDriver {
         _ target: AirTTYTarget,
         size: TerminalSize,
         for session: SSHTerminalSession,
-        focusOnConnect: Bool
+        focusOnConnect: Bool,
+        replacing previous: (any PTYHandle)?
+    ) {
+        generation = UUID()
+        openTask?.cancel()
+        daemonLinkTask?.cancel()
+        daemonLinkTask = nil
+        stateTask?.cancel()
+        startOpening(
+            Opening(target: target, size: size, focusOnConnect: focusOnConnect),
+            for: session, replacing: previous, failedReadyVersion: nil
+        )
+    }
+
+    private func startOpening(
+        _ opening: Opening,
+        for session: SSHTerminalSession,
+        replacing previous: (any PTYHandle)?,
+        failedReadyVersion: UInt64?
     ) {
         guard let service else {
             session.finishConnection(error: AirTTYConnError(
@@ -49,56 +83,110 @@ final class TerminalConnectionDriver {
             return
         }
 
-        let generation = UUID()
-        self.generation = generation
-        let previousHandle = handle
+        let generation = self.generation
         let previousOutput = outputTask
         let previousNotices = noticeTask
-        let previousInput = inputTask
         let previousClose = closeTask
-        stateTask?.cancel()
-        inputs?.finish()
-
+        let (signals, sendSignal) = AsyncStream<OpenSignal>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        openSignals = sendSignal
         openTask = Task { [weak self, weak session] in
             defer {
-                if self?.generation == generation { self?.openTask = nil }
+                sendSignal.finish()
+                if self?.generation == generation {
+                    self?.openSignals = nil
+                    self?.openTask = nil
+                }
             }
             await previousClose?.value
-            var resume = self?.resume
-            if let previousHandle, let id = previousHandle.ptySessionID, resume == nil {
-                // Detach has its own bounded socket shutdown and wakes a blocked write.
-                let offset = await previousHandle.detach()
-                previousInput?.cancel()
-                await previousOutput?.value
-                resume = AirTTYPTYResume(ptySessionID: id, resumeOffset: offset)
-            }
             guard !Task.isCancelled, self?.generation == generation else { return }
-            self?.resume = resume
+            await self?.observeDaemonLink(service.events, generation: generation)
 
-            do {
-                let next = try await service.openPTY(target, size: size, term: "xterm-256color", resume: resume)
-                guard !Task.isCancelled, let self, let session, self.generation == generation else {
-                    await next.close()
-                    return
+            var lastAttemptedVersion = failedReadyVersion
+            if let failedReadyVersion {
+                if let self, case .up = self.daemonLink, self.readyVersion != failedReadyVersion {
+                    sendSignal.yield(.linkReady(self.readyVersion))
                 }
-                // A replacement settles input queued on the previous attachment. Its notice
-                // must reach the pane before the new attachment starts reporting notices.
-                await previousNotices?.value
-                guard !Task.isCancelled, self.generation == generation else {
-                    await next.close()
-                    return
+            } else {
+                sendSignal.yield(.open)
+            }
+
+            var pendingDetach = previous
+            var resume: AirTTYPTYResume?
+            var reportsNewSession = failedReadyVersion != nil && previous != nil
+
+            for await signal in signals {
+                guard !Task.isCancelled, self?.generation == generation, let session else { return }
+                if case .linkReady(let version) = signal {
+                    guard let self, case .up = self.daemonLink,
+                          version == self.readyVersion, version != lastAttemptedVersion else { continue }
                 }
-                self.resume = nil
-                self.bind(next, to: session, events: service.events, focusOnConnect: focusOnConnect)
-            } catch {
-                guard !Task.isCancelled, let self, let session, self.generation == generation else { return }
-                if (error as? AirTTYConnError)?.code == .sessionNotFound {
+                if let old = pendingDetach {
+                    pendingDetach = nil
+                    if let id = old.ptySessionID {
+                        resume = AirTTYPTYResume(ptySessionID: id, resumeOffset: await old.detach())
+                    } else {
+                        await old.close()
+                    }
+                    await previousOutput?.value
+                }
+                guard !Task.isCancelled, self?.generation == generation, let attemptedVersion = self?.readyVersion else { return }
+                // Remember which ready event this attempt used even if SSE recovers while it is opening.
+                lastAttemptedVersion = attemptedVersion
+
+                do {
+                    let size = session.status == .daemonRestarting ? session.currentPTYSize : opening.size
+                    let next = try await service.openPTY(
+                        opening.target, size: size, term: "xterm-256color", resume: resume
+                    )
                     await previousNotices?.value
-                    guard !Task.isCancelled, self.generation == generation else { return }
-                    self.resume = nil
-                    self.handle = nil
+                    guard !Task.isCancelled, let self, self.generation == generation else {
+                        await next.close()
+                        return
+                    }
+                    if reportsNewSession && (resume == nil || !next.resumed || next.ptySessionID != resume?.ptySessionID) {
+                        session.reportReplacementShell()
+                    }
+                    if session.status == .daemonRestarting { session.status = .connecting }
+                    self.bind(next, to: session, opening: opening, events: service.events, readyVersion: attemptedVersion)
+                    return
+                } catch let error as AirTTYConnError where error.code == .sessionNotFound && resume != nil {
+                    guard !Task.isCancelled, self?.generation == generation else { return }
+                    resume = nil
+                    session.terminal.acceptsShellInput = false
+                    reportsNewSession = true
+                    sendSignal.yield(.open)
+                } catch let error as AirTTYConnError where error.code == .daemonUnavailable {
+                    guard !Task.isCancelled, self?.generation == generation else { return }
+                    reportsNewSession = previous != nil
+                    session.beginDaemonRestart()
+                    if case .tryNow = signal { session.reportReconnectFailure(error) }
+                } catch {
+                    guard !Task.isCancelled, self?.generation == generation else { return }
+                    await previous?.close()
+                    await previousNotices?.value
+                    guard !Task.isCancelled, let self, self.generation == generation else { return }
+                    self.endAttachment()
+                    session.finishConnection(error: error)
+                    return
                 }
-                session.finishConnection(error: error)
+            }
+        }
+    }
+
+    private func observeDaemonLink(_ events: ConnectionEventStore, generation: UUID) async {
+        guard daemonLinkTask == nil else { return }
+        var updates = await events.updates().makeAsyncIterator()
+        guard let initial = await updates.next(isolation: MainActor.shared), !Task.isCancelled, self.generation == generation else { return }
+        daemonLink = initial.link
+        daemonLinkTask = Task { [weak self] in
+            while let update = await updates.next(isolation: MainActor.shared) {
+                guard !Task.isCancelled, let self, self.generation == generation else { return }
+                guard self.daemonLink != update.link else { continue }
+                self.daemonLink = update.link
+                if case .up = update.link {
+                    self.readyVersion &+= 1
+                    self.openSignals?.yield(.linkReady(self.readyVersion))
+                }
             }
         }
     }
@@ -106,42 +194,42 @@ final class TerminalConnectionDriver {
     private func bind(
         _ handle: any PTYHandle,
         to session: SSHTerminalSession,
+        opening: Opening,
         events: ConnectionEventStore,
-        focusOnConnect: Bool
+        readyVersion: UInt64
     ) {
+        inputs?.finish()
+        inputTask?.cancel()
         self.handle = handle
         let generation = self.generation
+        let attachmentID = handle.clientInstanceID
         let (stream, inputs) = AsyncStream.makeStream(of: Input.self)
         self.inputs = inputs
         session.terminal.inProcessCallbacks = .init(
-            isRunning: { [weak self] in self?.generation == generation && self?.inputs != nil },
+            isRunning: { [weak self] in self?.handle?.clientInstanceID == attachmentID && self?.inputs != nil },
             sendData: { inputs.yield(.bytes(Data($0))) },
             resize: { inputs.yield(.size(TerminalSize(cols: $0, rows: $1))) },
             terminate: { [weak self] in self?.close() }
         )
-        inputTask = Task { [weak self, weak session] in
+        inputTask = Task { [weak self] in
             for await input in stream {
-                guard !Task.isCancelled, self?.handle?.sessionID == handle.sessionID else { return }
+                guard !Task.isCancelled, self?.handle?.clientInstanceID == attachmentID else { return }
                 do {
                     switch input {
                     case .bytes(let bytes):
                         try await handle.write(bytes)
-                        let queued = await handle.queuedInputBytes
-                        if self?.handle?.sessionID == handle.sessionID { session?.queuedInputBytes = queued }
                     case .size(let size):
                         try await handle.resize(size)
                     }
                 } catch {
-                    // The read side delivers the authoritative terminal result.
+                    // Q41 delivers the terminal result through the read side.
                 }
             }
         }
         noticeTask = Task { [weak session] in
             for await notice in handle.inputEvents {
                 guard !Task.isCancelled else { return }
-                session?.lastInputNotice = notice
-                if case .discarded = notice { session?.lastDiscardedInput = notice }
-                session?.queuedInputBytes = await handle.queuedInputBytes
+                session?.applyInputNotice(notice)
             }
         }
         stateTask = Task { [weak self, weak session] in
@@ -154,41 +242,63 @@ final class TerminalConnectionDriver {
         }
         outputTask = Task { [weak self, weak session] in
             for await chunk in handle.output {
-                guard !Task.isCancelled, self?.handle?.sessionID == handle.sessionID else { return }
+                guard !Task.isCancelled, self?.handle?.clientInstanceID == attachmentID else { return }
                 session?.terminal.receiveInProcessOutput(Array(chunk))
             }
             let result: Result<Int32?, any Error>
             do { result = .success(try await handle.waitExit()) }
             catch { result = .failure(error) }
-            let interrupted = await handle.wasTransportInterrupted
-            guard !Task.isCancelled, let self, self.generation == generation else { return }
-            self.inputs?.finish()
-            self.inputs = nil
+            guard !Task.isCancelled, let self, let session, self.generation == generation else { return }
             self.stateTask?.cancel()
             self.stateTask = nil
-            if interrupted, let id = handle.ptySessionID {
-                let offset = await handle.detach()
-                guard self.generation == generation else { return }
-                self.resume = AirTTYPTYResume(ptySessionID: id, resumeOffset: offset)
-            } else {
-                self.handle = nil
-            }
-            guard self.generation == generation else { return }
             switch result {
-            case .success(let exitCode): session?.finishConnection(exitCode: exitCode)
-            case .failure(let error): session?.finishConnection(error: error)
+            case .success(let exitCode):
+                await self.noticeTask?.value
+                guard !Task.isCancelled, self.generation == generation else { return }
+                self.endAttachment()
+                session.finishConnection(exitCode: exitCode)
+            case .failure(let error as AirTTYConnError) where error.code == .daemonUnavailable:
+                session.beginDaemonRestart()
+                self.startOpening(
+                    Opening(target: opening.target, size: opening.size, focusOnConnect: false),
+                    for: session, replacing: handle, failedReadyVersion: readyVersion
+                )
+            case .failure(let error):
+                await self.noticeTask?.value
+                guard !Task.isCancelled, self.generation == generation else { return }
+                self.endAttachment()
+                session.finishConnection(error: error)
             }
         }
-        session.queuedInputBytes = 0
         session.terminal.acceptsShellInput = true
         session.terminal.syncPtyWindowSizeIfNeeded()
-        if focusOnConnect { session.terminal.requestFocusWhenAttached() }
+        if opening.focusOnConnect { session.terminal.requestFocusWhenAttached() }
     }
 
-    func reconnectNow() {
+    private func endAttachment() {
+        inputs?.finish()
+        inputs = nil
+        inputTask?.cancel()
+        inputTask = nil
+        daemonLinkTask?.cancel()
+        daemonLinkTask = nil
+        handle = nil
+    }
+
+    func reconnectNow(for session: SSHTerminalSession) {
+        if session.status == .daemonRestarting {
+            openSignals?.yield(.tryNow)
+            return
+        }
         guard let service, let sessionID = handle?.sessionID else { return }
-        Task {
-            try? await service.reconnectNow(sessionID: sessionID)
+        let generation = self.generation
+        Task { [weak self, weak session] in
+            do {
+                try await service.reconnectNow(sessionID: sessionID)
+            } catch {
+                guard self?.generation == generation else { return }
+                session?.reportReconnectFailure(error)
+            }
         }
     }
 
@@ -203,12 +313,15 @@ final class TerminalConnectionDriver {
         generation = UUID()
         openTask?.cancel()
         openTask = nil
+        daemonLinkTask?.cancel()
+        daemonLinkTask = nil
+        openSignals = nil
         outputTask?.cancel()
         outputTask = nil
         stateTask?.cancel()
         stateTask = nil
-        noticeTask?.cancel()
-        noticeTask = nil
+        let noticeTask = self.noticeTask
+        self.noticeTask = nil
         // Closing the descriptor wakes a suspended write. Cancelling it first would close
         // the wire before the handle can send the protocol close frame.
         inputs?.finish()
@@ -218,17 +331,19 @@ final class TerminalConnectionDriver {
             closeTask = Task {
                 if detachManaged && handle.ptySessionID != nil {
                     _ = await handle.detach()
+                    noticeTask?.cancel()
                 } else {
                     await handle.close()
+                    await noticeTask?.value
                 }
                 inputTask?.cancel()
             }
         } else {
             inputTask?.cancel()
+            noticeTask?.cancel()
         }
         inputTask = nil
         handle = nil
-        resume = nil
     }
 
     func currentDirectory() async -> String? {

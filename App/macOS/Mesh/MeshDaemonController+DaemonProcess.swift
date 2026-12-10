@@ -390,6 +390,7 @@ extension MeshDaemonController {
     func shutdown(stopBackgroundDaemon: Bool = false) {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        stopObservingDaemonLink()
         cancelTOTPChallenge()
         pollTask?.cancel()
         pollTask = nil

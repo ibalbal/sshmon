@@ -19,12 +19,16 @@ struct TerminalFloatingOverlayPills: View {
         !session.isDemo && canvasState.hasStarted && (tabState.status == .ended || tabState.status == .failed)
     }
 
+    private var isRestoringConnection: Bool {
+        overlayState.isAutoReconnecting || tabState.status == .daemonRestarting
+    }
+
     private var hasAnyVisiblePill: Bool {
         overlayState.isScrolledBack
             || isDisconnectedAfterStart
             || overlayState.copiedBannerVisible
             || overlayState.statusToastMessage != nil
-            || overlayState.isAutoReconnecting
+            || isRestoringConnection
     }
 
     var body: some View {
@@ -63,17 +67,23 @@ struct TerminalFloatingOverlayPills: View {
                         .transition(.opacity)
                     }
 
-                    if overlayState.isAutoReconnecting {
+                    if isRestoringConnection {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
-                            Text("正在重新连接")
-                            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                                if let duration = session.reconnectWaitDuration {
-                                    Text(duration.formatted(.time(pattern: .minuteSecond)))
-                                        .monospacedDigit()
+                            Text(tabState.status == .daemonRestarting ? "连接服务重启中…" : "正在重新连接")
+                            if overlayState.isAutoReconnecting {
+                                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                    if let duration = session.reconnectWaitDuration {
+                                        Text(duration.formatted(.time(pattern: .minuteSecond)))
+                                            .monospacedDigit()
+                                    }
                                 }
                             }
-                            Button("重新连接") { session.reconnect() }
+                            if session.queuedInputBytes > 0 {
+                                Text(AppLanguageStore.shared.trFormat("已排队 %lld 字节", session.queuedInputBytes))
+                                    .monospacedDigit()
+                            }
+                            Button("立即重连") { session.reconnect() }
                             .buttonStyle(.plain)
                             .foregroundStyle(mint)
                         }

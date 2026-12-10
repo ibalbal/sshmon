@@ -6,26 +6,6 @@ import SSHMonSSHMac
 import SSHMonShared
 import SwiftUI
 
-#if !SSHMON_MAS
-@MainActor
-private final class AirTTYDaemonSocketReadiness {
-    private let daemon: MeshDaemonController
-    private var ready = false
-
-    init(daemon: MeshDaemonController) {
-        self.daemon = daemon
-    }
-
-    func prepare() async throws {
-        guard !ready else { return }
-        guard await daemon.ensureDaemonRunningIfNeeded(silent: true) else {
-            throw AirTTYSocketError.unavailable
-        }
-        ready = true
-    }
-}
-#endif
-
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, NSMenuItemValidation {
     static let mainMenuIdentifier = NSUserInterfaceItemIdentifier("com.sshmon.mainMenu")
@@ -192,18 +172,19 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         #else
         guard !isDemo else { return AppModel(isDemo: true, sharedDirectory: sharedDirectory) }
         let daemon = MeshDaemonController(isDemo: false)
-        let readiness = AirTTYDaemonSocketReadiness(daemon: daemon)
         let transport = UnixSocketTransport(
             socketPath: daemon.controlSocketPath,
-            stateDirectory: daemon.stateDirectory.path,
-            prepare: { try await readiness.prepare() }
+            stateDirectory: daemon.stateDirectory.path
         )
-        return AppModel(
+        let connectionService = ConnectionClient(transport: transport)
+        let model = AppModel(
             isDemo: false,
             sharedDirectory: sharedDirectory,
             customMeshController: daemon,
-            connectionService: ConnectionClient(transport: transport)
+            connectionService: connectionService
         )
+        daemon.startObservingDaemonLink { await connectionService.events.updates() }
+        return model
         #endif
     }
 
@@ -326,6 +307,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         guard let model else { return .terminateNow }
         if terminationPending { return .terminateLater }
         terminationPending = true
+        model.meshController.stopObservingDaemonLink()
         statusBarStaleTimer?.invalidate()
         statusBarStaleTimer = nil
         statusBarObservationActive = false

@@ -1,5 +1,6 @@
 import Foundation
 import SSHMonCore
+import SSHMonShared
 
 /// Resolves OSC 0/1/2 window/icon titles, AI CLI spinner/idle glyphs, submitted command summaries, and tab display labels.
 enum TerminalTitleResolver {
@@ -269,6 +270,8 @@ enum TerminalTitleResolver {
             return "尚未连接"
         case .connecting:
             return "正在连接…"
+        case .daemonRestarting:
+            return L10n.tr("连接服务重启中…")
         case .failed:
             return "连接失败"
         case .ended:
@@ -329,6 +332,8 @@ enum TerminalTitleResolver {
         switch status {
         case .connecting:
             return (badge, "正在连接…", serverPrefix, false)
+        case .daemonRestarting:
+            return (badge, L10n.tr("连接服务重启中…"), serverPrefix, false)
         case .failed:
             return (badge, "连接失败", serverPrefix, false)
         case .ended:

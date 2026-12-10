@@ -61,7 +61,7 @@ struct TerminalActivityStateMachine: Equatable, Sendable {
         switch status {
         case .idle:
             return .unstarted
-        case .connecting:
+        case .connecting, .daemonRestarting:
             return .connecting
         case .failed:
             return .abnormal

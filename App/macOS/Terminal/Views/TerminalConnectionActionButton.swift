@@ -10,7 +10,7 @@ struct TerminalConnectionActionButton: View {
     var body: some View {
         let currentStatus = session.tabState.status
         switch currentStatus {
-        case .connecting:
+        case .connecting, .daemonRestarting:
             Button { session.stopSinglePane() } label: {
                 if hovered {
                     Image(systemName: "nosign")
@@ -21,8 +21,8 @@ struct TerminalConnectionActionButton: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
-            .help("正在建立 SSH 连接 · 点击取消")
-            .accessibilityLabel("取消正在进行的 SSH 连接")
+            .help(currentStatus == .daemonRestarting ? "连接服务重启中…" : "正在建立 SSH 连接 · 点击取消")
+            .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消正在进行的 SSH 连接")
 
         case .connected:
             Button { session.stopSinglePane() } label: {

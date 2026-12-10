@@ -10,7 +10,7 @@ extension SSHTerminalSession {
             let oldValue = tabState.status
             tabState.status = newValue
             if newValue != oldValue {
-                TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .connected))
+                TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .daemonRestarting || newValue == .connected))
                 reconcileActivityTransition()
             }
         }
@@ -189,6 +189,7 @@ extension SSHTerminalSession {
         case .idle: return "尚未连接"
         case .preview: return "DEMO · 仅预览"
         case .connecting: return isAutoReconnecting ? "正在重新连接" : "正在连接"
+        case .daemonRestarting: return "连接服务重启中…"
         case .connected: return isPeerDirect ? "直连终端" : "SSH"
         case .ended: return "会话已结束"
         case .failed: return "连接失败"

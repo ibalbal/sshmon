@@ -77,15 +77,10 @@ extension SSHTerminalSession {
 
     func reconnect() {
         guard canStartConnection else { return }
-        if isAutoReconnecting {
-            connectionDriver.reconnectNow()
+        if status == .daemonRestarting || isAutoReconnecting {
+            connectionDriver.reconnectNow(for: self)
         } else if status == .connected {
-            if connectionDriver.handle?.ptySessionID != nil {
-                reattach()
-            } else {
-                connectionDriver.close()
-                openConnection(focusOnConnect: true, replacingAttachment: false)
-            }
+            openConnection(focusOnConnect: true, replacing: connectionDriver.handle)
         } else {
             start(focusOnConnect: true)
         }
@@ -93,18 +88,22 @@ extension SSHTerminalSession {
 
     /// Replaces the current attachment while preserving a managed PTY and its output offset.
     func reattach() {
-        guard canStartConnection, connectionDriver.handle?.ptySessionID != nil,
+        guard canStartConnection, let handle = connectionDriver.handle, handle.ptySessionID != nil,
               status == .connected || isAutoReconnecting else { return }
-        openConnection(focusOnConnect: true, replacingAttachment: true)
+        openConnection(focusOnConnect: true, replacing: handle)
     }
 
     func start(focusOnConnect: Bool = false) {
         guard !isDemo, status == .idle || status == .ended || status == .failed,
               connectionError?.code != .policyDenied else { return }
-        openConnection(focusOnConnect: focusOnConnect, replacingAttachment: false)
+        openConnection(focusOnConnect: focusOnConnect, replacing: nil)
     }
 
-    private func openConnection(focusOnConnect: Bool, replacingAttachment: Bool) {
+    var currentPTYSize: TerminalSize {
+        TerminalSize(cols: max(20, terminal.getTerminal().cols), rows: max(5, terminal.getTerminal().rows))
+    }
+
+    private func openConnection(focusOnConnect: Bool, replacing previous: (any PTYHandle)?) {
         status = .connecting
         hasStarted = true
         message = ""
@@ -112,10 +111,10 @@ extension SSHTerminalSession {
         connectionLifecycle = nil
         overlayState.reconnectStartedAt = nil
         directoryTracker.cancelProbe()
-        terminal.acceptsShellInput = false
+        terminal.acceptsShellInput = previous?.ptySessionID != nil
         terminal.resetSyncedPtyDimensions()
         focusOnNextConnection = focusOnConnect
-        if !replacingAttachment {
+        if previous?.ptySessionID == nil {
             hasInjectedShellIntegration = false
             hasReceivedNativeOSC133 = false
         }
@@ -126,8 +125,9 @@ extension SSHTerminalSession {
         syncViewportBeforeProcessStart()
         do {
             let target = try connectionTarget()
-            let size = TerminalSize(cols: max(20, terminal.getTerminal().cols), rows: max(5, terminal.getTerminal().rows))
-            connectionDriver.open(target, size: size, for: self, focusOnConnect: isPresented && focusOnConnect)
+            connectionDriver.open(
+                target, size: currentPTYSize, for: self, focusOnConnect: isPresented && focusOnConnect, replacing: previous
+            )
         } catch {
             finishConnection(error: error)
         }
@@ -182,6 +182,44 @@ extension SSHTerminalSession {
         status = .connecting
     }
 
+    func beginDaemonRestart() {
+        connectionLifecycle = nil
+        overlayState.reconnectStartedAt = nil
+        status = .daemonRestarting
+        if connectionDriver.handle?.ptySessionID == nil { terminal.acceptsShellInput = false }
+    }
+
+    func reportReplacementShell() {
+        hasInjectedShellIntegration = false
+        hasReceivedNativeOSC133 = false
+        terminal.resetTerminalModesPreservingHistory()
+        let notice = AppLanguageStore.shared.tr("原会话已随连接服务重启结束，已打开新会话")
+        terminal.feed(text: "\r\n\u{1b}[90m\(notice)\u{1b}[0m\r\n")
+    }
+
+    func reportReconnectFailure(_ error: any Error) {
+        let reason = (error as? AirTTYConnError)?.message ?? error.localizedDescription
+        showStatusToast(AppLanguageStore.shared.trFormat("重新连接失败：%@", cleanLabel(reason)))
+    }
+
+    func applyInputNotice(_ notice: AirTTYPTYInputEvent) {
+        lastInputNotice = notice
+        switch notice {
+        case .queued(let totalBytes):
+            queuedInputBytes = totalBytes
+        case .flushed:
+            queuedInputBytes = 0
+        case .discarded:
+            queuedInputBytes = 0
+            lastDiscardedInput = notice
+            if status != .idle && status != .ended {
+                showStatusToast(AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
+            }
+        case .queueFull:
+            showStatusToast(AppLanguageStore.shared.tr("输入队列已满，部分输入未接收"))
+        }
+    }
+
     func stopSinglePane() {
         stopInternal()
     }
@@ -234,7 +272,6 @@ extension SSHTerminalSession {
         pendingMultilinePaste = nil
         connectionRoute = nil
         overlayState.reconnectStartedAt = nil
-        queuedInputBytes = 0
         terminal.acceptsShellInput = false
         terminal.inProcessCallbacks = nil
         terminal.cancelPendingResizeWork()

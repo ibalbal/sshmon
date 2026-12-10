@@ -156,6 +156,7 @@ final class MeshDaemonController {
     @ObservationIgnored var inFlightLifecycleTaskID: UUID?
     @ObservationIgnored var upgradeCompletionGeneration: Int = 0
     @ObservationIgnored var lastUpgradeSucceeded: Bool = false
+    @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
     @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
@@ -270,6 +271,8 @@ final class MeshDaemonController {
         }
     }
 
+    deinit { daemonLinkTask?.cancel() }
+
     func presentAccountSheet(registerMode: Bool = false) {
         accountSheetRegisterMode = registerMode
         isAccountSheetPresented = true
@@ -306,27 +309,59 @@ final class MeshDaemonController {
 
     // MARK: - Lifecycle & Polling
 
+    func startObservingDaemonLink(
+        _ updates: @escaping @Sendable () async -> AsyncStream<ConnectionEventState>
+    ) {
+        guard !isDemo, !isShuttingDown, daemonLinkTask == nil else { return }
+        daemonLinkTask = Task { [weak self] in
+            defer {
+                if !Task.isCancelled { self?.daemonLinkTask = nil }
+            }
+            var previousLink: AirTTYDaemonLink?
+            let states = await updates()
+            for await state in states {
+                guard let self, !self.isShuttingDown, !Task.isCancelled else { break }
+                let initial = previousLink == nil
+                let enteredDown = state.link == .down && previousLink != .down
+                previousLink = state.link
+                if enteredDown, !(await self.ensureDaemonRunningIfNeeded(silent: true)) { continue }
+                if initial { await self.refreshAfterBootstrap() }
+            }
+        }
+    }
+
+    func stopObservingDaemonLink() {
+        daemonLinkTask?.cancel()
+        daemonLinkTask = nil
+    }
+
+    #if SSHMON_MAS
     func bootstrapIfAvailable() {
         guard !isDemo, !isShuttingDown else { return }
         Task { [weak self] in
-            guard let self else { return }
-            let ready = await self.ensureDaemonRunningIfNeeded(silent: true)
-            guard ready, !self.isShuttingDown else { return }
-            await self.refreshStatusSilently()
-            if self.status.loggedIn {
-                self.triggerLocalNetworkAuthorizationIfNeeded()
-                self.markServerSyncStarted()
-                self.onPeersUpdatedForSync?()
-                if let refreshed = try? await self.client.refreshPeers(), !self.isShuttingDown {
-                    self.applyStatus(refreshed)
-                    self.onPeersUpdatedForSync?()
-                }
-                if self.onPeersUpdatedForSync == nil, case .syncing = self.serverSyncState {
-                    self.resetServerSyncState()
-                }
-            }
-            self.updatePollingLoop()
+            guard let self, await self.ensureDaemonRunningIfNeeded(silent: true) else { return }
+            await self.refreshAfterBootstrap()
         }
+    }
+    #endif
+
+    private func refreshAfterBootstrap() async {
+        guard !isShuttingDown, !Task.isCancelled else { return }
+        await refreshStatusSilently()
+        guard !isShuttingDown, !Task.isCancelled else { return }
+        if status.loggedIn {
+            triggerLocalNetworkAuthorizationIfNeeded()
+            markServerSyncStarted()
+            onPeersUpdatedForSync?()
+            if let refreshed = try? await client.refreshPeers(), !isShuttingDown, !Task.isCancelled {
+                applyStatus(refreshed)
+                onPeersUpdatedForSync?()
+            }
+            if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
+                resetServerSyncState()
+            }
+        }
+        updatePollingLoop()
     }
 
     func triggerLocalNetworkAuthorizationIfNeeded() {

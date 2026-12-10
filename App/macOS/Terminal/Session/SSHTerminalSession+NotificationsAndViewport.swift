@@ -17,7 +17,7 @@ extension SSHTerminalSession {
 
     var tabInlineContext: String? {
         switch status {
-        case .idle, .connecting, .failed, .ended:
+        case .idle, .connecting, .daemonRestarting, .failed, .ended:
             return nil
         case .preview, .connected:
             if !activeCommand.isEmpty { return activeCommand }
