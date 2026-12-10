@@ -60,7 +60,10 @@ extension TerminalSplitAndPasteSanitizationTests {
                 UserDefaults.standard.removeObject(forKey: fontSizeKey)
             }
         }
-        let session = SSHTerminalSession(server: server, isDemo: false, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(
+            server: server, isDemo: false, presenter: AuthenticationPresenter(),
+            connectionService: FakeConnectionService()
+        )
         let terminal = session.terminal
         let clipboard = session.useInMemoryClipboardForTesting()
 

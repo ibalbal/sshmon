@@ -192,35 +192,55 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testDirectUpgradeWiringSyncsTerminalSessionsAndFourStatePhase() async throws {
+    func testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
         let relayPeer = try XCTUnwrap(model.meshController.status.peers.first { $0.linkType == .relay })
-
         model.addOrSelectPeerSelfServer(relayPeer.node)
-        for _ in 0..<40 where model.isUpdatingServers {
-            try await Task.sleep(for: .milliseconds(15))
+        try await waitForAirTTYTerminalState("demo peer server added") {
+            model.servers.contains { $0.peerNodeID == relayPeer.node.id }
         }
         let peerServer = try XCTUnwrap(model.servers.first { $0.peerNodeID == relayPeer.node.id })
-        let session = try XCTUnwrap(model.terminalSession(for: peerServer.id))
-        session.showPreview()
-        session.meshLinkType = .relay
+
+        let relay = AirTTYRoute(
+            kind: .meshRelay, engine: .netd, rttMs: 31, peerService: .peer, observedAt: Date()
+        )
+        let direct = AirTTYRoute(
+            kind: .meshDirect, engine: .netd, rttMs: 6, peerService: .peer, observedAt: Date()
+        )
+        let service = FakeConnectionService(defaultRoute: relay)
+        let session = SSHTerminalSession(
+            server: peerServer, isDemo: false, presenter: AuthenticationPresenter(),
+            connectionService: service
+        )
+        model.terminalSessions.append(session)
+        defer { session.stop() }
         let companion = try XCTUnwrap(session.splitRight())
-        companion.showPreview()
-        companion.meshLinkType = .relay
+        let first = try await openAirTTYTestTerminal(session, using: service, route: relay)
+        let second = try await openAirTTYTestTerminal(companion, using: service, route: relay)
 
         XCTAssertTrue(session.isRelayFallback)
         let outcome = await model.performPeerDirectUpgrade(nodeID: relayPeer.node.id)
         XCTAssertTrue(outcome.isDirect)
         XCTAssertEqual(outcome.rttMillis, 6)
         XCTAssertNil(outcome.fallbackReason)
-        XCTAssertEqual(session.meshLinkType, .direct)
+        XCTAssertEqual(session.meshLinkType, .relay)
+        XCTAssertEqual(companion.meshLinkType, .relay)
+
+        await service.emitRouteUpdate(direct, forSession: first.sessionID)
+        try await waitForAirTTYTerminalState("first PTY switched to direct") {
+            session.meshLinkType == .direct
+        }
         XCTAssertEqual(session.latencyMilliseconds, 6)
-        XCTAssertEqual(companion.meshLinkType, .direct)
+        XCTAssertEqual(companion.meshLinkType, .relay)
+        XCTAssertEqual(companion.latencyMilliseconds, 31)
+
+        await service.emitRouteUpdate(direct, forSession: second.sessionID)
+        try await waitForAirTTYTerminalState("second PTY switched to direct") {
+            companion.meshLinkType == .direct
+        }
         XCTAssertEqual(companion.latencyMilliseconds, 6)
 
-        session.stop()
-        companion.stop()
         await model.shutdown()
     }
 }

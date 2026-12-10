@@ -229,137 +229,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
         XCTAssertEqual(sentResizes.count, 2, "Forced sync (e.g. Relay<->Direct migration) must resend PTY size")
     }
 
-    // MARK: - 5. Anti-Idle AI CLI Guard & Non-Perturbing Keepalive
-
-    func testAntiIdleGuardBlocksNormalScreenAICLIAndKeepaliveDoesNotPerturbInput() {
-        let session = makeSession(name: "anti-idle-host")
-        let view = session.terminal
-        session.hasStarted = true
-        session.status = .connected
-        view.acceptsShellInput = true
-
-        // Idle normal shell prompt with no recent typing/output -> allowed
-        XCTAssertTrue(session.canSendShellAntiIdleKeepalive)
-
-        // Normal-screen interactive AI CLI -> MUST be blocked (never inject 0x00 into Claude Code / Gemini CLI)
-        session.foregroundMode = .interactiveCLI
-        XCTAssertFalse(session.canSendShellAntiIdleKeepalive)
-
-        // Back to shellPrompt, but hidden cursor -> blocked
-        session.resetToShellPrompt()
-        XCTAssertTrue(session.canSendShellAntiIdleKeepalive)
-        view.feed(text: "\u{1b}[?25l")
-        XCTAssertFalse(session.canSendShellAntiIdleKeepalive)
-        view.feed(text: "\u{1b}[?25h")
-        XCTAssertTrue(session.canSendShellAntiIdleKeepalive)
-
-        // Kitty keyboard enhancement flags active -> blocked
-        view.feed(text: "\u{1b}[>1u")
-        XCTAssertFalse(session.canSendShellAntiIdleKeepalive)
-        view.feed(text: "\u{1b}[<u")
-        XCTAssertTrue(session.canSendShellAntiIdleKeepalive)
-
-        // Recent live output -> blocked
-        view.markLiveOutputReceived(.now)
-        XCTAssertFalse(session.canSendShellAntiIdleKeepalive)
-
-        // sendKeepaliveBytes must NOT update lastUserTypingAt
-        var sent: [[UInt8]] = []
-        view.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true },
-            sendData: { sent.append($0) },
-            resize: { _, _ in },
-            terminate: {}
-        )
-        view.markUserTyping(nil)
-        view.sendKeepaliveBytes([0x00])
-        XCTAssertEqual(sent, [[0x00]])
-        XCTAssertNil(view.lastUserTypingAt, "Keepalive NUL must never forge user typing activity")
-    }
-
-    // MARK: - 6. Wake Liveness Check Protects Live Output & Retries Transient Timeouts
-
-    func testWakeLivenessCheckProtectsLiveOutputAndRequiresConfirmationRetry() async throws {
-        let server = ServerDefinition(name: "wake-host", host: "10.0.0.99", username: "deploy")
-        let driver = TerminalConnectionDriver(
-            server: server,
-            jumpHost: nil,
-            presenter: AuthenticationPresenter(),
-            useSavedCredentials: { true },
-            netdURLProvider: { nil },
-            meshControlSocketProvider: { nil },
-            ensureMeshDaemonReady: { true }
-        )
-
-        // Case 1: Recent live output flowing -> never kills session even if probe would fail
-        let view1 = SSHShellView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
-        view1.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true }, sendData: { _ in }, resize: { _, _ in }, terminate: {}
-        )
-        view1.markLiveOutputReceived(.now)
-        let broken1 = CounterBox()
-        let probe1 = CounterBox()
-        driver.scheduleWakeLivenessCheck(
-            terminal: view1,
-            settleDelay: .milliseconds(10),
-            retryDelay: .milliseconds(15),
-            isConnected: { true },
-            onBroken: { _ in broken1.count += 1 },
-            probeAlive: {
-                probe1.count += 1
-                return false
-            }
-        )
-        try await Task.sleep(for: .milliseconds(60))
-        XCTAssertEqual(broken1.count, 0, "Actively streaming terminal must never be killed by wake check")
-        XCTAssertEqual(probe1.count, 0)
-
-        // Case 2: First probe times out (false), confirmation retry succeeds (true) -> stays alive
-        let view2 = SSHShellView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
-        view2.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true }, sendData: { _ in }, resize: { _, _ in }, terminate: {}
-        )
-        let broken2 = CounterBox()
-        let probe2 = CounterBox()
-        driver.scheduleWakeLivenessCheck(
-            terminal: view2,
-            settleDelay: .milliseconds(10),
-            retryDelay: .milliseconds(15),
-            isConnected: { true },
-            onBroken: { _ in broken2.count += 1 },
-            probeAlive: {
-                probe2.count += 1
-                return probe2.count >= 2
-            }
-        )
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertEqual(probe2.count, 2, "Single transient timeout must trigger confirmation retry")
-        XCTAssertEqual(broken2.count, 0, "Session recovering on confirmation retry must not be torn down")
-
-        // Case 3: Both probes fail with no live output -> cleanly reports broken
-        let view3 = SSHShellView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
-        view3.inProcessCallbacks = SSHShellView.InProcessTerminalCallbacks(
-            isRunning: { true }, sendData: { _ in }, resize: { _, _ in }, terminate: {}
-        )
-        let broken3 = CounterBox()
-        let probe3 = CounterBox()
-        driver.scheduleWakeLivenessCheck(
-            terminal: view3,
-            settleDelay: .milliseconds(10),
-            retryDelay: .milliseconds(15),
-            isConnected: { true },
-            onBroken: { _ in broken3.count += 1 },
-            probeAlive: {
-                probe3.count += 1
-                return false
-            }
-        )
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertEqual(probe3.count, 2)
-        XCTAssertEqual(broken3.count, 1, "Confirmed dead transport must invoke onBroken once")
-    }
-
-    // MARK: - 7. ViewportOverlayState Isolation & Opaque Terminal Pane Host
+    // MARK: - 5. ViewportOverlayState Isolation & Opaque Terminal Pane Host
 
     func testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates() {
         let session = makeSession(name: "obs-overlay", isDemo: true)
@@ -375,7 +245,6 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
             _ = session.overlayState.hasNewOutput
             _ = session.overlayState.copiedBannerVisible
             _ = session.overlayState.isAutoReconnecting
-            _ = session.overlayState.directUpgradePhase
         } onChange: {
             pillsInvalidations.count += 1
         }

@@ -10,74 +10,47 @@ import XCTest
 extension MeshAppTests {
 
     @MainActor
-    func testPeerSelfDirectTerminalLaunchesNetdAttachPTYInSwiftTerm() async throws {
+    func testPeerSelfDirectTerminalUsesManagedPTYInSwiftTerm() async throws {
         _ = NSApplication.shared
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-pty-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
+        let route = AirTTYRoute(
+            kind: .meshDirect, engine: .netd, rttMs: 8, peerService: .peer, observedAt: Date()
+        )
+        let service = FakeConnectionService(defaultRoute: route)
+        service.scriptPTYOutputStrings([["MESH_DIRECT_PTY_READY:node-studio-99\r\n"]])
         let peerServer = ServerDefinition(
             name: "Studio Mac", host: "peer.local", port: 22, username: "",
             authentication: .agent, usesSSHConfig: false, peerNodeID: "node-studio-99", isPeerSelfHost: true
         )
-        let sockPath = tempDir.appendingPathComponent("control.sock").path
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
-
-        #if SSHMON_MAS
-        let mockBackend = PeerDirectInProcessMockBackend()
-        SSHInProcessCoreRegistry.shared.backend = mockBackend
         let session = SSHTerminalSession(
             server: peerServer, isDemo: false, presenter: AuthenticationPresenter(),
-            netdURLProvider: { nil }, meshControlSocketProvider: { nil }, ensureMeshDaemonReady: { true }
+            connectionService: service
         )
-        #else
-        SSHInProcessCoreRegistry.shared.backend = nil
-        let mockNetd = tempDir.appendingPathComponent("sshmon-netd")
-        let script = """
-        #!/bin/sh
-        if [ "$1" != "attach-pty" ] || [ "$2" != "--control-socket" ] || [ "$4" != "--peer" ]; then
-          printf 'BAD_ARGS:%s\\r\\n' "$*"
-          exit 3
-        fi
-        printf 'MESH_DIRECT_PTY_READY:%s\\r\\n' "$5"
-        IFS= read -r line
-        printf 'PEER_ECHO:%s\\r\\n' "$line"
-        """
-        try Data(script.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
-        let session = SSHTerminalSession(
-            server: peerServer, isDemo: false, presenter: AuthenticationPresenter(),
-            netdURLProvider: { mockNetd }, meshControlSocketProvider: { sockPath }, ensureMeshDaemonReady: { true }
-        )
-        #endif
+        session.shellIntegrationAutoInject = false
         defer { session.stop() }
 
         XCTAssertTrue(session.isPeerDirect)
         XCTAssertEqual(session.userLabel, "组网直连")
+        let ready = observeAirTTYTerminalOutput(session.terminal, containing: "MESH_DIRECT_PTY_READY:node-studio-99")
+        let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
+        try await nextAirTTYTestEvent(ready, "peer PTY startup output")
 
-        session.start()
-        for _ in 0..<80 {
-            if session.status == .connected && terminalText(session.terminal).contains("MESH_DIRECT_PTY_READY:node-studio-99") {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-
+        let opened = try XCTUnwrap(service.openedPTYRequests.first)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        XCTAssertEqual(opened.target.peerNodeID, "node-studio-99")
+        XCTAssertEqual(opened.target.peerService, .peer)
         XCTAssertEqual(session.status, .connected)
         XCTAssertEqual(session.statusText, "直连终端")
+        XCTAssertFalse(session.terminal.process.running, "Managed PTY must avoid spawning a local process")
         XCTAssertTrue(terminalText(session.terminal).contains("MESH_DIRECT_PTY_READY:node-studio-99"))
-        #if SSHMON_MAS
-        XCTAssertFalse(session.terminal.process.running, "MAS peer-direct PTY must run in-process without LocalProcess")
-        XCTAssertEqual(mockBackend.lastOpenTerminalPeerNodeID, "node-studio-99")
-        #endif
 
-        session.terminal.send(source: session.terminal, data: Array("hello-mesh\r".utf8)[...])
-        for _ in 0..<80 {
-            if terminalText(session.terminal).contains("PEER_ECHO:hello-mesh") { break }
-            try await Task.sleep(for: .milliseconds(25))
+        let echoed = observeAirTTYTerminalOutput(session.terminal, containing: "PEER_ECHO:hello-mesh")
+        handle.setWriteAction { [weak handle] bytes in
+            let line = String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .newlines)
+            handle?.emitOutput("PEER_ECHO:\(line)\r\n")
         }
+        session.terminal.send(source: session.terminal, data: Array("hello-mesh\r".utf8)[...])
+        try await nextAirTTYTestEvent(echoed, "keyboard input echoed by the peer PTY")
+        XCTAssertEqual(handle.writtenData, [Data("hello-mesh\r".utf8)])
         XCTAssertTrue(terminalText(session.terminal).contains("PEER_ECHO:hello-mesh"))
     }
 
@@ -218,13 +191,9 @@ extension MeshAppTests {
 private final class PeerDirectInProcessMockBackend: SSHInProcessCoreBackend, @unchecked Sendable {
     private let lock = NSLock()
     private let sftpRootURL: URL?
-    private var terminalEvents: [InProcessTerminalReadEvent] = []
-    private var inputBuffer = ""
-    private var _lastOpenTerminalPeerNodeID: String?
     private var _lastOpenSFTPPeerNodeID: String?
 
     init(sftpRootURL: URL? = nil) { self.sftpRootURL = sftpRootURL }
-    var lastOpenTerminalPeerNodeID: String? { lock.withLock { _lastOpenTerminalPeerNodeID } }
     var lastOpenSFTPPeerNodeID: String? { lock.withLock { _lastOpenSFTPPeerNodeID } }
 
     func initialize(stateDirectory: String) throws {}
@@ -235,43 +204,6 @@ private final class PeerDirectInProcessMockBackend: SSHInProcessCoreBackend, @un
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { false }
     func stopCollector(handle: Int64) {}
     func execScript(requestJSON: String) -> String { #"{"ok":false,"error":"unused"}"# }
-
-    func openTerminal(requestJSON: String) -> Int64 {
-        let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
-        let peerID = obj["peerNodeId"] as? String ?? ""
-        lock.withLock {
-            _lastOpenTerminalPeerNodeID = peerID
-            terminalEvents.append(.metaJSON(#"{"state":"connected"}"#))
-            terminalEvents.append(.data(Array("MESH_DIRECT_PTY_READY:\(peerID)\r\n".utf8)))
-        }
-        return 301
-    }
-
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent {
-        let next = lock.withLock { () -> InProcessTerminalReadEvent? in
-            guard !terminalEvents.isEmpty else { return nil }
-            return terminalEvents.removeFirst()
-        }
-        if let next { return next }
-        Thread.sleep(forTimeInterval: 0.015)
-        return .timeout
-    }
-
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 {
-        let text = String(decoding: data, as: UTF8.self)
-        lock.withLock {
-            inputBuffer += text
-            while let idx = inputBuffer.firstIndex(where: { $0 == "\r" || $0 == "\n" }) {
-                let line = String(inputBuffer[..<idx])
-                inputBuffer.removeSubrange(...idx)
-                terminalEvents.append(.data(Array("PEER_ECHO:\(line)\r\n".utf8)))
-            }
-        }
-        return Int32(data.count)
-    }
-
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 { 0 }
-    func closeTerminal(handle: Int64) {}
 
     func openSFTPFD(requestJSON: String) throws -> Int32 {
         guard let rootURL = sftpRootURL else { throw InProcessSSHError.bridgeError("missing sftp root") }

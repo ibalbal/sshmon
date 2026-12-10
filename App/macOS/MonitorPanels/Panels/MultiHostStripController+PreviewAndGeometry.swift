@@ -196,8 +196,12 @@ extension MultiHostStripController {
                 presentation: presentation,
                 previewActions: actions,
                 connectTerminal: { [weak self] in
-                    guard let self else { return }
-                    self.presentedTerminal?.activate(in: self.preview, focus: true)
+                    guard let self, let terminal = self.presentedTerminal else { return }
+                    if terminal.isDemo {
+                        terminal.activate(in: self.preview, focus: true)
+                    } else {
+                        terminal.splitContainer.displaySession.start(focusOnConnect: true)
+                    }
                 },
                 collapseTerminal: { [weak self] in self?.session.closeTerminalPane() },
                 toggleSFTP: { [weak self] in self?.toggleSFTP() },

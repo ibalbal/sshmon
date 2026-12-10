@@ -156,7 +156,11 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
             isStandardWindow: true,
             connectTerminal: { [weak self] in
                 guard let self, let terminal = self.terminalSession else { return }
-                terminal.activate(in: self.window, focus: true)
+                if terminal.isDemo {
+                    terminal.activate(in: self.window, focus: true)
+                } else {
+                    terminal.splitContainer.displaySession.start(focusOnConnect: true)
+                }
             },
             collapseTerminal: { [weak self] in self?.collapseTerminal() },
             toggleSFTP: { [weak self] in self?.toggleSFTP() },

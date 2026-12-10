@@ -223,12 +223,9 @@ extension WorkbenchTopBar {
             )
             if !focused.isDemo {
                 if focused.tabState.status == .connected || focused.tabState.status == .connecting {
-                    if focused.isRelayFallback && focused.canTriggerDirectUpgrade {
-                        Button("升级直连通道") { focused.triggerDirectUpgrade() }
-                    }
                     Button("断开当前连接", role: .destructive) { focused.stopSinglePane() }
-                } else {
-                    Button("重新连接  ⇧⌘R") { focused.start(focusOnConnect: true) }
+                } else if focused.canStartConnection {
+                    Button("重新连接  ⇧⌘R") { focused.reconnect() }
                 }
             }
         } else if let local = activeLocalPTY {

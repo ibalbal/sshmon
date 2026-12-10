@@ -43,6 +43,7 @@ struct TerminalConnectionActionButton: View {
             .onHover { hovered = $0 }
             .help("SSH 连接已中断 · 点击重新连接")
             .accessibilityLabel("重新连接 SSH")
+            .disabled(!session.canStartConnection)
 
         case .idle, .preview:
             Button(action: connect) {
@@ -53,6 +54,7 @@ struct TerminalConnectionActionButton: View {
             .onHover { hovered = $0 }
             .help("连接 SSH 终端")
             .accessibilityLabel("连接 SSH 终端")
+            .disabled(!session.isDemo && !session.canStartConnection)
         }
     }
 }

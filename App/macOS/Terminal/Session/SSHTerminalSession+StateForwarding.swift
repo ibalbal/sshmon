@@ -1,6 +1,5 @@
 import Foundation
 import SSHMonCore
-import SSHMonSSHMac
 
 extension SSHTerminalSession {
     // MARK: - Sub-State Forwarding Accessors
@@ -12,9 +11,6 @@ extension SSHTerminalSession {
             tabState.status = newValue
             if newValue != oldValue {
                 TerminalActivityAssertion.shared.setActive(id, active: !isDemo && (newValue == .connecting || newValue == .connected))
-                if newValue != .connected && newValue != .preview {
-                    resetDirectUpgradeState()
-                }
                 reconcileActivityTransition()
             }
         }
@@ -64,20 +60,7 @@ extension SSHTerminalSession {
         set { if overlayState.copiedBannerVisible != newValue { overlayState.copiedBannerVisible = newValue } }
     }
 
-    var directUpgradePhase: DirectUpgradePhase {
-        get { overlayState.directUpgradePhase }
-        set { if overlayState.directUpgradePhase != newValue { overlayState.directUpgradePhase = newValue } }
-    }
-
-    var isAutoReconnecting: Bool {
-        get { overlayState.isAutoReconnecting }
-        set { if overlayState.isAutoReconnecting != newValue { overlayState.isAutoReconnecting = newValue } }
-    }
-
-    var autoReconnectAttempt: Int {
-        get { overlayState.autoReconnectAttempt }
-        set { if overlayState.autoReconnectAttempt != newValue { overlayState.autoReconnectAttempt = newValue } }
-    }
+    var isAutoReconnecting: Bool { overlayState.isAutoReconnecting }
 
     var pendingMultilinePaste: PendingMultilinePaste? {
         get { overlayState.pendingMultilinePaste }
@@ -169,9 +152,6 @@ extension SSHTerminalSession {
         set {
             if tabState.meshLinkType != newValue {
                 tabState.meshLinkType = newValue
-                if newValue == .direct, case .fallback = directUpgradePhase {
-                    resetDirectUpgradeState()
-                }
             }
         }
     }
@@ -192,23 +172,23 @@ extension SSHTerminalSession {
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
 
     var connectionModeLabel: String {
+        if let connectionRoute { return connectionRoute.displayName(languageCode: AppLanguageStore.shared.resolvedLanguageCode) }
         if server.peerNodeID != nil {
             return meshLinkType == .relay ? "加密中继" : "加密直连"
         }
-        if server.jumpChannelID != nil || connectionDriver.jumpHost != nil {
+        if server.jumpChannelID != nil || storedJumpHost != nil {
             return "跳板 SSH"
         }
         return "SSH 直连"
     }
 
     var isRelayFallback: Bool { server.peerNodeID != nil && meshLinkType == .relay }
-    var activeInteractiveConnection: SSHInteractiveConnection? { status == .connected ? connectionDriver.connection : nil }
 
     var statusText: String {
         switch status {
         case .idle: return "尚未连接"
         case .preview: return "DEMO · 仅预览"
-        case .connecting: return "正在连接"
+        case .connecting: return isAutoReconnecting ? "正在重新连接" : "正在连接"
         case .connected: return isPeerDirect ? "直连终端" : "SSH"
         case .ended: return "会话已结束"
         case .failed: return "连接失败"

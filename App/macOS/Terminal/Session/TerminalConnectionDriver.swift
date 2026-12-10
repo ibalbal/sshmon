@@ -1,466 +1,238 @@
-import AppKit
 import Foundation
 import SSHMonCore
-import SSHMonSSHMac
 
-/// Manages SSH / Jump Host / Mesh `PEER_PTY` interactive transport lifecycle, wake/network liveness checks, and RTT probes.
+/// Binds one terminal pane to a PTY attachment. The service owns routing and reconnect policy.
 @MainActor
 final class TerminalConnectionDriver {
-    let server: ServerDefinition
-    let jumpHost: SSHJumpChannel?
-    let presenter: AuthenticationPresenter
-    let authenticationScope = UUID()
-    let useSavedCredentials: () -> Bool
-    private let netdURLProvider: () -> URL?
-    private let meshControlSocketProvider: () -> String?
-    private let ensureMeshDaemonReady: () async -> Bool
-    private let selfMeshNodeIDProvider: () -> String?
+    private enum Input: Sendable {
+        case bytes(Data)
+        case size(TerminalSize)
+    }
 
-    private(set) var connection: SSHInteractiveConnection?
-    private(set) var nativeHandle: NativeSSHTerminalSessionHandle?
-    var inProcessSession: InProcessSSHTerminalSession?
-    var inProcessOutputCoalescer: TerminalOutputCoalescer?
-    var authoritativeStreamLinkType: MeshLinkType?
+    let service: (any ConnectionService)?
     private(set) var generation = UUID()
-    private(set) var ptySessionID = UUID().uuidString.lowercased()
-    private var connectTask: Task<Void, Never>?
-    var wakeCheckTask: Task<Void, Never>?
-    private var latencyProbeTask: Task<Void, Never>?
-    private var latencyProbeToken = UUID()
+    private(set) var handle: (any PTYHandle)?
 
-    static let initialLatencyProbeDelay: Duration = .milliseconds(350)
-    static let meshDirectLatencyInterval: Duration = .seconds(12)
-    static let meshRelayStatusInterval: Duration = .seconds(5)
-    static let directSSHLatencyInterval: Duration = .seconds(10)
+    private var openTask: Task<Void, Never>?
+    private var outputTask: Task<Void, Never>?
+    private var stateTask: Task<Void, Never>?
+    private var noticeTask: Task<Void, Never>?
+    private var inputTask: Task<Void, Never>?
+    private var inputs: AsyncStream<Input>.Continuation?
+    private var closeTask: Task<Void, Never>?
+    private var resume: AirTTYPTYResume?
 
-    var isPeerDirect: Bool {
-        server.isPeerSelfHost && server.peerNodeID != nil
+    init(service: (any ConnectionService)?) {
+        self.service = service
     }
 
-    init(
-        server: ServerDefinition,
-        jumpHost: SSHJumpChannel?,
-        presenter: AuthenticationPresenter,
-        useSavedCredentials: @escaping () -> Bool,
-        netdURLProvider: @escaping () -> URL?,
-        meshControlSocketProvider: @escaping () -> String?,
-        ensureMeshDaemonReady: @escaping () async -> Bool,
-        selfMeshNodeIDProvider: @escaping () -> String? = { nil }
+    deinit {
+        openTask?.cancel()
+        outputTask?.cancel()
+        stateTask?.cancel()
+        noticeTask?.cancel()
+        inputTask?.cancel()
+        inputs?.finish()
+        if let handle { Task { await handle.close() } }
+    }
+
+    func open(
+        _ target: AirTTYTarget,
+        size: TerminalSize,
+        for session: SSHTerminalSession,
+        focusOnConnect: Bool
     ) {
-        self.server = server
-        self.jumpHost = jumpHost
-        self.presenter = presenter
-        self.useSavedCredentials = useSavedCredentials
-        self.netdURLProvider = netdURLProvider
-        self.meshControlSocketProvider = meshControlSocketProvider
-        self.ensureMeshDaemonReady = ensureMeshDaemonReady
-        self.selfMeshNodeIDProvider = selfMeshNodeIDProvider
-    }
-
-    /// Returns `true` when the requested target refers to `This Mac` and should attach to a direct
-    /// local PTY (via `airtty-netd` `c.sock` Multi-Attach in M1a Wave 2) instead of dialing a remote
-    /// QUIC tunnel back into our own node ID.
-    static func shouldRouteToLocalPTY(isLocalMac: Bool, peerNodeID: String?, selfNodeID: String?) -> Bool {
-        if isLocalMac { return true }
-        let peer = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let selfID = selfNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return !peer.isEmpty && !selfID.isEmpty && peer == selfID
-    }
-
-    static func validateNotSelfMeshNode(peerNodeID: String?, selfNodeID: String?) throws {
-        // Prevents remote QUIC loopback tunneling when dialing over Mesh.
-        // Local execution on `This Mac` is first-class and bypasses Mesh tunneling;
-        // M1a Wave 2 plugs direct local PTY spawning into `shouldRouteToLocalPTY(...)`.
-        let peer = peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let selfID = selfNodeID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !peer.isEmpty && !selfID.isEmpty && peer == selfID {
-            throw SSHError.invalidConfiguration(
-                AppLanguageStore.shared.tr("本机节点「This Mac」将通过本地 PTY 直接运行，无需经远端组网隧道回环。")
-            )
+        guard let service else {
+            session.finishConnection(error: AirTTYConnError(
+                code: .routeUnavailable, message: AppLanguageStore.shared.tr("终端连接失败")
+            ))
+            return
         }
-    }
 
-    func cancelAll(terminateTerminal terminal: SSHShellView) {
-        generation = UUID()
-        ptySessionID = UUID().uuidString.lowercased()
-        connectTask?.cancel()
-        connectTask = nil
-        wakeCheckTask?.cancel()
-        wakeCheckTask = nil
-        stopLatencyMonitoring()
-        presenter.cancel(hostID: authenticationScope)
-        terminal.acceptsShellInput = false
-        terminal.stopActiveSession()
-        inProcessOutputCoalescer?.invalidate()
-        inProcessOutputCoalescer = nil
-        inProcessSession?.close()
-        inProcessSession = nil
-        authoritativeStreamLinkType = nil
-        connection?.cancel()
-        connection = nil
-        nativeHandle?.cancel()
-        nativeHandle = nil
-    }
+        let generation = UUID()
+        self.generation = generation
+        let previousHandle = handle
+        let previousOutput = outputTask
+        let previousNotices = noticeTask
+        let previousInput = inputTask
+        let previousClose = closeTask
+        stateTask?.cancel()
+        inputs?.finish()
 
-    func stopLatencyMonitoring() {
-        latencyProbeToken = UUID()
-        latencyProbeTask?.cancel()
-        latencyProbeTask = nil
-    }
-
-    func disconnectActiveConnection() {
-        inProcessOutputCoalescer?.invalidate()
-        inProcessOutputCoalescer = nil
-        inProcessSession?.close()
-        inProcessSession = nil
-        authoritativeStreamLinkType = nil
-        connection?.cancel()
-        connection = nil
-        nativeHandle?.cancel()
-        nativeHandle = nil
-    }
-
-    func startConnection(
-        terminal: SSHShellView,
-        focusOnConnect: Bool,
-        allowsAuthenticationInteraction: Bool = true,
-        syncViewportBeforeStart: @escaping @MainActor () -> Void,
-        onConnected: @escaping @MainActor (_ credentialWarning: Bool) -> Void,
-        onLinkTypeChanged: (@MainActor (_ linkType: MeshLinkType) -> Void)? = nil,
-        onFailed: @escaping @MainActor (_ errorMessage: String) -> Void,
-        onDisconnected: (@MainActor (_ exitCode: Int32, _ errorMessage: String?) -> Void)? = nil
-    ) {
-        let current = UUID()
-        generation = current
-        authoritativeStreamLinkType = nil
-        if isPeerDirect || server.peerNodeID != nil || LocalNetworkPermissionService.isPrivateLANHost(server.host) {
-            LocalNetworkPermissionService.shared.triggerAuthorizationIfNeeded()
-        }
-        connectTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            do {
-                try Self.validateNotSelfMeshNode(
-                    peerNodeID: self.server.peerNodeID,
-                    selfNodeID: self.selfMeshNodeIDProvider()
-                )
-                let preferInProcess: Bool
-                #if SSHMON_MAS
-                preferInProcess = true
-                #else
-                preferInProcess = self.isPeerDirect || self.server.sshEngineMode == .native
-                #endif
-
-                var cachedMeshDaemonReady: Bool?
-
-                if preferInProcess {
-                    #if SSHMON_MAS
-                    if !SSHInProcessCoreRegistry.shared.isAvailable {
-                        cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
-                    }
-                    #else
-                    if self.isPeerDirect {
-                        if !SSHInProcessCoreRegistry.shared.isAvailable {
-                            cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
-                        }
-                    } else {
-                        _ = MacInProcessCoreBridge.bootstrapDirectClientSSHIfNeeded()
-                        if !SSHInProcessCoreRegistry.shared.isAvailable && self.server.peerNodeID != nil {
-                            cachedMeshDaemonReady = await self.ensureMeshDaemonReady()
-                        }
-                    }
-                    #endif
-                    guard !Task.isCancelled, self.generation == current else { return }
-                    try Self.validateNotSelfMeshNode(
-                        peerNodeID: self.server.peerNodeID,
-                        selfNodeID: self.selfMeshNodeIDProvider()
-                    )
-                    let fullInProcess = SSHInProcessCoreRegistry.shared.isAvailable
-                    let canRunInProcess = self.isPeerDirect ? fullInProcess : SSHInProcessCoreRegistry.shared.isClientSSHAvailable
-                    let bridgeMeshSocket: String? = (!fullInProcess && !self.isPeerDirect && self.server.peerNodeID != nil)
-                        ? self.meshControlSocketProvider()
-                        : nil
-                    if canRunInProcess && (self.isPeerDirect || fullInProcess || self.server.peerNodeID == nil || bridgeMeshSocket?.isEmpty == false) {
-                        try self.startInProcessConnection(
-                            generation: current,
-                            terminal: terminal,
-                            focusOnConnect: focusOnConnect,
-                            allowsAuthenticationInteraction: allowsAuthenticationInteraction,
-                            meshControlSocket: bridgeMeshSocket,
-                            syncViewportBeforeStart: syncViewportBeforeStart,
-                            onConnected: onConnected,
-                            onLinkTypeChanged: onLinkTypeChanged,
-                            onFailed: onFailed,
-                            onDisconnected: onDisconnected
-                        )
-                        return
-                    }
-                    #if SSHMON_MAS
-                    throw InProcessSSHError.backendUnavailable
-                    #endif
-                }
-
-                #if !SSHMON_MAS
-                if self.isPeerDirect, let peerNodeID = self.server.peerNodeID {
-                    guard MeshNodeIDValidator.isValid(peerNodeID) else {
-                        throw SSHError.invalidConfiguration("组网节点标识格式无效。")
-                    }
-                    let ready: Bool
-                    if let cached = cachedMeshDaemonReady {
-                        ready = cached
-                    } else {
-                        ready = await self.ensureMeshDaemonReady()
-                        cachedMeshDaemonReady = ready
-                    }
-                    guard ready,
-                          let netdURL = self.netdURLProvider(),
-                          FileManager.default.isExecutableFile(atPath: netdURL.path),
-                          let controlSocket = self.meshControlSocketProvider(),
-                          !controlSocket.isEmpty else {
-                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
-                    }
-                    guard !Task.isCancelled, self.generation == current else { return }
-                    var resolvedSelfID = self.selfMeshNodeIDProvider()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if resolvedSelfID.isEmpty {
-                        resolvedSelfID = (try? await MeshIPCClient(socketPath: controlSocket).status(timeout: 0.8).selfNodeId)?
-                            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    }
-                    try Self.validateNotSelfMeshNode(peerNodeID: peerNodeID, selfNodeID: resolvedSelfID)
-                    let environment = SSHInteractiveConnection.sanitizedInteractiveEnvironment()
-                    syncViewportBeforeStart()
-                    terminal.startProcess(
-                        executable: netdURL.path,
-                        args: [
-                            "attach-pty",
-                            "--control-socket", controlSocket,
-                            "--peer", peerNodeID,
-                            "--session-id", self.ptySessionID
-                        ],
-                        environment: environment
-                    )
-                    guard terminal.process.running else { throw SSHError.connectionFailed }
-                    onConnected(false)
-                    if focusOnConnect { terminal.requestFocusWhenAttached() }
-                    return
-                }
-
-                if self.server.sshEngineMode == .native {
-                    let ready: Bool
-                    if let cached = cachedMeshDaemonReady {
-                        ready = cached
-                    } else {
-                        ready = await self.ensureMeshDaemonReady()
-                        cachedMeshDaemonReady = ready
-                    }
-                    let resolvedNetdURL = self.netdURLProvider() ?? SSHAppSupport.netdURL()
-                    let resolvedControlSocket = self.meshControlSocketProvider()
-                    guard ready,
-                          let netdURL = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netdURL.path),
-                          let controlSocket = resolvedControlSocket, !controlSocket.isEmpty else {
-                        throw SSHError.localPreparationFailed("内建原生 SSH 引擎守护进程（sshmon-netd）尚未就绪。")
-                    }
-                    let directBypassTUN = self.server.peerNodeID == nil
-                        && self.server.tunBypassPolicy.resolvesToBypass(globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled())
-                    let allowSaved = self.useSavedCredentials()
-                    var configuration = self.server.sshConfiguration(
-                        useSavedCredentials: allowSaved,
-                        allowsAuthenticationInteraction: allowsAuthenticationInteraction,
-                        jumpHost: self.jumpHost,
-                        netdURL: netdURL,
-                        meshControlSocket: controlSocket,
-                        bypassTUN: directBypassTUN
-                    )
-                    configuration.jumpUsesSavedCredentials = allowSaved
-                    syncViewportBeforeStart()
-                    let initialCols = max(20, terminal.getTerminal().cols)
-                    let initialRows = max(5, terminal.getTerminal().rows)
-                    let presenter = self.presenter
-                    let scope = self.authenticationScope
-                    let launch = try await NativeSSHTerminalLauncher.prepare(
-                        configuration: configuration,
-                        netdURL: netdURL,
-                        controlSocket: controlSocket,
-                        cols: initialCols,
-                        rows: initialRows,
-                        credentialStore: CredentialsStore(allowInteraction: allowsAuthenticationInteraction)
-                    ) { request in
-                        guard allowsAuthenticationInteraction else { return .requireUserInteraction }
-                        return await presenter.respond(to: request, hostID: scope)
-                    }
-                    guard !Task.isCancelled, self.generation == current else {
-                        launch.handle.cancel()
-                        return
-                    }
-                    self.nativeHandle = launch.handle
-                    syncViewportBeforeStart()
-                    let envArray = launch.environment
-                        .sorted { $0.key < $1.key }
-                        .map { "\($0.key)=\($0.value)" }
-                    terminal.startProcess(
-                        executable: launch.executablePath,
-                        args: launch.arguments,
-                        environment: envArray
-                    )
-                    guard terminal.process.running else {
-                        launch.handle.cancel()
-                        self.nativeHandle = nil
-                        throw SSHError.connectionFailed
-                    }
-                    onConnected(false)
-                    if focusOnConnect { terminal.requestFocusWhenAttached() }
-                    return
-                }
-
-                guard let helper = SSHAppSupport.helperURL() else { throw SSHError.helperUnavailable }
-                var resolvedNetdURL: URL?
-                var resolvedControlSocket: String?
-                if self.server.peerNodeID != nil {
-                    let ready = await self.ensureMeshDaemonReady()
-                    resolvedNetdURL = self.netdURLProvider()
-                    resolvedControlSocket = self.meshControlSocketProvider()
-                    guard ready,
-                          let netd = resolvedNetdURL, FileManager.default.isExecutableFile(atPath: netd.path),
-                          let sock = resolvedControlSocket, !sock.isEmpty else {
-                        throw SSHError.localPreparationFailed("本地组网守护进程（sshmon-netd）尚未就绪。")
-                    }
-                }
-                var directBypassTUN = false
-                if let candidateNetd = await SSHAppSupport.directBypassNetdURL(
-                    for: self.server, globalEnabled: RuntimeOptions.preferredSSHBypassTUNEnabled(),
-                    netdProvider: { self.netdURLProvider() }) {
-                    resolvedNetdURL = candidateNetd
-                    directBypassTUN = true
-                }
-                let presenter = self.presenter
-                let scope = self.authenticationScope
-                let allowSaved = self.useSavedCredentials()
-                var configuration = self.server.sshConfiguration(
-                    useSavedCredentials: allowSaved,
-                    allowsAuthenticationInteraction: allowsAuthenticationInteraction,
-                    jumpHost: self.jumpHost,
-                    netdURL: resolvedNetdURL,
-                    meshControlSocket: resolvedControlSocket,
-                    bypassTUN: directBypassTUN
-                )
-                configuration.jumpUsesSavedCredentials = allowSaved
-                let transport = try SSHInteractiveConnection(configuration: configuration, helperURL: helper) { request in
-                    await presenter.respond(to: request, hostID: scope)
-                }
-                self.connection = transport
-                let launch = try await transport.connect()
-                guard !Task.isCancelled, self.generation == current else {
-                    transport.cancel()
-                    return
-                }
-                syncViewportBeforeStart()
-                terminal.startProcess(executable: "/usr/bin/ssh", args: launch.arguments, environment: launch.environment)
-                guard terminal.process.running else { throw SSHError.connectionFailed }
-                onConnected(launch.credentialWarning)
-                if focusOnConnect { terminal.requestFocusWhenAttached() }
-                #endif
-            } catch {
-                guard !Task.isCancelled, self.generation == current else { return }
-                self.stopLatencyMonitoring()
-                self.disconnectActiveConnection()
-                terminal.inProcessCallbacks = nil
-                terminal.acceptsShellInput = false
-                let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
-                onFailed(cleaned)
-            }
-        }
-    }
-
-    func startLatencyMonitoring(
-        isConnected: @escaping @MainActor () -> Bool,
-        isPresented: @escaping @MainActor () -> Bool,
-        onMeasured: @escaping @MainActor (_ rttMs: Int?, _ linkType: MeshLinkType?) -> Void
-    ) {
-        latencyProbeTask?.cancel()
-        guard isConnected() else { return }
-        let expectedGen = generation
-        let token = UUID()
-        latencyProbeToken = token
-        latencyProbeTask = Task { @MainActor [weak self] in
+        openTask = Task { [weak self, weak session] in
             defer {
-                if let self, self.latencyProbeToken == token {
-                    self.latencyProbeTask = nil
-                }
+                if self?.generation == generation { self?.openTask = nil }
             }
-            var firstSample = true
-            var lastKnownLinkType: MeshLinkType? = self?.authoritativeStreamLinkType
-            var lastActiveProbeAt: ContinuousClock.Instant?
-            while let self, !Task.isCancelled, self.generation == expectedGen, isConnected() {
-                let waitDuration: Duration
-                if firstSample {
-                    waitDuration = Self.initialLatencyProbeDelay
-                } else if self.server.peerNodeID != nil {
-                    // While on relay without an authoritative in-process stream event, poll passive
-                    // `/v1/status` every 5s (zero QUIC streams) so Direct upgrades surface promptly;
-                    // once direct (or stream-driven), relax to 12s matching MagicSock Disco keepalives.
-                    let awaitingExternalUpgrade = self.authoritativeStreamLinkType == nil && lastKnownLinkType != .direct
-                    waitDuration = awaitingExternalUpgrade ? Self.meshRelayStatusInterval : Self.meshDirectLatencyInterval
-                } else {
-                    waitDuration = Self.directSSHLatencyInterval
-                }
-                firstSample = false
-                do {
-                    try await Task.sleep(for: waitDuration)
-                } catch {
+            await previousClose?.value
+            var resume = self?.resume
+            if let previousHandle, let id = previousHandle.ptySessionID, resume == nil {
+                // Detach has its own bounded socket shutdown and wakes a blocked write.
+                let offset = await previousHandle.detach()
+                previousInput?.cancel()
+                await previousOutput?.value
+                resume = AirTTYPTYResume(ptySessionID: id, resumeOffset: offset)
+            }
+            guard !Task.isCancelled, self?.generation == generation else { return }
+            self?.resume = resume
+
+            do {
+                let next = try await service.openPTY(target, size: size, term: "xterm-256color", resume: resume)
+                guard !Task.isCancelled, let self, let session, self.generation == generation else {
+                    await next.close()
                     return
                 }
-                guard !Task.isCancelled, self.generation == expectedGen, isConnected() else { return }
-                guard isPresented() else { continue }
-
-                var measured: Int?
-                var measuredLinkType: MeshLinkType? = self.authoritativeStreamLinkType
-                if let peerNodeID = self.server.peerNodeID {
-                    let now = ContinuousClock.now
-                    let allowActiveProbe = lastActiveProbeAt.map { (now - $0) >= Self.meshDirectLatencyInterval } ?? true
-                    if let sample = await self.sampleMeshPeerLatency(peerNodeID: peerNodeID, allowActiveProbe: allowActiveProbe) {
-                        if allowActiveProbe { lastActiveProbeAt = now }
-                        if measuredLinkType == nil, let sampledLink = sample.linkType {
-                            measuredLinkType = sampledLink
-                        }
-                        if let rtt = sample.rttMillis, rtt > 0 {
-                            measured = rtt
-                        }
-                    }
+                // A replacement settles input queued on the previous attachment. Its notice
+                // must reach the pane before the new attachment starts reporting notices.
+                await previousNotices?.value
+                guard !Task.isCancelled, self.generation == generation else {
+                    await next.close()
+                    return
                 }
-                if measured == nil, let activeInProcess = self.inProcessSession {
-                    measured = await activeInProcess.measureRTT()
-                } else if measured == nil, let activeHandle = self.nativeHandle {
-                    measured = await activeHandle.measureRTT()
-                } else if measured == nil, let activeConn = self.connection {
-                    measured = await activeConn.measureRoundTripLatencyMilliseconds()
+                self.resume = nil
+                self.bind(next, to: session, events: service.events, focusOnConnect: focusOnConnect)
+            } catch {
+                guard !Task.isCancelled, let self, let session, self.generation == generation else { return }
+                if (error as? AirTTYConnError)?.code == .sessionNotFound {
+                    await previousNotices?.value
+                    guard !Task.isCancelled, self.generation == generation else { return }
+                    self.resume = nil
+                    self.handle = nil
                 }
-                guard !Task.isCancelled, self.generation == expectedGen, isConnected() else { return }
-                if let measuredLinkType { lastKnownLinkType = measuredLinkType }
-                onMeasured(measured, measuredLinkType)
+                session.finishConnection(error: error)
             }
         }
     }
 
-    private func sampleMeshPeerLatency(peerNodeID: String, allowActiveProbe: Bool) async -> MeshPeerLatencySample? {
-        if let client = try? InProcessSSHClient.current() {
-            return await MeshPeerLatencyBroker.shared.sample(
-                peerNodeID: peerNodeID,
-                endpointKey: "inproc",
-                allowActiveProbe: allowActiveProbe,
-                fetchStatus: { try? await client.meshStatus() },
-                pingPeer: { preferCached, maxAgeMs in
-                    try? await client.pingPeer(nodeID: peerNodeID, preferCached: preferCached, maxAgeMs: maxAgeMs)
-                }
-            )
-        }
-        guard let sock = meshControlSocketProvider(), !sock.isEmpty else { return nil }
-        let client = MeshIPCClient(socketPath: sock)
-        return await MeshPeerLatencyBroker.shared.sample(
-            peerNodeID: peerNodeID,
-            endpointKey: sock,
-            allowActiveProbe: allowActiveProbe,
-            fetchStatus: { try? await client.status(timeout: 2) },
-            pingPeer: { preferCached, maxAgeMs in
-                try? await client.pingPeer(nodeID: peerNodeID, preferCached: preferCached, maxAgeMs: maxAgeMs, timeout: 3)
-            }
+    private func bind(
+        _ handle: any PTYHandle,
+        to session: SSHTerminalSession,
+        events: ConnectionEventStore,
+        focusOnConnect: Bool
+    ) {
+        self.handle = handle
+        let generation = self.generation
+        let (stream, inputs) = AsyncStream.makeStream(of: Input.self)
+        self.inputs = inputs
+        session.terminal.inProcessCallbacks = .init(
+            isRunning: { [weak self] in self?.generation == generation && self?.inputs != nil },
+            sendData: { inputs.yield(.bytes(Data($0))) },
+            resize: { inputs.yield(.size(TerminalSize(cols: $0, rows: $1))) },
+            terminate: { [weak self] in self?.close() }
         )
+        inputTask = Task { [weak self, weak session] in
+            for await input in stream {
+                guard !Task.isCancelled, self?.handle?.sessionID == handle.sessionID else { return }
+                do {
+                    switch input {
+                    case .bytes(let bytes):
+                        try await handle.write(bytes)
+                        let queued = await handle.queuedInputBytes
+                        if self?.handle?.sessionID == handle.sessionID { session?.queuedInputBytes = queued }
+                    case .size(let size):
+                        try await handle.resize(size)
+                    }
+                } catch {
+                    // The read side delivers the authoritative terminal result.
+                }
+            }
+        }
+        noticeTask = Task { [weak session] in
+            for await notice in handle.inputEvents {
+                guard !Task.isCancelled else { return }
+                session?.lastInputNotice = notice
+                if case .discarded = notice { session?.lastDiscardedInput = notice }
+                session?.queuedInputBytes = await handle.queuedInputBytes
+            }
+        }
+        stateTask = Task { [weak self, weak session] in
+            for await snapshot in await events.session(handle.sessionID) {
+                guard !Task.isCancelled, self?.generation == generation else { return }
+                if let snapshot {
+                    session?.applyConnectionSnapshot(snapshot)
+                }
+            }
+        }
+        outputTask = Task { [weak self, weak session] in
+            for await chunk in handle.output {
+                guard !Task.isCancelled, self?.handle?.sessionID == handle.sessionID else { return }
+                session?.terminal.receiveInProcessOutput(Array(chunk))
+            }
+            let result: Result<Int32?, any Error>
+            do { result = .success(try await handle.waitExit()) }
+            catch { result = .failure(error) }
+            let interrupted = await handle.wasTransportInterrupted
+            guard !Task.isCancelled, let self, self.generation == generation else { return }
+            self.inputs?.finish()
+            self.inputs = nil
+            self.stateTask?.cancel()
+            self.stateTask = nil
+            if interrupted, let id = handle.ptySessionID {
+                let offset = await handle.detach()
+                guard self.generation == generation else { return }
+                self.resume = AirTTYPTYResume(ptySessionID: id, resumeOffset: offset)
+            } else {
+                self.handle = nil
+            }
+            guard self.generation == generation else { return }
+            switch result {
+            case .success(let exitCode): session?.finishConnection(exitCode: exitCode)
+            case .failure(let error): session?.finishConnection(error: error)
+            }
+        }
+        session.queuedInputBytes = 0
+        session.terminal.acceptsShellInput = true
+        session.terminal.syncPtyWindowSizeIfNeeded()
+        if focusOnConnect { session.terminal.requestFocusWhenAttached() }
+    }
+
+    func reconnectNow() {
+        guard let service, let sessionID = handle?.sessionID else { return }
+        Task {
+            try? await service.reconnectNow(sessionID: sessionID)
+        }
+    }
+
+    func shutdown() async {
+        let opening = openTask
+        close(detachManaged: true)
+        await closeTask?.value
+        await opening?.value
+    }
+
+    func close(detachManaged: Bool = false) {
+        generation = UUID()
+        openTask?.cancel()
+        openTask = nil
+        outputTask?.cancel()
+        outputTask = nil
+        stateTask?.cancel()
+        stateTask = nil
+        noticeTask?.cancel()
+        noticeTask = nil
+        // Closing the descriptor wakes a suspended write. Cancelling it first would close
+        // the wire before the handle can send the protocol close frame.
+        inputs?.finish()
+        inputs = nil
+        if let handle {
+            let inputTask = self.inputTask
+            closeTask = Task {
+                if detachManaged && handle.ptySessionID != nil {
+                    _ = await handle.detach()
+                } else {
+                    await handle.close()
+                }
+                inputTask?.cancel()
+            }
+        } else {
+            inputTask?.cancel()
+        }
+        inputTask = nil
+        handle = nil
+        resume = nil
+    }
+
+    func currentDirectory() async -> String? {
+        guard let service, let sessionID = handle?.sessionID else { return nil }
+        return try? await service.maintenance.cwd(sessionID: sessionID)
     }
 }

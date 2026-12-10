@@ -225,11 +225,6 @@ extension SSHSFTPSession {
                         connectedClient = result.client
                         warning = result.credentialWarning
                         sharedMux = true
-                    } else if let reusableConnection = self.activeTerminalProvider?()?.activeInteractiveConnection,
-                              let reused = try? await SSHSFTPClient.connectReusing(existingConnection: reusableConnection) {
-                        // Instant zero-prompt attachment onto the active terminal's ControlMaster!
-                        connectedClient = reused
-                        sharedMux = true
                     } else {
                         guard let helper = SSHAppSupport.helperURL() else {
                             throw SSHError.helperUnavailable

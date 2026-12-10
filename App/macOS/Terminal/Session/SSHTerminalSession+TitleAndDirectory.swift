@@ -314,7 +314,6 @@ extension SSHTerminalSession {
         if remoteDirectory != displayNext { remoteDirectory = displayNext }
         if fullRemoteDirectory != fullNext {
             fullRemoteDirectory = fullNext
-            if !fullNext.isEmpty { lastConnectedDirectory = fullNext }
             directoryTracker.recordDirectorySequenceIncrement()
             let canDriveDirectorySync: Bool
             if let container = _splitContainer, container.hasSplits {
@@ -335,7 +334,7 @@ extension SSHTerminalSession {
             delayMilliseconds: delayMilliseconds,
             session: self,
             isStillCurrentGeneration: { [weak self] in self?.connectionDriver.generation == expectedGen },
-            activeConnectionProvider: { [weak self] in self?.connectionDriver.connection },
+            currentDirectory: { [weak self] in await self?.connectionDriver.currentDirectory() },
             onPublishVerified: { [weak self] path in self?.publishVerifiedDirectory(path) },
             onHeuristicFallback: { [weak self] target in self?.onHeuristicDirectoryChanged?(target) }
         )
@@ -369,11 +368,11 @@ extension SSHTerminalSession {
             if !directoryTracker.oscPromptDirectory.isEmpty { return directoryTracker.oscPromptDirectory }
             return "/srv/app"
         }
-        if status == .connected, let activeConnection = connectionDriver.connection {
-            if let probed = await activeConnection.probeInteractiveDirectory(), !probed.isEmpty {
-                publishVerifiedDirectory(probed)
-                return probed
-            }
+        let generation = connectionDriver.generation
+        if status == .connected, let probed = await connectionDriver.currentDirectory(),
+           status == .connected, connectionDriver.generation == generation, !probed.isEmpty {
+            publishVerifiedDirectory(probed)
+            return probed
         }
         if !fullRemoteDirectory.isEmpty { return fullRemoteDirectory }
         if let promptPath = TerminalDirectoryTracker.extractCurrentCursorPromptDirectory(from: terminal) {

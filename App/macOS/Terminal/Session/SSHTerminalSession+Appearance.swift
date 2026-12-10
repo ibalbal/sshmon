@@ -268,8 +268,6 @@ extension SSHTerminalSession {
         let savedCopyOnSelect = SSHTerminalAppearance.preferredCopyOnSelect()
         let savedAllowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting()
         let savedRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting()
-        let savedAutoReconnect = SSHTerminalAppearance.preferredAutoReconnect()
-        let savedAntiIdle = SSHTerminalAppearance.preferredAntiIdleEnabled()
         let savedMetal = Self.preferredMetalRendererEnabled(
             hardwareSupported: metalDeviceAvailableOverrideForTesting ?? Self.isMetalHardwareSupported
         )
@@ -319,14 +317,6 @@ extension SSHTerminalSession {
         if allowRightClickMouseReporting != savedRightClickMouseReporting {
             allowRightClickMouseReporting = savedRightClickMouseReporting
             terminal.allowRightClickMouseReporting = savedRightClickMouseReporting
-        }
-        if autoReconnectEnabled != savedAutoReconnect {
-            autoReconnectEnabled = savedAutoReconnect
-            if !savedAutoReconnect { cancelAutoReconnectState() }
-        }
-        if antiIdleEnabled != savedAntiIdle {
-            antiIdleEnabled = savedAntiIdle
-            if savedAntiIdle { startAntiIdleIfNeeded() } else { stopAntiIdle() }
         }
         if metalRendererEnabled != savedMetal {
             metalRendererEnabled = savedMetal

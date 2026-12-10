@@ -19,20 +19,12 @@ struct TerminalFloatingOverlayPills: View {
         !session.isDemo && canvasState.hasStarted && (tabState.status == .ended || tabState.status == .failed)
     }
 
-    private var directFallbackNotice: String? {
-        if case .fallback(let reason) = overlayState.directUpgradePhase {
-            return reason
-        }
-        return nil
-    }
-
     private var hasAnyVisiblePill: Bool {
         overlayState.isScrolledBack
             || isDisconnectedAfterStart
             || overlayState.copiedBannerVisible
             || overlayState.statusToastMessage != nil
             || overlayState.isAutoReconnecting
-            || directFallbackNotice != nil
     }
 
     var body: some View {
@@ -56,23 +48,6 @@ struct TerminalFloatingOverlayPills: View {
                         .transition(.opacity)
                     }
 
-                    if let fallbackNotice = directFallbackNotice {
-                        HStack(spacing: 5.5) {
-                            Image(systemName: "checkmark.shield")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(TerminalActivityPalette.warmAmber)
-                            Text(fallbackNotice)
-                                .lineLimit(1)
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(primaryText.opacity(0.92))
-                        .background(pillBackground, in: Capsule())
-                        .overlay { Capsule().strokeBorder(lineSeparator, lineWidth: 0.75) }
-                        .transition(.opacity)
-                    }
-
                     if overlayState.copiedBannerVisible {
                         HStack(spacing: 5) {
                             Image(systemName: "checkmark")
@@ -91,10 +66,14 @@ struct TerminalFloatingOverlayPills: View {
                     if overlayState.isAutoReconnecting {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
-                            Text("自动重连中 (\(max(1, overlayState.autoReconnectAttempt))/5)…")
-                            Button("取消") {
-                                session.cancelAutoReconnect()
+                            Text("正在重新连接")
+                            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                                if let duration = session.reconnectWaitDuration {
+                                    Text(duration.formatted(.time(pattern: .minuteSecond)))
+                                        .monospacedDigit()
+                                }
                             }
+                            Button("重新连接") { session.reconnect() }
                             .buttonStyle(.plain)
                             .foregroundStyle(mint)
                         }
@@ -127,7 +106,7 @@ struct TerminalFloatingOverlayPills: View {
                         .transition(.opacity)
                     }
 
-                    if isDisconnectedAfterStart {
+                    if isDisconnectedAfterStart && session.canStartConnection {
                         Button(action: connect) {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.clockwise")
@@ -141,7 +120,7 @@ struct TerminalFloatingOverlayPills: View {
                             .overlay { Capsule().strokeBorder(mint.opacity(0.55), lineWidth: 0.75) }
                         }
                         .buttonStyle(.plain)
-                        .help("立即重新连接 SSH 终端（或直接按回车键）")
+                        .help("重新连接终端")
                         .accessibilityLabel("重新连接终端")
                         .transition(.opacity)
                     }

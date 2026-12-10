@@ -40,6 +40,7 @@ final class AppModel {
     var pendingPasswordsRevision: Int = 0
     var workspaceRevision: Int = 0
     let isDemo: Bool
+    let connectionService: (any ConnectionService)?
     let services: MonitoringServices
     let meshController: MeshDaemonController
     let idleSleepController: IdleSleepAssertionController
@@ -102,8 +103,10 @@ final class AppModel {
          customDefaults: UserDefaults = .standard,
          customMeshController: MeshDaemonController? = nil,
          customIdleSleepController: IdleSleepAssertionController? = nil,
-         initialServers: [ServerDefinition]? = nil) {
+         initialServers: [ServerDefinition]? = nil,
+         connectionService: (any ConnectionService)? = nil) {
         self.isDemo = isDemo
+        self.connectionService = connectionService
         self.defaults = customDefaults
         #if SSHMON_MAS
         if !isDemo && autoLaunchMeshDaemon && customMeshController == nil {
@@ -391,10 +394,17 @@ final class AppModel {
         let openWorkspaces = workspaceWindows
         workspaceWindows.removeAll()
         workspaceRevision &+= 1
-        for workspace in openWorkspaces {
-            workspace.forceCloseAndDisconnect()
+        if shouldStopDaemon {
+            for workspace in openWorkspaces { workspace.forceCloseAndDisconnect() }
+            for terminal in terminalSessions { terminal.stop() }
+        } else {
+            for workspace in openWorkspaces { workspace.detachAndCloseWindow() }
+            await withTaskGroup(of: Void.self) { group in
+                for terminal in terminalSessions {
+                    group.addTask { await terminal.shutdown() }
+                }
+            }
         }
-        for terminal in terminalSessions { terminal.stop() }
         terminalSessions.removeAll()
         for sftp in sftpSessions.values { sftp.stop() }
         sftpSessions.removeAll()

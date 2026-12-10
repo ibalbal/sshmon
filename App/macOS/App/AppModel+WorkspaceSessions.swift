@@ -161,34 +161,16 @@ extension AppModel {
             presenter: presenter,
             jumpHost: jumpChannel(for: state.server),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
+            connectionService: connectionService,
             netdURLProvider: { SSHAppSupport.netdURL() },
             meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            },
-            selfMeshNodeIDProvider: { [weak self] in
-                self?.meshController.status.selfNodeId
             }
         )
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }
             self.openTabInCurrentDirectory(from: session.id)
-        }
-        if let peerNodeID = state.server.peerNodeID {
-            if let livePeer = meshController.peer(for: peerNodeID),
-               livePeer.node.online,
-               livePeer.linkType != .disconnected {
-                session.meshLinkType = livePeer.linkType
-                if livePeer.rttMillis > 0 {
-                    session.latencyMilliseconds = Int(livePeer.rttMillis)
-                }
-            }
-            session.onPerformDirectUpgrade = { [weak self] in
-                guard let self else {
-                    return (false, nil, AppLanguageStore.shared.tr("暂无法升级直连，已继续保持当前连接"))
-                }
-                return await self.performPeerDirectUpgrade(nodeID: peerNodeID)
-            }
         }
         session.didConnect = { [weak self, weak session] in
             guard let self else { return }
@@ -435,51 +417,11 @@ extension AppModel {
             guard let ms = updatedPeer?.rttMillis, ms > 0 else { return nil }
             return Int(ms)
         }()
-        if let updatedPeer {
-            syncMeshLinkStatusToTerminalSessions(
-                peerNodeID: nodeID,
-                linkType: updatedPeer.linkType,
-                rttMillis: resolvedRTT
-            )
-        }
         if outcome.isDirect || updatedPeer?.linkType == .direct {
             return (true, resolvedRTT, nil)
         }
         let reason = outcome.message.map { AppLanguageStore.shared.tr($0) }
             ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
         return (false, resolvedRTT, reason)
-    }
-
-    func syncMeshLinkStatusToTerminalSessions(
-        peerNodeID: String,
-        linkType: MeshLinkType,
-        rttMillis: Int?
-    ) {
-        var visited = Set<ObjectIdentifier>()
-        func visit(_ session: SSHTerminalSession) {
-            let oid = ObjectIdentifier(session)
-            guard visited.insert(oid).inserted else { return }
-            if session.server.peerNodeID == peerNodeID,
-               session.status == .connected || session.status == .preview {
-                session.meshLinkType = linkType
-                if let rttMillis, rttMillis > 0 {
-                    session.latencyMilliseconds = rttMillis
-                }
-            }
-            if let companions = session._splitContainer?.companions {
-                for companion in companions {
-                    visit(companion)
-                }
-            }
-        }
-
-        for session in terminalSessions {
-            visit(session)
-        }
-        for workspace in workspaceWindows {
-            for tab in workspace.openTabs {
-                visit(tab)
-            }
-        }
     }
 }

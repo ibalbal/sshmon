@@ -93,7 +93,7 @@ extension SSHTerminalSession {
         terminal.hasSplitsProvider = { [weak self] in self?.splitContainer.hasSplits ?? false }
         terminal.canReconnectProvider = { [weak self] in
             guard let self else { return false }
-            return !self.isDemo
+            return self.canStartConnection && (self.status != .connecting || self.isAutoReconnecting)
         }
         terminal.newTabRequested = { [weak self] in self?.onTabShortcut?(.newSameServerTab) }
         terminal.closeTabRequested = { [weak self] in
@@ -140,10 +140,6 @@ extension SSHTerminalSession {
             terminal.linkStatusSummaryProvider = { [weak self] in
                 guard let self, self.status == .connected || self.status == .connecting else { return nil }
                 let lang = AppLanguageStore.shared
-                if case .upgrading = self.directUpgradePhase {
-                    let upgradingLabel = lang.tr("正在升级协议…")
-                    return (lang.trFormat("当前链路：%@ · %@", self.localizedLinkModeText, upgradingLabel), false)
-                }
                 let rtt = self.latencyMilliseconds.map { " · \($0) ms" } ?? ""
                 return (lang.trFormat("当前链路：%@%@", self.localizedLinkModeText, rtt), self.isRelayFallback)
             }
@@ -152,9 +148,10 @@ extension SSHTerminalSession {
                 let lang = AppLanguageStore.shared
                 if self.status == .connected || self.status == .connecting {
                     return (lang.tr(self.isPeerDirect ? "断开直连终端" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
-                } else {
-                    return (lang.tr("重新连接"), { [weak self] in self?.start(focusOnConnect: true) })
+                } else if self.canStartConnection {
+                    return (lang.tr("重新连接"), { [weak self] in self?.reconnect() })
                 }
+                return nil
             }
         }
     }
@@ -178,10 +175,10 @@ extension SSHTerminalSession {
                 presenter: presenter,
                 jumpHost: effectiveJump,
                 useSavedCredentials: useSavedCredentialsProvider,
+                connectionService: connectionDriver.service,
                 netdURLProvider: netdURLProvider,
                 meshControlSocketProvider: meshControlSocketProvider,
-                ensureMeshDaemonReady: ensureMeshDaemonReadyProvider,
-                selfMeshNodeIDProvider: selfMeshNodeIDProvider
+                ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
             )
         }
         companion.splitPaneSlot = max(1, paneSlot)
@@ -236,12 +233,6 @@ extension SSHTerminalSession {
             companion.metalRendererEnabled = metalRendererEnabled
             companion.terminal.metalRendererEnabled = metalRendererEnabled
         }
-        if companion.autoReconnectEnabled != autoReconnectEnabled {
-            companion.autoReconnectEnabled = autoReconnectEnabled
-        }
-        if companion.antiIdleEnabled != antiIdleEnabled {
-            companion.antiIdleEnabled = antiIdleEnabled
-        }
         companion.refreshDimensions()
         return companion
     }
@@ -271,8 +262,6 @@ extension SSHTerminalSession {
             if companion.sftpSessionProvider == nil { companion.sftpSessionProvider = sftpSessionProvider }
             if companion.ephemeralPortForwarder == nil { companion.ephemeralPortForwarder = ephemeralPortForwarder }
             if companion.existingBoundLocalPortProvider == nil { companion.existingBoundLocalPortProvider = existingBoundLocalPortProvider }
-            companion.onPerformDirectUpgrade = onPerformDirectUpgrade
-            companion.onUpgradePeerDirect = onUpgradePeerDirect
         }
         companion.terminal.didBecomeFirstResponder = { [weak self, weak companion] in
             guard let self, let companion else { return }
@@ -393,85 +382,32 @@ extension SSHTerminalSession {
         onTabShortcut?(.closeCurrentTab)
     }
 
-    var canTriggerDirectUpgrade: Bool {
-        onPerformDirectUpgrade != nil || onUpgradePeerDirect != nil
-    }
-
     var linkDisplayKind: LinkDisplayKind {
+        if let route = connectionRoute {
+            switch route.kind {
+            case .meshDirect, .lan: return .meshDirect
+            case .meshRelay: return .meshRelay
+            case .jump: return .jumpSSH
+            case .local, .direct: return .directSSH
+            }
+        }
         if server.peerNodeID != nil {
             return meshLinkType == .relay ? .meshRelay : .meshDirect
         }
-        if server.jumpChannelID != nil || connectionDriver.jumpHost != nil {
+        if server.jumpChannelID != nil || storedJumpHost != nil {
             return .jumpSSH
         }
         return .directSSH
     }
 
     var localizedLinkModeText: String {
+        if let connectionRoute { return connectionRoute.displayName(languageCode: AppLanguageStore.shared.resolvedLanguageCode) }
         let lang = AppLanguageStore.shared
         switch linkDisplayKind {
         case .meshDirect: return lang.tr("已直连")
         case .meshRelay: return lang.tr("中继连通")
         case .jumpSSH: return lang.tr("跳板 SSH")
         case .directSSH: return lang.tr("SSH 直连")
-        }
-    }
-
-    func syncDirectUpgradeTerminalCallbacks() {
-        if canTriggerDirectUpgrade {
-            terminal.upgradePeerDirectRequested = { [weak self] in self?.triggerDirectUpgrade() }
-        } else {
-            terminal.upgradePeerDirectRequested = nil
-        }
-    }
-
-    func resetDirectUpgradeState() {
-        directUpgradeToken = UUID()
-        directUpgradeTask?.cancel()
-        directUpgradeTask = nil
-        if directUpgradePhase != .idle { directUpgradePhase = .idle }
-    }
-
-    func triggerDirectUpgrade() {
-        if case .upgrading = directUpgradePhase { return }
-        guard let performUpgrade = onPerformDirectUpgrade else {
-            onUpgradePeerDirect?()
-            return
-        }
-        directUpgradeTask?.cancel()
-        let token = UUID()
-        directUpgradeToken = token
-        directUpgradePhase = .upgrading
-        let startedAt = ContinuousClock.now
-
-        directUpgradeTask = Task { @MainActor [weak self] in
-            let outcome = await performUpgrade()
-            guard let self, !Task.isCancelled, self.directUpgradeToken == token else { return }
-
-            let elapsed = ContinuousClock.now - startedAt
-            if elapsed < .milliseconds(400) {
-                try? await Task.sleep(for: .milliseconds(400) - elapsed)
-            }
-            guard !Task.isCancelled, self.directUpgradeToken == token else { return }
-            guard self.status == .connected || self.status == .preview else {
-                self.directUpgradePhase = .idle
-                return
-            }
-
-            if outcome.isDirect {
-                self.meshLinkType = .direct
-                if let rtt = outcome.rttMillis, rtt > 0 { self.latencyMilliseconds = rtt }
-                self.directUpgradePhase = .succeeded(rttMillis: outcome.rttMillis ?? self.latencyMilliseconds)
-                try? await Task.sleep(for: .milliseconds(2_200))
-                guard !Task.isCancelled, self.directUpgradeToken == token else { return }
-                self.directUpgradePhase = .idle
-            } else {
-                let fallbackText = outcome.fallbackReason ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
-                self.directUpgradePhase = .fallback(fallbackText)
-                try? await Task.sleep(for: .milliseconds(4_500))
-                guard !Task.isCancelled, self.directUpgradeToken == token else { return }
-                self.directUpgradePhase = .idle
-            }
         }
     }
 }

@@ -183,13 +183,6 @@ final class WorkbenchShellTests: XCTestCase {
     }
 
     @MainActor
-    func testLocalPTYRoutingHelperRecognizesThisMacAndSelfNode() {
-        XCTAssertTrue(TerminalConnectionDriver.shouldRouteToLocalPTY(isLocalMac: true, peerNodeID: nil, selfNodeID: nil))
-        XCTAssertTrue(TerminalConnectionDriver.shouldRouteToLocalPTY(isLocalMac: false, peerNodeID: "node-a", selfNodeID: "node-a"))
-        XCTAssertFalse(TerminalConnectionDriver.shouldRouteToLocalPTY(isLocalMac: false, peerNodeID: "node-b", selfNodeID: "node-a"))
-    }
-
-    @MainActor
     func testWorkbenchDetachBreaksHostingCycleAndTracksSessionPresentation() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)

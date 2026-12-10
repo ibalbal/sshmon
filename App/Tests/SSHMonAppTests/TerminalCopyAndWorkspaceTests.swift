@@ -408,7 +408,6 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             presenter: AuthenticationPresenter()
         )
         session.setSimulatedMeshLinkTypeForTesting(.relay)
-        session.onUpgradePeerDirect = {}
         session.onOpenSFTP = {}
         session.useInMemoryClipboardForTesting()
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)
@@ -445,29 +444,5 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
         XCTAssertTrue(titles.contains("右键透传给远程应用（Shift+右键仍弹菜单）"))
 
         window.close()
-    }
-
-    func testSSHRemoteLocaleProbeCacheStoresAndSeparatesByHost() {
-        SSHInteractiveConnection.clearRemoteLocaleCacheForTesting()
-        let hostA = SSHConnectionConfiguration(host: "10.0.0.1", username: "root", port: 22)
-        let hostB = SSHConnectionConfiguration(host: "10.0.0.2", username: "root", port: 22)
-
-        XCTAssertFalse(SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA).hit)
-
-        SSHInteractiveConnection.seedRemoteLocaleCacheForTesting(for: hostA, locale: "en_US.UTF-8", requiresBootstrap: true)
-        SSHInteractiveConnection.seedRemoteLocaleCacheForTesting(for: hostB, locale: nil)
-
-        let cachedA = SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA)
-        XCTAssertTrue(cachedA.hit)
-        XCTAssertEqual(cachedA.locale, "en_US.UTF-8")
-        XCTAssertTrue(cachedA.requiresBootstrap)
-
-        let cachedB = SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostB)
-        XCTAssertTrue(cachedB.hit)
-        XCTAssertNil(cachedB.locale)
-        XCTAssertFalse(cachedB.requiresBootstrap)
-
-        SSHInteractiveConnection.clearRemoteLocaleCacheForTesting()
-        XCTAssertFalse(SSHInteractiveConnection.cachedRemoteLocaleForTesting(for: hostA).hit)
     }
 }

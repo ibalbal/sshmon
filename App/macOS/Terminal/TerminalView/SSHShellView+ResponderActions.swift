@@ -158,7 +158,6 @@ extension SSHShellView {
     @objc func contextOpenNewTab(_ sender: Any?) { newTabRequested?() }
     @objc func contextOpenNewTabInCurrentDirectory(_ sender: Any?) { newTabInCurrentDirectoryRequested?() }
     @objc func contextOpenSFTP(_ sender: Any?) { openSFTPRequested?() }
-    @objc func contextUpgradePeerDirect(_ sender: Any?) { upgradePeerDirectRequested?() }
 
     @objc func contextToggleOptionAsMeta(_ sender: Any?) {
         if let toggleOptionAsMetaRequested { toggleOptionAsMetaRequested() }
@@ -299,8 +298,6 @@ extension SSHShellView {
             return newTabInCurrentDirectoryRequested != nil
         case #selector(contextOpenSFTP(_:)):
             return openSFTPRequested != nil
-        case #selector(contextUpgradePeerDirect(_:)):
-            return upgradePeerDirectRequested != nil
         default:
             return superValidate(item)
         }

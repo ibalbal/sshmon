@@ -389,12 +389,6 @@ extension SSHShellView {
                 let statusItem = NSMenuItem(title: linkSummary.summary, action: nil, keyEquivalent: "")
                 statusItem.isEnabled = false
                 menu.addItem(statusItem)
-                if linkSummary.isRelay, upgradePeerDirectRequested != nil {
-                    let upgradeItem = NSMenuItem(title: tr("升级直连"), action: #selector(contextUpgradePeerDirect(_:)), keyEquivalent: "")
-                    upgradeItem.target = self
-                    upgradeItem.isEnabled = true
-                    menu.addItem(upgradeItem)
-                }
             }
             if let connectionItem {
                 let sshItem = NSMenuItem(title: connectionItem.title, action: #selector(contextPerformConnectionAction(_:)), keyEquivalent: "")

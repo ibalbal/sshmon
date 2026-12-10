@@ -111,7 +111,7 @@ extension SSHTerminalSession {
         guard status == .connected, terminal.acceptsShellInput else { return }
         hasInjectedShellIntegration = true
         let payload = "\(bootstrap)\r"
-        terminal.sendKeepaliveBytes(Array(payload.utf8))
+        terminal.sendShellIntegrationBytes(Array(payload.utf8))
         if !silentToast {
             showStatusToast("已注入零侵入 Shell 语义集成 (OSC 133 + OSC 7)")
         }

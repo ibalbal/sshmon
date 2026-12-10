@@ -68,9 +68,8 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         }
     }
 
-    /// Sends low-level keepalive bytes (e.g., shell anti-idle) without perturbing
-    /// user typing timestamps, broadcast fan-out, or snapping a manually scrolled viewport.
-    func sendKeepaliveBytes(_ bytes: [UInt8]) {
+    /// Sends shell integration input without recording it as typing or broadcasting it to other panes.
+    func sendShellIntegrationBytes(_ bytes: [UInt8]) {
         guard acceptsShellInput, !bytes.isEmpty else { return }
         outgoingDataObserver?(bytes[...])
         if let cb = inProcessCallbacks, cb.isRunning() {
@@ -129,7 +128,6 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
     var openCommandPaletteRequested: (() -> Void)?
     var toggleBroadcastInputRequested: (() -> Void)?
     var isBroadcastInputActiveProvider: (() -> Bool)?
-    var upgradePeerDirectRequested: (() -> Void)?
     var linkStatusSummaryProvider: (() -> (summary: String, isRelay: Bool)?)?
     var clipboardCopiedFeedback: (() -> Void)?
     var bellTriggered: (() -> Void)?

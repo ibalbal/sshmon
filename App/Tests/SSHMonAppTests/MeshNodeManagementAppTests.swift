@@ -251,30 +251,13 @@ final class MeshNodeManagementAppTests: XCTestCase {
         XCTAssertTrue(model.servers.contains { $0.id == manualSubnetServer.id })
     }
 
-    // MARK: - Self-Node Attach-PTY Guard
+    // MARK: - Self-Node PTY
 
     @MainActor
-    func testTerminalConnectionDriverBlocksSelfNodeAttachPTYWithoutSpawningNetd() async throws {
+    func testTerminalForSelfNodeUsesServiceLocalRoute() async throws {
         _ = NSApplication.shared
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-self-guard-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let sentinel = tempDir.appendingPathComponent("netd-was-spawned.flag")
-        let mockNetd = tempDir.appendingPathComponent("sshmon-netd")
-        let script = """
-        #!/bin/sh
-        touch "\(sentinel.path)"
-        exit 0
-        """
-        try Data(script.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
-
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        SSHInProcessCoreRegistry.shared.backend = nil
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
-
+        let route = AirTTYRoute(kind: .local, observedAt: Date())
+        let service = FakeConnectionService(defaultRoute: route)
         let selfServer = ServerDefinition(
             name: "Self Mac",
             host: "peer.local",
@@ -286,35 +269,41 @@ final class MeshNodeManagementAppTests: XCTestCase {
             isPeerSelfHost: true
         )
         let session = SSHTerminalSession(
-            server: selfServer,
-            isDemo: false,
-            presenter: AuthenticationPresenter(),
-            netdURLProvider: { mockNetd },
-            meshControlSocketProvider: { tempDir.appendingPathComponent("ctrl.sock").path },
-            ensureMeshDaemonReady: { true },
-            selfMeshNodeIDProvider: { "node-self-123" }
+            server: selfServer, isDemo: false, presenter: AuthenticationPresenter(),
+            connectionService: service
         )
         defer { session.stop() }
 
-        session.start()
-        for _ in 0..<60 where session.status == .connecting {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        _ = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let request = try XCTUnwrap(service.openedPTYRequests.first)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        XCTAssertEqual(request.target.peerNodeID, "node-self-123", "The service resolves the self node")
+        XCTAssertEqual(request.target.peerService, .peer)
+        XCTAssertEqual(session.connectionRoute?.kind, .local)
+        XCTAssertEqual(session.status, .connected)
+        XCTAssertFalse(session.terminal.process.running)
+    }
 
-        XCTAssertEqual(session.status, .failed)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: sentinel.path), "sshmon-netd attach-pty must NEVER be spawned for selfNodeId")
-        let lowerMessage = session.message.lowercased()
-        XCTAssertTrue(
-            (session.message.contains("本机节点") && session.message.contains("本地 PTY"))
-                || session.message.contains("无需经远端组网隧道回环")
-                || session.message.contains("本机自身")
-                || lowerMessage.contains("local pty")
-                || lowerMessage.contains("local machine"),
-            "Unexpected self-node guard message: \(session.message)"
+    @MainActor
+    func testTerminalForExplicitLocalTargetUsesManagedPTY() async throws {
+        _ = NSApplication.shared
+        let route = AirTTYRoute(kind: .local, observedAt: Date())
+        let service = FakeConnectionService(defaultRoute: route)
+        let server = ServerDefinition(id: WorkbenchNodeItem.localMacNodeID, name: "This Mac", host: "localhost")
+        let session = SSHTerminalSession(
+            server: server, isDemo: false, presenter: AuthenticationPresenter(), connectionService: service
         )
-        XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: session.message))
-        XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: "无法通过组网隧道连接本机自身，请从其他设备连接本机。"))
-        XCTAssertTrue(SSHTerminalSession.shouldAbortAutoReconnect(for: "unknown peer"))
+        defer { session.stop() }
+
+        _ = try await openAirTTYTestTerminal(session, using: service, route: route)
+        let request = try XCTUnwrap(service.openedPTYRequests.first)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+        XCTAssertTrue(request.target.local)
+        XCTAssertEqual(request.target.host, "")
+        XCTAssertNil(request.target.peerNodeID)
+        XCTAssertNil(request.target.peerService)
+        XCTAssertEqual(session.connectionRoute?.kind, .local)
+        XCTAssertFalse(session.terminal.process.running)
     }
 
     // MARK: - Bilingual Catalog Coverage (macOS + iOS)
@@ -461,10 +450,5 @@ private final class NodeMgmtMockInProcessBackend: SSHInProcessCoreBackend, @unch
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
     func stopCollector(handle: Int64) {}
     func execScript(requestJSON: String) -> String { #"{"ok":true}"# }
-    func openTerminal(requestJSON: String) -> Int64 { 0 }
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent { .timeout }
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 { 0 }
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 { 0 }
-    func closeTerminal(handle: Int64) {}
     func openSFTPFD(requestJSON: String) throws -> Int32 { -1 }
 }

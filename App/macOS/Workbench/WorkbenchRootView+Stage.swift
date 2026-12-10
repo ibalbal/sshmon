@@ -307,11 +307,7 @@ extension WorkbenchRootView {
                 openServerTab: { model.selectWorkbenchNode($0, in: ownerWindow) },
                 stepSession: { model.workbenchRouter.stepActiveSession(by: $0, in: ownerWindow) },
                 selectSessionIndex: { model.workbenchRouter.selectSession(atShortcutIndex: $0, in: ownerWindow) },
-                connect: {
-                    if let window = ownerWindow?.window ?? state.windowController?.window {
-                        remoteSession.activate(in: window, focus: true)
-                    }
-                }
+                connect: { remoteSession.splitContainer.displaySession.start(focusOnConnect: true) }
             )
             .equatable()
         } else if let sid = sessionID, let localPTY = model.localPTYSession(for: sid) {
@@ -331,6 +327,7 @@ extension WorkbenchRootView {
     private var inlineReconnectBanner: (message: String, isError: Bool, reconnect: () -> Void)? {
         if let remote = activeRemoteTerminal, !remote.isDemo {
             let pane = remote.splitContainer.displaySession
+            guard pane.canStartConnection else { return nil }
             if pane.tabState.status == .failed {
                 let detail = pane.message.trimmingCharacters(in: .whitespacesAndNewlines)
                 return (detail.isEmpty ? "与 \(activeNode.name) 的连接已失败" : "连接失败：\(detail)", true, { pane.start(focusOnConnect: true) })

@@ -5,14 +5,6 @@ import SSHMonCore
 extension AppModel {
     // MARK: - Power / Network Recovery & Configuration Backup
 
-    func checkTerminalsAfterNetworkOrWake() {
-        for terminal in terminalSessions { terminal.handleNetworkOrWakeChange() }
-    }
-
-    func triggerTerminalAutoReconnectAfterNetworkRecovery() {
-        for terminal in terminalSessions { terminal.triggerAutoReconnectIfNeeded() }
-    }
-
     func checkSFTPAfterNetworkOrWake() {
         for sftp in sftpSessions.values { sftp.handleNetworkOrWakeChange() }
     }
@@ -25,14 +17,12 @@ extension AppModel {
     func resumeAll() {
         strip?.setSuspended(false)
         for connection in connections.values { connection.resume() }
-        checkTerminalsAfterNetworkOrWake()
         checkSFTPAfterNetworkOrWake()
         Task { await meshController.notifyNetworkChanged() }
     }
 
     func handleNetworkRouteChanged() {
         for connection in connections.values { connection.handleNetworkRouteChange() }
-        checkTerminalsAfterNetworkOrWake()
         checkSFTPAfterNetworkOrWake()
         Task { await meshController.notifyNetworkChanged() }
     }

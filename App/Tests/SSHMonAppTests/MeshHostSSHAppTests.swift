@@ -483,10 +483,5 @@ private final class HostSSHMockInProcessBackend: SSHInProcessCoreBackend, @unche
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
     func stopCollector(handle: Int64) {}
     func execScript(requestJSON: String) -> String { #"{"ok":true}"# }
-    func openTerminal(requestJSON: String) -> Int64 { 0 }
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent { .timeout }
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 { 0 }
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 { 0 }
-    func closeTerminal(handle: Int64) {}
     func openSFTPFD(requestJSON: String) throws -> Int32 { -1 }
 }

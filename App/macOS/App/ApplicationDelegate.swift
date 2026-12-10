@@ -6,6 +6,26 @@ import SSHMonSSHMac
 import SSHMonShared
 import SwiftUI
 
+#if !SSHMON_MAS
+@MainActor
+private final class AirTTYDaemonSocketReadiness {
+    private let daemon: MeshDaemonController
+    private var ready = false
+
+    init(daemon: MeshDaemonController) {
+        self.daemon = daemon
+    }
+
+    func prepare() async throws {
+        guard !ready else { return }
+        guard await daemon.ensureDaemonRunningIfNeeded(silent: true) else {
+            throw AirTTYSocketError.unavailable
+        }
+        ready = true
+    }
+}
+#endif
+
 @MainActor
 final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, NSMenuItemValidation {
     static let mainMenuIdentifier = NSUserInterfaceItemIdentifier("com.sshmon.mainMenu")
@@ -21,6 +41,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var pathAvailable: Bool?
     private var activeInterfaceNames: [String]?
     private let pathMonitor = NWPathMonitor()
+    private var connectionEnvironmentEvents: AsyncStream<AirTTYEnvironmentEvent>.Continuation?
+    private var connectionEnvironmentTask: Task<Void, Never>?
     var statusBarObservationActive = false
     var statusBarDebounceWorkItem: DispatchWorkItem?
     var statusBarStaleTimer: Timer?
@@ -101,12 +123,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
             sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
         }
-        #if SSHMON_MAS
-        if !SSHMonMacApp.demoMode {
-            MacInProcessCoreBridge.bootstrapIfNeeded()
-        }
-        #endif
-        let appModel = AppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
+        let appModel = makeAppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
         model = appModel
         if appModel.isDemo {
             appModel.seedDemoBotsIfNeeded()
@@ -141,6 +158,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         for url in pendingHostURLs { openHostURL(url) }
         pendingHostURLs = []
         if CommandLine.arguments.contains("--settings") { openSettings() }
+        if let connectionService = appModel.connectionService {
+            let (events, continuation) = AsyncStream<AirTTYEnvironmentEvent>.makeStream()
+            connectionEnvironmentEvents = continuation
+            connectionEnvironmentTask = Task {
+                for await event in events {
+                    await connectionService.notifyEnvironment(event)
+                }
+            }
+        }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
@@ -157,6 +183,28 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 NSApp.terminate(nil)
             }
         }
+    }
+
+    private func makeAppModel(isDemo: Bool, sharedDirectory: URL?) -> AppModel {
+        #if SSHMON_MAS
+        // 5d supplies CBridgeTransport here after initializing the process runtime.
+        return AppModel(isDemo: isDemo, sharedDirectory: sharedDirectory, connectionService: nil)
+        #else
+        guard !isDemo else { return AppModel(isDemo: true, sharedDirectory: sharedDirectory) }
+        let daemon = MeshDaemonController(isDemo: false)
+        let readiness = AirTTYDaemonSocketReadiness(daemon: daemon)
+        let transport = UnixSocketTransport(
+            socketPath: daemon.controlSocketPath,
+            stateDirectory: daemon.stateDirectory.path,
+            prepare: { try await readiness.prepare() }
+        )
+        return AppModel(
+            isDemo: false,
+            sharedDirectory: sharedDirectory,
+            customMeshController: daemon,
+            connectionService: ConnectionClient(transport: transport)
+        )
+        #endif
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -187,26 +235,34 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         model.openPrimaryWorkbenchWindow(selecting: id, focus: true)
     }
 
-    @objc private func willSleep() { sleeping = true; model?.suspendAll() }
-    @objc private func didWake() { sleeping = false; if pathAvailable != false { model?.resumeAll() } }
+    @objc private func willSleep() {
+        sleeping = true
+        connectionEnvironmentEvents?.yield(.sleep)
+        model?.suspendAll()
+    }
+
+    @objc private func didWake() {
+        sleeping = false
+        connectionEnvironmentEvents?.yield(.wake)
+        if pathAvailable != false { model?.resumeAll() }
+    }
 
     private func networkChanged(_ available: Bool, interfaces: [String] = []) {
         let previous = pathAvailable
         let previousInterfaces = activeInterfaceNames
         pathAvailable = available
         activeInterfaceNames = interfaces
+        if previous != nil {
+            connectionEnvironmentEvents?.yield(.networkChanged)
+        }
         if previous != available {
             if !available {
-                // Suspend metrics polling immediately, but let interactive terminals ride out
-                // transient network drops (resumable PEER_PTY / SSH ServerAlive / auto-reconnect).
                 model?.suspendAll()
             } else if !sleeping, previous == false {
                 model?.resumeAll()
-                model?.triggerTerminalAutoReconnectAfterNetworkRecovery()
             }
         } else if available, !sleeping, let previousInterfaces, previousInterfaces != interfaces {
             model?.handleNetworkRouteChanged()
-            model?.triggerTerminalAutoReconnectAfterNetworkRecovery()
         }
     }
 
@@ -276,6 +332,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         statusBarDebounceWorkItem?.cancel()
         statusBarDebounceWorkItem = nil
         pathMonitor.cancel()
+        connectionEnvironmentEvents?.finish()
+        connectionEnvironmentEvents = nil
+        connectionEnvironmentTask?.cancel()
+        connectionEnvironmentTask = nil
         Task { [weak self] in
             await model.shutdown()
             self?.finishTermination()

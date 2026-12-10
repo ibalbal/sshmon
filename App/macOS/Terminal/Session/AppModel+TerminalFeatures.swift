@@ -64,31 +64,13 @@ extension AppModel {
             presenter: presenter,
             jumpHost: jumpChannel(for: state.server),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
+            connectionService: connectionService,
             netdURLProvider: { SSHAppSupport.netdURL() },
             meshControlSocketProvider: { [weak self] in self?.meshController.controlSocketPath },
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            },
-            selfMeshNodeIDProvider: { [weak self] in
-                self?.meshController.status.selfNodeId
             }
         )
-        if let peerNodeID = state.server.peerNodeID {
-            if let livePeer = meshController.peer(for: peerNodeID),
-               livePeer.node.online,
-               livePeer.linkType != .disconnected {
-                companion.meshLinkType = livePeer.linkType
-                if livePeer.rttMillis > 0 {
-                    companion.latencyMilliseconds = Int(livePeer.rttMillis)
-                }
-            }
-            companion.onPerformDirectUpgrade = { [weak self] in
-                guard let self else {
-                    return (false, nil, AppLanguageStore.shared.tr("暂无法升级直连，已继续保持当前连接"))
-                }
-                return await self.performPeerDirectUpgrade(nodeID: peerNodeID)
-            }
-        }
         companion.didConnect = { [weak self] in
             self?.start(hostID, automatic: true, reveal: false)
         }

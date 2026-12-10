@@ -1,7 +1,6 @@
 import Foundation
 import SwiftTerm
 import SSHMonCore
-import SSHMonSSHMac
 
 /// Tracks OSC 7 directory reports, `cd` command inference, prompt prefix paths, and live CWD probes for SFTP sync.
 @MainActor
@@ -19,13 +18,6 @@ final class TerminalDirectoryTracker {
         directoryProbeToken = UUID()
         directoryProbeTask?.cancel()
         directoryProbeTask = nil
-    }
-
-    func resetForStart(preserveInitialPromptDir: Bool) {
-        if !preserveInitialPromptDir {
-            oscPromptDirectory = ""
-        }
-        cancelProbe()
     }
 
     func resetForStop() {
@@ -268,7 +260,7 @@ final class TerminalDirectoryTracker {
         delayMilliseconds: Int,
         session: SSHTerminalSession,
         isStillCurrentGeneration: @escaping @MainActor () -> Bool,
-        activeConnectionProvider: @escaping @MainActor () -> SSHInteractiveConnection?,
+        currentDirectory: @escaping @MainActor () async -> String?,
         onPublishVerified: @escaping @MainActor (String) -> Void,
         onHeuristicFallback: @escaping @MainActor (String) -> Void
     ) {
@@ -296,20 +288,14 @@ final class TerminalDirectoryTracker {
                 return
             }
 
-            if let activeConnection = activeConnectionProvider() {
-                guard cdTarget != nil || session.shouldLiveSyncDirectory?() == true else { return }
-                if let probed = await activeConnection.probeInteractiveDirectory(),
-                   !Task.isCancelled,
-                   isStillCurrentGeneration(),
-                   !probed.isEmpty {
-                    onPublishVerified(probed)
-                    return
-                }
-            }
-
-            if self.directoryChangeSeq != baselineSeq {
+            if let probed = await currentDirectory(),
+               !Task.isCancelled, isStillCurrentGeneration(),
+               self.directoryChangeSeq == baselineSeq, !probed.isEmpty {
+                onPublishVerified(probed)
                 return
             }
+
+            guard !Task.isCancelled, isStillCurrentGeneration(), self.directoryChangeSeq == baselineSeq else { return }
 
             if !session.terminal.isAlternateScreen,
                let promptPath = Self.extractCurrentCursorPromptDirectory(from: session.terminal) {

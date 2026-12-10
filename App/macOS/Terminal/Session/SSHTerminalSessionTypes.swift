@@ -117,9 +117,8 @@ extension SSHTerminalSession {
         var canCopy = false
         var copiedBannerVisible = false
         var statusToastMessage: String?
-        var isAutoReconnecting = false
-        var autoReconnectAttempt = 0
-        var directUpgradePhase: DirectUpgradePhase = .idle
+        var reconnectStartedAt: ContinuousClock.Instant?
+        var isAutoReconnecting: Bool { reconnectStartedAt != nil }
         var pendingMultilinePaste: PendingMultilinePaste?
         var pendingOSC52Clipboard: PendingOSC52ClipboardRequest?
         var pendingLocalhostForward: PendingLocalhostForwardRequest?

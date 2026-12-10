@@ -119,17 +119,6 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertEqual(companion.allowRightClickMouseReporting, expectedRightClick)
         XCTAssertEqual(companion.terminal.allowRightClickMouseReporting, expectedRightClick)
 
-        // 6. toggleAutoReconnect & toggleAntiIdle
-        let expectedAutoReconnect = !primary.autoReconnectEnabled
-        primary.toggleAutoReconnect()
-        XCTAssertEqual(primary.autoReconnectEnabled, expectedAutoReconnect)
-        XCTAssertEqual(companion.autoReconnectEnabled, expectedAutoReconnect)
-
-        let expectedAntiIdle = !primary.antiIdleEnabled
-        primary.toggleAntiIdle()
-        XCTAssertEqual(primary.antiIdleEnabled, expectedAntiIdle)
-        XCTAssertEqual(companion.antiIdleEnabled, expectedAntiIdle)
-
         // Toggling via companion terminal menu callback also keeps primary and companion in sync
         companion.terminal.toggleOptionAsMetaRequested?()
         XCTAssertEqual(primary.optionAsMeta, !expectedMeta)

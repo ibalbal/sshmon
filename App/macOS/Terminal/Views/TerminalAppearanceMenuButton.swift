@@ -2,8 +2,7 @@ import Foundation
 import SwiftUI
 import SSHMonCore
 
-/// Isolated appearance/session menu so 5-12s RTT ticks and direct-upgrade state changes
-/// never invalidate `TerminalTopToolbar` or diff the tab strip.
+/// Keeps connection status and appearance updates local to the menu.
 struct TerminalAppearanceMenuButton: View {
     let session: SSHTerminalSession
     let activeSession: SSHTerminalSession
@@ -14,10 +13,9 @@ struct TerminalAppearanceMenuButton: View {
 
     var body: some View {
         let activeTabState = activeSession.tabState
-        let activeOverlay = activeSession.overlayState
         let activeCanvas = activeSession.canvasState
         Menu {
-            connectionSection(activeTabState: activeTabState, activeOverlay: activeOverlay)
+            connectionSection(activeTabState: activeTabState)
 
             Button {
                 activeSession.onOpenCommandPalette?()
@@ -30,7 +28,6 @@ struct TerminalAppearanceMenuButton: View {
             Divider()
             shellIntegrationAndPersistentSection
             interactionAndClipboardSection
-            reconnectAndKeepaliveSection
         } label: {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 11, weight: .medium))
@@ -53,27 +50,12 @@ struct TerminalAppearanceMenuButton: View {
     }
 
     @ViewBuilder
-    private func connectionSection(
-        activeTabState: TerminalTabState,
-        activeOverlay: SSHTerminalSession.ViewportOverlayState
-    ) -> some View {
+    private func connectionSection(activeTabState: TerminalTabState) -> some View {
         if activeTabState.status == .connected || activeTabState.status == .connecting {
-            let statusPrefix = AppLanguageStore.shared.tr(activeTabState.status == .connecting ? "正在连接" : "已连接")
+            let statusPrefix = AppLanguageStore.shared.tr(activeTabState.status == .connecting ? activeSession.statusText : "已连接")
             let linkKind = activeSession.localizedLinkModeText
             let rttSuffix = activeTabState.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
             Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
-            if activeSession.isRelayFallback && activeSession.canTriggerDirectUpgrade {
-                Button {
-                    activeSession.triggerDirectUpgrade()
-                } label: {
-                    if case .upgrading = activeOverlay.directUpgradePhase {
-                        Label("正在升级协议…", systemImage: "arrow.triangle.2.circlepath")
-                    } else {
-                        Label("升级直连", systemImage: "arrow.up.right.circle")
-                    }
-                }
-                .disabled(activeOverlay.directUpgradePhase == .upgrading)
-            }
             Button {
                 openTabInCurrentDirectory(session.id)
             } label: {
@@ -85,7 +67,7 @@ struct TerminalAppearanceMenuButton: View {
                 Label(activeSession.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
             }
             Divider()
-        } else if !activeSession.isDemo {
+        } else if activeSession.canStartConnection {
             Button(action: connect) {
                 Label("重新连接终端", systemImage: "bolt.fill")
             }
@@ -251,17 +233,4 @@ struct TerminalAppearanceMenuButton: View {
         }
     }
 
-    @ViewBuilder
-    private var reconnectAndKeepaliveSection: some View {
-        Menu("连接保持与重连") {
-            Toggle("断线或恢复网络后自动重连", isOn: Binding(
-                get: { session.autoReconnectEnabled },
-                set: { enabled in if session.autoReconnectEnabled != enabled { session.toggleAutoReconnect() } }
-            ))
-            Toggle("防空闲超时断开 (Anti-Idle)", isOn: Binding(
-                get: { session.antiIdleEnabled },
-                set: { enabled in if session.antiIdleEnabled != enabled { session.toggleAntiIdle() } }
-            ))
-        }
-    }
 }

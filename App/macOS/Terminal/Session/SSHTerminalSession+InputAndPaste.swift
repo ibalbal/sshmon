@@ -132,36 +132,6 @@ extension SSHTerminalSession {
         terminal.window?.makeFirstResponder(terminal)
     }
 
-    func toggleAutoReconnect() {
-        autoReconnectEnabled.toggle()
-        if !autoReconnectEnabled { cancelAutoReconnectState() }
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.autoReconnectEnabled != autoReconnectEnabled {
-                companion.autoReconnectEnabled = autoReconnectEnabled
-                if !autoReconnectEnabled { companion.cancelAutoReconnectState() }
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredAutoReconnect(autoReconnectEnabled)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
-
-    func toggleAntiIdle() {
-        antiIdleEnabled.toggle()
-        if antiIdleEnabled { startAntiIdleIfNeeded() } else { stopAntiIdle() }
-        if let companions = _splitContainer?.companions {
-            for companion in companions where companion.antiIdleEnabled != antiIdleEnabled {
-                companion.antiIdleEnabled = antiIdleEnabled
-                if antiIdleEnabled { companion.startAntiIdleIfNeeded() } else { companion.stopAntiIdle() }
-            }
-        }
-        if !isDemo {
-            SSHTerminalAppearance.savePreferredAntiIdleEnabled(antiIdleEnabled)
-            NotificationCenter.default.post(name: Self.preferencesDidChangeNotification, object: self)
-        }
-    }
-
     func flashCopiedBanner() {
         copiedBannerTask?.cancel()
         if !copiedBannerVisible { copiedBannerVisible = true }
@@ -256,33 +226,16 @@ extension SSHTerminalSession {
         let pending = queuedCommandAfterConnect
         queuedCommandAfterConnect = nil
 
-        let persistentCmd: String?
-        if persistentSessionMode != .off && server.persistentSessionMode == .none && !isPeerDirect {
-            let muxName = TerminalShellIntegration.sanitizedSessionName(
-                basePrefix: "sshmon",
-                instanceNumber: instanceNumber,
-                paneSlot: splitPaneSlot
-            )
-            persistentCmd = TerminalShellIntegration.buildPersistentAttachCommand(
-                mode: persistentSessionMode,
-                sessionName: muxName,
-                initialDirectory: lastConnectedDirectory
-            )
-        } else {
-            persistentCmd = nil
-        }
-
-        let autoInjectShell = shellIntegrationAutoInject && persistentCmd == nil
-        guard pending != nil || persistentCmd != nil || autoInjectShell else { return }
+        let autoInjectShell = shellIntegrationAutoInject && persistentSessionMode == .off
+        guard pending != nil || autoInjectShell else { return }
+        let generation = connectionDriver.generation
 
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
-            guard let self, self.status == .connected, self.terminal.acceptsShellInput else { return }
+            guard let self, self.connectionDriver.generation == generation,
+                  self.status == .connected, self.terminal.acceptsShellInput else { return }
             if autoInjectShell && !self.hasReceivedNativeOSC133 && !self.hasInjectedShellIntegration {
                 self.injectShellIntegrationHook(silentToast: true)
-            }
-            if let persistentCmd {
-                self.terminal.sendKeepaliveBytes(Array("\(persistentCmd)\r".utf8))
             }
             if let pending {
                 let payload = pending.execute ? "\(pending.command)\r" : pending.command

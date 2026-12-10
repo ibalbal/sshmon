@@ -22,8 +22,6 @@ enum SSHTerminalAppearance {
     private static let osc52PolicyKey = "terminal.osc52Policy.v1"
     private static let allowMouseReportingKey = "terminal.allowMouseReporting.v1"
     private static let rightClickMouseReportingKey = "terminal.rightClickMouseReporting.v1"
-    private static let autoReconnectKey = "terminal.autoReconnect.v1"
-    private static let antiIdleEnabledKey = "terminal.antiIdle.v1"
     private static let themeKey = "terminal.colorTheme.v1"
     private static let fontFamilyKey = "terminal.fontFamily.v1"
     private static let fontLigaturesKey = "terminal.fontLigatures.v1"
@@ -198,22 +196,6 @@ enum SSHTerminalAppearance {
 
     static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: rightClickMouseReportingKey)
-    }
-
-    static func preferredAutoReconnect(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: autoReconnectKey) as? Bool ?? true
-    }
-
-    static func savePreferredAutoReconnect(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: autoReconnectKey)
-    }
-
-    static func preferredAntiIdleEnabled(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: antiIdleEnabledKey) as? Bool ?? false
-    }
-
-    static func savePreferredAntiIdleEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: antiIdleEnabledKey)
     }
 
     static func preferredTheme(defaults: UserDefaults? = .standard) -> TerminalColorTheme {

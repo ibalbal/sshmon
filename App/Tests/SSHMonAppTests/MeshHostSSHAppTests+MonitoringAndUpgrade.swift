@@ -126,30 +126,23 @@ extension MeshHostSSHAppTests {
         XCTAssertEqual(auditBackend.lastCollectorRequest?["peerNodeId"] as? String, "node-mas-mac-43")
         await noUserController.shutdown()
 
-        // 4. Interactive terminal on the SAME HOST_SSH server stays on mesh_host_ssh (NOT PEER_PTY)
+        // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
+        let hostSSHRoute = AirTTYRoute(
+            kind: .meshDirect, engine: .sshcore, rttMs: 7, peerService: .hostSSH, observedAt: Date()
+        )
+        let connectionService = FakeConnectionService(defaultRoute: hostSSHRoute)
         let terminalSession = SSHTerminalSession(
-            server: hostSSHServer,
-            isDemo: false,
-            presenter: presenter,
-            netdURLProvider: { nil },
-            meshControlSocketProvider: { nil },
-            ensureMeshDaemonReady: { true }
+            server: hostSSHServer, isDemo: false, presenter: presenter, connectionService: connectionService
         )
         defer { terminalSession.stop() }
         XCTAssertFalse(terminalSession.isPeerDirect, "HOST_SSH terminal must NOT route as zero-SSHD PEER_PTY")
-        terminalSession.start()
-        for _ in 0..<100 {
-            if auditBackend.lastTerminalRequest != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let terminalReq = try XCTUnwrap(auditBackend.lastTerminalRequest)
-        XCTAssertEqual(terminalReq["transport"] as? String, "mesh_host_ssh")
-        XCTAssertEqual(terminalReq["peerNodeId"] as? String, "node-mas-mac-42")
-        XCTAssertEqual(terminalReq["isPeerSelfHost"] as? Bool, false)
-        let terminalConn = try XCTUnwrap(terminalReq["connection"] as? [String: Any])
-        XCTAssertEqual(terminalConn["peerRoute"] as? String, NativeSSHConnectionPayload.hostSSHPeerRoute)
-        XCTAssertEqual(terminalConn["username"] as? String, "alice")
-        XCTAssertEqual(terminalConn["port"] as? Int, 2222)
+        _ = try await openAirTTYTestTerminal(terminalSession, using: connectionService, route: hostSSHRoute)
+        let target = try XCTUnwrap(connectionService.openedPTYRequests.first?.target)
+        XCTAssertEqual(connectionService.openedPTYRequests.count, 1)
+        XCTAssertEqual(target.peerService, .hostSSH)
+        XCTAssertEqual(target.peerNodeID, "node-mas-mac-42")
+        XCTAssertEqual(target.username, "alice")
+        XCTAssertEqual(target.port, 2222)
 
         // 5. SFTP on the SAME HOST_SSH server stays on mesh_host_ssh (NOT PEER_SFTP)
         let sftpSession = SSHSFTPSession(
@@ -403,14 +396,12 @@ extension MeshHostSSHAppTests {
 private final class HostSSHRouteAuditBackend: SSHInProcessCoreBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var collectorPayloads: [[String: Any]] = []
-    private var terminalPayloads: [[String: Any]] = []
     private var sftpPayloads: [[String: Any]] = []
     private var emittedFirstFrameByHandle: Set<Int64> = []
     private var stoppedHandles: Set<Int64> = []
     private var nextHandle: Int64 = 100
 
     var lastCollectorRequest: [String: Any]? { lock.withLock { collectorPayloads.last } }
-    var lastTerminalRequest: [String: Any]? { lock.withLock { terminalPayloads.last } }
     var lastSFTPRequest: [String: Any]? { lock.withLock { sftpPayloads.last } }
 
     func initialize(stateDirectory: String) throws {}
@@ -453,17 +444,6 @@ private final class HostSSHRouteAuditBackend: SSHInProcessCoreBackend, @unchecke
     }
 
     func execScript(requestJSON: String) -> String { #"{"ok":false,"error":"unused"}"# }
-
-    func openTerminal(requestJSON: String) -> Int64 {
-        let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
-        lock.withLock { terminalPayloads.append(obj) }
-        return 0
-    }
-
-    func readTerminal(handle: Int64, timeoutMs: Int32) -> InProcessTerminalReadEvent { .timeout }
-    func writeTerminal(handle: Int64, data: [UInt8]) -> Int32 { 0 }
-    func resizeTerminal(handle: Int64, cols: Int32, rows: Int32) -> Int32 { 0 }
-    func closeTerminal(handle: Int64) {}
 
     func openSFTPFD(requestJSON: String) throws -> Int32 {
         let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]

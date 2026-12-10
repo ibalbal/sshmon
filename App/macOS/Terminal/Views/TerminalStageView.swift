@@ -105,10 +105,6 @@ struct TerminalStageView: View {
         if target.isDemo {
             target.showPreview()
             target.terminal.requestFocusWhenAttached()
-        } else if splitContainer.paneCount > 1 {
-            target.start(focusOnConnect: true)
-        } else if target.isPresented, let window = target.terminal.window ?? session.terminal.window, window.isVisible {
-            target.activate(in: window, focus: true)
         } else {
             target.start(focusOnConnect: true)
         }
@@ -299,6 +295,7 @@ struct TerminalStageView: View {
             .buttonStyle(.borderedProminent)
             .tint(mint)
             .controlSize(.regular)
+            .disabled(!target.isDemo && !target.canStartConnection)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -227,6 +227,7 @@ struct TerminalSplitTreeView: View {
                         .buttonStyle(.bordered)
                         .tint(mint)
                         .controlSize(.small)
+                        .disabled(!paneSession.isDemo && !paneSession.canStartConnection)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())

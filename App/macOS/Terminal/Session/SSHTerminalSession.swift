@@ -35,6 +35,14 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     let overlayState = ViewportOverlayState()
     let tabState = TerminalTabState()
 
+    var connectionRoute: AirTTYRoute?
+    var connectionLifecycle: AirTTYSessionState?
+    var connectionError: AirTTYConnError?
+    var queuedInputBytes = 0
+    var lastInputNotice: AirTTYPTYInputEvent?
+    var lastDiscardedInput: AirTTYPTYInputEvent?
+    @ObservationIgnored var focusOnNextConnection = false
+
     var fontSize: CGFloat
     var hasStarted = false {
         didSet {
@@ -59,8 +67,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var persistentSessionMode: TerminalPersistentSessionMode
     var allowMouseReporting = true
     var allowRightClickMouseReporting = false
-    var autoReconnectEnabled = true
-    var antiIdleEnabled = false
     var colorTheme: TerminalColorTheme {
         didSet {
             if canvasState.colorTheme != colorTheme {
@@ -84,7 +90,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored let netdURLProvider: () -> URL?
     @ObservationIgnored let meshControlSocketProvider: () -> String?
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
-    @ObservationIgnored let selfMeshNodeIDProvider: () -> String?
     @ObservationIgnored var _splitContainer: TerminalSplitContainer?
     @ObservationIgnored weak var owningSplitContainer: TerminalSplitContainer?
     @ObservationIgnored let directoryTracker = TerminalDirectoryTracker()
@@ -103,14 +108,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var copiedBannerToken = UUID()
     @ObservationIgnored var statusToastTask: Task<Void, Never>?
     @ObservationIgnored var statusToastToken = UUID()
-    @ObservationIgnored var directUpgradeTask: Task<Void, Never>?
-    @ObservationIgnored var directUpgradeToken = UUID()
-    @ObservationIgnored var autoReconnectTask: Task<Void, Never>?
-    @ObservationIgnored var autoReconnectToken = UUID()
-    @ObservationIgnored var antiIdleTask: Task<Void, Never>?
-    @ObservationIgnored var antiIdleToken = UUID()
-    @ObservationIgnored var userInitiatedStop = false
-    @ObservationIgnored var lastConnectedDirectory: String?
     @ObservationIgnored var queuedCommandAfterConnect: (command: String, execute: Bool)?
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
     @ObservationIgnored var previewShown = false
@@ -126,9 +123,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             if isPresented {
                 if hasUnreadOutput { hasUnreadOutput = false }
                 if hasCompletedUnreadTask { hasCompletedUnreadTask = false }
-                if !isDemo && status == .connected && latencyMilliseconds == nil {
-                    startLatencyMonitoring()
-                }
             }
             _splitContainer?.setPresented(isPresented)
         }
@@ -157,23 +151,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var onOpenSFTP: (() -> Void)? {
         didSet { terminal.openSFTPRequested = onOpenSFTP }
     }
-    @ObservationIgnored var onPerformDirectUpgrade: (() async -> (isDirect: Bool, rttMillis: Int?, fallbackReason: String?))? {
-        didSet {
-            syncDirectUpgradeTerminalCallbacks()
-            _splitContainer?.companions.forEach {
-                if $0.server.id == server.id { $0.onPerformDirectUpgrade = onPerformDirectUpgrade }
-            }
-        }
-    }
-    @ObservationIgnored var onUpgradePeerDirect: (() -> Void)? {
-        didSet {
-            syncDirectUpgradeTerminalCallbacks()
-            _splitContainer?.companions.forEach {
-                if $0.server.id == server.id { $0.onUpgradePeerDirect = onUpgradePeerDirect }
-            }
-        }
-    }
-
     init(
         id: UUID = UUID(),
         instanceNumber: Int = 1,
@@ -182,10 +159,10 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         presenter: AuthenticationPresenter,
         jumpHost: SSHJumpChannel? = nil,
         useSavedCredentials: @escaping () -> Bool = { true },
+        connectionService: (any ConnectionService)? = nil,
         netdURLProvider: @escaping () -> URL? = { SSHAppSupport.netdURL() },
         meshControlSocketProvider: @escaping () -> String? = { nil },
-        ensureMeshDaemonReady: @escaping () async -> Bool = { true },
-        selfMeshNodeIDProvider: @escaping () -> String? = { nil }
+        ensureMeshDaemonReady: @escaping () async -> Bool = { true }
     ) {
         self.id = id
         self.instanceNumber = max(1, instanceNumber)
@@ -197,17 +174,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.netdURLProvider = netdURLProvider
         self.meshControlSocketProvider = meshControlSocketProvider
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
-        self.selfMeshNodeIDProvider = selfMeshNodeIDProvider
-        self.connectionDriver = TerminalConnectionDriver(
-            server: server,
-            jumpHost: jumpHost,
-            presenter: presenter,
-            useSavedCredentials: useSavedCredentials,
-            netdURLProvider: netdURLProvider,
-            meshControlSocketProvider: meshControlSocketProvider,
-            ensureMeshDaemonReady: ensureMeshDaemonReady,
-            selfMeshNodeIDProvider: selfMeshNodeIDProvider
-        )
+        self.connectionDriver = TerminalConnectionDriver(service: connectionService)
         let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
         let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
@@ -227,8 +194,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialPersistentMode = storedPersistentMode != .off ? storedPersistentMode : (isDemo ? .off : serverPersistentMode)
         let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
         let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
-        let initialAutoReconnect = isDemo ? false : SSHTerminalAppearance.preferredAutoReconnect()
-        let initialAntiIdle = isDemo ? false : SSHTerminalAppearance.preferredAntiIdleEnabled()
         let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
         let initialMetal = isDemo ? false : Self.preferredMetalRendererEnabled()
         let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
@@ -245,8 +210,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         persistentSessionMode = initialPersistentMode
         allowMouseReporting = initialAllowMouseReporting
         allowRightClickMouseReporting = initialRightClickMouseReporting
-        autoReconnectEnabled = initialAutoReconnect
-        antiIdleEnabled = initialAntiIdle
         colorTheme = initialTheme
         metalRendererEnabled = initialMetal
         canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme, metalRendererEnabled: initialMetal)
