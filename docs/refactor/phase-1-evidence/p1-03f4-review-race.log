@@ -1,0 +1,41 @@
+ok  	sshmon/mesh/netd	31.660s
+ok  	sshmon/mesh	10.708s
+ok  	sshmon/mesh/agent	8.579s
+ok  	sshmon/mesh/agent/adapters	2.299s
+ok  	sshmon/mesh/agent/adapters/agy	3.058s
+ok  	sshmon/mesh/agent/adapters/claude	4.612s
+ok  	sshmon/mesh/agent/adapters/codex	4.048s
+ok  	sshmon/mesh/agent/adapters/gemini	3.240s
+ok  	sshmon/mesh/agent/adapters/opencode	1.991s
+ok  	sshmon/mesh/agent/transport	4.104s
+ok  	sshmon/mesh/aiops	2.856s
+ok  	sshmon/mesh/autopilot	4.474s
+ok  	sshmon/mesh/cmd/airtty	3.907s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.456s
+ok  	sshmon/mesh/conn	5.753s
+ok  	sshmon/mesh/conn/bypass	10.413s
+ok  	sshmon/mesh/conn/sockopt	2.608s
+ok  	sshmon/mesh/connectors	2.670s
+ok  	sshmon/mesh/connsvc	13.247s
+ok  	sshmon/mesh/connsvc/openssh	2.901s
+ok  	sshmon/mesh/diff	4.319s
+ok  	sshmon/mesh/dispatch	3.513s
+ok  	sshmon/mesh/frame	3.168s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.072s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+--- FAIL: TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth (0.01s)
+    agent_broker_control_test.go:495: expected truncated=true after ring wrap-around
+2026/12/10 07:32:02 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad10160880/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	52.517s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.109s
+ok  	sshmon/mesh/proto	2.200s
+ok  	sshmon/mesh/ptyhost	2.896s
+ok  	sshmon/mesh/sandbox	2.208s
+ok  	sshmon/mesh/server	23.504s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.782s
+ok  	sshmon/mesh/worktree	3.935s
+FAIL

@@ -1,0 +1,18 @@
+ok  	sshmon/mesh/conn	4.435s
+ok  	sshmon/mesh/conn/bypass	5.106s
+ok  	sshmon/mesh/conn/sockopt	1.953s
+--- FAIL: TestEventHubDisconnectsSlowSubscriberWithoutBlockingPublisher (0.00s)
+    events_test.go:153: replay after overflow: 1 events
+FAIL
+FAIL	sshmon/mesh/connsvc	1.515s
+ok  	sshmon/mesh/sshcore	5.423s
+ok  	sshmon/mesh/ptyhost	4.512s
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.03s)
+    netd_test.go:1152: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+2026/12/08 21:04:44 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad3327206587/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	46.332s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.573s
+ok  	sshmon/mesh/mobile	15.407s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+FAIL

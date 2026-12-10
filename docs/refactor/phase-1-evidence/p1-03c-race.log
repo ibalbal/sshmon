@@ -1,0 +1,16 @@
+go test -race -count=1 ./conn/... ./connsvc/... ./sshcore/... ./ptyhost/... ./netd/... ./mobile/...
+ok  	sshmon/mesh/conn	4.228s
+ok  	sshmon/mesh/conn/bypass	4.270s
+ok  	sshmon/mesh/conn/sockopt	1.778s
+ok  	sshmon/mesh/connsvc	6.703s
+ok  	sshmon/mesh/sshcore	5.022s
+ok  	sshmon/mesh/ptyhost	4.258s
+ok  	sshmon/mesh/netd	49.193s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.624s
+ok  	sshmon/mesh/mobile	15.835s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+exit: 0
+
+go test -race -count=5 ./connsvc/...
+ok  	sshmon/mesh/connsvc	23.434s
+exit: 0

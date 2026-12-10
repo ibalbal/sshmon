@@ -1,0 +1,19 @@
+ok  	sshmon/mesh/conn	6.193s
+ok  	sshmon/mesh/conn/bypass	3.706s
+ok  	sshmon/mesh/conn/sockopt	1.693s
+ok  	sshmon/mesh/connsvc	13.216s
+ok  	sshmon/mesh/connsvc/openssh	3.091s
+ok  	sshmon/mesh/frame	3.386s
+ok  	sshmon/mesh/sshcore	4.897s
+ok  	sshmon/mesh/ptyhost	4.695s
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.17s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+2026/12/09 09:18:58 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad1012039919/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	49.548s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	4.412s
+ok  	sshmon/mesh/mobile	18.069s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+FAIL
+ok  	sshmon/mesh/connsvc	42.181s
+ok  	sshmon/mesh/connsvc/openssh	4.865s

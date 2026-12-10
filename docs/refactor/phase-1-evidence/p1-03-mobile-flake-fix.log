@@ -1,0 +1,32 @@
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (7.46s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.13s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.13s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.15s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.15s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.15s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+=== RUN   TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl
+--- PASS: TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl (1.14s)
+PASS
+ok  	sshmon/mesh/mobile	25.128s

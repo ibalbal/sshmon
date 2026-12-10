@@ -1,0 +1,91 @@
+
+$ go test -race -count=1 ./...
+--- FAIL: TestFullSystemServerAndMultiPeerE2E (11.39s)
+    e2e_integration_test.go:244: expected monitor EOF within 3s of grant revocation: read unix ->/tmp/sm-e2e-3705813823/macC.sock: i/o timeout
+FAIL
+FAIL	sshmon/mesh	12.293s
+ok  	sshmon/mesh/agent	11.089s
+ok  	sshmon/mesh/agent/adapters	3.592s
+ok  	sshmon/mesh/agent/adapters/agy	3.739s
+ok  	sshmon/mesh/agent/adapters/claude	5.471s
+ok  	sshmon/mesh/agent/adapters/codex	4.108s
+ok  	sshmon/mesh/agent/adapters/gemini	5.039s
+ok  	sshmon/mesh/agent/adapters/opencode	4.776s
+ok  	sshmon/mesh/agent/transport	6.149s
+ok  	sshmon/mesh/aiops	3.154s
+ok  	sshmon/mesh/autopilot	1.794s
+ok  	sshmon/mesh/cmd/airtty	6.665s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.760s
+ok  	sshmon/mesh/conn	7.210s
+ok  	sshmon/mesh/conn/bypass	11.361s
+ok  	sshmon/mesh/conn/sockopt	3.860s
+ok  	sshmon/mesh/connectors	4.121s
+ok  	sshmon/mesh/connsvc	13.990s
+ok  	sshmon/mesh/connsvc/openssh	4.149s
+ok  	sshmon/mesh/diff	5.720s
+ok  	sshmon/mesh/dispatch	4.957s
+ok  	sshmon/mesh/frame	3.970s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.829s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.00s)
+    netd_test.go:1141: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+2026/12/09 21:08:43 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad3011850637/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	47.167s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.651s
+ok  	sshmon/mesh/proto	4.298s
+ok  	sshmon/mesh/ptyhost	4.306s
+ok  	sshmon/mesh/sandbox	3.914s
+ok  	sshmon/mesh/server	23.023s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.136s
+ok  	sshmon/mesh/worktree	5.827s
+FAIL
+exit=1
+
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	29.360s
+ok  	sshmon/mesh/connsvc/openssh	5.010s
+ok  	sshmon/mesh/netd	138.114s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	4.985s
+exit=0
+
+$ go test -race -count=1 ./... (final E2E assertions)
+ok  	sshmon/mesh	11.496s
+ok  	sshmon/mesh/agent	8.851s
+ok  	sshmon/mesh/agent/adapters	2.291s
+ok  	sshmon/mesh/agent/adapters/agy	4.764s
+ok  	sshmon/mesh/agent/adapters/claude	3.502s
+ok  	sshmon/mesh/agent/adapters/codex	4.470s
+ok  	sshmon/mesh/agent/adapters/gemini	2.686s
+ok  	sshmon/mesh/agent/adapters/opencode	1.976s
+ok  	sshmon/mesh/agent/transport	3.501s
+ok  	sshmon/mesh/aiops	3.872s
+ok  	sshmon/mesh/autopilot	3.065s
+ok  	sshmon/mesh/cmd/airtty	4.859s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.369s
+ok  	sshmon/mesh/conn	6.117s
+ok  	sshmon/mesh/conn/bypass	11.077s
+ok  	sshmon/mesh/conn/sockopt	2.810s
+ok  	sshmon/mesh/connectors	2.935s
+ok  	sshmon/mesh/connsvc	14.224s
+ok  	sshmon/mesh/connsvc/openssh	3.462s
+ok  	sshmon/mesh/diff	4.592s
+ok  	sshmon/mesh/dispatch	4.102s
+ok  	sshmon/mesh/frame	3.697s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.924s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	46.837s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.513s
+ok  	sshmon/mesh/proto	2.479s
+ok  	sshmon/mesh/ptyhost	2.855s
+ok  	sshmon/mesh/sandbox	2.226s
+ok  	sshmon/mesh/server	24.437s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.595s
+ok  	sshmon/mesh/worktree	3.852s
+exit=0

@@ -1,0 +1,215 @@
+2026-12-10 07:07:11 +08
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	13.961s
+ok  	sshmon/mesh/agent	14.476s
+ok  	sshmon/mesh/agent/adapters	3.676s
+ok  	sshmon/mesh/agent/adapters/agy	3.141s
+ok  	sshmon/mesh/agent/adapters/claude	2.824s
+ok  	sshmon/mesh/agent/adapters/codex	5.659s
+ok  	sshmon/mesh/agent/adapters/gemini	6.181s
+ok  	sshmon/mesh/agent/adapters/opencode	4.962s
+ok  	sshmon/mesh/agent/transport	6.976s
+ok  	sshmon/mesh/aiops	7.090s
+ok  	sshmon/mesh/autopilot	4.442s
+ok  	sshmon/mesh/cmd/airtty	5.671s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.858s
+ok  	sshmon/mesh/conn	9.814s
+ok  	sshmon/mesh/conn/bypass	13.294s
+ok  	sshmon/mesh/conn/sockopt	5.294s
+ok  	sshmon/mesh/connectors	5.060s
+ok  	sshmon/mesh/connsvc	15.902s
+ok  	sshmon/mesh/connsvc/openssh	5.258s
+ok  	sshmon/mesh/diff	5.807s
+ok  	sshmon/mesh/dispatch	6.219s
+ok  	sshmon/mesh/frame	5.945s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	12.762s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+--- FAIL: TestResumableSFTPCancelDoesNotKillOtherSessions (0.01s)
+panic: runtime error: invalid memory address or nil pointer dereference [recovered]
+	panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x105680814]
+
+goroutine 4300 [running]:
+testing.tRunner.func1.2({0x105b39980, 0x10611d9c0})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1734 +0x2bc
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1737 +0x47c
+panic({0x105b39980?, 0x10611d9c0?})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/panic.go:792 +0x124
+sshmon/mesh/netd.(*BufferedStream).deny(0xc0002e84e0, {{0x1058b70d8?, 0x0?}, {0x0?, 0x0?}})
+	/Users/y/data/ios/sshmon/mesh/netd/inbound_stream_wire.go:104 +0xd4
+sshmon/mesh/netd.(*Daemon).serveResumableSFTP(0xc0007a6008, {0x105c41078, 0xc00053a230}, 0xc0002e84e0, {0xc00003c7c0, 0x20, 0x20}, {0x1058c225a, 0x16}, 0x0, ...)
+	/Users/y/data/ios/sshmon/mesh/netd/sftp.go:120 +0xc8
+sshmon/mesh/netd.(*Daemon).serveInboundSFTP(_, {_, _}, _, {_, _, _}, {{0x1058b4710, 0x9}, {0x0, ...}, ...}, ...)
+	/Users/y/data/ios/sshmon/mesh/netd/sftp.go:57 +0xc0
+sshmon/mesh/netd.TestResumableSFTPCancelDoesNotKillOtherSessions(0xc000ffefc0)
+	/Users/y/data/ios/sshmon/mesh/netd/security_netd_test.go:807 +0x960
+testing.tRunner(0xc000ffefc0, 0x105c32af8)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x184
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x688
+FAIL	sshmon/mesh/netd	38.517s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.363s
+ok  	sshmon/mesh/proto	2.630s
+ok  	sshmon/mesh/ptyhost	3.976s
+ok  	sshmon/mesh/sandbox	3.554s
+ok  	sshmon/mesh/server	25.286s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.302s
+ok  	sshmon/mesh/worktree	4.949s
+FAIL
+Exit status: 1
+
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	27.051s
+ok  	sshmon/mesh/connsvc/openssh	2.187s
+--- FAIL: TestResumableSFTPCancelDoesNotKillOtherSessions (0.02s)
+panic: runtime error: invalid memory address or nil pointer dereference [recovered]
+	panic: runtime error: invalid memory address or nil pointer dereference
+[signal SIGSEGV: segmentation violation code=0x2 addr=0x0 pc=0x105768814]
+
+goroutine 4677 [running]:
+testing.tRunner.func1.2({0x105c21980, 0x1062059c0})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1734 +0x2bc
+testing.tRunner.func1()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1737 +0x47c
+panic({0x105c21980?, 0x1062059c0?})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/panic.go:792 +0x124
+sshmon/mesh/netd.(*BufferedStream).deny(0xc00168c300, {{0x10599f0f8?, 0x0?}, {0x0?, 0x0?}})
+	/Users/y/data/ios/sshmon/mesh/netd/inbound_stream_wire.go:104 +0xd4
+sshmon/mesh/netd.(*Daemon).serveResumableSFTP(0xc000344508, {0x105d29078, 0xc000ace640}, 0xc00168c300, {0xc001e8e320, 0x20, 0x20}, {0x1059aa27a, 0x16}, 0x0, ...)
+	/Users/y/data/ios/sshmon/mesh/netd/sftp.go:120 +0xc8
+sshmon/mesh/netd.(*Daemon).serveInboundSFTP(_, {_, _}, _, {_, _, _}, {{0x10599c730, 0x9}, {0x0, ...}, ...}, ...)
+	/Users/y/data/ios/sshmon/mesh/netd/sftp.go:57 +0xc0
+sshmon/mesh/netd.TestResumableSFTPCancelDoesNotKillOtherSessions(0xc0012d6000)
+	/Users/y/data/ios/sshmon/mesh/netd/security_netd_test.go:807 +0x960
+testing.tRunner(0xc0012d6000, 0x105d1aaf8)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1792 +0x184
+created by testing.(*T).Run in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/testing/testing.go:1851 +0x688
+FAIL	sshmon/mesh/netd	36.149s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.125s
+FAIL
+Exit status: 1
+
+Final tree after production and test fixture migration
+2026-12-10 07:11:16 +08
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	10.405s
+ok  	sshmon/mesh/agent	8.687s
+ok  	sshmon/mesh/agent/adapters	2.462s
+ok  	sshmon/mesh/agent/adapters/agy	4.967s
+ok  	sshmon/mesh/agent/adapters/claude	4.625s
+ok  	sshmon/mesh/agent/adapters/codex	4.261s
+ok  	sshmon/mesh/agent/adapters/gemini	4.932s
+ok  	sshmon/mesh/agent/adapters/opencode	3.953s
+ok  	sshmon/mesh/agent/transport	1.735s
+ok  	sshmon/mesh/aiops	3.051s
+ok  	sshmon/mesh/autopilot	3.634s
+ok  	sshmon/mesh/cmd/airtty	3.314s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.919s
+ok  	sshmon/mesh/conn	4.894s
+ok  	sshmon/mesh/conn/bypass	10.671s
+ok  	sshmon/mesh/conn/sockopt	2.515s
+ok  	sshmon/mesh/connectors	2.423s
+ok  	sshmon/mesh/connsvc	12.685s
+ok  	sshmon/mesh/connsvc/openssh	2.782s
+ok  	sshmon/mesh/diff	4.170s
+ok  	sshmon/mesh/dispatch	3.782s
+ok  	sshmon/mesh/frame	3.226s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.084s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	52.557s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.302s
+ok  	sshmon/mesh/proto	2.386s
+ok  	sshmon/mesh/ptyhost	4.193s
+ok  	sshmon/mesh/sandbox	2.735s
+ok  	sshmon/mesh/server	24.780s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.148s
+ok  	sshmon/mesh/worktree	5.072s
+Exit status: 0
+
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	26.835s
+ok  	sshmon/mesh/connsvc/openssh	2.186s
+--- FAIL: TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth (0.01s)
+    agent_broker_control_test.go:498: unexpected ring slice: len=5 firstSeq=4 nextSeq=8
+2026/12/10 07:13:01 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad4199575006/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.16s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+2026/12/10 07:13:52 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad1125425179/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+2026/12/10 07:14:43 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad3806330242/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	152.953s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.346s
+FAIL
+Exit status: 1
+
+Final acceptance after handler size checks
+2026-12-10 07:14:40 +08
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	12.163s
+ok  	sshmon/mesh/agent	12.530s
+ok  	sshmon/mesh/agent/adapters	3.436s
+ok  	sshmon/mesh/agent/adapters/agy	6.567s
+ok  	sshmon/mesh/agent/adapters/claude	5.259s
+ok  	sshmon/mesh/agent/adapters/codex	4.797s
+ok  	sshmon/mesh/agent/adapters/gemini	4.414s
+ok  	sshmon/mesh/agent/adapters/opencode	6.342s
+ok  	sshmon/mesh/agent/transport	6.931s
+ok  	sshmon/mesh/aiops	3.900s
+ok  	sshmon/mesh/autopilot	2.863s
+ok  	sshmon/mesh/cmd/airtty	2.121s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.720s
+ok  	sshmon/mesh/conn	9.282s
+ok  	sshmon/mesh/conn/bypass	12.518s
+ok  	sshmon/mesh/conn/sockopt	4.641s
+ok  	sshmon/mesh/connectors	4.610s
+ok  	sshmon/mesh/connsvc	15.618s
+ok  	sshmon/mesh/connsvc/openssh	4.777s
+ok  	sshmon/mesh/diff	5.777s
+ok  	sshmon/mesh/dispatch	5.252s
+ok  	sshmon/mesh/frame	4.579s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	11.747s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	52.165s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.055s
+ok  	sshmon/mesh/proto	3.330s
+ok  	sshmon/mesh/ptyhost	3.269s
+ok  	sshmon/mesh/sandbox	4.758s
+ok  	sshmon/mesh/server	25.515s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.156s
+ok  	sshmon/mesh/worktree	5.468s
+Exit status: 0
+
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	29.596s
+ok  	sshmon/mesh/connsvc/openssh	4.764s
+ok  	sshmon/mesh/netd	157.591s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	5.023s
+Exit status: 0
+
+Q36 and system E2E on the final tree
+$ go test -race -count=3 ./conn ./connsvc ./netd . -run '^Test(Q36PolicyDenialGoldens|ConnPeerMonitor|ConnPeerPolicyDenialHTTP|ConnPeerSFTP|ConnPeerStreamDenialDetailUsesExactGrant|ConnPeerStreamError|FullSystemServerAndMultiPeerE2E|PeerPTYTransportDenialDoesNotResume|PeerPTYDetachWhenPeerStopsReading|ManagedPTYCleanCloseVsStructuredRevocation|ResumableSFTPCancelDoesNotKillOtherSessions)'
+ok  	sshmon/mesh/conn	1.229s
+ok  	sshmon/mesh/connsvc	1.568s
+ok  	sshmon/mesh/netd	20.078s
+ok  	sshmon/mesh	11.445s
+Exit status: 0
+
+Broker failure diagnosis on the final tree
+$ go test -race -count=12 ./netd -run '^Test(AgentBrokerEventsRingPaginationTruncationAndControlTokenAuth|M5BrokerBridgeLRUEvictionPreservesActiveSession)$'
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.16s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+FAIL
+FAIL	sshmon/mesh/netd	2.311s
+FAIL
+Exit status: 1

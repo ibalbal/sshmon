@@ -1,0 +1,5 @@
+ok  	sshmon/mesh/ptyhost	2.406s
+ok  	sshmon/mesh/netd	50.183s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.480s
+ok  	sshmon/mesh/mobile	15.884s
+?   	sshmon/mesh/mobile/cbridge	[no test files]

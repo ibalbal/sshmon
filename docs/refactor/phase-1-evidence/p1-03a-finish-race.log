@@ -1,0 +1,8 @@
+?   	sshmon/mesh/frame	[no test files]
+ok  	sshmon/mesh/ptyhost	2.717s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/netd	46.293s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.027s
+ok  	sshmon/mesh/mobile	15.944s
+?   	sshmon/mesh/mobile/cbridge	[no test files]

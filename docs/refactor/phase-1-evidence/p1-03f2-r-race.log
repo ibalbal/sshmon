@@ -1,0 +1,172 @@
+$ go test -race -count=15 ./netd -run ^TestConnPeerSFTPTicketFileOperationsAndHalfClose$
+ok  	sshmon/mesh/netd	3.109s
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	11.285s
+ok  	sshmon/mesh/agent	13.327s
+ok  	sshmon/mesh/agent/adapters	2.949s
+ok  	sshmon/mesh/agent/adapters/agy	5.258s
+ok  	sshmon/mesh/agent/adapters/claude	1.685s
+ok  	sshmon/mesh/agent/adapters/codex	2.613s
+ok  	sshmon/mesh/agent/adapters/gemini	3.480s
+ok  	sshmon/mesh/agent/adapters/opencode	5.493s
+ok  	sshmon/mesh/agent/transport	6.857s
+ok  	sshmon/mesh/aiops	5.591s
+ok  	sshmon/mesh/autopilot	4.062s
+ok  	sshmon/mesh/cmd/airtty	5.395s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.676s
+ok  	sshmon/mesh/conn	8.470s
+ok  	sshmon/mesh/conn/bypass	12.366s
+ok  	sshmon/mesh/conn/sockopt	4.272s
+ok  	sshmon/mesh/connectors	4.097s
+ok  	sshmon/mesh/connsvc	14.497s
+ok  	sshmon/mesh/connsvc/openssh	3.753s
+ok  	sshmon/mesh/diff	5.537s
+ok  	sshmon/mesh/dispatch	4.544s
+ok  	sshmon/mesh/frame	4.029s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	11.511s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	47.223s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.971s
+ok  	sshmon/mesh/proto	2.428s
+ok  	sshmon/mesh/ptyhost	2.857s
+ok  	sshmon/mesh/sandbox	3.291s
+ok  	sshmon/mesh/server	25.086s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.989s
+ok  	sshmon/mesh/worktree	5.172s
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	26.673s
+ok  	sshmon/mesh/connsvc/openssh	1.991s
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.16s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+2026/12/09 21:28:44 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad1947073580/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+2026/12/09 21:29:29 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad4082225519/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+2026/12/09 21:30:16 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad2070878092/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	137.506s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.719s
+FAIL
+$ go test -race -count=10 ./netd -run '^TestM5BrokerBridgeLRUEvictionPreservesActiveSession$'
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.20s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+FAIL
+FAIL	sshmon/mesh/netd	2.203s
+FAIL
+$ go test -race -count=3 . -run '^TestFullSystemServerAndMultiPeerE2E$'
+--- FAIL: TestFullSystemServerAndMultiPeerE2E (10.59s)
+    --- FAIL: TestFullSystemServerAndMultiPeerE2E/RevokePTY (10.03s)
+        e2e_integration_test.go:314: shared shell ended before printing its marker: output="printf 'STEP_%s_ONE\\n' 'OK'\r\n\x1b[0m\x1b[49m\x1b[39m\x1b[27m\x1b[24m\r\x1b[K\r\n\x1b[1A\x1b7\x1b[0m\x1b[49m\x1b[39m\x1b[0m\x1b[49m\x1b[38;5;31m\x1b[1m\x1b[38;5;31m\x1b[38;5;39m~\x1b[0m\x1b[38;5;39m\x1b[49m\x1b[38;5;31m\x1b[0m\x1b[38;5;31m\x1b[49m\x1b[38;5;31m\x1b[0m\x1b[38;5;31m\x1b[49m \x1b[0m\x1b[38;5;31m\x1b[49m\x1b[38;5;76m>\x1b[0m\x1b[38;5;76m\x1b[49m\x1b[38;5;76m\x1b[0m\x1b[38;5;76m\x1b[49m\x1b[30m\x1b[0m\x1b[30m\x1b[49m\x1b[39m \x1b[0m\x1b[49m\x1b[39m                                                                \x1b[0m\x1b[49m\x1b[38;5;66m\x1b[39mat \x1b[0m\x1b[49m\x1b[38;5;66m21:31:39\x1b[0m\x1b[38;5;66m\x1b[49m\x1b[38;5;66m\x1b[0m\x1b[38;5;66m\x1b[49m\x1b[38;5;66m\x1b[0m\x1b[38;5;66m\x1b[49m\x1b[39m\x1b[0m\x1b[49m\x1b[39m\x1b[27m\x1b[24m\r\x1b[4C\x1b[?2004h" frame=0 err=read unix ->/tmp/sm-e2e-3367391150/macC.sock: i/o timeout
+FAIL
+FAIL	sshmon/mesh	21.211s
+FAIL
+PTY fixture waits for the real shell prompt before sending input
+$ go test -race -count=3 . -run '^TestFullSystemServerAndMultiPeerE2E$'
+ok  	sshmon/mesh	11.437s
+$ go test -race -count=3 ./connsvc/... ./netd/... -run 'Test.*(PeerPTY|PeerMonitor|PeerSFTP|PeerStreamError|GrantTicketAndInstantRevocation)'
+ok  	sshmon/mesh/connsvc	1.648s
+ok  	sshmon/mesh/connsvc/openssh	1.892s [no tests to run]
+ok  	sshmon/mesh/netd	31.325s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.150s [no tests to run]
+Final acceptance after preserving SSH subsystem teardown
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	10.791s
+ok  	sshmon/mesh/agent	8.539s
+ok  	sshmon/mesh/agent/adapters	1.871s
+ok  	sshmon/mesh/agent/adapters/agy	2.491s
+ok  	sshmon/mesh/agent/adapters/claude	2.336s
+ok  	sshmon/mesh/agent/adapters/codex	3.380s
+ok  	sshmon/mesh/agent/adapters/gemini	4.015s
+ok  	sshmon/mesh/agent/adapters/opencode	4.494s
+ok  	sshmon/mesh/agent/transport	2.833s
+ok  	sshmon/mesh/aiops	2.768s
+ok  	sshmon/mesh/autopilot	3.262s
+ok  	sshmon/mesh/cmd/airtty	4.146s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.270s
+ok  	sshmon/mesh/conn	5.745s
+ok  	sshmon/mesh/conn/bypass	11.054s
+ok  	sshmon/mesh/conn/sockopt	2.768s
+ok  	sshmon/mesh/connectors	2.916s
+ok  	sshmon/mesh/connsvc	13.171s
+ok  	sshmon/mesh/connsvc/openssh	2.996s
+ok  	sshmon/mesh/diff	4.763s
+ok  	sshmon/mesh/dispatch	3.722s
+ok  	sshmon/mesh/frame	3.392s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.151s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	46.465s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.707s
+ok  	sshmon/mesh/proto	2.671s
+ok  	sshmon/mesh/ptyhost	4.365s
+ok  	sshmon/mesh/sandbox	1.797s
+ok  	sshmon/mesh/server	24.398s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.914s
+ok  	sshmon/mesh/worktree	5.145s
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	26.886s
+ok  	sshmon/mesh/connsvc/openssh	1.894s
+ok  	sshmon/mesh/netd	135.078s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.456s
+$ go test -race -count=3 . -run '^TestFullSystemServerAndMultiPeerE2E$'
+ok  	sshmon/mesh	11.227s
+Acceptance on the final tree
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	12.817s
+ok  	sshmon/mesh/agent	15.242s
+ok  	sshmon/mesh/agent/adapters	2.572s
+ok  	sshmon/mesh/agent/adapters/agy	4.673s
+ok  	sshmon/mesh/agent/adapters/claude	3.295s
+ok  	sshmon/mesh/agent/adapters/codex	4.230s
+ok  	sshmon/mesh/agent/adapters/gemini	6.373s
+ok  	sshmon/mesh/agent/adapters/opencode	6.050s
+ok  	sshmon/mesh/agent/transport	7.179s
+ok  	sshmon/mesh/aiops	7.285s
+ok  	sshmon/mesh/autopilot	2.344s
+ok  	sshmon/mesh/cmd/airtty	5.205s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.862s
+ok  	sshmon/mesh/conn	9.677s
+ok  	sshmon/mesh/conn/bypass	12.892s
+ok  	sshmon/mesh/conn/sockopt	4.749s
+ok  	sshmon/mesh/connectors	5.205s
+ok  	sshmon/mesh/connsvc	17.691s
+ok  	sshmon/mesh/connsvc/openssh	4.508s
+ok  	sshmon/mesh/diff	5.697s
+ok  	sshmon/mesh/dispatch	4.720s
+ok  	sshmon/mesh/frame	4.994s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	12.583s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	48.684s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	4.065s
+ok  	sshmon/mesh/proto	4.098s
+ok  	sshmon/mesh/ptyhost	4.610s
+ok  	sshmon/mesh/sandbox	4.124s
+ok  	sshmon/mesh/server	26.221s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	6.846s
+ok  	sshmon/mesh/worktree	6.240s
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	27.423s
+ok  	sshmon/mesh/connsvc/openssh	1.838s
+2026/12/09 21:35:11 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad1375566114/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+--- FAIL: TestM5BrokerBridgeLRUEvictionPreservesActiveSession (0.16s)
+    m5_control_test.go:347: expected hot-sess to retain 1 bridged entry without duplication, got 0
+2026/12/09 21:35:55 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad494032288/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+2026/12/09 21:36:39 netd: warning: failed to parse /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestPruneRevocationMapPreservesActiveFiniteOverUnknownAndDeterministicLoad3289280209/002/revocations.json: invalid character 'n' looking for beginning of object key string (starting with empty revocation store)
+FAIL
+FAIL	sshmon/mesh/netd	135.532s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.404s
+FAIL
+$ go test -race -count=3 . -run '^TestFullSystemServerAndMultiPeerE2E$'
+ok  	sshmon/mesh	10.993s
+$ go test -race -count=3 ./connsvc/... ./netd/...
+ok  	sshmon/mesh/connsvc	26.798s
+ok  	sshmon/mesh/connsvc/openssh	2.284s
+ok  	sshmon/mesh/netd	137.263s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.610s
+Final tree repeat status: E2E=0 packages=0

@@ -1,0 +1,10 @@
+ok  	sshmon/mesh/conn	2.980s
+ok  	sshmon/mesh/conn/bypass	3.829s
+ok  	sshmon/mesh/conn/sockopt	1.795s
+ok  	sshmon/mesh/connsvc	2.161s
+ok  	sshmon/mesh/ptyhost	3.178s
+ok  	sshmon/mesh/netd	46.400s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.098s
+ok  	sshmon/mesh/mobile	15.887s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/sshcore	3.574s

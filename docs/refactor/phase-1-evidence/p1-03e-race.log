@@ -1,0 +1,47 @@
+# 前次执行因工作区额度中断，下方保留已有输出。续跑的退出码见各段末尾。
+$ go test -race -count=1 ./conn/... ./connsvc/... ./frame/... ./sshcore/... ./ptyhost/... ./netd/... ./mobile/...
+ok  	sshmon/mesh/conn	5.831s
+ok  	sshmon/mesh/conn/bypass	4.236s
+ok  	sshmon/mesh/conn/sockopt	2.415s
+
+$ go test -race -count=1 -v ./mobile -run '^(TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout|TestRuntimeMeshCallRejectsOldConnectionControl|TestRuntimeMigratesLegacyTrustOnInit|TestRuntimeSlotChangesStateDirectory|TestRuntimeConnect)'
+=== RUN   TestRuntimeConnectSSHExecAndPrompt
+--- PASS: TestRuntimeConnectSSHExecAndPrompt (0.02s)
+=== RUN   TestRuntimeConnectReleasesDescriptorsAndGoroutines
+    runtime_http_test.go:97: 100 connections closed, descriptors 6 → 6, goroutines 3 → 3
+--- PASS: TestRuntimeConnectReleasesDescriptorsAndGoroutines (0.00s)
+=== RUN   TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout
+--- PASS: TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout (0.07s)
+=== RUN   TestRuntimeMeshCallRejectsOldConnectionControl
+--- PASS: TestRuntimeMeshCallRejectsOldConnectionControl (0.00s)
+=== RUN   TestRuntimeConnectDarwinSocketNoSigpipe
+--- PASS: TestRuntimeConnectDarwinSocketNoSigpipe (0.00s)
+=== RUN   TestRuntimeConnectMASPTYDetachAndResume
+--- PASS: TestRuntimeConnectMASPTYDetachAndResume (0.02s)
+=== RUN   TestRuntimeSlotChangesStateDirectory
+--- PASS: TestRuntimeSlotChangesStateDirectory (0.00s)
+=== RUN   TestRuntimeMigratesLegacyTrustOnInit
+--- PASS: TestRuntimeMigratesLegacyTrustOnInit (0.01s)
+PASS
+ok  	sshmon/mesh/mobile	1.855s
+退出码 0
+
+$ go test -race -count=1 ./conn/... ./connsvc/... ./frame/... ./sshcore/... ./ptyhost/... ./netd/... ./mobile/...
+ok  	sshmon/mesh/conn	7.239s
+ok  	sshmon/mesh/conn/bypass	3.620s
+ok  	sshmon/mesh/conn/sockopt	2.382s
+ok  	sshmon/mesh/connsvc	14.209s
+ok  	sshmon/mesh/connsvc/openssh	3.392s
+ok  	sshmon/mesh/frame	3.705s
+ok  	sshmon/mesh/sshcore	6.979s
+ok  	sshmon/mesh/ptyhost	5.093s
+ok  	sshmon/mesh/netd	53.188s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	5.308s
+ok  	sshmon/mesh/mobile	12.936s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+退出码 0
+
+$ go test -race -count=5 ./mobile/...
+ok  	sshmon/mesh/mobile	13.920s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+退出码 0

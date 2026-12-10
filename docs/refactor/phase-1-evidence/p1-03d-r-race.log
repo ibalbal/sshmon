@@ -1,0 +1,26 @@
+$ go test -race -count=1 ./conn/... ./connsvc/... ./frame/... ./sshcore/... ./ptyhost/... ./netd/... ./mobile/...
+ok  	sshmon/mesh/conn	2.638s
+ok  	sshmon/mesh/conn/bypass	3.919s
+ok  	sshmon/mesh/conn/sockopt	1.855s
+ok  	sshmon/mesh/connsvc	11.185s
+ok  	sshmon/mesh/connsvc/openssh	2.164s
+ok  	sshmon/mesh/frame	2.244s
+ok  	sshmon/mesh/sshcore	4.707s
+ok  	sshmon/mesh/ptyhost	3.658s
+ok  	sshmon/mesh/netd	50.497s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.554s
+ok  	sshmon/mesh/mobile	15.384s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+
+exit status: 0
+
+$ go test -race -count=5 ./connsvc/...
+ok  	sshmon/mesh/connsvc	39.610s
+ok  	sshmon/mesh/connsvc/openssh	2.109s
+
+exit status: 0
+
+$ go test -race -count=5 ./connsvc -run '^TestOpenSSHHelperTokenRevocation$'
+ok  	sshmon/mesh/connsvc	1.618s
+
+exit status: 0

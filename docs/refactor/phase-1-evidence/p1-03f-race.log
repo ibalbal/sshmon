@@ -1,0 +1,110 @@
+$ go test -race -count=1 ./...
+# sshmon/mesh/connsvc [sshmon/mesh/connsvc.test]
+connsvc/preferences_disk.go:170:9: undefined: replacePreferencePath
+# sshmon/mesh/netd/cmd/sshmon-netd [sshmon/mesh/netd/cmd/sshmon-netd.test]
+netd/cmd/sshmon-netd/main_test.go:6:2: could not import os/exec (open : no such file or directory)
+ok  	sshmon/mesh	9.361s
+ok  	sshmon/mesh/agent	12.714s
+ok  	sshmon/mesh/agent/adapters	3.898s
+ok  	sshmon/mesh/agent/adapters/agy	7.853s
+ok  	sshmon/mesh/agent/adapters/claude	2.567s
+ok  	sshmon/mesh/agent/adapters/codex	5.891s
+ok  	sshmon/mesh/agent/adapters/gemini	3.072s
+ok  	sshmon/mesh/agent/adapters/opencode	6.664s
+ok  	sshmon/mesh/agent/transport	5.227s
+ok  	sshmon/mesh/aiops	3.468s
+ok  	sshmon/mesh/autopilot	5.560s
+ok  	sshmon/mesh/cmd/airtty	4.990s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	5.524s
+ok  	sshmon/mesh/conn	9.188s
+ok  	sshmon/mesh/conn/bypass	12.413s
+ok  	sshmon/mesh/conn/sockopt	4.738s
+ok  	sshmon/mesh/connectors	4.041s
+FAIL	sshmon/mesh/connsvc [build failed]
+ok  	sshmon/mesh/connsvc/openssh	4.027s
+ok  	sshmon/mesh/diff	5.225s
+ok  	sshmon/mesh/dispatch	4.718s
+ok  	sshmon/mesh/frame	4.488s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	11.392s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	49.913s
+FAIL	sshmon/mesh/netd/cmd/sshmon-netd [build failed]
+ok  	sshmon/mesh/proto	2.012s
+ok  	sshmon/mesh/ptyhost	3.336s
+ok  	sshmon/mesh/sandbox	3.035s
+ok  	sshmon/mesh/server	24.623s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.603s
+ok  	sshmon/mesh/worktree	5.071s
+FAIL
+full race exit: 1
+
+$ go test -race -count=5 ./connsvc/... ./mobile/...
+--- FAIL: TestOpenSSHInternalDialNativeProxy (4.25s)
+    http_internal_darwin_test.go:72: helper response = "", error = <nil>
+--- FAIL: TestOpenSSHInternalDialNativeProxy (0.04s)
+    http_internal_darwin_test.go:72: helper response = "", error = <nil>
+--- FAIL: TestOpenSSHInternalDialNativeProxy (0.04s)
+    http_internal_darwin_test.go:72: helper response = "", error = <nil>
+--- FAIL: TestOpenSSHInternalDialNativeProxy (0.04s)
+    http_internal_darwin_test.go:72: helper response = "", error = <nil>
+--- FAIL: TestOpenSSHInternalDialNativeProxy (0.04s)
+    http_internal_darwin_test.go:72: helper response = "", error = <nil>
+FAIL
+FAIL	sshmon/mesh/connsvc	43.852s
+ok  	sshmon/mesh/connsvc/openssh	2.144s
+ok  	sshmon/mesh/mobile	15.564s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+FAIL
+five-run race exit: 1
+
+Final 3f validation after updating the retained Q31 proxy fixture
+$ go test -race -count=1 ./...
+ok  	sshmon/mesh	9.675s
+ok  	sshmon/mesh/agent	8.956s
+ok  	sshmon/mesh/agent/adapters	2.585s
+ok  	sshmon/mesh/agent/adapters/agy	3.243s
+ok  	sshmon/mesh/agent/adapters/claude	2.062s
+ok  	sshmon/mesh/agent/adapters/codex	4.276s
+ok  	sshmon/mesh/agent/adapters/gemini	3.750s
+ok  	sshmon/mesh/agent/adapters/opencode	4.231s
+ok  	sshmon/mesh/agent/transport	3.519s
+ok  	sshmon/mesh/aiops	4.460s
+ok  	sshmon/mesh/autopilot	3.614s
+ok  	sshmon/mesh/cmd/airtty	5.257s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.619s
+ok  	sshmon/mesh/conn	6.052s
+ok  	sshmon/mesh/conn/bypass	10.593s
+ok  	sshmon/mesh/conn/sockopt	2.550s
+ok  	sshmon/mesh/connectors	2.794s
+ok  	sshmon/mesh/connsvc	13.091s
+ok  	sshmon/mesh/connsvc/openssh	2.873s
+ok  	sshmon/mesh/diff	3.871s
+ok  	sshmon/mesh/dispatch	4.035s
+ok  	sshmon/mesh/frame	3.180s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.603s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	49.845s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.507s
+ok  	sshmon/mesh/proto	2.353s
+ok  	sshmon/mesh/ptyhost	3.448s
+ok  	sshmon/mesh/sandbox	3.705s
+ok  	sshmon/mesh/server	24.102s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	5.619s
+ok  	sshmon/mesh/worktree	5.155s
+full race exit: 0
+
+$ go test -race -count=5 ./connsvc/... ./mobile/...
+ok  	sshmon/mesh/connsvc	42.215s
+ok  	sshmon/mesh/connsvc/openssh	2.215s
+ok  	sshmon/mesh/mobile	14.900s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+five-run race exit: 0
+
+$ go test -race -count=1 ./conn
+ok  	sshmon/mesh/conn	3.059s

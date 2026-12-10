@@ -1,0 +1,226 @@
+# AirTTY 重构 · 全部任务清单（执行顺序）
+
+> **分工（2026-12-08 用户最终调整）**：全部实现（Go + Swift）由 agy 执行，用户在 agy 中统一调度。Claude 只写接口契约卡（P1-00、P2-00、P3-00、P4-01）并审查每张卡，在 agy 中启动 Claude 审查的方法见 [`REVIEW.md`](REVIEW.md)。
+>
+> **执行 AI 必读**：
+> 1. 先读 `AGENTS.md`（Claude）/ `GEMINI.md`（agy）与 `docs/refactor/PLAN.md`。
+> 2. 在下方总表中找到**第一个状态为 ⬜ 且依赖全部为 ✅ 的、执行方是你的任务**，只做这一个。
+> 3. 若该任务有独立任务卡（`cards/` 下的链接），以任务卡为准；否则以本文件该任务的小节为准。
+> 4. 开始时把总表状态改为 🔄，完成后改为 🔍（待审查），写 `docs/refactor/cards/<任务号>.result.md`（格式见 AGENTS.md「完成交付」）。**不要自己改成 ✅**——只有 Claude 审查通过后才改 ✅。
+> 5. 不 commit、不 push、不建分支（除非用户另行指示）；按 AGENTS.md「并行执行」用你的子 agent 拆分并行。
+> 6. 遇到契约不清：写进结果文件的「质询」小节，按最保守理解继续或停下，不要自行改契约。
+>
+> **用户流程**：在 agy 中让它读本文件做下一个任务 → 完成后在 agy 里启动 `claude` 审查（见 REVIEW.md）→ Claude 把状态改为 ✅ 或写出退回项 → 再开启下一个。进度看板：`python3 scripts/refactor-board.py --open`。
+> 标注「可并行」的任务彼此文件不重叠，可同时开两个 AI。
+
+状态：✅ 通过　🔍 待审查　🔄 进行中　⬜ 未开始　⛔ 被退回（见对应 review 文件）
+
+---
+
+## 总表
+
+| 任务 | 执行方 | 依赖 | 状态 | 说明 |
+| --- | --- | --- | --- | --- |
+| **阶段 0 · 基线** | | | | |
+| P0-01 | Codex | — | ✅ | Go 基线 [卡](cards/P0-01.md) |
+| P0-02 | agy | — | ✅ | Swift 基线 [卡](cards/P0-02.md) |
+| P0-03 | agy | — | ✅ | 补英文译文 [卡](cards/P0-03.md) |
+| **阶段 1 · 连接** | | | | |
+| P1-00 | Claude | P0 | ✅ | 连接层接口契约（已冻结）[卡](cards/P1-00-interface.md) |
+| P1-01 | Codex | P1-00 | ✅ | 路由模型 + `mesh/conn` 骨架 [卡](cards/P1-01.md) |
+| P1-01b | agy（用户指定，例外允许改 `mesh/proto/route.go`、`mesh/conn/**`） | P1-01 | ✅ | 按冻结裁定修订 [卡](cards/P1-01b.md) |
+| P1-04 | agy | P1-01b | ✅ | Swift 契约类型 + 契约测试（可与 P1-02 并行）[卡](cards/P1-04.md) · [审查](cards/P1-04.review.md) |
+| P1-04b | agy | P1-04, P1-02 契约增量 | ✅ | Swift 契约同步 P1-00 §8（Q1–Q20 裁定）[卡](cards/P1-04b.md) · [结果](cards/P1-04b.result.md) · [审查](cards/P1-04b.review.md) |
+| P1-02 | agy | P1-01b | ✅ | Go 连接内核 + 迁移拨号 [卡](cards/P1-02.md) · [交接](cards/P1-02.progress.md) · [结果](cards/P1-02.result.md) · [审查](cards/P1-02.review.md)。复审通过（M1–M4 已核验） |
+| P1-03 | Codex（3a–3f 已通过审查；`/v1/bridge/*` 删除待裁定；下一步 3g） | P1-02 | 🔄 | netd `/v1/conn/*` + 事件流 + OpenSSH 托管 + cbridge [卡](cards/P1-03.md) · [架构设计（已批准）](cards/P1-03-arch.md) · **[进度交接（从这里接着做）](cards/P1-03.progress.md)**。抖动测试已修复。**P1-02 审查转交**：PTY/monitor 会话接入 `conn.Lifecycle`（`RegisterSession` / `RunReconnect` / `MarkConnected` / `Routes` 推送 / resumable 续连）；`Preferences` / `environment` 路由接 `UpdateConnPreferences` / `NotifyEnvironment`；随旧路由删除共享的提示轮询适配器与 `Broker.Pending` 的轮询用途。会话级接线完成后，`sshcore.ForwardManager` 的重连策略改为必填，并删除 `sshcore` 里的默认退避表（P1-02 复审 R4.1）。另：`TestNoOSNetworkMutation` 扫描范围扩大到整个 `mesh/`（见 BACKLOG） |
+| P1-05 | agy | P1-03, P1-04b | ⬜ | Swift 服务实现 + 迁移全部调用方 + 删除引擎梯子 [卡](cards/P1-05.md)。第 0 步按 P1-00 §9 修改契约尾项：Q21 解码 `session` 控制消息，Q22 Swift 侧 `sessionNotFound` 改为不可重试，Q25 `cwd` 返回 `String`；按 WIRE §3.4（3c 审查补充）实现 `overflow_reset` 的 resumeOffset 累计规则，并在 SSE `reconnecting`/`connecting` 时禁用 SSHCore PTY 输入 |
+| P1-06 | agy | P1-05 | ⬜ | 统一链路枚举 + 路由徽标（SwiftUI 原型先审）[卡](cards/P1-06.md) |
+| P1-07 | Claude + 用户 | P1-03, P1-05, P1-06 | ⬜ | 阶段 1 端到端验收 [卡](cards/P1-07.md) |
+| **阶段 2 · 终端** | | | | |
+| P2-00 | Claude | P1-07 | ⬜ | 终端层接口契约 |
+| P2-01 | agy | P2-00 | ⬜ | netd 本机 PTY 托管完善 + 会话列表/重附着 + PTY 测试迁入 Go |
+| P2-02 | agy | P2-00 | ⬜ | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） |
+| P2-03 | agy | P2-00 | ⬜ | SwiftTerm：解析移出主线程 + 已提交视口快照 |
+| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + Metal 渲染器 macOS/iOS 共用 |
+| P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
+| P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换 MTKView + 共享分屏/活动状态 + 删除旧实现 |
+| P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
+| P2-08 | Claude + agy | P2-07 | ⬜ | 性能复测对比 P0 基线 + 端到端验收 |
+| **阶段 3 · Agent CLI** | | | | |
+| P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约 |
+| P3-01 | agy | P3-00 | ⬜ | Catalog + 5 个 Adapter（发现/启动/解析/审批参数/配额） |
+| P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
+| P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel） |
+| P3-04 | agy | P3-02 | ⬜ | 唯一审批链到手机（netd→服务端→APNs→决定回流）（可与 P3-03 并行） |
+| P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启（可与 P3-03/04 并行） |
+| P3-06 | agy | P3-02 | ⬜ | Swift 改为消费 netd：删除 BotCLI*/PATH/配额解析；启动 Agent UI |
+| P3-07 | agy | P3-04, P3-06 | ⬜ | 审批卡（招牌组件）Mac/iPhone/Watch（SwiftUI 原型先审） |
+| P3-08 | agy | P3-03..07 | ⬜ | `scripts/agent-smoke.sh` 5 引擎冒烟 + 端到端验收 |
+| **阶段 4 · Bots/编排 + 操作页面** | | | | |
+| P4-00 | Claude + agy | P3-08 | ⬜ | 删除半成品（Go 与 Swift 各一份，可并行） |
+| P4-01 | Claude | P4-00 | ⬜ | 领域模型接口契约（Location/Project/Workspace/Session/Bot/Automation/Run/Task） |
+| P4-02 | agy | P4-01 | ⬜ | 领域模型 + SQLite + 订阅 API |
+| P4-03 | agy | P4-02 | ⬜ | Workspace/worktree 全功能 |
+| P4-04 | agy | P4-02 | ⬜ | Bots + Automation（cron/webhook/CI/告警）（可与 P4-03 并行） |
+| P4-05 | agy | P4-03 | ⬜ | 编排 Run/Task + `airtty` CLI + `--on` 跨机 + 竞赛配方 |
+| P4-06 | agy | P4-01 | ⬜ | 页面信息架构 SwiftUI 原型（全部页面，先审） |
+| P4-07 | agy | P4-03, P4-06 | ⬜ | macOS：项目/Workspace + 审查交付（diff 批注→Session、PR、Checks） |
+| P4-08 | agy | P4-04, P4-05, P4-06 | ⬜ | macOS：Bots、编排 Run 视图、收件箱 |
+| P4-09 | agy | P4-07, P4-08 | ⬜ | iOS/iPad：收件箱、Workspace、只读 diff、决策门 |
+| P4-10 | Claude + 用户 | P4-09 | ⬜ | 阶段 4 端到端验收 |
+| **阶段 5 · 整体页面** | | | | |
+| P5-01 | agy | P4-10 | ⬜ | 设计系统 + 快捷键表 |
+| P5-02 | agy | P5-01 | ⬜ | 全 App 一致性打磨 + 全量设计审查 |
+| P5-03 | Claude + agy | P5-02 | ⬜ | 品牌 SSHMon → AirTTY + 配置迁移 |
+| P5-04 | agy | P5-02 | ⬜ | `AppModel` 拆分 + 删除旧 Workbench 壳（可与 P5-03 的 Claude 部分并行） |
+| P5-05 | Claude + 用户 | P5-03, P5-04 | ⬜ | 端到端总验收 |
+
+---
+
+## 阶段 1 · 连接
+
+全部任务有独立任务卡，见总表链接。阶段完成标准见 PLAN.md 阶段 1「验证」与 `cards/P1-07.md`。
+
+---
+
+## 阶段 2 · 终端（规格：PLAN.md 阶段 2）
+
+**阶段硬指标（来自 P0 基线，见 `phase-0-evidence/terminal-baseline.md`）**：本机 `cat` 50 MiB 最大主线程阻塞 ≤ 100 ms（基线 13,241 ms）；吞吐 ≥ 基线；10 万行滚动无漂移；5 会话内存 ≤ 基线；App 强退重启后会话全部可重附着。
+
+### P2-00 · 终端层接口契约（Claude）
+产出 `cards/P2-00-interface.md`：`PTYTransport`（基于 `ConnectionService.openPTY`/`PTYHandle`）、`TerminalSessionCore` 公共 API 与插件协议（ActivityDetector/TitleResolver/DirectoryTracker/ApprovalHint/QuotaHint）、`TerminalSplitTree`、`TerminalAppearanceStore`、视口快照类型、netd 本机 PTY 列表/重附着路由。
+
+### P2-01 · netd 本机 PTY（Claude）
+- 范围：`mesh/netd/pty_sessions.go` 及相关。
+- 本机 shell/命令经 `/v1/conn/ticket kind=pty target=local` 打开（与阶段 1 统一），支持多端附着、仲裁、`detach`、按 sessionId 列表与重附着、回放缓冲（续连偏移）。
+- App 退出不影响会话；netd 重启时会话结束并发出 `closed` 事件。
+- 将 `testForkPTY…` 的语义迁为 Go 测试：控制终端、Ctrl-C→SIGINT→退出码 130、无僵尸、子进程回收。
+- DoD：`go test -race ./netd/...` 通过（非沙箱运行）。
+
+### P2-02 · TerminalSessionCore（agy）
+- 范围：`Packages/SSHMonKit/Sources/SSHMonCore/Terminal/**`。
+- 管线：`PTYHandle.output` → 唯一 `TerminalOutputCoalescer`（带背压）→ 解析队列接口 → 视口快照 → 视图；插件化活动/标题/目录/审批提示/配额提示。
+- `TerminalActivityStateMachine` 下沉此处；`TerminalAppearanceStore`（字体/主题/scrollback 默认 10,000 上限 100,000）；`TerminalSplitTree` 跨平台模型。
+- 只建新实现 + 单测（coalescer 背压、分屏树、活动迟滞），本任务不迁移调用方。
+
+### P2-03 · 解析移出主线程（agy，SwiftTerm 分叉）
+- 范围：`Packages/SwiftTerm/**`。每会话串行解析队列执行 `Terminal.feed`；把已有 committed-viewport 扩展为跨线程不可变快照；主线程只做输入/选择/绘制提交；语义行号槽与屏幕探测在解析队列节流运行。
+- 单测：并发 feed 与快照一致性、DEC 2026 同步输出门控。更新 `Packages/SwiftTerm/UPSTREAM.md` 记录分叉改动。
+
+### P2-04 · 共享行模型 + Metal（agy）
+- 从 `MacTerminalView`/`AppleTerminalView`/`MetalTerminalRenderer` 抽出平台无关 `TerminalRowModel`（行缓存 LRU、连字、程序化 Box/Block 字形、搜索高亮、选择）与 `MetalTerminalRenderer`（iOS 可用 MTKView）；`TerminalDisplayScheduler` 跨平台（CADisplayLink）。
+- macOS 视图改用共享实现，行为不变（现有终端测试全过）。
+
+### P2-05 · macOS 会话迁移（agy）
+- `SSHTerminalSession`、`LocalPTYSession` 改建在 `TerminalSessionCore` 上；本机会话经 netd（P2-01）。
+- 删除：`LocalPTYProcessTransport.swift`、`LocalPTYMasterIO.swift`、`LocalPTYSession` 中 fork/exec/读写、SwiftTerm `LocalProcess` 在 App 中的使用、`SSHTerminalSession+Appearance.swift` 与 `LocalPTYSession.swift:148-275` 的重复外观逻辑、上述被删测试（已迁 Go）。
+- App 启动时列出 netd 存活会话并可重附着（UI 入口在现有工作台，无新页面）。
+- DoD：`git grep -w` 为 0：`LocalPTYMasterIO`、`LocalPTYProcessTransport`；`test-all.sh` 全绿。
+
+### P2-06 · iOS 终端（agy）
+- 新 `MobileTerminalView` 基于 MTKView + 共享 RowModel；`MobileTerminalSessionController` 建在 `TerminalSessionCore` 上；分屏用 `TerminalSplitTree`；活动状态用共享状态机。
+- 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、CoreGraphics `draw(_:)` 路径、`TerminalSplitWorkspaceView` 独立模型、`+BridgeAndPreview.swift:243-350` 重复迟滞、`PersistentPTYSessionStore`、`MobileTerminalView.feed` 的 `yDisp` 保存/恢复、硬编码 5,000 scrollback。
+- 保留并接入：`MobileTerminalView+ScrollPhysics.swift` 手势物理。
+
+### P2-07 · 滚动与「回到最新」（agy）
+- 先做 SwiftUI 原型：新输出提示 + 「回到最新」按钮（macOS/iPhone × 浅/深 × 默认/大字号），快照 PNG 到 `docs/refactor/design/jump-to-latest/`，apple-design-skill 审查 Critical/High=0，**停下等审批**，再接线。
+- 阅读历史时不被拉回底部只依赖引擎 `userScrolling` 与满缓冲平移；三端一致；满缓冲滚动不漂移单测（含 iOS）。
+
+### P2-08 · 阶段 2 验收（Claude + agy）
+- agy 在桌面会话复跑 `scripts/bench/terminal-bench.sh`（尽量物理 ProMotion 屏 + 真实 SSH 主机），输出对比表到 `phase-2-evidence/`。
+- 端到端：vim/htop/tmux/claude 交互、中文输入法、粘贴确认、Kitty 键盘协议；App 强退后重启，本机与远端会话全部可重附着且输出连续；iPhone 实机滚动录屏。
+- Claude 写 `phase-2-report.md`。
+
+---
+
+## 阶段 3 · Agent CLI（规格：PLAN.md 阶段 3）
+
+CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15、claude 2.1.337、codex 0.169.0、gemini 0.68.0）。
+
+### P3-00 · Agent 层接口契约（Claude）
+产出 `cards/P3-00-interface.md`：`Adapter` 接口、`AgentEvent` 统一事件、`SessionManager` API（create/list/attach/stop/resume，交互式与 headless）、EventBus SSE schema、审批事件与决定的 wire 格式（含服务端 inbox）、配额事件、golden 文件规则（沿用阶段 1 做法）。
+
+### P3-01 · Catalog + 5 Adapter（Claude）
+- 范围：`mesh/agent/**`。唯一 Catalog；每引擎 Adapter：Discover（路径/版本/登录状态，PATH 只用 `path_resolver`）、LaunchInteractive（临时 hooks 配置，不改用户全局/仓库配置）、LaunchHeadless（claude `-p --output-format stream-json`、codex `exec --json`、gemini `--output-format stream-json`、agy `-p --output-format stream-json`、opencode `run --format json`）、ParseStream（复用 `transport` 解析器）、ApprovalModeArgs、ReadQuota；能力探测（`--help` 关键参数），不满足时降级为纯终端会话。
+- golden：每引擎 stream 样例 → AgentEvent。
+
+### P3-02 · SessionManager + EventBus（Claude）
+- 会话 = 在某 Location 的 PTY（阶段 1/2 的 `/v1/conn` 与 netd PTY）中按 Adapter 启动；headless 输出经 Adapter 解析为 AgentEvent。EventBus 以 SSE 推送会话事件、审批、配额（替代轮询）。`PrepareSession`/`SelectTier` 实际被调用，否则删除。
+
+### P3-03 · 远端 Agent（Claude）
+- 有 netd 的远端：经 Mesh 调远端 SessionManager。零安装远端：sshcore 远端 PTY 启动 + `ReverseHookTunnel`（`-R`）把 hooks 回到本机 Broker。端到端测试（Docker sshd 即可）。
+
+### P3-04 · 唯一审批链到手机（Claude）
+- hook-bridge → Broker → PolicyEngine →（自动 | 挂起）→ EventBus；netd 脱敏 POST `/api/v1/events/ingest` → inbox → APNs；任一端决定 → 服务端 WS → 目标为运行 Agent 的节点 → `Broker.Resolve`，并广播「已处理」。
+- 修复 BACKLOG：重连补发与 HTTP 统一使用服务端时钟源。
+- 删除：iOS 对不存在的 `/api/v1/autopilot/runs` 的服务端依赖（Swift 侧由 P3-06/P4 处理）。
+- 测试：两端同时决定只生效一次、过期拒绝、离线补发。
+
+### P3-05 · 配额与续跑（Claude）
+- 配额只在 Go 计算（终端文本、JSONL、headless 流三来源），经 EventBus 推送；`resume_scheduler` 触发 `SessionManager.Resume` 真正重启/续跑，删除 `resume_control.go:155` 合成事件做法。
+
+### P3-06 · Swift 消费 netd（agy）
+- 删除：`BotCLIInvocationBuilder`、`BotCLIStreamParser(+Adapters/+FieldHelpers)`、`BotCLIRunner`、`LocalAgentDiscovery`/`RemoteAgentDiscovery` 的 PATH 拼装（4 份）、`AgentQuotaTextParser`、`LocalCodexQuotaReader`、`mergedPATHPrefix`、Swift `AgentCLICatalog`、Mac 对 `/v1/agent/approvals/pending` 的轮询、`TerminalApprovalRegistry`。
+- 新增：订阅 EventBus；「启动 Agent」（引擎选择 + Location）走 SessionManager；配额只显示。
+- allowlist 中 `onCopyClaudeSetupCommand`、`onOpenAutonomySettings`×2、`onCustomTurnStream` 接通或删除。
+
+### P3-07 · 审批卡（agy，招牌组件）
+- 按 PLAN §5.2 第 3 条：命令原文等宽、风险等级、目录、所属 Workspace、超时倒计时；允许 / 拒绝 / 本工作区总是允许；Mac 内联 + 菜单栏快速审批、iPhone（通知直达 + 锁屏动作）、Watch 同一结构；处理后其余端同步消失 + 轻确认动效（尊重减弱动效）。
+- 先 SwiftUI 原型 + 快照 + 设计审查，**停下等审批**，再接线。
+
+### P3-08 · 阶段 3 验收
+- Claude 写 `scripts/agent-smoke.sh`：5 引擎 × {交互启动、headless 一轮、需审批命令、拒绝、配额读取}。
+- 端到端：Mac 发起→手机锁屏审批→Agent 继续；手机离线时 Mac 审批；两端同时点只生效一次；零安装远端 claude 审批回到 Mac；额度用尽暂停→重置后自动续跑。
+
+---
+
+## 阶段 4 · Bots/编排 + 操作页面（规格：PLAN.md 阶段 4，对标 Orca）
+
+### P4-00 · 删除半成品（Claude 与 agy 各一份，可并行）
+- Claude：`mesh/autopilot`、`mesh/dispatch`、`mesh/aiops`、`mesh/connectors`、`mesh/sandbox`（若 P3 未用）、`netd/orchestration_control.go`、`netd/m5_control.go`、`netd/workspace_control.go` 的 autopilot 部分、`cmd/airtty` 的 autopilot/orchestration/ecosystem 子命令、服务端与 Web 的 M5（团队治理、审计链、多区域中继、协作共享、HA 运维包）。保留 `mesh/worktree`、`mesh/diff`。
+- agy：`App/macOS/Workbench/{Autopilot,Orchestration,Ecosystem,Worktree}/`、`WorkbenchM3Wiring.swift` 对应 store、`App/iOS/Cockpit` 编排/AIOps 部分、`SSHMonCore` M4/M5 模型、`MeshIPCClient+M4Orchestration/+M5Ecosystem` 与对应模型、`WorkbenchBotPersistence`。保留 Diff、SourceControl。清空 `scripts/unwired-allowlist.txt` 中已删功能条目。
+- DoD：全部测试绿；被删目录 `git grep` 无引用。
+
+### P4-01 · 领域模型契约（Claude）
+产出 `cards/P4-01-interface.md`：PLAN §4.1 九个实体的字段、状态机、SQLite schema、netd 路由与订阅流、`airtty` CLI 命令面；「发给 Agent」统一以 Session ID 为目标。
+
+### P4-02 · 领域模型实现（Claude）
+- netd 持有，SQLite；CRUD + 订阅流；迁移 `SSHMonPersistence` 中闲置的 `WorkspaceProjectRecord` 等（对齐或删除，与 agy 协调由 Claude 派需求卡）。
+
+### P4-03 · Workspace / worktree（Claude）
+- 从分支/提交/远程分支/PR/Issue 创建（后台、进度、可取消）；`.worktreeinclude`；APFS 克隆共享目录；休眠/唤醒/归档/删除（脏目录与未合并分支保护、强制删除确认）；发现外部 `git worktree add`；多仓库项目组。全部真实 git 操作 + 集成测试（临时仓库）。
+
+### P4-04 · Bots + Automation（Claude）
+- Bot（名字、Location、默认引擎、`SOUL.md`/`MEMORY.md`、技能、权限策略）；每次运行在 worker worktree 并生成 Run；触发器 cron/RRULE、GitHub webhook、CI 失败、监控告警（只读排查 + 修复需审批）、手动；可钉在服务器 24h 运行；「需要你」进收件箱。
+
+### P4-05 · 编排 + `airtty` CLI（Claude）
+- `task create|ready|dispatch|complete|fail|block`、`message send|ask|check --wait`、`worker start`（心跳默认 5 分钟）、`gate ask|resolve`、`--on <location>` 经 Mesh 跨机；**dispatch 必须经 SessionManager 真正启动 Agent**；同题竞赛 = 一个 Task 派 N 引擎 + diff 对比选一。
+
+### P4-06 · 页面原型（agy）
+- 按 PLAN §5.4 信息架构，为全部阶段 4 页面写 SwiftUI 原型（假数据）：macOS 三栏主窗口、Workspace 详情各标签、Bot 列表/主页、编排 Run 视图、收件箱；iOS 收件箱、Workspace、只读 diff、决策门；iPad 三栏。每页先写流程说明（入口、主路径、空/加载/错误/离线、键盘与手势、文案）。
+- 快照 PNG 到 `docs/refactor/design/<页面>/`（浅/深 × 默认/大字号），apple-design-skill 报告 Critical/High=0，对照 PLAN §5.2 灵魂自查。**整批停下等 Claude 与用户审批。**
+
+### P4-07 / P4-08 / P4-09 · 页面接线（agy）
+- 把已审批原型接上 netd 订阅流（禁止页面本地伪造状态）；P4-07 macOS 项目/Workspace + 审查交付；P4-08 macOS Bots、编排、收件箱；P4-09 iOS/iPad。每个任务实现后截图与原型并排入证据目录并再审一次。
+
+### P4-10 · 阶段 4 验收
+PLAN 阶段 4「验证」①–⑥，`check-unwired-hooks.sh` 在空 allowlist 下通过。
+
+---
+
+## 阶段 5 · 整体页面（规格：PLAN.md 阶段 5）
+
+### P5-01 · 设计系统 + 快捷键（agy）
+统一 `AirTTYPalette`、字号、间距、状态色（图标+文字，不只靠颜色）、对比度 WCAG AA；快捷键表重定（⌘K 归命令面板，Bot 指令栏另配）写入 `docs/refactor/shortcuts.md` 并同步测试；像素精灵评估保留为可选装饰或移除。
+
+### P5-02 · 全 App 打磨（agy）
+全部页面过 apple-design-skill（Critical/High=0）+ §5.2 逐条核对；与 P0 基线报告对比；截图（macOS/iPhone/iPad × 浅/深）入库；VoiceOver 主流程走查。
+
+### P5-03 · 品牌统一（Claude + agy）
+SSHMon → AirTTY：Bundle ID、target、目录、文案、Go 常量与守护进程名；迁移用户配置与钥匙串条目 + 迁移测试（旧配置 → 新配置）。
+
+### P5-04 · AppModel 拆分（agy）
+`WorkbenchCoordinator` 独立；`AppModel` 只留应用生命周期与依赖装配；删除被新页面取代的旧 Workbench 壳视图。
+
+### P5-05 · 总验收
+PLAN「端到端总验收」全部场景（Mac + iPhone + 公网 Linux + NAT 后 Linux）。

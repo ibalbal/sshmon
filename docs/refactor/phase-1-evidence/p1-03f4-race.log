@@ -1,0 +1,525 @@
+P1-03 3f4 race evidence (2026-12-10)
+Go toolchain: go1.24.3 darwin/arm64
+Go environment: GOSUMDB=off GOTOOLCHAIN=local GOFLAGS=-mod=mod GOPROXY=off
+GOPATH, GOMODCACHE and GOCACHE use the workspace's .build directories.
+The initial sandboxed probe failed at UDP fixture setup (bind: operation not permitted).
+The race samples below ran with permission for local UDP, TCP, Unix sockets and PTYs.
+
+=== Historical baseline at 566123a (isolated git archive); 4 false denials / 50 ===
+$ go test -race -v -count=50 ./netd -run '^TestCrossAccountGrantTicketAndInstantRevocation$'
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.51s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.57s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+    netd_test.go:1149: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.03s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.58s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.57s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.57s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+    netd_test.go:1149: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.02s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+    netd_test.go:1149: expected valid GrantTicket PEER_METRICS stream to open: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.00s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.53s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.55s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.56s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+    netd_test.go:1149: expected valid GrantTicket PEER_METRICS stream to open: send stream header: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantTicketAndInstantRevocation (1.03s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (1.54s)
+FAIL
+FAIL	sshmon/mesh/netd	75.986s
+FAIL
+exit 1
+
+=== Unmodified 3f3 worktree; 0 false denials / 50 ===
+$ go test -race -v -count=50 ./netd -run '^TestCrossAccountGrantTicketAndInstantRevocation$'
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.89s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.89s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.89s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.89s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+PASS
+ok  	sshmon/mesh/netd	44.941s
+exit 0
+
+=== Negative control on 3f3 with the historical connection-wide close and a test-only channel barrier; 5 false denials / 5 ===
+$ go test -overlay <temporary-overlay.json> -race -v -count=5 ./netd -run '^TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh$'
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+    inbound_grant_race_test.go:49: exchange PEER_METRICS on the original connection: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+    inbound_grant_race_test.go:49: exchange PEER_METRICS on the original connection: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.08s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+    inbound_grant_race_test.go:49: exchange PEER_METRICS on the original connection: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.08s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+    inbound_grant_race_test.go:49: exchange PEER_METRICS on the original connection: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.08s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+    inbound_grant_race_test.go:49: exchange PEER_METRICS on the original connection: read stream response: Application error 0x1401 (remote): unauthorized caller
+--- FAIL: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.08s)
+FAIL
+FAIL	sshmon/mesh/netd	1.341s
+FAIL
+exit 1
+
+=== 3f4 deterministic regression; 10 passes / 10 ===
+$ go test -race -v -count=10 ./netd -run '^TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh$'
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.17s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+=== RUN   TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh
+--- PASS: TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh (0.10s)
+PASS
+ok  	sshmon/mesh/netd	2.691s
+exit 0
+
+=== 3f4 original regression with per-run output; 50 passes / 50 ===
+$ go test -race -v -count=50 ./netd -run '^TestCrossAccountGrantTicketAndInstantRevocation$'
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.88s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.87s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.86s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.84s)
+=== RUN   TestCrossAccountGrantTicketAndInstantRevocation
+--- PASS: TestCrossAccountGrantTicketAndInstantRevocation (0.85s)
+PASS
+ok  	sshmon/mesh/netd	44.031s
+exit 0
+
+=== 3f4 focus acceptance (exact command); 50 passes / 50 ===
+$ go test -race -count=50 ./netd -run '^TestCrossAccountGrantTicketAndInstantRevocation$'
+ok  	sshmon/mesh/netd	44.509s
+exit 0
+
+=== 3f4 full race acceptance; 3 consecutive successful rounds, 31 test packages each ===
+
+$ go test -race -count=1 ./... (round 1)
+ok  	sshmon/mesh	13.487s
+ok  	sshmon/mesh/agent	13.476s
+ok  	sshmon/mesh/agent/adapters	3.127s
+ok  	sshmon/mesh/agent/adapters/agy	5.234s
+ok  	sshmon/mesh/agent/adapters/claude	3.795s
+ok  	sshmon/mesh/agent/adapters/codex	7.161s
+ok  	sshmon/mesh/agent/adapters/gemini	2.259s
+ok  	sshmon/mesh/agent/adapters/opencode	5.026s
+ok  	sshmon/mesh/agent/transport	6.562s
+ok  	sshmon/mesh/aiops	5.751s
+ok  	sshmon/mesh/autopilot	6.858s
+ok  	sshmon/mesh/cmd/airtty	5.773s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.234s
+ok  	sshmon/mesh/conn	10.219s
+ok  	sshmon/mesh/conn/bypass	12.999s
+ok  	sshmon/mesh/conn/sockopt	4.253s
+ok  	sshmon/mesh/connectors	4.479s
+ok  	sshmon/mesh/connsvc	16.120s
+ok  	sshmon/mesh/connsvc/openssh	4.964s
+ok  	sshmon/mesh/diff	6.541s
+ok  	sshmon/mesh/dispatch	5.891s
+ok  	sshmon/mesh/frame	5.330s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	12.416s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	54.330s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.201s
+ok  	sshmon/mesh/proto	4.005s
+ok  	sshmon/mesh/ptyhost	4.337s
+ok  	sshmon/mesh/sandbox	5.044s
+ok  	sshmon/mesh/server	23.740s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.643s
+ok  	sshmon/mesh/worktree	5.702s
+
+$ go test -race -count=1 ./... (round 2)
+ok  	sshmon/mesh	10.976s
+ok  	sshmon/mesh/agent	8.558s
+ok  	sshmon/mesh/agent/adapters	2.672s
+ok  	sshmon/mesh/agent/adapters/agy	3.115s
+ok  	sshmon/mesh/agent/adapters/claude	3.105s
+ok  	sshmon/mesh/agent/adapters/codex	2.429s
+ok  	sshmon/mesh/agent/adapters/gemini	3.858s
+ok  	sshmon/mesh/agent/adapters/opencode	4.315s
+ok  	sshmon/mesh/agent/transport	4.968s
+ok  	sshmon/mesh/aiops	3.194s
+ok  	sshmon/mesh/autopilot	3.675s
+ok  	sshmon/mesh/cmd/airtty	4.814s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.085s
+ok  	sshmon/mesh/conn	5.119s
+ok  	sshmon/mesh/conn/bypass	10.337s
+ok  	sshmon/mesh/conn/sockopt	2.559s
+ok  	sshmon/mesh/connectors	2.709s
+ok  	sshmon/mesh/connsvc	13.558s
+ok  	sshmon/mesh/connsvc/openssh	3.123s
+ok  	sshmon/mesh/diff	4.204s
+ok  	sshmon/mesh/dispatch	3.417s
+ok  	sshmon/mesh/frame	2.825s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.012s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	51.891s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.814s
+ok  	sshmon/mesh/proto	2.004s
+ok  	sshmon/mesh/ptyhost	2.451s
+ok  	sshmon/mesh/sandbox	2.121s
+ok  	sshmon/mesh/server	22.620s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.625s
+ok  	sshmon/mesh/worktree	3.767s
+
+$ go test -race -count=1 ./... (round 3)
+ok  	sshmon/mesh	10.529s
+ok  	sshmon/mesh/agent	8.802s
+ok  	sshmon/mesh/agent/adapters	4.013s
+ok  	sshmon/mesh/agent/adapters/agy	3.523s
+ok  	sshmon/mesh/agent/adapters/claude	1.987s
+ok  	sshmon/mesh/agent/adapters/codex	2.178s
+ok  	sshmon/mesh/agent/adapters/gemini	4.654s
+ok  	sshmon/mesh/agent/adapters/opencode	4.060s
+ok  	sshmon/mesh/agent/transport	3.879s
+ok  	sshmon/mesh/aiops	4.257s
+ok  	sshmon/mesh/autopilot	3.473s
+ok  	sshmon/mesh/cmd/airtty	3.436s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	3.242s
+ok  	sshmon/mesh/conn	5.942s
+ok  	sshmon/mesh/conn/bypass	10.060s
+ok  	sshmon/mesh/conn/sockopt	2.187s
+ok  	sshmon/mesh/connectors	2.418s
+ok  	sshmon/mesh/connsvc	13.396s
+ok  	sshmon/mesh/connsvc/openssh	3.366s
+ok  	sshmon/mesh/diff	4.349s
+ok  	sshmon/mesh/dispatch	3.901s
+ok  	sshmon/mesh/frame	3.165s
+?   	sshmon/mesh/internal/testkit	[no test files]
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	10.220s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	51.857s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.039s
+ok  	sshmon/mesh/proto	1.611s
+ok  	sshmon/mesh/ptyhost	2.436s
+ok  	sshmon/mesh/sandbox	1.870s
+ok  	sshmon/mesh/server	23.385s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.573s
+ok  	sshmon/mesh/worktree	3.756s
+exit 0
+
+=== Static validation ===
+$ go vet ./...
+exit 0 (no diagnostics)
+
+$ go list -deps ./connsvc/...
+PASS: connsvc has no netd/mobile dependency
+
+$ gofmt -l netd/daemon.go netd/inbound_streams.go netd/inbound_grant_race_test.go
+exit 0 (no files require formatting)
+
+$ ./scripts/check-go-file-size.sh && ./scripts/check-unwired-hooks.sh
+PASS: Go file size limits (314 non-test files scanned, 73 legacy exceptions).
+PASS: All non-allowlisted optional hooks are wired (143 scanned, 125 wired, 18 allowlisted across 659 files).
+
+$ git diff --check
+exit 0 (no whitespace errors)
+
+$ git diff HEAD --exit-code -- mesh/go.mod
+exit 0 (go.mod unchanged)
+
+Modified and new functions checked with go/ast (limit: 80 lines)
+netd/daemon.go serveInboundConn 16 lines
+netd/inbound_streams.go handleInboundStream 44 lines
+netd/inbound_grant_race_test.go TestCrossAccountGrantSurvivesPTYDenialDuringDirectoryRefresh 55 lines
+netd/inbound_grant_race_test.go holdGrantDirectoryResponse 34 lines
+netd/inbound_grant_race_test.go dialOrderedGrantTestConn 34 lines
+netd/inbound_grant_race_test.go openGrantTestStream 13 lines
+netd/inbound_grant_race_test.go exchangeGrantTestStream 11 lines
