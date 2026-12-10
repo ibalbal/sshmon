@@ -92,21 +92,16 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 		}),
 	}
 
-	mgr := &BridgeManager{}
-	if err := mgr.Init(t.TempDir()); err != nil {
-		t.Fatalf("BridgeManager.Init: %v", err)
-	}
-	eng, err := mgr.getEngine()
+	rt, err := newRuntime(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer rt.Close()
+	eng := rt.engine
 	eng.httpClient = mockHTTP
-	t.Cleanup(func() {
-		_ = eng.Close()
-	})
 
 	// 1. Password containing ONLY \r\n is rejected locally as empty password
-	onlyNewlines := mgr.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"\r\n"}`)
+	onlyNewlines := rt.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"\r\n"}`)
 	var emptyResp struct {
 		OK           bool   `json:"ok"`
 		Error        string `json:"error"`
@@ -120,7 +115,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 	}
 
 	// 2. Wrong password returns ok=false without totpRequired
-	wrongPW := mgr.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"BadPassword"}`)
+	wrongPW := rt.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"BadPassword"}`)
 	var wrongResp struct {
 		OK           bool   `json:"ok"`
 		Error        string `json:"error"`
@@ -142,7 +137,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 		t.Fatalf("expected *ServerAPIError{StatusCode:401, TOTPRequired:true}, got err=%v typed=%+v", directErr, typedErr)
 	}
 
-	step1Raw := mgr.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\r\n","deviceName":"iPhone-Test"}`)
+	step1Raw := rt.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\r\n","deviceName":"iPhone-Test"}`)
 	var step1Resp struct {
 		OK           bool   `json:"ok"`
 		Error        string `json:"error"`
@@ -156,7 +151,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 	}
 
 	// 4. Invalid TOTP code (Step 2) still emits totpRequired=true
-	badTOTPRaw := mgr.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\n","totpCode":"000000","deviceName":"iPhone-Test"}`)
+	badTOTPRaw := rt.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\n","totpCode":"000000","deviceName":"iPhone-Test"}`)
 	var badTOTPResp struct {
 		OK           bool   `json:"ok"`
 		Error        string `json:"error"`
@@ -177,7 +172,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 	}
 	d.SetHTTPClientForTest(mockHTTP)
 
-	mcWrong := mgr.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/auth/login","body":{"serverUrl":"https://api.sshmon.com","username":"iosuser","password":"WrongPassword","deviceName":"Mac-InProcess"}}`)
+	mcWrong := rt.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/auth/login","body":{"serverUrl":"https://api.sshmon.com","username":"iosuser","password":"WrongPassword","deviceName":"Mac-InProcess"}}`)
 	var mcWrongEnv map[string]any
 	if err := json.Unmarshal([]byte(mcWrong), &mcWrongEnv); err != nil {
 		t.Fatalf("unmarshal meshControl wrong password response: %v", err)
@@ -189,7 +184,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 		t.Fatalf("did not expect outer totpRequired on wrong password: %s", mcWrong)
 	}
 
-	mcStep1 := mgr.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/auth/login","body":{"serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\r\n","deviceName":"Mac-InProcess"}}`)
+	mcStep1 := rt.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/auth/login","body":{"serverUrl":"https://api.sshmon.com","username":"iosuser","password":"MobilePass#2026\r\n","deviceName":"Mac-InProcess"}}`)
 	var mcEnv struct {
 		OK           bool   `json:"ok"`
 		StatusCode   int    `json:"statusCode"`
@@ -208,7 +203,7 @@ func TestMobileAuth_PasswordNewlineStrippingAndStructuredTOTPRequired(t *testing
 	}
 
 	// Note: LoginWithTOTP restarts daemon on success; verify direct Engine.authenticate + bundle via mockHTTP
-	step2Raw := mgr.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"\rMobilePass#2026\n","totpCode":"123456","deviceName":"iPhone-Test"}`)
+	step2Raw := rt.MeshCall(`{"action":"login","serverUrl":"https://api.sshmon.com","username":"iosuser","password":"\rMobilePass#2026\n","totpCode":"123456","deviceName":"iPhone-Test"}`)
 	var step2Resp struct {
 		OK     bool              `json:"ok"`
 		Error  string            `json:"error"`

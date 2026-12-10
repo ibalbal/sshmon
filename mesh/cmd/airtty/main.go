@@ -1210,7 +1210,7 @@ func runSFTP(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 		"daemonConnected": configured,
 		"daemonState":     daemonState,
 		"providers":       []string{"local_fs", "ssh_sftp_bulk", "mesh_peer_sftp"},
-		"bridgeEndpoints": []string{"/v1/bridge/sftp", "/v1/ssh/bridge/sftp"},
+		"bridgeEndpoints": []string{"/v1/conn/stream/sftp"},
 		"resumeSupported": true,
 		"stagingPrefix":   ".airtty-up-",
 	}

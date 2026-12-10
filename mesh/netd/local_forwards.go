@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"sshmon/mesh/frame"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -325,7 +326,7 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 		for {
 			n, rerr := localConn.Read(buf)
 			if n > 0 {
-				if werr := writeAll(qstream, buf[:n]); werr != nil {
+				if werr := frame.WriteAll(qstream, buf[:n]); werr != nil {
 					qstream.CancelRead(0)
 					_ = qstream.Close()
 					_ = localConn.Close()
@@ -347,7 +348,7 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 		for {
 			n, rerr := qstream.Read(buf)
 			if n > 0 {
-				if werr := writeAll(localConn, buf[:n]); werr != nil {
+				if werr := frame.WriteAll(localConn, buf[:n]); werr != nil {
 					_ = localConn.Close()
 					_ = qstream.Close()
 					done <- struct{}{}

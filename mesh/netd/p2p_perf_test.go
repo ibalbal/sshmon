@@ -8,11 +8,11 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"sshmon/mesh/connsvc"
 	"sshmon/mesh/proto"
 )
 
@@ -353,6 +353,14 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 	}
 	defer mStream.Close()
 
+	hooks := ConnServiceHooks(func() (*Daemon, error) { return peerA, nil }, connsvc.Hooks{})
+	relayHost, err := hooks.DialPeerHostSSH(ctx, peerB.SelfNodeID())
+	if err != nil {
+		t.Fatalf("dial HOST_SSH over relay: %v", err)
+	}
+	defer relayHost.Close()
+	assertMeshConnLinkType(t, relayHost, proto.LinkRelay)
+
 	// Warm peerA's VerifiedUDPAddr for peerB while activeConns is still LinkRelay.
 	directUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
 	peerA.MagicSock().peerMu.Lock()
@@ -362,143 +370,19 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 	ps.rttNano = int64(2 * time.Millisecond)
 	peerA.MagicSock().peerMu.Unlock()
 
-	hostStream, hostResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamHostSSH})
+	hostStream, err := hooks.DialPeerHostSSH(ctx, peerB.SelfNodeID())
 	if err != nil {
-		t.Fatalf("OpenPeerStream(HOST_SSH) failed: %v", err)
+		t.Fatalf("dial HOST_SSH over direct link: %v", err)
 	}
 	defer hostStream.Close()
-
-	if hostResp.LinkType != proto.LinkDirect {
-		t.Fatalf("expected HOST_SSH to synchronously upgrade from LinkRelay to LinkDirect, got %s", hostResp.LinkType)
-	}
-	if hostStream.LinkType() != proto.LinkDirect {
-		t.Fatalf("expected trackedStream.LinkType() == LinkDirect, got %s", hostStream.LinkType())
-	}
+	assertMeshConnLinkType(t, hostStream, proto.LinkDirect)
 }
 
-func TestBridgeControlExposesTruthfulLinkTypeHeader(t *testing.T) {
-	sshPort, stopSSH := startMockSSH2BannerServer(t)
-	defer stopSSH()
-
-	bindIP, hasNonLoopback := findLocalNonLoopbackIPv4()
-	var echoTarget string
-	if hasNonLoopback {
-		echoTarget, _ = startEchoTCPServer(t, bindIP)
-	}
-
-	peerA, peerB, sockA, _ := newTestPeerPair(t, time.Second)
-	owner := proto.UserInfo{ID: "user-link-hdr", Username: "ivan", Role: proto.RoleUser}
-	peerA.SetOwnerUserForTest(owner)
-	peerB.SetOwnerUserForTest(owner)
-
-	subnetPol := proto.SubnetPolicy{Mode: proto.SubnetNone}
-	if hasNonLoopback {
-		subnetPol = proto.SubnetPolicy{Mode: proto.SubnetCustomList, AllowedRules: []string{echoTarget}}
-	}
-	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
-		AllowHostMetrics: true,
-		AllowHostPTY:     true,
-		AllowHostSSH:     true,
-		HostSSHPort:      sshPort,
-		ActAsConnector:   hasNonLoopback,
-		SubnetPolicy:     subnetPol,
-	}); err != nil {
-		t.Fatalf("SetSelfPolicyLocal: %v", err)
-	}
-
-	var relayedPackets atomic.Int64
-	relaySrv := startMockRelayServer(t, &relayedPackets)
-	peerA.MagicSock().ConfigureRelay(relaySrv.URL, "tok-a", peerA.SelfNodeID())
-	peerB.MagicSock().ConfigureRelay(relaySrv.URL, "tok-b", peerB.SelfNodeID())
-	time.Sleep(80 * time.Millisecond)
-
-	// Start without direct endpoints so bridges truthfully report X-SSHMon-Link-Type: relay.
-	peerB.UpsertPeer(proto.NodeInfo{
-		ID:          peerA.SelfNodeID(),
-		OwnerUserID: owner.ID,
-		Name:        "hdr-a",
-		PublicKey:   peerA.SelfPublicKeyBase64(),
-		NATType:     proto.NATHardSymmetric,
-		Online:      true,
-	})
-	peerA.UpsertPeer(proto.NodeInfo{
-		ID:          peerB.SelfNodeID(),
-		OwnerUserID: owner.ID,
-		Name:        "hdr-b",
-		PublicKey:   peerB.SelfPublicKeyBase64(),
-		NATType:     proto.NATHardSymmetric,
-		Online:      true,
-	})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-
-	// 1. Relay HOST_SSH bridge header
-	bcHostRelay, err := dialControlBridge(ctx, sockA, "/v1/bridge/host-ssh?peer="+url.QueryEscape(peerB.SelfNodeID()))
-	if err != nil {
-		t.Fatalf("dial host-ssh bridge (relay): %v", err)
-	}
-	if got := bcHostRelay.headers.Get(bridgeLinkTypeHeader); got != string(proto.LinkRelay) {
-		_ = bcHostRelay.Close()
-		t.Fatalf("expected X-SSHMon-Link-Type=%q on relay host-ssh bridge, got %q", proto.LinkRelay, got)
-	}
-	_ = bcHostRelay.Close()
-
-	// 2. Relay PTY bridge header
-	bcPTYRelay, err := dialControlBridge(ctx, sockA, "/v1/bridge/pty?peer="+url.QueryEscape(peerB.SelfNodeID())+"&sessionId=hdr-sess-1")
-	if err != nil {
-		t.Fatalf("dial pty bridge (relay): %v", err)
-	}
-	if got := bcPTYRelay.headers.Get(bridgeLinkTypeHeader); got != string(proto.LinkRelay) {
-		_ = bcPTYRelay.Close()
-		t.Fatalf("expected X-SSHMon-Link-Type=%q on relay pty bridge, got %q", proto.LinkRelay, got)
-	}
-	_ = NewPTYFrameWriter(bcPTYRelay).WriteClose()
-	_ = bcPTYRelay.Close()
-
-	// 3. Upgrade to Direct and verify X-SSHMon-Link-Type: direct on /v1/bridge/pty, /v1/bridge/host-ssh, /v1/bridge/tcp!
-	directUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
-	peerA.MagicSock().peerMu.Lock()
-	ps := peerA.MagicSock().ensurePeerStateLocked(peerB.SelfNodeID())
-	ps.bestAddr = directUDP
-	ps.lastPong = time.Now()
-	ps.rttNano = int64(time.Millisecond)
-	peerA.MagicSock().peerMu.Unlock()
-
-	bcHostDirect, err := dialControlBridge(ctx, sockA, "/v1/bridge/host-ssh?peer="+url.QueryEscape(peerB.SelfNodeID()))
-	if err != nil {
-		t.Fatalf("dial host-ssh bridge (direct): %v", err)
-	}
-	if got := bcHostDirect.headers.Get(bridgeLinkTypeHeader); got != string(proto.LinkDirect) {
-		_ = bcHostDirect.Close()
-		t.Fatalf("expected X-SSHMon-Link-Type=%q on direct host-ssh bridge, got %q", proto.LinkDirect, got)
-	}
-	_ = bcHostDirect.Close()
-
-	bcPTYDirect, err := dialControlBridge(ctx, sockA, "/v1/bridge/pty?peer="+url.QueryEscape(peerB.SelfNodeID())+"&sessionId=hdr-sess-2")
-	if err != nil {
-		t.Fatalf("dial pty bridge (direct): %v", err)
-	}
-	if got := bcPTYDirect.headers.Get(bridgeLinkTypeHeader); got != string(proto.LinkDirect) {
-		_ = bcPTYDirect.Close()
-		t.Fatalf("expected X-SSHMon-Link-Type=%q on direct pty bridge, got %q", proto.LinkDirect, got)
-	}
-	_ = NewPTYFrameWriter(bcPTYDirect).WriteClose()
-	_ = bcPTYDirect.Close()
-
-	if hasNonLoopback {
-		q := url.Values{}
-		q.Set("peer", peerB.SelfNodeID())
-		q.Set("target", echoTarget)
-		bcTCPDirect, err := dialControlBridge(ctx, sockA, "/v1/bridge/tcp?"+q.Encode())
-		if err != nil {
-			t.Fatalf("dial tcp bridge (direct): %v", err)
-		}
-		if got := bcTCPDirect.headers.Get(bridgeLinkTypeHeader); got != string(proto.LinkDirect) {
-			_ = bcTCPDirect.Close()
-			t.Fatalf("expected X-SSHMon-Link-Type=%q on direct tcp bridge, got %q", proto.LinkDirect, got)
-		}
-		_ = bcTCPDirect.Close()
+func assertMeshConnLinkType(t *testing.T, stream net.Conn, want proto.LinkType) {
+	t.Helper()
+	link, ok := stream.(interface{ MeshLinkType() string })
+	if !ok || link.MeshLinkType() != string(want) {
+		t.Fatalf("expected %T to report Mesh link type %q, got %v", stream, want, link)
 	}
 }
 

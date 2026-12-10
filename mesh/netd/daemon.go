@@ -19,7 +19,6 @@ import (
 	"os"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,26 +26,14 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/connsvc"
 
 	"github.com/gorilla/websocket"
 	"github.com/quic-go/quic-go"
 
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
-
-type Config struct {
-	StateDir                 string
-	ControlSocket            string
-	UDPPort                  int
-	STUNAddr1                string        // Optional override; defaults to <serverHost>:3478
-	STUNAddr2                string        // Optional override; defaults to <serverHost>:3479
-	MetricsInterval          time.Duration // Defaults to 1s (QUIC PEER_METRICS stream)
-	SignalMetricsInterval    time.Duration // Defaults to 15s (/ws/signal scalar piggyback)
-	SandboxInProcess         bool          // App Sandbox in-process bridge mode: zero child-process helpers & AllowHostPTY disabled by default
-	MachineID                string        // Optional raw hardware/device machine ID override (hashed with domain separation before use)
-	DisableHardwareMachineID bool          // Disable OS hardware ID and device_machine_id file lookup
-	LANMulticastPort         int           // Optional LAN discovery multicast port override (0 = default 41829, <0 = disable)
-}
 
 type peerConnEntry struct {
 	conn          quic.Connection
@@ -103,8 +90,12 @@ func (e *peerConnEntry) startDrain() {
 }
 
 func (e *peerConnEntry) closeGracefully() {
+	e.closeWithError(0, "connection closed")
+}
+
+func (e *peerConnEntry) closeWithError(code quic.ApplicationErrorCode, message string) {
 	e.closeOnce.Do(func() {
-		_ = e.conn.CloseWithError(0, "connection closed")
+		_ = e.conn.CloseWithError(code, message)
 		if e.onClose != nil {
 			e.onClose()
 		}
@@ -115,6 +106,7 @@ type trackedStream struct {
 	*BufferedStream
 	resumable *ResumableClientStream
 	entry     *peerConnEntry
+	peerGrant peerGrantRef
 	relOnce   sync.Once
 }
 
@@ -245,31 +237,31 @@ type Daemon struct {
 	closeOnce    sync.Once
 	wg           sync.WaitGroup
 
-	stateMu         sync.RWMutex
-	identity        *persistedIdentity
-	machineID       string
-	pubKey          ed25519.PublicKey
-	privKey         ed25519.PrivateKey
-	tlsCert         tls.Certificate
-	session         *persistedSession
-	serverPubKey    ed25519.PublicKey
-	selfNAT         proto.NATType
-	selfEndpoints   []proto.CandidateEndpoint
-	selfLANSubnets  []string
-	homeRelayID     string
-	relayRegions    []proto.RelayRegion
-	netPrefs        proto.NetPreferences
-	perHostBypass   map[string]proto.BypassOverride
-	peers           map[string]proto.NodeInfo
-	punchPeers      map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
-	peerMeta        map[string]*peerRuntimeMeta
-	peerPubByID     map[string]ed25519.PublicKey           // cached decoded Ed25519 pubkey by nodeID (zero base64 decode on hot path)
-	peerIDByPubKey  map[[ed25519.PublicKeySize]byte]string // O(1) reverse lookup by decoded 32-byte Ed25519 pubkey
-	knownPeerKeys   map[string]string                      // TOFU pinned nodeId -> canonical base64 Ed25519 pubkey
-	peerLatestKeys  map[string]string                      // latest server-advertised pubkey when keyConflict=true
-	peerKeyConflict map[string]bool
-	myShares        []proto.ShareCodeInfo
-	receivedGrants  []proto.ShareGrantInfo
+	stateMu          sync.RWMutex
+	identity         *persistedIdentity
+	machineID        string
+	pubKey           ed25519.PublicKey
+	privKey          ed25519.PrivateKey
+	tlsCert          tls.Certificate
+	session          *persistedSession
+	serverPubKey     ed25519.PublicKey
+	selfNAT          proto.NATType
+	selfEndpoints    []proto.CandidateEndpoint
+	selfLANSubnets   []string
+	homeRelayID      string
+	relayRegions     []proto.RelayRegion
+	netPrefsUpdateMu sync.Mutex // serializes preference persistence and runtime updates
+	netPrefs         proto.NetPreferences
+	peers            map[string]proto.NodeInfo
+	punchPeers       map[string]proto.NodeInfo // cross-account grantees introduced via server-verified punch_start
+	peerMeta         map[string]*peerRuntimeMeta
+	peerPubByID      map[string]ed25519.PublicKey           // cached decoded Ed25519 pubkey by nodeID (zero base64 decode on hot path)
+	peerIDByPubKey   map[[ed25519.PublicKeySize]byte]string // O(1) reverse lookup by decoded 32-byte Ed25519 pubkey
+	knownPeerKeys    map[string]string                      // TOFU pinned nodeId -> canonical base64 Ed25519 pubkey
+	peerLatestKeys   map[string]string                      // latest server-advertised pubkey when keyConflict=true
+	peerKeyConflict  map[string]bool
+	myShares         []proto.ShareCodeInfo
+	receivedGrants   []proto.ShareGrantInfo
 
 	magicsock       *MagicSock
 	lanDiscoverer   *lanDiscoverer
@@ -284,20 +276,27 @@ type Daemon struct {
 	upgradingPeers    map[string]*directUpgradeFlight
 	directUpgradeSubs map[string][]chan struct{}
 
-	aclMu            sync.Mutex
-	revocationSaveMu sync.Mutex // lock order: revocationSaveMu -> aclMu (released before disk I/O)
-	nextStreamSeq    uint64
-	revokedGrants    map[string]persistedRevocationEntry
-	revokedShares    map[string]persistedRevocationEntry
-	grantStreams     map[uint64]*activeGrantStream
-	hostPTYStreams   map[uint64]context.CancelFunc
-	hostSSHStreams   map[uint64]context.CancelFunc
-	localPortStreams map[uint64]activeLocalPortStream
-	ptyManager       *ptySessionManager
-	resumableManager *resumableSessionManager
-	forwardManager   *MeshForwardManager
-	sshManagerMu     sync.Mutex
-	sshManager       *NativeSSHManager
+	// The inbound peer registry and device removal records share stateMu.
+	inboundPeerStreams      map[uint64]inboundPeerStream
+	nextInboundPeerStreamID uint64
+	removedPeerIDs          map[string][ed25519.PublicKeySize]byte
+	removedPeerKeys         map[[ed25519.PublicKeySize]byte]string
+
+	aclMu                  sync.Mutex
+	revocationSaveMu       sync.Mutex // lock order: revocationSaveMu -> aclMu (released before disk I/O)
+	nextStreamSeq          uint64
+	revokedGrants          map[string]persistedRevocationEntry
+	revokedShares          map[string]persistedRevocationEntry
+	grantStreams           map[uint64]*activeGrantStream
+	givenGrantExpiries     map[grantStreamKey]time.Time
+	givenGrantRefreshAfter time.Time
+	ptyManager             *ptyhost.Host
+	resumableManager       *resumableSessionManager
+	forwardManager         *MeshForwardManager
+	// Service is initialized at startup. An injected Service can outlive the daemon.
+	Service       *connsvc.Service
+	stopConnPrefs func()
+	connBypassMu  sync.Mutex
 
 	ticketRefreshMu     sync.Mutex // leaf lock (never held across network I/O or other Daemon locks)
 	ticketRefreshFlight *ticketRefreshCall
@@ -331,176 +330,6 @@ type Daemon struct {
 
 	orchestrationMu sync.Mutex
 	orchestrationRT *orchestrationControlRuntime
-}
-
-func NewDaemon(cfg Config) (*Daemon, error) {
-	cfg.StateDir = ExpandPath(cfg.StateDir)
-	cfg.ControlSocket = ExpandPath(cfg.ControlSocket)
-	if cfg.StateDir == "" {
-		return nil, errors.New("--state-dir is required")
-	}
-	if err := EnsureSecureDir(cfg.StateDir); err != nil {
-		return nil, err
-	}
-	if cfg.MetricsInterval <= 0 {
-		cfg.MetricsInterval = time.Second
-	}
-	if cfg.SignalMetricsInterval <= 0 {
-		cfg.SignalMetricsInterval = 15 * time.Second
-	}
-
-	machineID := resolveMachineID(cfg)
-	id, pub, priv, err := loadOrCreateIdentityWithMachineID(cfg.StateDir, machineID)
-	if err != nil {
-		return nil, err
-	}
-	if runtime.GOOS == "ios" {
-		if cfg.SandboxInProcess {
-			bypass.SetInProcessSandboxMode(true)
-		}
-		id.SelfPolicy = proto.NodeSelfPolicy{
-			AllowHostMetrics: false,
-			AllowHostPTY:     false,
-			AllowHostSSH:     false,
-			HostSSHPort:      proto.DefaultHostSSHPort,
-			ActAsConnector:   false,
-			SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
-		}
-	} else if cfg.SandboxInProcess {
-		bypass.SetInProcessSandboxMode(true)
-		// App Sandbox in-process mode strictly disables direct host PTY/SFTP and read-only triage agent while preserving AllowHostSSH.
-		id.SelfPolicy.AllowHostPTY = false
-		id.SelfPolicy.AllowReadOnlyTriageAgent = false
-	}
-	id.SelfPolicy.HostSSHPort = proto.NormalizeHostSSHPort(id.SelfPolicy.HostSSHPort)
-	if id.SelfPolicy.AllowHostSSH {
-		if clean := proto.SanitizeHostSSHUser(id.SelfPolicy.HostSSHUser); clean != "" {
-			id.SelfPolicy.HostSSHUser = clean
-		} else {
-			id.SelfPolicy.HostSSHUser = localSSHUsername()
-		}
-	} else {
-		id.SelfPolicy.HostSSHUser = ""
-	}
-	sess, err := loadSession(cfg.StateDir)
-	if err != nil {
-		return nil, err
-	}
-	tlsCert, err := BuildNodeTLSCertificate(priv, id.NodeID)
-	if err != nil {
-		return nil, err
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	netPrefs := loadNetPreferences(cfg.StateDir)
-	perHostBypass := loadPerHostBypass(cfg.StateDir)
-	revokedGrants, revokedShares := loadRevocations(cfg.StateDir, time.Now())
-	d := &Daemon{
-		cfg:                 cfg,
-		metricsInterval:     cfg.MetricsInterval,
-		ctx:                 ctx,
-		cancel:              cancel,
-		shutdownCh:          make(chan struct{}),
-		identity:            id,
-		machineID:           machineID,
-		pubKey:              pub,
-		privKey:             priv,
-		tlsCert:             tlsCert,
-		session:             sess,
-		selfNAT:             proto.NATUnknown,
-		netPrefs:            netPrefs,
-		perHostBypass:       perHostBypass,
-		peers:               make(map[string]proto.NodeInfo),
-		punchPeers:          make(map[string]proto.NodeInfo),
-		peerMeta:            make(map[string]*peerRuntimeMeta),
-		peerPubByID:         make(map[string]ed25519.PublicKey),
-		peerIDByPubKey:      make(map[[ed25519.PublicKeySize]byte]string),
-		knownPeerKeys:       loadKnownPeerKeys(cfg.StateDir),
-		peerLatestKeys:      make(map[string]string),
-		peerKeyConflict:     make(map[string]bool),
-		myShares:            []proto.ShareCodeInfo{},
-		receivedGrants:      []proto.ShareGrantInfo{},
-		tlsSessionCache:     tls.NewLRUClientSessionCache(64),
-		activeConns:         make(map[string]*peerConnEntry),
-		dialLocks:           make(map[string]*sync.Mutex),
-		upgradingPeers:      make(map[string]*directUpgradeFlight),
-		directUpgradeSubs:   make(map[string][]chan struct{}),
-		revokedGrants:       revokedGrants,
-		revokedShares:       revokedShares,
-		grantStreams:        make(map[uint64]*activeGrantStream),
-		hostPTYStreams:      make(map[uint64]context.CancelFunc),
-		hostSSHStreams:      make(map[uint64]context.CancelFunc),
-		localPortStreams:    make(map[uint64]activeLocalPortStream),
-		ptyManager:          newPTYSessionManager(),
-		resumableManager:    newResumableSessionManager(),
-		signalMetricsWakeCh: make(chan struct{}, 1),
-	}
-	d.forwardManager = newMeshForwardManager(d)
-	d.httpTransport = &http.Transport{
-		DialContext:         d.dialServerContext,
-		ForceAttemptHTTP2:   true,
-		MaxIdleConns:        16,
-		IdleConnTimeout:     60 * time.Second,
-		TLSHandshakeTimeout: 8 * time.Second,
-	}
-	d.httpClient = &http.Client{
-		Timeout:   12 * time.Second,
-		Transport: d.httpTransport,
-	}
-	d.wsDialer = &websocket.Dialer{
-		HandshakeTimeout: 8 * time.Second,
-		NetDialContext:   d.dialServerContext,
-	}
-	d.signalMetricsNs.Store(int64(cfg.SignalMetricsInterval))
-
-	if sess.ServerPublicKey != "" {
-		if spk, err := DecodeEd25519PublicKey(sess.ServerPublicKey); err == nil {
-			d.serverPubKey = spk
-		}
-	}
-
-	ms, err := NewMagicSock(cfg.UDPPort, id.NodeID, pub, priv, d.lookupPeerPublicKey, d.onDirectReady)
-	if err != nil {
-		cancel()
-		return nil, err
-	}
-	ms.SetRelayAuthProvider(d.provideRelayAuth)
-	ms.SetHomeRelayCallback(d.onHomeRelayChanged)
-	ms.SetBypassTUN(netPrefs.BypassTUN && sess.ServerURL != "" && !isLoopbackServerURL(sess.ServerURL))
-	d.magicsock = ms
-	d.portMapper = NewPortMapper(ms.UDPPort(), netPrefs.EnablePortMap)
-
-	// Discover initial local interface candidates and LAN subnets immediately (with accurate dual IPv4/IPv6 ports)
-	cands, subnets, hasIPv6 := DiscoverLocalInterfacesDualPort(ms.UDPPort(), ms.UDP6Port())
-	d.selfEndpoints = cands
-	d.selfLANSubnets = subnets
-	if hasIPv6 {
-		d.selfNAT = proto.NATPublicOrIPv6
-	}
-
-	d.quicTransport = &quic.Transport{
-		Conn:               ms,
-		ConnectionIDLength: 8,
-	}
-
-	serverTLS := BuildServerTLSConfig(tlsCert, d.verifyInboundHandshakeCaller)
-	ln, err := d.quicTransport.Listen(serverTLS, serverQUICConfig())
-	if err != nil {
-		_ = ms.Close()
-		cancel()
-		return nil, fmt.Errorf("listen quic: %w", err)
-	}
-	d.quicListener = ln
-
-	if err := d.initAgentBroker(); err != nil {
-		_ = ln.Close()
-		_ = ms.Close()
-		cancel()
-		return nil, fmt.Errorf("init agent broker: %w", err)
-	}
-
-	d.sshManager = newDaemonNativeSSHManager(d)
-	return d, nil
 }
 
 func defaultQUICConfig() *quic.Config {
@@ -608,6 +437,9 @@ func (d *Daemon) Close() error {
 	d.closeOnce.Do(func() {
 		d.RequestShutdown()
 		d.cancel()
+		if d.stopConnPrefs != nil {
+			d.stopConnPrefs()
+		}
 		d.stopSignalLoop()
 
 		if d.lanDiscoverer != nil {
@@ -621,6 +453,9 @@ func (d *Daemon) Close() error {
 		}
 
 		d.closeAgentBroker()
+		if d.Service != nil && d.cfg.ConnService == nil {
+			d.Service.Close()
+		}
 
 		if d.controlSrv != nil {
 			ctx, c := context.WithTimeout(context.Background(), 2*time.Second)
@@ -645,12 +480,6 @@ func (d *Daemon) Close() error {
 		}
 		if d.resumableManager != nil {
 			d.resumableManager.CloseAll()
-		}
-		d.terminateAllHostPTYStreams()
-		d.terminateAllHostSSHStreams()
-		d.terminateLocalPortStreams(true, nil)
-		if mgr := d.existingNativeSSH(); mgr != nil {
-			mgr.Close()
 		}
 
 		if d.quicListener != nil {
@@ -757,6 +586,26 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 	if policy.SubnetPolicy.Mode == "" {
 		policy.SubnetPolicy.Mode = proto.SubnetNone
 	}
+	d.normalizeSelfPolicy(&policy)
+	d.stateMu.Lock()
+	previous := d.identity.SelfPolicy
+	d.identity.SelfPolicy = cloneSelfPolicy(policy)
+	idCopy := *d.identity
+	denials := d.disallowedInboundStreamsLocked(previous, policy)
+	d.stateMu.Unlock()
+	dispatchInboundDenials(denials)
+	d.terminateDisallowedBackends(previous, policy)
+	var saveErr error
+	if strings.TrimSpace(d.cfg.StateDir) != "" {
+		saveErr = saveIdentity(d.cfg.StateDir, &idCopy)
+	}
+	if !previous.AllowHostMetrics && policy.AllowHostMetrics {
+		d.wakeSignalMetricsLoop()
+	}
+	return saveErr
+}
+
+func (d *Daemon) normalizeSelfPolicy(policy *proto.NodeSelfPolicy) {
 	if runtime.GOOS == "ios" {
 		policy.AllowHostMetrics = false
 		policy.AllowHostPTY = false
@@ -786,52 +635,6 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 			policy.AllowLocalForwards = false
 		}
 	}
-	d.stateMu.Lock()
-	wasMetrics := d.identity.SelfPolicy.AllowHostMetrics
-	wasHostSSH := d.identity.SelfPolicy.AllowHostSSH
-	wasLocalFwd := d.identity.SelfPolicy.AllowLocalForwards
-	wasConnector := d.identity.SelfPolicy.ActAsConnector
-	prevHostSSHPort := d.identity.SelfPolicy.EffectiveHostSSHPort()
-	d.identity.SelfPolicy = cloneSelfPolicy(policy)
-	idCopy := *d.identity
-	d.stateMu.Unlock()
-	if wasHostSSH && (!policy.AllowHostSSH || prevHostSSHPort != policy.EffectiveHostSSHPort()) {
-		d.terminateAllHostSSHStreams()
-		if d.resumableManager != nil {
-			d.resumableManager.TerminateByKind(proto.StreamHostSSH)
-		}
-	}
-	if wasLocalFwd && !policy.AllowLocalForwards {
-		d.terminateLocalPortStreams(true, nil)
-		if d.resumableManager != nil {
-			d.resumableManager.TerminateByKind(proto.StreamLocalPort)
-		}
-	} else if policy.AllowLocalForwards {
-		d.terminateLocalPortStreams(false, policy.LocalForwardPorts)
-		if d.resumableManager != nil {
-			d.resumableManager.TerminateDisallowedLocalPorts(policy.LocalForwardPorts)
-		}
-	}
-	if !policy.AllowHostPTY {
-		d.terminateAllHostPTYStreams()
-		if d.ptyManager != nil {
-			d.ptyManager.CloseAll()
-		}
-		if d.resumableManager != nil {
-			d.resumableManager.TerminateByKind(proto.StreamPeerSFTP)
-		}
-	}
-	if wasConnector && (!policy.ActAsConnector || policy.SubnetPolicy.Mode == proto.SubnetNone) && d.resumableManager != nil {
-		d.resumableManager.TerminateByKind(proto.StreamSubnetTCP)
-	}
-	var saveErr error
-	if strings.TrimSpace(d.cfg.StateDir) != "" {
-		saveErr = saveIdentity(d.cfg.StateDir, &idCopy)
-	}
-	if !wasMetrics && policy.AllowHostMetrics {
-		d.wakeSignalMetricsLoop()
-	}
-	return saveErr
 }
 
 func (d *Daemon) CurrentSignalMetricsInterval() time.Duration {
@@ -944,6 +747,7 @@ func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged
 	prevPeer, hadPrev := d.peers[peer.ID]
 	d.peers[peer.ID] = peer
 	d.indexPeerKeyLocked(peer.ID, peer.PublicKey, true)
+	d.forgetRemovedPeerLocked(peer.ID)
 	if d.magicsock != nil {
 		d.magicsock.SetPeerHomeRelay(peer.ID, peer.HomeRelayID)
 	}
@@ -1025,7 +829,7 @@ func encodeEd25519Base64(pub ed25519.PublicKey) string {
 	return encodeBase64Std(pub)
 }
 
-func (d *Daemon) closePeerConnImmediate(peerID string) {
+func (d *Daemon) retirePeerConnection(peerID string, deviceRemoved bool) {
 	var active *peerConnEntry
 	var subs []chan struct{}
 	d.connMu.Lock()
@@ -1042,7 +846,11 @@ func (d *Daemon) closePeerConnImmediate(peerID string) {
 		close(ch)
 	}
 	if active != nil {
-		active.closeGracefully()
+		if deviceRemoved {
+			active.closeWithError(quic.ApplicationErrorCode(proto.DenyDeviceRemoved.StreamErrorCode()), "")
+		} else {
+			active.startDrain()
+		}
 	}
 	if d.magicsock != nil {
 		d.magicsock.InvalidatePeerDirect(peerID)
@@ -1067,13 +875,9 @@ func (d *Daemon) RemovePeerLocal(nodeID string) {
 	if nodeID == "" {
 		return
 	}
-	d.closePeerConnImmediate(nodeID)
-	if d.forwardManager != nil {
-		d.forwardManager.CloseByPeer(nodeID)
-	}
-
 	var pinnedSnap map[string]string
 	d.stateMu.Lock()
+	denials := d.removeDeviceLocked(nodeID)
 	delete(d.peers, nodeID)
 	delete(d.punchPeers, nodeID)
 	delete(d.peerMeta, nodeID)
@@ -1085,6 +889,11 @@ func (d *Daemon) RemovePeerLocal(nodeID string) {
 		pinnedSnap = copyStringMap(d.knownPeerKeys)
 	}
 	d.stateMu.Unlock()
+	dispatchInboundDenials(denials)
+	d.retirePeerConnection(nodeID, true)
+	if d.forwardManager != nil {
+		d.forwardManager.CloseByPeer(nodeID)
+	}
 	if pinnedSnap != nil {
 		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
 	}
@@ -1093,58 +902,7 @@ func (d *Daemon) RemovePeerLocal(nodeID string) {
 // SyncPeersFromList reconciles the local peer directory against an authoritative list from GET /api/v1/nodes,
 // upserting returned peers and pruning peers deleted or retired on the server.
 func (d *Daemon) SyncPeersFromList(nodes []proto.NodeInfo) {
-	selfID := d.SelfNodeID()
-	var removedIDs []string
-	var pinnedSnap map[string]string
-	var prewarmList []proto.NodeInfo
-
-	d.stateMu.Lock()
-	present := make(map[string]bool, len(nodes))
-	pinnedChanged := false
-	for _, n := range nodes {
-		if n.ID == "" || n.ID == selfID {
-			continue
-		}
-		present[n.ID] = true
-		if d.applyTOFUAndStorePeerLocked(n) {
-			pinnedChanged = true
-		}
-	}
-	for existingID := range d.peers {
-		if !present[existingID] {
-			delete(d.peers, existingID)
-			delete(d.peerMeta, existingID)
-			delete(d.peerLatestKeys, existingID)
-			delete(d.peerKeyConflict, existingID)
-			d.removePeerKeyIndexLocked(existingID)
-			removedIDs = append(removedIDs, existingID)
-		}
-	}
-	if pinnedChanged {
-		pinnedSnap = copyStringMap(d.knownPeerKeys)
-	}
-	prewarmList = make([]proto.NodeInfo, 0, len(d.peers))
-	for pid, peer := range d.peers {
-		if !d.peerKeyConflict[pid] {
-			prewarmList = append(prewarmList, peer)
-		}
-	}
-	d.stateMu.Unlock()
-
-	for _, rid := range removedIDs {
-		d.closePeerConnImmediate(rid)
-	}
-	if len(removedIDs) > 0 {
-		d.ticketRefreshMu.Lock()
-		for _, rid := range removedIDs {
-			delete(d.ticketRefreshNextAt, rid)
-		}
-		d.ticketRefreshMu.Unlock()
-	}
-	if pinnedChanged {
-		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
-	}
-	d.prewarmPeerDirectPaths(prewarmList)
+	d.applyDirectoryPeers(nodes, false)
 }
 
 func (d *Daemon) UpsertPeer(peer proto.NodeInfo) {
@@ -1300,40 +1058,11 @@ func (d *Daemon) verifyInboundHandshakeCaller(pub ed25519.PublicKey, _ *x509.Cer
 	if _, ok := d.findAnyKnownPeerByPubKey(pub); ok {
 		return nil
 	}
+	if d.isRemovedPeerKey(pub) {
+		// Authenticate the retired key so the stream can return deviceRemoved.
+		return nil
+	}
 	return errors.New("unrecognized peer Ed25519 public key")
-}
-
-func (d *Daemon) registerHostPTYStream(cancel context.CancelFunc) uint64 {
-	d.aclMu.Lock()
-	defer d.aclMu.Unlock()
-	d.nextStreamSeq++
-	id := d.nextStreamSeq
-	if d.hostPTYStreams == nil {
-		d.hostPTYStreams = make(map[uint64]context.CancelFunc)
-	}
-	d.hostPTYStreams[id] = cancel
-	return id
-}
-
-func (d *Daemon) unregisterHostPTYStream(id uint64) {
-	d.aclMu.Lock()
-	delete(d.hostPTYStreams, id)
-	d.aclMu.Unlock()
-}
-
-func (d *Daemon) terminateAllHostPTYStreams() {
-	d.aclMu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(d.hostPTYStreams))
-	for id, fn := range d.hostPTYStreams {
-		if fn != nil {
-			cancels = append(cancels, fn)
-		}
-		delete(d.hostPTYStreams, id)
-	}
-	d.aclMu.Unlock()
-	for _, fn := range cancels {
-		fn()
-	}
 }
 
 func (d *Daemon) persistRevocations() {
@@ -1349,238 +1078,6 @@ func (d *Daemon) persistRevocations() {
 
 	if err := saveRevocations(d.cfg.StateDir, snap); err != nil {
 		log.Printf("netd: warning: failed to persist %s: %v", revocationsFile, err)
-	}
-}
-
-func (d *Daemon) registerGrantStream(payload *proto.GrantTicketPayload, stream quic.Stream, cancel context.CancelFunc) (*activeGrantStream, error) {
-	nowUnix := time.Now().Unix()
-	d.aclMu.Lock()
-	defer d.aclMu.Unlock()
-
-	if payload.GrantID != "" {
-		if entry, ok := d.revokedGrants[payload.GrantID]; ok && (entry.ExpiresAt == 0 || nowUnix <= entry.ExpiresAt) {
-			return nil, errors.New("grant has been revoked")
-		}
-	}
-	if payload.ShareCodeID != "" {
-		if entry, ok := d.revokedShares[payload.ShareCodeID]; ok && (entry.ExpiresAt == 0 || nowUnix <= entry.ExpiresAt) {
-			return nil, errors.New("share code has been revoked")
-		}
-	}
-	if payload.MaxSessions > 0 && payload.GrantID != "" {
-		active := 0
-		for _, gs := range d.grantStreams {
-			if gs.grantID == payload.GrantID {
-				active++
-			}
-		}
-		if active >= payload.MaxSessions {
-			return nil, fmt.Errorf("grant max concurrent sessions (%d) reached", payload.MaxSessions)
-		}
-	}
-
-	d.nextStreamSeq++
-	reg := &activeGrantStream{
-		id:      d.nextStreamSeq,
-		grantID: payload.GrantID,
-		shareID: payload.ShareCodeID,
-		cancel:  cancel,
-		stream:  stream,
-	}
-	if d.grantStreams == nil {
-		d.grantStreams = make(map[uint64]*activeGrantStream)
-	}
-	d.grantStreams[reg.id] = reg
-	return reg, nil
-}
-
-func (d *Daemon) unregisterGrantStream(id uint64) {
-	d.aclMu.Lock()
-	delete(d.grantStreams, id)
-	d.aclMu.Unlock()
-}
-
-// RevokeGrantOrShare records revocation locally (persisted atomically to revocations.json when StateDir is set)
-// with a bounded expiry horizon (MaxGrantTicketTTL + GrantTicketRevocationSkew) and immediately force-closes
-// any active QUIC streams, PTY sessions, and resumable streams using it.
-func (d *Daemon) RevokeGrantOrShare(grantID, shareID string) int {
-	return d.revokeGrantOrShareWithExpiry(grantID, shareID, proto.RevocationExpiryUnix(time.Now(), nil))
-}
-
-func (d *Daemon) revokeGrantOrShareWithExpiry(grantID, shareID string, expiresAt int64) int {
-	grantID = strings.TrimSpace(grantID)
-	shareID = strings.TrimSpace(shareID)
-	var toKill []*activeGrantStream
-	nowUnix := time.Now().Unix()
-	changed := false
-
-	d.aclMu.Lock()
-	if d.revokedGrants == nil {
-		d.revokedGrants = make(map[string]persistedRevocationEntry)
-	}
-	if d.revokedShares == nil {
-		d.revokedShares = make(map[string]persistedRevocationEntry)
-	}
-	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	if grantID != "" && mergeRevocationEntryLocked(d.revokedGrants, grantID, nowUnix, expiresAt) {
-		changed = true
-	}
-	if shareID != "" && mergeRevocationEntryLocked(d.revokedShares, shareID, nowUnix, expiresAt) {
-		changed = true
-	}
-	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	for id, gs := range d.grantStreams {
-		if (grantID != "" && gs.grantID == grantID) || (shareID != "" && gs.shareID == shareID) {
-			toKill = append(toKill, gs)
-			delete(d.grantStreams, id)
-		}
-	}
-	d.aclMu.Unlock()
-
-	for _, gs := range toKill {
-		if gs.cancel != nil {
-			gs.cancel()
-		}
-		if gs.stream != nil {
-			gs.stream.CancelRead(quicErrRevoked)
-			gs.stream.CancelWrite(quicErrRevoked)
-			_ = gs.stream.Close()
-		}
-	}
-
-	if d.ptyManager != nil {
-		d.ptyManager.RevokeByGrantOrShare(grantID, shareID)
-	}
-	if d.resumableManager != nil {
-		d.resumableManager.RevokeByGrantOrShare(grantID, shareID)
-	}
-
-	if changed {
-		d.persistRevocations()
-	}
-
-	// If we were the grantee of this revoked grant, prune it from local peer directory as well
-	if grantID != "" {
-		d.stateMu.Lock()
-		for pid, p := range d.peers {
-			if p.GrantID == grantID && p.IsSharedWithMe {
-				delete(d.peers, pid)
-				d.removePeerKeyIndexLocked(pid)
-			}
-		}
-		d.stateMu.Unlock()
-	}
-
-	return len(toKill)
-}
-
-// ReconcileRevocations merges revoked grant and share records delivered via /ws/signal
-// peers_snapshot or HTTP directory sync, terminates any matching active sessions, prunes
-// expired entries, and atomically persists revocations.json when the store changes.
-func (d *Daemon) ReconcileRevocations(grants, shares []proto.RevocationRecord) {
-	nowUnix := time.Now().Unix()
-	changed := false
-	var toKill []*activeGrantStream
-	activeGrantIDs := make([]string, 0, len(grants))
-	activeShareIDs := make([]string, 0, len(shares))
-
-	d.aclMu.Lock()
-	if d.revokedGrants == nil {
-		d.revokedGrants = make(map[string]persistedRevocationEntry)
-	}
-	if d.revokedShares == nil {
-		d.revokedShares = make(map[string]persistedRevocationEntry)
-	}
-	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	for _, rec := range grants {
-		id := strings.TrimSpace(rec.ID)
-		if id == "" {
-			continue
-		}
-		if rec.ExpiresAt == 0 || nowUnix <= rec.ExpiresAt {
-			activeGrantIDs = append(activeGrantIDs, id)
-		}
-		if mergeRevocationEntryLocked(d.revokedGrants, id, nowUnix, rec.ExpiresAt) {
-			changed = true
-		}
-	}
-	for _, rec := range shares {
-		id := strings.TrimSpace(rec.ID)
-		if id == "" {
-			continue
-		}
-		if rec.ExpiresAt == 0 || nowUnix <= rec.ExpiresAt {
-			activeShareIDs = append(activeShareIDs, id)
-		}
-		if mergeRevocationEntryLocked(d.revokedShares, id, nowUnix, rec.ExpiresAt) {
-			changed = true
-		}
-	}
-	if pruneRevocationMapLocked(d.revokedGrants, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	if pruneRevocationMapLocked(d.revokedShares, nowUnix, maxPersistedRevokedEntries) {
-		changed = true
-	}
-	for id, gs := range d.grantStreams {
-		killGrant := gs.grantID != "" && func() bool {
-			e, ok := d.revokedGrants[gs.grantID]
-			return ok && (e.ExpiresAt == 0 || nowUnix <= e.ExpiresAt)
-		}()
-		killShare := gs.shareID != "" && func() bool {
-			e, ok := d.revokedShares[gs.shareID]
-			return ok && (e.ExpiresAt == 0 || nowUnix <= e.ExpiresAt)
-		}()
-		if killGrant || killShare {
-			toKill = append(toKill, gs)
-			delete(d.grantStreams, id)
-		}
-	}
-	d.aclMu.Unlock()
-
-	for _, gs := range toKill {
-		if gs.cancel != nil {
-			gs.cancel()
-		}
-		if gs.stream != nil {
-			gs.stream.CancelRead(quicErrRevoked)
-			gs.stream.CancelWrite(quicErrRevoked)
-			_ = gs.stream.Close()
-		}
-	}
-	for _, gid := range activeGrantIDs {
-		if d.ptyManager != nil {
-			d.ptyManager.RevokeByGrantOrShare(gid, "")
-		}
-		if d.resumableManager != nil {
-			d.resumableManager.RevokeByGrantOrShare(gid, "")
-		}
-	}
-	for _, sid := range activeShareIDs {
-		if d.ptyManager != nil {
-			d.ptyManager.RevokeByGrantOrShare("", sid)
-		}
-		if d.resumableManager != nil {
-			d.resumableManager.RevokeByGrantOrShare("", sid)
-		}
-	}
-	if changed {
-		d.persistRevocations()
 	}
 }
 
@@ -1727,10 +1224,9 @@ func (d *Daemon) acceptQUICLoop() {
 
 func (d *Daemon) serveInboundConn(conn quic.Connection) {
 	linkType := connLinkType(conn)
-	if callerPub, err := ExtractConnPeerPublicKey(conn.ConnectionState().TLS); err == nil {
-		if peer, ok := d.findAnyKnownPeerByPubKey(callerPub); ok {
-			d.updatePeerLinkMeta(peer.ID, linkType, displayRemoteAddr(conn.RemoteAddr()), -1, "")
-		}
+	callerPub, _ := ExtractConnPeerPublicKey(conn.ConnectionState().TLS)
+	if peer, ok := d.findAnyKnownPeerByPubKey(callerPub); ok {
+		d.updatePeerLinkMeta(peer.ID, linkType, displayRemoteAddr(conn.RemoteAddr()), -1, "")
 	}
 
 	for {
@@ -1738,7 +1234,8 @@ func (d *Daemon) serveInboundConn(conn quic.Connection) {
 		if err != nil {
 			return
 		}
-		go d.handleInboundStream(conn, stream)
+		// A stream's authorization result cannot close the shared connection.
+		go d.handleInboundStream(stream, callerPub, linkType)
 	}
 }
 
@@ -1855,140 +1352,6 @@ func resolveStreamDialPolicy(req proto.StreamOpenRequest, peer proto.NodeInfo, s
 		relayUpgradeWait:   0,
 		syncUpgradeTimeout: 0,
 	}
-}
-
-func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
-	if d.IsHibernated() {
-		d.WakeOnDemand(ctx)
-	}
-	if isResumableStreamKind(req.Kind) && !req.Resumable {
-		req.Resumable = true
-		if sanitizePTYSessionID(req.SessionID) == "" {
-			req.SessionID = newResumableSessionID()
-		}
-		leg, resp, err := d.openRawPeerStream(ctx, peerID, req)
-		if err != nil {
-			return nil, resp, err
-		}
-		if !resp.Resumable {
-			return leg, resp, nil
-		}
-		cs := newResumableClientStream(d, strings.TrimSpace(peerID), req, leg, resp)
-		return &trackedStream{
-			resumable: cs,
-			entry:     leg.entry,
-		}, resp, nil
-	}
-	return d.openRawPeerStream(ctx, peerID, req)
-}
-
-func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
-	if d.IsHibernated() {
-		return nil, proto.StreamOpenResponse{}, errors.New("daemon is hibernated")
-	}
-	peerID = strings.TrimSpace(peerID)
-	if peerID != "" && peerID == d.SelfNodeID() {
-		return nil, proto.StreamOpenResponse{}, errors.New(errSelfPeerTunnel)
-	}
-	d.stateMu.RLock()
-	peer, ok := d.peers[peerID]
-	keyConflict := d.peerKeyConflict[peerID]
-	d.stateMu.RUnlock()
-	if !ok {
-		return nil, proto.StreamOpenResponse{}, fmt.Errorf("unknown peer %q", peerID)
-	}
-	if keyConflict {
-		return nil, proto.StreamOpenResponse{}, errors.New("安全拦截：检测到对端节点 Ed25519 公钥指纹异常变更（疑似中间人篡改），已阻断连接")
-	}
-	if peer.PendingApproval {
-		return nil, proto.StreamOpenResponse{}, errors.New("该设备正在等待机主审批放行，暂不可建立数据连接")
-	}
-	if peer.IsSharedWithMe && req.GrantTicket == "" && peer.GrantTicket != "" {
-		if d.signalConnected.Load() && proto.GrantTicketNeedsRefresh(peer.GrantTicket, time.Now(), proto.GrantTicketRefreshLeadTime) {
-			refreshed, exists, rerr := d.refreshSharedPeerTicket(ctx, peerID)
-			if rerr == nil {
-				if !exists {
-					return nil, proto.StreamOpenResponse{}, fmt.Errorf("shared peer %q access has been revoked or expired", peerID)
-				}
-				peer = refreshed
-				if peer.IsSharedWithMe && peer.GrantTicket == "" {
-					return nil, proto.StreamOpenResponse{}, fmt.Errorf("shared peer %q grant ticket unavailable", peerID)
-				}
-			}
-		}
-		req.GrantTicket = peer.GrantTicket
-	}
-
-	hasLearned := d.magicsock != nil && d.magicsock.learnedCandidateAddr(peerID) != nil
-	policy := resolveStreamDialPolicy(req, peer, d.signalConnected.Load(), hasLearned)
-	var entry *peerConnEntry
-	var rawStream quic.Stream
-	var err error
-
-	for attempt := 0; attempt < 2; attempt++ {
-		entry, err = d.getOrDialPeer(ctx, peer, policy)
-		if err != nil {
-			d.updatePeerLinkMeta(peerID, proto.LinkDisconnected, "", -1, err.Error())
-			return nil, proto.StreamOpenResponse{}, err
-		}
-		openCtx, cancelOpen := context.WithTimeout(ctx, 8*time.Second)
-		rawStream, err = entry.conn.OpenStreamSync(openCtx)
-		cancelOpen()
-		if err == nil {
-			break
-		}
-		// Evict broken cached connection and retry once
-		d.evictConnEntry(peerID, entry)
-		entry.release()
-		entry = nil
-	}
-	if err != nil {
-		d.updatePeerLinkMeta(peerID, proto.LinkDisconnected, "", -1, err.Error())
-		return nil, proto.StreamOpenResponse{}, fmt.Errorf("open quic stream to %s: %w", peerID, err)
-	}
-
-	ts := &trackedStream{
-		BufferedStream: NewBufferedStream(rawStream),
-		entry:          entry,
-	}
-
-	if err := WriteJSONLine(ts, req); err != nil {
-		d.evictConnEntry(peerID, entry)
-		_ = ts.Close()
-		return nil, proto.StreamOpenResponse{}, fmt.Errorf("send stream header: %w", err)
-	}
-
-	_ = ts.SetReadDeadline(time.Now().Add(12 * time.Second))
-	var resp proto.StreamOpenResponse
-	if err := ReadJSONLine(ts.br, maxControlHeaderBytes, &resp); err != nil {
-		d.evictConnEntry(peerID, entry)
-		_ = ts.Close()
-		return nil, proto.StreamOpenResponse{}, fmt.Errorf("read stream response: %w", err)
-	}
-	_ = ts.SetReadDeadline(time.Time{})
-
-	// Always report the exact linkType of the QUIC connection carrying this stream,
-	// even if activeConns concurrently upgrades from LinkRelay to LinkDirect.
-	resp.LinkType = entry.linkType
-	if !resp.OK {
-		errMsg := resp.Error
-		if errMsg == "" {
-			errMsg = "remote peer rejected stream"
-		}
-		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, errMsg)
-		_ = ts.Close()
-		if entry.conn.Context().Err() != nil {
-			d.evictConnEntry(peerID, entry)
-		}
-		return nil, resp, errors.New(errMsg)
-	}
-
-	if activeLT, activeRA := d.ActivePeerLink(peerID); activeLT == proto.LinkDirect {
-		d.updatePeerLinkMeta(peerID, activeLT, activeRA, -1, "")
-	} else {
-		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, "")
-	}
-	return ts, resp, nil
 }
 
 func (d *Daemon) peerDialMutex(peerID string) *sync.Mutex {
@@ -3230,63 +2593,9 @@ func (d *Daemon) GetNetPreferences() proto.NetPreferences {
 	return out
 }
 
-func (d *Daemon) isBypassTUNEnabled() bool {
-	d.stateMu.RLock()
-	enabled := d.netPrefs.BypassTUN
-	d.stateMu.RUnlock()
-	return enabled
-}
-
 func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled(), Interactive: true})
 	return c, err
-}
-
-func (d *Daemon) UpdateNetPreferences(ctx context.Context, prefs proto.NetPreferences) (proto.DaemonStatus, error) {
-	d.stateMu.Lock()
-	prevBypass := d.netPrefs.BypassTUN
-	d.netPrefs = prefs
-	serverURL := d.session.ServerURL
-	loggedIn := d.session.LoggedIn && serverURL != ""
-	d.stateMu.Unlock()
-
-	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
-		return d.BuildStatus(), err
-	}
-	if prevBypass != prefs.BypassTUN {
-		bypass.InvalidateCache()
-		if d.httpTransport != nil {
-			d.httpTransport.CloseIdleConnections()
-		}
-		if d.magicsock != nil {
-			d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
-		}
-		if loggedIn {
-			// Reconnect signal and relay sockets cleanly under the new routing preference without touching peer shells.
-			d.stopSignalLoop()
-			d.ensureSignalLoop()
-			if d.magicsock != nil {
-				go func() {
-					d.magicsock.ForceReconnectRelay()
-					d.magicsock.sendUDPRelayRegister()
-				}()
-			}
-		}
-	}
-	if d.portMapper != nil {
-		d.portMapper.SetEnabled(prefs.EnablePortMap)
-		if prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
-			go func() {
-				pCtx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
-				_, _ = d.portMapper.ProbeAndMap(pCtx)
-				cancel()
-				d.refreshNATProbeAndBroadcast(d.ctx)
-			}()
-		} else {
-			go d.refreshNATProbeAndBroadcast(d.ctx)
-		}
-	}
-	return d.BuildStatus(), nil
 }
 
 // UpgradePeerToDirect actively triggers NAT refresh + hole punch + direct QUIC upgrade for a peer.
@@ -3338,7 +2647,7 @@ func (d *Daemon) HandleNetworkChanged(ctx context.Context) {
 
 	if d.magicsock != nil {
 		d.magicsock.ResetBypassSuppressionIfRouteChanged()
-		d.magicsock.SetBypassTUN(prefs.BypassTUN && serverURL != "" && !isLoopbackServerURL(serverURL))
+		d.refreshMeshBypass()
 	}
 
 	if d.portMapper != nil && prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
@@ -3530,6 +2839,7 @@ func (d *Daemon) runNATKeepaliveLoop() {
 		case <-d.ctx.Done():
 			return
 		case <-grantTicker.C:
+			d.maybeRefreshSharesDirectory()
 			if !d.signalConnected.Load() {
 				continue
 			}
@@ -3654,13 +2964,10 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 		User:            &u,
 	}
 	d.serverPubKey = srvPub
-	bypassMeshTUN := d.netPrefs.BypassTUN && !isLoopbackServerURL(normURL)
 	sessCopy := *d.session
 	d.stateMu.Unlock()
 
-	if d.magicsock != nil {
-		d.magicsock.SetBypassTUN(bypassMeshTUN)
-	}
+	d.refreshMeshBypass()
 
 	if err := saveSession(d.cfg.StateDir, &sessCopy); err != nil {
 		return d.BuildStatus(), err
@@ -3693,7 +3000,6 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	}
 	if d.magicsock != nil {
 		d.magicsock.DisconnectRelay()
-		d.magicsock.SetBypassTUN(false)
 	}
 
 	d.connMu.Lock()
@@ -3717,8 +3023,13 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 	d.peerKeyConflict = make(map[string]bool)
 	d.myShares = []proto.ShareCodeInfo{}
 	d.receivedGrants = []proto.ShareGrantInfo{}
+	d.removedPeerIDs = nil
+	d.removedPeerKeys = nil
 	sessCopy := *d.session
 	d.stateMu.Unlock()
+
+	d.syncGivenGrants("", nil)
+	d.refreshMeshBypass()
 
 	_ = saveKnownPeerKeys(d.cfg.StateDir, map[string]string{})
 	err := saveSession(d.cfg.StateDir, &sessCopy)
@@ -3883,96 +3194,15 @@ func (d *Daemon) refreshDirectoryFromServer(ctx context.Context) error {
 	if _, _, err := d.ensureFreshToken(ctx); err != nil {
 		return err
 	}
-
 	var nodesResp struct {
 		Nodes []proto.NodeInfo `json:"nodes"`
 	}
 	if _, err := d.doAuthedServerJSON(ctx, http.MethodGet, "/api/v1/nodes", nil, &nodesResp); err != nil {
 		return err
 	}
-
-	var sharesResp struct {
-		Created        []proto.ShareCodeInfo  `json:"created"`
-		GrantsGiven    []proto.ShareGrantInfo `json:"grantsGiven"`
-		GrantsReceived []proto.ShareGrantInfo `json:"grantsReceived"`
-	}
-	_, _ = d.doAuthedServerJSON(ctx, http.MethodGet, "/api/v1/shares", nil, &sharesResp)
-
-	selfID := d.SelfNodeID()
-	d.stateMu.Lock()
-	present := make(map[string]bool, len(nodesResp.Nodes))
-	pinnedChanged := false
-	for _, n := range nodesResp.Nodes {
-		if n.ID == "" || n.ID == selfID {
-			continue
-		}
-		present[n.ID] = true
-		if d.applyTOFUAndStorePeerLocked(n) {
-			pinnedChanged = true
-		}
-	}
-	var removedIDs []string
-	for existingID := range d.peers {
-		if !present[existingID] {
-			delete(d.peers, existingID)
-			delete(d.peerMeta, existingID)
-			delete(d.peerLatestKeys, existingID)
-			delete(d.peerKeyConflict, existingID)
-			d.removePeerKeyIndexLocked(existingID)
-			removedIDs = append(removedIDs, existingID)
-		}
-	}
-	if sharesResp.Created != nil {
-		d.myShares = sharesResp.Created
-	} else {
-		d.myShares = []proto.ShareCodeInfo{}
-	}
-	if sharesResp.GrantsReceived != nil {
-		d.receivedGrants = sharesResp.GrantsReceived
-	} else {
-		d.receivedGrants = []proto.ShareGrantInfo{}
-	}
-	var pinnedSnap map[string]string
-	if pinnedChanged {
-		pinnedSnap = copyStringMap(d.knownPeerKeys)
-	}
-	prewarmList := make([]proto.NodeInfo, 0, len(d.peers))
-	for pid, peer := range d.peers {
-		if !d.peerKeyConflict[pid] {
-			prewarmList = append(prewarmList, peer)
-		}
-	}
-	d.stateMu.Unlock()
-	var snapshotRevokedGrants, snapshotRevokedShares []proto.RevocationRecord
-	for _, sc := range sharesResp.Created {
-		if sc.NodeID == selfID && sc.RevokedAt != nil && strings.TrimSpace(sc.ID) != "" {
-			expUnix := proto.RevocationExpiryUnix(*sc.RevokedAt, sc.ExpiresAt)
-			snapshotRevokedShares = append(snapshotRevokedShares, proto.RevocationRecord{ID: sc.ID, ExpiresAt: expUnix})
-		}
-	}
-	for _, g := range sharesResp.GrantsGiven {
-		if g.NodeID == selfID && g.RevokedAt != nil && strings.TrimSpace(g.ID) != "" {
-			expUnix := proto.RevocationExpiryUnix(*g.RevokedAt, g.ExpiresAt)
-			snapshotRevokedGrants = append(snapshotRevokedGrants, proto.RevocationRecord{ID: g.ID, ExpiresAt: expUnix})
-		}
-	}
-	if len(snapshotRevokedGrants) > 0 || len(snapshotRevokedShares) > 0 {
-		d.ReconcileRevocations(snapshotRevokedGrants, snapshotRevokedShares)
-	}
-	for _, rid := range removedIDs {
-		d.closePeerConnImmediate(rid)
-	}
-	if len(removedIDs) > 0 {
-		d.ticketRefreshMu.Lock()
-		for _, rid := range removedIDs {
-			delete(d.ticketRefreshNextAt, rid)
-		}
-		d.ticketRefreshMu.Unlock()
-	}
-	if pinnedChanged {
-		_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
-	}
-	d.prewarmPeerDirectPaths(prewarmList)
+	// An unavailable share list must not discard the last known grant deadline.
+	_ = d.refreshSharesDirectory(ctx)
+	d.applyDirectoryPeers(nodesResp.Nodes, false)
 	return nil
 }
 
@@ -4384,59 +3614,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 
 	switch env.Type {
 	case "peers_snapshot":
-		d.stateMu.Lock()
-		srvURL := d.session.ServerURL
-		if len(env.RelayRegions) > 0 {
-			d.relayRegions = append([]proto.RelayRegion(nil), env.RelayRegions...)
-		}
-		d.stateMu.Unlock()
-		if (env.UDPRelayPort > 0 && env.UDPRelayToken != "") || len(env.RelayRegions) > 0 {
-			d.magicsock.ConfigureRelayRegionsAsync(srvURL, env.UDPRelayPort, env.UDPRelayToken, env.RelayRegions)
-		}
-		d.stateMu.Lock()
-		present := make(map[string]bool, len(env.Peers))
-		pinnedChanged := false
-		for _, p := range env.Peers {
-			if p.ID == "" || p.ID == selfID {
-				continue
-			}
-			present[p.ID] = true
-			if d.applyTOFUAndStorePeerLocked(p) {
-				pinnedChanged = true
-			}
-		}
-		var removedIDs []string
-		for existingID := range d.peers {
-			if !present[existingID] {
-				delete(d.peers, existingID)
-				delete(d.peerMeta, existingID)
-				delete(d.peerLatestKeys, existingID)
-				delete(d.peerKeyConflict, existingID)
-				d.removePeerKeyIndexLocked(existingID)
-				removedIDs = append(removedIDs, existingID)
-			}
-		}
-		var pinnedSnap map[string]string
-		if pinnedChanged {
-			pinnedSnap = copyStringMap(d.knownPeerKeys)
-		}
-		prewarmList := make([]proto.NodeInfo, 0, len(d.peers))
-		for pid, peer := range d.peers {
-			if !d.peerKeyConflict[pid] {
-				prewarmList = append(prewarmList, peer)
-			}
-		}
-		d.stateMu.Unlock()
-		if len(env.RevokedGrants) > 0 || len(env.RevokedShares) > 0 {
-			d.ReconcileRevocations(env.RevokedGrants, env.RevokedShares)
-		}
-		for _, rid := range removedIDs {
-			d.closePeerConnImmediate(rid)
-		}
-		if pinnedChanged {
-			_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
-		}
-		d.prewarmPeerDirectPaths(prewarmList)
+		d.applySignalPeerSnapshot(env)
 
 	case "peer_update":
 		if env.Node != nil && env.Node.ID != "" && env.Node.ID != selfID {
@@ -4444,67 +3622,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 		}
 
 	case "punch_start":
-		if !d.GetNetPreferences().DirectOnly {
-			d.magicsock.WakeRelay()
-		}
-		d.magicsock.sendUDPRelayRegister()
-		if env.FromNodeID != "" && env.FromNodeID != selfID {
-			var punchTarget proto.NodeInfo
-			var allowPunch bool
-			var pinnedSnap map[string]string
-
-			d.stateMu.Lock()
-			peer, exists := d.peers[env.FromNodeID]
-			conflict := d.peerKeyConflict[env.FromNodeID]
-			if exists {
-				if !peer.PendingApproval && !conflict {
-					if env.NATType != "" {
-						peer.NATType = env.NATType
-					}
-					if len(env.Endpoints) > 0 {
-						peer.Endpoints = env.Endpoints
-					}
-					d.peers[env.FromNodeID] = peer
-					punchTarget = peer
-					allowPunch = true
-				}
-			} else if env.Node != nil && env.Node.ID == env.FromNodeID && !env.Node.PendingApproval && env.Node.PublicKey != "" {
-				if pubBytes, err := DecodeEd25519PublicKey(env.Node.PublicKey); err == nil {
-					canon := encodeEd25519Base64(pubBytes)
-					if pinned, hasPin := d.knownPeerKeys[env.FromNodeID]; !hasPin || pinned == "" {
-						d.knownPeerKeys[env.FromNodeID] = canon
-						d.peerKeyConflict[env.FromNodeID] = false
-						pinnedSnap = copyStringMap(d.knownPeerKeys)
-					} else if pinned != canon {
-						d.peerKeyConflict[env.FromNodeID] = true
-						d.peerLatestKeys[env.FromNodeID] = canon
-					}
-					if !d.peerKeyConflict[env.FromNodeID] {
-						transient := *env.Node
-						transient.PublicKey = canon
-						if env.NATType != "" {
-							transient.NATType = env.NATType
-						}
-						if len(env.Endpoints) > 0 {
-							transient.Endpoints = env.Endpoints
-						}
-						d.punchPeers[env.FromNodeID] = transient
-						d.indexPeerKeyLocked(env.FromNodeID, canon, false)
-						punchTarget = transient
-						allowPunch = true
-					}
-				}
-			}
-			selfNAT := d.selfNAT
-			d.stateMu.Unlock()
-
-			if pinnedSnap != nil {
-				_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
-			}
-			if allowPunch {
-				d.magicsock.StartPunch(d.ctx, selfNAT, punchTarget)
-			}
-		}
+		d.applySignalPunchStart(selfID, env)
 
 	case "grant_revoked":
 		grantID := strings.TrimSpace(env.GrantID)
@@ -4518,7 +3636,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 		if expUnix <= 0 {
 			expUnix = proto.RevocationExpiryUnix(time.Now(), nil)
 		}
-		d.revokeGrantOrShareWithExpiry(grantID, shareID, expUnix)
+		d.revokeGrantOrShareAt(grantID, shareID, env.Timestamp, expUnix)
 
 	case "policy_updated":
 		if env.Node != nil {
@@ -4565,6 +3683,70 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 	}
 }
 
+func (d *Daemon) applySignalPunchStart(selfID string, env proto.SignalEnvelope) {
+	if !d.GetNetPreferences().DirectOnly {
+		d.magicsock.WakeRelay()
+	}
+	d.magicsock.sendUDPRelayRegister()
+	if env.FromNodeID != "" && env.FromNodeID != selfID {
+		var punchTarget proto.NodeInfo
+		var allowPunch bool
+		var pinnedSnap map[string]string
+
+		d.stateMu.Lock()
+		peer, exists := d.peers[env.FromNodeID]
+		conflict := d.peerKeyConflict[env.FromNodeID]
+		if exists {
+			if !peer.PendingApproval && !conflict {
+				if env.NATType != "" {
+					peer.NATType = env.NATType
+				}
+				if len(env.Endpoints) > 0 {
+					peer.Endpoints = env.Endpoints
+				}
+				d.peers[env.FromNodeID] = peer
+				punchTarget = peer
+				allowPunch = true
+			}
+		} else if env.Node != nil && env.Node.ID == env.FromNodeID && !env.Node.PendingApproval && env.Node.PublicKey != "" {
+			if pubBytes, err := DecodeEd25519PublicKey(env.Node.PublicKey); err == nil {
+				canon := encodeEd25519Base64(pubBytes)
+				if pinned, hasPin := d.knownPeerKeys[env.FromNodeID]; !hasPin || pinned == "" {
+					d.knownPeerKeys[env.FromNodeID] = canon
+					d.peerKeyConflict[env.FromNodeID] = false
+					pinnedSnap = copyStringMap(d.knownPeerKeys)
+				} else if pinned != canon {
+					d.peerKeyConflict[env.FromNodeID] = true
+					d.peerLatestKeys[env.FromNodeID] = canon
+				}
+				if !d.peerKeyConflict[env.FromNodeID] {
+					transient := *env.Node
+					transient.PublicKey = canon
+					if env.NATType != "" {
+						transient.NATType = env.NATType
+					}
+					if len(env.Endpoints) > 0 {
+						transient.Endpoints = env.Endpoints
+					}
+					d.punchPeers[env.FromNodeID] = transient
+					d.indexPeerKeyLocked(env.FromNodeID, canon, false)
+					punchTarget = transient
+					allowPunch = true
+				}
+			}
+		}
+		selfNAT := d.selfNAT
+		d.stateMu.Unlock()
+
+		if pinnedSnap != nil {
+			_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)
+		}
+		if allowPunch {
+			d.magicsock.StartPunch(d.ctx, selfNAT, punchTarget)
+		}
+	}
+}
+
 // GetHomeRelayID returns the node's lowest-RTT regional relay identifier.
 func (d *Daemon) GetHomeRelayID() string {
 	d.stateMu.RLock()
@@ -4601,15 +3783,6 @@ func (d *Daemon) onHomeRelayChanged(regionID string, _ time.Duration) {
 			Timestamp:   time.Now().Unix(),
 		})
 	}
-}
-
-// Helper used by control.go for parsing optional query integers.
-func parseUint16Query(s string, fallback uint16) uint16 {
-	v, err := strconv.Atoi(strings.TrimSpace(s))
-	if err != nil || v <= 0 || v > 65535 {
-		return fallback
-	}
-	return uint16(v)
 }
 
 func encodeBase64Std(b []byte) string {

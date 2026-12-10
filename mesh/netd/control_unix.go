@@ -3,13 +3,11 @@
 package netd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
-	"time"
 )
 
 func listenControl(controlSocket string) (net.Listener, bool, error) {
@@ -32,19 +30,6 @@ func listenControl(controlSocket string) (net.Listener, bool, error) {
 		return nil, false, fmt.Errorf("chmod 0600 %s: %w", socketPath, err)
 	}
 	return ln, false, nil
-}
-
-func dialControl(ctx context.Context, controlSocket string) (net.Conn, error) {
-	sockPath := ExpandPath(controlSocket)
-	if sockPath == "" {
-		return nil, errors.New("--control-socket is required")
-	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(ctx, "unix", sockPath)
-	if err != nil {
-		return nil, fmt.Errorf("connect control socket %s: %w", sockPath, err)
-	}
-	return conn, nil
 }
 
 func cleanupControlSocket(controlSocket string) {

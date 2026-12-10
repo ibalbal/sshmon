@@ -11,8 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/quic-go/quic-go"
 	"sshmon/mesh/proto"
+
+	"github.com/quic-go/quic-go"
 )
 
 const resumableReconnectWindow = 45 * time.Second
@@ -52,6 +53,7 @@ type ResumableClientStream struct {
 	activeLinkType proto.LinkType
 	activeRemote   string
 	legStopFn      context.CancelFunc
+	routeChanged   chan struct{}
 
 	closeOnce sync.Once
 	closedCh  chan struct{}
@@ -75,6 +77,7 @@ func newResumableClientStream(
 		activeLeg:      initialLeg,
 		activeLinkType: initialLeg.LinkType(),
 		activeRemote:   initialLeg.RemoteAddr(),
+		routeChanged:   make(chan struct{}),
 		closedCh:       make(chan struct{}),
 		doneCh:         make(chan struct{}),
 	}
@@ -218,13 +221,13 @@ func (c *ResumableClientStream) Read(p []byte) (int, error) {
 		if c.localClosed {
 			return 0, net.ErrClosed
 		}
+		if c.remoteClosed && c.terminalErr != nil {
+			return 0, c.terminalErr
+		}
 		if c.rxHasFinal && c.rxReceived >= c.rxFinalOffset {
 			return 0, io.EOF
 		}
 		if c.remoteClosed {
-			if c.terminalErr != nil {
-				return 0, c.terminalErr
-			}
 			return 0, io.EOF
 		}
 		if err := c.waitSignalLocked(&c.readWakeCh, c.readDeadline); err != nil {
@@ -242,14 +245,14 @@ func (c *ResumableClientStream) Write(p []byte) (int, error) {
 	defer c.mu.Unlock()
 
 	for written < len(p) {
+		if c.remoteClosed && c.terminalErr != nil {
+			return written, c.terminalErr
+		}
 		if c.localClosed || c.localHalfClosed {
 			if written > 0 {
 				return written, net.ErrClosed
 			}
 			return 0, net.ErrClosed
-		}
-		if c.remoteClosed && c.terminalErr != nil {
-			return written, c.terminalErr
 		}
 		free := c.txRing.freeSpace()
 		if free > 0 {
@@ -269,12 +272,15 @@ func (c *ResumableClientStream) Write(p []byte) (int, error) {
 // CloseWrite half-closes the client -> server write direction while keeping Read() open until server EOF.
 func (c *ResumableClientStream) CloseWrite() error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.remoteClosed && c.terminalErr != nil {
+		return c.terminalErr
+	}
 	if !c.localClosed && !c.localHalfClosed {
 		c.localHalfClosed = true
 		c.wakeWriteLocked()
 		c.signalTXWake()
 	}
-	c.mu.Unlock()
 	return nil
 }
 
@@ -336,6 +342,10 @@ func (c *ResumableClientStream) supervisorLoop(initialLeg *trackedStream, initia
 		c.activeLeg = nextLeg
 		c.activeLinkType = nextLeg.LinkType()
 		c.activeRemote = nextLeg.RemoteAddr()
+		if c.routeChanged != nil {
+			close(c.routeChanged)
+		}
+		c.routeChanged = make(chan struct{})
 		c.wakeAllLocked()
 		c.mu.Unlock()
 

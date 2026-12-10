@@ -14,9 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"sshmon/mesh/proto"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"sshmon/mesh/proto"
 )
 
 func TestMachineID_HardwareLookupAndTestIsolation(t *testing.T) {

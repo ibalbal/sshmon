@@ -1,20 +1,17 @@
 package netd
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"net"
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 )
 
@@ -139,44 +136,12 @@ func TestDirectOnlyBlocksRelayFallback(t *testing.T) {
 	}
 }
 
-func TestPersistentPTYHotMigratesFromRelayToDirectWithoutDroppingShell(t *testing.T) {
-	shortTmp, err := os.MkdirTemp("/tmp", "sm-mig-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
-	dirA := filepath.Join(shortTmp, "a")
-	dirB := filepath.Join(shortTmp, "b")
-	sockA := filepath.Join(shortTmp, "a.sock")
-	sockB := filepath.Join(shortTmp, "b.sock")
+func TestConnPeerPTYHotMigratesFromRelayToDirectWithoutDroppingShell(t *testing.T) {
+	daemonA, daemonB, _, sockB := newTestPeerPair(t, time.Second)
 
-	daemonA, err := NewDaemon(Config{StateDir: dirA, ControlSocket: sockA, UDPPort: 0})
-	if err != nil {
-		t.Fatalf("NewDaemon A: %v", err)
-	}
-	defer daemonA.Close()
-
-	daemonB, err := NewDaemon(Config{StateDir: dirB, ControlSocket: sockB, UDPPort: 0})
-	if err != nil {
-		t.Fatalf("NewDaemon B: %v", err)
-	}
-	defer daemonB.Close()
-
-	if err := daemonA.Start(); err != nil {
-		t.Fatalf("Start A: %v", err)
-	}
-	if err := daemonB.Start(); err != nil {
-		t.Fatalf("Start B: %v", err)
-	}
-
-	// Same-account ownership with NO initial direct endpoints, connected via mock Relay server!
-	owner := &proto.UserInfo{ID: "user-hot-migrate", Username: "migrator", Role: proto.RoleUser}
-	daemonA.stateMu.Lock()
-	daemonA.session.User = owner
-	daemonA.stateMu.Unlock()
-	daemonB.stateMu.Lock()
-	daemonB.session.User = owner
-	daemonB.stateMu.Unlock()
+	owner := proto.UserInfo{ID: "user-hot-migrate", Username: "migrator", Role: proto.RoleUser}
+	daemonA.SetOwnerUserForTest(owner)
+	daemonB.SetOwnerUserForTest(owner)
 	enableHostPTYOnDaemon(t, sockB)
 
 	var relayedPackets atomic.Int64
@@ -186,120 +151,52 @@ func TestPersistentPTYHotMigratesFromRelayToDirectWithoutDroppingShell(t *testin
 	time.Sleep(80 * time.Millisecond)
 
 	daemonB.UpsertPeer(proto.NodeInfo{
-		ID:          daemonA.SelfNodeID(),
-		OwnerUserID: owner.ID,
-		Name:        "migrate-peer-a",
-		PublicKey:   daemonA.SelfPublicKeyBase64(),
-		NATType:     proto.NATHardSymmetric,
-		Online:      true,
+		ID: daemonA.SelfNodeID(), OwnerUserID: owner.ID, Name: "migrate-peer-a",
+		PublicKey: daemonA.SelfPublicKeyBase64(), NATType: proto.NATHardSymmetric, Online: true,
 	})
 	daemonA.UpsertPeer(proto.NodeInfo{
-		ID:           daemonB.SelfNodeID(),
-		OwnerUserID:  owner.ID,
-		Name:         "migrate-peer-b",
-		PublicKey:    daemonB.SelfPublicKeyBase64(),
-		NATType:      proto.NATHardSymmetric,
-		Online:       true,
+		ID: daemonB.SelfNodeID(), OwnerUserID: owner.ID, Name: "migrate-peer-b",
+		PublicKey: daemonB.SelfPublicKeyBase64(), NATType: proto.NATHardSymmetric, Online: true,
 		AllowHostPTY: true,
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("os.Pipe: %v", err)
+	peerID := daemonB.SelfNodeID()
+	stream := openNetdPeerPTY(t, ctx, daemonA, peerID)
+	start := nextConnPeerPTYRoute(t, stream, peerID)
+	if start.Kind != proto.RouteMeshRelay {
+		t.Fatalf("initial PTY route = %+v, want relay", start)
 	}
-	defer inR.Close()
-	defer inW.Close()
-
-	var outBuf syncBuffer
-	doneCh := make(chan struct {
-		code int
-		err  error
-	}, 1)
-
-	go func() {
-		code, rerr := RunAttachPTYWithSession(ctx, sockA, daemonB.SelfNodeID(), "hot-migrate-session-1", inR, &outBuf)
-		doneCh <- struct {
-			code int
-			err  error
-		}{code: code, err: rerr}
-	}()
-
-	// Write a command over the REAL LinkRelay PTY stream and verify execution
-	time.Sleep(400 * time.Millisecond)
+	fw := frame.NewWriter(stream)
 	beforeCmd := "export MIGRATE_GUARD=SHELL_SURVIVED_HOT_SWITCH; printf 'BEFORE_%s\\n' 'MIGRATE_TOKEN'\n"
 	afterCmd := "printf 'AFTER_%s\\n' \"$MIGRATE_GUARD\" && exit 0\n"
 	if runtime.GOOS == "windows" {
 		beforeCmd = "$env:MIGRATE_GUARD='SHELL_SURVIVED_HOT_SWITCH'; Write-Output ('BEFORE_' + 'MIGRATE_TOKEN')\r\n"
 		afterCmd = "Write-Output ('AFTER_' + $env:MIGRATE_GUARD); exit 0\r\n"
 	}
-	_, _ = inW.Write([]byte(beforeCmd))
-	waitForOutputOrDone(t, &outBuf, doneCh, "BEFORE_MIGRATE_TOKEN", 8*time.Second)
-	if lt, _ := daemonA.ActivePeerLink(daemonB.SelfNodeID()); lt != proto.LinkRelay {
-		t.Fatalf("expected active link to be LinkRelay before upgrade, got %s", lt)
+	if err := fw.WriteData([]byte(beforeCmd)); err != nil {
+		t.Fatalf("write relay PTY input: %v", err)
 	}
+	waitConnPeerPTYOutput(t, stream, "BEFORE_MIGRATE_TOKEN")
 	if relayedPackets.Load() == 0 {
-		t.Fatalf("expected initial PTY traffic to traverse relay server")
+		t.Fatal("no traffic reached the relay server")
 	}
 
-	// Now promote peer B from LinkRelay -> LinkDirect on Daemon A!
-	// This must trigger PTYFrameMigrate -> 0ms reattach onto LinkDirect without killing the shell or losing MIGRATE_GUARD!
 	addrB := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: daemonB.UDPPort()}
-	daemonA.tryUpgradeToDirect(ctx, daemonB.SelfNodeID(), addrB)
-	if lt, _ := daemonA.ActivePeerLink(daemonB.SelfNodeID()); lt != proto.LinkDirect {
-		t.Fatalf("expected active link to become LinkDirect after upgrade, got %s", lt)
+	daemonA.tryUpgradeToDirect(ctx, peerID, addrB)
+	if lt, _ := daemonA.ActivePeerLink(peerID); lt != proto.LinkDirect {
+		t.Fatalf("active Mesh link = %s after upgrade, want direct", lt)
+	}
+	upgraded := nextConnPeerPTYRoute(t, stream, peerID)
+	if upgraded.Kind != proto.RouteMeshDirect && upgraded.Kind != proto.RouteLAN {
+		t.Fatalf("updated PTY route = %+v, want direct Mesh or LAN", upgraded)
 	}
 
-	// Give the 0ms hot-migration a moment to reattach onto LinkDirect, then verify the SAME shell & env var survived!
-	time.Sleep(300 * time.Millisecond)
-	_, _ = inW.Write([]byte(afterCmd))
-	waitForOutputOrDone(t, &outBuf, doneCh, "AFTER_SHELL_SURVIVED_HOT_SWITCH", 8*time.Second)
-
-	select {
-	case res := <-doneCh:
-		if res.err != nil || res.code != 0 {
-			t.Fatalf("expected clean exit 0 after hot migration, got code=%d err=%v out=%q", res.code, res.err, outBuf.String())
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for migrated PTY to exit; output=%q", outBuf.String())
+	if err := fw.WriteData([]byte(afterCmd)); err != nil {
+		t.Fatalf("write direct PTY input: %v", err)
 	}
-}
-
-type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *syncBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *syncBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-func waitForOutputOrDone(t *testing.T, buf *syncBuffer, doneCh <-chan struct {
-	code int
-	err  error
-}, substr string, timeout time.Duration) {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if strings.Contains(buf.String(), substr) {
-			return
-		}
-		select {
-		case res := <-doneCh:
-			t.Fatalf("PTY attach exited early (code=%d err=%v) before seeing %q; output=%q", res.code, res.err, substr, buf.String())
-		default:
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %q in PTY output: %q", substr, buf.String())
+	waitConnPeerPTYOutput(t, stream, "AFTER_SHELL_SURVIVED_HOT_SWITCH")
+	assertConnPeerPTYExit(t, stream, 0)
 }

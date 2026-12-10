@@ -162,7 +162,7 @@ func (m *resumableSessionManager) lookupExisting(
 		return nil, nil
 	}
 	if subtle.ConstantTimeCompare(existing.ownerPub, callerPub) != 1 {
-		return nil, errors.New("resumable stream session belongs to a different peer identity")
+		return nil, proto.PeerDenial{DenyReason: proto.DenyNotPermitted}
 	}
 	if existing.kind != kind {
 		return nil, errors.New("resumable stream kind mismatch")
@@ -194,7 +194,7 @@ func (m *resumableSessionManager) registerNew(
 		m.mu.Unlock()
 		_ = backend.Close()
 		if subtle.ConstantTimeCompare(existing.ownerPub, callerPub) != 1 {
-			return nil, errors.New("resumable stream session belongs to a different peer identity")
+			return nil, proto.PeerDenial{DenyReason: proto.DenyNotPermitted}
 		}
 		return existing, nil
 	}

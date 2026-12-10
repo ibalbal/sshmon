@@ -16,8 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"sshmon/mesh/proto"
+
+	"github.com/gorilla/websocket"
 )
 
 func newTestMagicSock(t *testing.T, nodeID string) *MagicSock {

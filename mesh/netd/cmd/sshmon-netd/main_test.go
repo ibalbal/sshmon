@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveDarwinControlSocketPathBoundaries(t *testing.T) {
@@ -49,5 +56,84 @@ func TestResolveDarwinControlSocketPathBoundaries(t *testing.T) {
 	// Embedded NUL byte must be rejected and fall back to /tmp/at-<uid>/c.sock.
 	if gotNul := resolveDarwinControlSocketPath("/Users/bad\x00user", 501); gotNul != "/tmp/at-501/c.sock" {
 		t.Fatalf("NUL byte home dir must fall back to /tmp/at-501/c.sock, got %q", gotNul)
+	}
+}
+
+func TestStandaloneDirectDialRemoved(t *testing.T) {
+	const child = "AIRTTY_TEST_STANDALONE_DIRECT_DIAL"
+	if os.Getenv(child) == "true" {
+		os.Args = []string{os.Args[0], "direct-dial", "--target", "invalid-address"}
+		main()
+		return
+	}
+
+	for _, test := range []struct{ name, helperToken string }{
+		{name: "without helper token"},
+		{name: "with helper token", helperToken: "fixture-token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestStandaloneDirectDialRemoved$")
+			cmd.Env = append(os.Environ(), child+"=true", "AIRTTY_HELPER_TOKEN="+test.helperToken, "AIRTTY_CONTROL_SOCKET=")
+			output, err := cmd.CombinedOutput()
+			var status *exec.ExitError
+			if !errors.As(err, &status) || status.ExitCode() != 2 ||
+				!strings.Contains(string(output), `unknown subcommand "direct-dial"`) {
+				t.Fatalf("standalone direct-dial = %v, output %q", err, output)
+			}
+		})
+	}
+}
+
+func TestStreamMetricsLocal(t *testing.T) {
+	const childMode = "AIRTTY_TEST_LOCAL_METRICS_MODE"
+	if mode := os.Getenv(childMode); mode != "" {
+		os.Args = []string{os.Args[0], "stream-metrics", "--local", "--mode", mode}
+		main()
+		return
+	}
+
+	for _, test := range []struct{ mode, firstKind string }{
+		{mode: "basic", firstKind: "basic"},
+		{mode: "slow", firstKind: "volumes"},
+	} {
+		t.Run(test.mode, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStreamMetricsLocal$")
+			cmd.Env = append(os.Environ(), childMode+"="+test.mode, "AIRTTY_HELPER_TOKEN=")
+			cmd.Stderr = os.Stderr
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				cancel()
+				_ = cmd.Wait()
+			}()
+
+			line, err := bufio.NewReader(stdout).ReadString('\n')
+			raw, hasPrefix := strings.CutPrefix(line, "SM2\t")
+			if err != nil || !hasPrefix {
+				t.Fatalf("local metrics line = %q, err = %v", line, err)
+			}
+			var metrics struct {
+				Kind      string   `json:"kind"`
+				Sequence  *int64   `json:"sequence"`
+				Uptime    *float64 `json:"uptime"`
+				BootID    string   `json:"bootID"`
+				CoreCount int      `json:"coreCount"`
+			}
+			if err := json.Unmarshal([]byte(raw), &metrics); err != nil {
+				t.Fatalf("decode local metrics: %v", err)
+			}
+			if metrics.Kind != test.firstKind || metrics.Sequence == nil || *metrics.Sequence != 0 ||
+				metrics.Uptime == nil || *metrics.Uptime < 0 || metrics.BootID == "" ||
+				(test.mode == "basic" && metrics.CoreCount <= 0) {
+				t.Fatalf("unexpected first %s metrics frame: %s", test.mode, raw)
+			}
+		})
 	}
 }

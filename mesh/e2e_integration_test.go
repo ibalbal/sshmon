@@ -5,17 +5,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"sshmon/mesh/conn"
+	"sshmon/mesh/connsvc"
+	"sshmon/mesh/frame"
+	"sshmon/mesh/internal/testkit"
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/server"
@@ -83,14 +89,69 @@ func findLocalNonLoopbackIPv4() string {
 }
 
 func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
+	serverURL, startPeer := startE2ESystem(t)
+	daemonA, sockA, cliA := startPeer("macA")
+	_, _, cliB := startPeer("macB")
+	_, sockC, cliC := startPeer("macC")
+
+	var statusB proto.DaemonStatus
+	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/auth/register", map[string]string{
+		"serverUrl":  serverURL,
+		"username":   "alice",
+		"password":   "AliceStrong#2026",
+		"deviceName": "Alice-Office-Mac",
+	}, &statusB); code != http.StatusOK {
+		t.Fatalf("register alice on macB failed: %d", code)
+	}
+	nodeBID := statusB.SelfNodeID
+	if nodeBID == "" {
+		t.Fatal("expected non-empty SelfNodeID on macB")
+	}
+
+	lanTarget := startE2ELANServer(t)
+	var allowedRules []string
+	if lanTarget != "" {
+		allowedRules = []string{lanTarget}
+	}
+	if code := doUnixJSON(t, cliB, http.MethodPut, "/v1/self-policy", proto.NodeSelfPolicy{
+		AllowHostMetrics: true,
+		AllowHostPTY:     true,
+		ActAsConnector:   true,
+		SubnetPolicy: proto.SubnetPolicy{
+			Mode:         proto.SubnetCustomList,
+			AllowedRules: allowedRules,
+		},
+	}, &statusB); code != http.StatusOK {
+		t.Fatalf("update macB self-policy failed: %d", code)
+	}
+
+	if code := doUnixJSON(t, cliA, http.MethodPost, "/v1/auth/login", map[string]string{
+		"serverUrl":  serverURL,
+		"username":   "alice",
+		"password":   "AliceStrong#2026",
+		"deviceName": "Alice-Home-MacBook",
+	}, nil); code != http.StatusOK {
+		t.Fatalf("login alice on macA failed: %d", code)
+	}
+	assertE2EPeerReachable(t, cliA, nodeBID)
+
+	metrics, reader, _ := openE2EPeerStream(t, cliA, sockA, nodeBID, conn.StreamKindMonitor)
+	readE2EPeerMonitor(t, reader, nodeBID)
+	_ = metrics.Close()
+
+	testE2ESubnetDial(t, daemonA, nodeBID, lanTarget)
+	testE2ECrossAccountShare(t, cliB, cliC, sockC, nodeBID, serverURL)
+}
+
+func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, string, *http.Client)) {
+	t.Helper()
 	// Use /tmp short directory so Unix domain socket paths stay well under macOS 104-byte sun_path limit.
 	shortTmp, err := os.MkdirTemp("/tmp", "sm-e2e-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(shortTmp)
+	t.Cleanup(func() { _ = os.RemoveAll(shortTmp) })
 
-	// 1. Boot REAL sshmon-server (SQLite WAL + Dual STUN + WSS Signal + Zero-Knowledge Relay)
 	srv, err := server.New(server.Config{
 		DBDriver:  "sqlite",
 		DBDSN:     filepath.Join(shortTmp, "server.db"),
@@ -100,15 +161,16 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 
 	httpSrv := httptest.NewServer(srv.Handler())
-	defer httpSrv.Close()
+	t.Cleanup(httpSrv.Close)
 
 	stun1 := fmt.Sprintf("127.0.0.1:%d", srv.STUNPort1())
 	stun2 := fmt.Sprintf("127.0.0.1:%d", srv.STUNPort2())
 
 	startPeer := func(name string) (*netd.Daemon, string, *http.Client) {
+		t.Helper()
 		stateDir := filepath.Join(shortTmp, name+"-state")
 		sock := filepath.Join(shortTmp, name+".sock")
 		d, err := netd.NewDaemon(netd.Config{
@@ -122,82 +184,45 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewDaemon(%s): %v", name, err)
 		}
+		t.Cleanup(func() { _ = d.Close() })
 		if err := d.Start(); err != nil {
 			t.Fatalf("Start(%s): %v", name, err)
 		}
-		t.Cleanup(func() { _ = d.Close() })
 		return d, sock, unixHTTPClient(sock)
 	}
+	return httpSrv.URL, startPeer
+}
 
-	_, sockA, cliA := startPeer("macA")
-	_, _, cliB := startPeer("macB")
-	_, sockC, cliC := startPeer("macC")
-
-	// 2. Register Alice on MacB and login Alice on MacA
-	var statusB proto.DaemonStatus
-	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/auth/register", map[string]string{
-		"serverUrl":  httpSrv.URL,
-		"username":   "alice",
-		"password":   "AliceStrong#2026",
-		"deviceName": "Alice-Office-Mac",
-	}, &statusB); code != http.StatusOK {
-		t.Fatalf("register alice on macB failed: %d", code)
-	}
-	nodeBID := statusB.SelfNodeID
-	if nodeBID == "" {
-		t.Fatal("expected non-empty SelfNodeID on macB")
-	}
-
-	// Start a mock internal LAN TCP server if this machine has a non-loopback IPv4
+func startE2ELANServer(t *testing.T) string {
+	t.Helper()
 	lanIP := findLocalNonLoopbackIPv4()
-	var lanTarget string
-	var allowedRules []string
-	if lanIP != "" {
-		ln, err := net.Listen("tcp", net.JoinHostPort(lanIP, "0"))
-		if err == nil {
-			defer ln.Close()
-			lanTarget = ln.Addr().String()
-			allowedRules = append(allowedRules, lanTarget)
+	if lanIP == "" {
+		return ""
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(lanIP, "0"))
+	if err != nil {
+		return ""
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
 			go func() {
-				for {
-					c, err := ln.Accept()
-					if err != nil {
-						return
-					}
-					go func(conn net.Conn) {
-						defer conn.Close()
-						_, _ = conn.Write([]byte("SSH-2.0-InnerLANMock\r\n"))
-						_, _ = io.Copy(conn, conn)
-					}(c)
-				}
+				defer c.Close()
+				_, _ = c.Write([]byte("SSH-2.0-InnerLANMock\r\n"))
+				_, _ = io.Copy(c, c)
 			}()
 		}
-	}
+	}()
+	return ln.Addr().String()
+}
 
-	// Enable Host Metrics + Host PTY + Subnet Connector on MacB
-	if code := doUnixJSON(t, cliB, http.MethodPut, "/v1/self-policy", proto.NodeSelfPolicy{
-		AllowHostMetrics: true,
-		AllowHostPTY:     true,
-		ActAsConnector:   true,
-		SubnetPolicy: proto.SubnetPolicy{
-			Mode:         proto.SubnetCustomList,
-			AllowedRules: allowedRules,
-		},
-	}, &statusB); code != http.StatusOK {
-		t.Fatalf("update macB self-policy failed: %d", code)
-	}
-
+func assertE2EPeerReachable(t *testing.T, cliA *http.Client, nodeBID string) {
+	t.Helper()
 	var statusA proto.DaemonStatus
-	if code := doUnixJSON(t, cliA, http.MethodPost, "/v1/auth/login", map[string]string{
-		"serverUrl":  httpSrv.URL,
-		"username":   "alice",
-		"password":   "AliceStrong#2026",
-		"deviceName": "Alice-Home-MacBook",
-	}, &statusA); code != http.StatusOK {
-		t.Fatalf("login alice on macA failed: %d", code)
-	}
-
-	// Wait until MacA sees MacB online via real WebSocket signaling
 	deadline := time.Now().Add(5 * time.Second)
 	seenB := false
 	for time.Now().Before(deadline) {
@@ -217,7 +242,6 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 		t.Fatalf("macA did not discover online macB (%s); peers=%+v", nodeBID, statusA.Peers)
 	}
 
-	// 3. Ping MacB from MacA and verify connection succeeds
 	var pingRes proto.PeerRuntimeStatus
 	if code := doUnixJSON(t, cliA, http.MethodPost, "/v1/peers/ping", map[string]string{
 		"nodeId": nodeBID,
@@ -227,55 +251,80 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	if pingRes.LinkType != proto.LinkDirect && pingRes.LinkType != proto.LinkRelay {
 		t.Fatalf("unexpected linkType: %s", pingRes.LinkType)
 	}
+}
 
-	// 4. Stream real SM2 metrics from MacB to MacA (without sshd!)
-	mCtx, mCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	pr, pw := io.Pipe()
-	go func() {
-		_ = netd.RunStreamMetrics(mCtx, sockA, nodeBID, pw)
-		_ = pw.Close()
-	}()
-	scanner := bufio.NewScanner(pr)
-	scanner.Buffer(make([]byte, 64*1024), 512*1024)
-	if !scanner.Scan() {
-		mCancel()
-		t.Fatalf("expected SM2 metrics frame from MacB, scan err=%v", scanner.Err())
-	}
-	firstLine := scanner.Text()
-	mCancel()
-	if !strings.HasPrefix(firstLine, "SM2\t{") {
-		t.Fatalf("unexpected metrics frame format: %s", firstLine)
+func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, nodeBID, serverURL string) {
+	t.Helper()
+	if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/auth/register", map[string]string{
+		"serverUrl":  serverURL,
+		"username":   "bob",
+		"password":   "BobStrong#2026",
+		"deviceName": "Bob-MacBook-Air",
+	}, nil); code != http.StatusOK {
+		t.Fatalf("register bob on macC failed: %d", code)
 	}
 
-	// 5. Verify loopback 127.0.0.1 is ALWAYS blocked via SUBNET_TCP, while allowed LAN IP works!
-	var dummyOut bytes.Buffer
-	if err := netd.RunDialTCP(context.Background(), sockA, nodeBID, "127.0.0.1:22", strings.NewReader(""), &dummyOut); err == nil {
-		t.Fatal("expected 127.0.0.1 loopback target via SUBNET_TCP to be strictly rejected!")
-	}
-	if lanTarget != "" {
-		tCtx, tCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		inR, inW := io.Pipe()
-		outR, outW := io.Pipe()
-		errCh := make(chan error, 1)
-		go func() {
-			errCh <- netd.RunDialTCP(tCtx, sockA, nodeBID, lanTarget, inR, outW)
-			_ = outW.Close()
-		}()
-		banner, err := bufio.NewReader(outR).ReadString('\n')
-		_ = inW.Close()
-		tCancel()
-		if err != nil || !strings.Contains(banner, "SSH-2.0-InnerLANMock") {
-			t.Fatalf("expected SSH banner via SUBNET_TCP (%s), got %q err=%v", lanTarget, banner, err)
+	monitorRevoked := t.Run("RevokeMonitor", func(t *testing.T) {
+		shareID := redeemE2EShare(t, cliB, cliC, nodeBID, serverURL, conn.StreamKindMonitor)
+		events := openE2EStateEvents(t, cliC)
+		metrics, reader, monitorID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindMonitor)
+		metricsScan := readE2EPeerMonitor(t, reader, nodeBID)
+		assertE2EState(t, events, monitorID, conn.SessionStateConnecting)
+		assertE2EState(t, events, monitorID, conn.SessionStateConnected)
+
+		pty, ptyReader, deniedID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindPTY)
+		_, _, err := frame.Read(ptyReader)
+		_ = pty.Close()
+		if !errors.Is(err, io.EOF) {
+			t.Fatalf("metrics-only grant should end the PTY stream before its first frame, got %v", err)
 		}
-	}
+		assertE2EState(t, events, deniedID, conn.SessionStateConnecting)
+		assertE2EPolicyClosed(t, events, deniedID, proto.DenyNotPermitted)
 
-	// 6. Cross-Account Share Code + MaxUses=1 + HostPTY=false + Live Revocation!
+		// Confirm the monitor remains active after the PTY denial, before revoking its grant.
+		readE2EPeerMetric(t, metricsScan)
+		assertE2ERevocation(t, cliB, shareID, metrics, reader, events, monitorID, false)
+		// The owner resets the stream immediately. The grantee's directory updates via signaling.
+		testkit.WaitForCondition(t, 3*time.Second, "revoked peer removed from grantee directory", func() bool {
+			var status proto.DaemonStatus
+			if code := doUnixJSON(t, cliC, http.MethodGet, "/v1/status", nil, &status); code != http.StatusOK {
+				t.Fatalf("get grantee status: HTTP %d", code)
+			}
+			for _, peer := range status.Peers {
+				if peer.Node.ID == nodeBID {
+					return false
+				}
+			}
+			return true
+		})
+		request := conn.TicketRequest{Target: conn.Target{PeerNodeID: nodeBID, PeerService: proto.PeerServicePeer}, Kind: conn.StreamKindMonitor}
+		if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/conn/ticket", request, nil); code != http.StatusBadGateway {
+			t.Fatalf("expected the revoked peer to be unavailable for a new monitor ticket, got HTTP %d", code)
+		}
+	})
+	if !monitorRevoked {
+		return
+	}
+	t.Run("RevokePTY", func(t *testing.T) {
+		configureE2EPTYShell(t)
+		shareID := redeemE2EShare(t, cliB, cliC, nodeBID, serverURL, conn.StreamKindPTY)
+		events := openE2EStateEvents(t, cliC)
+		pty, reader, sessionID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindPTY)
+		assertE2EState(t, events, sessionID, conn.SessionStateConnecting)
+		assertE2EState(t, events, sessionID, conn.SessionStateConnected)
+		verifyE2EPTYShell(t, pty, reader)
+		assertE2ERevocation(t, cliB, shareID, pty, reader, events, sessionID, true)
+	})
+}
+
+func redeemE2EShare(t *testing.T, cliB, cliC *http.Client, nodeBID, serverURL string, kind conn.StreamKind) string {
+	t.Helper()
 	var shareInfo proto.ShareCodeInfo
 	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/shares", proto.CreateShareRequest{
 		NodeID:           nodeBID,
-		Note:             "Share metrics only to Bob",
-		AllowHostMetrics: true,
-		AllowHostPTY:     false,
+		Note:             "Share " + string(kind) + " with Bob",
+		AllowHostMetrics: kind == conn.StreamKindMonitor,
+		AllowHostPTY:     kind == conn.StreamKindPTY,
 		SubnetPolicy:     proto.SubnetPolicy{Mode: proto.SubnetNone},
 		MaxUses:          1,
 		ExpiresInSeconds: 3600,
@@ -285,78 +334,229 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	if !strings.HasPrefix(shareInfo.Code, proto.ShareCodePrefix) {
 		t.Fatalf("expected %sXXXX-XXXX share code, got %q", proto.ShareCodePrefix, shareInfo.Code)
 	}
-
-	// Register Bob on MacC and redeem Alice's share code!
-	var statusC proto.DaemonStatus
-	if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/auth/register", map[string]string{
-		"serverUrl":  httpSrv.URL,
-		"username":   "bob",
-		"password":   "BobStrong#2026",
-		"deviceName": "Bob-MacBook-Air",
-	}, &statusC); code != http.StatusOK {
-		t.Fatalf("register bob on macC failed: %d", code)
-	}
-
-	var grantInfo proto.ShareGrantInfo
 	if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/shares/redeem", map[string]string{
-		"serverUrl": httpSrv.URL,
+		"serverUrl": serverURL,
 		"code":      shareInfo.Code,
-	}, &grantInfo); code != http.StatusOK {
+	}, nil); code != http.StatusOK {
 		t.Fatalf("bob redeem share code failed: %d", code)
 	}
-
-	// Refresh peers on MacC and verify Bob can stream metrics from Alice's MacB...
-	_ = doUnixJSON(t, cliC, http.MethodPost, "/v1/peers/refresh", nil, &statusC)
-	bCtx, bCancel := context.WithTimeout(context.Background(), 6*time.Second)
-	bPR, bPW := io.Pipe()
-	streamErrCh := make(chan error, 1)
-	go func() {
-		streamErrCh <- netd.RunStreamMetrics(bCtx, sockC, nodeBID, bPW)
-		_ = bPW.Close()
-	}()
-	bScan := bufio.NewScanner(bPR)
-	bScan.Buffer(make([]byte, 64*1024), 512*1024)
-	if !bScan.Scan() || !strings.HasPrefix(bScan.Text(), "SM2\t{") {
-		bCancel()
-		t.Fatalf("expected Bob to receive SM2 metrics from Alice's shared MacB, err=%v", bScan.Err())
+	if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/peers/refresh", nil, nil); code != http.StatusOK {
+		t.Fatalf("refresh shared peer on macC failed: %d", code)
 	}
+	return shareInfo.ID
+}
 
-	// ...while Bob MUST be denied interactive PTY on Alice's MacB (AllowHostPTY=false)!
-	ptyInR, ptyInW, err := os.Pipe()
-	if err != nil {
-		bCancel()
+const e2ePTYReadyPrompt = "airtty-e2e-ready> "
+
+func configureE2EPTYShell(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	shell, startup := filepath.Join(dir, "shell"), filepath.Join(dir, "sh-env")
+	// Start a real interactive shell without the machine's login profile.
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nexec /bin/sh -i\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = ptyInW.WriteString("exit\n")
-	_ = ptyInW.Close()
-	ptyCode, ptyErr := netd.RunAttachPTY(context.Background(), sockC, nodeBID, ptyInR, &dummyOut)
-	_ = ptyInR.Close()
-	if ptyErr == nil && ptyCode == 0 {
-		bCancel()
-		t.Fatal("expected Bob's PEER_PTY attempt to be rejected because AllowHostPTY=false!")
+	if err := os.WriteFile(startup, []byte("PS1='"+e2ePTYReadyPrompt+"'\n"), 0600); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("ENV", startup)
+}
 
-	// 7. Alice revokes the Share Code -> MacB receives live grant_revoked via WSS and terminates Bob's active stream!
-	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/shares/revoke", map[string]string{
-		"shareId": shareInfo.ID,
+func verifyE2EPTYShell(t *testing.T, wire net.Conn, reader io.Reader) {
+	t.Helper()
+	waitE2EPTYMarker(t, reader, e2ePTYReadyPrompt)
+	if err := frame.NewWriter(wire).WriteData([]byte(testkit.StepOneCmd())); err != nil {
+		t.Fatalf("write to shared shell: %v", err)
+	}
+	waitE2EPTYMarker(t, reader, "STEP_OK_ONE")
+}
+
+func waitE2EPTYMarker(t *testing.T, reader io.Reader, marker string) {
+	t.Helper()
+	var output bytes.Buffer
+	for {
+		kind, payload, err := frame.Read(reader)
+		if err != nil || kind == proto.PTYFrameExit {
+			t.Fatalf("shared shell ended before printing %q: output=%q frame=%d err=%v", marker, output.String(), kind, err)
+		}
+		if kind == proto.PTYFrameData {
+			output.Write(payload)
+			if strings.Contains(output.String(), marker) {
+				return
+			}
+		}
+	}
+}
+
+func assertE2ERevocation(t *testing.T, owner *http.Client, shareID string, wire net.Conn, reader io.Reader, events *bufio.Scanner, sessionID string, requireTime bool) {
+	t.Helper()
+	started := time.Now()
+	if code := doUnixJSON(t, owner, http.MethodPost, "/v1/shares/revoke", map[string]string{
+		"shareId": shareID,
 	}, nil); code != http.StatusOK {
-		bCancel()
 		t.Fatalf("revoke share on macB failed: %d", code)
 	}
-
-	// Drain bScan until EOF (must close promptly without waiting for 6s timeout!)
-	revokedDone := make(chan struct{})
-	go func() {
-		for bScan.Scan() {
-		}
-		close(revokedDone)
-	}()
-	select {
-	case <-revokedDone:
-		// Stream terminated promptly upon live revocation!
-	case <-time.After(3 * time.Second):
-		bCancel()
-		t.Fatal("expected active shared stream to terminate promptly after share revocation!")
+	if err := wire.SetReadDeadline(started.Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	bCancel()
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		t.Fatalf("expected revoked stream %s to reach EOF within 3 seconds: %v", sessionID, err)
+	}
+	denial := assertE2EPolicyClosed(t, events, sessionID, proto.DenyRevoked)
+	if requireTime && (denial.Detail == nil || denial.Detail.RevokedAt == nil ||
+		denial.Detail.RevokedAt.Before(started.Truncate(time.Second)) || denial.Detail.RevokedAt.After(time.Now())) {
+		t.Fatalf("expected PTY revoke time between %s and now, got %+v", started, denial.Detail)
+	}
+}
+
+func openE2EStateEvents(t *testing.T, client *http.Client) *bufio.Scanner {
+	t.Helper()
+	resp, err := client.Get("http://unix/v1/conn/events")
+	if err != nil {
+		t.Fatalf("open connection SSE: %v", err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+		t.Fatalf("unexpected connection SSE response: %s, Content-Type %q", resp.Status, resp.Header.Get("Content-Type"))
+	}
+	return bufio.NewScanner(resp.Body)
+}
+
+func assertE2EPolicyClosed(t *testing.T, events *bufio.Scanner, sessionID string, reason proto.DenyReason) *conn.APIError {
+	t.Helper()
+	failure := assertE2EState(t, events, sessionID, conn.SessionStateFailed)
+	if failure.Error == nil || failure.Error.Code != conn.ErrCodePolicyDenied || failure.Error.Retryable || failure.Error.Stage != conn.StageRoute || failure.Error.Reason != reason {
+		t.Fatalf("session %s failure = %+v, want non-retryable policyDenied/%s at route stage", sessionID, failure.Error, reason)
+	}
+	assertE2EState(t, events, sessionID, conn.SessionStateClosed)
+	return failure.Error
+}
+
+func assertE2EState(t *testing.T, events *bufio.Scanner, sessionID string, want conn.SessionState) conn.StateEvent {
+	t.Helper()
+	for events.Scan() {
+		if events.Text() != "event: "+string(conn.SSEEventState) {
+			continue
+		}
+		if !events.Scan() {
+			t.Fatalf("missing state event data: %v", events.Err())
+		}
+		data, ok := strings.CutPrefix(events.Text(), "data: ")
+		var event conn.StateEvent
+		if !ok || json.Unmarshal([]byte(data), &event) != nil {
+			t.Fatalf("invalid state event data: %q", events.Text())
+		}
+		if event.SessionID != sessionID {
+			continue
+		}
+		if event.State != want {
+			t.Fatalf("session %s state = %s, want %s (error: %+v)", sessionID, event.State, want, event.Error)
+		}
+		return event
+	}
+	t.Fatalf("session %s did not emit state %s: %v", sessionID, want, events.Err())
+	return conn.StateEvent{}
+}
+
+func testE2ESubnetDial(t *testing.T, daemon *netd.Daemon, peerID, lanTarget string) {
+	t.Helper()
+	hooks := netd.ConnServiceHooks(func() (*netd.Daemon, error) { return daemon, nil }, connsvc.Hooks{})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	loopback, err := hooks.DialPeerSubnet(ctx, peerID, "127.0.0.1:22")
+	if err == nil {
+		_ = loopback.Close()
+		t.Fatal("expected a loopback target via SUBNET_TCP to be rejected")
+	}
+	if lanTarget == "" {
+		return
+	}
+	lan, err := hooks.DialPeerSubnet(ctx, peerID, lanTarget)
+	if err != nil {
+		t.Fatalf("dial LAN target through Mesh: %v", err)
+	}
+	defer lan.Close()
+	deadline, _ := ctx.Deadline()
+	if err := lan.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
+	}
+	banner, err := bufio.NewReader(lan).ReadString('\n')
+	if err != nil || banner != "SSH-2.0-InnerLANMock\r\n" {
+		t.Fatalf("expected SSH banner via SUBNET_TCP (%s), got %q err=%v", lanTarget, banner, err)
+	}
+}
+
+func openE2EPeerStream(t *testing.T, cli *http.Client, socket, peerID string, kind conn.StreamKind) (net.Conn, *bufio.Reader, string) {
+	t.Helper()
+	var ticket conn.TicketResponse
+	request := conn.TicketRequest{Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer}, Kind: kind}
+	if status := doUnixJSON(t, cli, http.MethodPost, "/v1/conn/ticket", request, &ticket); status != http.StatusOK {
+		t.Fatalf("issue peer %s ticket: HTTP %d", kind, status)
+	}
+	path := "/v1/conn/stream/" + string(kind) + "?ticket=" + url.QueryEscape(ticket.Ticket)
+	req, err := http.NewRequest(http.MethodGet, "http://unix"+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "sshmon-bridge")
+	wire, err := net.DialTimeout("unix", socket, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wire.Close() })
+	if err := wire.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := req.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(wire)
+	resp, err := http.ReadResponse(reader, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		_ = resp.Body.Close()
+		t.Fatalf("upgrade peer %s stream: %s", kind, resp.Status)
+	}
+	return wire, reader, ticket.SessionID
+}
+
+func readE2EPeerMonitor(t *testing.T, reader io.Reader, peerID string) *bufio.Scanner {
+	t.Helper()
+	scanner := bufio.NewScanner(reader)
+	scanner.Buffer(make([]byte, 64*1024), 512*1024)
+	if !scanner.Scan() {
+		t.Fatalf("expected SM2 route line, err=%v", scanner.Err())
+	}
+	line, ok := strings.CutPrefix(scanner.Text(), "SM2\t")
+	var route conn.MonitorRouteMessage
+	if !ok || json.Unmarshal([]byte(line), &route) != nil || route.Kind != conn.MonitorKindRoute ||
+		route.Route.Engine != proto.EngineNetd || route.Route.PeerService != proto.PeerServicePeer ||
+		len(route.Route.Via) == 0 || route.Route.Via[len(route.Route.Via)-1] != peerID {
+		t.Fatalf("unexpected monitor route line: %s", scanner.Text())
+	}
+	readE2EPeerMetric(t, scanner)
+	return scanner
+}
+
+func readE2EPeerMetric(t *testing.T, scanner *bufio.Scanner) {
+	t.Helper()
+	for scanner.Scan() {
+		line, ok := strings.CutPrefix(scanner.Text(), "SM2\t")
+		var metrics netd.SM2RawFrame
+		if !ok || json.Unmarshal([]byte(line), &metrics) != nil || metrics.Kind == "" {
+			t.Fatalf("unexpected metrics line: %s", scanner.Text())
+		}
+		if metrics.Kind == conn.MonitorKindRoute {
+			continue
+		}
+		if metrics.BootID == "" {
+			t.Fatalf("missing bootID in metrics line: %s", scanner.Text())
+		}
+		return
+	}
+	t.Fatalf("expected SM2 metrics from peer, err=%v", scanner.Err())
 }

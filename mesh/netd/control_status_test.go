@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sshmon/mesh/internal/testkit"
+	"sshmon/mesh/ptyhost"
 	"testing"
 )
 
@@ -32,18 +34,11 @@ func TestControlStatusIncludesActivePTYCount(t *testing.T) {
 	}
 
 	// 2. Populated ptyManager must report exact active session count alongside DaemonStatus fields.
-	mgr := newPTYSessionManager()
-	mgr.mu.Lock()
-	mgr.sessions["pty-1"] = &managedPTYSession{id: "pty-1"}
-	mgr.sessions["pty-2"] = &managedPTYSession{id: "pty-2"}
-	mgr.mu.Unlock()
+	mgr := ptyhost.NewHost()
+	mgr.InjectForTest(ptyhost.InjectSpec{ID: "pty-1", Handle: testkit.NewFakePTYHandle(), RingCap: 1024})
+	mgr.InjectForTest(ptyhost.InjectSpec{ID: "pty-2", Handle: testkit.NewFakePTYHandle(), RingCap: 1024})
 	d.ptyManager = mgr
-	t.Cleanup(func() {
-		// Prevent d.Close() from trying to terminate synthetic nil-pty entries.
-		mgr.mu.Lock()
-		clear(mgr.sessions)
-		mgr.mu.Unlock()
-	})
+	t.Cleanup(mgr.CloseAll)
 
 	rec2 := httptest.NewRecorder()
 	req2 := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
@@ -80,18 +75,12 @@ func TestControlStatusRejectsNonGET(t *testing.T) {
 
 func TestControlHibernateAndWakeIncludeActivePTYCount(t *testing.T) {
 	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
-	mgr := newPTYSessionManager()
-	mgr.mu.Lock()
-	mgr.sessions["pty-h1"] = &managedPTYSession{id: "pty-h1"}
-	mgr.sessions["pty-h2"] = &managedPTYSession{id: "pty-h2"}
-	mgr.sessions["pty-h3"] = &managedPTYSession{id: "pty-h3"}
-	mgr.mu.Unlock()
+	mgr := ptyhost.NewHost()
+	mgr.InjectForTest(ptyhost.InjectSpec{ID: "pty-h1", Handle: testkit.NewFakePTYHandle(), RingCap: 1024})
+	mgr.InjectForTest(ptyhost.InjectSpec{ID: "pty-h2", Handle: testkit.NewFakePTYHandle(), RingCap: 1024})
+	mgr.InjectForTest(ptyhost.InjectSpec{ID: "pty-h3", Handle: testkit.NewFakePTYHandle(), RingCap: 1024})
 	d.ptyManager = mgr
-	t.Cleanup(func() {
-		mgr.mu.Lock()
-		clear(mgr.sessions)
-		mgr.mu.Unlock()
-	})
+	t.Cleanup(mgr.CloseAll)
 
 	handler := d.ControlHandler()
 	for _, tc := range []struct {

@@ -3,8 +3,6 @@ package netd
 import (
 	"cmp"
 	"context"
-	"errors"
-	"maps"
 	"net"
 	"net/netip"
 	"runtime"
@@ -13,7 +11,6 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
-	"sshmon/mesh/sshcore"
 )
 
 type peerRouteSnapshot struct {
@@ -113,7 +110,10 @@ func (d *Daemon) PeerRouteInfo(peerID string, fallbackLink proto.LinkType) *prot
 	if d == nil {
 		return minimalPeerRouteInfo(pid, fallbackLink)
 	}
-	snap := d.snapshotPeerRoute(pid)
+	return d.peerRouteInfo(pid, fallbackLink, d.snapshotPeerRoute(pid))
+}
+
+func (d *Daemon) peerRouteInfo(pid string, fallbackLink proto.LinkType, snap peerRouteSnapshot) *proto.RouteInfo {
 	link := fallbackLink
 	if snap.hasActiveConn && snap.activeLink != "" && snap.activeLink != proto.LinkDisconnected {
 		link = snap.activeLink
@@ -232,68 +232,33 @@ func udpAddrToCanonicalAddrPort(u *net.UDPAddr) (netip.AddrPort, bool) {
 	return netip.AddrPort{}, false
 }
 
-// ConnPreferences returns global BypassTUN (from netPrefs, single source of truth)
-// combined with persisted per-host BypassOverride values.
-func (d *Daemon) ConnPreferences() conn.Preferences {
-	out := conn.Preferences{PerHost: make(map[string]proto.BypassOverride), BypassTUNSupported: runtime.GOOS != "ios"}
-	if d == nil {
-		return out
-	}
-	d.stateMu.RLock()
-	out.BypassTUN = d.netPrefs.BypassTUN
-	maps.Copy(out.PerHost, d.perHostBypass)
-	d.stateMu.RUnlock()
-	return out
-}
-
-func (d *Daemon) setGlobalBypassTUN(ctx context.Context, nextNet proto.NetPreferences, hasSession bool, stateDir string) error {
-	if hasSession {
-		_, err := d.UpdateNetPreferences(ctx, nextNet)
-		return err
-	}
-	if strings.TrimSpace(stateDir) != "" {
-		if err := saveNetPreferences(stateDir, nextNet); err != nil {
-			return err
-		}
+// UpdateNetPreferences persists the Mesh settings before publishing them. netPrefsUpdateMu
+// serializes Mesh preference writers, so the file write happens outside stateMu.
+func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferences) (proto.DaemonStatus, error) {
+	d.netPrefsUpdateMu.Lock()
+	defer d.netPrefsUpdateMu.Unlock()
+	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
+		return d.BuildStatus(), err
 	}
 	d.stateMu.Lock()
-	d.netPrefs.BypassTUN = nextNet.BypassTUN
+	d.netPrefs = prefs
+	serverURL := d.session.ServerURL
 	d.stateMu.Unlock()
-	return nil
-}
 
-// UpdateConnPreferences persists global BypassTUN (via netPrefs) and per-host bypass overrides.
-// BypassTUNSupported is response-only and ignored on input.
-func (d *Daemon) UpdateConnPreferences(ctx context.Context, prefs conn.Preferences) (conn.Preferences, error) {
-	if d == nil {
-		return d.ConnPreferences(), errors.New("daemon unavailable")
-	}
-	perHost, err := normalizePerHostBypass(prefs.PerHost, true)
-	if err != nil {
-		return d.ConnPreferences(), err
-	}
-	d.stateMu.RLock()
-	nextNet, hasSession, stateDir := d.netPrefs, d.session != nil, d.cfg.StateDir
-	d.stateMu.RUnlock()
-	if nextNet.BypassTUN != prefs.BypassTUN {
-		nextNet.BypassTUN = prefs.BypassTUN
-		if err := d.setGlobalBypassTUN(cmp.Or(ctx, d.ctx, context.Background()), nextNet, hasSession, stateDir); err != nil {
-			return d.ConnPreferences(), err
+	if d.portMapper != nil {
+		d.portMapper.SetEnabled(prefs.EnablePortMap)
+		if prefs.EnablePortMap && !isLoopbackServerURL(serverURL) {
+			go func() {
+				pCtx, cancel := context.WithTimeout(d.ctx, 2*time.Second)
+				_, _ = d.portMapper.ProbeAndMap(pCtx)
+				cancel()
+				d.refreshNATProbeAndBroadcast(d.ctx)
+			}()
+		} else {
+			go d.refreshNATProbeAndBroadcast(d.ctx)
 		}
 	}
-	if err := savePerHostBypass(stateDir, perHost); err != nil {
-		return d.ConnPreferences(), err
-	}
-	d.stateMu.Lock()
-	d.perHostBypass = perHost
-	d.stateMu.Unlock()
-	return d.ConnPreferences(), nil
-}
-
-func (d *Daemon) notifySSHLifecycle(ev conn.EnvEvent) {
-	if mgr := d.existingNativeSSH(); mgr != nil && mgr.lifecycle != nil {
-		mgr.lifecycle.NotifyEnvironment(ev)
-	}
+	return d.BuildStatus(), nil
 }
 
 func platformCaps() conn.PlatformCaps {
@@ -302,73 +267,4 @@ func platformCaps() conn.PlatformCaps {
 		OpenSSH:   desktop,
 		BypassTUN: desktop,
 	}
-}
-
-func connectionRequestToTarget(req sshcore.ConnectionRequest) conn.Target {
-	var jumpChain []sshcore.JumpConfig
-	if len(req.JumpChain) > 0 {
-		jumpChain = append([]sshcore.JumpConfig(nil), req.JumpChain...)
-	} else if req.Jump != nil {
-		jumpChain = []sshcore.JumpConfig{*req.Jump}
-	}
-	peerID := strings.TrimSpace(req.PeerNodeID)
-	var peerSvc proto.PeerService
-	if sshcore.IsHostSSHRoute(req.PeerRoute) {
-		peerSvc = proto.PeerServiceHostSSH
-	} else if peerID != "" {
-		peerSvc = proto.PeerServiceSubnet
-	}
-	return conn.Target{
-		ServerID:              req.ServerID,
-		Host:                  req.Host,
-		Port:                  req.Port,
-		Username:              req.Username,
-		AuthMethod:            req.AuthMethod,
-		Password:              req.Password,
-		PrivateKeyPath:        req.PrivateKeyPath,
-		IdentityFiles:         append([]string(nil), req.IdentityFiles...),
-		PrivateKeyPEM:         req.PrivateKeyPEM,
-		Passphrase:            req.Passphrase,
-		CertificatePath:       req.CertificatePath,
-		CertificatePEM:        req.CertificatePEM,
-		IdentityAgent:         req.IdentityAgent,
-		ExternalKeys:          append([]sshcore.ExternalKeySpec(nil), req.ExternalKeys...),
-		TimeoutSeconds:        req.TimeoutSeconds,
-		BypassOverride:        proto.BypassInherit, // Single source of truth: ignore req.BypassTUN.
-		PeerNodeID:            peerID,
-		PeerService:           peerSvc,
-		JumpChain:             jumpChain,
-		PreferredLocale:       req.PreferredLocale,
-		PersistentSessionMode: req.PersistentSessionMode,
-		PersistentSessionName: req.PersistentSessionName,
-	}
-}
-
-// planSSHConnection plans req via conn.RoutePlanner using netPrefs.BypassTUN and
-// conn_prefs.json per-host overrides as the sole BypassTUN source (client req.BypassTUN is ignored).
-func (d *Daemon) planSSHConnection(ctx context.Context, req sshcore.ConnectionRequest, kind conn.StreamKind) (conn.RoutePlan, sshcore.ConnectionRequest, error) {
-	mgr := d.NativeSSH()
-	if mgr == nil || mgr.planner == nil {
-		return conn.RoutePlan{}, sshcore.ConnectionRequest{}, errors.New("SSH route planner unavailable")
-	}
-	target := connectionRequestToTarget(req)
-	plan, err := mgr.planner.PlanFor(ctx, target, kind)
-	if err != nil {
-		return plan, sshcore.ConnectionRequest{}, err
-	}
-	if len(plan.Candidates) == 0 {
-		return plan, sshcore.ConnectionRequest{}, conn.ErrRouteUnavailable
-	}
-	step := plan.Candidates[0]
-	if kind == conn.StreamKindMonitor && step.Engine == proto.EngineNetd {
-		// Legacy /v1/ssh/bridge/monitor (removed in P1-03) still opens an SSH session over sshcore.
-		// Resolve the matching sshcore step so pool key and BypassTUN match PTY/exec/SFTP.
-		step.Engine = proto.EngineSSHCore
-		step.PeerService = target.PeerService
-		step.BypassTUN = conn.ResolveBypassTUN(platformCaps(), d.ConnPreferences(), plan.Target.ServerID, proto.BypassInherit)
-	}
-	planned := plan.Target.ToConnectionRequest(step)
-	planned.PoolLane = strings.TrimSpace(req.PoolLane)
-	planned.KnownHostsPath = strings.TrimSpace(req.KnownHostsPath)
-	return plan, planned, nil
 }

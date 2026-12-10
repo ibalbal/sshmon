@@ -3,7 +3,6 @@
 package netd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // parseLoopbackTCPControlAddr parses explicit loopback TCP control endpoints
@@ -45,7 +43,7 @@ func parseLoopbackTCPControlAddr(controlSocket string) (addr string, isTCP bool,
 //   - If controlSocket is "tcp://127.0.0.1:<port>" (or "127.0.0.1:<port>"), binds loopback TCP and requires X-SSHMon-Control-Token.
 //   - Otherwise prefers native Windows 10 1803+ AF_UNIX ("unix") socket, skipping POSIX chmod 0600.
 //   - If AF_UNIX is unavailable on the host, safely falls back to loopback TCP 127.0.0.1:0 (token-protected)
-//     and records "tcp://127.0.0.1:<port>" at controlSocket so dialControl connects transparently.
+//     and records "tcp://127.0.0.1:<port>" at controlSocket for control clients.
 func listenControl(controlSocket string) (net.Listener, bool, error) {
 	if strings.TrimSpace(controlSocket) == "" {
 		return nil, false, errors.New("empty control socket path")
@@ -82,38 +80,6 @@ func listenControl(controlSocket string) (net.Listener, bool, error) {
 		}
 		return tcpLn, true, nil
 	}
-}
-
-func dialControl(ctx context.Context, controlSocket string) (net.Conn, error) {
-	if strings.TrimSpace(controlSocket) == "" {
-		return nil, errors.New("--control-socket is required")
-	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	if addr, isTCP, err := parseLoopbackTCPControlAddr(controlSocket); err != nil {
-		return nil, err
-	} else if isTCP {
-		conn, derr := dialer.DialContext(ctx, "tcp", addr)
-		if derr != nil {
-			return nil, fmt.Errorf("connect control tcp %s: %w", addr, derr)
-		}
-		return conn, nil
-	}
-
-	sockPath := ExpandPath(controlSocket)
-	conn, err := dialer.DialContext(ctx, "unix", sockPath)
-	if err == nil {
-		return conn, nil
-	}
-
-	// Check if listenControl wrote a loopback TCP fallback pointer file at sockPath.
-	if raw, rerr := os.ReadFile(sockPath); rerr == nil && len(raw) > 0 && len(raw) < 256 {
-		if addr, isTCP, perr := parseLoopbackTCPControlAddr(string(raw)); perr == nil && isTCP {
-			if tcpConn, terr := dialer.DialContext(ctx, "tcp", addr); terr == nil {
-				return tcpConn, nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("connect control socket %s: %w", sockPath, err)
 }
 
 func cleanupControlSocket(controlSocket string) {

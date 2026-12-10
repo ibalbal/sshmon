@@ -1,24 +1,32 @@
 package netd
 
 import (
+	"bufio"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"sshmon/mesh/frame"
+	"sshmon/mesh/internal/testkit"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
+
+	"github.com/quic-go/quic-go"
 )
 
 func TestDaemonSecurity_ZeroTrustRemotePolicyTOFUAndDiscoSilence(t *testing.T) {
@@ -148,7 +156,7 @@ func TestDaemonSecurity_ZeroTrustRemotePolicyTOFUAndDiscoSilence(t *testing.T) {
 	if _, ok := d.lookupPeerPublicKey("peer-office-1"); ok {
 		t.Fatal("SECURITY FAILURE: lookupPeerPublicKey must reject conflicted peer")
 	}
-	if _, _, err := d.OpenPeerStream(context.Background(), "peer-office-1", proto.StreamOpenRequest{Kind: proto.StreamPingDiag}); err == nil || !strings.Contains(err.Error(), "公钥指纹") {
+	if _, _, err := d.OpenPeerStream(context.Background(), "peer-office-1", proto.StreamOpenRequest{Kind: proto.StreamPingDiag}); !hasPeerDenialReason(err, proto.DenyUnidentified) || !strings.Contains(err.Error(), "公钥指纹") {
 		t.Fatalf("expected OpenPeerStream to block conflicted peer, got err=%v", err)
 	}
 
@@ -180,36 +188,14 @@ func TestDaemonSecurity_ZeroTrustRemotePolicyTOFUAndDiscoSilence(t *testing.T) {
 	}
 }
 
-func registerFakeManagedPTY(m *ptySessionManager, id string, ownerPub ed25519.PublicKey, grantID, shareID string) (*managedPTYSession, *fakePTYHandle, net.Conn, <-chan struct{}) {
-	fake := newFakePTYHandle()
+func registerFakeManagedPTY(m *ptyhost.Host, id string, ownerPub ed25519.PublicKey, grantID, shareID string) (*ptyhost.Session, *testkit.FakePTYHandle, net.Conn, <-chan struct{}) {
+	fake := testkit.NewFakePTYHandle()
 	clientConn, serverConn := net.Pipe()
 	attachCtx, cancelAttach := context.WithCancel(context.Background())
-	sess := &managedPTYSession{
-		id:           id,
-		ownerPub:     ownerPub,
-		grantID:      grantID,
-		shareID:      shareID,
-		manager:      m,
-		pty:          fake,
-		ringCap:      4096,
-		ring:         make([]byte, 4096),
-		readLoopDone: make(chan struct{}),
-		writeMode:    proto.PTYWriteModeExclusive,
-		controllerID: 1,
-		attachments: map[uint64]*ptyAttachment{
-			1: {
-				gen:    1,
-				role:   proto.PTYRoleController,
-				cancel: cancelAttach,
-				stream: serverConn,
-				wakeCh: make(chan struct{}, 1),
-			},
-		},
-	}
-	m.mu.Lock()
-	m.sessions[id] = sess
-	m.mu.Unlock()
-	go sess.readPTYLoop()
+	sess := m.InjectForTest(ptyhost.InjectSpec{
+		ID: id, Owner: ownerPub, GrantID: grantID, ShareID: shareID,
+		Handle: fake, RingCap: 4096, Stream: serverConn, OnCancel: cancelAttach,
+	})
 	return sess, fake, clientConn, attachCtx.Done()
 }
 
@@ -234,8 +220,13 @@ func TestAllowHostPTYKillSwitchClosesPersistentPTY(t *testing.T) {
 	defer clientLocal.Close()
 
 	var nonPersistentCancelled atomic.Bool
-	regID := d.registerHostPTYStream(func() { nonPersistentCancelled.Store(true) })
-	defer d.unregisterHostPTYStream(regID)
+	regID, err := d.registerInboundPeerStream(callerPub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY}, func(denial proto.PeerDenial) {
+		nonPersistentCancelled.Store(denial.DenyReason == proto.DenyNotPermitted)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.unregisterInboundPeerStream(regID)
 
 	if d.ptyManager.ActiveCount() != 1 {
 		t.Fatalf("expected 1 active persistent PTY before kill-switch, got %d", d.ptyManager.ActiveCount())
@@ -263,7 +254,7 @@ func TestAllowHostPTYKillSwitchClosesPersistentPTY(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: persistent PTY survived AllowHostPTY=false, activeCount=%d", d.ptyManager.ActiveCount())
 	}
 	select {
-	case <-fakeLocal.waitDone:
+	case <-fakeLocal.WaitDone:
 	case <-time.After(time.Second):
 		t.Fatal("SECURITY FAILURE: underlying PTY process was not terminated on AllowHostPTY=false")
 	}
@@ -308,7 +299,7 @@ func TestAllowHostPTYKillSwitchClosesPersistentPTY(t *testing.T) {
 		t.Fatalf("SECURITY FAILURE: persistent PTY survived remote policy_updated kill-switch, activeCount=%d", d.ptyManager.ActiveCount())
 	}
 	select {
-	case <-fakeRemote.waitDone:
+	case <-fakeRemote.WaitDone:
 	case <-time.After(time.Second):
 		t.Fatal("expected remote kill-switch to terminate underlying PTY")
 	}
@@ -400,7 +391,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	if _, _, aerr := d2.authorizeInboundStream(callerPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: signTicket("grant-revoked-persist", "share-other", futureExp),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "grant has been revoked") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyRevoked) {
 		t.Fatalf("SECURITY FAILURE: revoked grant accepted after restart, err=%v", aerr)
 	}
 
@@ -408,7 +399,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	if _, _, aerr := d2.authorizeInboundStream(callerPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: signTicket("grant-other", "share-revoked-persist", futureExp),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "share code has been revoked") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyRevoked) {
 		t.Fatalf("SECURITY FAILURE: revoked share accepted after restart, err=%v", aerr)
 	}
 
@@ -416,7 +407,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	if _, _, aerr := d2.authorizeInboundStream(callerPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: signTicket("grant-ok", "share-ok", time.Now().Add(-10*time.Second).Unix()),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "expired") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyExpired) {
 		t.Fatalf("SECURITY FAILURE: expired grant ticket accepted offline, err=%v", aerr)
 	}
 
@@ -424,7 +415,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	if _, _, aerr := d2.authorizeInboundStream(callerPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: signTicket("grant-ok", "share-ok", 0),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "finite expiry") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyUnidentified) {
 		t.Fatalf("SECURITY FAILURE: ExpiresAt=0 grant ticket accepted offline, err=%v", aerr)
 	}
 
@@ -432,7 +423,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 	_, reg, aerr := d2.authorizeInboundStream(callerPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: signTicket("grant-fresh-ok", "share-fresh-ok", futureExp),
-	}, nil, func() {})
+	}, nil)
 	if aerr != nil {
 		t.Fatalf("expected valid unrevoked ticket to succeed after restart, got %v", aerr)
 	}
@@ -460,7 +451,7 @@ func TestPersistentRevocationStoreSurvivesRestartAndRejectsExpiredTickets(t *tes
 		t.Fatalf("expected peers_snapshot revocation to close matching PTY session, active=%d", d2.ptyManager.ActiveCount())
 	}
 	select {
-	case <-fakePTY.waitDone:
+	case <-fakePTY.WaitDone:
 	case <-time.After(time.Second):
 		t.Fatal("expected peers_snapshot revocation to terminate fakePTY")
 	}
@@ -724,14 +715,14 @@ func TestSingleGrantRevokeDoesNotBlacklistMultiUseShare(t *testing.T) {
 	if _, _, aerr := d.authorizeInboundStream(bobPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: sign("grant-bob", "share-multi", bobPub),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "grant has been revoked") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyRevoked) {
 		t.Fatalf("expected grant-bob to be revoked, got err=%v", aerr)
 	}
 
 	_, carolReg, aerr := d.authorizeInboundStream(carolPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: sign("grant-carol", "share-multi", carolPub),
-	}, nil, func() {})
+	}, nil)
 	if aerr != nil {
 		t.Fatalf("SECURITY/AVAILABILITY FAILURE: single-grant revoke blacklisted co-grantee share-multi: %v", aerr)
 	}
@@ -759,7 +750,7 @@ func TestSingleGrantRevokeDoesNotBlacklistMultiUseShare(t *testing.T) {
 	if _, _, aerr := d.authorizeInboundStream(carolPub, proto.StreamOpenRequest{
 		Kind:        proto.StreamPeerMetrics,
 		GrantTicket: sign("grant-other", "share-multi", carolPub),
-	}, nil, func() {}); aerr == nil || !strings.Contains(aerr.Error(), "share code has been revoked") {
+	}, nil); !hasPeerDenialReason(aerr, proto.DenyRevoked) {
 		t.Fatalf("expected share-multi revoked after ShareRevoked=true, got err=%v", aerr)
 	}
 
@@ -808,12 +799,12 @@ func TestResumableSFTPCancelDoesNotKillOtherSessions(t *testing.T) {
 		_, _ = clientPipe.Read(buf[:])
 	}()
 	recStream := &recordingCancelQUICStream{Conn: serverPipe}
-	bs := NewBufferedStream(recStream)
+	bs := newInboundPeerStream(recStream, proto.StreamPeerSFTP, proto.LinkDirect)
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	d.serveInboundSFTP(cancelledCtx, bs, cancel, granteePub, proto.StreamOpenRequest{
+	d.serveInboundSFTP(cancelledCtx, bs, granteePub, proto.StreamOpenRequest{
 		Kind:      proto.StreamPeerSFTP,
 		SessionID: "sftp-grantee-cancelled",
 		Resumable: true,
@@ -1024,97 +1015,112 @@ func TestOpenRawPeerStreamTicketRefreshSingleflightCooldownAndRemoval(t *testing
 	delete(d.ticketRefreshNextAt, "peer-short")
 	d.ticketRefreshMu.Unlock()
 	removePeer.Store(true)
-	_, _, oerr := d.openRawPeerStream(context.Background(), "peer-short", proto.StreamOpenRequest{Kind: proto.StreamPeerMetrics})
-	if oerr == nil || !strings.Contains(oerr.Error(), "revoked or expired") {
-		t.Fatalf("expected fail-closed revoked/expired error when peer removed during refresh, got %v", oerr)
+	stream, resp, oerr := d.openRawPeerStream(context.Background(), "peer-short", proto.StreamOpenRequest{Kind: proto.StreamPeerMetrics})
+	if stream != nil || resp.OK || oerr == nil {
+		t.Fatalf("expected fail-closed when the peer is removed during refresh, got response=%+v err=%v", resp, oerr)
+	}
+	if denial, ok := peerStreamDenial(oerr); ok {
+		t.Fatalf("directory absence without matching grant records produced an unsupported denial %+v", denial)
 	}
 }
 
-func TestManagedPTYCleanCloseVsForcedRevokeStreamErrorCode(t *testing.T) {
-	m := newPTYSessionManager()
+func TestManagedPTYCleanCloseVsStructuredRevocation(t *testing.T) {
+	m := ptyhost.NewHost()
 	ownerPub, _, _ := ed25519.GenerateKey(rand.Reader)
+	clean, cleanPeer := net.Pipe()
+	defer clean.Close()
+	cleanRec := &recordingCancelQUICStream{Conn: cleanPeer}
+	cleanSess := m.InjectForTest(ptyhost.InjectSpec{
+		ID: "clean-close", Owner: ownerPub, Handle: testkit.NewFakePTYHandle(), RingCap: 1024,
+		Stream: NewBufferedStream(cleanRec),
+	})
+	m.CloseSessionClean("clean-close", cleanSess)
+	assertStreamCancelCodes(t, cleanRec, []quic.StreamErrorCode{0}, nil)
 
-	mkSess := func(id string) (*managedPTYSession, *recordingCancelQUICStream, net.Conn) {
-		c, s := net.Pipe()
-		rec := &recordingCancelQUICStream{Conn: s}
-		bs := NewBufferedStream(rec)
-		fake := newFakePTYHandle()
-		sess := &managedPTYSession{
-			id:           id,
-			ownerPub:     ownerPub,
-			manager:      m,
-			pty:          fake,
-			ringCap:      1024,
-			ring:         make([]byte, 1024),
-			readLoopDone: make(chan struct{}),
-			writeMode:    proto.PTYWriteModeExclusive,
-			controllerID: 1,
-			attachments: map[uint64]*ptyAttachment{
-				1: {gen: 1, role: proto.PTYRoleController, stream: bs, wakeCh: make(chan struct{}, 1)},
-			},
-		}
-		m.mu.Lock()
-		m.sessions[id] = sess
-		m.mu.Unlock()
-		go sess.readPTYLoop()
-		return sess, rec, c
+	client, remote := net.Pipe()
+	defer client.Close()
+	recorder := &recordingCancelQUICStream{Conn: remote}
+	wire := newInboundPeerStream(recorder, proto.StreamPeerPTY, proto.LinkDirect)
+	handle := testkit.NewFakePTYHandle()
+	m.InjectForTest(ptyhost.InjectSpec{
+		ID: "forced-revoke", GrantID: "share-grant", Owner: ownerPub,
+		Handle: handle, RingCap: 1024, Stream: wire,
+	})
+	revokedAt := time.Now().UTC().Truncate(time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = wire.respond(proto.StreamOpenResponse{OK: true})
+		wire.deny(proto.PeerDenial{DenyReason: proto.DenyRevoked, DenyDetail: proto.DenyDetail{RevokedAt: &revokedAt}})
+		m.RevokeByGrantOrShare("share-grant", "")
+	}()
+	_ = client.SetReadDeadline(time.Now().Add(time.Second))
+	reader := bufio.NewReader(client)
+	var open proto.StreamOpenResponse
+	if err := frame.ReadJSONLine(reader, frame.MaxHeaderLine, &open); err != nil || !open.OK {
+		t.Fatalf("open managed PTY: response=%+v err=%v", open, err)
 	}
-
-	cleanSess, cleanRec, cleanCli := mkSess("clean-close")
-	defer cleanCli.Close()
-	m.closeSessionClean("clean-close", cleanSess)
-	cleanRec.mu.Lock()
-	cleanRead := append([]quic.StreamErrorCode(nil), cleanRec.readCodes...)
-	cleanWrite := append([]quic.StreamErrorCode(nil), cleanRec.writeCodes...)
-	cleanRec.mu.Unlock()
-	if len(cleanRead) != 1 || cleanRead[0] != 0 || len(cleanWrite) != 0 {
-		t.Fatalf("expected clean close CancelRead(0) with no CancelWrite, got read=%v write=%v", cleanRead, cleanWrite)
+	kind, payload, err := frame.Read(reader)
+	var control proto.PTYDenialControl
+	if err != nil || kind != proto.PTYFrameControl || json.Unmarshal(payload, &control) != nil ||
+		control.Type != proto.PTYControlTypeDenied || control.DenyReason != proto.DenyRevoked ||
+		control.RevokedAt == nil || !control.RevokedAt.Equal(revokedAt) {
+		t.Fatalf("want revoked PTY control at %v, got type=%d payload=%s err=%v", revokedAt, kind, payload, err)
 	}
+	if _, _, err := frame.Read(reader); !errors.Is(err, io.EOF) {
+		t.Fatalf("read after PTY denial = %v, want EOF", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("revoked managed PTY failed to shut down")
+	}
+	select {
+	case <-handle.WaitDone:
+	case <-time.After(time.Second):
+		t.Fatal("revoked managed PTY process did not terminate")
+	}
+	assertStreamCancelCodes(t, recorder, []quic.StreamErrorCode{0}, nil)
+}
 
-	_, revRec, revCli := mkSess("forced-revoke")
-	defer revCli.Close()
-	m.CloseAll()
-	revRec.mu.Lock()
-	revRead := append([]quic.StreamErrorCode(nil), revRec.readCodes...)
-	revWrite := append([]quic.StreamErrorCode(nil), revRec.writeCodes...)
-	revRec.mu.Unlock()
-	if len(revRead) != 1 || revRead[0] != quicErrRevoked || len(revWrite) != 1 || revWrite[0] != quicErrRevoked {
-		t.Fatalf("expected forced revoke CancelRead/CancelWrite(%d), got read=%v write=%v", quicErrRevoked, revRead, revWrite)
+func assertStreamCancelCodes(t *testing.T, stream *recordingCancelQUICStream, read, write []quic.StreamErrorCode) {
+	t.Helper()
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	if !slices.Equal(stream.readCodes, read) || !slices.Equal(stream.writeCodes, write) {
+		t.Fatalf("QUIC cancellation read=%v write=%v, want read=%v write=%v", stream.readCodes, stream.writeCodes, read, write)
 	}
 }
 
 func TestWatchInboundPTYCancelResetsQUICStreamAndTerminatesPTY(t *testing.T) {
-	c, s := net.Pipe()
-	defer c.Close()
-	rec := &recordingCancelQUICStream{Conn: s}
-	bs := NewBufferedStream(rec)
-	fake := newFakePTYHandle()
+	client, remote := net.Pipe()
+	defer client.Close()
+	recorder := &recordingCancelQUICStream{Conn: remote}
+	wire := newInboundPeerStream(recorder, proto.StreamPeerPTY, proto.LinkDirect)
+	handle := testkit.NewFakePTYHandle()
 	childDone := make(chan struct{})
 	defer close(childDone)
-
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		watchInboundPTYCancel(ctx, bs, fake, childDone)
+		watchInboundPTYCancel(ctx, wire, handle, childDone)
 	}()
-
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("watchInboundPTYCancel did not return after ctx cancel")
+		t.Fatal("watchInboundPTYCancel did not return after cancellation")
 	}
 	select {
-	case <-fake.waitDone:
+	case <-handle.WaitDone:
 	case <-time.After(time.Second):
-		t.Fatal("expected watchInboundPTYCancel to terminate PTY handle")
+		t.Fatal("watchInboundPTYCancel did not terminate the PTY process")
 	}
-	rec.mu.Lock()
-	rCodes := append([]quic.StreamErrorCode(nil), rec.readCodes...)
-	wCodes := append([]quic.StreamErrorCode(nil), rec.writeCodes...)
-	rec.mu.Unlock()
-	if len(rCodes) != 1 || rCodes[0] != quicErrRevoked || len(wCodes) != 1 || wCodes[0] != quicErrRevoked {
-		t.Fatalf("expected CancelRead/CancelWrite(%d) on non-persistent PTY cancel, got read=%v write=%v", quicErrRevoked, rCodes, wCodes)
-	}
+	assertStreamCancelCodes(t, recorder, []quic.StreamErrorCode{0}, []quic.StreamErrorCode{0})
+}
+
+func hasPeerDenialReason(err error, reason proto.DenyReason) bool {
+	denial, ok := peerStreamDenial(err)
+	return ok && denial.DenyReason == reason
 }

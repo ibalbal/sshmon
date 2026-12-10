@@ -34,16 +34,17 @@ func TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(t *testing.T
 	defer ts.Close()
 
 	stateDir := t.TempDir()
-	mgr := &BridgeManager{}
-	if err := mgr.Init(stateDir); err != nil {
-		t.Fatalf("Init: %v", err)
+	rt, err := newRuntime(stateDir)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer rt.Close()
 
 	rawIOSID := "IOS-KEYCHAIN-STABLE-UUID-42"
 	wantHash := proto.HashMachineID(runtime.GOOS, rawIOSID)
 	wantNodeID := proto.DeterministicNodeIDFromMachineID(wantHash)
 
-	setRaw := mgr.MeshCall(`{"action":"setDeviceMachineId","machineId":"` + rawIOSID + `"}`)
+	setRaw := rt.MeshCall(`{"action":"setDeviceMachineId","machineId":"` + rawIOSID + `"}`)
 	var setResp struct {
 		OK                  bool   `json:"ok"`
 		MachineIDHash       string `json:"machineIdHash"`
@@ -57,8 +58,8 @@ func TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(t *testing.T
 		t.Fatalf("unexpected setDeviceMachineId response: %+v", setResp)
 	}
 
-	// Register user & login through BridgeManager -> daemon derives exact deterministic NodeID & MachineID
-	regRaw := mgr.MeshCall(`{"action":"register","serverUrl":"` + ts.URL + `","username":"mobileowner","password":"MobilePassword#2026","deviceName":"My iPhone"}`)
+	// Register and log in through the runtime; netd derives the deterministic node ID and machine ID.
+	regRaw := rt.MeshCall(`{"action":"register","serverUrl":"` + ts.URL + `","username":"mobileowner","password":"MobilePassword#2026","deviceName":"My iPhone"}`)
 	var regResp struct {
 		OK     bool               `json:"ok"`
 		Bundle *AuthSessionBundle `json:"bundle"`
@@ -115,7 +116,7 @@ func TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(t *testing.T
 	}
 
 	// Refresh peers via mobile engine -> should see peer-quarantined-mac
-	eng, _ := mgr.getEngine()
+	eng := rt.engine
 	st, err := eng.RefreshPeers(context.Background())
 	if err != nil {
 		t.Fatalf("RefreshPeers: %v", err)
@@ -131,7 +132,7 @@ func TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(t *testing.T
 	}
 
 	// Approve peer via meshControl POST /v1/nodes/approve
-	approveRaw := mgr.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/nodes/approve","body":{"nodeId":"peer-quarantined-mac","approved":true}}`)
+	approveRaw := rt.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/nodes/approve","body":{"nodeId":"peer-quarantined-mac","approved":true}}`)
 	var ctrlResp struct {
 		OK         bool               `json:"ok"`
 		StatusCode int                `json:"statusCode"`
@@ -152,7 +153,7 @@ func TestMobileBridge_SetDeviceMachineIDAndNodeApproveDeleteControl(t *testing.T
 	}
 
 	// Delete peer via meshControl POST /v1/nodes/delete
-	delRaw := mgr.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/nodes/delete","body":{"nodeId":"peer-quarantined-mac"}}`)
+	delRaw := rt.MeshCall(`{"action":"meshControl","method":"POST","path":"/v1/nodes/delete","body":{"nodeId":"peer-quarantined-mac"}}`)
 	var delResp struct {
 		OK         bool               `json:"ok"`
 		StatusCode int                `json:"statusCode"`

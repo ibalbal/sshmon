@@ -20,6 +20,7 @@ import (
 
 	"sshmon/mesh/agent"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
 
 const (
@@ -910,7 +911,7 @@ func (d *Daemon) handleControlAgentAudit(w http.ResponseWriter, r *http.Request)
 
 // --- Local host PTY control routes (owned by local ownerUserID / pubkey) ---
 
-func (d *Daemon) localPTYCallerIdentity() ptyCallerIdentity {
+func (d *Daemon) localPTYCallerIdentity() ptyhost.Caller {
 	var uid, nodeID, devName string
 	d.stateMu.RLock()
 	if d.session != nil {
@@ -926,12 +927,12 @@ func (d *Daemon) localPTYCallerIdentity() ptyCallerIdentity {
 	if devName == "" {
 		devName = "This Mac"
 	}
-	return ptyCallerIdentity{
-		pub:        d.SelfPublicKey(),
-		userID:     uid,
-		nodeID:     nodeID,
-		deviceName: devName,
-		isGuest:    false,
+	return ptyhost.Caller{
+		Pub:        d.SelfPublicKey(),
+		UserID:     uid,
+		NodeID:     nodeID,
+		DeviceName: devName,
+		IsGuest:    false,
 	}
 }
 
@@ -948,7 +949,7 @@ func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Reque
 			})
 			return
 		}
-		sessions := d.ptyManager.listSessions(d.localPTYCallerIdentity())
+		sessions := d.ptyManager.List(d.localPTYCallerIdentity())
 		if sessions == nil {
 			sessions = []proto.ManagedPTYSessionInfo{}
 		}
@@ -974,9 +975,9 @@ func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Reque
 		}
 		sid := strings.TrimSpace(req.SessionID)
 		if sid == "" {
-			sid = generatePTYSessionID()
+			sid = ptyhost.GenerateSessionID()
 		} else {
-			sid = sanitizePTYSessionID(sid)
+			sid = ptyhost.SanitizeSessionID(sid)
 			if sid == "" {
 				writeControlError(w, http.StatusBadRequest, errors.New("invalid sessionId"))
 				return
@@ -1010,7 +1011,7 @@ func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Reque
 			}
 		}
 
-		resp := d.ptyManager.handleCtrlRequest(d.localPTYCallerIdentity(), proto.PTYCtrlRequest{
+		resp := d.ptyManager.HandleCtrlRequest(d.localPTYCallerIdentity(), proto.PTYCtrlRequest{
 			Action:            proto.PTYCtrlCreateSession,
 			SessionID:         sid,
 			Cwd:               cwd,
@@ -1057,18 +1058,18 @@ func (d *Daemon) handleControlAgentLocalPTYByID(w http.ResponseWriter, r *http.R
 		writeControlError(w, http.StatusBadRequest, errors.New("invalid local pty session id"))
 		return
 	}
-	sid := sanitizePTYSessionID(rawID)
+	sid := ptyhost.SanitizeSessionID(rawID)
 	if sid == "" || sid != rawID {
 		writeControlError(w, http.StatusBadRequest, errors.New("invalid local pty session id"))
 		return
 	}
 	caller := d.localPTYCallerIdentity()
-	sess := d.ptyManager.lookup(sid)
-	if sess == nil || sess.authorizeCaller(caller) != nil {
+	sess := d.ptyManager.Lookup(sid)
+	if sess == nil || sess.AuthorizeCaller(caller) != nil {
 		writeControlError(w, http.StatusNotFound, errors.New("pty session not found"))
 		return
 	}
-	d.ptyManager.closeSessionClean(sid, sess)
+	d.ptyManager.CloseSessionClean(sid, sess)
 	writeControlJSON(w, http.StatusOK, map[string]any{
 		"ok":        true,
 		"sessionId": sid,

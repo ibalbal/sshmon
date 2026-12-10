@@ -17,12 +17,13 @@ import (
 	"time"
 
 	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/internal/testkit"
 
 	"sshmon/mesh/proto"
 )
 
 func TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect(t *testing.T) {
-	tmp := shortSocketTempDir(t)
+	tmp := testkit.ShortSocketTempDir(t)
 	// Use distinct isolated multicast ports so automatic host multicast broadcasts do not preempt
 	// the deterministic tamper/spoof rejection assertions below before explicit beacon delivery.
 	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})
@@ -142,7 +143,7 @@ func TestLocalForwardPolicyIsolationForwardManagerAndHibernation(t *testing.T) {
 	defer blockedLn.Close()
 	blockedPort := blockedLn.Addr().(*net.TCPAddr).Port
 
-	tmp := shortSocketTempDir(t)
+	tmp := testkit.ShortSocketTempDir(t)
 	// Use distinct isolated multicast ports so automatic host multicast broadcasts do not preempt
 	// the deterministic tamper/spoof rejection assertions below before explicit beacon delivery.
 	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock"), LANMulticastPort: 42831})

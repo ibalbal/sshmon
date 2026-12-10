@@ -6,12 +6,13 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/user"
 	"runtime"
+	"sshmon/mesh/frame"
+	"sshmon/mesh/ptyhost"
 	"strconv"
 	"strings"
 	"time"
@@ -206,68 +207,25 @@ func (d *Daemon) handleControlHostSSHProbe(w http.ResponseWriter, r *http.Reques
 	writeControlJSON(w, http.StatusOK, ProbeLocalHostSSH(probeCtx, port))
 }
 
-func (d *Daemon) registerHostSSHStream(cancel context.CancelFunc) uint64 {
-	d.aclMu.Lock()
-	defer d.aclMu.Unlock()
-	d.nextStreamSeq++
-	id := d.nextStreamSeq
-	if d.hostSSHStreams == nil {
-		d.hostSSHStreams = make(map[uint64]context.CancelFunc)
-	}
-	d.hostSSHStreams[id] = cancel
-	return id
-}
-
-func (d *Daemon) unregisterHostSSHStream(id uint64) {
-	d.aclMu.Lock()
-	delete(d.hostSSHStreams, id)
-	d.aclMu.Unlock()
-}
-
-func (d *Daemon) terminateAllHostSSHStreams() {
-	d.aclMu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(d.hostSSHStreams))
-	for id, fn := range d.hostSSHStreams {
-		if fn != nil {
-			cancels = append(cancels, fn)
-		}
-		delete(d.hostSSHStreams, id)
-	}
-	d.aclMu.Unlock()
-	for _, fn := range cancels {
-		fn()
-	}
-}
-
 func (d *Daemon) serveInboundHostSSH(
 	ctx context.Context,
-	bs *BufferedStream,
-	cancelStream context.CancelFunc,
+	bs *inboundPeerWire,
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
 	linkType proto.LinkType,
 ) {
-	regID := d.registerHostSSHStream(cancelStream)
-	defer d.unregisterHostSSHStream(regID)
-
 	selfPolicy := d.GetSelfPolicy()
 	if runtime.GOOS == "ios" || !selfPolicy.AllowHostSSH {
-		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
-			OK:       false,
-			Error:    "host SSH tunnel disabled by target node self-policy",
-			LinkType: linkType,
-		})
-		_ = bs.Close()
+		bs.deny(proto.PeerDenial{DenyReason: proto.DenyNotPermitted})
 		return
 	}
 
-	sid := sanitizePTYSessionID(req.SessionID)
+	sid := ptyhost.SanitizeSessionID(req.SessionID)
 	if req.Resumable && sid != "" && d.resumableManager != nil {
 		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamHostSSH, callerPub)
 		if lerr != nil {
-			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: lerr.Error(), LinkType: linkType})
-			_ = bs.Close()
+			bs.rejectOpen(lerr, linkType)
 			return
 		}
 		if existing != nil {
@@ -278,43 +236,21 @@ func (d *Daemon) serveInboundHostSSH(
 
 	port := selfPolicy.EffectiveHostSSHPort()
 
-	tcpConn, err := dialLocalHostSSH(ctx, port, hostSSHTunnelDialTimeout)
+	tcpConn, initialBannerBytes, err := dialVerifiedInboundHostSSH(ctx, port)
 	if err != nil {
-		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
-			OK:       false,
-			Error:    fmt.Sprintf("dial local host SSH on port %d: %v", port, err),
-			LinkType: linkType,
-		})
-		_ = bs.Close()
-		return
-	}
-	if tc, ok := tcpConn.(*net.TCPConn); ok {
-		sockopt.ApplyInteractiveTCP(tc)
-	}
-
-	// Protocol-level SSH-2.0 enforcement: verify the local loopback service presents a genuine
-	// SSH-2.0 banner BEFORE acknowledging the stream or forwarding a single byte from the peer!
-	_, initialBannerBytes, err := readAndVerifySSH2Banner(tcpConn, hostSSHBannerReadTimeout)
-	if err != nil {
-		_ = tcpConn.Close()
-		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
-			OK:       false,
-			Error:    fmt.Sprintf("local host SSH verification failed on port %d: %v", port, err),
-			LinkType: linkType,
-		})
-		_ = bs.Close()
+		bs.rejectOpen(err, linkType)
 		return
 	}
 
 	// Re-check policy right before going live in case kill-switch raced with handshake.
-	if ctx.Err() != nil || !d.GetSelfPolicy().AllowHostSSH {
+	if ctx.Err() != nil {
 		_ = tcpConn.Close()
-		_ = WriteJSONLine(bs, proto.StreamOpenResponse{
-			OK:       false,
-			Error:    "host SSH tunnel disabled by target node self-policy",
-			LinkType: linkType,
-		})
 		_ = bs.Close()
+		return
+	}
+	if !d.GetSelfPolicy().AllowHostSSH {
+		_ = tcpConn.Close()
+		bs.deny(proto.PeerDenial{DenyReason: proto.DenyNotPermitted})
 		return
 	}
 
@@ -326,8 +262,7 @@ func (d *Daemon) serveInboundHostSSH(
 		}
 		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamHostSSH, port, callerPub, grantID, shareID, tcpConn, initialBannerBytes)
 		if rerr != nil {
-			_ = WriteJSONLine(bs, proto.StreamOpenResponse{OK: false, Error: rerr.Error(), LinkType: linkType})
-			_ = bs.Close()
+			bs.rejectOpen(rerr, linkType)
 			return
 		}
 		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
@@ -335,49 +270,31 @@ func (d *Daemon) serveInboundHostSSH(
 	}
 	defer tcpConn.Close()
 
-	if err := WriteJSONLine(bs, proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
 		_ = bs.Close()
 		return
 	}
-	if err := writeAll(bs, initialBannerBytes); err != nil {
+	if err := frame.WriteAll(bs, initialBannerBytes); err != nil {
 		_ = bs.Close()
 		return
 	}
 
-	done := make(chan struct{}, 2)
-	stopWatch := make(chan struct{})
-	defer close(stopWatch)
+	bridgeInboundTCP(ctx, bs, tcpConn)
+}
 
-	// Force-close local TCP socket and QUIC stream immediately on grant_revoked / kill-switch / shutdown.
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = tcpConn.Close()
-			bs.CancelRead(quicErrRevoked)
-			bs.CancelWrite(quicErrRevoked)
-			_ = bs.Close()
-		case <-stopWatch:
-		}
-	}()
-
-	// Peer QUIC Stream -> Local Loopback SSHD (64KB buffer)
-	go func() {
-		buf := make([]byte, 64*1024)
-		_, _ = io.CopyBuffer(tcpConn, bs, buf)
-		if tc, ok := tcpConn.(*net.TCPConn); ok {
-			_ = tc.CloseWrite()
-		}
-		done <- struct{}{}
-	}()
-
-	// Local Loopback SSHD -> Peer QUIC Stream (64KB buffer)
-	go func() {
-		buf := make([]byte, 64*1024)
-		_, _ = io.CopyBuffer(bs, tcpConn, buf)
-		_ = bs.Close()
-		done <- struct{}{}
-	}()
-
-	<-done
-	<-done
+func dialVerifiedInboundHostSSH(ctx context.Context, port int) (net.Conn, []byte, error) {
+	tcpConn, err := dialLocalHostSSH(ctx, port, hostSSHTunnelDialTimeout)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dial local host SSH on port %d: %w", port, err)
+	}
+	if tc, ok := tcpConn.(*net.TCPConn); ok {
+		sockopt.ApplyInteractiveTCP(tc)
+	}
+	// Verify SSH-2.0 before acknowledging the stream or forwarding client bytes.
+	_, banner, err := readAndVerifySSH2Banner(tcpConn, hostSSHBannerReadTimeout)
+	if err != nil {
+		_ = tcpConn.Close()
+		return nil, nil, fmt.Errorf("local host SSH verification failed on port %d: %w", port, err)
+	}
+	return tcpConn, banner, nil
 }

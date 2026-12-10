@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -14,8 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"sshmon/mesh/conn/bypass"
-
+	"sshmon/mesh/connsvc/openssh"
 	"sshmon/mesh/netd"
 	"sshmon/mesh/proto"
 )
@@ -26,6 +23,9 @@ func init() {
 
 func main() {
 	signal.Ignore(syscall.SIGPIPE)
+	if runOpenSSHHelper() {
+		return
+	}
 	if len(os.Args) < 2 {
 		printUsage()
 		os.Exit(2)
@@ -40,68 +40,11 @@ func main() {
 			fmt.Fprintf(os.Stderr, "sshmon-netd daemon: %v\n", err)
 			os.Exit(1)
 		}
-	case "dial-tcp":
-		if err := runDialTCPCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd dial-tcp: %v\n", err)
-			os.Exit(1)
-		}
-	case "dial-host-ssh":
-		if err := runDialHostSSHCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd dial-host-ssh: %v\n", err)
-			os.Exit(1)
-		}
-	case "direct-dial":
-		if err := runDirectDialCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd direct-dial: %v\n", err)
-			os.Exit(1)
-		}
 	case "stream-metrics":
 		if err := runStreamMetricsCmd(args); err != nil {
 			fmt.Fprintf(os.Stderr, "sshmon-netd stream-metrics: %v\n", err)
 			os.Exit(1)
 		}
-	case "attach-pty":
-		code, err := runAttachPTYCmd(args)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd attach-pty: %v\n", err)
-			if code == 0 {
-				code = 1
-			}
-		}
-		os.Exit(code)
-	case "attach-sftp":
-		if err := runAttachSFTPCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd attach-sftp: %v\n", err)
-			os.Exit(1)
-		}
-	case "ssh-pty":
-		code, err := runSSHPTYCmd(args)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd ssh-pty: %v\n", err)
-			if code == 0 {
-				code = 1
-			}
-		}
-		os.Exit(code)
-	case "ssh-sftp":
-		if err := runSSHSFTPCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd ssh-sftp: %v\n", err)
-			os.Exit(1)
-		}
-	case "ssh-monitor":
-		if err := runSSHMonitorCmd(args); err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd ssh-monitor: %v\n", err)
-			os.Exit(1)
-		}
-	case "ssh-exec":
-		code, err := runSSHExecCmd(args)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "sshmon-netd ssh-exec: %v\n", err)
-			if code == 0 {
-				code = 1
-			}
-		}
-		os.Exit(code)
 	case "-h", "--help", "help":
 		printUsage()
 	case "-v", "--version", "version":
@@ -113,19 +56,32 @@ func main() {
 	}
 }
 
+func runOpenSSHHelper() bool {
+	if !openssh.HasHelperToken() {
+		return false
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if openssh.IsAskpass(os.Args) {
+		if err := openssh.RunAskpass(ctx, os.Args[1], os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return true
+	}
+	if len(os.Args) == 4 && os.Args[1] == "direct-dial" && !strings.HasPrefix(os.Args[2], "-") && !strings.HasPrefix(os.Args[3], "-") {
+		if err := openssh.RunDial(ctx, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "sshmon-netd direct-dial: %v\n", err)
+			os.Exit(1)
+		}
+		return true
+	}
+	return false
+}
+
 func printUsage() {
 	fmt.Fprintln(os.Stderr, `Usage:
   sshmon-netd daemon --state-dir <dir> --control-socket <sock> [--udp-port 0]
-  sshmon-netd dial-tcp --control-socket <sock> --peer <nodeID> --target <host:port>
-  sshmon-netd dial-host-ssh --control-socket <sock> --peer <nodeID>
-  sshmon-netd direct-dial --target <host:port> [--timeout 30]
-  sshmon-netd stream-metrics (--control-socket <sock> --peer <nodeID> | --local [--mode all|basic|slow])
-  sshmon-netd attach-pty --control-socket <sock> --peer <nodeID> [--session-id <id>]
-  sshmon-netd attach-sftp --control-socket <sock> --peer <nodeID>
-  sshmon-netd ssh-pty --control-socket <sock> --ticket <token>
-  sshmon-netd ssh-sftp --control-socket <sock> --ticket <token>
-  sshmon-netd ssh-monitor --control-socket <sock> --ticket <token>
-  sshmon-netd ssh-exec --control-socket <sock> --ticket <token>`)
+  sshmon-netd stream-metrics --local [--mode all|basic|slow]`)
 }
 
 const darwinSocketFallbackThresholdBytes = 100
@@ -218,164 +174,20 @@ func runDaemonCmd(args []string) error {
 	return d.Close()
 }
 
-func runDialTCPCmd(args []string) error {
-	fs := flag.NewFlagSet("dial-tcp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	peerID := fs.String("peer", "", "Target peer node ID")
-	target := fs.String("target", "", "Destination host:port on peer subnet")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	return netd.RunDialTCP(ctx, *controlSocket, *peerID, *target, os.Stdin, os.Stdout)
-}
-
-func runDialHostSSHCmd(args []string) error {
-	fs := flag.NewFlagSet("dial-host-ssh", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	peerID := fs.String("peer", "", "Target peer node ID")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	return netd.RunDialHostSSH(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
-}
-
-func runDirectDialCmd(args []string) error {
-	fs := flag.NewFlagSet("direct-dial", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	target := fs.String("target", "", "Destination host:port to dial directly bypassing TUN")
-	timeout := fs.Int("timeout", 30, "TCP dial timeout in seconds")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	return bypass.RunDirectDial(ctx, *target, *timeout, os.Stdin, os.Stdout)
-}
-
 func runStreamMetricsCmd(args []string) error {
 	fs := flag.NewFlagSet("stream-metrics", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	peerID := fs.String("peer", "", "Target peer node ID")
 	local := fs.Bool("local", false, "Stream local host SM2 metrics directly to stdout")
 	mode := fs.String("mode", "all", "Local stream mode: all, basic, or slow")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	if *local {
-		return netd.StreamMetricsMode(ctx, os.Stdout, time.Second, *mode)
-	}
-	return netd.RunStreamMetrics(ctx, *controlSocket, *peerID, os.Stdout)
-}
-
-func generatePTYSessionID() string {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err == nil {
-		return "pty-" + hex.EncodeToString(b[:])
-	}
-	return fmt.Sprintf("pty-%d", time.Now().UnixNano())
-}
-
-func runAttachPTYCmd(args []string) (int, error) {
-	fs := flag.NewFlagSet("attach-pty", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	peerID := fs.String("peer", "", "Target peer node ID")
-	sessionID := fs.String("session-id", "", "Persistent resumable PTY session ID (auto-generated if omitted)")
-	if err := fs.Parse(args); err != nil {
-		return 2, err
-	}
-
-	resolvedSessionID := strings.TrimSpace(*sessionID)
-	if resolvedSessionID == "" {
-		resolvedSessionID = generatePTYSessionID()
+	if !*local {
+		return errors.New("--local is required")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	return netd.RunAttachPTYWithSession(ctx, *controlSocket, *peerID, resolvedSessionID, os.Stdin, os.Stdout)
-}
-
-func runAttachSFTPCmd(args []string) error {
-	fs := flag.NewFlagSet("attach-sftp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	peerID := fs.String("peer", "", "Target peer node ID")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
-	return netd.RunAttachSFTP(ctx, *controlSocket, *peerID, os.Stdin, os.Stdout)
-}
-
-func runSSHPTYCmd(args []string) (int, error) {
-	fs := flag.NewFlagSet("ssh-pty", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	ticket := fs.String("ticket", "", "Single-use native SSH session ticket")
-	if err := fs.Parse(args); err != nil {
-		return 2, err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return netd.RunSSHPTY(ctx, *controlSocket, *ticket, os.Stdin, os.Stdout)
-}
-
-func runSSHSFTPCmd(args []string) error {
-	fs := flag.NewFlagSet("ssh-sftp", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	ticket := fs.String("ticket", "", "Single-use native SSH session ticket")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return netd.RunSSHSFTP(ctx, *controlSocket, *ticket, os.Stdin, os.Stdout)
-}
-
-func runSSHMonitorCmd(args []string) error {
-	fs := flag.NewFlagSet("ssh-monitor", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	ticket := fs.String("ticket", "", "Single-use native SSH session ticket")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return netd.RunSSHMonitor(ctx, *controlSocket, *ticket, os.Stdin, os.Stdout)
-}
-
-func runSSHExecCmd(args []string) (int, error) {
-	fs := flag.NewFlagSet("ssh-exec", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	controlSocket := fs.String("control-socket", "", "Unix control socket path")
-	ticket := fs.String("ticket", "", "Single-use native SSH session ticket")
-	if err := fs.Parse(args); err != nil {
-		return 2, err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return netd.RunSSHExec(ctx, *controlSocket, *ticket, os.Stdout, os.Stderr)
+	return netd.StreamMetricsMode(ctx, os.Stdout, time.Second, *mode)
 }

@@ -23,14 +23,19 @@ import (
 	"testing"
 	"time"
 
+	"sshmon/mesh/conn"
+	"sshmon/mesh/connsvc"
+	"sshmon/mesh/frame"
+	"sshmon/mesh/internal/testkit"
+	"sshmon/mesh/proto"
+
 	"github.com/gorilla/websocket"
 	"github.com/pkg/sftp"
-	"sshmon/mesh/proto"
 )
 
 func shortTempDir(t *testing.T, prefix string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(shortTestBaseDir(), prefix)
+	dir, err := os.MkdirTemp(testkit.ShortTestBaseDir(), prefix)
 	if err != nil {
 		t.Fatalf("mkdirtemp: %v", err)
 	}
@@ -532,23 +537,25 @@ func connectSameAccountPair(t *testing.T, peerA, peerB *Daemon) {
 }
 
 func TestStreamPeerMetricsEndToEnd(t *testing.T) {
-	peerA, peerB, sockA, _ := newTestPeerPair(t, 120*time.Millisecond)
+	peerA, peerB, _, _ := newTestPeerPair(t, 120*time.Millisecond)
 	connectSameAccountPair(t, peerA, peerB)
+	server := httptest.NewServer(peerA.ControlHandler())
+	defer server.Close()
 
-	pr, pw := io.Pipe()
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
+	stream := openConnIntegrationStream(t, ctx, server, conn.TicketRequest{
+		Target: conn.Target{PeerNodeID: peerB.SelfNodeID(), PeerService: proto.PeerServicePeer},
+		Kind:   conn.StreamKindMonitor,
+	})
+	defer stream.Close()
+	stop := context.AfterFunc(ctx, func() { _ = stream.Close() })
+	defer stop()
 
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- RunStreamMetrics(ctx, sockA, peerB.SelfNodeID(), pw)
-		_ = pw.Close()
-	}()
-
-	scanner := bufio.NewScanner(pr)
+	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
 
-	var gotBasic, gotVolumes bool
+	var gotBasic, gotVolumes, gotRoute bool
 	framesRead := 0
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -558,6 +565,16 @@ func TestStreamPeerMetricsEndToEnd(t *testing.T) {
 		var frame SM2RawFrame
 		if err := json.Unmarshal([]byte(line[4:]), &frame); err != nil {
 			t.Fatalf("unmarshal SM2 JSON frame: %v (line=%s)", err, line)
+		}
+		if !gotRoute {
+			var route conn.MonitorRouteMessage
+			if err := json.Unmarshal([]byte(line[4:]), &route); err != nil ||
+				route.Kind != conn.MonitorKindRoute || route.Route.PeerService != proto.PeerServicePeer ||
+				route.Route.Kind != proto.RouteLAN || route.Route.Engine != proto.EngineNetd {
+				t.Fatalf("expected initial LAN peer monitor route, got %s (%v)", line, err)
+			}
+			gotRoute = true
+			continue
 		}
 		if frame.BootID == "" || frame.Uptime < 0 || frame.Sequence < 0 {
 			t.Fatalf("invalid frame envelope: %+v", frame)
@@ -591,7 +608,6 @@ func TestStreamPeerMetricsEndToEnd(t *testing.T) {
 			break
 		}
 	}
-	_ = pr.Close()
 
 	if !gotBasic || !gotVolumes {
 		t.Fatalf("expected both basic (seq>=1) and volumes frames; gotBasic=%v gotVolumes=%v framesRead=%d", gotBasic, gotVolumes, framesRead)
@@ -599,7 +615,7 @@ func TestStreamPeerMetricsEndToEnd(t *testing.T) {
 }
 
 func TestStreamPeerPTYEndToEnd(t *testing.T) {
-	peerA, peerB, sockA, sockB := newTestPeerPair(t, time.Second)
+	peerA, peerB, _, sockB := newTestPeerPair(t, time.Second)
 	connectSameAccountPair(t, peerA, peerB)
 
 	// Enable AllowHostPTY on peerB via PUT /v1/self-policy over Unix Control Socket
@@ -633,11 +649,11 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	}
 	defer qstream.Close()
 
-	fw := NewPTYFrameWriter(qstream)
+	fw := frame.NewWriter(qstream)
 	if err := fw.WriteResize(132, 43); err != nil {
 		t.Fatalf("WriteResize: %v", err)
 	}
-	if err := fw.WriteData([]byte(testEchoExitCmd("hello-mesh", 0))); err != nil {
+	if err := fw.WriteData([]byte(testkit.EchoExitCmd("hello-mesh", 0))); err != nil {
 		t.Fatalf("WriteData: %v", err)
 	}
 
@@ -645,14 +661,14 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	gotExit := false
 	exitCode := -1
 	for {
-		ft, payload, err := ReadPTYFrame(qstream)
+		ft, payload, err := frame.Read(qstream)
 		if err != nil {
-			t.Fatalf("ReadPTYFrame before exit: %v (output so far: %q)", err, ptyOut.String())
+			t.Fatalf("frame.Read before exit: %v (output so far: %q)", err, ptyOut.String())
 		}
 		if ft == proto.PTYFrameData {
 			ptyOut.Write(payload)
 		} else if ft == proto.PTYFrameExit {
-			var ep PTYExitPayload
+			var ep frame.ExitPayload
 			if err := json.Unmarshal(payload, &ep); err != nil {
 				t.Fatalf("unmarshal exit payload: %v", err)
 			}
@@ -668,52 +684,33 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 		t.Fatalf("expected PTY output to contain 'hello-mesh', got %q", ptyOut.String())
 	}
 
-	// 2. CLI RunAttachPTY test over local Control Socket
-	ptyMaster, ptySlave, cleanupLocalPTY := openTestLocalPTY(t, 100, 30)
-	defer cleanupLocalPTY()
+}
 
-	var cliOut bytes.Buffer
-	cliDone := make(chan struct{})
-	var cliCode int
-	var cliErr error
-	go func() {
-		cliCode, cliErr = RunAttachPTY(ctx, sockA, peerB.SelfNodeID(), ptySlave, &cliOut)
-		close(cliDone)
-	}()
-
-	_, _ = ptyMaster.Write([]byte(testEchoExitCmd("cli-pty-ok", 7)))
-
-	select {
-	case <-cliDone:
-	case <-ctx.Done():
-		t.Fatal("RunAttachPTY timed out")
+func assertPeerPolicyDenied(t *testing.T, peer *Daemon, ctx context.Context, peerID string, request proto.StreamOpenRequest) {
+	t.Helper()
+	stream, resp, err := peer.OpenPeerStream(ctx, peerID, request)
+	if stream != nil {
+		_ = stream.Close()
 	}
-	if cliErr != nil {
-		t.Fatalf("RunAttachPTY error: %v", cliErr)
-	}
-	if cliCode != 7 {
-		t.Fatalf("expected RunAttachPTY remote exit code 7, got %d", cliCode)
-	}
-	if !strings.Contains(cliOut.String(), "cli-pty-ok") {
-		t.Fatalf("expected RunAttachPTY stdout to contain 'cli-pty-ok', got %q", cliOut.String())
+	if stream != nil || resp.OK || resp.DenyReason != proto.DenyNotPermitted || !hasPeerDenialReason(err, proto.DenyNotPermitted) {
+		t.Fatalf("expected rejected open with notPermitted for %s, got response=%+v err=%v", request.Kind, resp, err)
 	}
 }
 
 func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
-	peerA, peerB, sockA, _ := newTestPeerPair(t, time.Second)
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
 	connectSameAccountPair(t, peerA, peerB)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	// 1. Default SelfPolicy has AllowHostPTY=false -> PEER_SFTP MUST be rejected just like PEER_PTY!
-	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerSFTP,
-	}); err == nil || !strings.Contains(err.Error(), "host PTY shell disabled") {
-		t.Fatalf("expected PEER_SFTP to be rejected when AllowHostPTY=false, got %v", err)
+	if err := peerB.checkSelfPolicyForStream(peerB.GetSelfPolicy(), proto.StreamPeerSFTP); !hasPeerDenialReason(err, proto.DenyNotPermitted) {
+		t.Fatalf("expected the self-policy denial, got %v", err)
 	}
+	assertPeerPolicyDenied(t, peerA, ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP})
 
-	// 2. Enable AllowHostPTY=true -> RunAttachSFTP over Unix Control Socket bridges clean SFTP v3 binary packets!
+	// 2. AllowHostPTY enables the native SFTP wire service for the peer.
 	if err := peerB.SetSelfPolicyLocal(proto.NodeSelfPolicy{
 		AllowHostMetrics: true,
 		AllowHostPTY:     true,
@@ -723,22 +720,19 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	c2sRead, c2sWrite := io.Pipe()
-	s2cRead, s2cWrite := io.Pipe()
-	bridgeCtx, cancelBridge := context.WithCancel(ctx)
-	defer cancelBridge()
-
-	bridgeDone := make(chan error, 1)
-	go func() {
-		err := RunAttachSFTP(bridgeCtx, sockA, peerB.SelfNodeID(), c2sRead, s2cWrite)
-		_ = s2cWrite.Close()
-		bridgeDone <- err
-	}()
-
-	sftpClient, err := sftp.NewClientPipe(s2cRead, c2sWrite)
+	stream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP})
 	if err != nil {
-		t.Fatalf("sftp.NewClientPipe over RunAttachSFTP failed: %v", err)
+		t.Fatalf("open native SFTP stream: %v", err)
 	}
+	defer stream.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = stream.SetDeadline(deadline)
+	}
+	sftpClient, err := sftp.NewClientPipe(stream, stream)
+	if err != nil {
+		t.Fatalf("start native SFTP client: %v", err)
+	}
+	defer sftpClient.Close()
 
 	toSFTPPath := func(p string) string {
 		if runtime.GOOS == "windows" {
@@ -817,11 +811,9 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 		t.Fatalf("sftp RemoveDirectory: %v", err)
 	}
 
-	_ = sftpClient.Close()
-	_ = c2sWrite.Close()
-	_ = s2cRead.Close()
-	cancelBridge()
-	<-bridgeDone
+	if err := sftpClient.Close(); err != nil {
+		t.Fatalf("close native SFTP client: %v", err)
+	}
 
 	// 3. Cross-account GrantTicket Dual-ACL + live revocation on active SFTP stream
 	srvPub, srvPriv, err := ed25519.GenerateKey(rand.Reader)
@@ -862,11 +854,15 @@ func TestStreamPeerSFTPEndToEndAndPermissions(t *testing.T) {
 	}
 	peerA.UpsertPeer(sharedNodeB)
 
-	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerSFTP,
-	}); err == nil || !strings.Contains(err.Error(), "grantTicket does not allow host PTY") {
-		t.Fatalf("expected Dual-ACL to reject PEER_SFTP when AllowHostPTY=false on ticket, got %v", err)
+	callerPub, err := DecodeEd25519PublicKey(peerA.SelfPublicKeyBase64())
+	if err != nil {
+		t.Fatal(err)
 	}
+	request := proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP, GrantTicket: noPTYTicket}
+	if _, _, err := peerB.authorizeInboundStream(callerPub, request, nil); !hasPeerDenialReason(err, proto.DenyNotPermitted) {
+		t.Fatalf("expected the Dual-ACL grant denial, got %v", err)
+	}
+	assertPeerPolicyDenied(t, peerA, ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP})
 
 	withPTYTicket, err := proto.SignGrantTicket(proto.GrantTicketPayload{
 		GrantID:          "grant-sftp-live",
@@ -984,7 +980,7 @@ func startEchoTCPServer(t *testing.T, bindIP string) (string, int) {
 }
 
 func TestStreamSubnetTCPAndLoopbackProtection(t *testing.T) {
-	peerA, peerB, sockA, _ := newTestPeerPair(t, time.Second)
+	peerA, peerB, _, _ := newTestPeerPair(t, time.Second)
 	connectSameAccountPair(t, peerA, peerB)
 
 	loopAddr, loopPort := startEchoTCPServer(t, "127.0.0.1")
@@ -1015,33 +1011,43 @@ func TestStreamSubnetTCPAndLoopbackProtection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	// 1. Loopback 127.0.0.1 MUST ALWAYS be strictly rejected even if listed in AllowedRules!
-	var dummyOut bytes.Buffer
-	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), loopAddr, strings.NewReader("nope"), &dummyOut); err == nil {
-		t.Fatal("SECURITY VIOLATION: 127.0.0.1 loopback target was allowed over SUBNET_TCP!")
-	}
-	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), fmt.Sprintf("localhost:%d", loopPort), strings.NewReader("nope"), &dummyOut); err == nil {
-		t.Fatal("SECURITY VIOLATION: localhost target was allowed over SUBNET_TCP!")
-	}
+	hooks := ConnServiceHooks(func() (*Daemon, error) { return peerA, nil }, connsvc.Hooks{})
+	assertSubnetTargetRejected(t, ctx, hooks, peerB.SelfNodeID(), loopAddr)
+	assertSubnetTargetRejected(t, ctx, hooks, peerB.SelfNodeID(), fmt.Sprintf("localhost:%d", loopPort))
 
 	if !hasLAN {
 		t.Log("No non-loopback IPv4 interface available in test environment; loopback rejection verified")
 		return
 	}
-
-	// 2. Non-whitelisted port on LAN IP MUST be strictly rejected!
-	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), blockedPortTarget, strings.NewReader("nope"), &dummyOut); err == nil {
-		t.Fatalf("expected non-whitelisted target %s to be rejected", blockedPortTarget)
-	}
-
-	// 3. Whitelisted LAN IP:port MUST forward TCP cleanly with half-close!
-	payload := "hello-subnet-connector-over-quic\nsecond-line\n"
-	var echoed bytes.Buffer
-	if err := RunDialTCP(ctx, sockA, peerB.SelfNodeID(), allowedTarget, strings.NewReader(payload), &echoed); err != nil {
+	assertSubnetTargetRejected(t, ctx, hooks, peerB.SelfNodeID(), blockedPortTarget)
+	stream, err := hooks.DialPeerSubnet(ctx, peerB.SelfNodeID(), allowedTarget)
+	if err != nil {
 		t.Fatalf("expected whitelisted target %s to succeed: %v", allowedTarget, err)
 	}
-	if echoed.String() != payload {
-		t.Fatalf("echoed TCP data mismatch: got %q, want %q", echoed.String(), payload)
+	defer stream.Close()
+	assertMeshConnLinkType(t, stream, proto.LinkDirect)
+	payload := "hello-subnet-connector-over-quic\nsecond-line\n"
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = stream.SetDeadline(deadline)
+	}
+	if _, err := io.WriteString(stream, payload); err != nil {
+		t.Fatalf("write subnet connection: %v", err)
+	}
+	if err := stream.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatalf("half-close subnet connection: %v", err)
+	}
+	echoed, err := io.ReadAll(stream)
+	if err != nil || string(echoed) != payload {
+		t.Fatalf("echoed TCP data = %q (%v), want %q", echoed, err, payload)
+	}
+}
+
+func assertSubnetTargetRejected(t *testing.T, ctx context.Context, hooks connsvc.Hooks, peerID, target string) {
+	t.Helper()
+	stream, err := hooks.DialPeerSubnet(ctx, peerID, target)
+	if err == nil {
+		_ = stream.Close()
+		t.Fatalf("expected subnet policy to reject %s", target)
 	}
 }
 
@@ -1507,7 +1513,7 @@ func (cw *countingBufferWriter) Write(p []byte) (int, error) {
 
 func TestPTYFrameWriterSingleWritePerFrame(t *testing.T) {
 	cw := &countingBufferWriter{}
-	fw := NewPTYFrameWriter(cw)
+	fw := frame.NewWriter(cw)
 
 	// 1. Single-keystroke frame (<= 512B stack fast-path) must emit 1 Write, not 2
 	if err := fw.WriteData([]byte("a")); err != nil {
@@ -1527,11 +1533,11 @@ func TestPTYFrameWriterSingleWritePerFrame(t *testing.T) {
 	}
 
 	r := bufio.NewReader(&cw.buf)
-	ft1, p1, err := ReadPTYFrame(r)
+	ft1, p1, err := frame.Read(r)
 	if err != nil || ft1 != proto.PTYFrameData || string(p1) != "a" {
 		t.Fatalf("unexpected frame 1: ft=%d p=%q err=%v", ft1, string(p1), err)
 	}
-	ft2, p2, err := ReadPTYFrame(r)
+	ft2, p2, err := frame.Read(r)
 	if err != nil || ft2 != proto.PTYFrameData || !bytes.Equal(p2, large) {
 		t.Fatalf("unexpected frame 2: ft=%d len=%d err=%v", ft2, len(p2), err)
 	}
@@ -1749,15 +1755,15 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	}
 
 	// Verify interactive PTY frames flow cleanly over the upgraded LinkDirect stream.
-	fw := NewPTYFrameWriter(ptyStream)
-	if err := fw.WriteData([]byte(testEchoExitCmd("direct-pty-upgraded", 0))); err != nil {
+	fw := frame.NewWriter(ptyStream)
+	if err := fw.WriteData([]byte(testkit.EchoExitCmd("direct-pty-upgraded", 0))); err != nil {
 		t.Fatalf("WriteData on upgraded PTY stream: %v", err)
 	}
 	var out bytes.Buffer
 	for {
-		ft, payload, rerr := ReadPTYFrame(ptyStream)
+		ft, payload, rerr := frame.Read(ptyStream)
 		if rerr != nil {
-			t.Fatalf("ReadPTYFrame on upgraded PTY stream: %v (output=%q)", rerr, out.String())
+			t.Fatalf("frame.Read on upgraded PTY stream: %v (output=%q)", rerr, out.String())
 		}
 		if ft == proto.PTYFrameData {
 			out.Write(payload)

@@ -1546,7 +1546,8 @@ func TestAPNsThreeCategoriesSecretRedactionDismissAndLiveActivity(t *testing.T) 
 }
 
 func TestInboxAndAPNsReviewHardeningRegressions(t *testing.T) {
-	baseNow := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	// WS reconnect expiry uses wall time rather than the injected HTTP clock.
+	baseNow := time.Now().UTC()
 	e := newOfflineTestEnv(t, nil)
 	e.srv.SetClockForTest(func() time.Time { return baseNow })
 
@@ -1794,20 +1795,25 @@ func TestInboxAndAPNsReviewHardeningRegressions(t *testing.T) {
 	}
 	defer aliceWS.Close()
 	_ = aliceWS.SetReadDeadline(time.Now().Add(2 * time.Second))
-	foundDelivered := false
-	for i := 0; i < 5; i++ {
-		_, raw, rerr := aliceWS.ReadMessage()
-		if rerr != nil {
-			break
+	// Signal reconnect uses wall time, so the fixture must still be unexpired there.
+	// Read until the target arrives or the absolute deadline expires: snapshots,
+	// metrics and older unacked commands may precede this decision.
+	for i := 0; ; i++ {
+		_, raw, err := aliceWS.ReadMessage()
+		if err != nil {
+			t.Fatalf("waiting for unacked delivered command %s on WS reconnect: %v", hiOut.CommandID, err)
 		}
 		var env signalApprovalDecisionEnvelope
-		if json.Unmarshal(raw, &env) == nil && env.Type == "approval_decision" && env.CommandID == hiOut.CommandID {
-			foundDelivered = true
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatalf("decode reconnect message: %v", err)
+		}
+		t.Logf("reconnect message[%d]: type=%s commandId=%s", i+1, env.Type, env.CommandID)
+		if i == 0 && env.Type != "peers_snapshot" {
+			t.Fatalf("expected peers_snapshot first, got %s", env.Type)
+		}
+		if env.Type == "approval_decision" && env.CommandID == hiOut.CommandID {
 			break
 		}
-	}
-	if !foundDelivered {
-		t.Fatalf("expected unacked delivered command %s to be re-flushed on WS reconnect", hiOut.CommandID)
 	}
 
 	// M10: Atomic ack (idempotent 200 on acked, 410 Gone on expired).
@@ -1884,5 +1890,70 @@ func TestInboxAndAPNsReviewHardeningRegressions(t *testing.T) {
 	e.srv.db.Model(&WorkspaceModel{}).Where("user_id = ?", bob.User.ID).Count(&bobWSCount)
 	if bobWSCount != 0 {
 		t.Fatalf("expected bob workspaces cascaded on delete, got %d", bobWSCount)
+	}
+}
+
+// TestAirTTYInboxReconnectReplayOrder is a minimal reconnect reproduction: the
+// target is the fifth unacked command, beyond the old five-frame read limit.
+func TestAirTTYInboxReconnectReplayOrder(t *testing.T) {
+	e := newOfflineTestEnv(t, nil)
+	alice := registerTestUser(t, e, "alice_replay", "StrongPass123!")
+	node, _, _ := registerSignedTestNode(t, e, alice.AccessToken, "replay-node")
+	now := time.Now().UTC()
+
+	// Insert out of chronological order, mixing queued and delivered commands.
+	// Distinct timestamps make the expected created_at ASC order unambiguous.
+	for _, i := range []int{3, 1, 4, 0, 2} {
+		status := InboxCmdStatusQueued
+		if i%2 == 0 {
+			status = InboxCmdStatusDelivered
+		}
+		cmd := NodeInboxCommandModel{
+			ID:           fmt.Sprintf("cmd-replay-%d", i),
+			UserID:       alice.User.ID,
+			TargetNodeID: node.ID,
+			Kind:         InboxCmdKindApprovalDecision,
+			PayloadJSON:  fmt.Sprintf(`{"approvalId":"apr-replay-%d"}`, i),
+			Status:       status,
+			ExpiresAtMs:  now.Add(15 * time.Minute).UnixMilli(),
+			CreatedAt:    now.Add(time.Duration(i-5) * time.Second),
+		}
+		if err := e.srv.db.Create(&cmd).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ws, _, err := e.wsDialer.Dial(e.wsBase+"/ws/signal?nodeId="+node.ID, http.Header{
+		"Authorization": {"Bearer " + alice.AccessToken},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if err := ws.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	next := 0
+	for frame := 1; next < 5; frame++ {
+		_, raw, err := ws.ReadMessage()
+		if err != nil {
+			t.Fatalf("waiting for replay command %d: %v", next, err)
+		}
+		var env signalApprovalDecisionEnvelope
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("reconnect message[%d]: type=%s commandId=%s", frame, env.Type, env.CommandID)
+		if frame == 1 && env.Type != "peers_snapshot" {
+			t.Fatalf("expected peers_snapshot first, got %s", env.Type)
+		}
+		if env.Type != "approval_decision" {
+			continue
+		}
+		want := fmt.Sprintf("cmd-replay-%d", next)
+		if env.CommandID != want {
+			t.Fatalf("replay order: got %s, want %s (created_at ASC)", env.CommandID, want)
+		}
+		next++
 	}
 }

@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ed25519"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,10 +21,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
+	"sshmon/mesh/conn"
+	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/sshcore"
+
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 )
 
 func startLoopbackMockSSHD(t *testing.T, user, pass, banner string) (int, ssh.PublicKey) {
@@ -491,7 +496,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
 		Kind:   proto.StreamHostSSH,
 		Target: fmt.Sprintf("127.0.0.1:%d", nonSSHPort),
-	}); err == nil || !strings.Contains(err.Error(), "custom target") {
+	}); !hasPeerDenialReason(err, proto.DenyNotPermitted) {
 		t.Fatalf("SECURITY FAILURE: expected HOST_SSH to reject custom Target, got err=%v", err)
 	}
 
@@ -519,79 +524,8 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// 7. End-to-end NativeSSH over StreamHostSSH (TestConnection + Pool exec + SFTP + known_hosts scope)
-	khPath := filepath.Join(t.TempDir(), "known_hosts")
-	promptSID := "hostssh-probe"
-	promptCh, unsubPrompts := peerA.NativeSSH().Prompts().Subscribe()
-	defer unsubPrompts()
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case it, ok := <-promptCh:
-				if !ok {
-					return
-				}
-				if it.SessionID != promptSID {
-					continue
-				}
-				_ = peerA.NativeSSH().Prompts().Respond(it.PromptID, sshcore.PromptResponse{PromptID: it.PromptID, Accepted: true})
-			}
-		}
-	}()
-
-	connReq := sshcore.ConnectionRequest{
-		ServerID:       "mac-b-hostssh",
-		Host:           "127.0.0.1",
-		Port:           22, // intentionally 22 while peerB actually listens on ephemeral sshPort -> proves Go ignores client port!
-		Username:       "macuser",
-		AuthMethod:     "password",
-		Password:       "macpass",
-		KnownHostsPath: khPath,
-		TimeoutSeconds: 10,
-		PeerNodeID:     peerB.SelfNodeID(),
-		PeerRoute:      sshcore.PeerRouteHostSSH,
-	}
-
-	report := sshcore.TestConnection(ctx, connReq, peerA.sshDialOptions(connReq, promptSID))
-	if !report.OK || !report.Authenticated || report.ServerVersion != "SSH-2.0-MacHostSSHD_1.0" || !strings.Contains(report.RemoteSystemSummary, "Darwin") {
-		t.Fatalf("expected HOST_SSH TestConnection OK, got %+v", report)
-	}
-
-	// Verify known_hosts recorded mesh-host-ssh-<peerB-id> and NEVER 127.0.0.1
-	khBytes, err := os.ReadFile(khPath)
-	if err != nil {
-		t.Fatalf("read known_hosts: %v", err)
-	}
-	expectedAlias := sshcore.HostSSHKnownHostAlias(peerB.SelfNodeID())
-	if !strings.Contains(string(khBytes), expectedAlias) || strings.Contains(string(khBytes), "127.0.0.1") {
-		t.Fatalf("unexpected known_hosts contents (want %q, no 127.0.0.1):\n%s", expectedAlias, string(khBytes))
-	}
-
-	// Pooled exec + SFTP over HOST_SSH without interactive prompts (already trusted in known_hosts)
-	pc, err := peerA.NativeSSH().pool.Acquire(ctx, connReq, peerA.sshDialOptions(connReq, ""))
-	if err != nil {
-		t.Fatalf("pool Acquire over HOST_SSH: %v", err)
-	}
-	sess, err := pc.Client().NewSession()
-	if err != nil {
-		t.Fatalf("NewSession over HOST_SSH: %v", err)
-	}
-	out, err := sess.Output("uname -srm")
-	_ = sess.Close()
-	if err != nil || !strings.Contains(string(out), "Darwin") {
-		t.Fatalf("exec over HOST_SSH failed: out=%q err=%v", string(out), err)
-	}
-	sftpCli, err := sftp.NewClient(pc.Client())
-	if err != nil {
-		t.Fatalf("SFTP over HOST_SSH failed: %v", err)
-	}
-	if _, err := sftpCli.Getwd(); err != nil {
-		t.Fatalf("SFTP Getwd over HOST_SSH failed: %v", err)
-	}
-	_ = sftpCli.Close()
-	pc.Release()
+	// Exercise the connection API against the sandboxed host before testing grant revocation.
+	assertConnServiceHostSSH(t, ctx, peerA, peerB.SelfNodeID())
 
 	// 8. Cross-account Dual-ACL & Live Revocation
 	signTicket := func(grantID string, allowHostSSH bool, pinnedPort int) string {
@@ -675,8 +609,8 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	// Trigger live grant revocation -> stream MUST fail promptly!
 	peerB.RevokeGrantOrShare("g-allowed", "")
 	_ = cStream.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, rerr := cStream.Read(bannerBuf[:]); rerr == nil {
-		t.Fatal("SECURITY FAILURE: expected live grant revocation to terminate active HOST_SSH stream")
+	if _, rerr := cStream.Read(bannerBuf[:]); !hasPeerDenialReason(rerr, proto.DenyRevoked) {
+		t.Fatalf("expected live grant revocation to terminate HOST_SSH with revoked, got %v", rerr)
 	}
 	_ = cStream.Close()
 
@@ -698,8 +632,8 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 		t.Fatal(err)
 	}
 	_ = aStream.SetReadDeadline(time.Now().Add(3 * time.Second))
-	if _, rerr := aStream.Read(bannerBuf[:]); rerr == nil {
-		t.Fatal("SECURITY FAILURE: expected disabling AllowHostSSH to immediately terminate active HOST_SSH stream")
+	if _, rerr := aStream.Read(bannerBuf[:]); !hasPeerDenialReason(rerr, proto.DenyNotPermitted) {
+		t.Fatalf("expected disabling AllowHostSSH to terminate the stream with notPermitted, got %v", rerr)
 	}
 	_ = aStream.Close()
 }
@@ -802,5 +736,161 @@ func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
 	}
 	if !d.GetSelfPolicy().AllowHostSSH {
 		t.Fatal("expected local AllowHostSSH=true after upgraded server accepted policy")
+	}
+}
+
+func assertConnServiceHostSSH(t *testing.T, ctx context.Context, d *Daemon, peerID string) {
+	t.Helper()
+	target := conn.Target{
+		ServerID: "mac-b-hostssh", Host: "127.0.0.1", Port: 22,
+		Username: "macuser", AuthMethod: "password", Password: "macpass",
+		TimeoutSeconds: 10, PeerNodeID: peerID, PeerService: proto.PeerServiceHostSSH,
+	}
+	// The destination port belongs to the peer policy. The target deliberately specifies 22
+	// while the peer's SSH server listens on its ephemeral policy port.
+	server := httptest.NewServer(d.ControlHandler())
+	defer server.Close()
+	report := probeAndTrustHostSSH(t, ctx, server, target)
+	if !report.OK || !report.Authenticated || report.ServerVersion != "SSH-2.0-MacHostSSHD_1.0" ||
+		!strings.Contains(report.RemoteSystemSummary, "Darwin") {
+		t.Fatalf("expected successful HOST_SSH probe, got %+v", report)
+	}
+	hosts, err := os.ReadFile(filepath.Join(d.cfg.StateDir, "known_hosts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectedAlias := sshcore.HostSSHKnownHostAlias(peerID)
+	if !strings.Contains(string(hosts), expectedAlias) || strings.Contains(string(hosts), "127.0.0.1") {
+		t.Fatalf("unexpected known_hosts (want %q and no loopback address): %s", expectedAlias, hosts)
+	}
+
+	interactive := false
+	stream := conn.TicketRequest{Target: target, Interactive: &interactive, Kind: conn.StreamKindExec,
+		Exec: &conn.ExecTicketOptions{Command: "uname -srm"}}
+	exec := openConnIntegrationStream(t, ctx, server, stream)
+	defer exec.Close()
+	assertHostSSHExec(t, exec, peerID)
+
+	stream.Kind, stream.Exec = conn.StreamKindSFTP, nil
+	files := openConnIntegrationStream(t, ctx, server, stream)
+	defer files.Close()
+	sftpClient, err := sftp.NewClientPipe(files, files)
+	if err != nil {
+		t.Fatalf("SFTP over HOST_SSH: %v", err)
+	}
+	defer sftpClient.Close()
+	if _, err := sftpClient.Getwd(); err != nil {
+		t.Fatalf("SFTP Getwd over HOST_SSH: %v", err)
+	}
+}
+
+func probeAndTrustHostSSH(t *testing.T, ctx context.Context, server *httptest.Server, target conn.Target) conn.TestResponse {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	eventsReq, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/conn/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := server.Client().Do(eventsReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer events.Body.Close()
+	if events.StatusCode != http.StatusOK {
+		t.Fatalf("events HTTP %d", events.StatusCode)
+	}
+	const sid = "6d9b8c63-f221-459d-ab5e-dc83f74cfb34"
+	report := make(chan *httptest.ResponseRecorder, 1)
+	body, err := json.Marshal(conn.TestRequest{Target: target, SessionID: sid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/conn/test", bytes.NewReader(body)).WithContext(ctx)
+		server.Config.Handler.ServeHTTP(res, req)
+		report <- res
+	}()
+	scanner := bufio.NewScanner(events.Body)
+	var prompt conn.PromptEvent
+	for scanner.Scan() {
+		if scanner.Text() != "event: prompt" {
+			continue
+		}
+		if !scanner.Scan() || json.Unmarshal([]byte(strings.TrimPrefix(scanner.Text(), "data: ")), &prompt) != nil {
+			t.Fatalf("invalid prompt SSE data: %s", scanner.Text())
+		}
+		break
+	}
+	if prompt.PromptID == "" || prompt.SessionID != sid || scanner.Err() != nil {
+		t.Fatalf("expected correlated HOST_SSH prompt, got %+v (%v)", prompt, scanner.Err())
+	}
+	connControlJSON(t, server.Config.Handler, http.MethodPost, "prompts/"+prompt.PromptID,
+		conn.PromptRespondRequest{Accepted: true}, http.StatusNoContent, nil)
+	select {
+	case res := <-report:
+		var got conn.TestResponse
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("HOST_SSH probe: %d %s (%v)", res.Code, res.Body, err)
+		}
+		return got
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+		return conn.TestResponse{}
+	}
+}
+
+func openConnIntegrationStream(t *testing.T, ctx context.Context, server *httptest.Server, request conn.TicketRequest) io.ReadWriteCloser {
+	t.Helper()
+	var ticket conn.TicketResponse
+	connControlJSON(t, server.Config.Handler, http.MethodPost, "ticket", request, http.StatusOK, &ticket)
+	path := server.URL + "/v1/conn/stream/" + string(request.Kind) + "?ticket=" + url.QueryEscape(ticket.Ticket)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "sshmon-bridge")
+	response, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusSwitchingProtocols {
+		response.Body.Close()
+		t.Fatalf("%s upgrade HTTP %d", request.Kind, response.StatusCode)
+	}
+	stream, ok := response.Body.(io.ReadWriteCloser)
+	if !ok {
+		response.Body.Close()
+		t.Fatal("upgraded stream is not writable")
+	}
+	return stream
+}
+
+func assertHostSSHExec(t *testing.T, stream io.Reader, peerID string) {
+	t.Helper()
+	kind, data, err := frame.Read(stream)
+	var route proto.RouteInfo
+	if err != nil || kind != conn.ExecFrameRoute || json.Unmarshal(data, &route) != nil ||
+		route.PeerService != proto.PeerServiceHostSSH || len(route.Via) == 0 || route.Via[len(route.Via)-1] != peerID {
+		t.Fatalf("HOST_SSH exec route: frame %d, %s (%v)", kind, data, err)
+	}
+	var output bytes.Buffer
+	for {
+		kind, data, err := frame.Read(stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch kind {
+		case conn.ExecFrameStdout:
+			output.Write(data)
+		case conn.ExecFrameExit:
+			var reply conn.ExecExitPayload
+			if err := json.Unmarshal(data, &reply); err != nil || reply.ExitCode != 0 || !strings.Contains(output.String(), "Darwin") {
+				t.Fatalf("HOST_SSH exec exit %s, output %q (%v)", data, output.String(), err)
+			}
+			return
+		}
 	}
 }

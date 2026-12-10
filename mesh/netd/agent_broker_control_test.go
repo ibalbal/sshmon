@@ -16,6 +16,7 @@ import (
 
 	"sshmon/mesh/agent"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
 
 type fakeLocalPTYHandle struct {
@@ -524,15 +525,14 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
 	d.session.User = &proto.UserInfo{ID: "owner-42", Username: "alice"}
 
-	var capturedSpecs []ptyLaunchSpec
+	var capturedSpecs []ptyhost.LaunchSpec
 	var specMu sync.Mutex
-	mgr := newPTYSessionManager()
-	mgr.startFn = func(cols, rows uint16, spec ptyLaunchSpec) (ptyHandle, error) {
+	mgr := ptyhost.NewHost(ptyhost.WithStarter(func(cols, rows uint16, spec ptyhost.LaunchSpec) (ptyhost.Handle, error) {
 		specMu.Lock()
 		capturedSpecs = append(capturedSpecs, spec)
 		specMu.Unlock()
 		return newFakeLocalPTYHandle(), nil
-	}
+	}))
 	d.ptyManager = mgr
 	ctrl := d.ControlHandler()
 
@@ -592,12 +592,12 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 
 	// Seed a foreign guest session and verify local GET/DELETE cannot see or terminate it.
 	guestPub, _, _ := ed25519.GenerateKey(nil)
-	if _, _, err := mgr.getOrCreateWithOptions("guest-1", ptyCallerIdentity{
-		pub:     guestPub,
-		userID:  "guest-99",
-		grantID: "grant-1",
-		isGuest: true,
-	}, ptyCreateOptions{cols: 80, rows: 24, attachMode: proto.PTYAttachCreate}); err != nil {
+	if _, _, err := mgr.GetOrCreate("guest-1", ptyhost.Caller{
+		Pub:     guestPub,
+		UserID:  "guest-99",
+		GrantID: "grant-1",
+		IsGuest: true,
+	}, ptyhost.CreateOptions{Cols: 80, Rows: 24, AttachMode: proto.PTYAttachCreate}); err != nil {
 		t.Fatalf("seed guest session: %v", err)
 	}
 

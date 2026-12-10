@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quic-go/quic-go"
+	"sshmon/mesh/internal/testkit"
 	"sshmon/mesh/proto"
+
+	"github.com/quic-go/quic-go"
 )
 
 func TestOOBCapablePacketConnAndSyntheticAddrMapping(t *testing.T) {
@@ -196,7 +198,7 @@ func TestResumableStreamSurvivesLegDropAndLivePolicyKillSwitch(t *testing.T) {
 		}
 	}()
 
-	tmp := shortSocketTempDir(t)
+	tmp := testkit.ShortSocketTempDir(t)
 	peerA, err := NewDaemon(Config{StateDir: filepath.Join(tmp, "a"), ControlSocket: filepath.Join(tmp, "sa", "c.sock")})
 	if err != nil {
 		t.Fatalf("NewDaemon A: %v", err)
