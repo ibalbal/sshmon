@@ -206,7 +206,7 @@ public final class FakeConnectionPreferencesService: ConnectionPreferencesServic
 }
 
 public final class FakeConnectionMaintenanceService: ConnectionMaintenanceService, @unchecked Sendable {
-    public enum Operation: Hashable, Sendable { case test, generateKey, deployKey, cwd, agents }
+    public enum Operation: Hashable, Sendable { case engineOptions, test, generateKey, deployKey, cwd, agents }
 
     public struct TestCall: Equatable, Sendable {
         public let target: AirTTYTarget
@@ -238,11 +238,13 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
     }
 
     private struct State {
+        var engineOptionsCalls: [AirTTYTarget] = []
         var testCalls: [TestCall] = []
         var keygenCalls: [KeygenCall] = []
         var deployKeyCalls: [DeployKeyCall] = []
         var cwdSessionIDs: [String] = []
         var agentsCallCount = 0
+        var engineOptionsResults: [Result<AirTTYEngineOptions, any Error>] = []
         var testResults: [Result<AirTTYProbeReport, any Error>] = []
         var keygenResults: [Result<AirTTYGeneratedKeyPair, any Error>] = []
         var deployKeyResults: [Result<AirTTYDeployKeyResult, any Error>] = []
@@ -266,12 +268,16 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         self.cwdAction = cwdAction
     }
 
+    public var engineOptionsCalls: [AirTTYTarget] { lock.airttySync { state.engineOptionsCalls } }
     public var testCalls: [TestCall] { lock.airttySync { state.testCalls } }
     public var keygenCalls: [KeygenCall] { lock.airttySync { state.keygenCalls } }
     public var deployKeyCalls: [DeployKeyCall] { lock.airttySync { state.deployKeyCalls } }
     public var cwdSessionIDs: [String] { lock.airttySync { state.cwdSessionIDs } }
     public var agentsCallCount: Int { lock.airttySync { state.agentsCallCount } }
 
+    public func scriptEngineOptionsResults(_ results: [Result<AirTTYEngineOptions, any Error>]) {
+        lock.airttySync { state.engineOptionsResults.append(contentsOf: results) }
+    }
     public func scriptTestResults(_ results: [Result<AirTTYProbeReport, any Error>]) { lock.airttySync { state.testResults.append(contentsOf: results) } }
     public func scriptKeygenResults(_ results: [Result<AirTTYGeneratedKeyPair, any Error>]) { lock.airttySync { state.keygenResults.append(contentsOf: results) } }
     public func scriptDeployKeyResults(_ results: [Result<AirTTYDeployKeyResult, any Error>]) { lock.airttySync { state.deployKeyResults.append(contentsOf: results) } }
@@ -279,6 +285,35 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
     public func scriptAgentsResults(_ results: [Result<[AirTTYAgentSocketCandidate], any Error>]) { lock.airttySync { state.agentsResults.append(contentsOf: results) } }
     public func enqueueError(_ error: any Error, for operation: Operation) { lock.airttySync { state.errors[operation, default: []].append(error) } }
     public func reset() { lock.airttySync { state = State() } }
+
+    public func engineOptions(target: AirTTYTarget) async throws -> AirTTYEngineOptions {
+        try lock.airttySync {
+            state.engineOptionsCalls.append(target)
+            if let error = state.popError(for: .engineOptions) { throw error }
+            if let scripted = airttyPopFirst(&state.engineOptionsResults) { return try scripted.get() }
+            if target.peerService == .peer {
+                guard target.engine == .auto else {
+                    throw AirTTYConnError(
+                        code: .invalidRequest, message: "Native Mesh peers require automatic engine selection",
+                        stage: .route, engineReasons: [.meshPeer]
+                    )
+                }
+                let unavailable = AirTTYEngineOptions.Availability(available: false, reasons: [.meshPeer])
+                return AirTTYEngineOptions(
+                    auto: .init(engine: .netd, reasons: [.meshPeer]), sshcore: unavailable, openssh: unavailable
+                )
+            }
+            if target.local && target.engine != .auto {
+                throw AirTTYConnError(
+                    code: .invalidRequest, message: "Local targets require automatic engine selection", stage: .route
+                )
+            }
+            let availability = AirTTYEngineOptions.Availability(available: !target.local)
+            return AirTTYEngineOptions(
+                auto: .init(engine: target.local ? nil : .sshcore), sshcore: availability, openssh: availability
+            )
+        }
+    }
 
     public func test(_ target: AirTTYTarget, sessionID: String?, timeoutSeconds: Int?, interactive: Bool) async throws -> AirTTYProbeReport {
         try lock.airttySync {
@@ -294,7 +329,8 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
                 stages: [
                     AirTTYProbeStage(name: "tcp", label: "TCP", status: "ok", durationMs: 5, detail: "connected"),
                     AirTTYProbeStage(name: "handshake", label: "SSH", status: "ok", durationMs: 12, detail: "authenticated"),
-                ]
+                ],
+                engine: target.engine == .openssh ? .openssh : .sshcore
             )
         }
     }

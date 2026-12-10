@@ -107,7 +107,26 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
     public var retryable: Bool
     public var stage: AirTTYConnectionErrorStage?
     public var reason: AirTTYDenyReason?
-    public var detail: AirTTYDenyDetail?
+    private var detailPayload: Detail?
+
+    public var detail: AirTTYDenyDetail? {
+        get {
+            if case .denial(let detail) = detailPayload { return detail }
+            return nil
+        }
+        set {
+            if let newValue {
+                detailPayload = .denial(newValue)
+            } else if case .denial = detailPayload {
+                detailPayload = nil
+            }
+        }
+    }
+
+    public var engineReasons: [AirTTYEngineReason] {
+        if case .engine(let reasons) = detailPayload { return reasons }
+        return []
+    }
 
     public init(
         code: AirTTYConnectionErrorCode,
@@ -115,14 +134,15 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         retryable: Bool? = nil,
         stage: AirTTYConnectionErrorStage? = nil,
         reason: AirTTYDenyReason? = nil,
-        detail: AirTTYDenyDetail? = nil
+        detail: AirTTYDenyDetail? = nil,
+        engineReasons: [AirTTYEngineReason] = []
     ) {
         self.code = code
         self.message = message
         self.retryable = retryable ?? code.isRetryableByDefault
         self.stage = stage
         self.reason = reason
-        self.detail = detail
+        detailPayload = engineReasons.isEmpty ? detail.map(Detail.denial) : .engine(engineReasons)
     }
 
     public var errorDescription: String? {
@@ -135,7 +155,29 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
         case retryable
         case stage
         case reason
-        case detail
+        case detailPayload = "detail"
+    }
+
+    private enum Detail: Codable, Hashable, Sendable {
+        case denial(AirTTYDenyDetail)
+        case engine([AirTTYEngineReason])
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if (try? decoder.unkeyedContainer()) != nil {
+                self = .engine(try container.decode([AirTTYEngineReason].self))
+            } else {
+                self = .denial(try container.decode(AirTTYDenyDetail.self))
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .denial(let detail): try container.encode(detail)
+            case .engine(let reasons): try container.encode(reasons)
+            }
+        }
     }
 }
 

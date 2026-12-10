@@ -203,6 +203,10 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         )
     }
 
+    public func engineOptions(target: AirTTYTarget) async throws -> AirTTYEngineOptions {
+        try await post("/engine-options", AirTTYEngineOptionsRequest(target: target))
+    }
+
     public func test(
         _ target: AirTTYTarget,
         sessionID: String?,

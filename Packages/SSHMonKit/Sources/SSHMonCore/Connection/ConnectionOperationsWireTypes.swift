@@ -158,7 +158,7 @@ public struct AirTTYProbeStage: Codable, Hashable, Sendable, Equatable {
     }
 }
 
-/// `POST /v1/conn/test` 响应体（对应 Go `sshcore.ProbeReport`）。
+/// `POST /v1/conn/test` 响应体（对应 Go `conn.TestResponse`）。
 public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
     public var ok: Bool
     public var tcpConnectMs: Int64
@@ -174,6 +174,8 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
     public var failedStage: String
     public var error: String
     public var stages: [AirTTYProbeStage]
+    public var engine: AirTTYEngine?
+    public var engineReasons: [AirTTYEngineReason]
 
     public init(
         ok: Bool,
@@ -189,7 +191,9 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
         remoteSystemSummary: String,
         failedStage: String,
         error: String,
-        stages: [AirTTYProbeStage]
+        stages: [AirTTYProbeStage],
+        engine: AirTTYEngine? = nil,
+        engineReasons: [AirTTYEngineReason] = []
     ) {
         self.ok = ok
         self.tcpConnectMs = tcpConnectMs
@@ -205,6 +209,8 @@ public struct AirTTYProbeReport: Codable, Hashable, Sendable, Equatable {
         self.failedStage = failedStage
         self.error = error
         self.stages = stages
+        self.engine = engine
+        self.engineReasons = engineReasons
     }
 }
 

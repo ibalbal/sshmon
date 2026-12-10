@@ -143,9 +143,10 @@ public extension ConnectionService {
 
 // MARK: - Maintenance Sub-Service (P1-00 §8 Q12)
 
-/// 运维与诊断辅助服务（对应 `/v1/conn/{test,keygen,deploy-key,cwd,agents}`）。
+/// 运维与诊断辅助服务（对应 `/v1/conn/{test,engine-options,keygen,deploy-key,cwd,agents}`）。
 /// 注：`GET /v1/conn/agents` 无请求体（`agents.request.json == null`），发现本机 SSH Agent socket 候选。
 public protocol ConnectionMaintenanceService: Sendable {
+    func engineOptions(target: AirTTYTarget) async throws -> AirTTYEngineOptions
     func test(
         _ target: AirTTYTarget,
         sessionID: String?,

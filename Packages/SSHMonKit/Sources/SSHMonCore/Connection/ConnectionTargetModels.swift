@@ -86,6 +86,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
     public var identityAgent: String?
     public var externalKeys: [AirTTYExternalKeySpec]?
     public var timeoutSeconds: Int
+    public var engine: AirTTYEnginePreference
     public var bypassOverride: AirTTYBypassOverride
     public var peerNodeID: String?
     public var peerService: AirTTYPeerService?
@@ -112,6 +113,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         identityAgent: String? = nil,
         externalKeys: [AirTTYExternalKeySpec]? = nil,
         timeoutSeconds: Int = 15,
+        engine: AirTTYEnginePreference = .auto,
         bypassOverride: AirTTYBypassOverride = .inherit,
         peerNodeID: String? = nil,
         peerService: AirTTYPeerService? = nil,
@@ -137,6 +139,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         self.identityAgent = identityAgent
         self.externalKeys = externalKeys
         self.timeoutSeconds = timeoutSeconds
+        self.engine = engine
         self.bypassOverride = bypassOverride
         self.peerNodeID = peerNodeID
         self.peerService = peerService
@@ -166,6 +169,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         self.identityAgent = try c.decodeIfPresent(String.self, forKey: .identityAgent)
         self.externalKeys = try c.decodeIfPresent([AirTTYExternalKeySpec].self, forKey: .externalKeys)
         self.timeoutSeconds = try c.decode(Int.self, forKey: .timeoutSeconds)
+        self.engine = c.contains(.engine) ? try c.decode(AirTTYEnginePreference.self, forKey: .engine) : .auto
         self.bypassOverride = try c.decode(AirTTYBypassOverride.self, forKey: .bypassOverride)
         self.peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
         self.peerService = try c.decodeIfPresent(AirTTYPeerService.self, forKey: .peerService)
@@ -194,6 +198,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         try c.encodeIfPresent(identityAgent, forKey: .identityAgent)
         try c.encodeIfPresent(externalKeys, forKey: .externalKeys)
         try c.encode(timeoutSeconds, forKey: .timeoutSeconds)
+        if engine != .auto { try c.encode(engine, forKey: .engine) }
         try c.encode(bypassOverride, forKey: .bypassOverride)
         try c.encodeIfPresent(peerNodeID, forKey: .peerNodeID)
         try c.encodeIfPresent(peerService, forKey: .peerService)
@@ -208,7 +213,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         case local, host, port, username, authMethod, password
         case privateKeyPath, identityFiles, privateKeyPEM, passphrase
         case certificatePath, certificatePEM, identityAgent, externalKeys
-        case timeoutSeconds, bypassOverride
+        case timeoutSeconds, engine, bypassOverride
         case peerNodeID = "peerNodeId"
         case peerService, sshConfigAlias, jumpChain
         case preferredLocale, persistentSessionMode, persistentSessionName
