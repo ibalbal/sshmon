@@ -53,40 +53,9 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     /// Queries the kernel (`LOCAL_PEERPID` + `getpeereid`) for the PID of the same-UID
     /// `sshmon-netd` process listening on `socketPath`, even when the daemon predates `/v1/shutdown`.
     public static func resolveListeningDaemonPID(socketPath: String) -> pid_t? {
-        guard !socketPath.isEmpty, !socketPath.contains("\0") else { return nil }
-        var addr = sockaddr_un()
-        let pathBytes = Array(socketPath.utf8) + [0]
-        guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else { return nil }
-        addr.sun_family = sa_family_t(AF_UNIX)
-        addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        withUnsafeMutableBytes(of: &addr.sun_path) { dest in
-            dest.copyBytes(from: pathBytes)
-        }
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { return nil }
-        defer { Darwin.close(fd) }
-        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-
-        let rc = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard rc == 0 else { return nil }
-
-        var peerUID: uid_t = 0
-        var peerGID: gid_t = 0
-        guard getpeereid(fd, &peerUID, &peerGID) == 0, peerUID == getuid() else {
-            return nil
-        }
-
-        var peerPID: pid_t = 0
-        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0,
-              isSSHMonNetdProcess(pid: peerPID) else {
-            return nil
-        }
-        return peerPID
+        guard let pid = UnixSocketTransport.listeningPeerPID(socketPath: socketPath),
+              isSSHMonNetdProcess(pid: pid) else { return nil }
+        return pid
     }
 
     public func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval = 20) async throws -> MeshDaemonStatus {
@@ -238,241 +207,70 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         body: Body?,
         timeout: TimeInterval
     ) async throws -> Response {
-        let bodyData: Data?
-        if let body {
-            bodyData = try MeshJSON.makeEncoder().encode(body)
+        let bodyData = try body.map { try MeshJSON.makeEncoder().encode($0) }
+        let transport: UnixSocketTransport
+        if let connectionProvider {
+            transport = UnixSocketTransport(socketPath: socketPath) { try connectionProvider(timeout) }
         } else {
-            bodyData = nil
+            transport = UnixSocketTransport(socketPath: socketPath)
         }
-        let socketHolder = SocketCancelBox()
-        let sockPath = socketPath
-        let customProvider = connectionProvider
-        return try await SSHBlockingExecutor.run(onCancel: {
-            socketHolder.cancel()
-        }) {
-            try Self.performSync(
-                socketPath: sockPath,
-                connectionProvider: customProvider,
-                method: method,
-                path: path,
-                bodyData: bodyData,
-                timeout: timeout,
-                cancelBox: socketHolder
+        let response: AirTTYHTTPResponse
+        let responseBody: Data
+        do {
+            response = try await AirTTYHTTPClient(transport: transport).open(
+                method: method, path: path, body: bodyData, timeout: timeout,
+                maximumWireBytes: Self.maximumResponseBytes
             )
+            defer { response.close() }
+            responseBody = try await response.readBody(maxBytes: Self.maximumResponseBytes)
+        } catch let error as AirTTYSocketError {
+            throw Self.meshSocketError(error)
+        } catch let error as AirTTYHTTPError {
+            if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
+            throw MeshIPCError.malformedHTTPResponse
+        }
+        return try Self.decodeResponse(statusCode: response.statusCode, body: responseBody)
+    }
+
+    private static func meshSocketError(_ error: AirTTYSocketError) -> MeshIPCError {
+        switch error {
+        case .unavailable: .daemonUnavailable
+        case .invalidSocketPath: .invalidSocketPath
+        case .permissionDenied: .socketPermissionDenied
+        case .peerUIDMismatch: .peerUIDMismatch
+        case .timedOut: .timedOut
         }
     }
 
-    private static func performSync<Response: Decodable & Sendable>(
-        socketPath: String,
-        connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?,
-        method: String,
-        path: String,
-        bodyData: Data?,
-        timeout: TimeInterval,
-        cancelBox: SocketCancelBox
-    ) throws -> Response {
-        var yes: Int32 = 1
-        let fd: Int32
-        if let connectionProvider {
-            fd = try connectionProvider(timeout)
-            guard fd >= 0 else { throw MeshIPCError.daemonUnavailable }
-            _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-            // On Darwin AF_UNIX sockets, setsockopt(SO_NOSIGPIPE) fails with EINVAL once
-            // shutdown() or peer close() has occurred; apply it before exposing fd to cancelBox
-            // and abort rather than sending on a SIGPIPE-armed descriptor.
-            guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
-                Darwin.close(fd)
-                if cancelBox.wasCancelled { throw CancellationError() }
-                throw MeshIPCError.daemonUnavailable
-            }
-            guard cancelBox.register(fd) else {
-                Darwin.close(fd)
-                throw CancellationError()
-            }
-        } else {
-            guard !socketPath.isEmpty, !socketPath.contains("\0") else {
-                throw MeshIPCError.invalidSocketPath
-            }
-            var addr = sockaddr_un()
-            let pathBytes = Array(socketPath.utf8) + [0]
-            guard pathBytes.count <= MemoryLayout.size(ofValue: addr.sun_path) else {
-                throw MeshIPCError.invalidSocketPath
-            }
-            addr.sun_family = sa_family_t(AF_UNIX)
-            addr.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-            withUnsafeMutableBytes(of: &addr.sun_path) { dest in
-                dest.copyBytes(from: pathBytes)
-            }
-
-            let rawFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-            guard rawFD >= 0 else { throw MeshIPCError.daemonUnavailable }
-            _ = fcntl(rawFD, F_SETFD, FD_CLOEXEC)
-            guard setsockopt(rawFD, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
-                Darwin.close(rawFD)
-                throw MeshIPCError.daemonUnavailable
-            }
-            guard cancelBox.register(rawFD) else {
-                Darwin.close(rawFD)
-                throw CancellationError()
-            }
-            fd = rawFD
-
-            let connectStatus = withUnsafePointer(to: &addr) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-                }
-            }
-            if connectStatus != 0 {
-                let err = errno
-                cancelBox.closeIfNeeded()
-                if cancelBox.wasCancelled { throw CancellationError() }
-                if err == EACCES || err == EPERM { throw MeshIPCError.socketPermissionDenied }
-                if err == ETIMEDOUT { throw MeshIPCError.timedOut }
-                throw MeshIPCError.daemonUnavailable
-            }
-        }
-        defer { cancelBox.closeIfNeeded() }
-
-        let wholeSec = max(1, Int(timeout.rounded(.up)))
-        var tv = timeval(tv_sec: wholeSec, tv_usec: 0)
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-
-        var peerUID: uid_t = 0
-        var peerGID: gid_t = 0
-        guard getpeereid(fd, &peerUID, &peerGID) == 0, peerUID == getuid() else {
-            throw MeshIPCError.peerUIDMismatch
-        }
-
-        var headerLines = [
-            "\(method) \(path) HTTP/1.1",
-            "Host: localhost",
-            "Accept: application/json",
-            "Connection: close"
-        ]
-        if let bodyData {
-            headerLines.append("Content-Type: application/json")
-            headerLines.append("Content-Length: \(bodyData.count)")
-        }
-        let headerString = headerLines.joined(separator: "\r\n") + "\r\n\r\n"
-        var wireRequest = Data(headerString.utf8)
-        if let bodyData {
-            wireRequest.append(bodyData)
-        }
-        if cancelBox.wasCancelled { throw CancellationError() }
-        try sendAll(wireRequest, to: fd, cancelBox: cancelBox)
-
-        var rawResponse = Data()
-        var chunk = [UInt8](repeating: 0, count: 16_384)
-        while true {
-            let count: Int = chunk.withUnsafeMutableBytes { buf in
-                while true {
-                    let n = Darwin.recv(fd, buf.baseAddress!, buf.count, 0)
-                    if n < 0 && errno == EINTR { continue }
-                    return n
-                }
-            }
-            if count == 0 { break }
-            if count < 0 {
-                let err = errno
-                if cancelBox.wasCancelled { throw CancellationError() }
-                if err == EAGAIN || err == EWOULDBLOCK || err == ETIMEDOUT {
-                    throw MeshIPCError.timedOut
-                }
-                throw MeshIPCError.daemonUnavailable
-            }
-            if rawResponse.count + count > maximumResponseBytes {
-                throw MeshIPCError.responseTooLarge
-            }
-            rawResponse.append(contentsOf: chunk[0..<count])
-        }
-
-        let parsed = try parseHTTPResponse(rawResponse)
-        if (200..<300).contains(parsed.statusCode) {
+    private static func decodeResponse<Response: Decodable>(statusCode: Int, body: Data) throws -> Response {
+        if (200..<300).contains(statusCode) {
             do {
-                return try MeshJSON.makeDecoder().decode(Response.self, from: parsed.body)
+                return try MeshJSON.makeDecoder().decode(Response.self, from: body)
             } catch {
                 throw MeshIPCError.decodingFailed(SSHOutputSanitizer.clean(error.localizedDescription))
             }
         } else {
-            if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: parsed.body) {
+            if let apiErr = try? JSONDecoder().decode(MeshAPIErrorResponse.self, from: body) {
                 let cleaned = String(SSHOutputSanitizer.clean(apiErr.error).prefix(512))
                 if apiErr.totpRequired {
                     throw MeshIPCError.totpRequired(
-                        statusCode: parsed.statusCode,
+                        statusCode: statusCode,
                         message: cleaned.isEmpty ? "请输入两步验证码" : cleaned
                     )
                 }
                 if !apiErr.error.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     throw MeshIPCError.apiError(
-                        statusCode: parsed.statusCode,
+                        statusCode: statusCode,
                         message: cleaned
                     )
                 }
             }
-            let fallback = String(decoding: parsed.body.prefix(512), as: UTF8.self)
+            let fallback = String(decoding: body.prefix(512), as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             throw MeshIPCError.apiError(
-                statusCode: parsed.statusCode,
-                message: fallback.isEmpty ? "请求失败（HTTP \(parsed.statusCode)）" : SSHOutputSanitizer.clean(fallback)
+                statusCode: statusCode,
+                message: fallback.isEmpty ? "请求失败（HTTP \(statusCode)）" : SSHOutputSanitizer.clean(fallback)
             )
-        }
-    }
-
-    private static func sendAll(_ data: Data, to fd: Int32, cancelBox: SocketCancelBox) throws {
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var offset = 0
-            while offset < raw.count {
-                let n = Darwin.send(fd, base.advanced(by: offset), raw.count - offset, 0)
-                if n < 0 && errno == EINTR { continue }
-                if n <= 0 {
-                    let err = errno
-                    if cancelBox.wasCancelled { throw CancellationError() }
-                    if err == EAGAIN || err == EWOULDBLOCK || err == ETIMEDOUT {
-                        throw MeshIPCError.timedOut
-                    }
-                    throw MeshIPCError.daemonUnavailable
-                }
-                offset += n
-            }
-        }
-    }
-}
-
-private final class SocketCancelBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var fd: Int32 = -1
-    private var cancelled = false
-
-    var wasCancelled: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return cancelled
-    }
-
-    func register(_ descriptor: Int32) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        if cancelled { return false }
-        fd = descriptor
-        return true
-    }
-
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        if fd >= 0 {
-            _ = Darwin.shutdown(fd, SHUT_RDWR)
-        }
-        lock.unlock()
-    }
-
-    func closeIfNeeded() {
-        lock.lock()
-        let current = fd
-        fd = -1
-        lock.unlock()
-        if current >= 0 {
-            Darwin.close(current)
         }
     }
 }

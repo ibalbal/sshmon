@@ -1,0 +1,252 @@
+import Foundation
+import os
+
+public final class ConnectionClient: ConnectionService, Sendable {
+    private static let logger = Logger(subsystem: "com.airtty", category: "connection")
+    private let http: AirTTYConnectionHTTP
+    private let attachments = AirTTYPTYAttachments()
+    public let events: ConnectionEventStore
+
+    public init(transport: any ConnectionTransport) {
+        let http = AirTTYConnectionHTTP(transport: transport)
+        self.http = http
+        self.events = ConnectionEventStore(http: http)
+    }
+
+    public var trust: any TrustService { self }
+    public var preferences: any ConnectionPreferencesService { self }
+    public var maintenance: any ConnectionMaintenanceService { self }
+
+    public func plan(_ target: AirTTYTarget) async throws -> AirTTYRoutePlan {
+        try await post("/plan", target)
+    }
+
+    public func openPTY(
+        _ target: AirTTYTarget,
+        size: TerminalSize,
+        term: String,
+        resume: AirTTYPTYResume?,
+        interactive: Bool
+    ) async throws -> any PTYHandle {
+        let options = AirTTYPTYTicketOptions(cols: size.cols, rows: size.rows, term: term, resume: resume)
+        let request = AirTTYTicketRequest(target: target, kind: .pty, pty: options, interactive: interactive)
+        if let resume { await attachments.prepareResume(resume.ptySessionID) }
+        do {
+            return try await withStream(request) { wire, ticket in
+                let (session, route) = try await AirTTYClientPTY.start(on: wire)
+                let handle = AirTTYClientPTY(
+                    wire: wire, ticket: ticket, session: session, route: route, resume: resume, events: events
+                )
+                try await attachments.attach(handle, replacing: resume?.ptySessionID)
+                return handle
+            }
+        } catch {
+            if let resume, (error as? AirTTYConnError)?.code == .sessionNotFound {
+                await attachments.sessionLost(resume.ptySessionID)
+            }
+            throw error
+        }
+    }
+
+    public func openExec(
+        _ target: AirTTYTarget,
+        command: String,
+        timeoutSeconds: Int,
+        interactive: Bool
+    ) async throws -> any ExecHandle {
+        let options = AirTTYExecTicketOptions(command: command, timeoutSeconds: timeoutSeconds)
+        let request = AirTTYTicketRequest(target: target, kind: .exec, exec: options, interactive: interactive)
+        return try await withStream(request) { wire, ticket in
+            let route = try await AirTTYClientExec.start(on: wire)
+            return AirTTYClientExec(wire: wire, sessionID: ticket.sessionID, route: route)
+        }
+    }
+
+    public func openSFTP(_ target: AirTTYTarget, interactive: Bool) async throws -> any SFTPHandle {
+        let request = AirTTYTicketRequest(target: target, kind: .sftp, interactive: interactive)
+        let ticket = try await streamTicket(request)
+        guard let step = ticket.plan.candidates.first else {
+            throw AirTTYConnectionHTTP.protocolError("SFTP ticket has no route candidate")
+        }
+        let route = AirTTYRoute(
+            kind: step.kind, engine: step.engine, via: step.via, rttMs: -1,
+            bypassTUN: step.bypassTUN, peerService: step.peerService, observedAt: Date()
+        )
+        let checkpoint = await events.sftpCheckpoint
+        let wire = try await http.upgrade(kind: request.kind, ticket: ticket.ticket)
+        return AirTTYClientSFTP(
+            wire: wire, sessionID: ticket.sessionID, route: route, events: events, checkpoint: checkpoint
+        )
+    }
+
+    public func openMonitor(
+        _ target: AirTTYTarget,
+        options: AirTTYMonitorOptions,
+        interactive: Bool
+    ) async throws -> any MonitorHandle {
+        let request = AirTTYTicketRequest(target: target, kind: .monitor, monitor: options, interactive: interactive)
+        return try await withStream(request) { wire, ticket in
+            let route = try await AirTTYClientMonitor.start(on: wire)
+            return AirTTYClientMonitor(wire: wire, sessionID: ticket.sessionID, route: route)
+        }
+    }
+
+    private func withStream<Handle: Sendable>(
+        _ request: AirTTYTicketRequest,
+        makeHandle: (AirTTYHTTPResponse, AirTTYTicketResponse) async throws -> Handle
+    ) async throws -> Handle {
+        let ticket = try await streamTicket(request)
+        let wire = try await http.upgrade(kind: request.kind, ticket: ticket.ticket)
+        do {
+            return try await makeHandle(wire, ticket)
+        } catch {
+            wire.close()
+            throw AirTTYConnectionHTTP.connectionError(error)
+        }
+    }
+
+    private func streamTicket(_ request: AirTTYTicketRequest) async throws -> AirTTYTicketResponse {
+        await events.start()
+        return try await post("/ticket", request)
+    }
+
+    public func syncForwards(
+        serverID: String,
+        target: AirTTYTarget?,
+        rules: [ForwardSpec],
+        sessionID: String?,
+        interactive: Bool
+    ) async throws -> [AirTTYForwardStatus] {
+        if interactive { await events.start() }
+        let request = AirTTYForwardsSyncRequest(
+            serverID: serverID, target: target, rules: rules, sessionID: sessionID, interactive: interactive
+        )
+        let result: AirTTYForwardsSyncResponse = try await post("/forwards/sync", request)
+        guard result.ok else { throw AirTTYConnectionHTTP.protocolError(result.error) }
+        return result.statuses
+    }
+
+    public func forwardStatuses(serverID: String?) async throws -> [AirTTYForwardStatus] {
+        let query = serverID.map { [URLQueryItem(name: "serverId", value: $0)] } ?? []
+        let result: AirTTYForwardsStatusResponse = try await http.json(
+            "GET", AirTTYConnectionHTTP.path("/forwards/status", query: query)
+        )
+        return result.statuses
+    }
+
+    public func respond(promptID: String, _ answer: AirTTYPromptAnswer) async throws {
+        try await http.empty(
+            "POST", AirTTYConnectionHTTP.path("/prompts/\(AirTTYConnectionHTTP.segment(promptID))"),
+            body: AirTTYConnectionJSON.makeEncoder().encode(answer)
+        )
+    }
+
+    public func reconnectNow(sessionID: String) async throws {
+        try await http.empty("POST", AirTTYConnectionHTTP.path(
+            "/sessions/\(AirTTYConnectionHTTP.segment(sessionID))/reconnect"
+        ))
+    }
+
+    @discardableResult
+    public func evictIdle(serverID: String) async throws -> Int {
+        let response: AirTTYEvictResponse = try await http.json("POST", AirTTYConnectionHTTP.path(
+            "/servers/\(AirTTYConnectionHTTP.segment(serverID))/evict"
+        ))
+        return response.evicted
+    }
+
+    public func notifyEnvironment(_ event: AirTTYEnvironmentEvent) async {
+        do {
+            try await http.empty(
+                "POST", AirTTYConnectionHTTP.path("/environment"),
+                body: AirTTYConnectionJSON.makeEncoder().encode(AirTTYEnvironmentRequest(event: event))
+            )
+        } catch {
+            Self.logger.error("Failed to deliver environment event \(event.rawValue, privacy: .public): \(String(describing: error))")
+        }
+    }
+
+    private func post<Request: Encodable, Response: Decodable>(
+        _ endpoint: String,
+        _ request: Request
+    ) async throws -> Response {
+        try await http.json(
+            "POST", AirTTYConnectionHTTP.path(endpoint), body: AirTTYConnectionJSON.makeEncoder().encode(request)
+        )
+    }
+}
+
+extension ConnectionClient: TrustService, ConnectionPreferencesService, ConnectionMaintenanceService {
+    public func list() async throws -> [AirTTYTrustEntry] {
+        try await http.json("GET", AirTTYConnectionHTTP.path("/trust"))
+    }
+
+    public func accept(host: String, port: Int, publicKey: String, replace: Bool) async throws {
+        let request = AirTTYTrustAcceptRequest(host: host, port: port, publicKey: publicKey, replace: replace)
+        try await http.empty(
+            "POST", AirTTYConnectionHTTP.path("/trust"), body: AirTTYConnectionJSON.makeEncoder().encode(request)
+        )
+    }
+
+    public func reset(host: String, port: Int) async throws {
+        let query = [URLQueryItem(name: "host", value: host), URLQueryItem(name: "port", value: String(port))]
+        try await http.empty("DELETE", AirTTYConnectionHTTP.path("/trust", query: query))
+    }
+
+    public func get() async throws -> AirTTYConnectionPreferences {
+        try await http.json("GET", AirTTYConnectionHTTP.path("/preferences"))
+    }
+
+    public func update(_ preferences: AirTTYConnectionPreferences) async throws {
+        let _: AirTTYConnectionPreferences = try await http.json(
+            "PUT", AirTTYConnectionHTTP.path("/preferences"), body: AirTTYConnectionJSON.makeEncoder().encode(preferences)
+        )
+    }
+
+    public func test(
+        _ target: AirTTYTarget,
+        sessionID: String?,
+        timeoutSeconds: Int?,
+        interactive: Bool
+    ) async throws -> AirTTYProbeReport {
+        if interactive { await events.start() }
+        return try await post(
+            "/test", AirTTYTestRequest(
+                target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: interactive
+            )
+        )
+    }
+
+    public func generateKey(
+        comment: String,
+        savePath: String?,
+        overwrite: Bool
+    ) async throws -> AirTTYGeneratedKeyPair {
+        try await post("/keygen", AirTTYKeygenRequest(comment: comment, savePath: savePath, overwrite: overwrite))
+    }
+
+    public func deployKey(
+        _ target: AirTTYTarget,
+        publicKey: String,
+        sessionID: String?,
+        interactive: Bool
+    ) async throws -> AirTTYDeployKeyResult {
+        if interactive { await events.start() }
+        return try await post(
+            "/deploy-key", AirTTYDeployKeyRequest(
+                target: target, publicKey: publicKey, sessionID: sessionID, interactive: interactive
+            )
+        )
+    }
+
+    public func cwd(sessionID: String) async throws -> String {
+        let response: AirTTYCWDResponse = try await post("/cwd", AirTTYCWDRequest(sessionID: sessionID))
+        guard response.ok else { throw AirTTYConnectionHTTP.protocolError(response.error) }
+        return response.cwd
+    }
+
+    public func agents() async throws -> [AirTTYAgentSocketCandidate] {
+        let response: AirTTYAgentsResponse = try await http.json("GET", AirTTYConnectionHTTP.path("/agents"))
+        return response.agents
+    }
+}

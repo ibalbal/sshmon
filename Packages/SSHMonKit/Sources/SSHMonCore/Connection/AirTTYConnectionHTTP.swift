@@ -1,0 +1,116 @@
+import Foundation
+
+struct AirTTYConnectionHTTP: Sendable {
+    private let client: AirTTYHTTPClient
+
+    init(transport: any ConnectionTransport) {
+        client = AirTTYHTTPClient(transport: transport)
+    }
+
+    func json<Value: Decodable>(_ method: String, _ path: String, body: Data? = nil) async throws -> Value {
+        let response = try await open(method: method, path: path, body: body)
+        defer { response.close() }
+        do {
+            let data = try await response.readBody(maxBytes: 32 * 1024 * 1024)
+            return try AirTTYConnectionJSON.makeDecoder().decode(Value.self, from: data)
+        } catch {
+            throw Self.connectionError(error)
+        }
+    }
+
+    func empty(_ method: String, _ path: String, body: Data? = nil) async throws {
+        let response = try await open(method: method, path: path, body: body)
+        response.close()
+    }
+
+    func upgrade(kind: AirTTYStreamKind, ticket: String) async throws -> AirTTYHTTPResponse {
+        let response = try await open(
+            method: "GET",
+            path: Self.path("/stream/\(kind.rawValue)", query: [.init(name: "ticket", value: ticket)]),
+            headers: ["Connection": "Upgrade", "Upgrade": "sshmon-bridge"],
+            upgrade: true
+        )
+        return response
+    }
+
+    func events(
+        lastEventID: String?,
+        connected: @Sendable (AirTTYHTTPResponse) async -> Void,
+        receive: @Sendable (AirTTYSSEEventEnvelope) async throws -> Void
+    ) async throws {
+        var headers = ["Accept": "text/event-stream"]
+        headers["Last-Event-ID"] = lastEventID
+        let response = try await open(method: "GET", path: Self.path("/events"), headers: headers)
+        defer { response.close() }
+        guard response.headers["content-type"]?.lowercased().hasPrefix("text/event-stream") == true else {
+            throw Self.protocolError("Invalid SSE content type")
+        }
+        await connected(response)
+        let reader = AirTTYSSEReader(response: response)
+        while let event = try await reader.next() {
+            guard let cursor = AirTTYEventCursor(event.id),
+                  let type = AirTTYSSEEventType(rawValue: event.event) else {
+                throw Self.protocolError("Invalid SSE event identifier or type")
+            }
+            let payload = try AirTTYSSEEventPayload(type: type, data: event.data)
+            try await receive(AirTTYSSEEventEnvelope(cursor: cursor, payload: payload))
+        }
+    }
+
+    private func open(
+        method: String,
+        path: String,
+        headers: [String: String] = [:],
+        body: Data? = nil,
+        upgrade: Bool = false
+    ) async throws -> AirTTYHTTPResponse {
+        do {
+            var headers = headers
+            if body != nil {
+                headers["Content-Type"] = "application/json"
+            }
+            let response = try await client.open(method: method, path: path, headers: headers, body: body)
+            if upgrade ? response.statusCode == 101 : (200..<300).contains(response.statusCode) {
+                return response
+            }
+            defer { response.close() }
+            let body = try await response.readBody(maxBytes: 1024 * 1024)
+            if let error = try? AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: body) {
+                throw error
+            }
+            throw Self.protocolError("Unexpected HTTP status \(response.statusCode)")
+        } catch {
+            throw Self.connectionError(error)
+        }
+    }
+
+    static func path(_ endpoint: String, query: [URLQueryItem] = []) -> String {
+        var components = URLComponents()
+        components.queryItems = query.isEmpty ? nil : query
+        // Go parses URL queries as form data. Encode literal plus signs before sending.
+        let encoded = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return "/v1/conn" + endpoint + (encoded.map { "?" + $0 } ?? "")
+    }
+
+    static func segment(_ value: String) -> String {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+    }
+
+    static func protocolError(_ message: String) -> AirTTYConnError {
+        AirTTYConnError(code: .internal, message: message, retryable: false, stage: .channel)
+    }
+
+    static func connectionError(_ error: any Error) -> any Error {
+        switch error {
+        case is AirTTYConnError, is CancellationError:
+            return error
+        case AirTTYSocketError.timedOut:
+            return AirTTYConnError(code: .timedOut, message: "Connection request timed out", stage: .channel)
+        case is AirTTYSocketError, AirTTYHTTPError.unexpectedEOF:
+            return AirTTYConnError(code: .unreachable, message: "Connection service unavailable", stage: .channel)
+        default:
+            return protocolError("Invalid response from the connection service")
+        }
+    }
+}
