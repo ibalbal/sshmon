@@ -165,7 +165,7 @@ extension SSHTerminalSession {
     func setShellIntegrationAutoInject(_ enabled: Bool) {
         guard shellIntegrationAutoInject != enabled else { return }
         shellIntegrationAutoInject = enabled
-        if enabled && status == .connected && !hasReceivedNativeOSC133 && !hasInjectedShellIntegration {
+        if enabled && canSubmitShellCommand && !hasReceivedNativeOSC133 && !hasInjectedShellIntegration {
             injectShellIntegrationHook(silentToast: false)
         }
         if let companions = _splitContainer?.companions {

@@ -211,39 +211,43 @@ extension SSHTerminalSession {
             terminal.feed(text: "\(sanitized)\r\n")
             return
         }
-        if status == .connected && terminal.acceptsShellInput {
-            let payload = execute ? "\(sanitized)\r" : sanitized
-            if execute { recordSubmittedCommandLine("$ \(sanitized)") }
-            terminal.sendBroadcastBytes(Array(payload.utf8)[...])
-            terminal.window?.makeFirstResponder(terminal)
+        if canSubmitShellCommand {
+            submitShellCommand((sanitized, execute), scope: .interactive)
         } else {
-            queuedCommandAfterConnect = (sanitized, execute)
+            queueShellCommand((sanitized, execute))
             if status != .connecting { start(focusOnConnect: true) }
         }
     }
 
-    func flushQueuedCommandIfNeeded() {
-        let pending = queuedCommandAfterConnect
-        queuedCommandAfterConnect = nil
+    var canSubmitShellCommand: Bool {
+        status == .connected && terminal.acceptsShellInput && pendingShellStartup == nil
+    }
 
-        let autoInjectShell = shellIntegrationAutoInject && persistentSessionMode == .off
-        guard pending != nil || autoInjectShell else { return }
-        let generation = connectionDriver.generation
-
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(200))
-            guard let self, self.connectionDriver.generation == generation,
-                  self.status == .connected, self.terminal.acceptsShellInput else { return }
-            if autoInjectShell && !self.hasReceivedNativeOSC133 && !self.hasInjectedShellIntegration {
-                self.injectShellIntegrationHook(silentToast: true)
-            }
-            if let pending {
-                let payload = pending.execute ? "\(pending.command)\r" : pending.command
-                if pending.execute { self.recordSubmittedCommandLine("$ \(pending.command)") }
-                self.terminal.sendBroadcastBytes(Array(payload.utf8)[...])
-                self.terminal.window?.makeFirstResponder(self.terminal)
-            }
+    func queueShellCommand(_ command: QueuedShellCommand) {
+        if pendingShellStartup != nil {
+            pendingShellStartup?.command = command
+        } else {
+            queuedCommandAfterConnect = command
         }
+    }
+
+    func submitShellCommand(_ command: QueuedShellCommand, scope: SSHShellView.InputScope) {
+        let payload = command.execute ? "\(command.command)\r" : command.command
+        if command.execute { recordSubmittedCommandLine("$ \(command.command)") }
+        terminal.sendBroadcastBytes(Array(payload.utf8)[...], scope: scope)
+        terminal.window?.makeFirstResponder(terminal)
+    }
+
+    func completeShellStartupIfReady() {
+        guard let startup = pendingShellStartup, let readiness = startup.readiness,
+              startup.generation == connectionDriver.generation, status == .connected,
+              terminal.acceptsShellInput else { return }
+        pendingShellStartup = nil
+        if readiness == .firstOutput, startup.automaticallyInject, shellIntegrationAutoInject,
+           persistentSessionMode == .off, !hasReceivedNativeOSC133, !hasInjectedShellIntegration {
+            injectShellIntegrationHook(silentToast: true)
+        }
+        if let command = startup.command { submitShellCommand(command, scope: .currentAttachment) }
     }
 
     func insertEscapedPath(_ path: String) {

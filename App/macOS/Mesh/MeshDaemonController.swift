@@ -474,7 +474,7 @@ final class MeshDaemonController {
         }
     }
 
-    func setBanner(_ text: String, isError: Bool, source: BannerSource = .operation) {
+    func setBanner(_ text: String, isError: Bool, source: BannerSource) {
         bannerMessage = text
         bannerIsError = isError
         bannerSource = source

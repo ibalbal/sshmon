@@ -108,7 +108,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var copiedBannerToken = UUID()
     @ObservationIgnored var statusToastTask: Task<Void, Never>?
     @ObservationIgnored var statusToastToken = UUID()
-    @ObservationIgnored var queuedCommandAfterConnect: (command: String, execute: Bool)?
+    @ObservationIgnored var queuedCommandAfterConnect: QueuedShellCommand?
+    @ObservationIgnored var pendingShellStartup: PendingShellStartup?
+    @ObservationIgnored var shellPromptObservedInOutput: (() -> Void)?
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
     @ObservationIgnored var previewShown = false
     @ObservationIgnored var hasInjectedShellIntegration = false

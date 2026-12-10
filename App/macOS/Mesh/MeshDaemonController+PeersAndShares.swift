@@ -39,7 +39,7 @@ extension MeshDaemonController {
         var nextPolicy = requestedPolicy
         nextPolicy.localForwardPorts = MeshLocalForwardPorts.sanitize(nextPolicy.localForwardPorts)
         guard nextPolicy.hostSSHPort == 0 || MeshHostSSHPort.isValid(nextPolicy.hostSSHPort) else {
-            setBanner("本机 SSH 端口应为 1–65535。", isError: true)
+            setBanner("本机 SSH 端口应为 1–65535。", isError: true, source: .operation)
             policyRefreshToken &+= 1
             return
         }
@@ -68,12 +68,12 @@ extension MeshDaemonController {
             do {
                 let approved = try await ownerAuthenticator(authReason)
                 guard approved else {
-                    setBanner(deniedMessage, isError: true)
+                    setBanner(deniedMessage, isError: true, source: .operation)
                     policyRefreshToken &+= 1
                     return
                 }
             } catch {
-                setBanner(cancelledMessage, isError: true)
+                setBanner(cancelledMessage, isError: true, source: .operation)
                 policyRefreshToken &+= 1
                 return
             }
@@ -82,7 +82,7 @@ extension MeshDaemonController {
         if isDemo {
             status.selfPolicy = nextPolicy
             updateSleepAssertion()
-            setBanner("演示模式：已更新本机授信与内网入口策略。", isError: false)
+            setBanner("演示模式：已更新本机授信与内网入口策略。", isError: false, source: .operation)
             return
         }
 
@@ -96,16 +96,16 @@ extension MeshDaemonController {
             let next = try await client.updateSelfPolicy(nextPolicy)
             applyStatus(next)
             if nextPolicy.allowHostPTY && !next.selfPolicy.allowHostPTY {
-                setBanner("未能开启本机直连终端：当前组网引擎处于受限/沙盒模式，请使用完整版 sshmon-netd。", isError: true)
+                setBanner("未能开启本机直连终端：当前组网引擎处于受限/沙盒模式，请使用完整版 sshmon-netd。", isError: true, source: .operation)
                 policyRefreshToken &+= 1
                 return
             }
-            setBanner("本机授信与内网入口策略已更新并实时同步。", isError: false)
+            setBanner("本机授信与内网入口策略已更新并实时同步。", isError: false, source: .operation)
             if next.selfPolicy.allowHostSSH {
                 Task { [weak self] in await self?.probeHostSSH() }
             }
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
             policyRefreshToken &+= 1
         }
     }
@@ -154,7 +154,7 @@ extension MeshDaemonController {
                 await refreshStatusSilently()
             }
         } catch {
-            setBanner("节点测速失败：\(cleanLabel(error.localizedDescription))", isError: true)
+            setBanner("节点测速失败：\(cleanLabel(error.localizedDescription))", isError: true, source: .operation)
         }
     }
 
@@ -178,7 +178,7 @@ extension MeshDaemonController {
                 status.peers[index].rttMillis = 6
             }
             let message = "演示模式：已切换至点对点直连 · 6 ms"
-            setBanner(message, isError: false)
+            setBanner(message, isError: false, source: .operation)
             return (true, 6, message)
         }
 
@@ -193,17 +193,17 @@ extension MeshDaemonController {
             if updatedPeer.linkType == .direct {
                 let rttSuffix = rtt.map { " · \($0) ms" } ?? ""
                 let message = "已切换至点对点直连\(rttSuffix)"
-                setBanner(message, isError: false)
+                setBanner(message, isError: false, source: .operation)
                 return (true, rtt, message)
             } else {
                 let message = "当前网络暂不支持直连，已保持稳定中继"
-                setBanner(message, isError: false)
+                setBanner(message, isError: false, source: .operation)
                 return (false, rtt, message)
             }
         } catch {
             let fallback = "暂无法升级直连，已继续保持当前连接"
             let detail = cleanLabel(error.localizedDescription)
-            setBanner(detail.isEmpty ? fallback : "\(fallback)（\(detail)）", isError: false)
+            setBanner(detail.isEmpty ? fallback : "\(fallback)（\(detail)）", isError: false, source: .operation)
             return (false, nil, fallback)
         }
     }
@@ -216,7 +216,7 @@ extension MeshDaemonController {
         if isDemo {
             status.netPrefs = nextPrefs
             status.portMapStatus = nextPrefs.enablePortMap ? "upnp: 203.0.113.8:51820" : "disabled"
-            setBanner("演示模式：已更新直连与穿透策略。", isError: false)
+            setBanner("演示模式：已更新直连与穿透策略。", isError: false, source: .operation)
             return
         }
 
@@ -229,21 +229,16 @@ extension MeshDaemonController {
         do {
             let next = try await client.updateNetPreferences(nextPrefs)
             applyStatus(next)
-            setBanner("点对点直连与加速策略已生效。", isError: false)
+            setBanner("点对点直连与加速策略已生效。", isError: false, source: .operation)
         } catch {
-            setBanner("更新网络策略失败：\(cleanLabel(error.localizedDescription))", isError: true)
+            setBanner("更新网络策略失败：\(cleanLabel(error.localizedDescription))", isError: true, source: .operation)
             policyRefreshToken &+= 1
         }
     }
 
-    func notifyNetworkChanged() async {
-        guard !isDemo, !isShuttingDown, status.running else { return }
-        try? await client.notifyNetworkChanged(timeout: 3)
-    }
-
     func refreshPeers() async {
         if isDemo {
-            setBanner("演示节点状态已刷新。", isError: false)
+            setBanner("演示节点状态已刷新。", isError: false, source: .operation)
             return
         }
         isBusy = true
@@ -257,10 +252,10 @@ extension MeshDaemonController {
             if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
                 resetServerSyncState()
             }
-            setBanner("已同步最新组网设备与授权列表。", isError: false)
+            setBanner("已同步最新组网设备与授权列表。", isError: false, source: .operation)
         } catch {
             resetServerSyncState()
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 
@@ -276,7 +271,7 @@ extension MeshDaemonController {
         let cleanPorts = allowLocalForwards ? MeshLocalForwardPorts.sanitize(localForwardPorts) : []
         let effectiveLocalForwards = allowLocalForwards && !cleanPorts.isEmpty
         guard allowHostMetrics || allowHostPTY || allowHostSSH || effectiveLocalForwards || subnetPolicy.mode != .none else {
-            setBanner("请至少勾选一项共享权限（本机监控、本机终端、本机 SSH、本地端口转发或内网访问范围）。", isError: true)
+            setBanner("请至少勾选一项共享权限（本机监控、本机终端、本机 SSH、本地端口转发或内网访问范围）。", isError: true, source: .operation)
             return
         }
 
@@ -304,7 +299,7 @@ extension MeshDaemonController {
             )
             latestCreatedShare = share
             status.myShares.insert(share, at: 0)
-            setBanner("演示共享码 \(code) 已生成。", isError: false)
+            setBanner("演示共享码 \(code) 已生成。", isError: false, source: .operation)
             return
         }
 
@@ -328,9 +323,9 @@ extension MeshDaemonController {
             let created = try await client.createShare(req)
             latestCreatedShare = created
             await refreshStatusSilently()
-            setBanner("共享码 \(created.code) 已创建，可复制给受邀成员兑换。", isError: false)
+            setBanner("共享码 \(created.code) 已创建，可复制给受邀成员兑换。", isError: false, source: .operation)
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 
@@ -338,7 +333,7 @@ extension MeshDaemonController {
         if isDemo {
             status.myShares.removeAll { $0.id == shareID }
             if latestCreatedShare?.id == shareID { latestCreatedShare = nil }
-            setBanner("演示模式：共享码已作废。", isError: false)
+            setBanner("演示模式：共享码已作废。", isError: false, source: .operation)
             return
         }
         isBusy = true
@@ -347,9 +342,9 @@ extension MeshDaemonController {
             try await client.revokeShare(shareID: shareID)
             if latestCreatedShare?.id == shareID { latestCreatedShare = nil }
             await refreshStatusSilently()
-            setBanner("共享码已作废，关联外部授权已同步吊销。", isError: false)
+            setBanner("共享码已作废，关联外部授权已同步吊销。", isError: false, source: .operation)
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 
@@ -357,7 +352,7 @@ extension MeshDaemonController {
         if isDemo {
             status.receivedGrants.removeAll { $0.id == grantID }
             status.peers.removeAll { $0.node.grantId == grantID }
-            setBanner("演示模式：已移除共享节点授权。", isError: false)
+            setBanner("演示模式：已移除共享节点授权。", isError: false, source: .operation)
             return
         }
         isBusy = true
@@ -365,21 +360,21 @@ extension MeshDaemonController {
         do {
             try await client.revokeGrant(grantID: grantID)
             await refreshStatusSilently()
-            setBanner("已移除该跨账号授权节点。", isError: false)
+            setBanner("已移除该跨账号授权节点。", isError: false, source: .operation)
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 
     func redeemShareInput(_ rawInput: String? = nil) async {
         let candidate = (rawInput ?? redeemCodeInput).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let parsed = MeshShareLinkParser.parse(candidate) else {
-            setBanner("共享码或链接格式无效，请输入如 SM-8K2P-9X4A 或 sshmon://share/... 链接。", isError: true)
+            setBanner("共享码或链接格式无效，请输入如 SM-8K2P-9X4A 或 sshmon://share/... 链接。", isError: true, source: .operation)
             return
         }
         let targetServer = parsed.serverURL ?? (status.serverUrl.isEmpty ? serverURLInput : status.serverUrl)
         guard let validServer = MeshShareLinkParser.validateServerURL(targetServer) else {
-            setBanner("请先配置或登录有效的组网协调服务器后再兑换共享码。", isError: true)
+            setBanner("请先配置或登录有效的组网协调服务器后再兑换共享码。", isError: true, source: .operation)
             return
         }
 
@@ -397,7 +392,7 @@ extension MeshDaemonController {
             )
             status.receivedGrants.insert(newGrant, at: 0)
             redeemCodeInput = ""
-            setBanner("演示模式：已成功接入共享节点「\(newGrant.nodeName)」。", isError: false)
+            setBanner("演示模式：已成功接入共享节点「\(newGrant.nodeName)」。", isError: false, source: .operation)
             return
         }
 
@@ -417,10 +412,10 @@ extension MeshDaemonController {
             if onPeersUpdatedForSync == nil, case .syncing = serverSyncState {
                 resetServerSyncState()
             }
-            setBanner("接入成功！已获得来自 @\(cleanLabel(grant.ownerUsername)) 的节点「\(cleanLabel(grant.nodeName))」访问权限。", isError: false)
+            setBanner("接入成功！已获得来自 @\(cleanLabel(grant.ownerUsername)) 的节点「\(cleanLabel(grant.nodeName))」访问权限。", isError: false, source: .operation)
         } catch {
             resetServerSyncState()
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 
@@ -434,7 +429,7 @@ extension MeshDaemonController {
                 await self?.redeemShareInput(link.serverURL != nil ? BrandConstants.shareURLString(code: link.code, serverURL: link.serverURL) : link.code)
             }
         } else {
-            setBanner("已暂存共享码 \(link.code)，请先登录账号以完成自动接入。", isError: false)
+            setBanner("已暂存共享码 \(link.code)，请先登录账号以完成自动接入。", isError: false, source: .operation)
             presentAccountSheet(registerMode: false)
         }
     }

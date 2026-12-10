@@ -14,9 +14,14 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     struct InProcessTerminalCallbacks {
         var isRunning: () -> Bool
-        var sendData: ([UInt8]) -> Void
+        var sendData: ([UInt8], InputScope) -> Void
         var resize: (Int, Int) -> Void
         var terminate: () -> Void
+    }
+
+    enum InputScope {
+        case interactive
+        case currentAttachment
     }
 
     var inProcessCallbacks: InProcessTerminalCallbacks?
@@ -51,7 +56,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
 
     /// Sends mirrored broadcast input bytes directly to this pane's transport without re-triggering
     /// `broadcastInputHandler` recursion.
-    func sendBroadcastBytes(_ data: ArraySlice<UInt8>) {
+    func sendBroadcastBytes(_ data: ArraySlice<UInt8>, scope: InputScope) {
         guard acceptsShellInput, !data.isEmpty else { return }
         if scrollbackDistance > 0 || getTerminal().isUserScrolling || subRowPixelOffset > 0.01 {
             returnToLatest()
@@ -59,7 +64,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         outgoingDataObserver?(data)
         if let cb = inProcessCallbacks, cb.isRunning() {
             getTerminal().recordUserInput()
-            cb.sendData(Array(data))
+            cb.sendData(Array(data), scope)
             return
         }
         if process.running {
@@ -73,7 +78,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         guard acceptsShellInput, !bytes.isEmpty else { return }
         outgoingDataObserver?(bytes[...])
         if let cb = inProcessCallbacks, cb.isRunning() {
-            cb.sendData(bytes)
+            cb.sendData(bytes, .currentAttachment)
             return
         }
         if process.running {
@@ -455,7 +460,7 @@ final class SSHShellView: LocalProcessTerminalView, FloatingDragExcluding {
         broadcastInputHandler?(data)
         if let cb = inProcessCallbacks, cb.isRunning() {
             source.terminal?.recordUserInput()
-            cb.sendData(Array(data))
+            cb.sendData(Array(data), .interactive)
             return
         }
         super.send(source: source, data: data)

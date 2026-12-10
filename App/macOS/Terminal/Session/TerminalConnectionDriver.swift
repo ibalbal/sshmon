@@ -6,6 +6,7 @@ import SSHMonCore
 final class TerminalConnectionDriver {
     private enum Input: Sendable {
         case bytes(Data)
+        case attachmentBytes(Data, sessionID: String)
         case size(TerminalSize)
     }
 
@@ -69,7 +70,15 @@ final class TerminalConnectionDriver {
                 guard let attachment else { return false }
                 return self?.attachment === attachment
             },
-            sendData: { inputs.yield(.bytes(Data($0))) },
+            sendData: { [weak self] bytes, scope in
+                switch scope {
+                case .interactive:
+                    inputs.yield(.bytes(Data(bytes)))
+                case .currentAttachment:
+                    guard let sessionID = self?.attached?.sessionID else { return }
+                    inputs.yield(.attachmentBytes(Data(bytes), sessionID: sessionID))
+                }
+            },
             resize: { inputs.yield(.size(TerminalSize(cols: $0, rows: $1))) },
             terminate: { [weak self] in self?.close() }
         )
@@ -77,6 +86,7 @@ final class TerminalConnectionDriver {
             for await input in stream {
                 switch input {
                 case .bytes(let bytes): await attachment.write(bytes)
+                case .attachmentBytes(let bytes, let sessionID): await attachment.write(bytes, forSessionID: sessionID)
                 case .size(let size): await attachment.resize(size)
                 }
             }
@@ -93,7 +103,7 @@ final class TerminalConnectionDriver {
             session.applyAttachedConnection(info)
             observeState(for: info.sessionID, in: session, events: events)
         case .output(let bytes):
-            session.terminal.receiveInProcessOutput(Array(bytes))
+            session.receiveAttachedOutput(bytes, generation: generation)
         case .input(let notice):
             session.applyInputNotice(notice)
         case .daemonRestarting:

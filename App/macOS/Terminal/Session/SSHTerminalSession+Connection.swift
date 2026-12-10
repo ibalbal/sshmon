@@ -118,6 +118,7 @@ extension SSHTerminalSession {
         terminal.acceptsShellInput = false
         terminal.resetSyncedPtyDimensions()
         focusOnNextConnection = focusOnConnect
+        pendingShellStartup = nil
         hasInjectedShellIntegration = false
         hasReceivedNativeOSC133 = false
         lastInputNotice = nil
@@ -133,6 +134,12 @@ extension SSHTerminalSession {
 
     func applyAttachedConnection(_ info: AirTTYTerminalAttachedInfo) {
         if info.replacedSession { reportReplacementShell() }
+        pendingShellStartup = PendingShellStartup(
+            generation: connectionDriver.generation,
+            automaticallyInject: !info.resumed,
+            command: queuedCommandAfterConnect
+        )
+        queuedCommandAfterConnect = nil
         terminal.acceptsShellInput = true
         applyConnectionRoute(info.route)
         markConnected(wasReconnecting: false)
@@ -182,9 +189,11 @@ extension SSHTerminalSession {
             terminal.requestFocusWhenAttached()
         }
         didConnect?()
-        if connectionDriver.attached?.resumed != true || wasReconnecting {
-            flushQueuedCommandIfNeeded()
+        if wasReconnecting, pendingShellStartup == nil, let command = queuedCommandAfterConnect {
+            queuedCommandAfterConnect = nil
+            submitShellCommand(command, scope: .currentAttachment)
         }
+        completeShellStartupIfReady()
         schedulePostCommandDirectorySync(cdTarget: nil, delayMilliseconds: 260)
     }
 
@@ -194,6 +203,7 @@ extension SSHTerminalSession {
     }
 
     func beginDaemonRestart() {
+        pendingShellStartup = nil
         connectionLifecycle = nil
         overlayState.reconnectStartedAt = nil
         status = .daemonRestarting
@@ -272,6 +282,7 @@ extension SSHTerminalSession {
     }
 
     func finishConnection(exitCode: Int32? = nil, error: (any Error)? = nil) {
+        pendingShellStartup = nil
         directoryTracker.resetForStop()
         cancelActivityTimers()
         activityMachine.resetForLifecycle()

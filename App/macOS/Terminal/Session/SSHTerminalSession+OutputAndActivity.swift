@@ -231,6 +231,7 @@ extension SSHTerminalSession {
         hasReceivedNativeOSC133 = true
         let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let kind = trimmed.first else { return }
+        if kind == "A" || kind == "B" { shellPromptObservedInOutput?() }
         let nowAlt = terminal.isAlternateScreen
         if inAlternateScreen != nowAlt { inAlternateScreen = nowAlt }
         refreshStickyCommandBanner()
@@ -250,6 +251,23 @@ extension SSHTerminalSession {
         default:
             break
         }
+    }
+
+    func receiveAttachedOutput(_ bytes: Data, generation: UUID) {
+        guard generation == connectionDriver.generation, !bytes.isEmpty else { return }
+        var readiness: ShellReadiness?
+        if let startup = pendingShellStartup, startup.generation == generation, startup.readiness == nil {
+            readiness = .firstOutput
+            shellPromptObservedInOutput = { readiness = .nativePrompt }
+        }
+
+        // OSC 133 arrives from the parser synchronously. Complete startup after the
+        // chunk, since an A marker can precede the visible prompt in that chunk.
+        terminal.receiveInProcessOutput(Array(bytes))
+        shellPromptObservedInOutput = nil
+        guard let readiness, pendingShellStartup?.generation == generation else { return }
+        pendingShellStartup?.readiness = readiness
+        completeShellStartupIfReady()
     }
 
     func handleOutputActivity(byteCount: Int, alternateScreen: Bool) {

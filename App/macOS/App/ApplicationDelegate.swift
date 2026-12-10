@@ -19,7 +19,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var terminationReplied = false
     private var sleeping = false
     private var pathAvailable: Bool?
-    private var activeInterfaceNames: [String]?
     private let pathMonitor = NWPathMonitor()
     private var connectionEnvironmentEvents: AsyncStream<AirTTYEnvironmentEvent>.Continuation?
     private var connectionEnvironmentTask: Task<Void, Never>?
@@ -152,8 +151,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let available = path.status == .satisfied
-            let interfaces = path.availableInterfaces.map(\.name).sorted()
-            Task { @MainActor [weak self] in self?.networkChanged(available, interfaces: interfaces) }
+            Task { @MainActor [weak self] in self?.networkChanged(available) }
         }
         pathMonitor.start(queue: DispatchQueue(label: "sshmon.network-path"))
         if let index = CommandLine.arguments.firstIndex(of: "--snapshot"), index + 1 < CommandLine.arguments.count {
@@ -228,11 +226,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if pathAvailable != false { model?.resumeAll() }
     }
 
-    private func networkChanged(_ available: Bool, interfaces: [String] = []) {
+    private func networkChanged(_ available: Bool) {
         let previous = pathAvailable
-        let previousInterfaces = activeInterfaceNames
         pathAvailable = available
-        activeInterfaceNames = interfaces
         if previous != nil {
             connectionEnvironmentEvents?.yield(.networkChanged)
         }
@@ -242,8 +238,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             } else if !sleeping, previous == false {
                 model?.resumeAll()
             }
-        } else if available, !sleeping, let previousInterfaces, previousInterfaces != interfaces {
-            model?.handleNetworkRouteChanged()
         }
     }
 

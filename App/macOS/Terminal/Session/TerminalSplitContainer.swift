@@ -126,7 +126,7 @@ final class TerminalSplitContainer {
                     pane.terminal.feed(text: text)
                 }
             } else if pane.status == .connected, pane.terminal.acceptsShellInput {
-                pane.terminal.sendBroadcastBytes(data)
+                pane.terminal.sendBroadcastBytes(data, scope: .interactive)
             }
         }
     }

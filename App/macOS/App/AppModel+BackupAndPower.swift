@@ -11,11 +11,6 @@ extension AppModel {
 
     func resumeAll() {
         strip?.setSuspended(false)
-        Task { await meshController.notifyNetworkChanged() }
-    }
-
-    func handleNetworkRouteChanged() {
-        Task { await meshController.notifyNetworkChanged() }
     }
 
     func exportConfigurationData() throws -> Data {

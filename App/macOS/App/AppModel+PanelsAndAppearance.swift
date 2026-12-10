@@ -97,7 +97,7 @@ extension AppModel {
         if meshController.isSelfOrStaleLocalNode(node) {
             // `This Mac` is always pinned first as a first-class execution node in the Workbench.
             selectLocalWorkbenchNode(openWindow: true)
-            meshController.setBanner("已定位到本机一等节点「This Mac」。", isError: false)
+            meshController.setBanner("已定位到本机一等节点「This Mac」。", isError: false, source: .operation)
             return
         }
         clearPeerDismissedFromAutoSync(node.id)
@@ -128,7 +128,7 @@ extension AppModel {
     /// sandbox-compliant `HOST_SSH` Mesh tunnel, prefilled with the peer's advisory login name.
     func addOrSelectPeerHostSSHServer(_ node: MeshNodeInfo) {
         guard !meshController.isSelfOrStaleLocalNode(node) else {
-            meshController.setBanner("当前设备为本机节点，无需作为远端服务器加入列表。", isError: false)
+            meshController.setBanner("当前设备为本机节点，无需作为远端服务器加入列表。", isError: false, source: .operation)
             return
         }
         clearPeerDismissedFromAutoSync(node.id)

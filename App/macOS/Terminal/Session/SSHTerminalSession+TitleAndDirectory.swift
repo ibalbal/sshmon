@@ -281,13 +281,13 @@ extension SSHTerminalSession {
             return
         }
         setOSCPromptDirectory(String(cleanLabel(cleaned).prefix(64)))
-        if status == .connected && terminal.acceptsShellInput {
+        if canSubmitShellCommand {
             let payload = "\(cmd)\r"
             terminal.send(source: terminal, data: Array(payload.utf8)[...])
             schedulePostCommandDirectorySync(cdTarget: cleaned, delayMilliseconds: 170)
             terminal.window?.makeFirstResponder(terminal)
         } else {
-            queuedCommandAfterConnect = (cmd, true)
+            queueShellCommand((cmd, true))
         }
     }
 

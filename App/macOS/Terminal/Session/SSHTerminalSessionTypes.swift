@@ -6,6 +6,20 @@ import SSHMonCore
 extension SSHTerminalSession {
     enum Status { case idle, preview, connecting, daemonRestarting, connected, ended, failed }
 
+    typealias QueuedShellCommand = (command: String, execute: Bool)
+
+    enum ShellReadiness {
+        case nativePrompt
+        case firstOutput
+    }
+
+    struct PendingShellStartup {
+        let generation: UUID
+        let automaticallyInject: Bool
+        var command: QueuedShellCommand?
+        var readiness: ShellReadiness?
+    }
+
     enum TabActivityState: Equatable, Sendable {
         case unstarted
         case connecting

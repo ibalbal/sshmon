@@ -19,22 +19,22 @@ extension MeshDaemonController {
         guard let validServer = MeshShareLinkParser.validateServerURL(serverURLInput) else {
             let trimmedURL = serverURLInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if trimmedURL.hasPrefix("http://") {
-                setBanner("安全拦截：公网协调服务器必须使用 https:// 加密协议（仅本机 127.0.0.1 调试允许 http://）。", isError: true)
+                setBanner("安全拦截：公网协调服务器必须使用 https:// 加密协议（仅本机 127.0.0.1 调试允许 http://）。", isError: true, source: .operation)
             } else {
-                setBanner("协调服务器地址无效，请输入完整的 https:// 服务器地址。", isError: true)
+                setBanner("协调服务器地址无效，请输入完整的 https:// 服务器地址。", isError: true, source: .operation)
             }
             return
         }
         guard !cleanUser.isEmpty else {
-            setBanner("请输入组网账号用户名。", isError: true)
+            setBanner("请输入组网账号用户名。", isError: true, source: .operation)
             return
         }
         guard !cleanPassword.isEmpty else {
-            setBanner("请输入登录密码。", isError: true)
+            setBanner("请输入登录密码。", isError: true, source: .operation)
             return
         }
         if isRegister && cleanPassword.count < 8 {
-            setBanner("安全策略要求：新账号密码长度至少为 8 位字符。", isError: true)
+            setBanner("安全策略要求：新账号密码长度至少为 8 位字符。", isError: true, source: .operation)
             return
         }
         let resolvedDevice = deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -51,7 +51,7 @@ extension MeshDaemonController {
             next.user?.username = cleanUser
             status = next
             cancelTOTPChallenge()
-            setBanner("演示模式：已切换账号预览为 @\(cleanLabel(cleanUser))。", isError: false)
+            setBanner("演示模式：已切换账号预览为 @\(cleanLabel(cleanUser))。", isError: false, source: .operation)
             return
         }
 
@@ -82,7 +82,7 @@ extension MeshDaemonController {
             applyStatus(next)
             onPeersUpdatedForSync?()
             triggerLocalNetworkAuthorizationIfNeeded()
-            setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false)
+            setBanner(isRegister ? "注册成功并已接入组网协调服务器。" : "登录成功，本机组网节点已上线。", isError: false, source: .operation)
 
             Task { [weak self] in
                 guard let self, !self.isDemo, !self.isShuttingDown, self.status.loggedIn else { return }
@@ -124,7 +124,7 @@ extension MeshDaemonController {
                 clearBanner()
             } else {
                 cancelTOTPChallenge()
-                setBanner(msg, isError: true)
+                setBanner(msg, isError: true, source: .operation)
             }
         }
     }
@@ -190,7 +190,7 @@ extension MeshDaemonController {
         if isDemo {
             status.loggedIn = false
             status.signalConnected = false
-            setBanner("演示模式：已退出组网预览会话。", isError: false)
+            setBanner("演示模式：已退出组网预览会话。", isError: false, source: .operation)
             return
         }
         isBusy = true
@@ -199,9 +199,9 @@ extension MeshDaemonController {
             let next = try await client.logout()
             latestCreatedShare = nil
             applyStatus(next)
-            setBanner("已退出组网账号并断开所有对端隧道。", isError: false)
+            setBanner("已退出组网账号并断开所有对端隧道。", isError: false, source: .operation)
         } catch {
-            setBanner(cleanLabel(error.localizedDescription), isError: true)
+            setBanner(cleanLabel(error.localizedDescription), isError: true, source: .operation)
         }
     }
 }
