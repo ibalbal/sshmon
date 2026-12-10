@@ -30,21 +30,13 @@ const (
 type TrustStoreOption func(*trustStoreConfig)
 
 type trustStoreConfig struct {
-	userPathSet        bool
-	userPath           string
-	legacyJSONPath     string
-	legacyAliasTargets []Target
-	clock              func() time.Time
+	userPathSet bool
+	userPath    string
+	clock       func() time.Time
 }
 
 func WithUserKnownHostsPath(path string) TrustStoreOption {
 	return func(c *trustStoreConfig) { c.userPathSet = true; c.userPath = sshcore.ExpandPath(path) }
-}
-func WithLegacyJSONPath(path string) TrustStoreOption {
-	return func(c *trustStoreConfig) { c.legacyJSONPath = sshcore.ExpandPath(path) }
-}
-func WithLegacyAliasTargets(targets []Target) TrustStoreOption {
-	return func(c *trustStoreConfig) { c.legacyAliasTargets = append([]Target(nil), targets...) }
 }
 func WithClock(fn func() time.Time) TrustStoreOption {
 	return func(c *trustStoreConfig) { c.clock = fn }
@@ -66,19 +58,16 @@ type trustMeta struct {
 // FileTrustStore implements TrustStore backed by an app-owned OpenSSH known_hosts
 // file and an optional read-only user known_hosts file (~/.ssh/known_hosts).
 type FileTrustStore struct {
-	mu         sync.Mutex
-	appPath    string
-	userPath   string
-	clock      func() time.Time
-	memRaw     []byte
-	legacyPins map[string]legacyFingerprintPin
-	migration  MigrationReport
+	mu       sync.Mutex
+	appPath  string
+	userPath string
+	clock    func() time.Time
+	memRaw   []byte
 }
 
 var _ TrustStore = (*FileTrustStore)(nil)
 
-// NewFileTrustStore creates a FileTrustStore for appPath (empty = in-memory only)
-// and runs any configured one-time legacy migrations.
+// NewFileTrustStore creates a FileTrustStore for appPath (empty = in-memory only).
 func NewFileTrustStore(appPath string, opts ...TrustStoreOption) (*FileTrustStore, error) {
 	var cfg trustStoreConfig
 	for _, opt := range opts {
@@ -97,25 +86,7 @@ func NewFileTrustStore(appPath string, opts ...TrustStoreOption) (*FileTrustStor
 	if cfg.clock == nil {
 		cfg.clock = time.Now
 	}
-	s := &FileTrustStore{appPath: expandedApp, userPath: userPath, clock: cfg.clock, legacyPins: make(map[string]legacyFingerprintPin)}
-	if err := s.loadLegacyPinsLocked(); err != nil {
-		return nil, err
-	}
-	if cfg.legacyJSONPath != "" {
-		n, migrated, err := s.migrateLegacyJSON(cfg.legacyJSONPath)
-		if err != nil {
-			return nil, err
-		}
-		s.migration.JSONEntriesImported, s.migration.JSONMigrated = n, migrated
-	}
-	if len(cfg.legacyAliasTargets) > 0 {
-		n, err := s.MigrateLegacySSHMonAliases(cfg.legacyAliasTargets)
-		if err != nil {
-			return nil, err
-		}
-		s.migration.AliasesRewritten = n
-	}
-	return s, nil
+	return &FileTrustStore{appPath: expandedApp, userPath: userPath, clock: cfg.clock}, nil
 }
 
 func (s *FileTrustStore) Path() string {
@@ -123,12 +94,6 @@ func (s *FileTrustStore) Path() string {
 		return ""
 	}
 	return s.appPath
-}
-
-func (s *FileTrustStore) MigrationReport() MigrationReport {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.migration
 }
 
 func (s *FileTrustStore) nowUTC() time.Time { return s.clock().UTC().Truncate(time.Second) }
@@ -151,10 +116,10 @@ func (s *FileTrustStore) CheckDetailed(host string, port int, key ssh.PublicKey)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.checkDetailedLocked(host, port, key, true)
+	return s.checkDetailedLocked(host, port, key)
 }
 
-func (s *FileTrustStore) checkDetailedLocked(host string, port int, key ssh.PublicKey, promoteLegacy bool) (TrustCheckDetail, error) {
+func (s *FileTrustStore) checkDetailedLocked(host string, port int, key ssh.PublicKey) (TrustCheckDetail, error) {
 	if key == nil {
 		return TrustCheckDetail{}, fmt.Errorf("%w: missing server public key", sshcore.ErrHostTrustRejected)
 	}
@@ -181,9 +146,6 @@ func (s *FileTrustStore) checkDetailedLocked(host string, port int, key ssh.Publ
 		if d, err := checkScopedBytes(s.memRaw, "<memory>", targets, key, TrustSourceApp); err != nil || d.Result != TrustUnknown {
 			return d, err
 		}
-	}
-	if d, matched, err := s.checkLegacyPinLocked(host, port, targets, key, promoteLegacy); err != nil || matched {
-		return d, err
 	}
 	if userExists {
 		return checkFileForKey(s.userPath, userVerify, host, port, targets, key, TrustSourceUser)
@@ -316,7 +278,7 @@ func (s *FileTrustStore) AcceptWithScope(host string, port int, key ssh.PublicKe
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	detail, err := s.checkDetailedLocked(h, p, key, true)
+	detail, err := s.checkDetailedLocked(h, p, key)
 	if err != nil {
 		return err
 	}
@@ -332,11 +294,6 @@ func (s *FileTrustStore) AcceptWithScope(host string, port int, key ssh.PublicKe
 	}
 	if err := s.upsertAppPinLocked(h, p, key, replace, scope, s.nowUTC()); err != nil {
 		return fmt.Errorf("%w: persist known_hosts %s: %w", sshcore.ErrHostTrustRejected, s.appPath, err)
-	}
-	if replace && s.removeLegacyPinsLocked(knownHostMatchTargets(h, p)) > 0 {
-		if err := s.saveLegacyPinsLocked(); err != nil {
-			return fmt.Errorf("%w: persist legacy pins: %w", sshcore.ErrHostTrustRejected, err)
-		}
 	}
 	return nil
 }
@@ -403,12 +360,6 @@ func (s *FileTrustStore) ResetWithCount(host string, port int) (int, error) {
 			}
 			removed += n
 		}
-	}
-	if n := s.removeLegacyPinsLocked(targets); n > 0 {
-		if err := s.saveLegacyPinsLocked(); err != nil {
-			return removed, err
-		}
-		removed += n
 	}
 	if removed > 0 {
 		return removed, nil

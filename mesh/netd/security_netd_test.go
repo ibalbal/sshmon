@@ -1092,34 +1092,6 @@ func assertStreamCancelCodes(t *testing.T, stream *recordingCancelQUICStream, re
 	}
 }
 
-func TestWatchInboundPTYCancelResetsQUICStreamAndTerminatesPTY(t *testing.T) {
-	client, remote := net.Pipe()
-	defer client.Close()
-	recorder := &recordingCancelQUICStream{Conn: remote}
-	wire := newInboundPeerStream(recorder, proto.StreamPeerPTY, proto.LinkDirect)
-	handle := testkit.NewFakePTYHandle()
-	childDone := make(chan struct{})
-	defer close(childDone)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		watchInboundPTYCancel(ctx, wire, handle, childDone)
-	}()
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("watchInboundPTYCancel did not return after cancellation")
-	}
-	select {
-	case <-handle.WaitDone:
-	case <-time.After(time.Second):
-		t.Fatal("watchInboundPTYCancel did not terminate the PTY process")
-	}
-	assertStreamCancelCodes(t, recorder, []quic.StreamErrorCode{0}, []quic.StreamErrorCode{0})
-}
-
 func hasPeerDenialReason(err error, reason proto.DenyReason) bool {
 	denial, ok := peerStreamDenial(err)
 	return ok && denial.DenyReason == reason

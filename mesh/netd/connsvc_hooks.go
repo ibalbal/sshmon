@@ -111,8 +111,17 @@ func connPeerStreamError(err error, grant peerGrantRef) error {
 		}
 	}
 	var rejected peerStreamOpenRejection
+	var protocolErr peerStreamProtocolError
 	code, stage := conn.ErrCodeRouteUnavailable, conn.StageRoute
 	switch {
+	case errors.As(err, &protocolErr):
+		code, stage = conn.ErrCodeInternal, conn.StageChannel
+		switch protocolErr.code {
+		case proto.StreamOpenInvalidRequest:
+			code = conn.ErrCodeInvalidRequest
+		case proto.StreamOpenSessionNotFound:
+			code = conn.ErrCodeSessionNotFound
+		}
 	case errors.As(err, &rejected):
 		code, stage = conn.ErrCodeInternal, conn.StageChannel
 	case errors.Is(err, context.Canceled):

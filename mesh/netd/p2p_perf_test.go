@@ -290,11 +290,11 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 		ID:        "peer-lan",
 		Endpoints: []proto.CandidateEndpoint{{Addr: "192.168.1.10:41234", Kind: "lan"}},
 	}
-	resumableFreshPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1"}, peerLAN, true, false)
+	resumableFreshPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1", AttachMode: proto.PTYAttachCreate}, peerLAN, true, false)
 	if !resumableFreshPol.resumablePTY || resumableFreshPol.coldHeadStart < 500*time.Millisecond || resumableFreshPol.coldHeadStart > time.Second || resumableFreshPol.relayUpgradeWait <= 0 {
 		t.Fatalf("unexpected fresh resumable PEER_PTY policy: %+v", resumableFreshPol)
 	}
-	resumableReattachPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1", ResumeOffset: 4096}, peerLAN, true, false)
+	resumableReattachPol := resolveStreamDialPolicy(proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "sess-1", AttachMode: proto.PTYAttachAttach, ResumeOffset: 4096}, peerLAN, true, false)
 	if !resumableReattachPol.resumablePTY || resumableReattachPol.coldHeadStart > 300*time.Millisecond || resumableReattachPol.relayUpgradeWait != 0 {
 		t.Fatalf("unexpected reattach resumable PEER_PTY policy: %+v", resumableReattachPol)
 	}

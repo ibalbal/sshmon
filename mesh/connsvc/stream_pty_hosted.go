@@ -59,7 +59,10 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 		return nil, err
 	}
 	opts := ptyOptions(st.ticket.request.PTY)
-	req := proto.StreamOpenRequest{Cols: uint16(opts.Cols), Rows: uint16(opts.Rows), Term: opts.Term}
+	req := proto.StreamOpenRequest{
+		Cols: uint16(opts.Cols), Rows: uint16(opts.Rows), Term: opts.Term,
+		ClientInstanceID: st.ticket.session.id,
+	}
 	session, err := st.openHostedPTY(host, caller, opts.Resume, &req, start)
 	if err != nil {
 		return nil, err

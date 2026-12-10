@@ -50,7 +50,7 @@ func (c *OutputCursor) Observe(kind byte, payload []byte) {
 		c.offset += uint64(counted - skipped)
 	case proto.PTYFrameControl:
 		var control proto.PTYControlPayload
-		if json.Unmarshal(payload, &control) != nil || control.Action != proto.PTYControlOverflowReset {
+		if json.Unmarshal(payload, &control) != nil || control.Type != proto.PTYControlOverflowReset {
 			return
 		}
 		c.AlignTo(control.BaseOffset)

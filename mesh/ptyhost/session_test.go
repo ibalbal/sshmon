@@ -78,10 +78,11 @@ func TestManagedPTYSessionLiveBackpressureNoByteDropOrOffsetDesync(t *testing.T)
 	go func() {
 		defer close(attachDone)
 		sess.Attach(ctx, serverConn, proto.StreamOpenRequest{
-			Kind:      proto.StreamPeerPTY,
-			Cols:      100,
-			Rows:      30,
-			SessionID: sess.id,
+			Kind:             proto.StreamPeerPTY,
+			ClientInstanceID: "fixture-client",
+			Cols:             100,
+			Rows:             30,
+			SessionID:        sess.id,
 		}, proto.LinkDirect, false)
 	}()
 
@@ -145,11 +146,12 @@ func TestManagedPTYSessionLiveBackpressureNoByteDropOrOffsetDesync(t *testing.T)
 	go func() {
 		defer close(attachDone2)
 		sess.Attach(ctx, serverConn2, proto.StreamOpenRequest{
-			Kind:         proto.StreamPeerPTY,
-			Cols:         100,
-			Rows:         30,
-			SessionID:    sess.id,
-			ResumeOffset: uint64(got.Len()),
+			Kind:             proto.StreamPeerPTY,
+			ClientInstanceID: "fixture-client",
+			Cols:             100,
+			Rows:             30,
+			SessionID:        sess.id,
+			ResumeOffset:     uint64(got.Len()),
 		}, proto.LinkDirect, true)
 	}()
 
@@ -202,10 +204,11 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 	go func() {
 		defer close(done1)
 		sess.Attach(ctx, s1, proto.StreamOpenRequest{
-			Kind:      proto.StreamPeerPTY,
-			Cols:      100,
-			Rows:      30,
-			SessionID: sess.id,
+			Kind:             proto.StreamPeerPTY,
+			ClientInstanceID: "fixture-client",
+			Cols:             100,
+			Rows:             30,
+			SessionID:        sess.id,
 		}, proto.LinkDirect, false)
 	}()
 	br1 := bufio.NewReader(c1)
@@ -255,11 +258,12 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 	go func() {
 		defer close(done2)
 		sess.Attach(ctx, s2, proto.StreamOpenRequest{
-			Kind:         proto.StreamPeerPTY,
-			Cols:         100,
-			Rows:         30,
-			SessionID:    sess.id,
-			ResumeOffset: received,
+			Kind:             proto.StreamPeerPTY,
+			ClientInstanceID: "fixture-client",
+			Cols:             100,
+			Rows:             30,
+			SessionID:        sess.id,
+			ResumeOffset:     received,
 		}, proto.LinkDirect, true)
 	}()
 

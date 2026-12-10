@@ -215,25 +215,26 @@ func runtimeEvents(t *testing.T, client *http.Client) *bufio.Scanner {
 func runtimeEvent[T any](t *testing.T, lines *bufio.Scanner, want string) T {
 	t.Helper()
 	var kind, data string
-	var id uint64
+	var hasID bool
 	for lines.Scan() {
 		line := lines.Text()
 		switch {
 		case strings.HasPrefix(line, "id: "):
-			var err error
-			id, err = strconv.ParseUint(strings.TrimPrefix(line, "id: "), 10, 64)
-			if err != nil || id == 0 {
+			epoch, seq, ok := strings.Cut(strings.TrimPrefix(line, "id: "), ":")
+			_, err := strconv.ParseUint(seq, 10, 64)
+			if !ok || epoch == "" || err != nil {
 				t.Fatalf("invalid SSE id line %q: %v", line, err)
 			}
+			hasID = true
 		case strings.HasPrefix(line, "event: "):
 			kind = strings.TrimPrefix(line, "event: ")
 		case strings.HasPrefix(line, "data: "):
 			data = strings.TrimPrefix(line, "data: ")
 		case line == "":
-			if kind == want && id > 0 {
+			if kind == want && hasID {
 				return decodeRuntimeFrame[T](t, []byte(data))
 			}
-			kind, data, id = "", "", 0
+			kind, data, hasID = "", "", false
 		}
 	}
 	t.Fatalf("SSE stream ended while waiting for %q: %v", want, lines.Err())

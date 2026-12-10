@@ -4,10 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/ed25519"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"sshmon/mesh/frame"
@@ -133,11 +131,7 @@ func (d *Daemon) serveAuthorizedStream(
 		_ = bs.Close()
 
 	case proto.StreamPeerPTY:
-		if ptyhost.SanitizeSessionID(req.SessionID) != "" {
-			d.servePersistentInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, linkType)
-		} else {
-			d.serveInboundPTY(streamCtx, bs, req, linkType)
-		}
+		d.serveInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, linkType)
 
 	case proto.StreamPeerPTYCtrl:
 		d.serveInboundPTYCtrl(streamCtx, bs, callerPub, req, ticketPayload, linkType)
@@ -166,120 +160,6 @@ func (d *Daemon) serveAuthorizedStream(
 			LinkType: linkType,
 		})
 		_ = bs.Close()
-	}
-}
-
-func watchInboundPTYCancel(ctx context.Context, bs *inboundPeerWire, ptyH ptyhost.Handle, childDone <-chan struct{}) {
-	select {
-	case <-ctx.Done():
-		bs.abort()
-		ptyH.Terminate()
-	case <-childDone:
-	}
-}
-
-func (d *Daemon) serveInboundPTY(ctx context.Context, bs *inboundPeerWire, req proto.StreamOpenRequest, linkType proto.LinkType) {
-	cols := req.Cols
-	rows := req.Rows
-	if cols == 0 {
-		cols = 80
-	}
-	if rows == 0 {
-		rows = 24
-	}
-	termEnv := ptyhost.SanitizeTerm(req.Term)
-
-	ptyH, err := ptyhost.StartWithSpec(cols, rows, ptyhost.LaunchSpec{
-		Cwd:     req.Cwd,
-		Command: req.Command,
-		Args:    req.Args,
-		Env:     req.Env,
-		Term:    termEnv,
-	})
-	if err != nil {
-		_ = bs.respond(proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("start pty: %v", err), LinkType: linkType})
-		_ = bs.Close()
-		return
-	}
-	if ctx.Err() != nil {
-		stopInboundPTY(ptyH)
-		_ = bs.Close()
-		return
-	}
-
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
-		stopInboundPTY(ptyH)
-		_ = bs.Close()
-		return
-	}
-
-	fw := frame.NewWriter(bs)
-	childDone := make(chan struct{})
-	defer func() {
-		_ = ptyH.Close()
-		select {
-		case <-childDone:
-		default:
-			ptyH.Terminate()
-			_ = ptyH.Wait()
-		}
-		_ = bs.Close()
-	}()
-
-	// Watch stream cancellation (e.g. grant_revoked, AllowHostPTY kill-switch, or daemon stop)
-	go watchInboundPTYCancel(ctx, bs, ptyH, childDone)
-
-	go readInboundPTYFrames(bs, ptyH)
-
-	// PTY master -> Outbound client frames
-	buf := make([]byte, 16*1024)
-	for {
-		n, rerr := ptyH.Read(buf)
-		if n > 0 {
-			if werr := fw.WriteData(buf[:n]); werr != nil {
-				return
-			}
-		}
-		if rerr != nil {
-			break
-		}
-	}
-
-	code := ptyH.Wait()
-	close(childDone)
-	_ = fw.WriteExit(code)
-}
-
-func stopInboundPTY(ptyH ptyhost.Handle) {
-	ptyH.Terminate()
-	_ = ptyH.Close()
-	_ = ptyH.Wait()
-}
-
-func readInboundPTYFrames(bs *inboundPeerWire, ptyH ptyhost.Handle) {
-	scratch := make([]byte, 0, 4096)
-	for {
-		var ft byte
-		var payload []byte
-		var err error
-		ft, payload, scratch, err = frame.ReadInto(bs, scratch)
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				ptyH.Terminate()
-			}
-			return
-		}
-		switch ft {
-		case proto.PTYFrameData:
-			if len(payload) > 0 {
-				_, _ = ptyH.Write(payload)
-			}
-		case proto.PTYFrameResize:
-			var rz proto.PTYResizePayload
-			if json.Unmarshal(payload, &rz) == nil && rz.Cols > 0 && rz.Rows > 0 {
-				_ = ptyH.Resize(rz.Cols, rz.Rows)
-			}
-		}
 	}
 }
 

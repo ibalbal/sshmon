@@ -1284,14 +1284,14 @@ func peerHasFastDirectCandidate(peer proto.NodeInfo) bool {
 
 func resolveStreamDialPolicy(req proto.StreamOpenRequest, peer proto.NodeInfo, signalConnected bool, hasLearned bool) streamDialPolicy {
 	preferDirect := streamPrefersDirect(req.Kind)
-	resumablePTY := (req.Kind == proto.StreamPeerPTY && strings.TrimSpace(req.SessionID) != "") ||
+	resumablePTY := req.Kind == proto.StreamPeerPTY ||
 		(req.Resumable && isResumableStreamKind(req.Kind))
 	hasFast := hasLearned || peerHasFastDirectCandidate(peer)
 
 	if resumablePTY {
 		// Resumable streams (PEER_PTY, HOST_SSH, SUBNET_TCP, PEER_SFTP, STREAM_LOCAL_PORT) support
 		// 0ms seamless hot-migration from Relay -> Direct and worse-tier Direct -> better-tier Direct.
-		if req.ResumeOffset > 0 {
+		if req.ResumeOffset > 0 || (req.Kind == proto.StreamPeerPTY && req.AttachMode == proto.PTYAttachAttach) {
 			headStart := 250 * time.Millisecond
 			if !signalConnected {
 				headStart = 200 * time.Millisecond
@@ -1322,8 +1322,7 @@ func resolveStreamDialPolicy(req proto.StreamOpenRequest, peer proto.NodeInfo, s
 	}
 
 	if preferDirect {
-		// Non-migratable interactive/bulk streams (HOST_SSH, SUBNET_TCP, PEER_SFTP, or legacy
-		// non-resumable PEER_PTY) stay pinned on their initial QUIC connection until closed, so
+		// Non-migratable interactive/bulk streams stay pinned on their initial QUIC connection until closed, so
 		// give them a bounded head-start to land on LinkDirect without multi-second stalls.
 		headStart := 1200 * time.Millisecond
 		if !signalConnected {
@@ -1440,7 +1439,7 @@ func (d *Daemon) resolveAcquiredConn(ctx context.Context, peer proto.NodeInfo, c
 		return cur
 	}
 
-	// Non-migratable streams (HOST_SSH, SUBNET_TCP, PEER_SFTP, non-resumable PEER_PTY) cannot leave
+	// Non-migratable streams cannot leave
 	// a Relay quic.Connection once opened; wait briefly for hole-punching before pinning on Relay.
 	if len(peer.Endpoints) > 0 || d.magicsock.learnedCandidateAddr(peer.ID) != nil {
 		cur.release()

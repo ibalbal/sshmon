@@ -18,6 +18,18 @@ type peerStreamOpenRejection string
 
 func (e peerStreamOpenRejection) Error() string { return string(e) }
 
+type peerStreamProtocolError struct {
+	code    proto.StreamOpenErrorCode
+	message string
+}
+
+func (e peerStreamProtocolError) Error() string {
+	if e.message != "" {
+		return e.message
+	}
+	return string(e.code)
+}
+
 func (d *Daemon) OpenPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (*trackedStream, proto.StreamOpenResponse, error) {
 	if d.IsHibernated() {
 		d.WakeOnDemand(ctx)
@@ -150,6 +162,9 @@ func (d *Daemon) lookupPeerForStream(peerID, grantID string) (proto.NodeInfo, er
 func peerStreamResponseError(resp proto.StreamOpenResponse) error {
 	if resp.DenyReason != "" {
 		return proto.PeerDenial{DenyReason: resp.DenyReason, DenyDetail: resp.DenyDetail}
+	}
+	if resp.ErrorCode != "" {
+		return peerStreamProtocolError{code: resp.ErrorCode, message: resp.Error}
 	}
 	if resp.Error != "" {
 		return peerStreamOpenRejection(resp.Error)

@@ -47,14 +47,14 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 		data    []string
 	}
 	resets := []overflow{
-		{proto.PTYControlPayload{Action: proto.PTYControlOverflowReset, BaseOffset: 2048, CurrentOffset: 2053, RecoveryBytes: 5}, []string{"RESET", "hello"}},
-		{proto.PTYControlPayload{Action: proto.PTYControlOverflowReset, BaseOffset: 4096, CurrentOffset: 4102, RecoveryBytes: 5}, []string{"RES", "ETworld!"}},
+		{proto.PTYControlPayload{Type: proto.PTYControlOverflowReset, BaseOffset: 2048, CurrentOffset: 2053, RecoveryBytes: 5}, []string{"RESET", "hello"}},
+		{proto.PTYControlPayload{Type: proto.PTYControlOverflowReset, BaseOffset: 4096, CurrentOffset: 4102, RecoveryBytes: 5}, []string{"RES", "ETworld!"}},
 	}
 	go func() {
 		fw := frame.NewWriter(firstPeer)
 		_ = fw.WriteData([]byte("0123456789"))
 		for _, reset := range resets {
-			_ = fw.WriteControl(reset.control)
+			_ = fw.WriteControlJSON(reset.control)
 			for _, data := range reset.data {
 				_ = fw.WriteData([]byte(data))
 			}
@@ -66,7 +66,7 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 	}
 	for _, reset := range resets {
 		got := nextPeerPTYControl[proto.PTYControlPayload](t, client)
-		if got.Action != reset.control.Action || got.BaseOffset != reset.control.BaseOffset ||
+		if got.Type != reset.control.Type || got.BaseOffset != reset.control.BaseOffset ||
 			got.CurrentOffset != reset.control.CurrentOffset || got.RecoveryBytes != reset.control.RecoveryBytes {
 			t.Fatalf("overflow control = %+v, want %+v", got, reset.control)
 		}

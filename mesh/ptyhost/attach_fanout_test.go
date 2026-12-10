@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"context"
+	"errors"
 	"sshmon/mesh/internal/testkit"
 	"strings"
 	"testing"
@@ -85,13 +86,13 @@ func TestMultiAttachSameAccountConcurrentAndLiveFanout(t *testing.T) {
 
 	// Both devices receive presence_update showing 2 attachments.
 	macPres := macCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Action == proto.PTYControlPresenceUpdate && len(c.Attachments) == 2
+		return c.Type == proto.PTYControlPresenceUpdate && len(c.Attachments) == 2
 	})
 	if macPres.YourRole != proto.PTYRoleController || macPres.ControllerDeviceName != "MacBook Pro" {
 		t.Fatalf("unexpected mac presence: %+v", macPres)
 	}
 	iosPres := iphoneCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Action == proto.PTYControlPresenceUpdate && len(c.Attachments) == 2
+		return c.Type == proto.PTYControlPresenceUpdate && len(c.Attachments) == 2
 	})
 	if iosPres.YourRole != proto.PTYRoleObserver || iosPres.ControllerDeviceName != "MacBook Pro" {
 		t.Fatalf("unexpected iphone presence: %+v", iosPres)
@@ -202,17 +203,20 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 		t.Fatal("expected invalid attachMode rejected")
 	}
 
-	// 2. Legacy pubkey-only session (empty ownerUserID) falls back to constant-time ownerPub match.
-	legacyOwner := Caller{Pub: alicePub1}
-	legacyOther := Caller{Pub: alicePub2}
-	if _, _, err := mgr.GetOrCreate("legacy-sess", legacyOwner, CreateOptions{}); err != nil {
-		t.Fatalf("create legacy-sess: %v", err)
+	// A peer key without an authenticated account cannot create a session.
+	if _, _, err := mgr.GetOrCreate("no-account", Caller{Pub: alicePub1}, CreateOptions{}); !errors.Is(err, ErrCallerDenied) {
+		t.Fatalf("accountless peer create error = %v, want caller denied", err)
 	}
-	if _, resumed, err := mgr.GetOrCreate("legacy-sess", legacyOwner, CreateOptions{}); err != nil || !resumed {
-		t.Fatalf("expected same pubkey allowed on legacy session, got resumed=%v err=%v", resumed, err)
+	local := Caller{Local: true, Pub: alicePub1}
+	session, _, err := mgr.GetOrCreate("host-local", local, CreateOptions{})
+	if err != nil {
+		t.Fatalf("local host create: %v", err)
 	}
-	if _, _, err := mgr.GetOrCreate("legacy-sess", legacyOther, CreateOptions{}); err == nil {
-		t.Fatal("expected different pubkey rejected on legacy pubkey-only session")
+	if err := session.AuthorizeCaller(Caller{Pub: alicePub1}); !errors.Is(err, ErrCallerDenied) {
+		t.Fatalf("matching remote key authorized for host-local session: %v", err)
+	}
+	if err := session.AuthorizeCaller(local); err != nil {
+		t.Fatalf("authenticated local host rejected: %v", err)
 	}
 
 	// 3. Cross-account GrantTicket session
@@ -236,14 +240,10 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 		t.Fatal("expected non-grant caller rejected from grant-scoped session")
 	}
 
-	// 4. GrantTicket session with empty granteeUserID falls back to grantID + ownerPub.
-	grantNoUID1 := Caller{Pub: guestPub1, GrantID: "grant-nouid", IsGuest: true}
-	grantNoUID2 := Caller{Pub: guestPub2, GrantID: "grant-nouid", IsGuest: true}
-	if _, _, err := mgr.GetOrCreate("grant-nouid-sess", grantNoUID1, CreateOptions{}); err != nil {
-		t.Fatalf("create grant-nouid-sess: %v", err)
-	}
-	if _, _, err := mgr.GetOrCreate("grant-nouid-sess", grantNoUID2, CreateOptions{}); err == nil {
-		t.Fatal("expected different pubkey rejected when grant ownerUserID is empty")
+	// A verified grant without a grantee account cannot create a session.
+	grantNoUID := Caller{Pub: guestPub1, GrantID: "grant-nouid", IsGuest: true}
+	if _, _, err := mgr.GetOrCreate("grant-nouid-sess", grantNoUID, CreateOptions{}); !errors.Is(err, ErrCallerDenied) {
+		t.Fatalf("accountless grant create error = %v, want caller denied", err)
 	}
 
 	// Revocation only kills matching grant session.
@@ -255,7 +255,7 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 	}
 }
 
-func TestMultiAttachHotMigrationEmptyNodeIDAndLegacyReconnect(t *testing.T) {
+func TestMultiAttachHotMigrationEmptyNodeID(t *testing.T) {
 	mgr, _, _, _ := newStubPTYManager(4096)
 	defer mgr.CloseAll()
 
@@ -288,40 +288,5 @@ func TestMultiAttachHotMigrationEmptyNodeIDAndLegacyReconnect(t *testing.T) {
 	case <-g1.done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected g1 replaced on hot-migration with empty nodeID")
-	}
-
-	// 2. Legacy client WITHOUT clientInstanceId: fresh ResumeOffset==0 joins as concurrent observer,
-	//    while ResumeOffset>0 from identical pubkey replaces old leg and inherits controller.
-	legacyPub := testkit.MustGenTestPubKey(t)
-	legacy := Caller{Pub: legacyPub, UserID: "u-leg", NodeID: "node-leg", DeviceName: "LegacyCLI"}
-	sessL, _, err := mgr.GetOrCreate("legacy-mig", legacy, CreateOptions{Cols: 80, Rows: 24})
-	if err != nil {
-		t.Fatalf("create legacy-mig: %v", err)
-	}
-	l1 := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24,
-	}, false)
-	defer l1.conn.Close()
-	lFresh := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24, ResumeOffset: 0,
-	}, true)
-	defer lFresh.conn.Close()
-	if lFresh.resp.Role != proto.PTYRoleObserver {
-		t.Fatalf("expected fresh empty-clientInstanceId ResumeOffset=0 attach to be observer, got %q", lFresh.resp.Role)
-	}
-	_ = lFresh.fw.WriteDetach()
-	<-lFresh.done
-
-	lMig := attachTestClient(t, ctx, sessL, legacy, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "legacy-mig", Cols: 80, Rows: 24, ResumeOffset: 10,
-	}, true)
-	defer lMig.conn.Close()
-	if lMig.resp.Role != proto.PTYRoleController {
-		t.Fatalf("expected legacy same-pub ResumeOffset>0 reconnect to inherit controller, got %q", lMig.resp.Role)
-	}
-	select {
-	case <-l1.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected l1 replaced on legacy ResumeOffset>0 reconnect")
 	}
 }

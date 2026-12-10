@@ -122,7 +122,7 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 	// Observer writes must still be denied while uncontrolled.
 	_ = obsCli.fw.WriteData([]byte("blocked\n"))
 	_ = obsCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Action == proto.PTYControlDenied && c.ControllerID == 0
+		return c.Type == proto.PTYControlDenied && c.ControllerID == 0
 	})
 	mu.Lock()
 	fake := (*handles)[0]
@@ -134,40 +134,4 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 		t.Fatalf("expected observer write dropped, got %q", written)
 	}
 
-	// 6. Legacy reconnect (empty clientInstanceId, ResumeOffset > 0) with both controller and
-	//    observer legs from the same pubkey must deterministically replace the controller leg.
-	legPub := testkit.MustGenTestPubKey(t)
-	legCaller := Caller{Pub: legPub, UserID: "u-leg2", NodeID: "node-leg2", DeviceName: "Legacy"}
-	sessLeg, _, err := mgr.GetOrCreate("sec-leg-pref", legCaller, CreateOptions{Cols: 80, Rows: 24})
-	if err != nil {
-		t.Fatalf("create sec-leg-pref: %v", err)
-	}
-	legCtrl := attachTestClient(t, ctx, sessLeg, legCaller, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "sec-leg-pref", Cols: 80, Rows: 24,
-	}, false)
-	defer legCtrl.conn.Close()
-	legObs := attachTestClient(t, ctx, sessLeg, legCaller, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "sec-leg-pref", Cols: 80, Rows: 24, ResumeOffset: 0,
-	}, true)
-	defer legObs.conn.Close()
-	if legCtrl.resp.Role != proto.PTYRoleController || legObs.resp.Role != proto.PTYRoleObserver {
-		t.Fatalf("unexpected legacy roles: ctrl=%q obs=%q", legCtrl.resp.Role, legObs.resp.Role)
-	}
-	legReconn := attachTestClient(t, ctx, sessLeg, legCaller, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "sec-leg-pref", Cols: 80, Rows: 24, ResumeOffset: 5,
-	}, true)
-	defer legReconn.conn.Close()
-	if legReconn.resp.Role != proto.PTYRoleController {
-		t.Fatalf("expected legacy ResumeOffset>0 reconnect to replace controller, got %q", legReconn.resp.Role)
-	}
-	select {
-	case <-legCtrl.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected legacy controller leg replaced")
-	}
-	select {
-	case <-legObs.done:
-		t.Fatal("legacy observer leg must remain attached when controller reconnects")
-	default:
-	}
 }

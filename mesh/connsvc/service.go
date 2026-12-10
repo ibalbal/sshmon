@@ -78,7 +78,6 @@ func New(h Hooks) (*Service, error) {
 	var opts []conn.TrustStoreOption
 	if dir := strings.TrimSpace(h.StateDir); dir != "" {
 		trustPath = filepath.Join(dir, "known_hosts")
-		opts = append(opts, conn.WithLegacyJSONPath(filepath.Join(dir, "known_hosts.json")))
 	} else {
 		opts = append(opts, conn.WithUserKnownHostsPath(""))
 	}

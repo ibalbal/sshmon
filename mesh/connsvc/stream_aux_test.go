@@ -93,7 +93,7 @@ func TestSSHMonitorReconnectsOnSameStream(t *testing.T) {
 	s, target, accepted := newAuxiliarySSHService(t)
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindMonitor, Target: target,
 		Monitor: &conn.MonitorTicketOptions{BasicScript: "monitor basic"},
@@ -168,7 +168,7 @@ func TestPeerMonitorOffloadAndHotMigration(t *testing.T) {
 	})
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindMonitor, Target: conn.Target{PeerService: proto.PeerServiceHostSSH, PeerNodeID: peerID, Username: "fixture"},
 	})
@@ -213,7 +213,7 @@ func TestSSHSFTPStream(t *testing.T) {
 	s, target, _ := newAuxiliarySSHService(t)
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindSFTP, Target: target})
 	wire := openTestStream(t, s, conn.StreamKindSFTP, issued.Ticket)
 	client, err := sftp.NewClientPipe(wire, wire)

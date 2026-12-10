@@ -33,7 +33,7 @@ mesh/diff/diff.go 996
 mesh/dispatch/dag.go 1818
 mesh/netd/agent_broker_control.go 1077
 mesh/netd/control.go 651
-mesh/netd/daemon.go 3946
+mesh/netd/daemon.go 3945
 mesh/netd/magicsock.go 3573
 mesh/netd/magicsock_regions.go 616
 mesh/netd/metrics.go 2210
@@ -46,7 +46,7 @@ mesh/netd/resume_control.go 593
 mesh/netd/state.go 547
 mesh/netd/workspace_control.go 1143
 mesh/proto/agent_protocol.go 857
-mesh/proto/models.go 1089
+mesh/proto/models.go 1088
 mesh/sandbox/backends.go 731
 mesh/sandbox/devcontainer.go 1009
 mesh/server/alerts.go 1094

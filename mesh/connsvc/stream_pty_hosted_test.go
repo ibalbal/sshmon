@@ -82,7 +82,7 @@ func TestHostedPTYProcessExitPublishesExitCode(t *testing.T) {
 	s, _, process := newHostedTestService(t)
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	issued := requestHostedTicket(t, s, nil)
 	stream := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
 	checkHostedPTYStart(t, stream, false)

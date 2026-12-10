@@ -33,11 +33,11 @@ func TestMultiAttachStalledObserverDecoupledAndOverflowRecovery(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	macCli := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "stall-sess", Cols: 120, Rows: 40}, false)
+	macCli := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "stall-sess", Cols: 120, Rows: 40}, false)
 	defer macCli.conn.Close()
 
 	// iPhone reads openResp ONLY and then completely stops calling Read (stalled observer).
-	iosCli := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "stall-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
+	iosCli := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", Kind: proto.StreamPeerPTY, SessionID: "stall-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
 	defer iosCli.conn.Close()
 
 	// Produce "INIT" (4B) + 80 * "你" (240B) + "Z" (1B) = 245B (> 96B ring).
@@ -123,7 +123,7 @@ func TestMultiAttachStalledObserverDecoupledAndOverflowRecovery(t *testing.T) {
 		switch ft {
 		case proto.PTYFrameControl:
 			var ctrl proto.PTYControlPayload
-			if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlOverflowReset {
+			if json.Unmarshal(payload, &ctrl) == nil && ctrl.Type == proto.PTYControlOverflowReset {
 				sawOverflow = true
 				overflowCtrl = ctrl
 			}

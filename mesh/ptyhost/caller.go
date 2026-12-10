@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"strings"
+	"time"
 
 	"sshmon/mesh/proto"
 )
@@ -32,7 +33,23 @@ type callerDeniedError string
 func (e callerDeniedError) Error() string { return string(e) }
 func (e callerDeniedError) Unwrap() error { return ErrCallerDenied }
 
+func (c Caller) validateIdentity() error {
+	if c.IsGuest != (strings.TrimSpace(c.GrantID) != "") {
+		return callerDeniedError("missing or invalid PTY grant identity")
+	}
+	if strings.TrimSpace(c.UserID) == "" && (!c.Local || c.IsGuest) {
+		return callerDeniedError("PTY caller account is required")
+	}
+	if c.GrantExpiresAt > 0 && time.Now().Unix() >= c.GrantExpiresAt {
+		return callerDeniedError("grantTicket expired")
+	}
+	return nil
+}
+
 func (s *Session) AuthorizeCaller(caller Caller) error {
+	if err := caller.validateIdentity(); err != nil {
+		return err
+	}
 	if s.localOwner {
 		if !caller.Local || caller.IsGuest || caller.GrantID != "" {
 			return callerDeniedError("pty session belongs to the local host")
@@ -45,41 +62,15 @@ func (s *Session) AuthorizeCaller(caller Caller) error {
 	callerGrantID := strings.TrimSpace(caller.GrantID)
 	callerUserID := strings.TrimSpace(caller.UserID)
 
-	// Cross-account GrantTicket sessions stay strictly scoped to matching grantID + granteeUserID
-	// (falling back to ownerPub only if ownerUserID was empty).
-	if s.shareScope == proto.PTYShareScopeGrant || s.grantID != "" {
-		if callerGrantID == "" || callerGrantID != s.grantID {
-			return callerDeniedError("pty session belongs to a different grant or peer identity")
-		}
-		if s.ownerUserID != "" {
-			if callerUserID == "" || callerUserID != s.ownerUserID {
-				return callerDeniedError("pty session belongs to a different account")
-			}
-			return nil
-		}
-		if len(s.ownerPub) == 0 || subtle.ConstantTimeCompare(s.ownerPub, caller.Pub) != 1 {
-			return callerDeniedError("pty session belongs to a different peer identity")
-		}
-		return nil
+	if callerUserID == "" || callerUserID != s.ownerUserID {
+		return callerDeniedError("pty session belongs to a different account")
 	}
-
-	// Same-account approved non-guest devices may attach concurrently without failing ownerPub mismatch.
-	if s.ownerUserID != "" {
-		if caller.IsGuest || callerGrantID != "" {
-			return callerDeniedError("pty session belongs to a different account")
+	if s.shareScope == proto.PTYShareScopeGrant {
+		if !caller.IsGuest || callerGrantID == "" || callerGrantID != s.grantID {
+			return callerDeniedError("pty session belongs to a different grant")
 		}
-		if callerUserID == "" || callerUserID != s.ownerUserID {
-			return callerDeniedError("pty session belongs to a different account")
-		}
-		return nil
-	}
-
-	// Legacy pubkey-only sessions (e.g. local unit fixtures with empty ownerUserID): constant-time pubkey equality.
-	if caller.IsGuest || callerGrantID != "" {
-		return callerDeniedError("pty session belongs to a different peer identity")
-	}
-	if len(s.ownerPub) == 0 || subtle.ConstantTimeCompare(s.ownerPub, caller.Pub) != 1 {
-		return callerDeniedError("pty session belongs to a different peer identity")
+	} else if caller.IsGuest || callerGrantID != "" {
+		return callerDeniedError("pty session belongs to a different account")
 	}
 	return nil
 }
@@ -88,13 +79,8 @@ func (s *Session) canCallerTerminateViaCtrl(caller Caller) bool {
 	if err := s.AuthorizeCaller(caller); err != nil {
 		return false
 	}
-	callerUserID := strings.TrimSpace(caller.UserID)
-	// Same-account non-guest owner can always terminate their own session via PEER_PTY_CTRL.
-	if s.shareScope == proto.PTYShareScopeAccount && !caller.IsGuest && s.ownerUserID != "" && callerUserID == s.ownerUserID {
-		return true
-	}
-	// Legacy pubkey-only session: authorizeCaller already proved exact ownerPub match.
-	if s.shareScope == proto.PTYShareScopePubKey || (s.shareScope == "" && s.grantID == "" && s.ownerUserID == "") {
+	// AuthorizeCaller already matched the local host or the owner account.
+	if s.localOwner || s.shareScope == proto.PTYShareScopeAccount {
 		return true
 	}
 	// GrantTicket session: allow creator pubkey, active controller, or any authorized grant device when uncontrolled.

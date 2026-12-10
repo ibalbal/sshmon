@@ -85,7 +85,12 @@ func (b *inboundPeerWire) rejectOpen(err error, linkType proto.LinkType) {
 		b.deny(denial)
 		return
 	}
-	_ = b.respond(proto.StreamOpenResponse{Error: err.Error(), LinkType: linkType})
+	resp := proto.StreamOpenResponse{Error: err.Error(), LinkType: linkType}
+	var protocolErr peerStreamProtocolError
+	if errors.As(err, &protocolErr) {
+		resp.ErrorCode = protocolErr.code
+	}
+	_ = b.respond(resp)
 	_ = b.Close()
 }
 

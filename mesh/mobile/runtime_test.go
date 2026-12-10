@@ -3,17 +3,10 @@
 package mobile
 
 import (
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
-	"net/http"
-	"os"
-	"path/filepath"
-	"strconv"
 	"testing"
-
-	"sshmon/mesh/conn"
 )
 
 func TestRuntimeSlotChangesStateDirectory(t *testing.T) {
@@ -57,47 +50,4 @@ func TestRuntimeSlotChangesStateDirectory(t *testing.T) {
 			t.Fatalf("old SSE connection remained open: %v", err)
 		}
 	}
-}
-
-func TestRuntimeMigratesLegacyTrustOnInit(t *testing.T) {
-	target, fingerprint := startRuntimeSSHFixture(t)
-	dir := t.TempDir()
-	legacy := filepath.Join(dir, "known_hosts.json")
-	address := net.JoinHostPort(target.Host, strconv.Itoa(target.Port))
-	raw, err := json.Marshal([]map[string]string{{
-		"scopeKey": "direct:" + address, "target": address,
-		"keyType": "ssh-ed25519", "fingerprint": fingerprint,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	rt, err := newRuntime(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rt.Close()
-	if _, err := os.Stat(legacy + ".migrated"); err != nil {
-		t.Fatal(err)
-	}
-	client := runtimeHTTPClient(t, rt)
-	interactive := false
-	var ticket conn.TicketResponse
-	runtimeJSON(t, client, http.MethodPost, "ticket", conn.TicketRequest{
-		Kind: conn.StreamKindExec, Target: target, Interactive: &interactive,
-		Exec: &conn.ExecTicketOptions{Command: runtimeExecScript},
-	}, http.StatusOK, &ticket)
-	assertRuntimeExecFrames(t, openRuntimeStream(t, client, conn.StreamKindExec, ticket.Ticket))
-
-	var trust []conn.TrustEntry
-	runtimeJSON(t, client, http.MethodGet, "trust", nil, http.StatusOK, &trust)
-	for _, entry := range trust {
-		if entry.Source == conn.TrustSourceApp && entry.Host == target.Host &&
-			entry.Port == target.Port && entry.FingerprintSHA256 == fingerprint {
-			return
-		}
-	}
-	t.Fatal("legacy fingerprint was not promoted into the shared trust store")
 }

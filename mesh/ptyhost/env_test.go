@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sshmon/mesh/internal/testkit"
@@ -230,7 +231,7 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	gSess := mgr.Lookup("guest-shell")
-	gCli := attachTestClient(t, ctx, gSess, guest1a, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "guest-shell"}, true)
+	gCli := attachTestClient(t, ctx, gSess, guest1a, proto.StreamOpenRequest{ClientInstanceID: "guest-1a", Kind: proto.StreamPeerPTY, SessionID: "guest-shell"}, true)
 	if r := mgr.HandleCtrlRequest(guest1b, proto.PTYCtrlRequest{Action: proto.PTYCtrlTerminateSession, SessionID: "guest-shell"}); r.OK {
 		t.Fatal("expected non-controller guest device denied terminate while controller active")
 	}
@@ -297,15 +298,11 @@ func TestEnvSanitizationPSModulePathAndWindowsCaseDedup(t *testing.T) {
 		t.Fatalf("expected inherited Windows HTTP_PROXY untouched, got %q", proxyVal)
 	}
 
-	// Whitespace-only userID/grantID treated as empty (pubkey fallback, never matches another pubkey).
+	// Whitespace-only owner identities are rejected even with a valid key.
 	mgr, _, _, _ := newStubPTYManager(4096)
 	defer mgr.CloseAll()
-	p1 := testkit.MustGenTestPubKey(t)
-	p2 := testkit.MustGenTestPubKey(t)
-	if _, _, err := mgr.GetOrCreate("ws-uid", Caller{Pub: p1, UserID: "   "}, CreateOptions{}); err != nil {
-		t.Fatalf("create ws-uid: %v", err)
-	}
-	if _, _, err := mgr.GetOrCreate("ws-uid", Caller{Pub: p2, UserID: "   "}, CreateOptions{}); err == nil {
-		t.Fatal("expected whitespace-only userID NOT to match a different peer pubkey")
+	caller := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "   "}
+	if _, _, err := mgr.GetOrCreate("ws-uid", caller, CreateOptions{}); !errors.Is(err, ErrCallerDenied) {
+		t.Fatalf("whitespace account create error = %v, want caller denied", err)
 	}
 }

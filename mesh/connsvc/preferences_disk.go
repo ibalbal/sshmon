@@ -7,16 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
-)
-
-const (
-	legacyNetPreferencesFile  = "net_prefs.json"
-	legacyHostPreferencesFile = "conn_prefs.json"
-	legacyNetBypassKey        = "bypassTun"
 )
 
 type persistedPreferences struct {
@@ -33,21 +26,10 @@ func loadConnectionPreferences(path string, prefs *conn.Preferences) error {
 		return err
 	}
 
-	dir := filepath.Dir(path)
-	netPath := filepath.Join(dir, legacyNetPreferencesFile)
-	hostPath := filepath.Join(dir, legacyHostPreferencesFile)
-	legacyNet, err := readLegacyPreferenceObject(netPath)
-	if err != nil {
-		return err
-	}
-	legacyHosts, err := readLegacyPreferenceObject(hostPath)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		importLegacyPreferenceValues(legacyNet[legacyNetBypassKey], legacyHosts["perHost"], &stored)
-	} else if err := os.Chmod(path, 0o600); err != nil {
-		return fmt.Errorf("secure connection preferences: %w", err)
+	if exists {
+		if err := os.Chmod(path, 0o600); err != nil {
+			return fmt.Errorf("secure connection preferences: %w", err)
+		}
 	}
 	prefs.BypassTUN = stored.BypassTUN
 	prefs.PerHost, err = normalizePreferenceHosts(stored.PerHost)
@@ -55,54 +37,9 @@ func loadConnectionPreferences(path string, prefs *conn.Preferences) error {
 		return fmt.Errorf("load connection preferences: %w", err)
 	}
 	if !exists {
-		if err := writeConnectionPreferences(path, *prefs); err != nil {
-			return err
-		}
-	}
-
-	// Commit the new file first. On restart it remains authoritative, and any
-	// interrupted cleanup can be retried without reimporting the old values.
-	if _, hasLegacyBypass := legacyNet[legacyNetBypassKey]; hasLegacyBypass {
-		delete(legacyNet, legacyNetBypassKey)
-		if err := replacePreferenceJSON(netPath, legacyNet); err != nil {
-			return err
-		}
-	}
-	if legacyHosts != nil {
-		if err := os.Remove(hostPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove legacy host preferences: %w", err)
-		}
+		return writeConnectionPreferences(path, *prefs)
 	}
 	return nil
-}
-
-func importLegacyPreferenceValues(bypass, perHost json.RawMessage, prefs *persistedPreferences) {
-	// The old reader used defaults for malformed settings. Keep that fallback
-	// while preserving usable per-host entries alongside invalid ones.
-	_ = json.Unmarshal(bypass, &prefs.BypassTUN)
-	var hosts map[string]json.RawMessage
-	_ = json.Unmarshal(perHost, &hosts)
-	prefs.PerHost = make(map[string]proto.BypassOverride)
-	for id, raw := range hosts {
-		var override proto.BypassOverride
-		if json.Unmarshal(raw, &override) != nil || override == proto.BypassInherit {
-			continue
-		}
-		if id = strings.TrimSpace(id); id != "" {
-			prefs.PerHost[id] = override
-		}
-	}
-}
-
-func readLegacyPreferenceObject(path string) (map[string]json.RawMessage, error) {
-	var value map[string]json.RawMessage
-	_, err := readPreferenceJSON(path, &value)
-	var syntaxErr *json.SyntaxError
-	if errors.Is(err, errPreferenceObject) || errors.As(err, &syntaxErr) {
-		// An unparseable legacy file contains no usable object to migrate or clean up.
-		return nil, nil
-	}
-	return value, err
 }
 
 func readPreferenceJSON(path string, dst any) (exists bool, err error) {
@@ -130,11 +67,8 @@ func readPreferenceJSON(path string, dst any) (exists bool, err error) {
 }
 
 func writeConnectionPreferences(path string, prefs conn.Preferences) error {
-	return replacePreferenceJSON(path, persistedPreferences{BypassTUN: prefs.BypassTUN, PerHost: prefs.PerHost})
-}
-
-func replacePreferenceJSON(path string, value any) error {
-	raw, err := json.MarshalIndent(value, "", "  ")
+	stored := persistedPreferences{BypassTUN: prefs.BypassTUN, PerHost: prefs.PerHost}
+	raw, err := json.MarshalIndent(stored, "", "  ")
 	if err != nil {
 		return err
 	}

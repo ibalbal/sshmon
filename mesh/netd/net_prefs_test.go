@@ -29,6 +29,10 @@ func TestMeshNetPreferencesExcludeConnectionBypass(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	handler := d.ControlHandler()
+	if prefs := d.Service.Preferences(); prefs.BypassTUN != prefs.BypassTUNSupported {
+		t.Fatalf("old Mesh bypassTun field changed default connection preferences: %+v", prefs)
+	}
+	connControlJSON(t, handler, http.MethodPut, "preferences", conn.Preferences{BypassTUN: false}, http.StatusOK, nil)
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, httptest.NewRequest(http.MethodPut, "/v1/net-prefs", bytes.NewBufferString(`{"bypassTun":true,"enablePortMap":false}`)))
 	if res.Code != http.StatusOK || d.Service.Preferences().BypassTUN {

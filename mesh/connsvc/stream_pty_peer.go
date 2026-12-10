@@ -83,7 +83,7 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 		<-inputDone
 	}()
 
-	peer, resp, err := s.openPTYPeer(b.ctx, b.peerID, b.openRequest(), resume)
+	peer, resp, err := s.openPTYPeer(b.ctx, b.peerID, b.openRequest(resume))
 	if err != nil {
 		if b.ctx.Err() != nil {
 			return nil, peerPTYContextError(b.ctx)
@@ -164,7 +164,7 @@ func (s *Service) runPeerPTYLeg(b *peerPTYBridge, peer io.ReadWriteCloser, respo
 			b.st.output()
 		case proto.PTYFrameControl:
 			var control proto.PTYControlPayload
-			if json.Unmarshal(payload, &control) == nil && control.Action == proto.PTYControlDenied {
+			if json.Unmarshal(payload, &control) == nil && control.Type == proto.PTYControlDenied {
 				leg.closeRequested.Store(false)
 			}
 		}
@@ -190,15 +190,19 @@ func (s *Service) runPeerPTYLeg(b *peerPTYBridge, peer io.ReadWriteCloser, respo
 	return code, err
 }
 
-func (b *peerPTYBridge) openRequest() proto.StreamOpenRequest {
+func (b *peerPTYBridge) openRequest(resume bool) proto.StreamOpenRequest {
 	req := b.req
 	size := b.size.Load()
 	req.Cols, req.Rows = uint16(size>>16), uint16(size)
+	req.AttachMode = proto.PTYAttachCreate
+	if resume {
+		req.AttachMode = proto.PTYAttachAttach
+	}
 	req.ResumeOffset = b.cursor.Offset()
 	return req
 }
 
-func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.StreamOpenRequest, resume bool) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 	if s.hooks.OpenPeerStream == nil {
 		return nil, proto.StreamOpenResponse{}, conn.ErrRouteUnavailable
 	}
@@ -206,12 +210,9 @@ func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.Stre
 	if err != nil {
 		return nil, resp, err
 	}
-	if resume && !resp.Resumed {
-		// A legacy peer may create a new session for an unknown ID. Discard
-		// that process and fail instead of attaching to a different shell.
-		writePeerPTYClose(frame.NewWriter(peer), peer)
+	if resp.Resumed != (req.AttachMode != proto.PTYAttachCreate) {
 		_ = peer.Close()
-		return nil, resp, conn.APIError{Code: conn.ErrCodeSessionNotFound, Stage: conn.StageChannel, Message: "peer PTY session no longer exists"}
+		return nil, resp, conn.APIError{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: "unexpected peer PTY attachment response"}
 	}
 	if req.ResumeOffset < resp.BaseOffset || req.ResumeOffset > resp.CurrentOffset {
 		if !resp.Resumed {
@@ -264,7 +265,7 @@ func (s *Service) resumePeerPTY(b *peerPTYBridge, window time.Duration) (io.Read
 
 func (s *Service) tryResumePeerPTY(ctx context.Context, b *peerPTYBridge) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 	for ctx.Err() == nil {
-		peer, resp, err := s.openPTYPeer(ctx, b.peerID, b.openRequest(), true)
+		peer, resp, err := s.openPTYPeer(ctx, b.peerID, b.openRequest(true))
 		if err == nil || !conn.ShouldRetry(err) {
 			return peer, resp, err
 		}

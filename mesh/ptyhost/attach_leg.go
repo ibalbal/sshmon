@@ -7,55 +7,18 @@ import (
 	"sshmon/mesh/proto"
 )
 
-// takeReplacedLegLocked removes and returns the attachment that a new leg replaces, if any.
-// Replace an existing leg only on hot-migration / reconnect:
-//  1. Matching (nodeID, clientInstanceID) when both are non-empty.
-//  2. Matching (pub, clientInstanceID) when clientInstanceID is set and nodeID is empty
-//     (e.g. GrantTicket peer absent from local directory cache).
-//  3. Legacy single-client reconnects without clientInstanceID where the exact same peer
-//     pubkey reattaches with ResumeOffset > 0 in default attach mode.
-func (s *Session) takeReplacedLegLocked(
-	nodeID, clientInstID string,
-	pub ed25519.PublicKey,
-	resumeOffset uint64,
-	attachMode string,
-) *ptyAttachment {
-	if clientInstID != "" {
-		for id, existing := range s.attachments {
-			if existing.clientInstanceID != clientInstID || !sameAttachPeer(existing, nodeID, pub) {
-				continue
-			}
-			existing.streamCancelled = true
-			delete(s.attachments, id)
-			return existing
-		}
-		return nil
-	}
-	if resumeOffset == 0 || attachMode != proto.PTYAttachAttach || len(pub) == 0 {
-		return nil
-	}
-	var fallbackID uint64
-	var fallback *ptyAttachment
+// takeReplacedLegLocked removes the previous leg for the same client and peer.
+// The public key identifies grant peers that are absent from the local directory.
+func (s *Session) takeReplacedLegLocked(nodeID, clientInstID string, pub ed25519.PublicKey) *ptyAttachment {
 	for id, existing := range s.attachments {
-		if existing.clientInstanceID != "" || len(existing.pub) == 0 ||
-			subtle.ConstantTimeCompare(existing.pub, pub) != 1 {
+		if existing.clientInstanceID != clientInstID || !sameAttachPeer(existing, nodeID, pub) {
 			continue
 		}
-		if existing.gen == s.controllerID {
-			existing.streamCancelled = true
-			delete(s.attachments, id)
-			return existing
-		}
-		if fallback == nil {
-			fallbackID = id
-			fallback = existing
-		}
+		existing.streamCancelled = true
+		delete(s.attachments, id)
+		return existing
 	}
-	if fallback != nil {
-		fallback.streamCancelled = true
-		delete(s.attachments, fallbackID)
-	}
-	return fallback
+	return nil
 }
 
 // sameAttachPeer reports whether existing belongs to the peer identified by nodeID and pub,

@@ -22,25 +22,6 @@ type CreateOptions struct {
 	AttachmentMetadata any // Immutable, in-process metadata for the attaching service.
 }
 
-func (m *Host) getOrCreateSimple(
-	sessionID string,
-	callerPub ed25519.PublicKey,
-	grantID, shareID string,
-	cols, rows uint16,
-	termEnv string,
-) (*Session, bool, error) {
-	return m.GetOrCreate(sessionID, Caller{
-		Pub:     callerPub,
-		GrantID: grantID,
-		ShareID: shareID,
-		IsGuest: grantID != "",
-	}, CreateOptions{
-		Cols: cols,
-		Rows: rows,
-		Spec: LaunchSpec{Term: termEnv},
-	})
-}
-
 // GetOrCreate returns the live session sessionID (reused=true) or launches a new one. Steps:
 // normalize options → reuse a live session → validate launch spec → reserve budget →
 // start the process → publish (losing a creation race reuses the winner).
@@ -52,8 +33,8 @@ func (m *Host) GetOrCreate(
 	caller.UserID = strings.TrimSpace(caller.UserID)
 	caller.GrantID = strings.TrimSpace(caller.GrantID)
 	caller.ShareID = strings.TrimSpace(caller.ShareID)
-	if caller.GrantExpiresAt > 0 && time.Now().Unix() >= caller.GrantExpiresAt {
-		return nil, false, callerDeniedError("grantTicket expired")
+	if err := caller.validateIdentity(); err != nil {
+		return nil, false, err
 	}
 	opts, err := normalizeCreateOptions(opts)
 	if err != nil {
@@ -230,15 +211,15 @@ func (m *Host) newSession(
 	ownerCopy := make([]byte, len(caller.Pub))
 	copy(ownerCopy, caller.Pub)
 
-	shareScope := proto.PTYShareScopePubKey
-	if caller.GrantID != "" || caller.IsGuest {
+	shareScope := ""
+	if caller.IsGuest {
 		shareScope = proto.PTYShareScopeGrant
 	} else if caller.UserID != "" {
 		shareScope = proto.PTYShareScopeAccount
 	}
 	return &Session{
 		id:           sessionID,
-		localOwner:   caller.Local && caller.UserID == "" && len(ownerCopy) == 0,
+		localOwner:   caller.Local && caller.UserID == "",
 		ownerUserID:  caller.UserID,
 		shareScope:   shareScope,
 		ownerPub:     ed25519.PublicKey(ownerCopy),

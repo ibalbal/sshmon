@@ -639,10 +639,13 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	defer cancel()
 
 	qstream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
-		Cols: 80,
-		Rows: 24,
-		Term: "xterm-256color",
+		Kind:             proto.StreamPeerPTY,
+		SessionID:        "peer-pty-test-session",
+		ClientInstanceID: "peer-pty-test-client",
+		AttachMode:       proto.PTYAttachCreate,
+		Cols:             80,
+		Rows:             24,
+		Term:             "xterm-256color",
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream PEER_PTY: %v", err)
@@ -1737,10 +1740,13 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	// 3. Open StreamPeerPTY: must synchronously upgrade activeConns from LinkRelay -> LinkDirect
 	// BEFORE opening the PTY stream so the PTY stream itself runs natively over LinkDirect!
 	ptyStream, ptyResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
-		Cols: 80,
-		Rows: 24,
-		Term: "xterm-256color",
+		Kind:             proto.StreamPeerPTY,
+		SessionID:        "peer-pty-test-session",
+		ClientInstanceID: "peer-pty-test-client",
+		AttachMode:       proto.PTYAttachCreate,
+		Cols:             80,
+		Rows:             24,
+		Term:             "xterm-256color",
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream(PEER_PTY) failed: %v", err)
@@ -1830,10 +1836,13 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	peerA2.MagicSock().InvalidatePeerDirect(peerB2.SelfNodeID())
 
 	ptyStream2, ptyResp2, err := peerA2.OpenPeerStream(ctx, peerB2.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
-		Cols: 80,
-		Rows: 24,
-		Term: "xterm-256color",
+		Kind:             proto.StreamPeerPTY,
+		SessionID:        "peer-pty-test-session",
+		ClientInstanceID: "peer-pty-test-client",
+		AttachMode:       proto.PTYAttachCreate,
+		Cols:             80,
+		Rows:             24,
+		Term:             "xterm-256color",
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream(PEER_PTY) punch-upgrade failed: %v", err)

@@ -95,11 +95,6 @@ func (fw *Writer) WriteExit(exitCode int) error {
 	return fw.writeJSON(proto.PTYFrameExit, ExitPayload{ExitCode: exitCode})
 }
 
-// WriteControl sends a proto.PTYFrameControl frame carrying a legacy action payload.
-func (fw *Writer) WriteControl(payload proto.PTYControlPayload) error {
-	return fw.writeJSON(proto.PTYFrameControl, payload)
-}
-
 // WriteControlJSON sends a proto.PTYFrameControl frame carrying any JSON value
 // (for example conn.PTYSessionControlMessage or conn.PTYRouteControlMessage).
 func (fw *Writer) WriteControlJSON(v any) error {

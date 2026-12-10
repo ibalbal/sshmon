@@ -71,7 +71,7 @@ func checkOpenSSHExec(t *testing.T, s *Service, target conn.Target) {
 
 func checkOpenSSHSFTP(t *testing.T, s *Service, target conn.Target) {
 	t.Helper()
-	_, events := s.events.subscribe(0)
+	_, events := s.events.subscribe(eventCursor{})
 	defer s.events.disconnect(events)
 	w := requestAuxiliaryTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindSFTP, Target: target})
 	wire := openTestStream(t, s, conn.StreamKindSFTP, w.Ticket)

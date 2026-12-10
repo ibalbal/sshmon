@@ -106,7 +106,7 @@ func (s *Session) enqueuePresenceUpdateLocked() {
 	wm := s.effectiveWriteModeLocked()
 	for _, att := range s.attachments {
 		raw, err := json.Marshal(proto.PTYControlPayload{
-			Action:               proto.PTYControlPresenceUpdate,
+			Type:                 proto.PTYControlPresenceUpdate,
 			WriteMode:            wm,
 			ControllerID:         ctrlID,
 			ControllerNodeID:     ctrlNodeID,
@@ -129,7 +129,7 @@ func (s *Session) enqueueControlDeniedLocked(att *ptyAttachment, reason string) 
 	}
 	ctrlID, ctrlNodeID, ctrlDevice := s.controllerSummaryLocked()
 	raw, err := json.Marshal(proto.PTYControlPayload{
-		Action:               proto.PTYControlDenied,
+		Type:                 proto.PTYControlDenied,
 		WriteMode:            s.effectiveWriteModeLocked(),
 		ControllerID:         ctrlID,
 		ControllerNodeID:     ctrlNodeID,
@@ -144,7 +144,7 @@ func (s *Session) enqueueControlDeniedLocked(att *ptyAttachment, reason string) 
 }
 
 func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPayload) {
-	action := strings.ToLower(strings.TrimSpace(ctrl.Action))
+	action := strings.ToLower(strings.TrimSpace(ctrl.Type))
 	switch action {
 	case proto.PTYControlClaimControl:
 		var doResize, doRefresh bool

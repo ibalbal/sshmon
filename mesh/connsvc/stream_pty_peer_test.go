@@ -32,7 +32,7 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 	s := newPeerPTYService(t, Hooks{
 		OpenPeerStream: func(_ context.Context, _ string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			opens <- req
-			if req.ResumeOffset == 0 {
+			if req.AttachMode == proto.PTYAttachCreate {
 				return first, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkRelay}, nil
 			}
 			return second, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect, Resumed: true, CurrentOffset: req.ResumeOffset}, nil
@@ -47,7 +47,7 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	ticket := issuePeerPTYTicket(t, s)
 	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
 	start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
@@ -58,7 +58,7 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 	expectPeerPTYState(t, events, ticket.SessionID, conn.SessionStateConnecting)
 	expectPeerPTYState(t, events, ticket.SessionID, conn.SessionStateConnected)
 	initial := nextPeerOpen(t, opens)
-	if initial.Kind != proto.StreamPeerPTY || initial.SessionID != ticket.SessionID || initial.ClientInstanceID == "" || initial.Env["COLORTERM"] != "truecolor" {
+	if initial.Kind != proto.StreamPeerPTY || initial.AttachMode != proto.PTYAttachCreate || initial.SessionID != ticket.SessionID || initial.ClientInstanceID == "" || initial.Env["COLORTERM"] != "truecolor" {
 		t.Fatalf("initial PEER_PTY request %+v", initial)
 	}
 
@@ -78,7 +78,7 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 	}
 
 	resume := nextPeerOpen(t, opens)
-	if resume.SessionID != initial.SessionID || resume.ClientInstanceID != initial.ClientInstanceID ||
+	if resume.AttachMode != proto.PTYAttachAttach || resume.SessionID != initial.SessionID || resume.ClientInstanceID != initial.ClientInstanceID ||
 		resume.ResumeOffset != uint64(len("before")) || resume.Cols != 93 || resume.Rows != 31 {
 		t.Fatalf("PEER_PTY resume request %+v", resume)
 	}
@@ -112,14 +112,14 @@ func assertPeerPTYCloseDenied(t *testing.T, wire, peer net.Conn) {
 	}
 	_ = readStreamFrame(t, peer, proto.PTYFrameClose)
 	denial := proto.PTYControlPayload{
-		Action: proto.PTYControlDenied, ControllerID: 7, ControllerDeviceName: "Other Mac",
+		Type: proto.PTYControlDenied, ControllerID: 7, ControllerDeviceName: "Other Mac",
 		Reason: "attachment is in observer mode", YourRole: proto.PTYRoleObserver,
 	}
-	if err := frame.NewWriter(peer).WriteControl(denial); err != nil {
+	if err := frame.NewWriter(peer).WriteControlJSON(denial); err != nil {
 		t.Fatal(err)
 	}
 	got := nextPeerPTYControl[proto.PTYControlPayload](t, wire)
-	if got.Action != denial.Action || got.ControllerID != denial.ControllerID ||
+	if got.Type != denial.Type || got.ControllerID != denial.ControllerID ||
 		got.ControllerDeviceName != denial.ControllerDeviceName || got.Reason != denial.Reason || got.YourRole != denial.YourRole {
 		t.Fatalf("denied close control = %+v, want %+v", got, denial)
 	}
@@ -144,14 +144,14 @@ func TestPeerPTYRecoveryWindowPublishesFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, events := s.events.subscribe(0)
+	_, events := s.events.subscribe(eventCursor{})
 	defer s.events.disconnect(events)
 	st := &activeStream{service: s, ticket: entry, wire: local, ctx: context.Background()}
 	ctx, cancel := context.WithCancelCause(st.ctx)
 	defer cancel(nil)
 	bridge := &peerPTYBridge{
 		ctx: ctx, cancel: cancel, st: st, writer: frame.NewWriter(local), peerID: "peer",
-		req:     proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: ticket.SessionID},
+		req:     proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: ticket.SessionID, ClientInstanceID: ticket.SessionID},
 		changed: make(chan struct{}, 1),
 	}
 	done := make(chan struct{})
@@ -257,7 +257,7 @@ func TestPeerPTYTransportDenialDoesNotResume(t *testing.T) {
 			})
 			server := httptest.NewServer(s.Handler())
 			t.Cleanup(server.Close)
-			events := openEventTestStream(t, server, 0)
+			events := openEventTestStream(t, server)
 			ticket := issuePeerPTYTicket(t, s)
 			wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
 			nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)

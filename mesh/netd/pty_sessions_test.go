@@ -49,11 +49,13 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 
 	sessionID := "pty-resume-test-001"
 	s1, resp1, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:      proto.StreamPeerPTY,
-		Cols:      100,
-		Rows:      30,
-		Term:      "xterm-256color",
-		SessionID: sessionID,
+		Kind:             proto.StreamPeerPTY,
+		ClientInstanceID: "peer-a",
+		AttachMode:       proto.PTYAttachCreate,
+		Cols:             100,
+		Rows:             30,
+		Term:             "xterm-256color",
+		SessionID:        sessionID,
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream #1: %v", err)
@@ -101,12 +103,14 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	// Reattach using the exact received byte offset!
 	offset := uint64(received1.Len())
 	s2, resp2, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:         proto.StreamPeerPTY,
-		Cols:         120,
-		Rows:         40,
-		Term:         "xterm-256color",
-		SessionID:    sessionID,
-		ResumeOffset: offset,
+		Kind:             proto.StreamPeerPTY,
+		ClientInstanceID: "peer-a",
+		AttachMode:       proto.PTYAttachAttach,
+		Cols:             120,
+		Rows:             40,
+		Term:             "xterm-256color",
+		SessionID:        sessionID,
+		ResumeOffset:     offset,
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream #2 (resume): %v", err)
@@ -234,11 +238,13 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 
 	sessionID := "pty-owner-bound-01"
 	s1, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:      proto.StreamPeerPTY,
-		Cols:      80,
-		Rows:      24,
-		Term:      "xterm-256color",
-		SessionID: sessionID,
+		Kind:             proto.StreamPeerPTY,
+		ClientInstanceID: "peer-a",
+		AttachMode:       proto.PTYAttachCreate,
+		Cols:             80,
+		Rows:             24,
+		Term:             "xterm-256color",
+		SessionID:        sessionID,
 	})
 	if err != nil {
 		t.Fatalf("OpenPeerStream A: %v", err)
@@ -247,11 +253,13 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 	// Peer C (same account, different Ed25519 key) may now multi-attach concurrently as observer
 	// without hijacking peer A's controller write-lock or terminating the session.
 	sC, respC, attachCErr := peerC.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:      proto.StreamPeerPTY,
-		Cols:      80,
-		Rows:      24,
-		Term:      "xterm-256color",
-		SessionID: sessionID,
+		Kind:             proto.StreamPeerPTY,
+		ClientInstanceID: "peer-c",
+		AttachMode:       proto.PTYAttachAttach,
+		Cols:             80,
+		Rows:             24,
+		Term:             "xterm-256color",
+		SessionID:        sessionID,
 	})
 	if attachCErr != nil {
 		t.Fatalf("expected same-account peerC to multi-attach as observer, got err=%v", attachCErr)

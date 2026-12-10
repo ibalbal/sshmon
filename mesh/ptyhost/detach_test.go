@@ -28,11 +28,11 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	macCli := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "detach-sess", Cols: 160, Rows: 45}, false)
-	iosCli := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "detach-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
+	macCli := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "detach-sess", Cols: 160, Rows: 45}, false)
+	iosCli := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", Kind: proto.StreamPeerPTY, SessionID: "detach-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
 	defer iosCli.conn.Close()
 
-	_ = iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool { return c.Action == proto.PTYControlPresenceUpdate })
+	_ = iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool { return c.Type == proto.PTYControlPresenceUpdate })
 
 	// 1. Controller sends explicit PTYFrameDetach(9): disconnects ONLY Mac, keeps session alive,
 	//    does NOT auto-promote observer, and does NOT start detachTimer while iPhone remains attached.
@@ -47,7 +47,7 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 	_ = macCli.conn.Close()
 
 	pres := iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Action == proto.PTYControlPresenceUpdate && c.ControllerID == 0 && len(c.Attachments) == 1
+		return c.Type == proto.PTYControlPresenceUpdate && c.ControllerID == 0 && len(c.Attachments) == 1
 	})
 	if pres.YourRole != proto.PTYRoleObserver {
 		t.Fatalf("expected observer NOT to auto-promote when controller detaches, got %q", pres.YourRole)
@@ -69,7 +69,7 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 		t.Fatalf("ios WriteClose: %v", err)
 	}
 	_ = iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Action == proto.PTYControlDenied
+		return c.Type == proto.PTYControlDenied
 	})
 	if mgr.ActiveCount() != 1 {
 		t.Fatalf("observer PTYFrameClose terminated session! active=%d", mgr.ActiveCount())
@@ -93,15 +93,15 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create close-sess: %v", err)
 	}
-	c1 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, false)
+	c1 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, false)
 	_ = c1.fw.WriteDetach()
 	<-c1.done
 	_ = c1.conn.Close()
 
 	time.Sleep(40 * time.Millisecond) // before 120ms TTL expires
-	c2 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, true)
+	c2 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, true)
 	defer c2.conn.Close()
-	obs2 := attachTestClient(t, ctx, sess2, ios, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
+	obs2 := attachTestClient(t, ctx, sess2, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
 	defer obs2.conn.Close()
 
 	time.Sleep(180 * time.Millisecond)
@@ -157,7 +157,7 @@ func TestManagedPTYDetachTimerTOCTOUAndCreateSessionImmediateTTL(t *testing.T) {
 	rapidSess := mgr.Lookup("rapid-ttl")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cli := attachTestClient(t, ctx, rapidSess, caller, proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, SessionID: "rapid-ttl"}, true)
+	cli := attachTestClient(t, ctx, rapidSess, caller, proto.StreamOpenRequest{ClientInstanceID: "ttl-client", Kind: proto.StreamPeerPTY, SessionID: "rapid-ttl"}, true)
 	_ = cli.fw.WriteDetach()
 	<-cli.done
 	_ = cli.conn.Close()

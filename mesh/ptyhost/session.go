@@ -12,7 +12,7 @@ type Session struct {
 	id                 string
 	localOwner         bool
 	ownerUserID        string
-	shareScope         string // proto.PTYShareScopeAccount | PTYShareScopeGrant | PTYShareScopePubKey
+	shareScope         string // account or grant; host-local sessions omit it
 	ownerPub           ed25519.PublicKey
 	grantID            string
 	shareID            string

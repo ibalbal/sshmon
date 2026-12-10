@@ -777,7 +777,6 @@ const (
 
 	PTYShareScopeAccount = "account"
 	PTYShareScopeGrant   = "grant"
-	PTYShareScopePubKey  = "pubkey"
 
 	PTYControlClaimControl   = "claim_control"
 	PTYControlReleaseControl = "release_control"
@@ -802,7 +801,7 @@ type PTYResizePayload struct {
 type PTYAttachmentInfo struct {
 	ID               uint64 `json:"id"`
 	NodeID           string `json:"nodeId,omitempty"`
-	ClientInstanceID string `json:"clientInstanceId,omitempty"`
+	ClientInstanceID string `json:"clientInstanceId"`
 	DeviceName       string `json:"deviceName,omitempty"`
 	Role             string `json:"role"`
 	Cols             uint16 `json:"cols,omitempty"`
@@ -812,7 +811,7 @@ type PTYAttachmentInfo struct {
 
 // PTYControlPayload is carried inside PTYFrameControl (type = 8).
 type PTYControlPayload struct {
-	Action               string              `json:"action"`
+	Type                 string              `json:"type"`
 	WriteMode            string              `json:"writeMode,omitempty"`
 	ControllerID         uint64              `json:"controllerId,omitempty"`
 	ControllerNodeID     string              `json:"controllerNodeId,omitempty"`

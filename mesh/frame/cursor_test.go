@@ -1,7 +1,9 @@
 package frame
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"sshmon/mesh/proto"
@@ -10,7 +12,7 @@ import (
 func overflowReset(t *testing.T, base uint64, recovery int) []byte {
 	t.Helper()
 	raw, err := json.Marshal(proto.PTYControlPayload{
-		Action: proto.PTYControlOverflowReset, BaseOffset: base, RecoveryBytes: recovery,
+		Type: proto.PTYControlOverflowReset, BaseOffset: base, RecoveryBytes: recovery,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +48,7 @@ func TestOutputCursorIgnoresOtherControls(t *testing.T) {
 	c := NewOutputCursor(0)
 	c.Observe(proto.PTYFrameControl, []byte(`{"type":"route","route":{"kind":"direct"}}`))
 	c.Observe(proto.PTYFrameControl, []byte(`not json`))
+	c.Observe(proto.PTYFrameControl, []byte(`{"action":"overflow_reset","baseOffset":4096,"recoveryBytes":3}`))
 	c.Observe(proto.PTYFramePong, nil)
 	c.Observe(proto.PTYFrameData, []byte("ok"))
 	if got := c.Offset(); got != 2 {
@@ -54,5 +57,15 @@ func TestOutputCursorIgnoresOtherControls(t *testing.T) {
 	c.Set(7)
 	if c.AlignTo(5) || c.Offset() != 7 || !c.AlignTo(9) || c.Offset() != 9 {
 		t.Fatalf("Set/AlignTo = %d, want 9", c.Offset())
+	}
+}
+
+func TestOverflowResetControlGolden(t *testing.T) {
+	want, err := os.ReadFile("../conn/testdata/contract/p1-03g/pty-overflow-reset.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := overflowReset(t, 4096, 5); !bytes.Equal(got, bytes.TrimSpace(want)) {
+		t.Fatalf("overflow reset = %s, want %s", got, want)
 	}
 }

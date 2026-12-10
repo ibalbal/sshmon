@@ -116,8 +116,8 @@ func (s *Session) writeOverflowResetAndUnlock(
 	}
 	s.mu.Unlock()
 
-	if err := fw.WriteControl(proto.PTYControlPayload{
-		Action:           proto.PTYControlOverflowReset,
+	if err := fw.WriteControlJSON(proto.PTYControlPayload{
+		Type:             proto.PTYControlOverflowReset,
 		BaseOffset:       aligned,
 		CurrentOffset:    curTotal,
 		RecoveryBytes:    len(recoveryBytes),

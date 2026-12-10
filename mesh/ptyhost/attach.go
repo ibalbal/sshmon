@@ -12,6 +12,9 @@ import (
 	"sshmon/mesh/proto"
 )
 
+// ErrClientInstanceIDRequired indicates a missing attachment identity.
+var ErrClientInstanceIDRequired = errors.New("clientInstanceId is required")
+
 // ErrSessionClosed indicates that an attachment lost a race with session teardown.
 var ErrSessionClosed = errors.New("pty session has been closed")
 
@@ -83,6 +86,9 @@ func (s *Session) AttachStream(
 	resumed bool,
 	hooks AttachmentHooks,
 ) (*int, error) {
+	if strings.TrimSpace(req.ClientInstanceID) == "" {
+		return nil, rejectAttach(stream, hooks.Open, ErrClientInstanceIDRequired)
+	}
 	attachMode, modeErr := NormalizeAttachMode(req.AttachMode)
 	if modeErr != nil {
 		return nil, rejectAttach(stream, hooks.Open, modeErr)
@@ -140,7 +146,11 @@ func (s *Session) AttachStream(
 
 func rejectAttach(stream io.ReadWriteCloser, handshake func(proto.StreamOpenResponse) error, err error) error {
 	if handshake != nil {
-		_ = handshake(proto.StreamOpenResponse{Error: err.Error()})
+		code := proto.StreamOpenInvalidRequest
+		if errors.Is(err, ErrSessionClosed) {
+			code = proto.StreamOpenSessionNotFound
+		}
+		_ = handshake(proto.StreamOpenResponse{Error: err.Error(), ErrorCode: code})
 	}
 	_ = stream.Close()
 	return err
@@ -174,7 +184,7 @@ func (s *Session) openAttachment(
 	exactResumeOffset bool,
 ) (attachOpen, error) {
 	nodeID := strings.TrimSpace(caller.NodeID)
-	clientInstID := firstNonEmptyString(req.ClientInstanceID, caller.ClientInstanceID)
+	clientInstID := strings.TrimSpace(req.ClientInstanceID)
 	deviceName := firstNonEmptyString(req.DeviceName, caller.DeviceName, nodeID)
 	var pubCopy ed25519.PublicKey
 	if len(caller.Pub) > 0 {
@@ -198,7 +208,7 @@ func (s *Session) openAttachment(
 		s.writeMode = proto.PTYWriteModeExclusive
 	}
 
-	prevLeg := s.takeReplacedLegLocked(nodeID, clientInstID, pubCopy, req.ResumeOffset, attachMode)
+	prevLeg := s.takeReplacedLegLocked(nodeID, clientInstID, pubCopy)
 	s.attachSeq++
 	gen := s.attachSeq
 	role, demotedPrev := s.assignRoleLocked(attachMode, prevLeg, gen)

@@ -340,7 +340,7 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 		}
 		if ft == proto.PTYFrameControl {
 			var ctrl proto.PTYControlPayload
-			if json.Unmarshal(payload, &ctrl) == nil && ctrl.Action == proto.PTYControlPresenceUpdate && len(ctrl.Attachments) == 1 {
+			if json.Unmarshal(payload, &ctrl) == nil && ctrl.Type == proto.PTYControlPresenceUpdate && len(ctrl.Attachments) == 1 {
 				sawDetachPres = true
 			}
 		} else if ft == proto.PTYFrameData && strings.Contains(string(payload), "STALL_TRIGGER") {

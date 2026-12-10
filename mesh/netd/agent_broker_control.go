@@ -909,7 +909,7 @@ func (d *Daemon) handleControlAgentAudit(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-// --- Local host PTY control routes (owned by local ownerUserID / pubkey) ---
+// --- Local host PTY control routes (owned by the authenticated host or account) ---
 
 func (d *Daemon) localPTYCallerIdentity() ptyhost.Caller {
 	var uid, nodeID, devName string
@@ -928,11 +928,11 @@ func (d *Daemon) localPTYCallerIdentity() ptyhost.Caller {
 		devName = "This Mac"
 	}
 	return ptyhost.Caller{
+		Local:      true,
 		Pub:        d.SelfPublicKey(),
 		UserID:     uid,
 		NodeID:     nodeID,
 		DeviceName: devName,
-		IsGuest:    false,
 	}
 }
 

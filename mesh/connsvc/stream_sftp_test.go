@@ -60,7 +60,7 @@ func TestMeshHostSSHSFTPHalfCloseKeepsReply(t *testing.T) {
 	}
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	events := openEventTestStream(t, server, 0)
+	events := openEventTestStream(t, server)
 	issued := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind: conn.StreamKindSFTP, Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServiceHostSSH, Username: "fixture"},
 	})

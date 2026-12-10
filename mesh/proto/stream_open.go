@@ -8,7 +8,7 @@ type StreamOpenRequest struct {
 	Cols              uint16            `json:"cols,omitempty"`              // initial columns for PEER_PTY
 	Rows              uint16            `json:"rows,omitempty"`              // initial rows for PEER_PTY
 	Term              string            `json:"term,omitempty"`              // e.g. xterm-256color
-	SessionID         string            `json:"sessionId,omitempty"`         // optional persistent resumable PTY/stream session ID
+	SessionID         string            `json:"sessionId,omitempty"`         // required for PEER_PTY; optional for other resumable streams
 	Resumable         bool              `json:"resumable,omitempty"`         // true when client requests framed ResumableStream layer
 	ResumeOffset      uint64            `json:"resumeOffset,omitempty"`      // byte offset already received by client
 	GrantTicket       string            `json:"grantTicket,omitempty"`       // required if cross-account
@@ -17,17 +17,26 @@ type StreamOpenRequest struct {
 	Command           string            `json:"command,omitempty"`           // optional executable to spawn for PEER_PTY
 	Args              []string          `json:"args,omitempty"`              // optional argv for Command
 	Env               map[string]string `json:"env,omitempty"`               // optional sanitized env overrides for PEER_PTY
-	AttachMode        string            `json:"attachMode,omitempty"`        // create | attach | observe | takeover
-	ClientInstanceID  string            `json:"clientInstanceId,omitempty"`  // unique per-client-instance ID for hot-migration leg replacement
+	AttachMode        string            `json:"attachMode,omitempty"`        // required for PEER_PTY: create | attach | observe | takeover
+	ClientInstanceID  string            `json:"clientInstanceId,omitempty"`  // required for PEER_PTY; stable across replacement legs
 	DeviceName        string            `json:"deviceName,omitempty"`        // human-readable caller device label
 	Labels            map[string]string `json:"labels,omitempty"`            // optional metadata labels (projectId, workspaceId, agentKind, ...)
 	RingCapacityBytes int               `json:"ringCapacityBytes,omitempty"` // optional replay ring buffer size (clamped server-side)
 }
 
+// StreamOpenErrorCode classifies protocol failures separate from access denials.
+type StreamOpenErrorCode string
+
+const (
+	StreamOpenInvalidRequest  StreamOpenErrorCode = "invalidRequest"
+	StreamOpenSessionNotFound StreamOpenErrorCode = "sessionNotFound"
+)
+
 type StreamOpenResponse struct {
-	OK         bool       `json:"ok"`
-	Error      string     `json:"error,omitempty"`
-	DenyReason DenyReason `json:"denyReason,omitempty"`
+	OK         bool                `json:"ok"`
+	Error      string              `json:"error,omitempty"`
+	ErrorCode  StreamOpenErrorCode `json:"errorCode,omitempty"`
+	DenyReason DenyReason          `json:"denyReason,omitempty"`
 	DenyDetail
 	LinkType             LinkType `json:"linkType,omitempty"`
 	ServerTime           int64    `json:"serverTime,omitempty"`

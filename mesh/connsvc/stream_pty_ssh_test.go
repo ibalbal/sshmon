@@ -292,7 +292,7 @@ func subscribeStreamEvents(t *testing.T, s *Service) *eventTestStream {
 	t.Helper()
 	server := httptest.NewServer(s.Handler())
 	t.Cleanup(server.Close)
-	return openEventTestStream(t, server, 0)
+	return openEventTestStream(t, server)
 }
 
 func waitStreamState(t *testing.T, events *eventTestStream, id string, want conn.SessionState) conn.StateEvent {

@@ -37,6 +37,8 @@ func TestConnPeerStreamError(t *testing.T) {
 		{"unexpected connection code", &quic.ApplicationError{ErrorCode: 0x1402, Remote: true}, conn.ErrCodeRouteUnavailable, ""},
 		{"typed denial", &proto.PeerDenial{DenyReason: proto.DenyExpired}, conn.ErrCodePolicyDenied, proto.DenyExpired},
 		{"unknown reason", proto.PeerDenial{DenyReason: "futureValue"}, conn.ErrCodePolicyDenied, proto.DenyNotPermitted},
+		{"invalid peer PTY header", peerStreamResponseError(proto.StreamOpenResponse{ErrorCode: proto.StreamOpenInvalidRequest}), conn.ErrCodeInvalidRequest, ""},
+		{"missing peer PTY session", peerStreamResponseError(proto.StreamOpenResponse{ErrorCode: proto.StreamOpenSessionNotFound}), conn.ErrCodeSessionNotFound, ""},
 		{"operational open failure", peerStreamOpenRejection("backend setup failed"), conn.ErrCodeInternal, ""},
 		{"shutdown reset", &quic.StreamError{ErrorCode: 0, Remote: true}, conn.ErrCodeRouteUnavailable, ""},
 		{"closed connection", io.EOF, conn.ErrCodeRouteUnavailable, ""},

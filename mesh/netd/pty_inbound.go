@@ -44,7 +44,7 @@ func (d *Daemon) resolvePTYCallerIdentity(
 	return id
 }
 
-func (d *Daemon) servePersistentInboundPTY(
+func (d *Daemon) serveInboundPTY(
 	ctx context.Context,
 	bs *inboundPeerWire,
 	callerPub ed25519.PublicKey,
@@ -53,36 +53,12 @@ func (d *Daemon) servePersistentInboundPTY(
 	linkType proto.LinkType,
 ) {
 	sessionID := ptyhost.SanitizeSessionID(req.SessionID)
-	if sessionID == "" {
-		d.serveInboundPTY(ctx, bs, req, linkType)
+	if err := validateInboundPTYOpen(req, sessionID); err != nil {
+		bs.rejectOpen(err, linkType)
 		return
 	}
-
-	cols := req.Cols
-	rows := req.Rows
-	if cols == 0 {
-		cols = 80
-	}
-	if rows == 0 {
-		rows = 24
-	}
-	termEnv := ptyhost.SanitizeTerm(req.Term)
 	caller := d.resolvePTYCallerIdentity(callerPub, req, ticketPayload)
-
-	sess, resumed, err := d.ptyManager.GetOrCreate(sessionID, caller, ptyhost.CreateOptions{
-		Cols: cols,
-		Rows: rows,
-		Spec: ptyhost.LaunchSpec{
-			Cwd:     req.Cwd,
-			Command: req.Command,
-			Args:    req.Args,
-			Env:     req.Env,
-			Term:    termEnv,
-		},
-		AttachMode:        req.AttachMode,
-		Labels:            req.Labels,
-		RingCapacityBytes: req.RingCapacityBytes,
-	})
+	sess, resumed, err := d.openInboundPTY(sessionID, caller, req)
 	if errors.Is(err, ptyhost.ErrCallerDenied) {
 		if denial, expired := d.ptyControlExpiry(ticketPayload, time.Now()); expired {
 			bs.deny(denial)
@@ -107,6 +83,56 @@ func (d *Daemon) servePersistentInboundPTY(
 			resp.LinkType = linkType
 			return bs.respond(resp)
 		},
+	})
+}
+
+func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error {
+	reject := func(message string) error {
+		return peerStreamProtocolError{code: proto.StreamOpenInvalidRequest, message: message}
+	}
+	if sessionID == "" {
+		return reject("valid sessionId is required")
+	}
+	if strings.TrimSpace(req.ClientInstanceID) == "" {
+		return reject(ptyhost.ErrClientInstanceIDRequired.Error())
+	}
+	switch req.AttachMode {
+	case proto.PTYAttachAttach, proto.PTYAttachObserve, proto.PTYAttachTakeover:
+		return nil
+	case proto.PTYAttachCreate:
+		if req.ResumeOffset != 0 {
+			return reject("resumeOffset is invalid for attachMode create")
+		}
+		return nil
+	default:
+		return reject("valid attachMode is required")
+	}
+}
+
+func (d *Daemon) openInboundPTY(sessionID string, caller ptyhost.Caller, req proto.StreamOpenRequest) (*ptyhost.Session, bool, error) {
+	if req.AttachMode != proto.PTYAttachCreate {
+		session := d.ptyManager.Lookup(sessionID)
+		if session == nil {
+			return nil, false, peerStreamProtocolError{code: proto.StreamOpenSessionNotFound, message: "peer PTY session no longer exists"}
+		}
+		if err := session.AuthorizeCaller(caller); err != nil {
+			return nil, false, err
+		}
+		return session, true, nil
+	}
+	return d.ptyManager.GetOrCreate(sessionID, caller, ptyhost.CreateOptions{
+		Cols: req.Cols,
+		Rows: req.Rows,
+		Spec: ptyhost.LaunchSpec{
+			Cwd:     req.Cwd,
+			Command: req.Command,
+			Args:    req.Args,
+			Env:     req.Env,
+			Term:    ptyhost.SanitizeTerm(req.Term),
+		},
+		AttachMode:        proto.PTYAttachCreate,
+		Labels:            req.Labels,
+		RingCapacityBytes: req.RingCapacityBytes,
 	})
 }
 
