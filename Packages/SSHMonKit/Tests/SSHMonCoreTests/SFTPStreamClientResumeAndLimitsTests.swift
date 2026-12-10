@@ -30,11 +30,12 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         }
     }
 
-    func testOpenSSHLimitsExtensionNegotiationAndBDPAdaptiveWindow() async throws {
+    func testOpenSSHLimitsExtensionNegotiationAndDelayControlledWindow() async throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let clientFD = fds[0]
         let serverFD = fds[1]
+        try FileDescriptorStream.configure(serverFD)
 
         let totalSize = 512 * 1024
         let sourceBytes: Data = {
@@ -53,10 +54,10 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
                 _ = Darwin.close(serverFD)
                 serverDone.fulfill()
             }
-            Self.runMockSFTPServer(fd: serverFD, fileData: sourceBytes, mtime: mtime, simulatedReadDelayMs: 6, metrics: metrics)
+            Self.runMockSFTPServer(fd: serverFD, fileData: sourceBytes, mtime: mtime, metrics: metrics)
         }
 
-        let client1 = try await SFTPStreamClient.connect(socketFD: clientFD)
+        let client1 = try await SFTPSocketPairHandle.connect(owning: clientFD)
         XCTAssertTrue(metrics.lock.withLock { metrics.queriedLimits }, "Client should negotiate limits@openssh.com on startup")
         XCTAssertEqual(client1.effectiveReadChunkSize, 256 * 1024)
         XCTAssertEqual(client1.effectiveWriteChunkSize, 256 * 1024)
@@ -95,6 +96,7 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds2), 0)
         let clientFD2 = fds2[0]
         let serverFD2 = fds2[1]
+        try FileDescriptorStream.configure(serverFD2)
         let metrics2 = ServerMetricsBox()
         let server2Done = expectation(description: "resumed SFTP server")
         DispatchQueue.global().async {
@@ -102,14 +104,22 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
                 _ = Darwin.close(serverFD2)
                 server2Done.fulfill()
             }
-            Self.runMockSFTPServer(fd: serverFD2, fileData: sourceBytes, mtime: mtime, simulatedReadDelayMs: 25, metrics: metrics2)
+            Self.runMockSFTPServer(fd: serverFD2, fileData: sourceBytes, mtime: mtime, metrics: metrics2)
         }
 
-        let client2 = try await SFTPStreamClient.connect(socketFD: clientFD2)
+        let client2 = SFTPStreamClient(
+            handle: try SFTPSocketPairHandle(owning: clientFD2),
+            delay: AirTTYSFTPDelayController(now: { 0 })
+        )
+        defer { client2.close() }
+        try await client2.performHandshake()
         try await client2.downloadFile(remotePath: "/data/dataset.bin", localURL: finalURL)
 
-        let grownDepth = client2.adaptivePipelineDepth(chunkSize: 64 * 1024)
-        XCTAssertGreaterThanOrEqual(grownDepth, 8)
+        let negotiatedBlock = client2.effectiveReadChunkSize
+        XCTAssertGreaterThan(
+            client2.requests.windowBytes(blockSize: negotiatedBlock), negotiatedBlock,
+            "Successful transfer responses must grow the one-block starting window"
+        )
 
         client2.close()
         await fulfillment(of: [server2Done], timeout: 5)
@@ -147,6 +157,7 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let clientFD = fds[0]
         let serverFD = fds[1]
+        try FileDescriptorStream.configure(serverFD)
         let metrics = ServerMetricsBox()
         let serverDone = expectation(description: "stale part rejection server")
         DispatchQueue.global().async {
@@ -154,10 +165,10 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
                 _ = Darwin.close(serverFD)
                 serverDone.fulfill()
             }
-            Self.runMockSFTPServer(fd: serverFD, fileData: newBytes, mtime: newMtime, simulatedReadDelayMs: 0, metrics: metrics)
+            Self.runMockSFTPServer(fd: serverFD, fileData: newBytes, mtime: newMtime, metrics: metrics)
         }
 
-        let client = try await SFTPStreamClient.connect(socketFD: clientFD)
+        let client = try await SFTPSocketPairHandle.connect(owning: clientFD)
         try await client.downloadFile(remotePath: "/srv/release.tar", localURL: finalURL)
         client.close()
         await fulfillment(of: [serverDone], timeout: 5)
@@ -172,7 +183,6 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         fd: Int32,
         fileData: Data,
         mtime: Date,
-        simulatedReadDelayMs: Int,
         metrics: ServerMetricsBox
     ) {
         while let pkt = readPacket(fd: fd) {
@@ -226,9 +236,6 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
                       let length = try? dec.readUInt32() else { return }
                 if metrics.recordReadAndShouldDrop(offset: offset, length: length) {
                     return
-                }
-                if simulatedReadDelayMs > 0 {
-                    usleep(useconds_t(simulatedReadDelayMs * 1000))
                 }
                 if Int(offset) >= fileData.count {
                     var eof = SFTPBufferWriter()

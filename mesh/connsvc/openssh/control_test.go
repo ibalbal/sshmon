@@ -33,10 +33,7 @@ func TestControlPathUsesPersistentPrivateKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer manager.Close()
-		socket, err = manager.controlPath(opts)
-		if err != nil {
-			t.Fatal(err)
-		}
+		socket = manager.controlPath(opts)
 		return socket, filepath.Join(manager.dir, controlKeyFile)
 	}
 	first, keyPath := start()
@@ -108,11 +105,7 @@ func TestStartupSweepsOrphanedOpenSSHMaster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := filepath.Join(root, digest("test", serverDirBytes/2))
-	if err := privateDirectory(server); err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(server, strings.Repeat("a", controlHashBytes))
+	socket := filepath.Join(root, strings.Repeat("a", controlHashBytes))
 	stale := &MasterManager{executable: binary, dir: root}
 	defer stale.exitMaster(socket)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -141,4 +134,27 @@ func TestStartupSweepsOrphanedOpenSSHMaster(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("orphaned OpenSSH master retained its socket after startup sweep")
+}
+
+func TestControlPathSharesStreamModesAndSeparatesCredentials(t *testing.T) {
+	manager := &MasterManager{dir: t.TempDir()}
+	opts := Options{Target: conn.Target{
+		ServerID: "terminal", Host: "example.com", Username: "fixture", Password: "first-password",
+	}, Mode: PTY}
+	first := manager.controlPath(opts)
+	for _, mode := range []Mode{SFTP, Script, Command} {
+		stream := opts
+		stream.Mode, stream.Command = mode, "test"
+		if got := manager.controlPath(stream); got != first {
+			t.Fatalf("mode %v uses a distinct ControlPath", mode)
+		}
+	}
+	opts.Target.ServerID = "files"
+	if got := manager.controlPath(opts); got != first {
+		t.Fatal("a separate host record uses a distinct ControlPath for the same identity")
+	}
+	opts.Target.Password = "updated-password"
+	if got := manager.controlPath(opts); got == first {
+		t.Fatal("updated credentials reused the old ControlPath")
+	}
 }

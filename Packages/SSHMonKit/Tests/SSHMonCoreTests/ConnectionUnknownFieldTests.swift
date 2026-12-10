@@ -60,7 +60,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYMonitorRouteMessage.self, fixture: "stream.monitor.route.json", paths: [["route"]])
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "q41/pty.error.json", paths: [["error"], ["error", "detail"]])
         try assertRejectsNested(AirTTYExecExitPayload.self, fixture: "q41/exec.timeout.json", paths: [["error"]])
-        try assertRejectsNested(AirTTYMonitorErrorMessage.self, fixture: "q41/monitor.error.json", paths: [["error"], ["error", "detail"]])
+        try assertRejectsNested(AirTTYMonitorFailure.self, fixture: "q41/monitor.error.json", paths: [["error"], ["error", "detail"]])
     }
 
     // MARK: - Removed Legacy Contract Fields

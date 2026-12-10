@@ -328,8 +328,7 @@ final class MeshCoreTests: XCTestCase {
         try store.save("secret-a", reference: refA)
         try store.save("secret-b", reference: refB)
 
-        let coordinator = SSHCoordinator(helperURL: URL(fileURLWithPath: "/usr/bin/true"), credentialStore: store)
-        try await coordinator.forgetSavedCredentials(configuration: peerA)
+        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: peerA, credentialStore: store)
 
         XCTAssertNil(try store.read(reference: refA))
         XCTAssertEqual(try store.read(reference: refB), "secret-b")

@@ -260,7 +260,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-box", host: "10.0.8.15", username: "deploy")
         let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
-        let sftp = SSHSFTPSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let sftp = SSHSFTPSession(server: server, isDemo: true)
         defer {
             session.stop()
             sftp.stop()

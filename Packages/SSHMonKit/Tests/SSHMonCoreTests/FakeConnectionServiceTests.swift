@@ -280,7 +280,9 @@ final class FakeConnectionServiceTests: XCTestCase {
         XCTAssertFalse(service.openedMonitorRequests[0].interactive)
         fakeMonitor.emitLine("disk=70")
         fakeMonitor.finishLines()
-        await eq(collect(monitor.lines), ["cpu=12", "mem=48", "disk=70"])
+        var lines = [String]()
+        for try await line in monitor.lines { lines.append(line) }
+        XCTAssertEqual(lines, ["cpu=12", "mem=48", "disk=70"])
         try await monitor.setDetailActive(true)
         try await monitor.setDetailActive(false)
         XCTAssertEqual(fakeMonitor.detailActiveHistory, [true, false])

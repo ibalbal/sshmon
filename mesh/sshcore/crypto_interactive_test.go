@@ -256,7 +256,7 @@ func TestExtractFIDO2PublicKeyFromStub(t *testing.T) {
 	}
 }
 
-func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
+func TestInteractiveUTF8NegotiationPersistentTmuxAndCWD(t *testing.T) {
 	// 1. Sanitization & persistent session command wrapping
 	if got := SanitizePersistentSessionName("work'; rm -rf /; #"); got != "workrm-rf" {
 		t.Fatalf("unexpected sanitized session name: %q", got)
@@ -275,7 +275,7 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
 		t.Fatalf("unexpected auto persistent command: %s", autoCmd)
 	}
 
-	// 2. Bulk vs Interactive pool lane isolation + CWD probe
+	// 2. Shared SSH transport and CWD probe
 	vnet := newMemNet()
 	ln, err := vnet.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -380,7 +380,7 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
 	defer pool.Close()
 
 	baseReq := ConnectionRequest{
-		ServerID:   "srv-lanes",
+		ServerID:   "srv-locale",
 		Host:       sHost,
 		Port:       sPort,
 		Username:   "dev",
@@ -394,37 +394,31 @@ func TestInteractiveUTF8NegotiationPersistentTmuxAndBulkPoolLane(t *testing.T) {
 	}
 	defer pcInteractive.Release()
 
-	bulkReq := baseReq
-	bulkReq.PoolLane = PoolLaneBulk
-	pcBulk, err := pool.Acquire(context.Background(), bulkReq, opts)
-	if err != nil {
-		t.Fatalf("Acquire bulk failed: %v", err)
-	}
-	defer pcBulk.Release()
+	otherReq := baseReq
+	otherReq.ServerID = "srv-alias"
+	otherReq.PersistentSessionMode = PersistentSessionTmux
+	otherReq.PersistentSessionName = "dev-main"
+	other := mustAcquire(t, pool, otherReq, opts)
+	defer other.Release()
 
-	if pcInteractive.Client() == pcBulk.Client() || tcpConns.Load() != 2 {
-		t.Fatalf("expected dedicated TCP/SSH transport for bulk lane (tcpConns=%d)", tcpConns.Load())
+	if pcInteractive.Client() != other.Client() || tcpConns.Load() != 1 {
+		t.Fatalf("expected one shared transport, got %d TCP connections", tcpConns.Load())
 	}
-
-	// ActiveClient must prefer interactive lane over bulk lane
-	active, ok := pool.ActiveClient("srv-lanes")
-	if !ok {
-		t.Fatal("expected ActiveClient")
-	}
-	if active.Lane() != PoolLaneInteractive {
-		t.Fatalf("expected ActiveClient to prefer interactive lane, got %q", active.Lane())
+	active, ok := pool.ActiveClient(otherReq.ServerID)
+	if !ok || active.Client() != pcInteractive.Client() {
+		t.Fatal("the alias must find the shared transport")
 	}
 	active.Release()
 
 	// NegotiateUTF8Locale must cache on poolEntry across multiple interactive sessions
 	p1 := NegotiateUTF8Locale(context.Background(), pcInteractive, "")
-	p2 := NegotiateUTF8Locale(context.Background(), pcInteractive, "")
+	p2 := NegotiateUTF8Locale(context.Background(), other, "")
 	if p1.Lang != "en_US.UTF-8" || p2.Lang != "en_US.UTF-8" || localeProbes.Load() != 1 {
 		t.Fatalf("expected 1 cached locale probe, got probes=%d plan=%+v", localeProbes.Load(), p1)
 	}
 
 	// Out-of-band CWD probe
-	cwd, err := ProbeInteractiveCWD(context.Background(), pool, "srv-lanes")
+	cwd, err := ProbeInteractiveCWD(context.Background(), pool, "srv-locale")
 	if err != nil || cwd != "/srv/deployments/api" {
 		t.Fatalf("unexpected ProbeInteractiveCWD result: cwd=%q err=%v", cwd, err)
 	}

@@ -479,7 +479,7 @@ func TestAirTTYTargetToConnectionRequest(t *testing.T) {
 						src, dst := reflect.ValueOf(input), reflect.ValueOf(r)
 						for i := 0; i < src.NumField(); i++ {
 							name := src.Type().Field(i).Name
-							if name == "BypassOverride" || name == "SSHConfigAlias" || name == "PeerService" || name == "Local" {
+							if name == "BypassOverride" || name == "PeerService" || name == "Local" {
 								continue
 							}
 							field := dst.FieldByName(name)
@@ -501,7 +501,7 @@ func TestAirTTYTargetToConnectionRequest(t *testing.T) {
 						}
 						airttyMustf(t, r.PeerRoute == wantRoute && r.BypassTUN == bypass && r.Jump == nil,
 							"step(%s,%q,%t)/target=%q: route=%q want=%q bypass=%t jump=%v", kind, stepSvc, bypass, targetSvc, r.PeerRoute, wantRoute, r.BypassTUN, r.Jump)
-						airttyMustf(t, r.KnownHostsPath == "" && r.PoolLane == "", "host-owned fields must remain empty")
+						airttyMustf(t, r.KnownHostsPath == "", "host-owned trust path must remain empty")
 					}
 				}
 			}

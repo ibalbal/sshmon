@@ -45,6 +45,9 @@ func TestConnScripts(t *testing.T) {
 		}
 		runScenario(t, "openssh", socket, writeSecurityKeyFixture(t, root))
 	})
+	t.Run("shared-password-transport", func(t *testing.T) {
+		testSharedPasswordTransport(t, root)
+	})
 }
 
 func startNetd(t *testing.T, root string, sshListener net.Listener, hostKey ssh.PublicKey) string {
@@ -75,10 +78,21 @@ func startNetd(t *testing.T, root string, sshListener net.Listener, hostKey ssh.
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	daemon, err := netd.NewDaemon(netd.Config{
+	startFixtureDaemon(t, netd.Config{
 		StateDir: root, ControlSocket: socket, ConnService: svc,
 		LANMulticastPort: -1, DisableHardwareMachineID: true,
 	})
+	return socket
+}
+
+func startFixtureDaemon(t *testing.T, config netd.Config) {
+	t.Helper()
+	// Isolate netd's test state from the network, including router mappings.
+	prefs := []byte(`{"enablePortMap":false,"enablePublicStun":false}`)
+	if err := os.WriteFile(filepath.Join(config.StateDir, "net_prefs.json"), prefs, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := netd.NewDaemon(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +100,6 @@ func startNetd(t *testing.T, root string, sshListener net.Listener, hostKey ssh.
 	if err := daemon.Start(); err != nil {
 		t.Fatal(err)
 	}
-	return socket
 }
 
 func runScenario(t *testing.T, scenario, socket, identity string) {
@@ -143,6 +156,11 @@ func writeSecurityKeyFixture(t *testing.T, dir string) string {
 
 func startSSHServer(t *testing.T) (net.Listener, ssh.Signer) {
 	t.Helper()
+	return startSSHFixture(t, &ssh.ServerConfig{NoClientAuth: true}, nil, serveEcho)
+}
+
+func startSSHFixture(t *testing.T, config *ssh.ServerConfig, onAccept func(), serveChannel func(ssh.Channel, <-chan *ssh.Request)) (net.Listener, ssh.Signer) {
+	t.Helper()
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +174,6 @@ func startSSHServer(t *testing.T) (net.Listener, ssh.Signer) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	config := &ssh.ServerConfig{NoClientAuth: true}
 	config.AddHostKey(signer)
 	go func() {
 		for {
@@ -164,13 +181,16 @@ func startSSHServer(t *testing.T) (net.Listener, ssh.Signer) {
 			if err != nil {
 				return
 			}
-			go serveSSH(raw, config)
+			if onAccept != nil {
+				onAccept()
+			}
+			go serveSSH(raw, config, serveChannel)
 		}
 	}()
 	return listener, signer
 }
 
-func serveSSH(raw net.Conn, config *ssh.ServerConfig) {
+func serveSSH(raw net.Conn, config *ssh.ServerConfig, serveChannel func(ssh.Channel, <-chan *ssh.Request)) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(time.Minute))
 	connection, channels, requests, err := ssh.NewServerConn(raw, config)
@@ -186,7 +206,7 @@ func serveSSH(raw net.Conn, config *ssh.ServerConfig) {
 		}
 		out, requests, err := channel.Accept()
 		if err == nil {
-			go serveEcho(out, requests)
+			go serveChannel(out, requests)
 		}
 	}
 }

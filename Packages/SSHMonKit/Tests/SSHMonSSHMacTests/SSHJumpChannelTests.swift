@@ -118,8 +118,7 @@ final class SSHJumpChannelTests: XCTestCase {
         try store.save("secret-jump-b", reference: refJumpB)
         try store.save("secret-target-a", reference: refTargetA)
 
-        let coordinator = SSHCoordinator(helperURL: URL(fileURLWithPath: "/usr/bin/true"), credentialStore: store)
-        try await coordinator.forgetSavedCredentials(configuration: editedChannelA.configuration(useSavedCredentials: false))
+        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: editedChannelA.configuration(useSavedCredentials: false), credentialStore: store)
 
         XCTAssertNil(try store.read(reference: refJumpA))
         XCTAssertNil(try store.read(reference: refEditedJumpA))

@@ -100,7 +100,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
 
     func testMonitorStartupReportsStructuredFailureWithoutRoute() async throws {
         let terminal = try monitorLine("q41/monitor.error.json")
-        let failure = try monitorFailure(String(decoding: terminal.dropLast(), as: UTF8.self))
+        let failure = try monitorFailure()
         let (client, server) = try await stream("monitor", terminal)
         do {
             _ = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
@@ -111,32 +111,34 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         await server.stop()
     }
 
-    func testMonitorDeliversOneTerminalLineForWireErrorOrUnterminatedEOF() async throws {
+    func testMonitorThrowsAfterDeliveringMetricsOnWireErrorOrEOF() async throws {
         let route = try monitorLine("stream.monitor.route.json")
         let terminal = try monitorLine("q41/monitor.error.json")
-        let failure = try monitorFailure(String(decoding: terminal.dropLast(), as: UTF8.self))
+        let failure = try monitorFailure()
         let metricLine = "SM2\t" + #"{"sequence":1,"uptime":23,"bootID":"test"}"#
         let ready = route + Data((metricLine + "\n").utf8)
-        for terminated in [true, false] {
-            let payload = terminated ? terminal : Data(terminal.dropLast())
+        for payload in [terminal, Data(terminal.dropLast()), Data()] {
             let (client, server) = try await stream("monitor", ready + payload)
             let monitor = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
             let peer = try await server.request(scriptUpgrade("monitor"))
             peer.socket.close()
-            let lines = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+            let (lines, error) = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
                 var lines = [String]()
-                for await line in monitor.lines { lines.append(line) }
-                return lines
+                do {
+                    for try await line in monitor.lines { lines.append(line) }
+                    XCTFail("Expected monitor stream to throw after its last metric")
+                    return (lines, nil as AirTTYConnError?)
+                } catch let error as AirTTYConnError {
+                    return (lines, error)
+                }
             }
-            XCTAssertEqual(lines.count, 2)
-            XCTAssertEqual(lines.first, metricLine)
-            let error = try monitorFailure(XCTUnwrap(lines.last))
-            if terminated {
+            XCTAssertEqual(lines, [metricLine])
+            if payload == terminal {
                 XCTAssertEqual(error, failure)
             } else {
-                XCTAssertEqual(error.code, .daemonUnavailable)
-                XCTAssertEqual(error.stage, .channel)
-                XCTAssertTrue(error.retryable)
+                XCTAssertEqual(error?.code, .daemonUnavailable)
+                XCTAssertEqual(error?.stage, .channel)
+                XCTAssertEqual(error?.retryable, true)
             }
             await server.stop()
         }
@@ -147,7 +149,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         let monitor = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
         await monitor.close()
         var iterator = monitor.lines.makeAsyncIterator()
-        let line = await iterator.next()
+        let line = try await iterator.next()
         XCTAssertNil(line)
         await server.stop()
     }
@@ -172,10 +174,9 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         return Data(("SM2\t" + json + "\n").utf8)
     }
 
-    private func monitorFailure(_ line: String) throws -> AirTTYConnError {
-        XCTAssertTrue(line.hasPrefix("SM2\t"))
+    private func monitorFailure() throws -> AirTTYConnError {
         let message = try AirTTYConnectionJSON.makeDecoder().decode(
-            AirTTYMonitorErrorMessage.self, from: Data(line.dropFirst(4).utf8)
+            AirTTYMonitorFailure.self, from: wireFixture("q41/monitor.error.json")
         )
         XCTAssertEqual(message.kind, "error")
         return message.error

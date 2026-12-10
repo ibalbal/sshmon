@@ -127,7 +127,7 @@ func TestDialOpenSSHProxyHalfClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, route, err := NewNetDialer(NetDialerConfig{}).DialOpenSSH(context.Background(), plan, LaneBulk)
+	c, route, err := NewNetDialer(NetDialerConfig{}).DialOpenSSH(context.Background(), plan)
 	if err != nil {
 		t.Fatal(err)
 	}

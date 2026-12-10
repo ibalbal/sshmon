@@ -33,6 +33,10 @@ final class AirTTYTerminalDirectoryTests: XCTestCase {
 
         await service.emitLink(.up(epoch: "before"))
         let oldHandle = try await openAirTTYTestTerminal(session, using: service, route: route)
+        // The attach event can mark the view connected before it consumes the route and state events.
+        try await waitForAirTTYTerminalState("old shell confirmed connected") {
+            session.connectionLifecycle?.phase == .connected
+        }
         let oldGeneration = session.connectionDriver.generation
         let oldProbe = Task { await session.resolveCurrentRemoteDirectory() }
         defer { oldProbe.cancel() }

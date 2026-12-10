@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import SSHMonCore
@@ -130,35 +131,6 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         XCTAssertEqual(winCrumbs.map(\.title), ["/", "C:", "Users", "Alice"])
         XCTAssertEqual(winCrumbs.map(\.path), ["/", "/C:", "/C:/Users", "/C:/Users/Alice"])
 
-        // Peer direct error classification
-        XCTAssertEqual(
-            SSHSFTPClient.classifyPeerDirectFailure(
-                stderr: #"sshmon-netd attach-sftp: unsupported stream kind "PEER_SFTP""#,
-                fallback: SFTPError.disconnected
-            ),
-            .peerDirectFailed("对端或本机组件版本较旧，升级 SSH Mon 后即可使用直连 SFTP。")
-        )
-        XCTAssertEqual(
-            SSHSFTPClient.classifyPeerDirectFailure(
-                stderr: "sshmon-netd attach-sftp: host PTY shell disabled by target node self-policy",
-                fallback: SFTPError.disconnected
-            ),
-            .peerDirectFailed("对端未开启本机终端 / SFTP 访问权限（请在组网设置或分享权限中开启终端访问）。")
-        )
-        XCTAssertEqual(
-            SSHSFTPClient.classifyPeerDirectFailure(
-                stderr: "sshmon-netd attach-sftp: grantTicket revoked",
-                fallback: SFTPError.disconnected
-            ),
-            .peerDirectFailed("组网访问授权无效或已被撤销，无法建立直连 SFTP。")
-        )
-        XCTAssertEqual(
-            SSHSFTPClient.classifyPeerDirectFailure(
-                stderr: "sshmon-netd attach-sftp: bridge failed (HTTP 404): 404 page not found\n",
-                fallback: SFTPError.disconnected
-            ),
-            .localMeshDaemonOutdated
-        )
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible(""))
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.6.1"))
         XCTAssertFalse(MeshDaemonStatus.isVersionCompatible("0.7.0"))
@@ -172,7 +144,7 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         XCTAssertTrue(MeshDaemonStatus.isVersionCompatible("1.0.0"))
     }
 
-    func testRealOpenSSHSFTPServerRoundTripOverLocalPipes() async throws {
+    func testRealOpenSSHSFTPServerRoundTripOverLocalSocketPair() async throws {
         let candidates = ["/usr/libexec/sftp-server", "/usr/lib/openssh/sftp-server", "/usr/lib/ssh/sftp-server"]
         guard let serverPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw XCTSkip("Local sftp-server binary not present on this host")
@@ -194,20 +166,19 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: serverPath)
-        let toServer = Pipe()
-        let fromServer = Pipe()
-        proc.standardInput = toServer
-        proc.standardOutput = fromServer
+        var descriptors: [Int32] = [-1, -1]
+        guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
+            throw POSIXError(.EIO)
+        }
+        let peer = FileHandle(fileDescriptor: descriptors[1], closeOnDealloc: true)
+        let handle = LocalSFTPTestHandle(stream: try FileDescriptorStream(owning: descriptors[0]))
+        proc.standardInput = peer
+        proc.standardOutput = peer
         proc.standardError = FileHandle.nullDevice
         try proc.run()
-        try? toServer.fileHandleForReading.close()
-        try? fromServer.fileHandleForWriting.close()
-
-        let client = SSHSFTPClient(
-            writeHandle: toServer.fileHandleForWriting,
-            readHandle: fromServer.fileHandleForReading,
-            process: proc
-        )
+        defer { if proc.isRunning { proc.terminate() } }
+        try peer.close()
+        let client = SFTPStreamClient(handle: handle)
         defer { client.close() }
 
         try await client.performHandshake()
@@ -218,7 +189,7 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
         let remoteSubdir = SFTPPath.join(resolvedSandbox, "部署目录 2026")
         try await client.makeDirectory(remoteSubdir)
 
-        // 2. Upload multi-chunk binary file (640 KiB > 8 * 32 KiB sliding window)
+        // 2. Upload a multi-chunk binary file
         let uploadSourceURL = sandboxDir.appendingPathComponent("local-source.bin")
         let payload = Data((0..<(640 * 1024)).map { UInt8(($0 * 31 + 7) & 0xFF) })
         try payload.write(to: uploadSourceURL)
@@ -239,7 +210,7 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
             _ = try await client.readTextFile(remoteUploadedFile)
             XCTFail("640 KiB file must be rejected by readTextFile size cap")
         } catch let err as SFTPError {
-            XCTAssertEqual(err, .fileTooLargeForEditor(SSHSFTPClient.maxEditableTextBytes))
+            XCTAssertEqual(err, .fileTooLargeForEditor(SFTPStreamClient.maxEditableTextBytes))
         }
         let smallBinaryLocal = sandboxDir.appendingPathComponent("small-binary.bin")
         try Data([0x7F, 0x45, 0x4C, 0x46, 0x00, 0x01, 0x02, 0x03]).write(to: smallBinaryLocal)
@@ -317,13 +288,23 @@ final class SFTPAndWorkspaceLayoutTests: XCTestCase {
     }
 
     func testListingFilterRejectsPathTraversalAndNullBytes() {
-        XCTAssertTrue(SSHSFTPClient.isSafeListingName("release-v1.tar.gz"))
-        XCTAssertTrue(SSHSFTPClient.isSafeListingName("  keep-surrounding-spaces.txt  "))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName(""))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName("."))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName(".."))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName("../escaped"))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName("nested/path"))
-        XCTAssertFalse(SSHSFTPClient.isSafeListingName("bad\0name"))
+        XCTAssertTrue(SFTPStreamClient.isSafeListingName("release-v1.tar.gz"))
+        XCTAssertTrue(SFTPStreamClient.isSafeListingName("  keep-surrounding-spaces.txt  "))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName(""))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName("."))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName(".."))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName("../escaped"))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName("nested/path"))
+        XCTAssertFalse(SFTPStreamClient.isSafeListingName("bad\0name"))
     }
+}
+
+private struct LocalSFTPTestHandle: SFTPHandle {
+    let stream: FileDescriptorStream
+    let sessionID = "local-test-sftp"
+    let route = AirTTYRoute(kind: .local, observedAt: .distantPast)
+
+    func read(maxBytes: Int) async throws -> Data { try await stream.read(maxBytes: maxBytes) }
+    func write(_ data: Data) async throws { try await stream.write(data) }
+    func close() async { stream.close() }
 }

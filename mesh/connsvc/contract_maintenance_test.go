@@ -72,7 +72,7 @@ func TestHTTPMaintenanceGoldens(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := plan.Target.ToConnectionRequest(plan.Candidates[0])
+		req := plan.ConnectionRequest(plan.Candidates[0])
 		active, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
 		if err != nil {
 			t.Fatal(err)
@@ -161,13 +161,13 @@ func TestHTTPEvictIdleLeavesActiveConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := plan.Target.ToConnectionRequest(plan.Candidates[0])
+	req := plan.ConnectionRequest(plan.Candidates[0])
 	active, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer active.Release()
-	req.PoolLane = sshcore.PoolLaneBulk
+	req.Password = "different-mock-ssh-password"
 	idle, err := s.pool.Acquire(ctx, req, s.dialOptions(req, ""))
 	if err != nil {
 		t.Fatal(err)

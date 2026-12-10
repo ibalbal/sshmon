@@ -162,12 +162,12 @@ func TestControlPathSeparatesIdentityFiles(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	initial, release, err := m.Acquire(ctx, first.ControlSocket)
+	initial, release, err := m.Acquire(ctx, first.ControlSocket, opts.Target.ServerID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
-	other, releaseOther, err := m.Acquire(ctx, second.ControlSocket)
+	other, releaseOther, err := m.Acquire(ctx, second.ControlSocket, opts.Target.ServerID)
 	if err != nil {
 		t.Fatal(err)
 	}

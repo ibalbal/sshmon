@@ -389,10 +389,6 @@ final class SFTPWorkspaceAppTests: XCTestCase {
         let exportedConf = stagedFolderURL.appendingPathComponent("nginx.conf")
         XCTAssertTrue(FileManager.default.fileExists(atPath: exportedConf.path))
 
-        // 7. SFTP sleep/wake check runs safely
-        sftp.handleNetworkOrWakeChange()
-        model.checkSFTPAfterNetworkOrWake()
-
         dock.shutdown()
         await model.shutdown()
     }

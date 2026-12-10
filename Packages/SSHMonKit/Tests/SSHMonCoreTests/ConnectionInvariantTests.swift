@@ -389,9 +389,8 @@ final class ConnectionInvariantTests: XCTestCase {
         for code in [AirTTYConnectionErrorCode.daemonUnavailable, .daemonRejected] {
             let error = AirTTYConnError(code: code, message: "Socket error", stage: .channel)
             let json = try AirTTYConnectionJSON.makeEncoder().encode(error)
-            // This also represents the local monitor diagnostic until 5c adds a throwing stream.
-            XCTAssertEqual(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: json), error)
-            XCTAssertThrowsError(try AirTTYConnectionJSON.makeWireDecoder().decode(AirTTYConnError.self, from: json)) {
+            XCTAssertThrowsError(try JSONDecoder().decode(AirTTYConnError.self, from: json))
+            XCTAssertThrowsError(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: json)) {
                 let protocolError = AirTTYConnectionHTTP.connectionError($0) as? AirTTYConnError
                 XCTAssertEqual(protocolError?.code, .internal)
                 XCTAssertEqual(protocolError?.stage, .channel)

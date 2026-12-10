@@ -297,8 +297,8 @@ func newAuxiliarySSHService(t *testing.T) (*Service, conn.Target, <-chan net.Con
 	s := newHTTPContractService(t, Hooks{
 		Caps: conn.PlatformCaps{BypassTUN: true},
 		DialTCP: func(ctx context.Context, network, _ string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error) {
-			if opts.Interactive || !opts.Bypass {
-				t.Errorf("bulk stream dial options = %+v", opts)
+			if !opts.SSHTransport || !opts.Bypass {
+				t.Errorf("SSH transport dial options = %+v", opts)
 			}
 			var dialer net.Dialer
 			c, err := dialer.DialContext(ctx, network, addr)
@@ -318,6 +318,11 @@ func startAuxiliarySSHServer(t *testing.T) (string, ssh.PublicKey, <-chan net.Co
 
 func startAuxiliarySSHServerWithHandler(t *testing.T, handle func(ssh.Channel, <-chan *ssh.Request)) (string, ssh.PublicKey, <-chan net.Conn) {
 	t.Helper()
+	return startAuxiliarySSHServerWithConfig(t, &ssh.ServerConfig{NoClientAuth: true}, handle)
+}
+
+func startAuxiliarySSHServerWithConfig(t *testing.T, config *ssh.ServerConfig, handle func(ssh.Channel, <-chan *ssh.Request)) (string, ssh.PublicKey, <-chan net.Conn) {
+	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -326,7 +331,6 @@ func startAuxiliarySSHServerWithHandler(t *testing.T, handle func(ssh.Channel, <
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := &ssh.ServerConfig{NoClientAuth: true}
 	config.AddHostKey(signer)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -384,6 +388,13 @@ func serveAuxiliarySSHChannel(channel ssh.Channel, requests <-chan *ssh.Request)
 	defer channel.Close()
 	for request := range requests {
 		switch request.Type {
+		case "pty-req":
+			_ = request.Reply(true, nil)
+		case "shell":
+			_ = request.Reply(true, nil)
+			_, _ = io.WriteString(channel, ptyGreeting)
+			ssh.DiscardRequests(requests)
+			return
 		case "subsystem":
 			var payload struct{ Name string }
 			if err := ssh.Unmarshal(request.Payload, &payload); err != nil || payload.Name != "sftp" {
@@ -409,6 +420,9 @@ func serveAuxiliarySSHChannel(channel ssh.Channel, requests <-chan *ssh.Request)
 			case "exec output limit":
 				_, _ = channel.Write(make([]byte, maxSSHExecOutputBytes+1))
 			case "exec command timeout":
+				ssh.DiscardRequests(requests)
+			case "exec held open":
+				_, _ = io.WriteString(channel, "exec held open\n")
 				ssh.DiscardRequests(requests)
 			default:
 				_, _ = channel.Write(script)

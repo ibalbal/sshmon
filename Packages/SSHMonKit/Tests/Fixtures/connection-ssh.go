@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -96,6 +97,18 @@ func serveSession(stream ssh.Channel, requests <-chan *ssh.Request) {
 				_, _ = fmt.Fprintln(stream, "pty-reply:"+input.Text())
 			}
 			return
+		case "subsystem":
+			var subsystem struct{ Name string }
+			if ssh.Unmarshal(request.Payload, &subsystem) != nil || subsystem.Name != "sftp" {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			_ = request.Reply(true, nil)
+			go ssh.DiscardRequests(requests)
+			server := sftp.NewRequestServer(stream, sftp.InMemHandler())
+			defer server.Close()
+			_ = server.Serve()
+			return
 		case "exec":
 			var argv struct{ Command string }
 			if ssh.Unmarshal(request.Payload, &argv) != nil ||
@@ -106,7 +119,11 @@ func serveSession(stream ssh.Channel, requests <-chan *ssh.Request) {
 			_ = request.Reply(true, nil)
 			command, err := io.ReadAll(io.LimitReader(stream, 4096))
 			status := uint32(2)
-			if marker, ok := strings.CutPrefix(strings.TrimSpace(string(command)), "echo "); err == nil && ok {
+			script := strings.TrimSpace(string(command))
+			if err == nil && script == "airtty fixture monitor" {
+				_, _ = fmt.Fprintln(stream, "SM2\t"+`{"kind":"basic","sequence":1,"uptime":42,"bootID":"fixture","hostname":"loopback-fixture","coreCount":2,"cpuPercent":17}`)
+				status = 0
+			} else if marker, ok := strings.CutPrefix(script, "echo "); err == nil && ok {
 				_, _ = fmt.Fprintln(stream, marker)
 				status = 0
 			}

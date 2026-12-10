@@ -79,61 +79,51 @@ extension MeshHostSSHAppTests {
         XCTAssertNotNil(hostSSHMissingUserServer.validationMessage,
                         "SSH terminal/SFTP validation still requires a username for HOST_SSH")
 
-        // 2. End-to-end ConnectionController monitoring on HOST_SSH uses PEER_METRICS (mesh_peer), NEVER Linux /proc script
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
-        let auditBackend = HostSSHRouteAuditBackend()
-        SSHInProcessCoreRegistry.shared.backend = auditBackend
-
-        let hostState = HostState(server: hostSSHServer, isDemo: false)
-        hostState.ensureMeshDaemonReady = { true }
-        let presenter = AuthenticationPresenter()
-        let controller = ConnectionController(model: hostState, presenter: presenter)
-        defer { Task { await controller.shutdown() } }
-
-        controller.connect()
-        for _ in 0..<100 {
-            if hostState.isMonitoring && hostState.snapshot != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-
-        XCTAssertTrue(hostState.isMonitoring, "HOST_SSH monitoring should stream live macOS PEER_METRICS; diag=\(hostState.diagnostic)")
-        XCTAssertEqual(hostState.connectionMessage, "组网直连 · 实时")
-        XCTAssertEqual(hostState.snapshot?.host?.operatingSystem, "macOS 15.7")
-        XCTAssertEqual(try XCTUnwrap(hostState.snapshot?.cpu?.overallPercent), 24.5, accuracy: 0.01)
-
-        let collectorReq = try XCTUnwrap(auditBackend.lastCollectorRequest)
-        XCTAssertEqual(collectorReq["transport"] as? String, "mesh_peer")
-        XCTAssertEqual(collectorReq["peerNodeId"] as? String, "node-mas-mac-42")
-        XCTAssertEqual(collectorReq["isPeerSelfHost"] as? Bool, true)
-        XCTAssertNil(collectorReq["basicScript"], "HOST_SSH monitoring must NEVER send Linux /proc RemoteCollectorScript")
-        XCTAssertNil(collectorReq["connection"], "HOST_SSH monitoring must NOT dial SSH")
-
-        await controller.shutdown()
-
-        // 3. Monitoring also works on a HOST_SSH server even before SSH username is configured
-        let noUserState = HostState(server: hostSSHMissingUserServer, isDemo: false)
-        noUserState.ensureMeshDaemonReady = { true }
-        let noUserController = ConnectionController(model: noUserState, presenter: presenter)
-        defer { Task { await noUserController.shutdown() } }
-
-        noUserController.connect()
-        for _ in 0..<100 {
-            if noUserState.isMonitoring && noUserState.snapshot != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertTrue(noUserState.isMonitoring)
-        XCTAssertEqual(auditBackend.lastCollectorRequest?["peerNodeId"] as? String, "node-mas-mac-43")
-        await noUserController.shutdown()
-
-        // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
         let hostSSHRoute = AirTTYRoute(
             kind: .meshDirect, engine: .sshcore, rttMs: 7, peerService: .hostSSH, observedAt: Date()
         )
         let connectionService = FakeConnectionService(defaultRoute: hostSSHRoute)
+        let presenter = AuthenticationPresenter()
+        var monitorHandles = connectionService.openedMonitorHandles.makeAsyncIterator()
+        let (snapshots, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
+        var samples = snapshots.makeAsyncIterator()
+        let hostState = HostState(server: hostSSHServer, isDemo: false)
+        hostState.snapshotDidChange = { _, snapshot in mailbox.yield(snapshot) }
+        let controller = ConnectionController(model: hostState, service: connectionService)
+        controller.connect()
+        let openedHandle = await monitorHandles.next()
+        let handle = try XCTUnwrap(openedHandle)
+        handle.emitLine("SM2\t" + #"{"kind":"basic","sequence":0,"uptime":120.5,"bootID":"macos-peer-boot","hostname":"studio-mas","operatingSystem":"macOS 15.7","coreCount":12,"cpuPercent":24.5,"memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"]}"#)
+        let firstSample = await samples.next()
+
+        XCTAssertTrue(hostState.isMonitoring, hostState.diagnostic)
+        XCTAssertEqual(hostState.connectionMessage, "组网直连 · 实时")
+        XCTAssertEqual(hostState.liveRTTMillis, 7)
+        XCTAssertEqual(firstSample?.host?.operatingSystem, "macOS 15.7")
+        XCTAssertEqual(try XCTUnwrap(firstSample?.cpu?.overallPercent), 24.5, accuracy: 0.01)
+
+        let request = try XCTUnwrap(connectionService.openedMonitorRequests.first)
+        XCTAssertEqual(request.target.peerService, .peer)
+        XCTAssertEqual(request.target.peerNodeID, "node-mas-mac-42")
+        XCTAssertNil(request.options.basicScript)
+        XCTAssertNil(request.options.slowScript)
+        XCTAssertTrue(request.target.host.isEmpty)
+        await controller.shutdown()
+
+        let noUserState = HostState(server: hostSSHMissingUserServer, isDemo: false)
+        let noUserController = ConnectionController(model: noUserState, service: connectionService)
+        noUserController.connect()
+        _ = await monitorHandles.next()
+        XCTAssertEqual(connectionService.openedMonitorRequests.last?.target.peerNodeID, "node-mas-mac-43")
+        XCTAssertEqual(connectionService.openedMonitorRequests.last?.target.username, "")
+        await noUserController.shutdown()
+
+        // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
         let terminalSession = SSHTerminalSession(
-            server: hostSSHServer, isDemo: false, presenter: presenter, connectionService: connectionService
+            server: hostSSHServer, isDemo: false, presenter: presenter,
+            useSavedCredentials: { false }, connectionService: connectionService
         )
+        terminalSession.persistentSessionMode = .off
         defer { terminalSession.stop() }
         XCTAssertFalse(terminalSession.isPeerDirect, "HOST_SSH terminal must NOT route as zero-SSHD PEER_PTY")
         _ = try await openAirTTYTestTerminal(terminalSession, using: connectionService, route: hostSSHRoute)
@@ -144,92 +134,58 @@ extension MeshHostSSHAppTests {
         XCTAssertEqual(target.username, "alice")
         XCTAssertEqual(target.port, 2222)
 
-        // 5. SFTP on the SAME HOST_SSH server stays on mesh_host_ssh (NOT PEER_SFTP)
+        // SFTP submits the same SSH intent rather than the peer metrics target.
+        let unavailable = AirTTYConnError(code: .daemonUnavailable, message: "test connection ended", stage: .channel)
+        connectionService.scriptErrors([unavailable], for: .openSFTP)
         let sftpSession = SSHSFTPSession(
-            server: hostSSHServer,
-            isDemo: false,
-            presenter: presenter,
-            netdURLProvider: { nil },
-            meshControlSocketProvider: { nil },
-            ensureMeshDaemonReady: { true }
+            server: hostSSHServer, isDemo: false, connectionService: connectionService, useSavedCredentials: { false }
         )
         defer { sftpSession.stop() }
-        XCTAssertFalse(sftpSession.isPeerDirect, "HOST_SSH SFTP must NOT route as zero-SSHD PEER_SFTP")
+        XCTAssertFalse(sftpSession.isPeerDirect)
         sftpSession.activate()
-        for _ in 0..<100 {
-            if auditBackend.lastSFTPRequest != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        let sftpReq = try XCTUnwrap(auditBackend.lastSFTPRequest)
-        XCTAssertEqual(sftpReq["transport"] as? String, "mesh_host_ssh")
-        XCTAssertEqual(sftpReq["peerNodeId"] as? String, "node-mas-mac-42")
-        XCTAssertEqual(sftpReq["isPeerSelfHost"] as? Bool, false)
-        let sftpConn = try XCTUnwrap(sftpReq["connection"] as? [String: Any])
-        XCTAssertEqual(sftpConn["peerRoute"] as? String, NativeSSHConnectionPayload.hostSSHPeerRoute)
-        XCTAssertEqual(sftpConn["username"] as? String, "alice")
-        XCTAssertEqual(sftpConn["port"] as? Int, 2222)
+        await sftpSession.connectTask?.value
+        let sftpTarget = try XCTUnwrap(connectionService.openedSFTPRequests.first?.target)
+        XCTAssertEqual(sftpTarget, target)
     }
 
-    #if !SSHMON_MAS
     @MainActor
-    func testHostSSHServerExternalNetdFallbackRoutesMonitoringToStreamMetrics() async throws {
-        _ = NSApplication.shared
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-hostssh-netd-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+    func testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening() async throws {
+        let server = ServerDefinition(host: "127.0.0.1", username: "fixture", usesSSHConfig: false)
+        let failures = [
+            AirTTYConnError(code: .policyDenied, message: "grant revoked", stage: .channel, reason: .revoked),
+            AirTTYConnError(code: .daemonRejected, message: "peer UID mismatch", stage: .channel),
+        ]
+        let (samples, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
+        var observedSamples = samples.makeAsyncIterator()
 
-        let sockPath = tempDir.appendingPathComponent("control.sock").path
-        let mockNetd = tempDir.appendingPathComponent("sshmon-netd")
-        let script = """
-        #!/bin/sh
-        if [ "$1" != "stream-metrics" ] || [ "$2" != "--control-socket" ] || [ "$4" != "--peer" ] || [ "$5" != "node-mas-ext-7" ]; then
-          printf 'BAD_ARGS:%s\\n' "$*" >&2
-          exit 3
-        fi
-        printf 'SM2\\t{"kind":"basic","sequence":0,"uptime":88.0,"bootID":"ext-mac","hostname":"studio-ext","operatingSystem":"macOS 15.6","coreCount":12,"cpuPercent":19.25,"memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"]}\\n'
-        sleep 2
-        """
-        try Data(script.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
+        for failure in failures {
+            let service = FakeConnectionService()
+            let state = HostState(server: server, isDemo: false)
+            state.useSavedCredentials = false
+            state.snapshotDidChange = { _, snapshot in mailbox.yield(snapshot) }
+            let controller = ConnectionController(model: state, service: service)
+            var handles = service.openedMonitorHandles.makeAsyncIterator()
+            controller.connect(automatic: true)
+            let openedHandle = await handles.next()
+            let handle = try XCTUnwrap(openedHandle)
+            handle.emitLine("SM2\t" + #"{"kind":"basic","sequence":0,"uptime":10,"bootID":"fixture","hostname":"fixture","cpuPercent":12}"#)
+            let sample = await observedSamples.next()
+            XCTAssertEqual(sample?.host?.hostname, "fixture")
+            XCTAssertTrue(state.isMonitoring)
+            XCTAssertFalse(state.isStale(at: Date()))
 
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        SSHInProcessCoreRegistry.shared.backend = nil
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
+            handle.finishLines(throwing: failure)
+            await state.connectionTask?.value
 
-        let hostSSHServer = ServerDefinition(
-            name: "External Netd MAS Mac",
-            host: ServerDefinition.hostSSHPlaceholderHost,
-            port: 22,
-            username: "alice",
-            authentication: .password,
-            usesSSHConfig: false,
-            peerNodeID: "node-mas-ext-7",
-            isPeerSelfHost: false,
-            sshEngineMode: .native,
-            peerRouteMode: .hostSSH
-        )
-        let hostState = HostState(server: hostSSHServer, isDemo: false)
-        hostState.netdURLProvider = { mockNetd }
-        hostState.meshControlSocketProvider = { sockPath }
-        hostState.ensureMeshDaemonReady = { true }
-
-        let controller = ConnectionController(model: hostState, presenter: AuthenticationPresenter())
-        defer { Task { await controller.shutdown() } }
-
-        controller.connect()
-        for _ in 0..<100 {
-            if hostState.isMonitoring && hostState.snapshot != nil { break }
-            try await Task.sleep(for: .milliseconds(25))
+            XCTAssertEqual(state.snapshot?.host?.hostname, "fixture")
+            XCTAssertFalse(state.isMonitoring)
+            XCTAssertTrue(state.isStale(at: Date()))
+            XCTAssertEqual(state.diagnostic, failure.connectionPresentationMessage)
+            XCTAssertEqual(service.openedMonitorRequests.count, 1)
+            XCTAssertEqual(service.openedMonitorRequests.first?.interactive, false)
+            await controller.shutdown()
         }
-
-        XCTAssertTrue(hostState.isMonitoring, "External netd fallback for HOST_SSH must stream PEER_METRICS; diag=\(hostState.diagnostic)")
-        XCTAssertEqual(hostState.connectionMessage, "组网直连 · 实时")
-        XCTAssertEqual(hostState.snapshot?.host?.operatingSystem, "macOS 15.6")
-        XCTAssertEqual(try XCTUnwrap(hostState.snapshot?.cpu?.overallPercent), 19.25, accuracy: 0.01)
-        await controller.shutdown()
     }
-    #endif
 
     // MARK: - Peer Upgrade Transition: HOST_SSH -> Direct PEER_PTY
 
@@ -392,65 +348,6 @@ extension MeshHostSSHAppTests {
 }
 
 // MARK: - Test Doubles
-
-private final class HostSSHRouteAuditBackend: SSHInProcessCoreBackend, @unchecked Sendable {
-    private let lock = NSLock()
-    private var collectorPayloads: [[String: Any]] = []
-    private var sftpPayloads: [[String: Any]] = []
-    private var emittedFirstFrameByHandle: Set<Int64> = []
-    private var stoppedHandles: Set<Int64> = []
-    private var nextHandle: Int64 = 100
-
-    var lastCollectorRequest: [String: Any]? { lock.withLock { collectorPayloads.last } }
-    var lastSFTPRequest: [String: Any]? { lock.withLock { sftpPayloads.last } }
-
-    func initialize(stateDirectory: String) throws {}
-    func meshCall(requestJSON: String) -> String { #"{"ok":true,"statusCode":200,"body":{}}"# }
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
-
-    func startCollector(requestJSON: String) -> Int64 {
-        let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
-        return lock.withLock {
-            collectorPayloads.append(obj)
-            nextHandle += 1
-            return nextHandle
-        }
-    }
-
-    func pollCollector(handle: Int64, timeoutMs: Int32) -> String {
-        let (isStopped, shouldEmit) = lock.withLock { () -> (Bool, Bool) in
-            if stoppedHandles.contains(handle) { return (true, false) }
-            if emittedFirstFrameByHandle.insert(handle).inserted { return (false, true) }
-            return (false, false)
-        }
-        if isStopped {
-            return #"{"state":"stopped"}"#
-        }
-        if shouldEmit {
-            let line = "SM2\t" + #"{"kind":"basic","sequence":0,"uptime":120.5,"bootID":"macos-peer-boot","hostname":"studio-mas","operatingSystem":"macOS 15.7","coreCount":12,"cpuPercent":24.5,"memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"]}"#
-            let resp: [String: Any] = ["state": "streaming", "lines": [line]]
-            if let data = try? JSONSerialization.data(withJSONObject: resp) {
-                return String(decoding: data, as: UTF8.self)
-            }
-        }
-        Thread.sleep(forTimeInterval: 0.02)
-        return #"{"state":"streaming","lines":[]}"#
-    }
-
-    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
-
-    func stopCollector(handle: Int64) {
-        lock.withLock { _ = stoppedHandles.insert(handle) }
-    }
-
-    func execScript(requestJSON: String) -> String { #"{"ok":false,"error":"unused"}"# }
-
-    func openSFTPFD(requestJSON: String) throws -> Int32 {
-        let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
-        lock.withLock { sftpPayloads.append(obj) }
-        throw InProcessSSHError.bridgeError("audit-recorded")
-    }
-}
 
 private final class UpgradeSyncStubMeshIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
     private let lock = NSLock()

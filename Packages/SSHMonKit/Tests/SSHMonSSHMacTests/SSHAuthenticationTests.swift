@@ -195,8 +195,7 @@ final class SSHAuthenticationTests: XCTestCase, @unchecked Sendable {
         }
         XCTAssertEqual(SSHCredentialReference.serverPrefix(first), SSHCredentialReference.serverPrefix(edited))
         XCTAssertNotEqual(SSHCredentialReference.prefix(first), SSHCredentialReference.prefix(edited))
-        let coordinator = SSHCoordinator(helperURL: URL(fileURLWithPath: "/unused-test-helper"), credentialStore: store)
-        try await coordinator.forgetSavedCredentials(configuration: first)
+        try await AirTTYHostCredentialMaintenance.shared.forgetSavedCredentials(configuration: first, credentialStore: store)
         XCTAssertNil(try store.read(reference: firstReference))
         XCTAssertNil(try store.read(reference: editedReference))
         XCTAssertNil(try store.read(reference: legacyReference))

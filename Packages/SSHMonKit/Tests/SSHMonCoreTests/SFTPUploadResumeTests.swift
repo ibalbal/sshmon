@@ -16,11 +16,10 @@ final class SFTPUploadResumeTests: XCTestCase {
         try FileManager.default.setAttributes([.modificationDate: fixedMtime], ofItemAtPath: localURL.path)
 
         let remoteTarget = "/srv/weights/model.bin"
-        let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
         let stagingPath = try SFTPStreamClient.uploadStagingPath(
             for: remoteTarget,
             fileSize: UInt64(totalSize),
-            modifiedAt: attrs[.modificationDate] as? Date
+            modifiedAt: try modificationDate(of: localURL)
         )
         XCTAssertTrue((stagingPath as NSString).lastPathComponent.hasPrefix(".airtty-up-"))
         XCTAssertEqual(SFTPPath.parent(of: stagingPath), "/srv/weights")
@@ -110,11 +109,10 @@ final class SFTPUploadResumeTests: XCTestCase {
             fileSize: UInt64(totalSize),
             modifiedAt: oldMtime
         )
-        let currentAttrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
         let activeStagingPath = try SFTPStreamClient.uploadStagingPath(
             for: remoteTarget,
             fileSize: UInt64(totalSize),
-            modifiedAt: currentAttrs[.modificationDate] as? Date
+            modifiedAt: try modificationDate(of: localURL)
         )
         XCTAssertNotEqual(staleStagingPath, activeStagingPath, "Changed mtime must produce distinct .airtty-up-<sha6>")
 
@@ -261,11 +259,13 @@ final class SFTPUploadResumeTests: XCTestCase {
             fs: fs,
             config: .init(maxWriteLength: 64 * 1024, stallAllWrites: true)
         )
+        let sent = expectation(description: "server received write with no acknowledgement")
+        fs.lock.withLock { fs.onWrite = { sent.fulfill() } }
         let start = Date()
         let uploadTask = Task {
             try await client.uploadFile(localURL: localURL, remotePath: "/srv/small.bin")
         }
-        try await Task.sleep(for: .milliseconds(80))
+        await fulfillment(of: [sent], timeout: 2)
         uploadTask.cancel()
         do {
             try await uploadTask.value
@@ -297,11 +297,10 @@ final class SFTPUploadResumeTests: XCTestCase {
         fs.entries[symlinkTarget] = .init(data: Data(), permissions: 0o120777, isSymlink: true, isDirectory: false)
 
         let normalTarget = "/srv/poisoned.txt"
-        let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
         let stagingForPoisoned = try SFTPStreamClient.uploadStagingPath(
             for: normalTarget,
             fileSize: 5,
-            modifiedAt: attrs[.modificationDate] as? Date
+            modifiedAt: try modificationDate(of: localURL)
         )
         fs.entries[stagingForPoisoned] = .init(data: Data(), permissions: 0o120777, isSymlink: true, isDirectory: false)
 
@@ -329,20 +328,21 @@ final class SFTPUploadResumeTests: XCTestCase {
         let localURL = tmpDir.appendingPathComponent("video.bin")
         try payload.write(to: localURL)
         let remoteTarget = "/srv/video.bin"
-        let attrs = try FileManager.default.attributesOfItem(atPath: localURL.path)
         let stagingPath = try SFTPStreamClient.uploadStagingPath(
             for: remoteTarget,
             fileSize: UInt64(payload.count),
-            modifiedAt: attrs[.modificationDate] as? Date
+            modifiedAt: try modificationDate(of: localURL)
         )
 
         let fs = SFTPUploadMockFS()
         let (client, done) = try await connectMockServer(
             fs: fs,
-            config: .init(maxWriteLength: 64 * 1024, writeDelayMs: 35)
+            config: .init(maxWriteLength: 64 * 1024, stallAllWrites: true)
         )
 
         // 1. Cancel with discardStagingOnCancel: false -> keeps staging file for later resume.
+        let firstWrite = expectation(description: "staging written before cancellation")
+        fs.lock.withLock { fs.onWrite = { firstWrite.fulfill() } }
         let task1 = Task {
             try await client.uploadFile(
                 localURL: localURL,
@@ -351,7 +351,8 @@ final class SFTPUploadResumeTests: XCTestCase {
                 discardStagingOnCancel: false
             )
         }
-        try await waitUntil { fs.lock.withLock { (fs.entries[stagingPath]?.data.count ?? 0) >= 64 * 1024 } }
+        await fulfillment(of: [firstWrite], timeout: 3)
+        XCTAssertGreaterThanOrEqual(fs.lock.withLock { fs.entries[stagingPath]?.data.count ?? 0 }, 64 * 1024)
         task1.cancel()
         do {
             try await task1.value
@@ -365,6 +366,8 @@ final class SFTPUploadResumeTests: XCTestCase {
         try await client.discardUploadStaging(localURL: localURL, remotePath: remoteTarget)
 
         // 3. Cancel with discardStagingOnCancel: true -> removes `.airtty-up-*` immediately.
+        let secondWrite = expectation(description: "staging written before cancellation and discard")
+        fs.lock.withLock { fs.onWrite = { secondWrite.fulfill() } }
         let task2 = Task {
             try await client.uploadFile(
                 localURL: localURL,
@@ -373,7 +376,8 @@ final class SFTPUploadResumeTests: XCTestCase {
                 discardStagingOnCancel: true
             )
         }
-        try await waitUntil { fs.lock.withLock { (fs.entries[stagingPath]?.data.count ?? 0) >= 64 * 1024 } }
+        await fulfillment(of: [secondWrite], timeout: 3)
+        XCTAssertGreaterThanOrEqual(fs.lock.withLock { fs.entries[stagingPath]?.data.count ?? 0 }, 64 * 1024)
         task2.cancel()
         do {
             try await task2.value
@@ -395,11 +399,10 @@ final class SFTPUploadResumeTests: XCTestCase {
         let completePayload = makeDeterministicPayload(size: 16 * 1024, seed: 88)
         let completeURL = tmpDir.appendingPathComponent("already.bin")
         try completePayload.write(to: completeURL)
-        let completeAttrs = try FileManager.default.attributesOfItem(atPath: completeURL.path)
         let completeStaging = try SFTPStreamClient.uploadStagingPath(
             for: "/srv/already.bin",
             fileSize: UInt64(completePayload.count),
-            modifiedAt: completeAttrs[.modificationDate] as? Date
+            modifiedAt: try modificationDate(of: completeURL)
         )
 
         let fs = SFTPUploadMockFS()
@@ -438,12 +441,10 @@ final class SFTPUploadResumeTests: XCTestCase {
         return data
     }
 
-    private func waitUntil(timeoutSeconds: Double = 3.0, condition: () -> Bool) async throws {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while !condition() && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        XCTAssertTrue(condition(), "Timed out waiting for condition")
+    private func modificationDate(of source: URL) throws -> Date {
+        let opened = try SFTPStreamClient.openVerifiedLocalUploadSource(at: source)
+        try opened.handle.close()
+        return opened.modifiedAt
     }
 
     private func connectMockServer(
@@ -464,7 +465,7 @@ final class SFTPUploadResumeTests: XCTestCase {
             }
             SFTPUploadMockFS.runServer(fd: serverFD, fs: fs, config: config)
         }
-        let client = try await SFTPStreamClient.connect(socketFD: clientFD)
+        let client = try await SFTPSocketPairHandle.connect(owning: clientFD)
         return (client, done)
     }
 }

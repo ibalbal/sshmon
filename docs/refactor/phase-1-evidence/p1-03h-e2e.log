@@ -1,0 +1,40 @@
+scripts/e2e/conn-smoke.sh is absent. Using scripts/e2e/selftest.sh and the local SSH fixture behind scripts/e2e/lib/conn.sh.
+
+=== HEAD baseline with the same four-stream test (expected failure) ===
+$ go test -count=1 -run ^TestConnScripts$/^shared-password-transport$ -v ./internal/testkit/e2e
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:126: concurrent PTY, SFTP, monitor, exec via real netd on Unix socket: TCP dials=2, SSH password callbacks=2, SSE password prompts=2
+    conn_shared_transport_test.go:128: expected one TCP connection, one SSH authentication, and one password prompt
+--- FAIL: TestConnScripts (0.06s)
+    --- FAIL: TestConnScripts/shared-password-transport (0.03s)
+FAIL
+FAIL	sshmon/mesh/internal/testkit/e2e	0.589s
+FAIL
+baseline_exit=1
+
+=== Final working tree ===
+
+$ bash scripts/e2e/selftest.sh
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":1,"bypassTUN":false,"observedAt":"2026-12-10T07:26:02.609468Z"}
+        airtty-e2e-cdf018a6cfa74923abbc5805cb074f51
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: FIDO2/sk-key
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-10T07:26:02.984105Z"}
+        airtty-e2e-1914ec8fb74b447f9917b8a96ed9938a
+        PASS
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:126: concurrent PTY, SFTP, monitor, exec via real netd on Unix socket: TCP dials=1, SSH password callbacks=1, SSE password prompts=1
+--- PASS: TestConnScripts (0.58s)
+    --- PASS: TestConnScripts/direct (0.08s)
+    --- PASS: TestConnScripts/openssh (0.38s)
+    --- PASS: TestConnScripts/shared-password-transport (0.07s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	0.828s
+PASS
+exit=0

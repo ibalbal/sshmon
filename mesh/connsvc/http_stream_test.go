@@ -3,6 +3,7 @@ package connsvc
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,7 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
+
 	"sshmon/mesh/conn"
+	"sshmon/mesh/conn/bypass"
+	"sshmon/mesh/proto"
+	"sshmon/mesh/sshcore"
 )
 
 type bufferedTestStream struct {
@@ -123,31 +130,103 @@ func TestHTTPStreamTicketRequiresOpenSSH(t *testing.T) {
 	}
 }
 
-func TestHTTPStreamTicketsSelectPoolLanes(t *testing.T) {
-	s := newHTTPContractService(t, Hooks{})
-	target := conn.Target{Host: "192.0.2.1", Username: "lanes"}
-	for _, test := range []struct {
-		kind conn.StreamKind
-		lane conn.Lane
-	}{
-		{conn.StreamKindPTY, conn.LaneInteractive},
-		{conn.StreamKindExec, conn.LaneBulk},
-		{conn.StreamKindMonitor, conn.LaneBulk},
-		{conn.StreamKindSFTP, conn.LaneBulk},
-	} {
-		t.Run(string(test.kind), func(t *testing.T) {
-			req := conn.TicketRequest{Kind: test.kind, Target: target}
-			if test.kind == conn.StreamKindExec {
-				req.Exec = &conn.ExecTicketOptions{Command: "true"}
+func TestHTTPStreamTicketsShareSSHConnection(t *testing.T) {
+	const password = "shared-connection-password"
+	var dials, authentications atomic.Int32
+	addr, key, _ := startAuxiliarySSHServerWithConfig(t, &ssh.ServerConfig{
+		PasswordCallback: func(_ ssh.ConnMetadata, supplied []byte) (*ssh.Permissions, error) {
+			authentications.Add(1)
+			if string(supplied) != password {
+				return nil, errors.New("fixture password rejected")
 			}
-			ticket := issueStreamTicket(t, s, req)
-			issued, err := s.consume(ticket.Ticket, test.kind)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if issued.lane != test.lane {
-				t.Fatalf("ticket lane = %q, want %q", issued.lane, test.lane)
-			}
-		})
+			return nil, nil
+		},
+	}, serveAuxiliarySSHChannel)
+	s := newHTTPContractService(t, Hooks{
+		Caps: conn.PlatformCaps{BypassTUN: true},
+		DialTCP: func(ctx context.Context, network, _ string, _ bypass.DialOptions) (net.Conn, bypass.Bound, error) {
+			dials.Add(1)
+			var dialer net.Dialer
+			wire, err := dialer.DialContext(ctx, network, addr)
+			return wire, bypass.Bound{Index: 1, Name: "en0"}, err
+		},
+	})
+	target := conn.Target{
+		Host: "fixture.example", Port: 22, Username: "fixture", AuthMethod: "password", BypassOverride: proto.BypassOn,
 	}
+	if err := s.trust.Accept(target.Host, target.Port, key, false); err != nil {
+		t.Fatal(err)
+	}
+	events := subscribeStreamEvents(t, s)
+	requests := []conn.TicketRequest{
+		{Kind: conn.StreamKindPTY, Target: target},
+		{Kind: conn.StreamKindSFTP, Target: target},
+		{Kind: conn.StreamKindMonitor, Target: target, Monitor: &conn.MonitorTicketOptions{BasicScript: "monitor basic"}},
+		{Kind: conn.StreamKindExec, Target: target, Exec: &conn.ExecTicketOptions{Command: "exec held open"}},
+	}
+	streams := make(map[conn.StreamKind]net.Conn, len(requests))
+	sessions := make(map[string]conn.StreamKind, len(requests))
+	// Upgrade all streams while the shared SSH handshake is waiting for a password.
+	for _, req := range requests {
+		ticket := issueStreamTicket(t, s, req)
+		sessions[ticket.SessionID] = req.Kind
+		streams[req.Kind] = openTestStream(t, s, req.Kind, ticket.Ticket)
+	}
+
+	connected := make(map[string]bool, len(requests))
+	var prompts int
+	for len(connected) < len(requests) {
+		event := events.next(t)
+		switch event.kind {
+		case conn.SSEEventPrompt:
+			prompt := decodeHTTPContract[conn.Prompt](t, event.data)
+			prompts++
+			if prompts != 1 || prompt.Kind != sshcore.PromptPassword || sessions[prompt.SessionID] == "" {
+				t.Fatalf("unexpected SSH prompt %d: %s for session %s", prompts, prompt.Kind, prompt.SessionID)
+			}
+			response := requestHTTP(t, s, http.MethodPost, "prompts/"+url.PathEscape(prompt.PromptID), marshalHTTPFixture(t, conn.PromptRespondRequest{Accepted: true, Secret: password}))
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("prompt response = HTTP %d: %s", response.Code, response.Body)
+			}
+		case conn.SSEEventState:
+			state := decodeHTTPContract[conn.StateEvent](t, event.data)
+			if state.State == conn.SessionStateFailed || state.State == conn.SessionStateClosed {
+				t.Fatalf("stream %s finished during shared open: %+v", sessions[state.SessionID], state)
+			}
+			if state.State == conn.SessionStateConnected && sessions[state.SessionID] != "" {
+				connected[state.SessionID] = true
+			}
+		}
+	}
+
+	var shared *ssh.Client
+	for id, kind := range sessions {
+		_, pc := s.sessionSSH(id)
+		if pc == nil || pc.Client() == nil || shared != nil && shared != pc.Client() {
+			t.Fatalf("stream %s did not use the shared SSH client", kind)
+		}
+		shared = pc.Client()
+	}
+	if count := s.pool.ActiveCount(); count != 1 || dials.Load() != 1 || authentications.Load() != 1 || prompts != 1 {
+		t.Fatalf("pool entries=%d, dials=%d, authentications=%d, prompts=%d, want one each", count, dials.Load(), authentications.Load(), prompts)
+	}
+
+	readSSHPTYStart(t, streams[conn.StreamKindPTY])
+	fileWire := streams[conn.StreamKindSFTP]
+	client, err := sftp.NewClientPipe(fileWire, fileWire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	monitor := bufio.NewReader(streams[conn.StreamKindMonitor])
+	readMonitorTestLine(t, monitor) // Initial route.
+	if got := string(readMonitorTestLine(t, monitor)); got != `{"kind":"basic"}` {
+		t.Fatalf("monitor sample = %s", got)
+	}
+	exec := streams[conn.StreamKindExec]
+	readStreamFrame(t, exec, conn.ExecFrameRoute)
+	if got := string(readStreamFrame(t, exec, conn.ExecFrameStdout)); got != "exec held open\n" {
+		t.Fatalf("exec output = %q", got)
+	}
+	t.Logf("PTY, SFTP, monitor and exec shared one pooled SSH client (dials=%d, authentications=%d, prompts=%d)", dials.Load(), authentications.Load(), prompts)
 }

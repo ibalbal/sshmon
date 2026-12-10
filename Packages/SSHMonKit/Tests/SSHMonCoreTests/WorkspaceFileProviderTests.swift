@@ -203,7 +203,7 @@ final class WorkspaceFileProviderTests: XCTestCase {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         defer { _ = Darwin.close(fds[1]) }
-        let client = try SFTPStreamClient(socketFD: fds[0])
+        let client = SFTPStreamClient(handle: try SFTPSocketPairHandle(owning: fds[0]))
         defer { client.close() }
 
         let meshProvider = SFTPWorkspaceFileProvider.meshPeerSFTP(
@@ -256,7 +256,7 @@ final class WorkspaceFileProviderTests: XCTestCase {
             defer { _ = Darwin.close(serverFD); done.fulfill() }
             SFTPUploadMockFS.runServer(fd: serverFD, fs: fs, config: .init(advertisePosixRename: false))
         }
-        let client = try await SFTPStreamClient.connect(socketFD: clientFD)
+        let client = try await SFTPSocketPairHandle.connect(owning: clientFD)
         let provider = SFTPWorkspaceFileProvider.remoteSFTP(
             hostID: UUID(),
             rootPath: root,

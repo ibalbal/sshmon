@@ -54,20 +54,14 @@ final class AirTTYNetdKillTests: XCTestCase {
         let oldEpoch = try await daemonEpoch(in: service)
 
         let local = terminal(ServerDefinition(id: WorkbenchNodeItem.localMacNodeID, name: "Test Mac"), service: service)
-        let ssh = terminal(ServerDefinition(host: "127.0.0.1", port: endpoint.port, username: "fixture"), service: service)
+        let ssh = terminal(loopbackServer(endpoint), service: service)
         defer {
             local.stop()
             ssh.stop()
         }
         try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
         local.start()
-        ssh.connectionDriver.open(
-            AirTTYTarget(
-                serverID: ssh.server.id.uuidString, host: "127.0.0.1", port: endpoint.port, username: "fixture",
-                authMethod: "password", password: "loopback-fixture-password", identityAgent: "none", bypassOverride: .off
-            ),
-            size: ssh.currentPTYSize, for: ssh
-        )
+        try ssh.connectionDriver.open(loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh)
         try await waitForAirTTYTerminalState("both real sessions connected") { local.status == .connected && ssh.status == .connected }
         let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
         let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
@@ -133,6 +127,100 @@ final class AirTTYNetdKillTests: XCTestCase {
         print("P1-05b-r2 SIGKILL netd \(oldPID) -> \(newPID), epoch \(oldEpoch) -> \(newEpoch): "
               + "local and direct SSH reopened with retained output and replacement notice; "
               + "local discarded \(staleInput.count) queued bytes; direct had no resumable input queue")
+    }
+
+    func testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested() async throws {
+        guard let fixturePath = ProcessInfo.processInfo.environment["AIRTTY_NETD_KILL_FIXTURE_DIR"] else {
+            throw XCTSkip("Set AIRTTY_NETD_KILL_FIXTURE_DIR to run real-netd SFTP and monitoring.")
+        }
+        let fixtures = URL(fileURLWithPath: fixturePath, isDirectory: true)
+        let netd = fixtures.appendingPathComponent("sshmon-netd")
+        let scratch = URL(fileURLWithPath: "/tmp/airtty-streams-\(UUID().uuidString.prefix(12))", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let process = Process()
+        defer { if process.isRunning { process.terminate() } }
+        let endpoint = try await startSSH(process, executable: fixtures.appendingPathComponent("connection-ssh"), in: scratch)
+
+        let defaultsName = "com.airtty.tests.netd-streams.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let daemon = MeshDaemonController(
+            isDemo: false,
+            customSocketPath: scratch.appendingPathComponent("netd.sock").path,
+            customStateDirectory: scratch.appendingPathComponent("state", isDirectory: true),
+            defaults: defaults,
+            netdURLProvider: { netd }
+        )
+        defer { daemon.shutdown(stopBackgroundDaemon: true) }
+        let service = ConnectionClient(transport: UnixSocketTransport(
+            socketPath: daemon.controlSocketPath, stateDirectory: daemon.stateDirectory.path
+        ))
+        daemon.startObservingDaemonLink { await service.events.updates() }
+        _ = try await daemonEpoch(in: service)
+        try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
+        let target = try loopbackTarget(loopbackServer(endpoint))
+
+        let handle = try await service.openSFTP(target, interactive: false)
+        let sftp = SFTPStreamClient(handle: handle)
+        defer { sftp.close() }
+        try await sftp.performHandshake()
+        let root = try await sftp.realPath(".")
+        let initial = try await sftp.listDirectory(root)
+        XCTAssertTrue(initial.isEmpty)
+        let remoteDirectory = SFTPPath.join(root, "uploads")
+        try await sftp.makeDirectory(remoteDirectory)
+        let directories = try await sftp.listDirectory(root)
+        XCTAssertEqual(directories.map(\.name), ["uploads"])
+        XCTAssertTrue(directories.first?.navigatesAsDirectory == true)
+        let data = Data((0..<196_608).map { UInt8(truncatingIfNeeded: $0) })
+        let source = scratch.appendingPathComponent("source.bin")
+        let destination = scratch.appendingPathComponent("download.bin")
+        let remote = SFTPPath.join(remoteDirectory, "roundtrip.bin")
+        try data.write(to: source)
+        try await sftp.uploadFile(localURL: source, remotePath: remote)
+        let uploaded = try await sftp.listDirectory(remoteDirectory)
+        XCTAssertEqual(uploaded.map(\.name), ["roundtrip.bin"])
+        XCTAssertEqual(uploaded.first?.size, UInt64(data.count))
+        try await sftp.downloadFile(remotePath: remote, expectedSize: UInt64(data.count), localURL: destination)
+        XCTAssertEqual(try Data(contentsOf: destination), data)
+
+        let monitor = try await service.openMonitor(
+            target, options: AirTTYMonitorOptions(basicScript: "airtty fixture monitor"), interactive: false
+        )
+        let line: String
+        do {
+            var lines = monitor.lines.makeAsyncIterator()
+            let first = try await lines.next()
+            line = try XCTUnwrap(first)
+            await monitor.close()
+            let end = try await lines.next()
+            XCTAssertNil(end)
+        } catch {
+            await monitor.close()
+            throw error
+        }
+        var decoder = LinuxFrameDecoder()
+        var processor = LinuxMetricsProcessor()
+        let frames = try decoder.append(Data((line + "\n").utf8))
+        let snapshot = try XCTUnwrap(frames.compactMap { processor.process($0, slowHibernated: true) }.first)
+        XCTAssertEqual(snapshot.host?.hostname, "loopback-fixture")
+        XCTAssertEqual(snapshot.cpu?.overallPercent, 17)
+        print("P1-05 5c-1 real netd: SFTP list/upload/download matched \(data.count) bytes; monitor parsed loopback-fixture.")
+    }
+
+    private func loopbackServer(_ endpoint: SSHEndpoint) -> ServerDefinition {
+        ServerDefinition(
+            host: "127.0.0.1", port: endpoint.port, username: "fixture", authentication: .password,
+            identityAgent: "none", usesSSHConfig: false, tunBypassPolicy: .allowTUN
+        )
+    }
+
+    private func loopbackTarget(_ server: ServerDefinition) throws -> AirTTYTarget {
+        let configuration = server.sshConfiguration(useSavedCredentials: false, allowsAuthenticationInteraction: false)
+        return try configuration.connectionTarget { _ in
+            AirTTYConnectionCredentials(password: "loopback-fixture-password", identityAgent: "none")
+        }
     }
 
     private func daemonEpoch(in service: ConnectionClient, after previous: String? = nil) async throws -> String {

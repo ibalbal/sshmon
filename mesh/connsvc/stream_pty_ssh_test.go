@@ -280,8 +280,8 @@ func newPTYStreamService(t *testing.T, backend func() *ptySSHFixture) (*Service,
 	t.Helper()
 	svc := newHTTPContractService(t, Hooks{Caps: conn.PlatformCaps{BypassTUN: true}, DialTCP: func(ctx context.Context, _, _ string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error) {
 		var d net.Dialer
-		if !opts.Interactive || !opts.Bypass {
-			return nil, bypass.Bound{}, errors.New("interactive lane and socket bypass expected")
+		if !opts.SSHTransport || !opts.Bypass {
+			return nil, bypass.Bound{}, errors.New("SSH transport and socket bypass expected")
 		}
 		wire, err := d.DialContext(ctx, "tcp", backend().addr)
 		return wire, bypass.Bound{Index: 1, Name: "en0"}, err

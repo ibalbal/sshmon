@@ -4,7 +4,7 @@ import XCTest
 @testable import SSHMonCore
 
 final class SFTPSocketNoSigPipeTests: XCTestCase {
-    func testSocketFDInitRejectsPeerClosedSocketWithoutLeakingFD() throws {
+    func testSocketTransportRejectsPeerClosedSocketWithoutLeakingFD() throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let clientFD = fds[0]
@@ -12,18 +12,18 @@ final class SFTPSocketNoSigPipeTests: XCTestCase {
         _ = Darwin.close(peerFD)
 
         do {
-            let client = try SFTPStreamClient(socketFD: clientFD)
-            // If kernel accepted SO_NOSIGPIPE prior to peer teardown finishing, close cleanly.
-            client.close()
-        } catch let error as SFTPError {
-            XCTAssertEqual(error, .disconnected)
-            // Descriptor ownership was consumed and closed by init(socketFD:)
+            let stream = try FileDescriptorStream(owning: clientFD)
+            // The kernel may accept SO_NOSIGPIPE before peer teardown finishes.
+            stream.close()
+        } catch let error as AirTTYSocketError {
+            XCTAssertEqual(error, .unavailable)
+            // The transport takes ownership even when configuration fails.
             XCTAssertEqual(Darwin.fcntl(clientFD, F_GETFD), -1)
             XCTAssertEqual(errno, EBADF)
         }
     }
 
-    func testSocketFDInitRejectsShutdownSocketAndClosesFD() throws {
+    func testSocketTransportRejectsShutdownSocketAndClosesFD() throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let clientFD = fds[0]
@@ -32,29 +32,25 @@ final class SFTPSocketNoSigPipeTests: XCTestCase {
         XCTAssertEqual(Darwin.shutdown(clientFD, SHUT_RDWR), 0)
 
         do {
-            _ = try SFTPStreamClient(socketFD: clientFD)
-            XCTFail("Expected SFTPError.disconnected for shut-down AF_UNIX socket")
-        } catch let error as SFTPError {
-            XCTAssertEqual(error, .disconnected)
+            _ = try FileDescriptorStream(owning: clientFD)
+            XCTFail("Expected socket transport to reject shut-down AF_UNIX socket")
+        } catch let error as AirTTYSocketError {
+            XCTAssertEqual(error, .unavailable)
             XCTAssertEqual(Darwin.fcntl(clientFD, F_GETFD), -1)
             XCTAssertEqual(errno, EBADF)
         }
     }
 
-    func testHandleInitRefusesWritesToShutdownSocketWithoutSigPipe() async throws {
+    func testHandleBackedHandshakeOnShutdownSocketEndsWithoutSigPipe() async throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
         let clientFD = fds[0]
         let peerFD = fds[1]
         defer { _ = Darwin.close(peerFD) }
+        let handle = try SFTPSocketPairHandle(owning: clientFD)
         XCTAssertEqual(Darwin.shutdown(clientFD, SHUT_RDWR), 0)
 
-        let writeFD = Darwin.dup(clientFD)
-        XCTAssertGreaterThanOrEqual(writeFD, 0)
-        let client = SFTPStreamClient(
-            writeHandle: FileHandle(fileDescriptor: writeFD, closeOnDealloc: true),
-            readHandle: FileHandle(fileDescriptor: clientFD, closeOnDealloc: true)
-        )
+        let client = SFTPStreamClient(handle: handle)
         defer { client.close() }
 
         do {

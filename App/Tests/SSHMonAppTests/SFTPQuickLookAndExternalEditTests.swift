@@ -17,7 +17,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         )
 
         let demoSession = SSHSFTPSession(
-            server: testServer, isDemo: true, presenter: AuthenticationPresenter()
+            server: testServer, isDemo: true
         )
         demoSession.activate()
         XCTAssertFalse(demoSession.isPreventingSystemSleep)
@@ -32,9 +32,9 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         XCTAssertFalse(demoSession.isPreventingSystemSleep)
         demoSession.stop()
 
-        let mockServer = ControllablePipeSFTPServer()
+        let mockServer = ControllableSocketSFTPServer()
         mockServer.setHoldDataTransfers(true)
-        let client = mockServer.startClient()
+        let client = try mockServer.startClient()
         defer {
             client.close()
             mockServer.stop()
@@ -42,7 +42,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         try await client.performHandshake()
 
         let session = SSHSFTPSession(
-            server: testServer, isDemo: false, presenter: AuthenticationPresenter()
+            server: testServer, isDemo: false
         )
         await session.attachConnectedClientForTesting(client, currentDirectory: "/remote")
         XCTAssertFalse(session.isPreventingSystemSleep)
@@ -86,6 +86,42 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         XCTAssertFalse(session.isPreventingSystemSleep, "Sleep assertion must release immediately when session.stop() is called")
     }
 
+    @MainActor
+    func testStreamDenialStopsRunningAndQueuedTransfers() async throws {
+        let error = AirTTYConnError(
+            code: .policyDenied, message: "revoked", stage: .channel, reason: .revoked
+        )
+        let mockServer = ControllableSocketSFTPServer()
+        mockServer.setHoldDataTransfers(true)
+        let client = try mockServer.startClient(endError: error)
+        let session = SSHSFTPSession(server: ServerDefinition(host: "fixture"), isDemo: false)
+        defer {
+            session.stop()
+            mockServer.stop()
+        }
+        try await client.performHandshake()
+        await session.attachConnectedClientForTesting(client)
+
+        let entry = SFTPDirectoryEntry(name: "held.bin", path: "/held.bin", kind: .regularFile, size: 1_024)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for index in 0..<3 {
+            session.downloadSingleEntry(entry, toExactLocalURL: directory.appendingPathComponent("download-\(index)"))
+        }
+        XCTAssertEqual(session.transfers.filter(\.isRunning).count, 2)
+        XCTAssertEqual(session.transfers.filter { $0.state == .queued }.count, 1)
+
+        let endObserver = try XCTUnwrap(session.endObserver)
+        mockServer.endStream()
+        await endObserver.value
+
+        XCTAssertEqual(session.status, .failed)
+        XCTAssertFalse(session.canReconnect)
+        XCTAssertFalse(session.isPreventingSystemSleep)
+        XCTAssertEqual(session.errorMessage, error.connectionPresentationMessage)
+        XCTAssertEqual(session.transfers.map(\.state), Array(repeating: .failed(session.errorMessage), count: 3))
+    }
+
     // MARK: - 2. Native Quick Look Staging, 0700 Permissions, >64 MB Guard & Cleanup
 
     @MainActor
@@ -94,7 +130,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
             id: UUID(), name: "prod-ql", host: "10.0.0.12", port: 22, username: "deploy"
         )
         let session = SSHSFTPSession(
-            server: server, isDemo: true, presenter: AuthenticationPresenter()
+            server: server, isDemo: true
         )
         session.activate()
         session.navigate(to: "/home/deploy")
@@ -189,13 +225,12 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
     }
 }
 
-private final class ControllablePipeSFTPServer: @unchecked Sendable {
+private final class ControllableSocketSFTPServer: @unchecked Sendable {
     private let lock = NSLock()
     private var holdDataTransfers = false
     private var heldReplies: [() -> Void] = []
     private var stopped = false
-    private var serverReadHandle: FileHandle?
-    private var serverWriteHandle: FileHandle?
+    private var peer: FileHandle?
 
     func setHoldDataTransfers(_ hold: Bool) {
         let pendingToRelease: [() -> Void] = lock.withLock {
@@ -208,42 +243,42 @@ private final class ControllablePipeSFTPServer: @unchecked Sendable {
         for reply in pendingToRelease { reply() }
     }
 
-    func startClient() -> SSHSFTPClient {
-        let clientToServer = Pipe()
-        let serverToClient = Pipe()
-        let sRead = clientToServer.fileHandleForReading
-        let sWrite = serverToClient.fileHandleForWriting
-        _ = fcntl(sWrite.fileDescriptor, F_SETNOSIGPIPE, 1)
-        lock.withLock { serverReadHandle = sRead; serverWriteHandle = sWrite }
-
+    func startClient(endError: AirTTYConnError? = nil) throws -> SFTPStreamClient {
+        let (client, server) = try makeAppTestSFTPSocketPair(endError: endError)
+        lock.withLock { peer = server }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            self?.serveLoop(readHandle: sRead, writeHandle: sWrite)
+            self?.serveLoop(peer: server)
         }
-        return SSHSFTPClient(
-            writeHandle: clientToServer.fileHandleForWriting,
-            readHandle: serverToClient.fileHandleForReading
-        )
+        return SFTPStreamClient(handle: client)
+    }
+
+    func endStream() {
+        lock.withLock {
+            if let peer {
+                _ = Darwin.shutdown(peer.fileDescriptor, SHUT_WR)
+            }
+        }
     }
 
     func stop() {
-        let (r, w, pending) = lock.withLock { () -> (FileHandle?, FileHandle?, [() -> Void]) in
+        lock.withLock {
             stopped = true
-            let copy = heldReplies
             heldReplies.removeAll()
-            return (serverReadHandle, serverWriteHandle, copy)
+            if let peer {
+                _ = Darwin.shutdown(peer.fileDescriptor, SHUT_RDWR)
+                self.peer = nil
+            }
         }
-        for item in pending { item() }
-        try? r?.close()
-        try? w?.close()
     }
 
-    private func serveLoop(readHandle: FileHandle, writeHandle: FileHandle) {
+    private func serveLoop(peer: FileHandle) {
         var buffer = Data()
-        while true {
-            if lock.withLock({ stopped }) { break }
-            let chunk = readHandle.availableData
-            guard !chunk.isEmpty else { break }
-            buffer.append(chunk)
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while !lock.withLock({ stopped }) {
+            let count = Darwin.recv(peer.fileDescriptor, &chunk, chunk.count, 0)
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { return }
+            buffer.append(contentsOf: chunk.prefix(count))
             while buffer.count >= 5 {
                 let b0 = UInt32(buffer[buffer.startIndex])
                 let b1 = UInt32(buffer[buffer.startIndex + 1])
@@ -254,7 +289,7 @@ private final class ControllablePipeSFTPServer: @unchecked Sendable {
                 let typeByte = buffer[buffer.startIndex + 4]
                 let payload = Data(buffer[(buffer.startIndex + 5)..<(buffer.startIndex + 4 + packetLen)])
                 buffer.removeSubrange(buffer.startIndex..<(buffer.startIndex + 4 + packetLen))
-                handlePacket(type: typeByte, payload: payload, writeHandle: writeHandle)
+                handlePacket(type: typeByte, payload: payload, writeHandle: peer)
             }
         }
     }

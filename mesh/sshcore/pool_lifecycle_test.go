@@ -42,11 +42,11 @@ func TestPoolEvictIdleOnlyEvictsUnreferenced(t *testing.T) {
 
 	opts := DialOptions{Transport: tcpTransport(vnet.Dial), HostKeyCallback: acceptAnyHostKey}
 	base := ConnectionRequest{ServerID: "srv-evict", Host: host, Port: port, Username: "ops", AuthMethod: "password", Password: "pw"}
-	bulk, other := base, base
-	bulk.PoolLane, other.ServerID = PoolLaneBulk, "srv-other"
+	active, other := base, base
+	active.Passphrase, other.Passphrase, other.ServerID = "active", "other", "srv-other"
 
 	pcIdle := mustAcquire(t, pool, base, opts)
-	pcActive := mustAcquire(t, pool, bulk, opts)
+	pcActive := mustAcquire(t, pool, active, opts)
 	pcOther := mustAcquire(t, pool, other, opts)
 	pcIdle.Release()
 	pcOther.Release()
@@ -90,9 +90,9 @@ func TestPoolMaxConcurrentHandshakesPerServer(t *testing.T) {
 	pool := NewPool()
 	defer pool.Close()
 	base := ConnectionRequest{ServerID: "srv-sem", Host: host, Port: port, Username: "ops", AuthMethod: "password", Password: "pw"}
-	rBulk, rAlt, rWait := base, base, base
-	rBulk.PoolLane, rAlt.KnownHostsPath, rWait.KnownHostsPath = PoolLaneBulk, "/tmp/fp3", "/tmp/fp4"
-	reqs := []ConnectionRequest{base, rBulk, rAlt}
+	rSecond, rAlt, rWait := base, base, base
+	rSecond.Passphrase, rAlt.Passphrase, rWait.Passphrase = "second", "third", "fourth"
+	reqs := []ConnectionRequest{base, rSecond, rAlt}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

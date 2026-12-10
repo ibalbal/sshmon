@@ -278,122 +278,46 @@ final class SFTPStagingAndAutoReconnectTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: editManager.sessionStagingDirectoryURL.path))
     }
 
-    // MARK: - 4. SFTP External Edit Auto-Reconnect on Idle Disconnect & Broken Pipe Retry
-
     @MainActor
-    func testExternalEditAutoReconnectsOnIdleDisconnectAndBrokenPipeSingleRetry() async throws {
-        _ = NSApplication.shared
-        let tempDir = URL(fileURLWithPath: "/tmp/sm-sftp-autoreconn-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let suiteName = "com.sshmon.tests.sftp.autoreconn.\(UUID().uuidString)"
-        let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { testDefaults.removePersistentDomain(forName: suiteName) }
-
-        let server = ServerDefinition(
-            name: "prod-sftp",
-            host: "10.0.0.21",
-            username: "deploy",
-            authentication: .agent,
-            usesSSHConfig: false
+    func testExternalEditSurfacesDisconnectWithoutReopeningOrRetrying() async throws {
+        let service = FakeConnectionService()
+        let session = SSHSFTPSession(
+            server: ServerDefinition(host: "fixture", username: "deploy"),
+            isDemo: false, connectionService: service
         )
-        let model = AppModel(
-            isDemo: false,
-            sharedDirectory: tempDir,
-            autoLaunchMeshDaemon: false,
-            customDefaults: testDefaults,
-            initialServers: [server]
-        )
-        let workspace = WorkspaceWindowController(model: model, initialHostID: server.id)
-        workspace.openSFTP(for: server.id, focus: false)
-        let session = try XCTUnwrap(workspace.sftpSession)
-        session.stop()
+        defer { session.stop() }
 
-        let transport1 = MockExternalSyncTransport(initialRemoteContent: "NODE_ENV=production\n")
-        var queuedReconnectTransports: [MockExternalSyncTransport] = []
-        var reconnectCount = 0
-
-        session.externalSyncTransportConnectOverride = {
-            reconnectCount += 1
-            guard !queuedReconnectTransports.isEmpty else {
-                throw SFTPError.disconnected
-            }
-            return queuedReconnectTransports.removeFirst()
-        }
-        session.attachTestingExternalSyncTransport(transport1, currentDirectory: "/home/deploy/app")
-
+        let transport = MockExternalSyncTransport(initialRemoteContent: "NODE_ENV=production\n")
+        session.attachTestingExternalSyncTransport(transport, currentDirectory: "/home/deploy")
         let entry = SFTPDirectoryEntry(
-            name: ".env.production",
-            path: "/home/deploy/app/.env.production",
-            kind: .regularFile,
-            size: 20,
-            permissions: 0o100600,
-            modifiedAt: Date()
+            name: ".env", path: "/home/deploy/.env", kind: .regularFile,
+            size: 20, permissions: 0o100600
         )
-        let openedItem = await session.openInExternalEditor(entry, launchApplication: false)
-        let item = try XCTUnwrap(openedItem)
-        let ownerURL = session.externalEditManager.sessionStagingDirectoryURL
-            .appendingPathComponent(SSHOrphanSweeper.ownerFileName)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: ownerURL.path))
+        let opened = await session.openInExternalEditor(entry, launchApplication: false)
+        let item = try XCTUnwrap(opened)
+        let updated = Data("NODE_ENV=production\nWORKERS=8\n".utf8)
+        try updated.write(to: item.localURL, options: .atomic)
+        transport.failNextUploadWithBrokenPipe = true
 
-        // 1. Idle SFTP disconnect while external editor is open -> saving auto-reconnects and uploads cleanly.
-        transport1.isConnected = false
-        let transport2 = MockExternalSyncTransport()
-        queuedReconnectTransports.append(transport2)
-
-        try Data("NODE_ENV=production\nWORKERS=8\n".utf8).write(to: item.localURL, options: .atomic)
-        for _ in 0..<80 {
-            if session.activeExternalEdits.first?.syncedCount == 1 { break }
-            try await Task.sleep(for: .milliseconds(25))
+        do {
+            try await session.uploadExternallyEditedFile(entry, localURL: item.localURL, byteCount: UInt64(updated.count))
+            XCTFail("Expected the broken pipe to be surfaced")
+        } catch let error as SFTPError {
+            XCTAssertEqual(error, .localFileError("Broken pipe while streaming SFTP write"))
         }
-        XCTAssertEqual(reconnectCount, 1)
-        XCTAssertEqual(session.status, .connected)
-        XCTAssertEqual(session.activeExternalEdits.first?.syncedCount, 1)
-        XCTAssertNil(session.activeExternalEdits.first?.lastError)
-        XCTAssertEqual(transport2.uploadedStrings, ["NODE_ENV=production\nWORKERS=8\n"])
-        XCTAssertEqual(transport2.appliedPermissions, [0o600])
 
-        // 2. Active transport pipe breaks right on write() -> stops broken client, reconnects ONCE, and retries upload.
-        transport2.failNextUploadWithBrokenPipe = true
-        let transport3 = MockExternalSyncTransport()
-        queuedReconnectTransports.append(transport3)
-
-        try Data("NODE_ENV=production\nWORKERS=16\n".utf8).write(to: item.localURL, options: .atomic)
-        for _ in 0..<80 {
-            if session.activeExternalEdits.first?.syncedCount == 2 { break }
-            try await Task.sleep(for: .milliseconds(25))
+        do {
+            try await session.uploadExternallyEditedFile(entry, localURL: item.localURL, byteCount: UInt64(updated.count))
+            XCTFail("Expected the missing live transport to be surfaced")
+        } catch let error as SFTPError {
+            XCTAssertEqual(error, .disconnected)
         }
-        XCTAssertEqual(transport2.uploadAttempts, 2, "transport2 must see the failed broken-pipe write attempt")
-        XCTAssertGreaterThanOrEqual(transport2.closeCount, 1, "Broken transport must be closed before reconnecting")
-        XCTAssertEqual(reconnectCount, 2, "Must reconnect exactly once to recover from broken pipe")
-        XCTAssertEqual(session.activeExternalEdits.first?.syncedCount, 2)
-        XCTAssertNil(session.activeExternalEdits.first?.lastError)
-        XCTAssertEqual(transport3.uploadedStrings, ["NODE_ENV=production\nWORKERS=16\n"])
-
-        // 3. Bounded retry: if both initial write and reconnected retry break, reconnects only once (no infinite loop).
-        transport3.failNextUploadWithBrokenPipe = true
-        let transport4 = MockExternalSyncTransport()
-        transport4.failNextUploadWithBrokenPipe = true
-        queuedReconnectTransports.append(transport4)
-
-        try Data("NODE_ENV=production\nWORKERS=32\n".utf8).write(to: item.localURL, options: .atomic)
-        for _ in 0..<80 {
-            if let active = session.activeExternalEdits.first,
-               !active.isSyncing,
-               active.lastError != nil {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        XCTAssertEqual(reconnectCount, 3, "Must only attempt one reconnect per save, never looping endlessly")
-        XCTAssertEqual(session.activeExternalEdits.first?.syncedCount, 2)
-        XCTAssertNotNil(session.activeExternalEdits.first?.lastError)
-
-        session.stop()
-        workspace.forceCloseAndDisconnect()
-        await model.shutdown()
+        XCTAssertEqual(transport.uploadAttempts, 1)
+        XCTAssertTrue(transport.uploadedStrings.isEmpty)
+        XCTAssertTrue(transport.appliedPermissions.isEmpty)
+        XCTAssertTrue(service.openedSFTPRequests.isEmpty)
     }
+
 }
 
 @MainActor

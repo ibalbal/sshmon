@@ -50,7 +50,7 @@ func TestDarwinSandboxPhysicalBindAndSysctlRouting(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	conn, _, err := Dial(ctx, "tcp", ln.Addr().String(), DialOptions{Bypass: true, Interactive: true})
+	conn, _, err := Dial(ctx, "tcp", ln.Addr().String(), DialOptions{Bypass: true, SSHTransport: true})
 	if err != nil {
 		t.Fatalf("DialDirect sandbox connect failed: %v", err)
 	}

@@ -30,20 +30,15 @@ extension SFTPQuickLookAndExternalEditTests {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: sftpServerPath)
-        let toServer = Pipe()
-        let fromServer = Pipe()
-        proc.standardInput = toServer
-        proc.standardOutput = fromServer
+        let (handle, serverSocket) = try makeAppTestSFTPSocketPair()
+        proc.standardInput = serverSocket
+        proc.standardOutput = serverSocket
         proc.standardError = FileHandle.nullDevice
         try proc.run()
-        try? toServer.fileHandleForReading.close()
-        try? fromServer.fileHandleForWriting.close()
+        defer { if proc.isRunning { proc.terminate() } }
+        try serverSocket.close()
 
-        let client = SSHSFTPClient(
-            writeHandle: toServer.fileHandleForWriting,
-            readHandle: fromServer.fileHandleForReading,
-            process: proc
-        )
+        let client = SFTPStreamClient(handle: handle)
         defer { client.close() }
         try await client.performHandshake()
         let canonicalRemoteDir = try await client.realPath(remoteRoot.path)
@@ -52,7 +47,7 @@ extension SFTPQuickLookAndExternalEditTests {
             id: UUID(), name: "extedit-node", host: "127.0.0.1", port: 22, username: "deploy"
         )
         let session = SSHSFTPSession(
-            server: server, isDemo: false, presenter: AuthenticationPresenter()
+            server: server, isDemo: false
         )
 
         var openedLaunches: [(fileURL: URL, appURL: URL?)] = []
@@ -195,7 +190,7 @@ extension SFTPQuickLookAndExternalEditTests {
     @MainActor
     func testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense() async throws {
         let server = ServerDefinition(id: UUID(), name: "prod-multi", host: "10.0.0.8", port: 22, username: "deploy")
-        let session = SSHSFTPSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHSFTPSession(server: server, isDemo: true)
         session.externalEditManager.applicationOpener = { _, _ in }
         session.activate()
         session.navigate(to: "/home/deploy/app")
@@ -248,7 +243,7 @@ extension SFTPQuickLookAndExternalEditTests {
     @MainActor
     private func runExternalEditorAssertionsInDemoMode() async throws {
         let server = ServerDefinition(id: UUID(), name: "demo-edit", host: "127.0.0.1", port: 22, username: "deploy")
-        let session = SSHSFTPSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHSFTPSession(server: server, isDemo: true)
         session.externalEditManager.applicationOpener = { _, _ in }
         session.activate()
         session.navigate(to: "/home/deploy")

@@ -209,7 +209,7 @@ enum ConnectionContractHarness {
             .object("q41/exec.timeout.json", as: AirTTYExecExitPayload.self),
             .object("q41/exec.output-limit.json", as: AirTTYExecExitPayload.self),
             .object("q41/exec.error.json", as: AirTTYExecExitPayload.self),
-            .object("q41/monitor.error.json", as: AirTTYMonitorErrorMessage.self),
+            .object("q41/monitor.error.json", as: AirTTYMonitorFailure.self),
             .object("stream.monitor.route.json", as: AirTTYMonitorRouteMessage.self),
             .object("events.prompt.json", as: AirTTYPrompt.self),
             .object("events.prompt.hostKeyChanged.json", as: AirTTYPrompt.self),

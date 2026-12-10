@@ -60,67 +60,6 @@ extension MeshCoreTests {
         }
     }
 
-    func testMeshPeerMonitorRunnerDecodesSM2StreamAndHandlesCancellation() async throws {
-        let tempDir = URL(fileURLWithPath: "/tmp/sm-mon-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let mockNetd = tempDir.appendingPathComponent("sshmon-netd")
-        let tab = "\t"
-        let script = """
-        #!/bin/sh
-        if [ "$1" != "stream-metrics" ] || [ "$2" != "--control-socket" ] || [ "$4" != "--peer" ]; then
-          echo "bad args: $@" >&2
-          exit 2
-        fi
-        cat <<'EOF'
-        SM2\(tab){"kind":"basic","bootID":"boot-mesh-1","uptime":100.0,"sequence":1,"hostname":"peer-mac","operatingSystem":"macOS 15.2","kernel":"Darwin 24","coreCount":8,"cpuPercent":21.5,"load":"1.10 0.90 0.80","memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"],"network":["en0: 1000 10 0 0 0 0 0 0 2000 20 0 0 0 0 0 0"]}
-        SM2\(tab){"kind":"volumes","bootID":"boot-mesh-1","uptime":100.5,"sequence":2,"state":"available","volumeLines":["/dev/disk3s1s1 104857600 52428800 52428800 50% /"]}
-        SM2\(tab){"kind":"basic","bootID":"boot-mesh-1","uptime":101.0,"sequence":3,"hostname":"peer-mac","operatingSystem":"macOS 15.2","kernel":"Darwin 24","coreCount":8,"cpuPercent":34.0,"load":"1.20 0.95 0.82","memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"],"network":["en0: 5000 30 0 0 0 0 0 0 6000 40 0 0 0 0 0 0"]}
-        EOF
-        """
-        try Data(script.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
-
-        let collector = SnapshotCollectorBox()
-        let coordinator = SSHCoordinator(helperURL: URL(fileURLWithPath: "/usr/bin/true"))
-        let result = try await coordinator.monitorPeerSelf(
-            netdURL: mockNetd,
-            controlSocket: tempDir.appendingPathComponent("control.sock").path,
-            peerNodeID: "peer-mac-01",
-            timeoutSeconds: 10,
-            onFirstFrame: { collector.markFirstFrame() },
-            onSnapshot: { collector.append($0) }
-        )
-
-        XCTAssertEqual(result.exitCode, 0)
-        XCTAssertEqual(collector.firstFrameFires, 1)
-        XCTAssertGreaterThanOrEqual(collector.snapshots.count, 3)
-        let latest = try XCTUnwrap(collector.snapshots.last)
-        XCTAssertEqual(latest.host?.hostname, "peer-mac")
-        XCTAssertEqual(latest.cpu?.overallPercent, 34.0)
-        XCTAssertEqual(latest.volumes.first?.mountPoint, "/")
-        XCTAssertEqual(latest.networks.first?.receiveBytesPerSecond, 4000.0)
-
-        // Verify policy/grant revocation stderr classifies as .authenticationFailed (non-retrying)
-        let deniedNetd = tempDir.appendingPathComponent("sshmon-netd-denied")
-        try Data("#!/bin/sh\necho 'grant revoked by owner' >&2\nexit 1\n".utf8).write(to: deniedNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: deniedNetd.path)
-        do {
-            _ = try await coordinator.monitorPeerSelf(
-                netdURL: deniedNetd,
-                controlSocket: tempDir.appendingPathComponent("control.sock").path,
-                peerNodeID: "peer-mac-01",
-                timeoutSeconds: 5,
-                onSnapshot: { _ in }
-            )
-            XCTFail("Expected SSHConnectionFailure")
-        } catch let failure as SSHConnectionFailure {
-            XCTAssertEqual(failure.reason, .authenticationFailed)
-            XCTAssertTrue(failure.diagnostic.contains("grant revoked"))
-        }
-    }
-
     func testSnapshotReportWireContractEncodingAndMetricSanitization() throws {
         let hostID1 = "11111111-2222-3333-4444-555555555555"
         let hostID2 = "66666666-7777-8888-9999-000000000000"
@@ -266,20 +205,6 @@ extension MeshCoreTests {
         XCTAssertEqual(tokenResp.token, "smw_0123456789abcdef0123456789abcdef0123456789abcdef")
         XCTAssertEqual(tokenResp.createdAt, "2026-11-18T15:55:57Z")
         XCTAssertNotNil(tokenResp.createdAtDate)
-    }
-}
-
-private final class SnapshotCollectorBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private(set) var firstFrameFires = 0
-    private(set) var snapshots: [LinuxMetricsSnapshot] = []
-
-    func markFirstFrame() {
-        lock.lock(); firstFrameFires += 1; lock.unlock()
-    }
-
-    func append(_ value: LinuxMetricsSnapshot) {
-        lock.lock(); snapshots.append(value); lock.unlock()
     }
 }
 

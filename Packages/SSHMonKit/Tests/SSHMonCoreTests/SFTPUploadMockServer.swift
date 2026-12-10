@@ -15,7 +15,6 @@ final class SFTPUploadMockFS: @unchecked Sendable {
         var advertisePosixRename: Bool = true
         var maxWriteLength: UInt64 = 64 * 1024
         var dropAfterWrittenBytes: Int? = nil
-        var writeDelayMs: Int = 0
         var stallAllWrites: Bool = false
         var failStagingToTargetLegacyRenameAfterBackup: Bool = false
         var vanishStagingOnFirstLegacyRename: Bool = false
@@ -33,6 +32,7 @@ final class SFTPUploadMockFS: @unchecked Sendable {
     var legacyRenameCalls: [(from: String, to: String)] = []
     var removeCalls: [String] = []
     var closedHandles = 0
+    var onWrite: (@Sendable () -> Void)?
 
     func resetTrace() {
         lock.withLock {
@@ -51,6 +51,7 @@ final class SFTPUploadMockFS: @unchecked Sendable {
         var handles: [Data: String] = [:]
         var nextHandle = 1
         var bytesWrittenThisSession = 0
+        var delayedAcknowledgements: [Data: [UInt32]] = [:]
 
         while let pkt = readPacket(fd: fd) {
             var dec = SFTPBufferReader(pkt)
@@ -151,16 +152,10 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                     if !sendStatus(fd: fd, reqID: reqID, code: SFTPError.statusFailure) { return }
                     continue
                 }
-                if config.stallAllWrites {
-                    continue // Deliberately withhold SSH_FXP_STATUS to test immediate cancellation
-                }
                 if let limit = config.dropAfterWrittenBytes, bytesWrittenThisSession >= limit {
                     return
                 }
-                if config.writeDelayMs > 0 {
-                    usleep(useconds_t(config.writeDelayMs * 1_000))
-                }
-                fs.lock.withLock {
+                let onWrite = fs.lock.withLock {
                     fs.writeOffsets.append((path, offset, chunk.count))
                     var entry = fs.entries[path] ?? .init(data: Data(), permissions: 0o100644, isSymlink: false, isDirectory: false)
                     let end = Int(offset) + chunk.count
@@ -169,8 +164,14 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                     }
                     entry.data.replaceSubrange(Int(offset)..<end, with: chunk)
                     fs.entries[path] = entry
+                    return fs.onWrite
                 }
                 bytesWrittenThisSession += chunk.count
+                onWrite?()
+                if config.stallAllWrites {
+                    delayedAcknowledgements[handle, default: []].append(reqID)
+                    continue
+                }
                 if !sendStatus(fd: fd, reqID: reqID, code: 0) { return }
 
             case SFTPPacketType.read.rawValue:
@@ -289,6 +290,9 @@ final class SFTPUploadMockFS: @unchecked Sendable {
                 guard let reqID = try? dec.readUInt32(),
                       let handle = try? dec.readData() else { return }
                 handles.removeValue(forKey: handle)
+                for writeID in delayedAcknowledgements.removeValue(forKey: handle) ?? [] {
+                    if !sendStatus(fd: fd, reqID: writeID, code: 0) { return }
+                }
                 fs.lock.withLock { fs.closedHandles += 1 }
                 if !sendStatus(fd: fd, reqID: reqID, code: 0) { return }
 

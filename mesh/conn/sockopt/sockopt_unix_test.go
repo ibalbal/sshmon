@@ -3,67 +3,82 @@
 package sockopt
 
 import (
+	"context"
 	"errors"
 	"net"
 	"runtime"
-	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-func TestInteractiveTCPControlAppliesKernelQoS(t *testing.T) {
-	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
-	if err != nil {
-		if strings.Contains(err.Error(), "operation not permitted") || errors.Is(err, syscall.EPERM) {
-			t.Skipf("socket creation restricted in sandbox: %v", err)
-		}
-		t.Fatalf("syscall.Socket: %v", err)
-	}
-	defer syscall.Close(fd)
+func TestSSHTransportTCPOptionsOnLoopback(t *testing.T) {
+	for _, mode := range []string{"Control", "Apply"} {
+		t.Run(mode, func(t *testing.T) {
+			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+				t.Skipf("loopback listener restricted: %v", err)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
 
-	raw := &stubRawConn{fd: uintptr(fd)}
-	if err := InteractiveTCPControl("tcp4", "127.0.0.1:22", raw); err != nil {
-		t.Fatalf("InteractiveTCPControl: %v", err)
-	}
-
-	tos, err := syscall.GetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_TOS)
-	if err != nil {
-		t.Fatalf("GetsockoptInt(IP_TOS): %v", err)
-	}
-	if tos&0x10 == 0 {
-		t.Fatalf("expected IP_TOS LOWDELAY (0x10), got 0x%x", tos)
-	}
-	if runtime.GOOS == "darwin" {
-		svc, err := syscall.GetsockoptInt(fd, syscall.SOL_SOCKET, 0x1116)
-		if err != nil {
-			t.Fatalf("GetsockoptInt(SO_NET_SERVICE_TYPE): %v", err)
-		}
-		if svc != 3 {
-			t.Fatalf("expected Darwin SO_NET_SERVICE_TYPE=3 (NET_SERVICE_TYPE_VI), got %d", svc)
-		}
+			dialer := net.Dialer{Timeout: 2 * time.Second}
+			if mode == "Control" {
+				dialer.Control = SSHTransportTCPControl
+			}
+			conn, err := dialer.DialContext(context.Background(), "tcp4", listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			tcpConn := conn.(*net.TCPConn)
+			if mode == "Apply" {
+				if err := tcpConn.SetNoDelay(false); err != nil {
+					t.Fatal(err)
+				}
+				ApplySSHTransportTCP(tcpConn)
+			}
+			raw, err := tcpConn.SyscallConn()
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(fd uintptr, name string, level, option, want int) {
+				t.Helper()
+				value, err := unix.GetsockoptInt(int(fd), level, option)
+				if err != nil || value != want {
+					t.Errorf("%s = %d, error = %v, want %d", name, value, err, want)
+				}
+			}
+			if err := raw.Control(func(fd uintptr) {
+				// Darwin returns its internal flag value for an enabled TCP_NODELAY.
+				noDelay, err := unix.GetsockoptInt(int(fd), unix.IPPROTO_TCP, unix.TCP_NODELAY)
+				if err != nil || noDelay == 0 {
+					t.Errorf("TCP_NODELAY = %d, error = %v, want enabled", noDelay, err)
+				}
+				check(fd, "TCP_NOTSENT_LOWAT", unix.IPPROTO_TCP, unix.TCP_NOTSENT_LOWAT, 16*1024)
+				check(fd, "IP_TOS", unix.IPPROTO_IP, unix.IP_TOS, 0)
+				if runtime.GOOS == "darwin" {
+					check(fd, "SO_NET_SERVICE_TYPE", unix.SOL_SOCKET, 0x1116, 8)
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
-type stubRawConn struct {
-	fd uintptr
-}
-
-func (s *stubRawConn) Control(f func(fd uintptr)) error { f(s.fd); return nil }
-func (s *stubRawConn) Read(_ func(fd uintptr) bool) error {
-	return nil
-}
-func (s *stubRawConn) Write(_ func(fd uintptr) bool) error {
-	return nil
-}
-
-func TestApplyInteractiveTCPSafeOnNilAndNonTCP(t *testing.T) {
-	ApplyInteractiveTCP(nil)
+func TestApplySSHTransportTCPSafeOnNilAndNonTCP(t *testing.T) {
+	ApplySSHTransportTCP(nil)
 	p1, p2 := net.Pipe()
 	defer p1.Close()
 	defer p2.Close()
-	ApplyInteractiveTCP(p1)
+	ApplySSHTransportTCP(p1)
 	ApplyInteractiveUDP(nil)
-	if err := InteractiveTCPControl("tcp4", "127.0.0.1:22", nil); err != nil {
-		t.Fatalf("InteractiveTCPControl(nil) returned error: %v", err)
+	if err := SSHTransportTCPControl("tcp4", "127.0.0.1:22", nil); err != nil {
+		t.Fatalf("SSHTransportTCPControl(nil): %v", err)
 	}
 }

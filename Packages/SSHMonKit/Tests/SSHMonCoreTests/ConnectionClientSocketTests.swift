@@ -170,9 +170,10 @@ final class ConnectionClientSocketTests: XCTestCase {
         let server = ConnectionSocketScript()
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
         let route = try wireFixture("stream.monitor.route.json")
-        let routeLine = String(decoding: route, as: UTF8.self).split(whereSeparator: \.isNewline).joined()
+        let routeJSON = String(decoding: route, as: UTF8.self).split(whereSeparator: \.isNewline).joined()
+        let routeLine = "SM2\t" + routeJSON + "\n"
         let metric = "SM2\t" + #"{"sequence":1,"uptime":23,"bootID":"fixture"}"#
-        let wire = Data(("SM2\t" + routeLine + "\n" + metric + "\r\n").utf8)
+        let wire = Data((routeLine + routeLine + metric + "\r\n").utf8)
         await server.enqueue(scriptUpgrade("monitor"), .upgrade(wire))
         let client = ConnectionClient(transport: server)
 
@@ -183,7 +184,7 @@ final class ConnectionClientSocketTests: XCTestCase {
         XCTAssertEqual(monitor.route.rttMs, 12)
         let peer = try await server.request(scriptUpgrade("monitor"))
         let observed = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
-            for await line in monitor.lines { return line }
+            for try await line in monitor.lines { return line }
             throw ConnectionTestFailure.unexpectedEOF
         }
         XCTAssertEqual(observed, metric)
