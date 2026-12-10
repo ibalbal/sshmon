@@ -19,9 +19,9 @@ const (
 	relayConnWriteTimeout  = 5 * time.Second
 	relayConnPingPeriod    = 30 * time.Second
 
-	relayAuthSWRLead   = 5 * time.Second
-	relayAuthSWRGrace  = 5 * time.Second
-	relayAuthMaxAsync  = 4
+	relayAuthSWRLead  = 5 * time.Second
+	relayAuthSWRGrace = 5 * time.Second
+	relayAuthMaxAsync = 4
 )
 
 var errRelaySendQueueFull = errors.New("relay outbound queue full")

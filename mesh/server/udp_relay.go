@@ -16,16 +16,16 @@ import (
 )
 
 const (
-	udpRelayMagic           = "SMUR"
-	udpRelayVersion         = byte(1)
-	udpRelayTypeRegister    = byte(1)
-	udpRelayTypePong        = byte(2)
-	udpRelayTypeData        = byte(3)
-	udpRelayTypeClientFrag  = byte(4)
-	udpRelayTypeServerFrag  = byte(5)
-	udpRelayTokenSize       = 24 // [8B expUnixBE][16B HMAC-SHA256 truncated]
-	udpRelayPeerTTL         = 65 * time.Second
-	udpRelayTokenTTL        = 2 * time.Hour
+	udpRelayMagic                  = "SMUR"
+	udpRelayVersion                = byte(1)
+	udpRelayTypeRegister           = byte(1)
+	udpRelayTypePong               = byte(2)
+	udpRelayTypeData               = byte(3)
+	udpRelayTypeClientFrag         = byte(4)
+	udpRelayTypeServerFrag         = byte(5)
+	udpRelayTokenSize              = 24 // [8B expUnixBE][16B HMAC-SHA256 truncated]
+	udpRelayPeerTTL                = 65 * time.Second
+	udpRelayTokenTTL               = 2 * time.Hour
 	udpRelayMaxInnerPayload        = 1120 // keeps outer IPv4/IPv6 UDP <= 1280B across PPPoE/GTP/VPN tunnels
 	udpRelayMaxSinglePacketPayload = 1360 // max unfragmented inner DATA payload for PMTU-confirmed peers
 	udpRelayPMTUTag                = "PMTU"
