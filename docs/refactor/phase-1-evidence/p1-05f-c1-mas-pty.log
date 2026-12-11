@@ -1,0 +1,228 @@
+AirTTY P1-05 5f C1 · signed MAS PTY diagnosis
+ProductName:		macOS
+ProductVersion:		26.6
+BuildVersion:		25G72
+SDK <sys/ttycom.h>: TIOCSCTTY = _IO('t', 97), decimal 536900705; TIOCGPGRP = 119; TIOCSPGRP = 118.
+Go compile target: go1.24.3 darwin/arm64; github.com/creack/pty v1.1.24.
+Both bundled diagnostics were signed with codesign -s - --entitlements Config/macOS-MAS.entitlements.
+Effective Go test bundle entitlement output:
+[Dict]
+	[Key] com.apple.security.app-sandbox
+	[Value]
+		[Bool] true
+	[Key] com.apple.security.files.bookmarks.app-scope
+	[Value]
+		[Bool] true
+	[Key] com.apple.security.files.user-selected.read-write
+	[Value]
+		[Bool] true
+	[Key] com.apple.security.network.client
+	[Value]
+		[Bool] true
+	[Key] com.apple.security.network.server
+	[Value]
+		[Bool] true
+Go test bundle stdout/stderr (ANSI escapes stripped; terminal prompts omitted):
+HOME=/Users/y/Library/Containers/app.airtty.p1-05f.go-pty-steps/Data (<nil>) CFFIXED_USER_HOME= SHELL=/bin/zsh
+ptyhost.Start: fork/exec /bin/zsh: operation not permitted (EPERM=true)
+pty.StartWithAttrs without Setctty: <nil>
+write PTY: <nil>
+ls -d .; pwd; echo "$HOME"; uname -a; print -r -- monitor=${options[monitor]}; : </dev/tty; exit 0
+zsh: can't set tty pgrp: operation not permitted
+.
+/Users/y/Library/Containers/app.airtty.p1-05f.go-pty-steps/Data
+/Users/y/Library/Containers/app.airtty.p1-05f.go-pty-steps/Data
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+monitor=off
+zsh: device not configured: /dev/tty
+read PTY end: <nil>
+wait zsh: <nil>
+
+Go signed run, matching raw log stream excerpts:
+Command: /usr/bin/log stream --predicate 'sender == "Sandbox" AND (eventMessage CONTAINS[c] "GoPTYSteps" OR eventMessage CONTAINS[c] "zsh(")' --style compact
+2026-12-12 00:06:51.860 E  kernel[0:1994c5e] (Sandbox) Sandbox: GoPTYSteps(51181) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:06:51.866 E  kernel[0:1994c60] (Sandbox) Sandbox: zsh(51182) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 119)
+2026-12-12 00:06:51.872 E  kernel[0:1994c60] (Sandbox) Sandbox: zsh(51182) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 118)
+
+Signed syscall probe
+pid=46941 HOME=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data CFFIXED_USER_HOME=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data SHELL=/bin/zsh
+pid=46941 stat /bin/zsh errno=0 (Undefined error: 0)
+pid=46941 open HOME errno=0 (Undefined error: 0)
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data controlling=1 errno=0 (Undefined error: 0)
+pid=46943 setsid errno=0 (Undefined error: 0)
+pid=46943 chdir errno=0 (Undefined error: 0)
+pid=46943 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46943 TIOCSCTTY errno=1 (Operation not permitted)
+pid=46941 child=46943 status=256
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=(inherited) controlling=1 errno=0 (Undefined error: 0)
+pid=46944 setsid errno=0 (Undefined error: 0)
+pid=46944 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46944 TIOCSCTTY errno=1 (Operation not permitted)
+pid=46941 child=46944 status=256
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/ controlling=1 errno=0 (Undefined error: 0)
+pid=46945 setsid errno=0 (Undefined error: 0)
+pid=46945 chdir errno=0 (Undefined error: 0)
+pid=46945 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46945 TIOCSCTTY errno=1 (Operation not permitted)
+pid=46941 child=46945 status=256
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data controlling=0 errno=0 (Undefined error: 0)
+pid=46946 setsid errno=0 (Undefined error: 0)
+pid=46946 chdir errno=0 (Undefined error: 0)
+pid=46946 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46946 open /dev/tty errno=6 (Device not configured)
+pid=46946 tcgetpgrp slave errno=1 (Operation not permitted)
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+.
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+pid=46941 child=46946 status=0
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=(inherited) controlling=0 errno=0 (Undefined error: 0)
+pid=46949 setsid errno=0 (Undefined error: 0)
+pid=46949 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46949 open /dev/tty errno=6 (Device not configured)
+pid=46949 tcgetpgrp slave errno=1 (Operation not permitted)
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+.
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+pid=46941 child=46949 status=0
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data controlling=2 errno=0 (Undefined error: 0)
+pid=46951 setsid errno=0 (Undefined error: 0)
+pid=46951 chdir errno=0 (Undefined error: 0)
+pid=46951 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46951 open slave after setsid without O_NOCTTY errno=0 (Undefined error: 0)
+pid=46951 open /dev/tty errno=6 (Device not configured)
+pid=46951 tcgetpgrp slave errno=1 (Operation not permitted)
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+.
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+pid=46941 child=46951 status=0
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data controlling=3 errno=0 (Undefined error: 0)
+pid=46953 setsid errno=0 (Undefined error: 0)
+pid=46953 chdir errno=0 (Undefined error: 0)
+pid=46953 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46953 TIOCSCTTY master errno=0 (Undefined error: 0)
+pid=46953 open /dev/tty errno=-6 (Unknown error: -6)
+pid=46953 tcgetpgrp slave errno=1 (Operation not permitted)
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data
+.
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+pid=46941 child=46953 status=0
+pid=46941 posix_openpt errno=0 (Undefined error: 0)
+pid=46941 ptsname errno=0 (Undefined error: 0)
+pid=46941 grantpt errno=0 (Undefined error: 0)
+pid=46941 unlockpt errno=0 (Undefined error: 0)
+pid=46941 open slave errno=0 (Undefined error: 0)
+pid=46941 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46941 fork cwd=/Users/y/Library/Containers/app.airtty.p1-05f.pty-steps/Data controlling=1 errno=0 (Undefined error: 0)
+pid=46955 setsid errno=0 (Undefined error: 0)
+pid=46955 chdir errno=0 (Undefined error: 0)
+pid=46955 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46955 TIOCSCTTY errno=1 (Operation not permitted)
+pid=46941 child=46955 status=256
+
+Unsigned syscall probe (TIOCSCTTY succeeds)
+pid=46956 HOME=/private/tmp CFFIXED_USER_HOME=(unset) cwd=/Users/y/data/ios/sshmon SHELL=/bin/zsh
+pid=46956 stat /bin/zsh errno=0 (Undefined error: 0)
+pid=46956 open HOME errno=0 (Undefined error: 0)
+pid=46956 posix_openpt errno=0 (Undefined error: 0)
+pid=46956 ptsname errno=0 (Undefined error: 0)
+pid=46956 grantpt errno=0 (Undefined error: 0)
+pid=46956 unlockpt errno=0 (Undefined error: 0)
+pid=46956 open slave errno=0 (Undefined error: 0)
+pid=46956 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46956 fork cwd=/private/tmp controlling=1 errno=0 (Undefined error: 0)
+pid=46958 setsid errno=0 (Undefined error: 0)
+pid=46958 chdir errno=0 (Undefined error: 0)
+pid=46958 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46958 TIOCSCTTY errno=0 (Undefined error: 0)
+pid=46958 open /dev/tty errno=0 (Undefined error: 0)
+pid=46958 tcgetpgrp slave errno=0 (Undefined error: 0)
+/private/tmp
+/private/tmp
+.
+Darwin lys-MacBook-Pro.local 25.6.0 Darwin Kernel Version 25.6.0: Sat Jul 11 15:25:34 PDT 2026; root:xnu-12377.161.13~4/RELEASE_ARM64_T6020 arm64
+pid=46956 child=46958 status=0
+
+Unsigned syscall probe with one explicit deny in sandbox-exec
+Profile: (version 1) (allow default) (deny file-ioctl (ioctl-command 536900705))
+pid=46982 HOME=/private/tmp CFFIXED_USER_HOME=(unset) cwd=/Users/y/data/ios/sshmon SHELL=/bin/zsh
+pid=46982 stat /bin/zsh errno=0 (Undefined error: 0)
+pid=46982 open HOME errno=0 (Undefined error: 0)
+pid=46982 posix_openpt errno=0 (Undefined error: 0)
+pid=46982 ptsname errno=0 (Undefined error: 0)
+pid=46982 grantpt errno=0 (Undefined error: 0)
+pid=46982 unlockpt errno=0 (Undefined error: 0)
+pid=46982 open slave errno=0 (Undefined error: 0)
+pid=46982 TIOCSWINSZ errno=0 (Undefined error: 0)
+pid=46982 fork cwd=/private/tmp controlling=1 errno=0 (Undefined error: 0)
+pid=46984 setsid errno=0 (Undefined error: 0)
+pid=46984 chdir errno=0 (Undefined error: 0)
+pid=46984 dup2 tty to stdin errno=0 (Undefined error: 0)
+pid=46984 TIOCSCTTY errno=1 (Operation not permitted)
+pid=46982 child=46984 status=256
+
+Matching raw sandbox log stream excerpts for the syscall probes:
+2026-12-12 00:03:43.784 E  kernel[0:198cc20] (Sandbox) Sandbox: PTYSteps(46943) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:43.785 E  kernel[0:198cc63] (Sandbox) Sandbox: PTYSteps(46944) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:43.786 E  kernel[0:198cca4] (Sandbox) Sandbox: PTYSteps(46945) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:43.787 E  kernel[0:198ccea] (Sandbox) Sandbox: PTYSteps(46946) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 119)
+2026-12-12 00:03:43.796 E  kernel[0:198cdfa] (Sandbox) Sandbox: PTYSteps(46949) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 119)
+2026-12-12 00:03:43.804 E  kernel[0:198ce01] (Sandbox) Sandbox: PTYSteps(46951) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:43.804 E  kernel[0:198ce01] (Sandbox) Sandbox: PTYSteps(46951) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 119)
+2026-12-12 00:03:44.221 E  kernel[0:198ce06] (Sandbox) Sandbox: PTYSteps(46953) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 119)
+2026-12-12 00:03:44.256 E  kernel[0:198ce10] (Sandbox) Sandbox: PTYSteps(46955) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:45.292 E  kernel[0:198ce71] (Sandbox) Sandbox: pty-steps(46984) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:45.293 E  kernel[0:198ce72] (Sandbox) Sandbox: pty-steps(46985) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:45.294 E  kernel[0:198ce73] (Sandbox) Sandbox: pty-steps(46986) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+2026-12-12 00:03:45.325 E  kernel[0:198ce83] (Sandbox) Sandbox: pty-steps(46993) deny(1) file-ioctl path:/dev/ttys007 ioctl-command:(_IO "t" 97)
+
+Controlling mode 0 omits TIOCSCTTY. Mode 1 uses the slave. Mode 2 reopens the slave
+without O_NOCTTY after setsid. Mode 3 tries the master. The mode 3 open(/dev/tty)
+result exposes the kernel sentinel errno -6 in the probe, and access still fails.
+The signed probe itself and sandbox-exec corroborate denial on the slave.
+The diagnostic code was outside the tracked source and removed after the run.

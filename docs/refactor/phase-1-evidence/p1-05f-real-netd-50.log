@@ -1,0 +1,300 @@
+
+Run 1/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (8.453 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 8.453 (8.453) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 8.453 (8.454) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 8.453 (8.454) seconds
+
+Run 2/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.768 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.768 (2.769) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.768 (2.769) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.768 (2.770) seconds
+
+Run 3/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.724 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.724 (2.724) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.724 (2.724) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.724 (2.725) seconds
+
+Run 4/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.614 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.614 (2.614) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.614 (2.615) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.614 (2.615) seconds
+
+Run 5/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.774 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.774 (2.775) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.774 (2.775) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.774 (2.776) seconds
+
+Run 6/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.747 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.747 (2.748) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.747 (2.748) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.747 (2.749) seconds
+
+Run 7/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.062 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.062 (3.062) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.062 (3.063) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.062 (3.063) seconds
+
+Run 8/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.761 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.761 (2.761) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.761 (2.761) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.761 (2.762) seconds
+
+Run 9/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.808 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.808 (2.809) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.808 (2.809) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.808 (2.810) seconds
+
+Run 10/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.664 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.664 (2.665) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.664 (2.665) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.664 (2.666) seconds
+
+Run 11/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.818 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.818 (2.818) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.818 (2.819) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.818 (2.820) seconds
+
+Run 12/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.715 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.715 (2.716) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.715 (2.716) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.715 (2.717) seconds
+
+Run 13/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.698 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.698 (2.698) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.698 (2.698) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.698 (2.699) seconds
+
+Run 14/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.682 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.682 (2.682) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.682 (2.682) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.682 (2.683) seconds
+
+Run 15/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.769 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.769 (2.769) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.769 (2.769) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.769 (2.770) seconds
+
+Run 16/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.683 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.683 (2.683) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.683 (2.683) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.683 (2.684) seconds
+
+Run 17/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.909 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.909 (2.909) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.909 (2.910) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.909 (2.910) seconds
+
+Run 18/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.684 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.684 (2.684) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.684 (2.684) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.684 (2.685) seconds
+
+Run 19/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.742 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.742 (2.742) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.742 (2.742) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.742 (2.743) seconds
+
+Run 20/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.728 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.728 (2.729) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.728 (2.729) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.728 (2.730) seconds
+
+Run 21/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.679 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.679 (2.679) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.679 (2.679) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.679 (2.680) seconds
+
+Run 22/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.704 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.704 (2.704) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.704 (2.704) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.704 (2.705) seconds
+
+Run 23/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.699 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.699 (2.700) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.699 (2.700) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.699 (2.701) seconds
+
+Run 24/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.714 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.714 (2.714) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.714 (2.714) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.714 (2.715) seconds
+
+Run 25/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.610 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.610 (2.610) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.610 (2.610) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.610 (2.611) seconds
+
+Run 26/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.692 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.692) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.693) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.693) seconds
+
+Run 27/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.705 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.705 (2.705) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.705 (2.705) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.705 (2.706) seconds
+
+Run 28/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.752 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.752 (2.753) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.752 (2.753) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.752 (2.754) seconds
+
+Run 29/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.875 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.875 (2.875) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.875 (2.875) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.875 (2.876) seconds
+
+Run 30/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.689 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.690) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.690) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.691) seconds
+
+Run 31/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.744 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.744 (2.745) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.744 (2.745) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.744 (2.746) seconds
+
+Run 32/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.689 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.689) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.689) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.689 (2.690) seconds
+
+Run 33/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.685 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.685 (2.685) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.685 (2.685) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.685 (2.686) seconds
+
+Run 34/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.748 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.748 (2.749) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.748 (2.749) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.748 (2.750) seconds
+
+Run 35/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.873 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.873 (4.874) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.873 (4.874) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.873 (4.875) seconds
+
+Run 36/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.823 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.823 (2.823) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.823 (2.823) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.823 (2.824) seconds
+
+Run 37/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.692 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.692) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.692) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.692 (2.693) seconds
+
+Run 38/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.695 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.695 (2.696) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.695 (2.696) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.695 (2.697) seconds
+
+Run 39/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.937 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.937 (2.938) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.937 (2.938) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.937 (2.939) seconds
+
+Run 40/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.652 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.652 (2.653) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.652 (2.653) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.652 (2.654) seconds
+
+Run 41/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.787 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.787 (2.787) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.787 (2.787) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.787 (2.788) seconds
+
+Run 42/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.710 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.710 (2.710) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.710 (2.710) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.710 (2.711) seconds
+
+Run 43/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.274 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.274 (3.274) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.274 (3.274) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.274 (3.275) seconds
+
+Run 44/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.398 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.398 (4.399) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.398 (4.399) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.398 (4.402) seconds
+
+Run 45/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.985 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.985 (3.985) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.985 (3.985) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.985 (3.986) seconds
+
+Run 46/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.171 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.171 (3.171) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.171 (3.171) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.171 (3.172) seconds
+
+Run 47/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.074 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.074 (3.074) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.074 (3.074) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.074 (3.075) seconds
+
+Run 48/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (13.635 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.635 (13.635) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.635 (13.635) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.635 (13.637) seconds
+
+Run 49/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.384 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.384 (3.385) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.384 (3.385) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.384 (3.386) seconds
+
+Run 50/50
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (2.900 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.900 (2.901) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.900 (2.901) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.900 (2.902) seconds

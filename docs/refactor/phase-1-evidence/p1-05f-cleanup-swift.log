@@ -1,0 +1,63 @@
+Another instance of SwiftPM (PID: 51334) is already running using '/Users/y/data/ios/sshmon/.build/p1-05f-a/spm', waiting until that process has finished execution...warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+[0/1] Planning build
+Building for debugging...
+[0/3] Write sources
+[1/3] Write swift-version--58304C5D6DBC2206.txt
+[3/5] Emitting module SSHMonSSHMacTests
+[4/5] Compiling SSHMonSSHMacTests IdentityVaultResolutionTests.swift
+[4/6] Write Objects.LinkFileList
+[5/6] Linking SSHMonKitPackageTests
+Build complete! (4.29s)
+Test Suite 'Selected tests' started at 2026-12-12 00:08:27.348.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-12 00:08:27.349.
+Test Suite 'DaemonStatusAndSocketDefaultTests' started at 2026-12-12 00:08:27.349.
+Test Case '-[SSHMonSSHMacTests.DaemonStatusAndSocketDefaultTests testDefaultSocketPathFitsUnixSocketAddress]' started.
+Test Case '-[SSHMonSSHMacTests.DaemonStatusAndSocketDefaultTests testDefaultSocketPathFitsUnixSocketAddress]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.DaemonStatusAndSocketDefaultTests testMeshDaemonStatusDecodesActivePTYCountWithZeroDefault]' started.
+Test Case '-[SSHMonSSHMacTests.DaemonStatusAndSocketDefaultTests testMeshDaemonStatusDecodesActivePTYCountWithZeroDefault]' passed (0.001 seconds).
+Test Suite 'DaemonStatusAndSocketDefaultTests' passed at 2026-12-12 00:08:27.351.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'IdentityVaultResolutionTests' started at 2026-12-12 00:08:27.351.
+Test Case '-[SSHMonSSHMacTests.IdentityVaultResolutionTests testIdentityVaultResolvesKeychainPEMPassphraseAndPerHostUsernameOverride]' started.
+Test Case '-[SSHMonSSHMacTests.IdentityVaultResolutionTests testIdentityVaultResolvesKeychainPEMPassphraseAndPerHostUsernameOverride]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.IdentityVaultResolutionTests testStandalonePassphraseIsOwnedAndRemovedWithOtherSavedCredentials]' started.
+Test Case '-[SSHMonSSHMacTests.IdentityVaultResolutionTests testStandalonePassphraseIsOwnedAndRemovedWithOtherSavedCredentials]' passed (0.000 seconds).
+Test Suite 'IdentityVaultResolutionTests' passed at 2026-12-12 00:08:27.353.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.001) seconds
+Test Suite 'SSHConfigIncludeAndMultiHopTests' started at 2026-12-12 00:08:27.353.
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testExplicitJumpRouteRequiresItsConfiguredUpstream]' started.
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testExplicitJumpRouteRequiresItsConfiguredUpstream]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testJumpChainCycleDetectionAndMeshPlusJumpComposition]' started.
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testJumpChainCycleDetectionAndMeshPlusJumpComposition]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testRecursiveIncludeGlobsHostScopedIncludesForwardsCertsAndProxyJumpSynthesis]' started.
+Test Case '-[SSHMonCoreTests.SSHConfigIncludeAndMultiHopTests testRecursiveIncludeGlobsHostScopedIncludesForwardsCertsAndProxyJumpSynthesis]' passed (0.010 seconds).
+Test Suite 'SSHConfigIncludeAndMultiHopTests' passed at 2026-12-12 00:08:27.364.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.011 (0.011) seconds
+Test Suite 'SSHJumpChannelTests' started at 2026-12-12 00:08:27.364.
+Test Case '-[SSHMonSSHMacTests.SSHJumpChannelTests testOldServerDataDecodesAsDirectAndChannelMetadataRoundTrips]' started.
+Test Case '-[SSHMonSSHMacTests.SSHJumpChannelTests testOldServerDataDecodesAsDirectAndChannelMetadataRoundTrips]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHJumpChannelTests testTargetFormPasswordIsNotConsumedOrSentToJumpEvenAtSameAddress]' started.
+Test Case '-[SSHMonSSHMacTests.SSHJumpChannelTests testTargetFormPasswordIsNotConsumedOrSentToJumpEvenAtSameAddress]' passed (0.001 seconds).
+Test Suite 'SSHJumpChannelTests' passed at 2026-12-12 00:08:27.365.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'SSHTimeoutTests' started at 2026-12-12 00:08:27.365.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testFirstFrameAndStalledStreamUseConfiguredLimits]' started.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testFirstFrameAndStalledStreamUseConfiguredLimits]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testLegacyHostListMigratesWithoutDroppingServers]' started.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testLegacyHostListMigratesWithoutDroppingServers]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testLegacySSHConfigurationAlsoDefaultsToThirtySeconds]' started.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testLegacySSHConfigurationAlsoDefaultsToThirtySeconds]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testTimeoutChangesDoNotInvalidateSavedOrStagedCredentials]' started.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testTimeoutChangesDoNotInvalidateSavedOrStagedCredentials]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testTimeoutPersistsPerHostAndRejectsInvalidInput]' started.
+Test Case '-[SSHMonSSHMacTests.SSHTimeoutTests testTimeoutPersistsPerHostAndRejectsInvalidInput]' passed (0.000 seconds).
+Test Suite 'SSHTimeoutTests' passed at 2026-12-12 00:08:27.367.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-12 00:08:27.367.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.016 (0.018) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 00:08:27.367.
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.016 (0.019) seconds
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

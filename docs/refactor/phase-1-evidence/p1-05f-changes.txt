@@ -1,0 +1,130 @@
+Baseline eed7fe7
+Added lines, deleted lines, path
+
+A (cleanup)
+1	1	App/Tests/SSHMonAppTests/HybridSSHEngineAndOperationsTests.swift
+4	18	App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+0	4	App/Tests/SSHMonAppTests/MacDaemonLifecycleTests.swift
+4	12	App/Tests/SSHMonAppTests/MacOSAuthAndTwoFactorUXTests.swift
+2	10	App/Tests/SSHMonAppTests/MeshHostSSHAppTests.swift
+2	9	App/Tests/SSHMonAppTests/MeshNodeManagementAppTests.swift
+1	1	App/Tests/SSHMonAppTests/ServerSpritePersistenceTests.swift
+1	1	App/Tests/SSHMonAppTests/SettingsTokensAndSafeSaveTests.swift
+1	17	App/Tests/SSHMonAppTests/TerminalCopyAndWorkspaceTests.swift
+46	34	App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench.swift
+12	9	App/macOS/App/AppModel+Identities.swift
+22	49	App/macOS/App/AppModel+ServerManagement.swift
+0	4	App/macOS/App/AppModel.swift
+1	1	App/macOS/App/SSHMonCLIRenderer.swift
+1	0	App/macOS/App/SettingsRoute.swift
+1	23	App/macOS/Fleet/ConnectionController.swift
+0	1	App/macOS/Fleet/HostState.swift
+0	4	App/macOS/Mesh/MeshDaemonController+HotUpgrade.swift
+2	2	App/macOS/Settings/JumpChannels/SSHJumpChannelDetailStage.swift
+2	2	App/macOS/Settings/JumpChannels/SSHJumpChannelEditorSections.swift
+4	4	App/macOS/Settings/JumpChannels/SSHJumpChannelEditorSheet.swift
+4	4	App/macOS/Settings/JumpChannels/SSHJumpChannelIndexRail.swift
+3	13	App/macOS/Settings/JumpChannels/SSHJumpChannelsView.swift
+2	2	App/macOS/Settings/Servers/FleetServerRowView.swift
+3	3	App/macOS/Settings/Servers/ServerEditorInspectorPage.swift
+12	11	App/macOS/Settings/Servers/ServerEditorSheet.swift
+2	2	App/macOS/Settings/Servers/ServerFleetWorkspaceView.swift
+6	7	App/macOS/Settings/Servers/ServerInspectorSecuritySection.swift
+10	0	App/macOS/Settings/SettingsSidebarView.swift
+11	8	App/macOS/Settings/SettingsView.swift
+7	3	Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYCredentialStore.swift
+3	3	Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTarget+Configuration.swift
+0	73	Packages/SSHMonKit/Sources/SSHMonCore/Layout/SessionPolicy.swift
+5	45	Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHConnectionConfiguration.swift
+0	220	Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHConnectionProbeReport.swift
+0	2	Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHJumpChannel.swift
+0	48	Packages/SSHMonKit/Sources/SSHMonCore/Models/SSHPortForwardRule.swift
+0	2	Packages/SSHMonKit/Sources/SSHMonCore/Models/ServerDefinition.swift
+65	0	Packages/SSHMonKit/Sources/SSHMonCore/Models/TopologyHop.swift
+22	59	Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/AirTTYConnectionCredentials.swift
+11	6	Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore+IdentityVault.swift
+0	47	Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/SSHCredentialReference.swift
+0	301	Packages/SSHMonKit/Sources/SSHMonSSHMac/InProcessSSH/InProcessSSHClient.swift
+0	87	Packages/SSHMonKit/Sources/SSHMonSSHMac/InProcessSSH/InProcessSSHWireModels.swift
+0	84	Packages/SSHMonKit/Sources/SSHMonSSHMac/InProcessSSH/SSHInProcessCoreBackend.swift
+0	284	Packages/SSHMonKit/Sources/SSHMonSSHMac/NativeSSH/NativeSSHClient.swift
+0	238	Packages/SSHMonKit/Sources/SSHMonSSHMac/NativeSSH/NativeSSHConnectionPayload.swift
+0	255	Packages/SSHMonKit/Sources/SSHMonSSHMac/NativeSSH/NativeSSHPromptBridge.swift
+0	164	Packages/SSHMonKit/Sources/SSHMonSSHMac/NativeSSH/NativeSSHPromptMapping.swift
+0	296	Packages/SSHMonKit/Sources/SSHMonSSHMac/NativeSSH/NativeSSHProtocol.swift
+0	199	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHArguments.swift
+0	153	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHAuthenticationBroker.swift
+0	333	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHEphemeralAgentServer+KeyMaterial.swift
+0	300	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHEphemeralAgentServer.swift
+0	138	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHHandshakeLimiter.swift
+0	330	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHInteractiveConnection.swift
+0	99	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHJumpTransport.swift
+0	29	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHKnownHostsStore.swift
+0	143	Packages/SSHMonKit/Sources/SSHMonSSHMac/SSH/SSHUserConfigProxyProbe.swift
+4	4	Packages/SSHMonKit/Tests/SSHMonCoreTests/SSHConfigIncludeAndMultiHopTests.swift
+0	45	Packages/SSHMonKit/Tests/SSHMonCoreTests/SSHIdentityAndProbeTests.swift
+0	96	Packages/SSHMonKit/Tests/SSHMonCoreTests/SessionPolicyTests.swift
+1	3	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/DaemonStatusAndSocketDefaultTests.swift
+0	182	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/HybridSSHEngineTests+NativeClients.swift
+4	178	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/HybridSSHEngineTests.swift
+31	48	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/IdentityVaultResolutionTests.swift
+0	180	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/InProcessSSHBackendTests.swift
+0	159	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshCoreTests.swift
+0	69	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshHostSSHTests.swift
+0	244	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift
+0	260	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHHardwareCryptoAndEphemeralAgentTests.swift
+0	100	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHInteractiveTests.swift
+0	145	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHJumpChannelTests.swift
+0	8	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHLocalResourcesTests.swift
+0	82	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHMonitorArgumentsTests.swift
+0	98	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHRuntimeServicesTests.swift
+2	18	Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHTimeoutTests.swift
+0	3	scripts/unwired-allowlist.txt
+
+B2 / B5 (control socket and deployment)
+7	34	mesh/netd/control_unix.go
+0	29	mesh/sshcore/keygen_deploy.go
+19	19	mesh/sshcore/sshcore_test.go
+
+C (MAS and prototype)
+67	0	App/Tests/Prototypes/AirTTYLocalFolderAuthorizationSnapshotHost.swift
+367	0	App/macOS/Prototypes/AirTTYLocalFolderAuthorizationPrototype.swift
+
+Main (B1 / B3 / B4 and shared files)
+9	1	App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift
+4	16	App/Tests/SSHMonAppTests/MacOSOptimizationRegressionTests+SettingsAndMenu.swift
+2	2	App/iOS/MobileTerminalSessionController.swift
+153	0	App/iOS/Resources/Localizable.xcstrings
+60	90	App/iOS/Settings/TrustedHostKeysView.swift
+3	2	App/iOS/Stores/AuthStore.swift
+3	1	App/iOS/Terminal/TerminalLauncherRows.swift
+2	1	App/iOS/Terminal/TerminalSessionPage.swift
+2	4	App/macOS/Mesh/MeshDaemonController+DaemonProcess.swift
+4	47	App/macOS/Mesh/MeshDaemonController.swift
+221	0	App/macOS/Resources/Localizable.xcstrings
+104	0	App/macOS/Settings/AirTTYTrustedHostKeysView.swift
+7	0	Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift
+7	2	Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionDomainModels.swift
+1	0	Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift
+21	1	Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionHandlesAndServices.swift
+13	0	Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift
+6	3	Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractTestHelpers.swift
+6	5	Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift
+3	1	Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift
+2	2	Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift
+12	4	Packages/SSHMonKit/Tests/SSHMonCoreTests/FakeConnectionServiceTests.swift
+56	53	mesh/conn/contract_test.go
+2	0	mesh/conn/interfaces.go
+8	4	mesh/conn/testdata/contract/trust.get.response.json
+5	0	mesh/conn/testdata/contract/trust.remove.not-found.response.json
+1	0	mesh/conn/testdata/contract/trust.remove.request.json
+1	0	mesh/conn/testdata/contract/trust.remove.response.json
+2	2	mesh/conn/trust.go
+2	1	mesh/conn/trust_knownhosts.go
+123	0	mesh/conn/trust_remove.go
+65	0	mesh/conn/trust_remove_test.go
+25	1	mesh/connsvc/contract_test.go
+1	0	mesh/connsvc/http_routes.go
+19	0	mesh/connsvc/http_trust_prompts.go
+
+Code, tests, catalog and gate totals: +1730, -6444

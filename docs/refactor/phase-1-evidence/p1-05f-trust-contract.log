@@ -1,0 +1,162 @@
+=== RUN   TestRemoveTrustEntryPreservesOtherKeysAndAliases
+--- PASS: TestRemoveTrustEntryPreservesOtherKeysAndAliases (0.00s)
+=== RUN   TestAirTTYContractGoldens
+=== RUN   TestAirTTYContractGoldens/agents.request.json
+=== RUN   TestAirTTYContractGoldens/agents.response.json
+=== RUN   TestAirTTYContractGoldens/cwd.request.json
+=== RUN   TestAirTTYContractGoldens/cwd.response.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.request.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.response.json
+=== RUN   TestAirTTYContractGoldens/environment.request.json
+=== RUN   TestAirTTYContractGoldens/environment.response.json
+=== RUN   TestAirTTYContractGoldens/error.response.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.challenge.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.hostKeyChanged.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.json
+=== RUN   TestAirTTYContractGoldens/events.promptClosed.json
+=== RUN   TestAirTTYContractGoldens/events.request.json
+=== RUN   TestAirTTYContractGoldens/events.route.json
+=== RUN   TestAirTTYContractGoldens/events.state.closed.json
+=== RUN   TestAirTTYContractGoldens/events.state.json
+=== RUN   TestAirTTYContractGoldens/events.state.reconnecting.json
+=== RUN   TestAirTTYContractGoldens/forwards.status.request.json
+=== RUN   TestAirTTYContractGoldens/forwards.status.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.openssh.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.request.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.response.json
+=== RUN   TestAirTTYContractGoldens/keygen.request.json
+=== RUN   TestAirTTYContractGoldens/keygen.response.json
+=== RUN   TestAirTTYContractGoldens/plan.local.request.json
+=== RUN   TestAirTTYContractGoldens/plan.request.json
+=== RUN   TestAirTTYContractGoldens/plan.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.ios.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.request.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.put.request.json
+=== RUN   TestAirTTYContractGoldens/preferences.put.response.json
+=== RUN   TestAirTTYContractGoldens/prompts.cancel.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.challenge.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.response.json
+=== RUN   TestAirTTYContractGoldens/pty-session-control.json
+=== RUN   TestAirTTYContractGoldens/reconnect-policy.json
+=== RUN   TestAirTTYContractGoldens/route-info.direct.json
+=== RUN   TestAirTTYContractGoldens/route-info.jump.json
+=== RUN   TestAirTTYContractGoldens/route-info.lan.json
+=== RUN   TestAirTTYContractGoldens/route-info.local.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshDirect.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshDirect.peer.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshRelay.json
+=== RUN   TestAirTTYContractGoldens/servers.evict.request.json
+=== RUN   TestAirTTYContractGoldens/servers.evict.response.json
+=== RUN   TestAirTTYContractGoldens/sessions.close.request.json
+=== RUN   TestAirTTYContractGoldens/sessions.close.response.json
+=== RUN   TestAirTTYContractGoldens/sessions.reconnect.request.json
+=== RUN   TestAirTTYContractGoldens/sessions.reconnect.response.json
+=== RUN   TestAirTTYContractGoldens/stream.exec.route.json
+=== RUN   TestAirTTYContractGoldens/stream.monitor.route.json
+=== RUN   TestAirTTYContractGoldens/stream.pty.route.json
+=== RUN   TestAirTTYContractGoldens/stream.request.json
+=== RUN   TestAirTTYContractGoldens/test.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/test.openssh.response.json
+=== RUN   TestAirTTYContractGoldens/test.request.json
+=== RUN   TestAirTTYContractGoldens/test.response.json
+=== RUN   TestAirTTYContractGoldens/ticket.exec.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.monitor.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.pty.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.response.json
+=== RUN   TestAirTTYContractGoldens/ticket.sftp.request.json
+=== RUN   TestAirTTYContractGoldens/trust.delete.request.json
+=== RUN   TestAirTTYContractGoldens/trust.delete.response.json
+=== RUN   TestAirTTYContractGoldens/trust.get.request.json
+=== RUN   TestAirTTYContractGoldens/trust.get.response.json
+=== RUN   TestAirTTYContractGoldens/trust.post.request.json
+=== RUN   TestAirTTYContractGoldens/trust.post.response.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.not-found.response.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.request.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.response.json
+--- PASS: TestAirTTYContractGoldens (0.01s)
+    --- PASS: TestAirTTYContractGoldens/agents.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/agents.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/cwd.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/cwd.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/environment.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/environment.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/error.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.challenge.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.hostKeyChanged.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.promptClosed.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.closed.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.reconnecting.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.status.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.status.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.openssh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/keygen.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/keygen.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.local.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.ios.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.put.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.put.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.cancel.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.challenge.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/pty-session-control.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/reconnect-policy.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.direct.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.jump.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.lan.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.local.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshDirect.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshDirect.peer.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshRelay.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/servers.evict.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/servers.evict.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.close.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.close.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.reconnect.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.reconnect.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.exec.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.monitor.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.pty.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.openssh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.exec.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.monitor.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.pty.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.sftp.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.delete.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.delete.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.get.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.get.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.post.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.post.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.not-found.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.response.json (0.00s)
+PASS
+ok  	sshmon/mesh/conn	0.541s
+=== RUN   TestHTTPTrustGoldens
+--- PASS: TestHTTPTrustGoldens (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	0.920s

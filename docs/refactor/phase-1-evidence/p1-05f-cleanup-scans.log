@@ -1,0 +1,51 @@
+HEAD eed7fe7
+
+$ git grep -n -w <each symbol> -- App Packages
+SSHEngineMode exit=1
+resolvesToBypass exit=1
+bootstrapDirectClientSSHIfNeeded exit=1
+ReconnectPolicy exit=1
+probeSSHLiveness exit=1
+resetHostTrust exit=1
+sshBypassTUNProvider exit=1
+preferredSSHBypassTUNEnabled exit=1
+sshBypassTUNEnabled exit=1
+SSHInProcessCoreBackend exit=1
+SSHArguments exit=1
+SSHJumpTransport exit=1
+SSHInteractiveConnection exit=1
+SSHUserConfigProxyProbe exit=1
+SSHMonitorRunner exit=1
+MeshPeerMonitorRunner exit=1
+SSHKnownHostsStore exit=1
+SSHAuthenticationBroker exit=1
+SSHEphemeralAgentServer exit=1
+SSHHandshakeLimiter exit=1
+onPendingDaemonUpgrade exit=1
+onUpgradePeerDirect exit=1
+SSHCredentialReference exit=1
+SSHConnectionProbeReport exit=1
+SSHConnectionProbeStage exit=1
+SSHPortForwardStatus exit=1
+SSHPortForwardState exit=1
+NativeSSHForwardsSyncResponse exit=1
+
+$ git grep -n -F <each string> -- App Packages
+attach-pty exit=1
+attach-sftp exit=1
+dial-tcp exit=1
+direct-dial exit=1
+stream-metrics --peer exit=1
+/v1/ssh/ exit=1
+/v1/bridge/ exit=1
+
+$ git grep -n -E <wildcard symbol forms> -- App Packages
+wildcard forms exit=1
+
+$ rg --files App Packages | rg <obsolete directory/file patterns>
+paths exit=1
+
+$ bash scripts/check-unwired-hooks.sh
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 674 files).
+
+$ git diff --check

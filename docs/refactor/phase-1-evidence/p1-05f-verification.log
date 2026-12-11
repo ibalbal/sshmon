@@ -1,0 +1,45 @@
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+Exit 0. Local wrapper routes scratch/build paths to .build/p1-05f*.
+Fixture sshmon-netd was rebuilt from current source under .build/p1-05f/fixtures.
+The prescribed fixture path points to the rebuilt binary. Previous binary is preserved as sshmon-netd-baseline.
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+  - Missing 'en' l10n: macOS 0/2593 (ceiling <= 0), iOS 0/832
+  - Largest App Swift file: 489 (App/Shared/ConnectionPrompts/AirTTYAuthenticationPromptView.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 674 files).
+PASS: Go file size limits (333 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+	 Executed 462 tests, with 1 test skipped and 0 failures (0 unexpected) in 42.372 (42.466) seconds
+	 Executed 462 tests, with 1 test skipped and 0 failures (0 unexpected) in 42.372 (42.468) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+P1-05 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset and removal by ID.
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.118 (59.289) seconds
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.118 (59.290) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+
+$ bash .build/p1-05f/verify.sh mas
+Exit 0. Separate native macOS App Store configuration build.
+    CODE_SIGNING_ALLOWED = NO
+    SSHMON_MAS_BUILD = YES
+** BUILD SUCCEEDED **
+
+/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05f/direct -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05f/direct/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05f/direct/PackageCache -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonExitDuringReadinessConfirmationReportsExitCode" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching" -test-iterations 50 -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05f/readiness.xcresult test-without-building
+Exit 0. App readiness regression tests:
+testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown: 50/50 passed
+testDaemonExitDuringReadinessConfirmationReportsExitCode: 50/50 passed
+testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching: 50/50 passed
+testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning: 50/50 passed
+Executed 200 tests, with 0 failures (0 unexpected) in 90.494 (90.649) seconds
+
+Full local logs: .build/p1-05f/test-all-final.log, mas-final.log, readiness-xcode.log.
+
+Removed 5 completed xcresult bundles:
+.build/p1-05f/direct/Logs/Test/Test-SSHMon-2026.12.12_00-10-12-+0800.xcresult
+.build/p1-05f/direct/Logs/Test/Test-SSHMon-2026.12.12_00-12-28-+0800.xcresult
+.build/p1-05f/direct/Logs/Test/Test-SSHMon-2026.12.12_00-15-17-+0800.xcresult
+.build/p1-05f/direct/Logs/Test/Test-SSHMon-2026.12.12_00-19-27-+0800.xcresult
+.build/p1-05f/readiness.xcresult

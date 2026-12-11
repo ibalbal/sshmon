@@ -1,0 +1,80 @@
+AirTTY P1-05 5f · Claude probe: implicit controlling-tty acquisition (setsid, then open slave without O_NOCTTY, no TIOCSCTTY call)
+Signed: codesign -s - --entitlements Config/macOS-MAS.entitlements, minimal .app bundle (app.airtty.ctty-probe)
+
+== probe.c ==
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <string.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <sys/ioctl.h>
+#include <poll.h>
+int main(void){
+  int m=posix_openpt(O_RDWR|O_NOCTTY); grantpt(m); unlockpt(m);
+  char *sn=ptsname(m); char name[128]; strcpy(name,sn);
+  pid_t p=fork();
+  if(p==0){
+    setsid();
+    int s=open(name,O_RDWR); /* no O_NOCTTY: implicit ctty acquisition */
+    if(s<0){dprintf(2,"open slave %s\n",strerror(errno));_exit(9);}
+    dup2(s,0);dup2(s,1);dup2(s,2); if(s>2)close(s); close(m);
+    execl("/bin/zsh","zsh","-f","-i",(char*)0); _exit(8);
+  }
+  const char *cmds[]={
+   "print -r -- monitor=${options[monitor]}; tty; ( : </dev/tty ) && echo DEVTTY_OK\n",
+   "sleep 30; echo AFTER_SLEEP_RC=$?\n",
+   "\x03", "set -m 2>&1; print -r -- monitor2=${options[monitor]}\n",
+   "sleep 30\n","\x1a","jobs; fg 2>&1 &; echo X\n","\x03","exit\n"};
+  int delays[]={1,1,2,1,1,2,1,2,1};
+  char buf[8192];
+  for(int i=0;i<9;i++){
+    write(m,cmds[i],strlen(cmds[i]));
+    struct pollfd pf={m,POLLIN,0}; time_t t=time(0);
+    while(time(0)-t<delays[i]){ if(poll(&pf,1,200)>0){ssize_t n=read(m,buf,sizeof buf); if(n>0) fwrite(buf,1,n,stdout); else break;} }
+  }
+  int st; waitpid(p,&st,WNOHANG); printf("\n[parent] done\n"); kill(p,9); return 0;
+}
+
+== sandboxed (MAS entitlements) ==
+print -r -- monitor=${options[monitor]}; tty; ( : </dev/tty ) && echo DEVTTY_OK
+zsh: can't set tty pgrp: operation not permitted
+%                                                                                lys-MacBook-Pro% p^Hprint -r -- monitor=${options[monitor]}; tty; ( : </dev/tty ) & && echo DEVTTY_OK
+monitor=off
+/dev/ttys007
+zsh: device not configured: /dev/tty
+%                                                                                lys-MacBook-Pro% sleep 30; echo AFTER_SLEEP_RC=$?
+s^Hsleep 30; echo AFTER_SLEEP_RC=$?
+^Cset -m 2>&1; print -r -- monitor2=${options[monitor]}
+sleep 30
+^Zjobs; fg 2>&1 &; echo X
+^Cexit
+
+[parent] done
+
+== unsigned control ==
+print -r -- monitor=${options[monitor]}; tty; ( : </dev/tty ) && echo DEVTTY_OK
+%                                                                                lys-MacBook-Pro% p^Hprint -r -- monitor=${options[monitor]}; tty; ( : </dev/tty ) & && echo DEVTTY_OK
+monitor=on
+/dev/ttys007
+DEVTTY_OK
+%                                                                                lys-MacBook-Pro% s^Hsleep 30; echo AFTER_SLEEP_RC=$?
+^C
+%                                                                                lys-MacBook-Pro% s^Hset -m 2>&1; print -r -- monitor2=${options[monitor]}
+monitor2=on
+%                                                                                lys-MacBook-Pro% s^Hsleep 30
+^Z
+zsh: suspended  sleep 30
+%                                                                                lys-MacBook-Pro% j^Hjobs; fg 2>&1 &; echo X
+[1]  + suspended  sleep 30
+[2] 74069
+X
+fg: no job control in this shell.
+%                                                                                lys-MacBook-Pro% 
+[2]  - exit 1     fg 2>&1
+lys-MacBook-Pro% 
+%                                                                                lys-MacBook-Pro% e^Hexit
+
+[parent] done

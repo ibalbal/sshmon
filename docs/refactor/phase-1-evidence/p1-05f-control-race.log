@@ -1,0 +1,62 @@
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+PASS
+ok  	sshmon/mesh/netd	1.433s
