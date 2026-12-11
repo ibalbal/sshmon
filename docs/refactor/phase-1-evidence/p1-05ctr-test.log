@@ -1,0 +1,1339 @@
+===== AirTTY P1-05 5c-t-r 本机证据 =====
+
+===== A1 · 可控超时，真实连接，夹具仍按旧顺序关停 =====
+Xcode build-for-testing 编译 App 与共享等待器。Go -overlay 只给临时二进制加入调用栈日志。
+诊断在旧清理顺序保留两条真实 PTY，把本机输出匹配条件换成不存在的标记并用 250ms 期限。
+临时探针打印并重抛测试真实错误。下面是第一轮配对的 Swift 及 Go 输出，诊断测试预期退出 65。
+
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-11 08:56:23.316.
+Test Suite 'AirTTYNetdKillTests' started at 2026-12-11 08:56:23.316.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 1 of 8).
+2026-12-11 08:56:23.569081+0800 SSHMonApp[60208:23326567] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+P1DIAG printLocalMarker -> nextAirTTYTestEvent threw Timed out waiting for local-before-kill terminal output after local PTY write after 0.253970542 seconds, cancelled=false
+P1DIAG retained scratch /tmp/airtty-kill-50531BEA-E75
+P1DIAG test await verifyRecovery raised Timed out waiting for local-before-kill terminal output after local PTY write after 0.253970542 seconds, cancelled=false
+P1DIAG PTY activity control raised AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.cancelled, message: "context canceled", retryable: false, stage: nil, reason: nil, detailPayload: nil) taskCancelled=false stack=0   SSHMonApp                           0x0000000104967954 $s10SSHMonCore17AirTTYPTYActivityC7controlyyAA0C20TTYPTYControlMessageOKF + 1420
+1   SSHMonApp                           0x0000000104921c18 $s10SSHMonCore15AirTTYClientPTYC10readOutput33_15CA52FDC0F78D8B557E27B3B6880667LL4wire8activity6buffers6ResultOys5Int32VSgs5Error_pGAA0C15TTYHTTPResponseC_AA0C14TTYPTYActivityCAA0C15TTYStreamBufferCy10Foundation4DataVGtYaFZTY12_ + 76
+2   SSHMonApp                           0x0000000104920629 $s10SSHMonCore15AirTTYClientPTYC4wire6ticket7session5route6resume6eventsAcA0C15TTYHTTPResponseC_AA0C17TTYTicketResponseVAA0C27TTYPTYSessionControlMessageVAA0C8TTYRouteVAA0C12TTYPTYResumeVSgAA20ConnectionEventStoreCtcfcs5Int32VSgyYaKcfU0_TQ0_ + 1
+3   SSHMonApp                           0x0000000102f8ee99 $s9SSHMonApp19ApplicationDelegateC04makeB5Model33_4DA8D248A4E1848237CB9AC9ECD669B3LL6isDemo15sharedDirectoryAA0bF0CSb_10Foundation3URLVSgtFScSy0A4Core20ConnectionEventStateVGyYaYbcfU_TATQ0_ + 1
+4   libswift_Concurrency.dylib          0x000000028ddd9ec5 _ZL23completeTaskWithClosurePN5swift12AsyncContextEPNS_10SwiftErrorE + 1
+P1DIAG PTY activity control raised AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.cancelled, message: "context canceled", retryable: false, stage: nil, reason: nil, detailPayload: nil) taskCancelled=false stack=0   SSHMonApp                           0x0000000104967954 $s10SSHMonCore17AirTTYPTYActivityC7controlyyAA0C20TTYPTYControlMessageOKF + 1420
+1   SSHMonApp                           0x0000000104921c18 $s10SSHMonCore15AirTTYClientPTYC10readOutput33_15CA52FDC0F78D8B557E27B3B6880667LL4wire8activity6buffers6ResultOys5Int32VSgs5Error_pGAA0C15TTYHTTPResponseC_AA0C14TTYPTYActivityCAA0C15TTYStreamBufferCy10Foundation4DataVGtYaFZTY12_ + 76
+2   SSHMonApp                           0x0000000104920629 $s10SSHMonCore15AirTTYClientPTYC4wire6ticket7session5route6resume6eventsAcA0C15TTYHTTPResponseC_AA0C17TTYTicketResponseVAA0C27TTYPTYSessionControlMessageVAA0C8TTYRouteVAA0C12TTYPTYResumeVSgAA20ConnectionEventStoreCtcfcs5Int32VSgyYaKcfU0_TQ0_ + 1
+3   SSHMonApp                           0x0000000102f8ee99 $s9SSHMonApp19ApplicationDelegateC04makeB5Model33_4DA8D248A4E1848237CB9AC9ECD669B3LL6isDemo15sharedDirectoryAA0bF0CSb_10Foundation3URLVSgtFScSy0A4Core20ConnectionEventStateVGyYaYbcfU_TATQ0_ + 1
+4   libswift_Concurrency.dylib          0x000000028ddd9ec5 _ZL23completeTaskWithClosurePN5swift12AsyncContextEPNS_10SwiftErrorE + 1
+P1DIAG AirTTYClientPTY.readOutput caught AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.cancelled, message: "context canceled", retryable: false, stage: nil, reason: nil, detailPayload: nil) and selected background outputTask failure
+P1DIAG AirTTYClientPTY.readOutput caught AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.cancelled, message: "context canceled", retryable: false, stage: nil, reason: nil, detailPayload: nil) and selected background outputTask failure
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:31: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught error: "Timed out waiting for local-before-kill terminal output after local PTY write after 0.253970542 seconds"
+
+--- 该轮 netd.log ---
+2026/12/11 08:56:24 P1DIAG service Close cancel root
+goroutine 1 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:140 +0x28
+sync.(*Once).doSlow(0x0?, 0x0?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/connsvc.(*Service).Close(0x140001c0f08?)
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:139 +0x44
+sshmon/mesh/netd.(*Daemon).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:443 +0xa8
+sync.(*Once).doSlow(0x1?, 0x1400022a050?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/netd.(*Daemon).Close(0x14000323030?)
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:423 +0x44
+main.runDaemonCmd({0x140000b0200, 0x4, 0x4})
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:174 +0x4fc
+main.main()
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:39 +0x1c4
+2026/12/11 08:56:24 P1DIAG management ctx canceled by service ctx path=/v1/conn/stream/pty method=GET
+goroutine 87 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).managementHandler.func1.1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_routes.go:48 +0x30
+created by context.(*afterFuncCtx).cancel.func1 in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/context/context.go:352 +0x24
+2026/12/11 08:56:24 P1DIAG management ctx canceled by service ctx path=/v1/conn/events method=GET
+goroutine 85 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).managementHandler.func1.1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_routes.go:48 +0x30
+created by context.(*afterFuncCtx).cancel.func1 in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/context/context.go:352 +0x24
+2026/12/11 08:56:24 P1DIAG management ctx canceled by service ctx path=/v1/conn/stream/pty method=GET
+goroutine 86 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).managementHandler.func1.1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_routes.go:48 +0x30
+created by context.(*afterFuncCtx).cancel.func1 in goroutine 1
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/context/context.go:352 +0x24
+2026/12/11 08:56:24 P1DIAG stream close callback kind=pty admin=false id=048aeb3f-53ba-4520-9580-decb4db889fb
+goroutine 1 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).serveStream.func1(0x0)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:68 +0x3c
+sshmon/mesh/connsvc.(*Service).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:145 +0x174
+sync.(*Once).doSlow(0x0?, 0x0?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/connsvc.(*Service).Close(0x140001c0f08?)
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:139 +0x44
+sshmon/mesh/netd.(*Daemon).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:443 +0xa8
+sync.(*Once).doSlow(0x1?, 0x1400022a050?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/netd.(*Daemon).Close(0x14000323030?)
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:423 +0x44
+main.runDaemonCmd({0x140000b0200, 0x4, 0x4})
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:174 +0x4fc
+main.main()
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:39 +0x1c4
+2026/12/11 08:56:24 P1DIAG stream close callback kind=pty admin=false id=080866f1-e92a-4af4-884b-9ee923915acd
+goroutine 1 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*Service).serveStream.func1(0x0)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:68 +0x3c
+sshmon/mesh/connsvc.(*Service).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:145 +0x174
+sync.(*Once).doSlow(0x0?, 0x0?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/connsvc.(*Service).Close(0x140001c0f08?)
+	/Users/y/data/ios/sshmon/mesh/connsvc/service.go:139 +0x44
+sshmon/mesh/netd.(*Daemon).Close.func1()
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:443 +0xa8
+sync.(*Once).doSlow(0x1?, 0x1400022a050?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:78 +0xf0
+sync.(*Once).Do(...)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/sync/once.go:69
+sshmon/mesh/netd.(*Daemon).Close(0x14000323030?)
+	/Users/y/data/ios/sshmon/mesh/netd/daemon.go:423 +0x44
+main.runDaemonCmd({0x140000b0200, 0x4, 0x4})
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:174 +0x4fc
+main.main()
+	/Users/y/data/ios/sshmon/mesh/netd/cmd/sshmon-netd/main.go:39 +0x1c4
+2026/12/11 08:56:24 P1DIAG PTY error frame id=048aeb3f-53ba-4520-9580-decb4db889fb kind=pty context=context canceled err=context canceled
+goroutine 83 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*activeStream).writePTYError(0x14000424140, 0x140002c3e90, {0x100c62f78, 0x101075850})
+	/Users/y/data/ios/sshmon/mesh/connsvc/stream_pty_end.go:78 +0x74
+sshmon/mesh/connsvc.(*activeStream).writePTYEnd(0x14000424140, 0x0?, {0x100c62f78?, 0x101075850?})
+	/Users/y/data/ios/sshmon/mesh/connsvc/stream_pty_end.go:89 +0xf4
+sshmon/mesh/connsvc.(*Service).serveStream(0x1400009b180, {0x100c68720, 0x140003500e0}, 0x140000b2784?, 0x140001d8a00)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:110 +0x5f4
+sshmon/mesh/connsvc.(*Service).handleStream(0x1400009b180, {0x100c68720, 0x140003500e0}, 0x1400033e3c0)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:51 +0x360
+net/http.HandlerFunc.ServeHTTP(0x140000f0180?, {0x100c68720?, 0x140003500e0?}, 0x10082cbc4?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2294 +0x38
+net/http.(*ServeMux).ServeHTTP(0x100c69120?, {0x100c68720, 0x140003500e0}, 0x1400033e3c0)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2822 +0x1b4
+sshmon/mesh/connsvc.(*Service).managementHandler.func1({0x100c68720, 0x140003500e0}, 0x14000632280)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_routes.go:51 +0x2d0
+net/http.HandlerFunc.ServeHTTP(0x1400007e180?, {0x100c68720?, 0x140003500e0?}, 0x1007169f4?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2294 +0x38
+net/http.(*ServeMux).ServeHTTP(0x0?, {0x100c68720, 0x140003500e0}, 0x14000632280)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2822 +0x1b4
+net/http.serverHandler.ServeHTTP({0x140002c2300?}, {0x100c68720?, 0x140003500e0?}, 0x1?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:3301 +0xbc
+net/http.(*conn).serve(0x1400031e120, {0x100c690e8, 0x14000280120})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2102 +0x52c
+created by net/http.(*Server).Serve in goroutine 11
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:3454 +0x3d8
+2026/12/11 08:56:24 P1DIAG PTY error frame id=080866f1-e92a-4af4-884b-9ee923915acd kind=pty context=context canceled err=context canceled
+goroutine 82 [running]:
+runtime/debug.Stack()
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/runtime/debug/stack.go:26 +0x64
+sshmon/mesh/connsvc.(*activeStream).writePTYError(0x1400011acd0, 0x14000353200, {0x100c62f78, 0x101075850})
+	/Users/y/data/ios/sshmon/mesh/connsvc/stream_pty_end.go:78 +0x74
+sshmon/mesh/connsvc.(*activeStream).writePTYEnd(0x1400011acd0, 0x0?, {0x100c62f78?, 0x101075850?})
+	/Users/y/data/ios/sshmon/mesh/connsvc/stream_pty_end.go:89 +0xf4
+sshmon/mesh/connsvc.(*Service).serveStream(0x1400009b180, {0x100c68720, 0x140003440e0}, 0x14000034554?, 0x140002c0000)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:110 +0x5f4
+sshmon/mesh/connsvc.(*Service).handleStream(0x1400009b180, {0x100c68720, 0x140003440e0}, 0x140004b28c0)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_stream.go:51 +0x360
+net/http.HandlerFunc.ServeHTTP(0x140000f0180?, {0x100c68720?, 0x140003440e0?}, 0x10082cbc4?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2294 +0x38
+net/http.(*ServeMux).ServeHTTP(0x100c69120?, {0x100c68720, 0x140003440e0}, 0x140004b28c0)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2822 +0x1b4
+sshmon/mesh/connsvc.(*Service).managementHandler.func1({0x100c68720, 0x140003440e0}, 0x14000632140)
+	/Users/y/data/ios/sshmon/mesh/connsvc/http_routes.go:51 +0x2d0
+net/http.HandlerFunc.ServeHTTP(0x1400007e180?, {0x100c68720?, 0x140003440e0?}, 0x1007169f4?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2294 +0x38
+net/http.(*ServeMux).ServeHTTP(0x0?, {0x100c68720, 0x140003440e0}, 0x14000632140)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2822 +0x1b4
+net/http.serverHandler.ServeHTTP({0x140002c2150?}, {0x100c68720?, 0x140003440e0?}, 0x1?)
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:3301 +0xbc
+net/http.(*conn).serve(0x1400031e090, {0x100c690e8, 0x14000280120})
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:2102 +0x52c
+created by net/http.(*Server).Serve in goroutine 11
+	/opt/homebrew/Cellar/go/1.24.3/libexec/src/net/http/server.go:3454 +0x3d8
+
+===== A2 · 独立 XCTest TaskLocal 对照实验，预期两个用例都失败 =====
+CLANG_MODULE_CACHE_PATH=.build/p1-05ctr/module-cache swift test --disable-sandbox --build-system native --package-path .build/p1-05ctr/xctest-probe
+
+import XCTest
+
+private enum ProbeFailure: Error {
+    case timeout
+    case cancelled
+}
+
+@MainActor
+final class ThrowTests: XCTestCase {
+    func testAfterThrowWithInheritedTask() async throws {
+        defer {
+            await Task {
+                do { try Self.throwChildError() }
+                catch { print("P1DIAG child caught \(error)") }
+            }.value
+        }
+        throw ProbeFailure.timeout
+    }
+
+    func testAfterThrowWithDetachedTask() async throws {
+        defer {
+            await Task.detached {
+                do { try Self.throwChildError() }
+                catch { print("P1DIAG detached child caught \(error)") }
+            }.value
+        }
+        throw ProbeFailure.timeout
+    }
+
+    private nonisolated static func throwChildError() throws {
+        throw ProbeFailure.cancelled
+    }
+}
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'xctest-probe': failed storing manifest for 'xctest-probe' in cache: attempt to write a readonly database
+Building for debugging...
+[0/6] /Users/y/data/ios/sshmon/.build/p1-05ctr/xctest-probe/.build/arm64-apple-macosx/debug/ThrowProbePackageTests.derived/runner.swift
+[1/6] Write sources
+[3/6] Write swift-version--58304C5D6DBC2206.txt
+[5/8] Compiling ThrowTests ThrowTests.swift
+[6/8] Emitting module ThrowTests
+[7/10] Compiling ThrowProbePackageTests runner.swift
+[8/10] Emitting module ThrowProbePackageTests
+[8/10] Write Objects.LinkFileList
+[9/10] Linking ThrowProbePackageTests
+Build complete! (9.75s)
+Test Suite 'All tests' started at 2026-12-11 08:58:44.311.
+Test Suite 'ThrowProbePackageTests.xctest' started at 2026-12-11 08:58:44.312.
+Test Suite 'ThrowTests' started at 2026-12-11 08:58:44.312.
+Test Case '-[ThrowTests.ThrowTests testAfterThrowWithDetachedTask]' started.
+P1DIAG detached child caught cancelled
+/Users/y/data/ios/sshmon/.build/p1-05ctr/xctest-probe/Tests/ThrowTests/ThrowTests.swift:27: error: -[ThrowTests.ThrowTests testAfterThrowWithDetachedTask] : failed: caught error: "timeout"
+Test Case '-[ThrowTests.ThrowTests testAfterThrowWithDetachedTask]' failed (0.020 seconds).
+Test Case '-[ThrowTests.ThrowTests testAfterThrowWithInheritedTask]' started.
+P1DIAG child caught cancelled
+/Users/y/data/ios/sshmon/.build/p1-05ctr/xctest-probe/Tests/ThrowTests/ThrowTests.swift:31: error: -[ThrowTests.ThrowTests testAfterThrowWithInheritedTask] : failed: caught error: "cancelled"
+Test Case '-[ThrowTests.ThrowTests testAfterThrowWithInheritedTask]' failed (0.000 seconds).
+Test Suite 'ThrowTests' failed at 2026-12-11 08:58:44.332.
+	 Executed 2 tests, with 2 failures (2 unexpected) in 0.020 (0.021) seconds
+Test Suite 'ThrowProbePackageTests.xctest' failed at 2026-12-11 08:58:44.332.
+	 Executed 2 tests, with 2 failures (2 unexpected) in 0.020 (0.021) seconds
+Test Suite 'All tests' failed at 2026-12-11 08:58:44.332.
+	 Executed 2 tests, with 2 failures (2 unexpected) in 0.020 (0.021) seconds
+◇ Test run started.
+↳ Testing Library Version: 2403
+↳ Target Platform: arm64e-apple-macos14.0
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+Note: Some test targets reported failures:
+  - ThrowProbePackageTests (XCTest)
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
+
+===== C · Xcode 仅在 App 测试目标中编译共享源码链接 =====
+SwiftCompile normal arm64 Compiling\ AirTTYTestWait.swift /Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYTestWait.swift (in target 'SSHMonAppTests' from project 'SSHMon')
+SwiftCompile normal arm64 /Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYTestWait.swift (in target 'SSHMonAppTests' from project 'SSHMon')
+    builtin-SwiftPerFileCompile AirTTYTestWait.swift
+SwiftDriverJobDiscovery normal arm64 Compiling AirTTYTestWait.swift (in target 'SSHMonAppTests' from project 'SSHMon')
+** TEST BUILD SUCCEEDED **
+
+===== A3 · 已安装 XCTestCore 的单个 TaskLocal 错误槽 =====
+0000000000079234 t -[XCTestCase _recordIssue:forCaughtError:]
+0000000000090e5c t one-time initialization function for $currentErrorTracker
+0000000000156708 d one-time initialization token for $currentErrorTracker
+0000000000156710 d static XCTestCore.(ErrorTracking in _4641E344ACA55A25D2B1EC985574C54D).$currentErrorTracker : Swift.TaskLocal<os.OSAllocatedUnfairLock<__C.XCTSwiftErrorObservationResult?>?>
+00000000000997f4	bl	_$ss9TaskLocalC8get_aeicxyF2os21OSAllocatedUnfairLockVySo30XCTSwiftErrorObservationResultCSgGSg_Tg5
+0000000000099804	bl	0xc966c ; symbol stub for: _os_unfair_lock_lock
+0000000000099808	ldr	x0, [x21, #0x10]
+000000000009980c	bl	0xc94cc ; symbol stub for: _objc_release
+0000000000099860	bl	_$sSo30XCTSwiftErrorObservationResultC10XCTestCoreE5error24callStackReturnAddressesABs0B0_p_So7NSArrayCtcfC
+0000000000099864	str	x0, [x21, #0x10]
+000000000009986c	bl	0xc967c ; symbol stub for: _os_unfair_lock_unlock
+
+===== A4 · 无包装的测试在真实夹具故意扣住本机输出时报告阶段和耗时 =====
+临时 wrapper 保留 real netd PID，只替换它的 SHELL 以读入但扣住输出。预期退出 65，仅该诊断用例运行。
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath .build/p1-05ctr/app-forced-after.xcresult "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested" test-without-building
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught error: "Timed out waiting for local-before-kill terminal output after local PTY write after 30.000037582999997 seconds"
+	 Executed 1 test, with 1 failure (1 unexpected) in 33.380 (33.380) seconds
+	 Executed 1 test, with 1 failure (1 unexpected) in 33.380 (33.381) seconds
+	 Executed 1 test, with 1 failure (1 unexpected) in 33.380 (33.381) seconds
+** TEST EXECUTE FAILED **
+客户端先结束 PTY。以下两次服务端末帧生成时 stream context 仍未取消，之后 Service.Close 才取消 SSE。
+2026/12/11 09:01:46 P1DIAG PTY error frame id=37fbef09-e40c-4ce6-993c-1699ebb2f4c0 kind=pty context=<nil> err=context canceled
+2026/12/11 09:01:46 P1DIAG PTY error frame id=d5989863-8895-48d9-96a6-c1d96b5a3457 kind=pty context=<nil> err=context canceled
+2026/12/11 09:01:46 P1DIAG service Close cancel root
+2026/12/11 09:01:46 P1DIAG management ctx canceled by service ctx path=/v1/conn/events method=GET
+
+===== A/B/C 初次集成构建与定向运行 =====
+** TEST BUILD SUCCEEDED **
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.447 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.396 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.412 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' passed (0.128 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.554 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkEnsuresOnDownAndRefreshesOncePerEpoch]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.482 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY]' passed (0.027 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.403 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow]' passed (0.034 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationAndFallbackStates]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.295 seconds).
+	 Executed 18 tests, with 0 failures (0 unexpected) in 6.220 (6.228) seconds
+	 Executed 18 tests, with 0 failures (0 unexpected) in 6.220 (6.229) seconds
+** TEST EXECUTE SUCCEEDED **
+
+===== C · Swift 包验收 =====
+SwiftPM full suite 5 consecutive runs
+Swift package full run 1/5
+swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 47.762 (47.876) seconds
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 47.762 (47.877) seconds
+Swift package full run 1/5 passed
+Swift package full run 2/5
+swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.089 (38.193) seconds
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.089 (38.194) seconds
+Swift package full run 2/5 passed
+Swift package full run 3/5
+swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.255 (38.344) seconds
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.255 (38.345) seconds
+Swift package full run 3/5 passed
+Swift package full run 4/5
+swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 39.562 (39.646) seconds
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 39.562 (39.647) seconds
+Swift package full run 4/5 passed
+Swift package full run 5/5
+swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.712 (38.823) seconds
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.712 (38.824) seconds
+Swift package full run 5/5 passed
+
+ConnectionNetdIntegrationTests under saturated CPU, 50 consecutive runs
+CPU load: 24 yes processes for 12 logical CPUs
+CPU usage: 11.30% user, 88.69% sys, 0.0% idle 
+CPU usage: 9.37% user, 90.62% sys, 0.0% idle 
+xcrun xctest -XCTest SSHMonCoreTests.ConnectionNetdIntegrationTests "/Users/y/data/ios/sshmon/.build/spm-sshmonkit/debug/SSHMonKitPackageTests.xctest"
+Loaded Swift real netd iteration 1/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.852 (4.852) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.852 (4.852) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.852 (4.854) seconds
+Loaded Swift real netd iteration 1/50 passed
+Loaded Swift real netd iteration 2/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.130 (4.131) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.130 (4.131) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.130 (4.133) seconds
+Loaded Swift real netd iteration 2/50 passed
+Loaded Swift real netd iteration 3/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.545 (4.545) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.545 (4.545) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.545 (4.547) seconds
+Loaded Swift real netd iteration 3/50 passed
+Loaded Swift real netd iteration 4/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.077 (4.077) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.077 (4.077) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.077 (4.078) seconds
+Loaded Swift real netd iteration 4/50 passed
+Loaded Swift real netd iteration 5/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.805 (3.806) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.805 (3.806) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.805 (3.808) seconds
+Loaded Swift real netd iteration 5/50 passed
+Loaded Swift real netd iteration 6/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.008 (4.008) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.008 (4.009) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.008 (4.010) seconds
+Loaded Swift real netd iteration 6/50 passed
+Loaded Swift real netd iteration 7/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.192 (4.193) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.192 (4.193) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.192 (4.195) seconds
+Loaded Swift real netd iteration 7/50 passed
+Loaded Swift real netd iteration 8/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.438 (4.439) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.438 (4.439) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.438 (4.440) seconds
+Loaded Swift real netd iteration 8/50 passed
+Loaded Swift real netd iteration 9/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.338 (4.338) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.338 (4.339) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.338 (4.340) seconds
+Loaded Swift real netd iteration 9/50 passed
+Loaded Swift real netd iteration 10/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.833 (3.834) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.833 (3.834) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.833 (3.836) seconds
+Loaded Swift real netd iteration 10/50 passed
+Loaded Swift real netd iteration 11/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.062 (4.062) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.062 (4.062) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.062 (4.064) seconds
+Loaded Swift real netd iteration 11/50 passed
+Loaded Swift real netd iteration 12/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.912 (3.913) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.912 (3.913) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.912 (3.914) seconds
+Loaded Swift real netd iteration 12/50 passed
+Loaded Swift real netd iteration 13/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.969) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.969) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.972) seconds
+Loaded Swift real netd iteration 13/50 passed
+Loaded Swift real netd iteration 14/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.825) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.825) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.827) seconds
+Loaded Swift real netd iteration 14/50 passed
+Loaded Swift real netd iteration 15/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.813 (3.814) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.813 (3.814) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.813 (3.816) seconds
+Loaded Swift real netd iteration 15/50 passed
+Loaded Swift real netd iteration 16/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.967 (3.968) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.967 (3.968) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.967 (3.974) seconds
+Loaded Swift real netd iteration 16/50 passed
+Loaded Swift real netd iteration 17/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.744 (3.745) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.744 (3.745) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.744 (3.746) seconds
+Loaded Swift real netd iteration 17/50 passed
+Loaded Swift real netd iteration 18/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.604 (3.605) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.604 (3.605) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.604 (3.608) seconds
+Loaded Swift real netd iteration 18/50 passed
+Loaded Swift real netd iteration 19/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.820) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.820) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.822) seconds
+Loaded Swift real netd iteration 19/50 passed
+Loaded Swift real netd iteration 20/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.029 (4.029) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.029 (4.029) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.029 (4.031) seconds
+Loaded Swift real netd iteration 20/50 passed
+Loaded Swift real netd iteration 21/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.891 (3.891) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.891 (3.891) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.891 (3.893) seconds
+Loaded Swift real netd iteration 21/50 passed
+Loaded Swift real netd iteration 22/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.379 (4.379) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.379 (4.379) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.379 (4.383) seconds
+Loaded Swift real netd iteration 22/50 passed
+Loaded Swift real netd iteration 23/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.993 (3.994) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.993 (3.994) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.993 (3.996) seconds
+Loaded Swift real netd iteration 23/50 passed
+Loaded Swift real netd iteration 24/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.802 (3.803) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.802 (3.803) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.802 (3.805) seconds
+Loaded Swift real netd iteration 24/50 passed
+Loaded Swift real netd iteration 25/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.820) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.820) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.819 (3.822) seconds
+Loaded Swift real netd iteration 25/50 passed
+Loaded Swift real netd iteration 26/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.297 (4.298) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.297 (4.298) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.297 (4.303) seconds
+Loaded Swift real netd iteration 26/50 passed
+Loaded Swift real netd iteration 27/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.610 (3.610) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.610 (3.610) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.610 (3.613) seconds
+Loaded Swift real netd iteration 27/50 passed
+Loaded Swift real netd iteration 28/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.841 (3.842) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.841 (3.842) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.841 (3.844) seconds
+Loaded Swift real netd iteration 28/50 passed
+Loaded Swift real netd iteration 29/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.808 (3.809) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.808 (3.809) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.808 (3.811) seconds
+Loaded Swift real netd iteration 29/50 passed
+Loaded Swift real netd iteration 30/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.790 (3.790) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.790 (3.790) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.790 (3.792) seconds
+Loaded Swift real netd iteration 30/50 passed
+Loaded Swift real netd iteration 31/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.180 (4.181) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.180 (4.181) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.180 (4.188) seconds
+Loaded Swift real netd iteration 31/50 passed
+Loaded Swift real netd iteration 32/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.787 (3.787) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.787 (3.787) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.787 (3.789) seconds
+Loaded Swift real netd iteration 32/50 passed
+Loaded Swift real netd iteration 33/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.854 (3.855) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.854 (3.855) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.854 (3.860) seconds
+Loaded Swift real netd iteration 33/50 passed
+Loaded Swift real netd iteration 34/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 7.317 (7.317) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 7.317 (7.317) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 7.317 (7.319) seconds
+Loaded Swift real netd iteration 34/50 passed
+Loaded Swift real netd iteration 35/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.018 (4.019) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.018 (4.019) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.018 (4.021) seconds
+Loaded Swift real netd iteration 35/50 passed
+Loaded Swift real netd iteration 36/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.861 (3.861) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.861 (3.861) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.861 (3.863) seconds
+Loaded Swift real netd iteration 36/50 passed
+Loaded Swift real netd iteration 37/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.968 (3.969) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.968 (3.969) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.968 (3.972) seconds
+Loaded Swift real netd iteration 37/50 passed
+Loaded Swift real netd iteration 38/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.881 (3.882) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.881 (3.882) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.881 (3.887) seconds
+Loaded Swift real netd iteration 38/50 passed
+Loaded Swift real netd iteration 39/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.865 (3.865) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.865 (3.866) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.865 (3.867) seconds
+Loaded Swift real netd iteration 39/50 passed
+Loaded Swift real netd iteration 40/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.010 (4.010) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.010 (4.011) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.010 (4.012) seconds
+Loaded Swift real netd iteration 40/50 passed
+Loaded Swift real netd iteration 41/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.034 (4.035) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.034 (4.035) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.034 (4.036) seconds
+Loaded Swift real netd iteration 41/50 passed
+Loaded Swift real netd iteration 42/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.969) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.970) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.969 (3.971) seconds
+Loaded Swift real netd iteration 42/50 passed
+Loaded Swift real netd iteration 43/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.996 (3.996) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.996 (3.996) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.996 (3.997) seconds
+Loaded Swift real netd iteration 43/50 passed
+Loaded Swift real netd iteration 44/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.851) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.852) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.853) seconds
+Loaded Swift real netd iteration 44/50 passed
+Loaded Swift real netd iteration 45/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.851) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.851) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.851 (3.853) seconds
+Loaded Swift real netd iteration 45/50 passed
+Loaded Swift real netd iteration 46/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.843 (3.844) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.843 (3.844) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.843 (3.849) seconds
+Loaded Swift real netd iteration 46/50 passed
+Loaded Swift real netd iteration 47/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.825) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.826) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.825 (3.827) seconds
+Loaded Swift real netd iteration 47/50 passed
+Loaded Swift real netd iteration 48/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.718 (3.718) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.718 (3.719) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.718 (3.721) seconds
+Loaded Swift real netd iteration 48/50 passed
+Loaded Swift real netd iteration 49/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.966 (3.967) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.966 (3.967) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.966 (3.969) seconds
+Loaded Swift real netd iteration 49/50 passed
+Loaded Swift real netd iteration 50/50
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.350 (4.350) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.350 (4.351) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.350 (4.352) seconds
+Loaded Swift real netd iteration 50/50 passed
+CPU usage: 9.60% user, 90.39% sys, 0.0% idle 
+CPU usage: 17.42% user, 82.57% sys, 0.0% idle 
+
+===== 本地门禁与精确扫描 =====
++zsh:3> ./scripts/check-apple-standards.sh
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+    OK: App/macOS/Resources/Localizable.xcstrings valid JSON (2580 keys, 0 missing 'en')
+    OK: App/iOS/Resources/Localizable.xcstrings valid JSON (787 keys, 0 missing 'en')
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 449 lines (+99 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 422 lines (+72 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 413 lines (+63 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 391 lines (+41 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 362 lines (+12 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionPage.swift has 359 lines (+9 over 350-line target; split when refactoring)
+    Summary: 9 App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 426 lines (+76 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 375 lines (+25 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 366 lines (+16 over 350-line target; split when refactoring)
+    Summary: 3 CommandPalette file(s) currently exceed 350 lines (advisory warning)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+    OK: 0 tracked occurrences of exposed 139.224.*.* or (139, 224, ...) tuples found
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 12 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/787
+  - Advisory >350-line warnings: iOS SwiftUI views=9, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 496 (App/macOS/Mesh/MeshDaemonController.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
++zsh:3> ./scripts/check-go-file-size.sh
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
++zsh:4> gate_result=0 
++zsh:5> ./scripts/check-unwired-hooks.sh
+WARN: stale unwired-allowlist entry (remove it): App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect
+FAIL: 1 unwired optional hook(s) found (17 allowlisted, 142 scanned across 666 files).
+App/iOS/Terminal/NewSessionSheet.swift:12 onConnected
++zsh:6> hooks_result=1 
++zsh:7> rg -n 'Task\.sleep|Thread\.sleep|try\? await client\.status|for _ in 0\.\.<' App/macOS/Mesh/MeshDaemonController+Authentication.swift App/macOS/Mesh/MeshDaemonController+DaemonProcess.swift App/macOS/Mesh/MeshDaemonController+DaemonReadiness.swift App/macOS/Mesh/MeshDaemonController+HotUpgrade.swift App/macOS/Mesh/MeshDaemonController+LocalForwards.swift App/macOS/Mesh/MeshDaemonController+NodeManagement.swift App/macOS/Mesh/MeshDaemonController+PeersAndShares.swift App/macOS/Mesh/MeshDaemonController+SnapshotSync.swift App/macOS/Mesh/MeshDaemonController.swift App/macOS/Mesh/DaemonLaunchAgentController.swift
++zsh:8> scan_result=1 
++zsh:9> git diff --check
++zsh:10> whitespace_result=0 
++zsh:11> set +x
+standards_and_go=0 hooks=1 scan=1 diff_check=0
+
+===== 满载首批 · 捕获瞬态提示的断言时序 =====
+Load: 24 yes processes for 12 logical CPUs
+CPU usage: 3.42% user, 96.57% sys, 0.0% idle 
+CPU usage: 4.23% user, 95.76% sys, 0.0% idle 
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:122: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("断线期间输入的内容未发送")")
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (12.767 seconds).
+	 Executed 60 tests, with 1 failure (0 unexpected) in 74.411 (74.441) seconds
+	 Executed 60 tests, with 1 failure (0 unexpected) in 74.411 (74.442) seconds
+	 Executed 60 tests, with 1 failure (0 unexpected) in 74.411 (74.443) seconds
+CPU usage: 2.73% user, 97.26% sys, 0.0% idle 
+CPU usage: 3.42% user, 96.57% sys, 0.0% idle 
+App real netd loaded status=65
+Standalone Observation probe changes toast nil → exact string → nil before any async consumer runs:
+Captured synchronous transition: expected toast
+
+===== B · 生命周期进程回归，固定 50 轮 =====
++ xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr/app-lifecycle-50.xcresult -only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown -only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching -only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown -only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testShutdownEscalatesAfterTerminationGracePeriod -test-iterations 50 test-without-building
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 1 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (3.200 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 2 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 3 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.147 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 4 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 5 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 6 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 7 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 8 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.138 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 9 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.141 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 10 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.138 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 11 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.139 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 12 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 13 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 14 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.167 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 15 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 16 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 17 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 18 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 19 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.149 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 20 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 21 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.139 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 22 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.141 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 23 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 24 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 25 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 26 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.146 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 27 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.147 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 28 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 29 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 30 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 31 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 32 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 33 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 34 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 35 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 36 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 37 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 38 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.165 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 39 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 40 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 41 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.140 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 42 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.151 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 43 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 44 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 45 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 46 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.148 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 47 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.140 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 48 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.147 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 49 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started (Iteration 50 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 1 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.223 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 2 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.141 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 3 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.221 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 4 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.245 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 5 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.243 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 6 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.241 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 7 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 8 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.147 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 9 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.223 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 10 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.245 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 11 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.242 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 12 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.230 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 13 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 14 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.223 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 15 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 16 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 17 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 18 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 19 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.246 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 20 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.144 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 21 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.222 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 22 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 23 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.223 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 24 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.247 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 25 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 26 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.222 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 27 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.247 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 28 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.248 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 29 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.238 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 30 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.123 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 31 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.225 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 32 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.128 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 33 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.129 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 34 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.122 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 35 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.229 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 36 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.224 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 37 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.133 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 38 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.230 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 39 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.233 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 40 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.145 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 41 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.222 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 42 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 43 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.224 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 44 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.243 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 45 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.244 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 46 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.143 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 47 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.220 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 48 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.248 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 49 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.252 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started (Iteration 50 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.235 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 1 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.263 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 2 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.170 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 3 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.136 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 4 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.135 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 5 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.237 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 6 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.269 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 7 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.263 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 8 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.240 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 9 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.263 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 10 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.147 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 11 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.237 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 12 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.270 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 13 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 14 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.264 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 15 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 16 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.271 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 17 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.268 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 18 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.270 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 19 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.265 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 20 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.266 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 21 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.163 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 22 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.240 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 23 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.166 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 24 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.232 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 25 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.265 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 26 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.264 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 27 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.271 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 28 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 29 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.162 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 30 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.134 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 31 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.140 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 32 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.233 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 33 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 34 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.169 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 35 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.242 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 36 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.268 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 37 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 38 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.163 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 39 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.236 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 40 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.260 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 41 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 42 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.263 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 43 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.256 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 44 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.186 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 45 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.134 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 46 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.228 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 47 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.261 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 48 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.269 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 49 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.267 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started (Iteration 50 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.270 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 1 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.068 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 2 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (0.990 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 3 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.086 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 4 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (0.991 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 5 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.085 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 6 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.380 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 7 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.365 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 8 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.378 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 9 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.438 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 10 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.355 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 11 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.369 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 12 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.370 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 13 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.402 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 14 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.376 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 15 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.360 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 16 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.371 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 17 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.430 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 18 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.374 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 19 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.254 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 20 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.370 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 21 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.266 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 22 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.279 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 23 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.373 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 24 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.357 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 25 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.454 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 26 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.380 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 27 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.352 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 28 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.349 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 29 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.422 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 30 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.258 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 31 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.352 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 32 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.277 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 33 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.389 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 34 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.372 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 35 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.477 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 36 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.396 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 37 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.480 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 38 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.369 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 39 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.371 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 40 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.466 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 41 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.357 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 42 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.367 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 43 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.447 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 44 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.361 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 45 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.260 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 46 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.358 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 47 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.369 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 48 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.339 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 49 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.429 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started (Iteration 50 of 50).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.357 seconds).
+	 Executed 200 tests, with 0 failures (0 unexpected) in 99.184 (99.374) seconds
+	 Executed 200 tests, with 0 failures (0 unexpected) in 99.184 (99.376) seconds
+	 Executed 200 tests, with 0 failures (0 unexpected) in 99.184 (99.377) seconds
+** TEST EXECUTE SUCCEEDED **
+
+===== 最终源文件门禁 =====
++zsh:3> ./scripts/check-apple-standards.sh
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+    OK: App/macOS/Resources/Localizable.xcstrings valid JSON (2580 keys, 0 missing 'en')
+    OK: App/iOS/Resources/Localizable.xcstrings valid JSON (787 keys, 0 missing 'en')
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 449 lines (+99 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 422 lines (+72 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 413 lines (+63 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 391 lines (+41 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 362 lines (+12 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionPage.swift has 359 lines (+9 over 350-line target; split when refactoring)
+    Summary: 9 App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 426 lines (+76 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 375 lines (+25 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 366 lines (+16 over 350-line target; split when refactoring)
+    Summary: 3 CommandPalette file(s) currently exceed 350 lines (advisory warning)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+    OK: 0 tracked occurrences of exposed 139.224.*.* or (139, 224, ...) tuples found
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 12 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/787
+  - Advisory >350-line warnings: iOS SwiftUI views=9, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 496 (App/macOS/Mesh/MeshDaemonController.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
++zsh:3> ./scripts/check-go-file-size.sh
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
++zsh:4> gate_result=0 
++zsh:5> ./scripts/check-unwired-hooks.sh
+WARN: stale unwired-allowlist entry (remove it): App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect
+FAIL: 1 unwired optional hook(s) found (17 allowlisted, 142 scanned across 666 files).
+App/iOS/Terminal/NewSessionSheet.swift:12 onConnected
++zsh:6> hooks_result=1 
++zsh:7> rg -n 'Task\.sleep|Thread\.sleep|try\? await client\.status|for _ in 0\.\.<' App/macOS/Mesh/MeshDaemonController+Authentication.swift App/macOS/Mesh/MeshDaemonController+DaemonProcess.swift App/macOS/Mesh/MeshDaemonController+DaemonReadiness.swift App/macOS/Mesh/MeshDaemonController+HotUpgrade.swift App/macOS/Mesh/MeshDaemonController+LocalForwards.swift App/macOS/Mesh/MeshDaemonController+NodeManagement.swift App/macOS/Mesh/MeshDaemonController+PeersAndShares.swift App/macOS/Mesh/MeshDaemonController+SnapshotSync.swift App/macOS/Mesh/MeshDaemonController.swift App/macOS/Mesh/DaemonLaunchAgentController.swift
++zsh:8> scan_result=1 
++zsh:9> git diff --check
++zsh:10> whitespace_result=0 
++zsh:11> set +x
+standards_and_go=0 hooks=1 scan=1 diff_check=0
+
+===== 保护范围检查 =====
+$ git diff --name-only -- mesh App/iOS Packages/SwiftTerm SSHMon.xcodeproj docs/refactor/cards/P1-00-interface.md
+(无输出)
+
+===== 最终 App · Xcode 使用直装 Debug 配置，真实夹具 CPU 满载 20 轮 =====
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/p1-05ctr/release-fixtures"
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/p1-03j-xcode -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 -parallel-testing-enabled NO build-for-testing
+** TEST BUILD SUCCEEDED **
+Load: 24 yes processes for 12 logical CPUs
+CPU usage: 4.33% user, 95.66% sys, 0.0% idle 
+CPU usage: 3.27% user, 96.72% sys, 0.0% idle 
++ xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr/app-validated-loaded.xcresult -only-testing:SSHMonAppTests/AirTTYNetdKillTests -test-iterations 20 test-without-building
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 1 of 20).
+P1-05b-r2 SIGKILL netd 83842 -> 83844, epoch M55MUKGQTP33ABF356J3P3KHVK -> CE5BGQH25P3CGL57QJH5UM2PVB: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.512 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 2 of 20).
+P1-05b-r2 SIGKILL netd 83847 -> 83849, epoch 4EI6KMLBWFTMYTCL3G36QWFXCR -> CA6VBZR24OWGKNAK3KWVP3W47I: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.970 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 3 of 20).
+P1-05b-r2 SIGKILL netd 83854 -> 83866, epoch K6XOP3WN3QLPTXP7HTU77HRBN7 -> S67ZBRAVXLH6ATMGJEXU27UB53: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.054 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 4 of 20).
+P1-05b-r2 SIGKILL netd 83869 -> 83878, epoch GPSKMLZNJXXA5NE74KGAWX7FF6 -> 6IG2W3VGE637DOOJB4IVCMW2JV: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.973 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 5 of 20).
+P1-05b-r2 SIGKILL netd 83881 -> 83888, epoch GBY6CAREAJSMIVZJVPPHUKZATW -> HNDIO75VUYURYZHXXGBLOG5GVY: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.994 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 6 of 20).
+P1-05b-r2 SIGKILL netd 83891 -> 83893, epoch CE3H7FCIUUSZM5ZBCYMZ64CJXM -> WG3TUOOWK3RRWIOW4EAL5PEYLE: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.935 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 7 of 20).
+P1-05b-r2 SIGKILL netd 83896 -> 83903, epoch FNAQ54LRBNEHDM5TT5FP3DBIF7 -> NA4UJ6WZC5XK3TF3NUMPQMPF32: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.000 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 8 of 20).
+P1-05b-r2 SIGKILL netd 83909 -> 83921, epoch SDW5JUX5HFUNVAL4IOLJBXORBL -> DYIQPRZIM7LV36HLG4WATGCC7D: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.102 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 9 of 20).
+P1-05b-r2 SIGKILL netd 83924 -> 83931, epoch F4WFDXBGUFUECNTXEHAKAFLLEG -> ZHWR6QGYVNFZX2WOCFZQ4RR4MY: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.483 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 10 of 20).
+P1-05b-r2 SIGKILL netd 83936 -> 83946, epoch 3YCEOGNBQ526FTAXEHBBUWX3UE -> VWPD6ROSHY36EVI2DZ5AM5LOLT: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.086 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 11 of 20).
+P1-05b-r2 SIGKILL netd 83955 -> 83958, epoch 2MAIK5USY4CGZGAQZXY4GOVOEG -> IEAEIFSMKZLBPNF33BMOEQIYF5: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.924 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 12 of 20).
+P1-05b-r2 SIGKILL netd 83961 -> 83963, epoch XAVU75JO6FF7IPEKNB62UHBVMZ -> 7GHGNSYZ25U777YO5VFLH4ZIV4: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.922 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 13 of 20).
+P1-05b-r2 SIGKILL netd 83966 -> 83971, epoch GAKNB7ER6VB6AUGCWDSDEKT4MR -> DJIRGX7BVH57OC3N53M6SFHHJ7: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.432 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 14 of 20).
+P1-05b-r2 SIGKILL netd 83982 -> 83984, epoch U7LBAZCM3LGTK3K7WIX3ZNZPJH -> LFONTXCRVRYMH3KZRLVWVSK2RZ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.909 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 15 of 20).
+P1-05b-r2 SIGKILL netd 83992 -> 83996, epoch WZEDY3JBYTU2Q6KRYAFTQHHBJF -> BBVYSBQWHD72WQ7JGYKB4CLSVQ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.971 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 16 of 20).
+P1-05b-r2 SIGKILL netd 83999 -> 84006, epoch PWEFSZX3NTA55M5DOHPIVCNCWG -> WAKEIRDTRHRYM7NKZEMJ6MIU7L: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.950 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 17 of 20).
+P1-05b-r2 SIGKILL netd 84009 -> 84021, epoch IR2WOGYJNGIME2JBAHFUBWCKBP -> ZQGXFJOCM7F4T4LOXDXFUJ3USS: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.911 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 18 of 20).
+P1-05b-r2 SIGKILL netd 84024 -> 84026, epoch DVJR2H32U3C4EKQBY5GR3PCVQ6 -> KHIJ6T35EUVXF35TWWYEL7QLAN: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.984 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 19 of 20).
+P1-05b-r2 SIGKILL netd 84037 -> 84043, epoch L53IMBN2S7HRVNZRNUMT53AAWD -> 4HKGAL4K6JMBP6RZFF5C5ZOPTO: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.920 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 20 of 20).
+P1-05b-r2 SIGKILL netd 84051 -> 84055, epoch K5PAP4WRUZ5PDXDUMRZFL5PZ6Q -> P72YMHM3SSAAEGEYLZFOMIOS7S: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.019 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 1 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.883 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 2 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 3 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 4 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.867 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 5 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.870 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 6 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.872 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 7 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 8 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 9 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 10 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.885 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 11 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.872 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 12 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.974 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 13 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.866 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 14 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.872 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 15 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 16 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 17 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.871 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 18 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 19 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 20 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 1 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 2 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 3 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 4 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.877 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 5 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 6 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 7 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 8 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 9 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 10 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 11 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.890 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 12 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 13 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 14 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.978 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 15 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.891 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 16 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.874 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 17 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 18 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.872 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 19 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 20 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.875 seconds).
+	 Executed 60 tests, with 0 failures (0 unexpected) in 73.258 (73.288) seconds
+	 Executed 60 tests, with 0 failures (0 unexpected) in 73.258 (73.289) seconds
+	 Executed 60 tests, with 0 failures (0 unexpected) in 73.258 (73.289) seconds
+** TEST EXECUTE SUCCEEDED **
+CPU usage: 3.6% user, 96.93% sys, 0.0% idle 
+CPU usage: 3.17% user, 96.82% sys, 0.0% idle 
+App real netd loaded status=0
+
+===== 最终 App · macOS 全量，含真实夹具 =====
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/p1-05ctr/release-fixtures"
++ xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr/app-validated-full.xcresult test-without-building
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.088 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.907 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.897 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' passed (0.003 seconds).
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+	 Executed 356 tests, with 1 test skipped and 0 failures (0 unexpected) in 56.845 (57.012) seconds
+	 Executed 356 tests, with 1 test skipped and 0 failures (0 unexpected) in 56.845 (57.012) seconds
+** TEST EXECUTE SUCCEEDED **

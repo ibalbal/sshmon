@@ -1,0 +1,961 @@
+P1-05 5c-t-r2 acceptance
+2026-12-11 11:05:14 +08
+0a6eddd
+go version go1.24.3 darwin/arm64
+Xcode 27.2
+Build version 27B52
+Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+Target: arm64-apple-macosx26.0
+
+===== Go 全量（最终源码，GOCACHE=.build/gocache） =====
++zsh:5> cd mesh
++zsh:5> go vet ./...
++zsh:5> go test ./...
+ok  	sshmon/mesh	3.766s
+ok  	sshmon/mesh/agent	(cached)
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	(cached)
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	(cached)
+ok  	sshmon/mesh/conn/bypass	1.595s
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	(cached)
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	(cached)
+ok  	sshmon/mesh/dispatch	(cached)
+ok  	sshmon/mesh/frame	(cached)
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	1.675s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	3.848s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	51.769s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.961s
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	(cached)
+
+===== Go 新增发布测试，race 连续 20 轮 =====
++zsh:5> cd mesh
++zsh:5> go test -race '-count=20' ./netd -run '^TestListenControl' -v
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.01s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.01s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.01s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.01s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+=== RUN   TestListenControlPublishesReadySocket
+=== RUN   TestListenControlPublishesReadySocket/new_socket
+=== RUN   TestListenControlPublishesReadySocket/replace_stale_socket
+--- PASS: TestListenControlPublishesReadySocket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/new_socket (0.00s)
+    --- PASS: TestListenControlPublishesReadySocket/replace_stale_socket (0.00s)
+=== RUN   TestListenControlRejectsOverlengthTemporaryPath
+--- PASS: TestListenControlRejectsOverlengthTemporaryPath (0.00s)
+=== RUN   TestListenControlCleansUpFailedPublication
+--- PASS: TestListenControlCleansUpFailedPublication (0.00s)
+=== RUN   TestListenControlSecuresPublicationDirectory
+--- PASS: TestListenControlSecuresPublicationDirectory (0.00s)
+PASS
+ok  	sshmon/mesh/netd	1.788s
+
+===== 工作区中间检查 =====
+首次 Go 编译发现 dialControl 测试助手被覆盖。恢复既有测试助手后重新执行了以上两个完整 Go 验收批次。
+初始生命周期重复批次观察到并发 Restart Now 重复停机。保留原断言，将时序固定为首个重启已清除 pending 并进入关停，再让并发调用加入。
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:278: error: -[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown] : XCTAssertEqual failed: ("2") is not equal to ("1") - Duplicate restartNow + concurrent ensure must coalesce to 1 upgrade restart
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift:278: error: -[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown] : XCTAssertEqual failed: ("2") is not equal to ("1") - Duplicate restartNow + concurrent ensure must coalesce to 1 upgrade restart
+
+===== 门禁与精确扫描 =====
++zsh:4> ./scripts/check-apple-standards.sh
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+    OK: App/macOS/Resources/Localizable.xcstrings valid JSON (2580 keys, 0 missing 'en')
+    OK: App/iOS/Resources/Localizable.xcstrings valid JSON (787 keys, 0 missing 'en')
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 449 lines (+99 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 422 lines (+72 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 413 lines (+63 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 391 lines (+41 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 362 lines (+12 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionPage.swift has 359 lines (+9 over 350-line target; split when refactoring)
+    Summary: 9 App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 426 lines (+76 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 375 lines (+25 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 366 lines (+16 over 350-line target; split when refactoring)
+    Summary: 3 CommandPalette file(s) currently exceed 350 lines (advisory warning)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+    OK: 0 tracked occurrences of exposed 139.224.*.* or (139, 224, ...) tuples found
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 12 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/787
+  - Advisory >350-line warnings: iOS SwiftUI views=9, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 499 (App/macOS/Mesh/MeshDaemonController.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
++zsh:4> ./scripts/check-go-file-size.sh
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
++zsh:5> standards_and_go=0 
++zsh:6> ./scripts/check-unwired-hooks.sh
+WARN: stale unwired-allowlist entry (remove it): App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect
+FAIL: 1 unwired optional hook(s) found (17 allowlisted, 142 scanned across 665 files).
+App/iOS/Terminal/NewSessionSheet.swift:12 onConnected
++zsh:7> hooks=1 
++zsh:8> rg -n 'Task\.sleep|Thread\.sleep|try\? await client\.status|for _ in 0\.\.<|AirTTYDispatchDeadline' App/macOS/Mesh/MeshDaemonController+DaemonProcess.swift App/macOS/Mesh/MeshDaemonController+DaemonReadiness.swift App/macOS/Mesh/SpawnedDaemonHandle.swift App/macOS/Mesh/DaemonLaunchAgentController.swift
++zsh:9> lifecycle_rg=1 
++zsh:10> rg -n AirTTYDispatchDeadline App Packages
++zsh:11> deleted_symbol_rg=1 
++zsh:12> git diff --check
++zsh:13> diff_check=0 
++zsh:14> git diff --name-only -- App/iOS Packages/SwiftTerm docs/refactor/cards/P1-00-interface.md mesh/netd/control_windows.go
++zsh:15> out_of_scope=0 
++zsh:16> set +x
+standards_and_go=0 hooks=1 lifecycle_rg=1 deleted_symbol_rg=1 diff_check=0 out_of_scope_diff=0
+两条 rg 都无输出，退出 1。范围外文件 diff 无输出。
+
+===== Xcode App 构建设置与产品依赖 =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/p1-03j-xcode -IDEPackageSupportDisableManifestSandbox=YES -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO -showBuildSettings
+Build settings for action build and target SSHMonApp:
+    OTHER_LDFLAGS =  -force_load /Users/y/data/ios/sshmon/.build/p1-03j-xcode/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/DerivedSources/libSSHMonCoreMac.a -lresolv -framework CoreFoundation -framework IOKit -framework Security
+    SWIFT_STRICT_CONCURRENCY = complete
+    SWIFT_VERSION = 6.0
+note: Target dependency graph (17 targets)
+    Target 'SSHMonAppTests' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonApp' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonTestSupport-product' in project 'SSHMonKit'
+    Target 'SSHMonTestSupport-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonTestSupport' in project 'SSHMonKit'
+    Target 'SSHMonTestSupport' in project 'SSHMonKit' (no dependencies)
+    Target 'SSHMonApp' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonAskpass' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonWidget' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonCore-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonSSHMac-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonPersistence-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SwiftTerm-product' in project 'SwiftTerm'
+    Target 'SwiftTerm-product' in project 'SwiftTerm'
+        ➜ Explicit dependency on target 'SwiftTerm' in project 'SwiftTerm'
+        ➜ Explicit dependency on target 'SwiftTerm_SwiftTerm' in project 'SwiftTerm'
+    Target 'SwiftTerm' in project 'SwiftTerm'
+        ➜ Explicit dependency on target 'SwiftTerm_SwiftTerm' in project 'SwiftTerm'
+    Target 'SwiftTerm_SwiftTerm' in project 'SwiftTerm' (no dependencies)
+    Target 'SSHMonPersistence-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonPersistence' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+    Target 'SSHMonPersistence' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+    Target 'SSHMonWidget' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonShared-product' in project 'SSHMonKit'
+    Target 'SSHMonShared-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+    Target 'SSHMonAskpass' in project 'SSHMon'
+        ➜ Explicit dependency on target 'SSHMonCore-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonSSHMac-product' in project 'SSHMonKit'
+    Target 'SSHMonSSHMac-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonSSHMac' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonCore' in project 'SSHMonKit'
+    Target 'SSHMonSSHMac' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonCore' in project 'SSHMonKit'
+    Target 'SSHMonCore-product' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonCore' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+    Target 'SSHMonCore' in project 'SSHMonKit'
+        ➜ Explicit dependency on target 'SSHMonShared' in project 'SSHMonKit'
+    Target 'SSHMonShared' in project 'SSHMonKit' (no dependencies)
+
+GatherProvisioningInputs
+nm 统计两份 Mach-O 中包含 SSHMonTestSupport 的符号数
+SSHMonApp: 0
+SSHMonAppTests: 138
+
+===== 真实 App 夹具 =====
+$ cd mesh
+$ go build -o ../.build/p1-05ctr2/fixtures/connection-ssh ./../Packages/SSHMonKit/Tests/Fixtures/connection-ssh.go
+$ go build -o ../.build/p1-05ctr2/fixtures/sshmon-netd ./netd/cmd/sshmon-netd
+两项构建均退出 0。
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=/Users/y/data/ios/sshmon/.build/p1-05ctr2/fixtures
+
+===== Swift 包全量 =====
+前两轮为同目录路径边界修正前的基线。第 3 轮在最终 Go 生产源码保存后编译了真实 netd。最终验收为第 3 至 7 轮。
+$ swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+Swift full 1/5 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.554 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.310 (60.400) seconds
+Swift full 2/5 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.088 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.564 (60.653) seconds
+Swift full 3/5 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.763 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 51.942 (52.036) seconds
+Swift full 4/5 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.333 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 86.757 (86.851) seconds
+Swift full 5/5 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.588 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 100.074 (100.178) seconds
+$ swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
+Swift full 6/7 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.614 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 75.668 (75.770) seconds
+Swift full 7/7 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.511 seconds).
+	 Executed 500 tests, with 1 test skipped and 0 failures (0 unexpected) in 50.462 (50.564) seconds
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:236: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.002 seconds).
+
+===== Swift ConnectionNetdIntegrationTests，CPU 满载连续 50 次 =====
+CPU load: 24 yes processes for 12 logical CPUs
+CPU usage: 6.35% user, 93.64% sys, 0.0% idle 
+CPU usage: 5.93% user, 94.6% sys, 0.0% idle 
+$ xcrun xctest -XCTest SSHMonCoreTests.ConnectionNetdIntegrationTests /Users/y/data/ios/sshmon/.build/spm-sshmonkit/debug/SSHMonKitPackageTests.xctest
+Swift loaded 1/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.647 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.647 (4.653) seconds
+Swift loaded 2/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.035 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.035 (5.038) seconds
+Swift loaded 3/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.750 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.750 (4.753) seconds
+Swift loaded 4/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.264 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.264 (5.267) seconds
+Swift loaded 5/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.323 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.323 (5.327) seconds
+Swift loaded 6/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.037 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.037 (5.046) seconds
+Swift loaded 7/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.251 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.251 (5.254) seconds
+Swift loaded 8/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.292 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.292 (5.296) seconds
+Swift loaded 9/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.651 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.651 (4.652) seconds
+Swift loaded 10/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.523 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.523 (5.525) seconds
+Swift loaded 11/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.739 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.739 (5.742) seconds
+Swift loaded 12/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.408 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.408 (5.413) seconds
+Swift loaded 13/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.335 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.335 (4.339) seconds
+Swift loaded 14/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.613 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.613 (4.615) seconds
+Swift loaded 15/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.786 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.786 (4.793) seconds
+Swift loaded 16/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.763 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.763 (4.769) seconds
+Swift loaded 17/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.117 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.117 (4.120) seconds
+Swift loaded 18/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.084 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.084 (4.086) seconds
+Swift loaded 19/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.081 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.081 (4.086) seconds
+Swift loaded 20/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.102 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.102 (4.104) seconds
+Swift loaded 21/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.927 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.927 (4.932) seconds
+Swift loaded 22/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.254 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.254 (4.259) seconds
+Swift loaded 23/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.336 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.336 (4.341) seconds
+Swift loaded 24/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.443 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.443 (4.445) seconds
+Swift loaded 25/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.696 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.696 (4.702) seconds
+Swift loaded 26/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.498 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.498 (4.503) seconds
+Swift loaded 27/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.143 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.143 (4.145) seconds
+Swift loaded 28/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.236 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.236 (4.238) seconds
+Swift loaded 29/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.192 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.192 (4.196) seconds
+Swift loaded 30/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.005 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.005 (4.007) seconds
+Swift loaded 31/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.146 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.146 (5.149) seconds
+Swift loaded 32/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.411 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.411 (4.412) seconds
+Swift loaded 33/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.096 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.096 (4.098) seconds
+Swift loaded 34/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.811 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.811 (3.817) seconds
+Swift loaded 35/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.077 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.077 (4.080) seconds
+Swift loaded 36/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.257 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.257 (4.260) seconds
+Swift loaded 37/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.842 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.842 (4.845) seconds
+Swift loaded 38/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.065 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.065 (4.067) seconds
+Swift loaded 39/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.107 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.107 (4.114) seconds
+Swift loaded 40/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.540 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.540 (4.549) seconds
+Swift loaded 41/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (5.151 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 5.151 (5.154) seconds
+Swift loaded 42/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.263 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.263 (4.265) seconds
+Swift loaded 43/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.880 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.880 (3.883) seconds
+Swift loaded 44/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.009 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.009 (4.012) seconds
+Swift loaded 45/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.359 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.359 (4.361) seconds
+Swift loaded 46/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.824 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.824 (3.826) seconds
+Swift loaded 47/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.335 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.335 (4.340) seconds
+Swift loaded 48/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.832 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.832 (3.835) seconds
+Swift loaded 49/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (4.241 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 4.241 (4.248) seconds
+Swift loaded 50/50 exit=0
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.937 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 3.937 (3.940) seconds
+CPU usage: 10.78% user, 89.21% sys, 0.0% idle 
+CPU usage: 14.76% user, 85.23% sys, 0.0% idle 
+Loaded command exit status: 0
+
+===== macOS 生命周期初始批次汇总 =====
+	 Executed 900 tests, with 2 failures (0 unexpected) in 282.271 (282.744) seconds
+	 Executed 900 tests, with 2 failures (0 unexpected) in 282.271 (282.744) seconds
+	 Executed 900 tests, with 2 failures (0 unexpected) in 282.271 (282.745) seconds
+** TEST EXECUTE FAILED **
+
+===== macOS App 最终构建 =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/p1-03j-xcode -IDEPackageSupportDisableManifestSandbox=YES -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 -parallel-testing-enabled NO build-for-testing
+** TEST BUILD SUCCEEDED **
+
+===== Xcode 工程各目标直接依赖的包产品 =====
+SSHMon.xcodeproj/project.pbxproj: OK
+SSHMonApp → SSHMonCore, SSHMonSSHMac, SSHMonShared, SSHMonPersistence, SwiftTerm
+SSHMonAppTests → SSHMonTestSupport
+SSHMonAskpass → SSHMonCore, SSHMonSSHMac
+SSHMonIOS → SSHMonCore, SSHMonShared, SSHMonPersistence, SwiftTerm
+SSHMonIOSWidget → SSHMonShared
+SSHMonWidget → SSHMonShared
+
+===== 目录范围 =====
+M	SSHMon.xcodeproj/project.pbxproj
+M	mesh/netd/control_unix.go
+M	mesh/netd/control_unix_test.go
+
+===== 并发重启修复后，macOS 全量（旧 shell 夹具） =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-full-acceptance.xcresult test-without-building
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' passed (0.006 seconds).
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.108 (60.279) seconds
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.108 (60.280) seconds
+** TEST EXECUTE SUCCEEDED **
+
+===== App 满载首轮，本机 shell 提示符缺少就绪同步 =====
+CPU load: 24 yes processes for 12 logical CPUs
+CPU usage: 3.81% user, 96.18% sys, 0.0% idle 
+CPU usage: 2.13% user, 97.86% sys, 0.0% idle 
++ xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-loaded-20.xcresult -only-testing:SSHMonAppTests/AirTTYNetdKillTests -test-iterations 20 test-without-building
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-loaded-20.xcresult "-only-testing:SSHMonAppTests/AirTTYNetdKillTests" -test-iterations 20 test-without-building
+
+Running tests repeatedly 20 times.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 12 of 20).
+2026-12-11 11:17:14.012785+0800 SSHMonApp[42224:23829038] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+P1-05b-r2 SIGKILL netd 42331 -> 42333, epoch 5UDWDHD6F6B2EPDRYSTYG6MSEV -> 4AUBPZZPCZXVDO3UODSKKHIDK6: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.395 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 13 of 20).
+2026-12-11 11:17:15.407859+0800 SSHMonApp[42224:23829038] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught error: "Timed out waiting for local-before-kill terminal output after local PTY write after 30.000030584 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (32.409 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 14 of 20).
+2026-12-11 11:17:47.810037+0800 SSHMonApp[42224:23829038] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+P1-05b-r2 SIGKILL netd 42434 -> 42436, epoch K3LCG4TWO4XSASK65RPKAGNPAO -> S67PSPKUX6AADVPEXVCJRX3JE7: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.421 seconds).
+	 Executed 60 tests, with 1 failure (1 unexpected) in 102.274 (102.305) seconds
+	 Executed 60 tests, with 1 failure (1 unexpected) in 102.274 (102.305) seconds
+	 Executed 60 tests, with 1 failure (1 unexpected) in 102.274 (102.306) seconds
+CPU usage: 3.21% user, 96.78% sys, 0.0% idle 
+CPU usage: 2.14% user, 97.85% sys, 0.0% idle 
+Loaded command exit status: 65
+此错误发生在 SIGKILL 之前。保留已连通、输入和输出断言，增加每代真实 zsh 提示符事件作为首条输入的就绪条件。
+本地独立 PTY 探针确认 zsh -f -l 将设置的带 PID 的 PS1 写入 PTY，收到提示符后发送的完整命令得到了预期输出。探针也成功执行了一次先于提示符写入的命令，所以这个探针没有复现失败批次的输入丢失。
+
+===== shell 夹具更新后门禁与空白检查 =====
++zsh:4> ./scripts/check-apple-standards.sh
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+    OK: App/macOS/Resources/Localizable.xcstrings valid JSON (2580 keys, 0 missing 'en')
+    OK: App/iOS/Resources/Localizable.xcstrings valid JSON (787 keys, 0 missing 'en')
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 449 lines (+99 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 422 lines (+72 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 413 lines (+63 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 391 lines (+41 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 362 lines (+12 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalSessionPage.swift has 359 lines (+9 over 350-line target; split when refactoring)
+    Summary: 9 App/iOS SwiftUI view file(s) currently exceed 350 lines (advisory warning)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 426 lines (+76 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 375 lines (+25 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 366 lines (+16 over 350-line target; split when refactoring)
+    Summary: 3 CommandPalette file(s) currently exceed 350 lines (advisory warning)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+    OK: 0 tracked occurrences of exposed 139.224.*.* or (139, 224, ...) tuples found
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 12 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/787
+  - Advisory >350-line warnings: iOS SwiftUI views=9, CommandPalette=3
+  - Tracked 139.224.*.* / tuple check: 0 match(es) across 0 file(s) (hard-fail)
+  - Largest App Swift file: 499 (App/macOS/Mesh/MeshDaemonController.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
++zsh:4> ./scripts/check-go-file-size.sh
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
++zsh:5> standards_and_go=0 
++zsh:6> ./scripts/check-unwired-hooks.sh
+WARN: stale unwired-allowlist entry (remove it): App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect
+FAIL: 1 unwired optional hook(s) found (17 allowlisted, 142 scanned across 665 files).
+App/iOS/Terminal/NewSessionSheet.swift:12 onConnected
++zsh:7> hooks=1 
++zsh:8> git diff --check
++zsh:9> diff_check=0 
++zsh:10> set +x
+standards_and_go=0 hooks=1 diff_check=0
+
+===== 生命周期整类，最终实现 50 轮 =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-lifecycle-50-acceptance.xcresult "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests" -test-iterations 50 test-without-building
+	 Executed 900 tests, with 0 failures (0 unexpected) in 203.526 (204.097) seconds
+	 Executed 900 tests, with 0 failures (0 unexpected) in 203.526 (204.098) seconds
+	 Executed 900 tests, with 0 failures (0 unexpected) in 203.526 (204.100) seconds
+** TEST EXECUTE SUCCEEDED **
+testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred: 50/50 passed
+testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown: 50/50 passed
+testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown: 50/50 passed
+testDaemonExitDuringReadinessConfirmationReportsExitCode: 50/50 passed
+testDaemonLinkEnsuresOnDownAndRefreshesOncePerEpoch: 50/50 passed
+testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure: 50/50 passed
+testDaemonLinkPreservesAnOperationErrorAcrossEpochs: 50/50 passed
+testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown: 50/50 passed
+testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching: 50/50 passed
+testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY: 50/50 passed
+testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown: 50/50 passed
+testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow: 50/50 passed
+testIdleSleepAssertionControllerLifecycleWithMockBackend: 50/50 passed
+testLaunchAgentControllerRegistrationAndFallbackStates: 50/50 passed
+testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService: 50/50 passed
+testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK: 50/50 passed
+testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning: 50/50 passed
+testShutdownEscalatesAfterTerminationGracePeriod: 50/50 passed
+Swift 满载 50 轮单例耗时最小/中位/最大 3.811/4.348/5.739 秒。
+
+===== shell 提示符包装脚本诊断 =====
+/bin/sh -c 的非交互模式清除了继承的 PS1。中断使用该探针的 App 批次，随后清理该批次自己的隔离 netd 和 loopback SSH 进程。
+** TEST EXECUTE INTERRUPTED **
+修正后用普通环境变量把提示符传给 shell 包装脚本，在 exec zsh 前设置 PS1。独立 PTY 观测到 zsh 写出该提示符。
+
+===== 带最终 shell 夹具的 Xcode 构建 =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath .build/p1-03j-xcode -IDEPackageSupportDisableManifestSandbox=YES -disableAutomaticPackageResolution CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 -parallel-testing-enabled NO build-for-testing
+** TEST BUILD SUCCEEDED **
+
+===== App AirTTYNetdKillTests，最终夹具 CPU 满载 20 轮 =====
+CPU load: 24 yes processes for 12 logical CPUs
+CPU usage: 2.96% user, 97.3% sys, 0.0% idle 
+CPU usage: 3.20% user, 96.79% sys, 0.0% idle 
++ xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-loaded-final-20.xcresult -only-testing:SSHMonAppTests/AirTTYNetdKillTests -test-iterations 20 test-without-building
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 1 of 20).
+P1-05b-r2 SIGKILL netd 49858 -> 49860, epoch MSAXHNJEZ53INDM7CXVWPBCMNP -> CEGTPUH2XKF6B2PZXP5Y4APABD: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.291 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 2 of 20).
+P1-05b-r2 SIGKILL netd 49870 -> 49873, epoch 2QRWSSIT3HDUEMDQZ5CTL72HKL -> KTT4FYR5G5JLSGGR7JJ3MD53JW: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.503 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 3 of 20).
+P1-05b-r2 SIGKILL netd 49876 -> 49878, epoch NNZQRFWMW4BMLPOX7JOZSLFCMZ -> PKQZXRGTA45MSZ474ZJNQR7VWR: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.434 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 4 of 20).
+P1-05b-r2 SIGKILL netd 49886 -> 49888, epoch LSYMFGAV532JYUGWNVK4RU6OZW -> NLB6DWCVDCH7JLJDVTPNSBXB2Q: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.433 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 5 of 20).
+P1-05b-r2 SIGKILL netd 49893 -> 49895, epoch TCAYMV5YNIDMYLJOJWD2MYAEIG -> 6GUG2WOK4SZJMF6T6DJYK4KODA: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.319 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 6 of 20).
+P1-05b-r2 SIGKILL netd 49900 -> 49902, epoch KKT3S2VDL7TI2Y3SGLOJW7HPAU -> 5QMWCL3SWWMAN3YP5A6FHTBEYJ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.423 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 7 of 20).
+P1-05b-r2 SIGKILL netd 49908 -> 49921, epoch VZSZ7NPLHUBEK6LPIAZQKS23RJ -> 7JPHW76OMRN76KLUOISZQ46Y6S: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.418 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 8 of 20).
+P1-05b-r2 SIGKILL netd 49928 -> 49930, epoch JGKCQPSKJIJQHPPGBBYMJ26UUK -> Y5GHHK2N5ND4ALQV7Z25CTUKR7: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.428 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 9 of 20).
+P1-05b-r2 SIGKILL netd 49940 -> 49942, epoch CGA2DM6NTXFKBLUNCK3LDI7RJP -> NBDB6H63YGA7JBD7KBDQHLRSZQ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.503 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 10 of 20).
+P1-05b-r2 SIGKILL netd 49945 -> 49957, epoch KBRPFJIMWFPZQUNKRAKZHJSIEG -> LTNNHO7JKDLBQG6MUQEG3ESDQD: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.421 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 11 of 20).
+P1-05b-r2 SIGKILL netd 49966 -> 49968, epoch LHNI2ELRWCCD5DSU6EMYPYUUJP -> ORCWIMBZNXV5M436JBONUPRP3K: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.328 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 12 of 20).
+P1-05b-r2 SIGKILL netd 49971 -> 49973, epoch CMIDP463RCKDVZTTFYPCWQJA5G -> 5OAWVZSKRQHSV5FVNKRRNETON2: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.434 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 13 of 20).
+P1-05b-r2 SIGKILL netd 49977 -> 49979, epoch IR54UYUJ4FBJEHAQ2SQDSF4RFS -> FSHVWVSO67V4RWR2XFKVS7FDMG: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.431 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 14 of 20).
+P1-05b-r2 SIGKILL netd 49982 -> 49990, epoch UFJ7WIK65DXSF4YUUF6BHWTA3H -> XAYOGK5W5BI7LGYMQT5H6VALIH: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.432 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 15 of 20).
+P1-05b-r2 SIGKILL netd 49998 -> 50000, epoch WI5RYCHPGI6WTUSBPUAGR3EYWF -> PCO26UOJC4GGONCEUUXYBWBWKH: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.422 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 16 of 20).
+P1-05b-r2 SIGKILL netd 50010 -> 50012, epoch PXRNDHDF2JCVVY3BBTB27HDJIB -> PETQ6AEKB2MGY2ADWC4P7OYHVL: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.497 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 17 of 20).
+P1-05b-r2 SIGKILL netd 50015 -> 50017, epoch ULB6AHWUOB4AM3J3MOZB4ZREBN -> UZ2S3BJNFZ4PQRIACWCQTKBVAJ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.439 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 18 of 20).
+P1-05b-r2 SIGKILL netd 50025 -> 50027, epoch ZORAGNKXZSYWCI2OMJ2WHZTDET -> FBUOM77K35BV3WHFYLS73T7C4C: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.422 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 19 of 20).
+P1-05b-r2 SIGKILL netd 50030 -> 50032, epoch AER2DUG442EG5W4PRDO3MSW3FM -> 2XS6T34JPKBD6J7NCWPW3KEE4H: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.423 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started (Iteration 20 of 20).
+P1-05b-r2 SIGKILL netd 50035 -> 50037, epoch UJN5V56QTCZKFZNIVAFDZWYJRJ -> 6ATANJ3EPJ35F6B764BEDBNQ4P: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (1.467 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 1 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.883 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 2 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (1.002 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 3 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.979 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 4 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 5 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.971 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 6 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (1.055 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 7 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 8 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.972 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 9 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 10 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 11 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.979 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 12 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.875 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 13 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.972 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 14 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 15 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.877 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 16 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.974 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 17 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 18 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.974 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 19 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.872 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started (Iteration 20 of 20).
+P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.876 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 1 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.980 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 2 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 3 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.979 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 4 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.978 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 5 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.877 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 6 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 7 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.882 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 8 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 9 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 10 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.975 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 11 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (1.062 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 12 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.873 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 13 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.879 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 14 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 15 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 16 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.975 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 17 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.988 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 18 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.971 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 19 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.971 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started (Iteration 20 of 20).
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.976 seconds).
+	 Executed 60 tests, with 0 failures (0 unexpected) in 67.497 (67.527) seconds
+	 Executed 60 tests, with 0 failures (0 unexpected) in 67.497 (67.528) seconds
+	 Executed 60 tests, with 0 failures (0 unexpected) in 67.497 (67.528) seconds
+** TEST EXECUTE SUCCEEDED **
+CPU usage: 3.66% user, 96.33% sys, 0.0% idle 
+CPU usage: 2.36% user, 97.63% sys, 0.0% idle 
+Loaded command exit status: 0
+testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested: 20/20 passed
+testRealNetdControlPlaneWhenRequested: 20/20 passed
+testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested: 20/20 passed
+
+===== 带最终 shell 夹具的 macOS App 全量 =====
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -xctestrun .build/p1-03j-xcode/Build/Products/SSHMon_macosx27.2-arm64.xctestrun -destination platform=macOS,arch=arm64 -parallel-testing-enabled NO -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05ctr2/app-full-final.xcresult test-without-building
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (5.075 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (1.097 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.898 seconds).
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' skipped (0.001 seconds).
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 57.522 (57.690) seconds
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 57.522 (57.691) seconds
+** TEST EXECUTE SUCCEEDED **
