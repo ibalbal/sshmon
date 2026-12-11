@@ -53,3 +53,17 @@
 3. 命令与结果：Swift 包全量；macOS 直装全量；iOS 构建；MAS 构建；`./scripts/test-all.sh` 全绿；`cd mesh && go vet ./... && go test ./...`；上面两条扫描的输出。
 4. C1 的端到端证据（日志加截图或录屏），以及 C4 的截图对照。
 5. 「质询」。
+
+## 补充授权（2026-12-11，用户批准）· 回应 Q20 质询
+
+**裁定**：契约 Q20 不改，问题在 Go 一侧：两条运维路径行为不一致。OpenSSH 运维路径认证成功后会调用 `MarkConnected`（`remote_process_maintenance.go`）；内置 SSH 路径的 `/test`、`/deploy-key`、`/forwards/sync` 不会。
+
+**D1 · Go 修改（本卡唯一允许修改的 Go 生产代码）**
+- 允许修改 `mesh/connsvc/maintenance.go`、`mesh/connsvc/maintenance_forwards.go`，以及与它们直接相关的 `mesh/connsvc` 文件；改动的文件逐一列在结果里。
+- 内置 SSH 的这三个运维入口认证成功后，用调用方传入的 `sessionID` 发布 `state=connected`。认证失败或被取消时不发。
+- **两条路径共用同一个「认证成功 → 标记已连接」的实现**：从 OpenSSH 路径中提取一个公共函数，两边都调用它，不得复制代码。如果内置 SSH 路径需要为阻塞 RPC 的 `sessionID` 登记会话条目，就和 OpenSSH 路径用同一套登记与清理方式，RPC 结束后清理干净，不留下僵尸会话。
+- 测试：把临时 overlay 测试 `TestSSHCoreMaintenanceQ20Observation` 改成正式测试。断言三个入口在「未知指纹 + 密码」场景下各发一次 `connected`；认证失败或取消时不发；RPC 结束后会话被清理。用 `-race` 连续跑 20 次。
+
+**Swift 侧**：「记住密码」统一以该 `sessionID` 的 `state=connected` 作为唯一保存时机，三类运维操作也一样，不得按各个 RPC 的返回字段分别判断。
+
+D1 完成后，继续执行 A、B、C 全部内容，验收要求不变。
