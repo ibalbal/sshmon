@@ -127,7 +127,6 @@ func (s *Service) syncForwards(ctx context.Context, sid string, request conn.For
 	if serverID == "" {
 		return conn.ForwardsSyncResponse{}, invalidRequest("serverId is required")
 	}
-	defer s.prompts.CancelSession(sid)
 	state, release, err := s.forwardRules.acquire(ctx, serverID)
 	if err != nil {
 		return conn.ForwardsSyncResponse{}, err
@@ -253,14 +252,23 @@ func (s *Service) serverForwardStatuses(ctx context.Context, serverID string) ([
 	return backend.forwards(serverID).list(state), nil
 }
 
-func (s *Service) sshCoreForwardRoute(serverID string, req sshcore.ConnectionRequest) forwardRoute {
+func (s *Service) sshCoreForwardRoute(serverID string, plan conn.RoutePlan, req sshcore.ConnectionRequest) forwardRoute {
 	return forwardRoute{
-		sync: func(ctx context.Context, sid string, _ bool, state *forwardServerState, rules []sshcore.PortForwardRule) ([]sshcore.PortForwardStatus, error) {
-			state.close = func(context.Context) error {
-				s.forwards.CloseServer(serverID)
-				return nil
-			}
-			return s.forwards.SyncForwards(ctx, serverID, &req, rules, s.dialOptions(req, sid))
+		sync: func(ctx context.Context, sid string, interactive bool, state *forwardServerState, rules []sshcore.PortForwardRule) ([]sshcore.PortForwardStatus, error) {
+			return runSSHCoreMaintenance(s, ctx, sid, plan, interactive, req,
+				func(ctx context.Context, entry *session, opts sshcore.DialOptions) ([]sshcore.PortForwardStatus, error) {
+					state.close = func(context.Context) error {
+						s.forwards.CloseServer(serverID)
+						return nil
+					}
+					statuses, err := s.forwards.SyncForwards(ctx, serverID, &req, rules, opts)
+					// Sync reaches the per-rule results only after obtaining an
+					// authenticated client, even if a listener fails to bind.
+					if err == nil {
+						s.maintenanceConnected(entry, s.maintenancePlannedRoute(plan))
+					}
+					return statuses, err
+				})
 		},
 		list: func(*forwardServerState) []sshcore.PortForwardStatus {
 			return s.forwards.ListForwards(serverID)

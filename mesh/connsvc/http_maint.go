@@ -125,11 +125,11 @@ func (s *Service) handleSyncForwards(w http.ResponseWriter, r *http.Request) {
 }
 
 func maintenancePromptSessionID(sid string, interactive *bool) (string, error) {
-	if interactive != nil && !*interactive {
-		return "", nil
-	}
 	if sid != "" {
 		return sid, nil
+	}
+	if interactive != nil && !*interactive {
+		return "", nil
 	}
 	return newSessionID()
 }

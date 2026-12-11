@@ -199,28 +199,66 @@ func DeployPublicKeyWithPool(ctx context.Context, pool *Pool, req ConnectionRequ
 // DeployPublicKeyWithCommand shares key validation, script and result handling
 // with engines that run remote commands using a different transport.
 func DeployPublicKeyWithCommand(publicKeyLine string, run func(command, input string) (string, error)) (DeployKeyResult, error) {
+	key, err := PreparePublicKeyDeployment(publicKeyLine)
+	if err != nil {
+		return DeployKeyResult{Message: err.Error()}, err
+	}
+	return key.deployWithCommand(run)
+}
+
+// PublicKeyDeployment holds the canonical public key material for deployment.
+type PublicKeyDeployment struct {
+	line        string
+	fingerprint string
+}
+
+// PreparePublicKeyDeployment validates the key before dialing or requesting authentication.
+func PreparePublicKeyDeployment(publicKeyLine string) (PublicKeyDeployment, error) {
 	cleanLine, fp, err := ValidateAuthorizedKeyLine(publicKeyLine)
 	if err != nil {
-		return DeployKeyResult{Fingerprint: fp, Message: err.Error()}, err
+		return PublicKeyDeployment{}, err
+	}
+	return PublicKeyDeployment{line: cleanLine, fingerprint: fp}, nil
+}
+
+// Fingerprint returns the SHA256 fingerprint of the validated key.
+func (key PublicKeyDeployment) Fingerprint() string { return key.fingerprint }
+
+// DeployOnClient installs the key over a connection already leased by the caller.
+// The caller retains ownership of the lease.
+func (key PublicKeyDeployment) DeployOnClient(ctx context.Context, pc *PooledClient) (DeployKeyResult, error) {
+	return key.deployWithCommand(func(command, input string) (string, error) {
+		client := pc.Client()
+		if client == nil {
+			return "", errors.New("SSH connection lease has no client")
+		}
+		return runDeploySSHCommand(ctx, client, command, input)
+	})
+}
+
+func (key PublicKeyDeployment) deployWithCommand(run func(command, input string) (string, error)) (DeployKeyResult, error) {
+	if key.line == "" {
+		err := errors.New("public key deployment was not prepared")
+		return DeployKeyResult{Message: err.Error()}, err
 	}
 	// Keep the script a single shell argument, including its printf quotes
 	// and backslash escapes.
 	script := strings.ReplaceAll(deployAuthorizedKeyScript, "'", "'\\''")
-	stdout, err := run("LC_ALL=C sh -c '"+script+"'", cleanLine+"\n")
+	stdout, err := run("LC_ALL=C sh -c '"+script+"'", key.line+"\n")
 	if err != nil {
-		return DeployKeyResult{Fingerprint: fp, Message: err.Error()}, err
+		return DeployKeyResult{Fingerprint: key.fingerprint, Message: err.Error()}, err
 	}
 	if strings.Contains(stdout, "ALREADY_INSTALLED") {
 		return DeployKeyResult{
 			OK:               true,
 			AlreadyInstalled: true,
-			Fingerprint:      fp,
+			Fingerprint:      key.fingerprint,
 			Message:          "公钥已存在于远端 authorized_keys",
 		}, nil
 	}
 	return DeployKeyResult{
 		OK:          true,
-		Fingerprint: fp,
+		Fingerprint: key.fingerprint,
 		Message:     "公钥已成功部署至远端 authorized_keys",
 	}, nil
 }

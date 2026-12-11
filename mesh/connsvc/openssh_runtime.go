@@ -2,8 +2,6 @@ package connsvc
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"sync"
 
 	"sshmon/mesh/conn"
@@ -43,44 +41,6 @@ func (s *Service) reserveOpenSSH(entry *session) error {
 	}
 	s.sshWork.Add(1)
 	return nil
-}
-
-func (s *Service) registerOpenSSHMaintenance(ctx context.Context, id string, plan conn.RoutePlan, interactive bool) (context.Context, *session, func(*int, error), error) {
-	if err := s.openSSHAvailable(""); err != nil {
-		return nil, nil, nil, err
-	}
-	if strings.TrimSpace(id) == "" {
-		var err error
-		id, err = newSessionID()
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ctx.Err() != nil || s.sessions[id] != nil {
-		return nil, nil, nil, invalidRequest("session ID is already in use or the service is closed")
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	entry := &session{
-		id: id, target: plan.Target, plan: plan, interactive: interactive,
-		ctx: ctx, cancel: cancel,
-	}
-	s.sessions[id] = entry
-	s.lifecycle.PublishState(conn.StateEvent{SessionID: id, State: conn.SessionStateConnecting})
-	finish := func(code *int, err error) { s.finishOpenSSH(entry, code, err) }
-	return ctx, entry, finish, nil
-}
-
-func (s *Service) finishOpenSSH(entry *session, code *int, err error) {
-	s.mu.Lock()
-	if s.sessions[entry.id] == entry {
-		if err != nil && !errors.Is(err, context.Canceled) {
-			s.lifecycle.FailSession(entry.id, conn.ToAPIError(err, "", targetSecrets(entry.target)...))
-		}
-		s.removeSessionLocked(entry.id, code)
-	}
-	s.mu.Unlock()
 }
 
 func (s *Service) prepareOpenSSH(ctx context.Context, entry *session, mode openssh.Mode, command string) (_ openssh.Invocation, _ *helperGrant, err error) {

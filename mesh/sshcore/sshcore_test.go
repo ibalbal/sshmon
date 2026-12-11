@@ -868,10 +868,28 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		t.Fatalf("expected authorized_keys mode 0600, got err=%v mode=%v", err, akStat.Mode().Perm())
 	}
 
-	// Second deployment must be idempotent (alreadyInstalled == true)
-	res2, err := DeployPublicKey(context.Background(), req, pair.PublicKey, opts)
+	// Deployment over an existing lease reports the same fingerprint and is idempotent.
+	ctx := context.Background()
+	pool := NewPool()
+	defer pool.Close()
+	pc := mustAcquire(t, pool, req, opts)
+	defer pc.Release()
+	deployment, err := PreparePublicKeyDeployment(pair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res2, err := deployment.DeployOnClient(ctx, pc)
 	if err != nil || !res2.OK || !res2.AlreadyInstalled {
-		t.Fatalf("second DeployPublicKey should report alreadyInstalled=true: res=%+v err=%v", res2, err)
+		t.Fatalf("leased deployment should report alreadyInstalled=true: res=%+v err=%v", res2, err)
+	}
+	if res2.Fingerprint != pair.Fingerprint || deployment.Fingerprint() != pair.Fingerprint {
+		t.Fatalf("leased deployment fingerprint = %s, want %s", res2.Fingerprint, pair.Fingerprint)
+	}
+	pc.entry.mu.Lock()
+	refs := pc.entry.refCount
+	pc.entry.mu.Unlock()
+	if refs != 1 {
+		t.Fatalf("deployment should leave the caller's lease intact, got %d references", refs)
 	}
 	akRaw, _ := os.ReadFile(akPath)
 	if strings.Count(string(akRaw), "ssh-ed25519 ") != 1 {

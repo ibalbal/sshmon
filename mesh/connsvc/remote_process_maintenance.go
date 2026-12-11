@@ -107,7 +107,10 @@ func (s *Service) openSSHForwardMaster(ctx context.Context, sid string, plan con
 }
 
 func (s *Service) runOpenSSHMaintenance(ctx context.Context, sid string, plan conn.RoutePlan, interactive bool, mode openssh.Mode, command, input string) (result openSSHMaintenanceResult, cause error) {
-	ctx, entry, finish, err := s.registerOpenSSHMaintenance(ctx, sid, plan, interactive)
+	if err := s.openSSHAvailable(""); err != nil {
+		return result, err
+	}
+	ctx, entry, finish, err := s.registerMaintenance(ctx, sid, plan, interactive)
 	if err != nil {
 		return result, err
 	}
@@ -143,11 +146,7 @@ func (s *Service) finishOpenSSHMaintenance(ctx context.Context, entry *session, 
 	result.authenticated = authenticated
 	result.connectMs = time.Since(connectStart).Milliseconds()
 	if authenticated {
-		s.mu.Lock()
-		if s.sessions[entry.id] == entry {
-			s.lifecycle.MarkConnected(entry.id, route)
-		}
-		s.mu.Unlock()
+		s.maintenanceConnected(entry, route)
 	}
 	if proc != nil {
 		if err != nil {

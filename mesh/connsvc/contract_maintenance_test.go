@@ -89,6 +89,7 @@ func TestHTTPMaintenanceGoldens(t *testing.T) {
 			ctx: sessionCtx, cancel: sessionCancel,
 		}
 		s.mu.Unlock()
+		defer s.closeSession(cwdSample.SessionID)
 		res := requestHTTPGolden(t, s, http.MethodPost, "cwd", "cwd")
 		got := assertHTTPGolden[conn.CWDResponse](t, res, http.StatusOK, "cwd")
 		if got != cwdSample {
@@ -220,6 +221,7 @@ func TestHTTPMaintenanceHostKeyPrompt(t *testing.T) {
 	res := make(chan *httptest.ResponseRecorder, 1)
 	go func() { res <- requestHTTP(t, s, http.MethodPost, "test", probeBody) }()
 
+	waitStreamState(t, events, req.SessionID, conn.SessionStateConnecting)
 	event := events.next(t)
 	prompt := decodeHTTPContract[conn.Prompt](t, event.data)
 	if event.kind != conn.SSEEventPrompt || prompt.Kind != sshcore.PromptHostKeyUnknown ||
