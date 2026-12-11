@@ -51,5 +51,5 @@
 | 2026-12-11 | Claude（P1-05 5d 审查） | `AirTTYConnectionErrors.swift` `errorDescription` | 写死了中英两套文案，并加了「中文 key 没有翻译就退回英文」的判断，绕开了本地化资源。改为使用包内本地化资源。 | P1-05 5e |
 | 2026-12-11 | Claude（P1-05 5d 审查） | iOS 终端控制器 `exitCode ?? 0` | 退出码缺失时显示为 0，把「未知」当成「成功」。改为显示「退出码未知」。 | P1-05 5f |
 | 2026-12-11 | Codex（P1-05 5d 自查） | `MobilePortForwardSheet` | 预填后，字段的视觉标签只留在无障碍树里（Medium）。 | P1-06 |
-| 2026-12-11 | Claude（P1-05 5d 审查，用户裁定） | MAS 本机终端（`mesh/ptyhost` 经 cbridge 在 App Sandbox 内启动 `/bin/zsh`） | 返回 `operation not permitted`，被拒的步骤未定位。定位具体调用和沙盒操作名称，按根因修复；MAS 文件夹授权先出原型；验收为打开本机终端、执行命令、访问已授权的文件夹。 | P1-05 5f |
+| 2026-12-11 | Claude（P1-05 5d 审查，用户裁定） | MAS 本机终端（`mesh/ptyhost` 经 cbridge 在 App Sandbox 内启动 `/bin/zsh`） | **产品要求（用户）：App Store 版也必须能打开本机终端，只是权限不同。** shell 在沙盒内运行，默认能访问 App 容器和用户授权过的文件夹，系统命令照常可用。现在返回 `operation not permitted`，被拒的步骤还没定位。要定位到具体调用和沙盒操作名称，再按根因修复（不另写一条执行路径，不用临时例外 entitlement）。MAS 的文件夹授权和权限说明先出原型。验收：MAS 版能打开本机终端、执行命令，并能访问已授权的文件夹。 | P1-05 5f |
 | 2026-12-11 | Claude（P1-05 5d 审查，用户裁定） | `trust` 接口 | 已删除或改名的服务器，其信任记录无法通过 `reset(target:)` 删除。`trust.list` 返回 Go 生成的条目 ID，新增 `trust.remove(id:)`。 | P1-05 5f |
