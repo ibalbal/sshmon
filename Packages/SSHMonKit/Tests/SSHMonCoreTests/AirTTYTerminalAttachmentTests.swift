@@ -6,6 +6,40 @@ import XCTest
 final class AirTTYTerminalAttachmentTests: XCTestCase {
     private let unavailable = AirTTYConnError(code: .daemonUnavailable, message: "Lost IPC", stage: .channel)
 
+    func testColdLaunchUsesStoredServerPTYIdentifierWithoutPrompts() async throws {
+        let service = FakeConnectionService()
+        let resume = AirTTYPTYResume(ptySessionID: "go-managed-pty", resumeOffset: 0)
+        let attachment = AirTTYTerminalAttachment(
+            service: service, target: connectionTestTarget, size: connectionTestSize,
+            term: "xterm", resume: resume, interactive: false
+        )
+        var events = attachment.events.makeAsyncIterator()
+        let (_, attached) = try await start(attachment, service, events: &events)
+        XCTAssertTrue(attached.resumed)
+        XCTAssertEqual(attached.ptySessionID, resume.ptySessionID)
+        XCTAssertEqual(service.openedPTYRequests.first?.resume, resume)
+        XCTAssertEqual(service.openedPTYRequests.first?.interactive, false)
+        await attachment.close()
+    }
+
+    func testColdLaunchReplacesMissingStoredPTYWithoutPrompts() async throws {
+        let service = FakeConnectionService()
+        service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "PTY gone"), for: .openPTY)
+        let resume = AirTTYPTYResume(ptySessionID: "go-managed-pty", resumeOffset: 0)
+        let attachment = AirTTYTerminalAttachment(
+            service: service, target: connectionTestTarget, size: connectionTestSize,
+            term: "xterm", resume: resume, interactive: false
+        )
+        var events = attachment.events.makeAsyncIterator()
+        await attachment.start()
+        let attached = try await nextAttachment(in: &events)
+        XCTAssertFalse(attached.resumed)
+        XCTAssertTrue(attached.replacedSession)
+        XCTAssertEqual(service.openedPTYRequests.map(\.resume), [resume, nil])
+        XCTAssertEqual(service.openedPTYRequests.map(\.interactive), [false, false])
+        await attachment.close()
+    }
+
     func testManagedOutageWaitsPastOldUpAndResumesOutputAndQueuedInput() async throws {
         let service = FakeConnectionService()
         await service.emitLink(.up(epoch: "same"))

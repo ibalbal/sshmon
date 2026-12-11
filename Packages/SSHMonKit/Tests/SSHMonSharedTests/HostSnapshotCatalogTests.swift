@@ -364,13 +364,5 @@ final class HostSnapshotCatalogTests: XCTestCase {
             MobilePeerRoutePolicy.resolveSavedHostSSHPeer(purpose: .terminal, liveAllowHostPTY: nil, liveAllowHostMetrics: nil),
             .meshHostSSH
         )
-
-        // Collector transport defense-in-depth guard:
-        XCTAssertTrue(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "mesh_host_ssh", peerNodeID: "node-mac"))
-        XCTAssertTrue(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "mesh_peer", peerNodeID: "node-mac"))
-        XCTAssertFalse(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "mesh_host_ssh", peerNodeID: "   "))
-        XCTAssertFalse(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "mesh_subnet", peerNodeID: "node-gw"))
-        XCTAssertFalse(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "direct", peerNodeID: nil))
-        XCTAssertFalse(MobilePeerRoutePolicy.shouldUsePeerMetricsCollector(transportRawValue: "jump", peerNodeID: nil))
     }
 }

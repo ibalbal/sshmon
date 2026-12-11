@@ -318,8 +318,8 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(withStage.message, "Host key verification failed")
         XCTAssertFalse(withStage.retryable)
         XCTAssertEqual(withStage.stage, .hostIdentity)
-        XCTAssertEqual(withStage.errorDescription, withStage.message)
-        XCTAssertEqual(withStage.localizedDescription, withStage.message)
+        XCTAssertNotEqual(withStage.errorDescription, withStage.message)
+        XCTAssertEqual(withStage.localizedDescription, withStage.errorDescription)
     }
 
     func testOptionalOmitEmptyBooleansRoundTripFaithfully() throws {

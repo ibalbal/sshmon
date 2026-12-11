@@ -140,7 +140,11 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
         }
     }
 
-    func write(_ data: Data) async throws { try await activity.write(data) }
+    func write(_ data: Data) async throws { _ = try await activity.write(data) }
+
+    func writeImmediately(_ data: Data) async throws -> Bool {
+        try await activity.write(data, canQueue: false)
+    }
 
     func resize(_ size: TerminalSize) async throws {
         guard UInt16(exactly: size.cols) != nil, UInt16(exactly: size.rows) != nil else {

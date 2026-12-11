@@ -219,6 +219,24 @@ public struct ForwardSpec: Codable, Hashable, Sendable, Equatable, Identifiable 
     }
 }
 
+extension ForwardSpec {
+    public init(rule: SSHPortForwardRule) {
+        let kind: AirTTYForwardKind = switch rule.kind {
+        case .local: .local
+        case .remote: .remote
+        case .dynamicSOCKS5: .dynamicSOCKS5
+        case .localUnix: .localUnix
+        case .remoteUnix: .remoteUnix
+        }
+        self.init(
+            id: rule.id.uuidString, enabled: rule.enabled, label: rule.label, kind: kind,
+            bindHost: rule.bindHost, bindPort: rule.bindPort, targetHost: rule.targetHost, targetPort: rule.targetPort,
+            bindSocketPath: rule.bindSocketPath.isEmpty ? nil : rule.bindSocketPath,
+            targetSocketPath: rule.targetSocketPath.isEmpty ? nil : rule.targetSocketPath
+        )
+    }
+}
+
 /// 单条端口转发实时状态（对应 Go `sshcore.PortForwardStatus`）。
 public struct AirTTYForwardStatus: Codable, Hashable, Sendable, Equatable {
     public var ruleID: String

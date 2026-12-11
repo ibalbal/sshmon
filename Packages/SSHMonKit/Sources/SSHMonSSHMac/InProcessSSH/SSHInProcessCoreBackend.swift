@@ -21,7 +21,6 @@ public enum InProcessSSHError: Error, LocalizedError, Equatable, Sendable {
 public protocol SSHInProcessCoreBackend: Sendable {
     func initialize(stateDirectory: String) throws
     func meshCall(requestJSON: String) -> String
-    func respondPrompt(promptID: String, approved: Bool) -> Bool
     func startCollector(requestJSON: String) -> Int64
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool

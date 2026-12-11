@@ -30,6 +30,34 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
         }
     }
 
+    func testPreviewPrefixIsBoundedAndUpdatesShrunkFileSize() async throws {
+        var descriptors: [Int32] = [-1, -1]
+        XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors), 0)
+        let serverFD = descriptors[1]
+        try FileDescriptorStream.configure(serverFD)
+        let serverDone = expectation(description: "preview SFTP server")
+        let bytes = Data("bounded preview".utf8)
+        let metrics = ServerMetricsBox()
+        DispatchQueue.global().async {
+            defer {
+                _ = Darwin.close(serverFD)
+                serverDone.fulfill()
+            }
+            Self.runMockSFTPServer(fd: serverFD, fileData: bytes, mtime: Date(), metrics: metrics)
+        }
+        let client = try await SFTPSocketPairHandle.connect(owning: descriptors[0])
+        defer { client.close() }
+        let capped = try await client.readPrefix(remotePath: "/data/file.txt", maxBytes: 4, expectedSize: nil)
+        XCTAssertEqual(capped.data, Data(bytes.prefix(4)))
+        XCTAssertTrue(capped.truncated)
+        let shrunk = try await client.readPrefix(remotePath: "/data/file.txt", maxBytes: .max, expectedSize: 99_999)
+        XCTAssertEqual(shrunk.data, bytes)
+        XCTAssertEqual(shrunk.totalSize, UInt64(bytes.count))
+        XCTAssertFalse(shrunk.truncated)
+        client.close()
+        await fulfillment(of: [serverDone], timeout: 5)
+    }
+
     func testOpenSSHLimitsExtensionNegotiationAndDelayControlledWindow() async throws {
         var fds: [Int32] = [-1, -1]
         XCTAssertEqual(Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &fds), 0)
@@ -261,8 +289,7 @@ final class SFTPStreamClientResumeAndLimitsTests: XCTestCase {
                 ok.writeUInt32(0) // SSH_FX_OK
                 ok.writeString("OK")
                 ok.writeString("")
-                _ = writeFramed(fd: fd, packet: ok.framedPacket(type: .status))
-                return
+                if !writeFramed(fd: fd, packet: ok.framedPacket(type: .status)) { return }
 
             default:
                 return

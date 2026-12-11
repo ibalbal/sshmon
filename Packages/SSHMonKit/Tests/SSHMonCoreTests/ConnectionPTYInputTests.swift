@@ -5,6 +5,30 @@ import XCTest
 
 @MainActor
 final class ConnectionPTYInputTests: XCTestCase {
+    func testImmediatePasteReportsUnsentInputWithoutQueueingIt() async throws {
+        let fixture = try await makeSession(managed: true)
+        let pty = try XCTUnwrap(fixture.pty as? AirTTYClientPTY)
+        let stale = try await pty.writeImmediately(Data("stale review".utf8))
+        XCTAssertFalse(stale)
+        let pending = await pty.activity.hasPendingInput()
+        XCTAssertFalse(pending)
+
+        try await fixture.sse.sendSSE("state", "queue-epoch:3", connectedState())
+        try await nextAirTTYTestEvent(await fixture.client.events.session(pty.sessionID), "PTY connected") {
+            $0?.state.phase == .connected
+        }
+        try await pty.write(Data("keystroke".utf8))
+        let accepted = try await pty.writeImmediately(Data("review".utf8))
+        XCTAssertTrue(accepted)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"))
+        let key = try await Self.readFrame(from: peer, label: "Keyboard input")
+        let review = try await Self.readFrame(from: peer, label: "Current review paste")
+        XCTAssertEqual(key.1, Data("keystroke".utf8))
+        XCTAssertEqual(review.1, Data("review".utf8))
+        await pty.close()
+        await fixture.server.stop()
+    }
+
     func testSameSessionReplacementFlushesFIFOAndReportsOverflow() async throws {
         let fixture = try await makeSession(managed: true)
         let first = Data(repeating: 65, count: 32 * 1024)

@@ -5,6 +5,41 @@ import XCTest
 
 @MainActor
 final class ConnectionClientSocketTests: XCTestCase {
+    func testNonInteractiveClientSendsNonInteractiveStreamAndMaintenanceRequests() async throws {
+        struct AuthenticationMode: Decodable {
+            let interactive: Bool
+        }
+
+        let server = ConnectionSocketScript()
+        let testPath = "POST /v1/conn/test"
+        let failure = AirTTYConnError(code: .hostKeyUnknown, message: "Unknown host key", stage: .auth)
+        let errorBody = try AirTTYConnectionJSON.makeEncoder().encode(failure)
+        for path in [scriptTicket, testPath] {
+            await server.enqueue(path, .response(status: "403 Forbidden", body: errorBody))
+        }
+        let client = ConnectionClient(transport: server, allowsInteractiveAuthentication: false)
+        do {
+            _ = try await client.openPTY(
+                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: true
+            )
+            XCTFail("An unknown host key must end the PTY request")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error, failure)
+        }
+        do {
+            _ = try await client.maintenance.test(connectionTestTarget, sessionID: nil, timeoutSeconds: nil, interactive: true)
+            XCTFail("An unknown host key must end the maintenance request")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error, failure)
+        }
+        for path in [scriptTicket, testPath] {
+            let request = try await server.request(path)
+            let mode = try AirTTYConnectionJSON.makeDecoder().decode(AuthenticationMode.self, from: request.body)
+            XCTAssertFalse(mode.interactive, path)
+        }
+        await server.stop()
+    }
+
     func testPTYSocketsClassifyConnectionFailuresBeforeUpgrade() async throws {
         let cases: [(AirTTYSocketError, AirTTYConnectionErrorCode, String, Bool)] = [
             (.unavailable, .daemonUnavailable, "Connection service unavailable", true),

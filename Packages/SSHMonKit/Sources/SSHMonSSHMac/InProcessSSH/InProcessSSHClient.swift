@@ -46,11 +46,9 @@ public struct InProcessSSHClient: Sendable {
         path: String,
         body: String? = nil
     ) async throws -> InProcessMeshControlResponse {
-        struct Req: Encodable { var action = "meshControl"; var method: String; var path: String; var body: String? }
-        let raw = await rawMeshCall(requestJSON: try InProcessWireHelper.encodeJSON(Req(method: method, path: path, body: body)))
         do {
-            return try MeshJSON.makeDecoder().decode(InProcessMeshControlResponse.self, from: Data(raw.utf8))
-        } catch {
+            return try await AirTTYInProcessMeshControl.request(method: method, path: path, body: body, send: rawMeshCall)
+        } catch let error as DecodingError {
             throw InProcessSSHError.decodingFailed(error.localizedDescription)
         }
     }
@@ -84,22 +82,18 @@ public struct InProcessSSHClient: Sendable {
     public func testConnection(
         configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)? = nil,
-        interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHConnectionProbeReport {
         try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
-        let bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
-        defer { bridge?.stop() }
 
         struct Req: Encodable {
             var action = "testSSH"
             var connection: NativeSSHConnectionPayload
-            var promptSessionId: String?
             var timeoutSeconds: Int
         }
         let payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
-        let req = Req(connection: payload, promptSessionId: bridge?.sessionID, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
+        let req = Req(connection: payload, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
         let raw = await rawMeshCall(requestJSON: try InProcessWireHelper.encodeJSON(req))
         let report: SSHConnectionProbeReport
         do {
@@ -107,7 +101,6 @@ public struct InProcessSSHClient: Sendable {
         } catch {
             throw InProcessSSHError.decodingFailed(error.localizedDescription)
         }
-        if report.ok || report.authenticated { _ = bridge?.persistSavedCredentials() }
         return report
     }
 
@@ -120,23 +113,19 @@ public struct InProcessSSHClient: Sendable {
         configuration: SSHConnectionConfiguration,
         publicKey: String,
         credentialStore: (any CredentialsStoring)? = nil,
-        interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> SSHPublicKeyDeployResult {
         try SSHConfigurationValidator.validateJumpRoute(configuration)
         prepareKnownHosts(for: configuration)
-        let bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
-        defer { bridge?.stop() }
 
         struct Req: Encodable {
             var action = "deploySSHKey"
             var connection: NativeSSHConnectionPayload
             var publicKey: String
-            var promptSessionId: String?
             var timeoutSeconds: Int
         }
         let payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
-        let req = Req(connection: payload, publicKey: publicKey, promptSessionId: bridge?.sessionID, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
+        let req = Req(connection: payload, publicKey: publicKey, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
         let raw = await rawMeshCall(requestJSON: try InProcessWireHelper.encodeJSON(req))
         let data = Data(raw.utf8)
         if let env = try? JSONDecoder().decode(InProcessBaseEnvelope.self, from: data), env.ok == false, let err = env.error, !err.isEmpty {
@@ -148,7 +137,6 @@ public struct InProcessSSHClient: Sendable {
         } catch {
             throw InProcessSSHError.decodingFailed(error.localizedDescription)
         }
-        if result.ok { _ = bridge?.persistSavedCredentials() }
         return result
     }
 
@@ -185,8 +173,7 @@ public struct InProcessSSHClient: Sendable {
             configuration: silentConfig,
             script: Self.outOfBandCWDProbeScript,
             timeout: max(3, timeout),
-            credentialStore: credentialStore,
-            interaction: nil
+            credentialStore: credentialStore
         ), res.exitCode == 0 else {
             return nil
         }
@@ -223,30 +210,24 @@ public struct InProcessSSHClient: Sendable {
         configuration: SSHConnectionConfiguration? = nil,
         rules: [SSHPortForwardRule],
         credentialStore: (any CredentialsStoring)? = nil,
-        interaction: SSHInteraction? = nil,
         timeout: TimeInterval = 35
     ) async throws -> [SSHPortForwardStatus] {
         var payload: NativeSSHConnectionPayload?
-        var bridge: PromptBridge?
         if let configuration {
             try SSHConfigurationValidator.validateJumpRoute(configuration)
             prepareKnownHosts(for: configuration)
-            bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
             payload = NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore)
         }
-        defer { bridge?.stop() }
 
         struct Req: Encodable {
             var action = "syncPortForwards"
             var serverId: String
             var connection: NativeSSHConnectionPayload?
             var rules: [SSHPortForwardRule]
-            var promptSessionId: String?
             var timeoutSeconds: Int?
         }
-        let req = Req(serverId: serverID, connection: payload, rules: rules, promptSessionId: bridge?.sessionID, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
+        let req = Req(serverId: serverID, connection: payload, rules: rules, timeoutSeconds: max(5, min(300, Int(timeout.rounded(.up)))))
         let response: NativeSSHForwardsSyncResponse = try await meshCall(req)
-        if response.ok { _ = bridge?.persistSavedCredentials() }
         return response.statuses
     }
 
@@ -275,44 +256,23 @@ public struct InProcessSSHClient: Sendable {
         }
     }
 
-    public func pollPrompts(sessionID: String, timeoutMs: Int = 5_000) async throws -> [NativeSSHPromptItem] {
-        struct Req: Encodable { var action = "pollSSHPrompts"; var sessionId: String; var timeoutMs: Int }
-        let response: NativeSSHPromptPollResponse = try await meshCall(Req(sessionId: sessionID, timeoutMs: max(200, min(30_000, timeoutMs))))
-        return response.prompts
-    }
-
-    public func respondPrompt(promptID: String, accepted: Bool, secret: String? = nil, remember: Bool = false) async throws {
-        struct Req: Encodable { var action = "respondSSHPrompt"; var promptId: String; var accepted: Bool; var secret: String?; var remember: Bool }
-        _ = await rawMeshCall(requestJSON: try InProcessWireHelper.encodeJSON(Req(promptId: promptID, accepted: accepted, secret: secret, remember: remember)))
-    }
-
-    @discardableResult
-    public func respondHostKeyPrompt(promptID: String, approved: Bool) -> Bool {
-        backend.respondPrompt(promptID: promptID, approved: approved)
-    }
-
     public func execScript(
         configuration: SSHConnectionConfiguration,
         script: String,
         timeout: TimeInterval = 120,
-        credentialStore: (any CredentialsStoring)? = nil,
-        interaction: SSHInteraction? = nil
+        credentialStore: (any CredentialsStoring)? = nil
     ) async throws -> SSHCommandResult {
         try SSHArguments.validate(configuration)
         prepareKnownHosts(for: configuration)
-        let bridge = startBridgeIfNeeded(configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: false)
-        defer { bridge?.stop() }
 
         let req = InProcessExecScriptRequest(
             connection: NativeSSHConnectionPayload.from(configuration: configuration, credentialStore: credentialStore),
             script: script,
-            promptSessionId: bridge?.sessionID,
             timeoutSeconds: max(5, min(600, Int(timeout.rounded(.up))))
         )
         let reqJSON = try InProcessWireHelper.encodeJSON(req)
         let core = backend
         let raw = await Task.detached(priority: .userInitiated) { core.execScript(requestJSON: reqJSON) }.value
-        if let bridgeReason = bridge?.cancellationReason { throw bridgeReason }
 
         let response: InProcessExecScriptResponse
         do {
@@ -320,18 +280,15 @@ public struct InProcessSSHClient: Sendable {
         } catch {
             throw InProcessSSHError.decodingFailed(error.localizedDescription)
         }
-        let cleanStdout = bridge?.redact(response.stdout) ?? SSHOutputSanitizer.clean(response.stdout)
-        var cleanStderr = bridge?.redact(response.stderr) ?? SSHOutputSanitizer.clean(response.stderr)
+        let cleanStdout = SSHOutputSanitizer.clean(response.stdout)
+        let cleanStderr = SSHOutputSanitizer.clean(response.stderr)
         if !response.ok {
             if response.exitCode == 124 { throw SSHError.timedOut }
             let detail = response.error.isEmpty ? cleanStderr : response.error
             if detail.lowercased().contains("output limit") || detail.lowercased().contains("exceeded") {
                 throw SSHError.outputLimitExceeded
             }
-            throw NativeSSHErrorClassifier.classify(stderr: detail, bridgeReason: bridge?.cancellationReason)
-        }
-        if response.exitCode == 0, let bridge, !bridge.persistSavedCredentials() {
-            cleanStderr += "\n凭据未能保存到钥匙串，本次连接不受影响。"
+            throw NativeSSHErrorClassifier.classify(stderr: detail)
         }
         return SSHCommandResult(standardOutput: cleanStdout, standardError: cleanStderr, exitCode: response.exitCode)
     }
@@ -339,18 +296,6 @@ public struct InProcessSSHClient: Sendable {
     private func prepareKnownHosts(for configuration: SSHConnectionConfiguration) {
         let url = configuration.knownHostsPath.map { URL(fileURLWithPath: $0) } ?? SSHKnownHostsStore.defaultKnownHostsURL
         SSHKnownHostsStore.ensurePrepared(at: url)
-    }
-
-    private func startBridgeIfNeeded(
-        configuration: SSHConnectionConfiguration,
-        credentialStore: (any CredentialsStoring)?,
-        interaction: SSHInteraction?,
-        persistImmediately: Bool
-    ) -> PromptBridge? {
-        guard let interaction else { return nil }
-        let bridge = PromptBridge(client: self, configuration: configuration, credentialStore: credentialStore, interaction: interaction, persistImmediately: persistImmediately)
-        bridge.start()
-        return bridge
     }
 }
 #endif

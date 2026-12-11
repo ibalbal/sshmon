@@ -132,7 +132,6 @@ final class SSHHardwareCryptoAndEphemeralAgentTests: XCTestCase {
         final class DummyBackend: SSHInProcessCoreBackend, @unchecked Sendable {
             func initialize(stateDirectory: String) throws {}
             func meshCall(requestJSON: String) -> String { #"{"ok":true}"# }
-            func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
             func startCollector(requestJSON: String) -> Int64 { 0 }
             func pollCollector(handle: Int64, timeoutMs: Int32) -> String { "" }
             func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }

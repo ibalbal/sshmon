@@ -331,14 +331,4 @@ public enum MobilePeerRoutePolicy {
             return (allowHostMetrics || allowHostPTY) ? .meshPeer : .unavailable
         }
     }
-
-    public static func shouldUsePeerMetricsCollector(
-        transportRawValue: String,
-        peerNodeID: String?
-    ) -> Bool {
-        guard let peerNodeID, !peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
-        return transportRawValue == "mesh_peer" || transportRawValue == "mesh_host_ssh"
-    }
 }

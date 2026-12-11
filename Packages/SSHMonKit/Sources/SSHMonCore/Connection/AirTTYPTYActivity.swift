@@ -66,13 +66,14 @@ actor AirTTYPTYActivity {
 
     private var isQueueing: Bool { phase == .connecting || phase == .reconnecting }
 
-    func write(_ data: Data) async throws {
-        guard !data.isEmpty else { return }
+    func write(_ data: Data, canQueue: Bool = true) async throws -> Bool {
+        guard !data.isEmpty else { return false }
         await beginInput()
         defer { endInput() }
         try Task.checkCancellation()
         sessionChanged(await events.observation(sessionID))
         if inputState == .awaitingReplacement || (inputState == .open && isQueueing) {
+            guard canQueue else { return false }
             let available = Self.inputLimit - pending.count
             if available > 0 {
                 pending.append(data.prefix(available))
@@ -81,10 +82,11 @@ actor AirTTYPTYActivity {
             if data.count > available {
                 notices.yield(.queueFull(rejectedBytes: data.count - available))
             }
-        } else {
-            try ensureWritable()
-            try await sendData(data)
+            return false
         }
+        try ensureWritable()
+        try await sendData(data)
+        return true
     }
 
     private func beginInput() async {

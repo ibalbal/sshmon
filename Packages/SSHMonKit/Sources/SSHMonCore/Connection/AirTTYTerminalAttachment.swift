@@ -46,17 +46,28 @@ public actor AirTTYTerminalAttachment {
     private let service: any ConnectionService
     private let target: AirTTYTarget
     private let term: String
+    private let initialResume: AirTTYPTYResume?
+    private let interactive: Bool
     private var size: TerminalSize
     private var phase = Phase.idle
     private var handle: (any PTYHandle)?
     private var inputForwarder: Task<Void, Never>?
     private var task: Task<Void, Never>?
 
-    public init(service: any ConnectionService, target: AirTTYTarget, size: TerminalSize, term: String) {
+    public init(
+        service: any ConnectionService,
+        target: AirTTYTarget,
+        size: TerminalSize,
+        term: String,
+        resume: AirTTYPTYResume? = nil,
+        interactive: Bool = true
+    ) {
         self.service = service
         self.target = target
         self.size = size
         self.term = term
+        self.initialResume = resume
+        self.interactive = interactive
         (events, publish) = AsyncStream.makeStream()
     }
 
@@ -74,6 +85,14 @@ public actor AirTTYTerminalAttachment {
     public func write(_ data: Data, forSessionID sessionID: String) async {
         guard case .attached = phase, let handle, handle.sessionID == sessionID else { return }
         await write(data, to: handle)
+    }
+
+    /// Returns whether these bytes were written to the control channel for the current
+    /// terminal, without queueing input for a future connection.
+    public func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool {
+        guard case .attached = phase, let handle = handle as? AirTTYClientPTY,
+              handle.sessionID == sessionID else { return false }
+        return try await handle.writeImmediately(data)
     }
 
     private func write(_ data: Data, to handle: (any PTYHandle)?) async {
@@ -133,15 +152,16 @@ public actor AirTTYTerminalAttachment {
 
     private func run() async {
         defer { task = nil }
-        var resume: AirTTYPTYResume?
+        var resume = initialResume
         var trigger: LinkEdges.Trigger?
         while !Task.isCancelled {
             // Subscribe before the open so an edge can be buffered before a PTY failure.
             let edges = await LinkEdges(events: service.events)
             defer { edges.cancel() }
             do {
+                let attemptedResume = resume
                 let (opened, requestedSize) = try await open(resume: &resume)
-                await attach(opened, resuming: resume)
+                await attach(opened, attemptedResume: attemptedResume)
                 guard case .attached = phase else { return }
                 if size != requestedSize { try? await opened.resize(size) }
                 let exitCode = try await forwardOutput(from: opened)
@@ -175,7 +195,7 @@ public actor AirTTYTerminalAttachment {
         }
     }
 
-    private func attach(_ opened: any PTYHandle, resuming resume: AirTTYPTYResume?) async {
+    private func attach(_ opened: any PTYHandle, attemptedResume: AirTTYPTYResume?) async {
         if case .stopped(let shutdown) = phase {
             await shutdown.end(opened)
             return
@@ -189,10 +209,11 @@ public actor AirTTYTerminalAttachment {
         guard case .opening = phase else { return }
 
         phase = .attached
+        let resumedSameSession = opened.resumed && opened.ptySessionID == attemptedResume?.ptySessionID
         publish.yield(.attached(.init(
             sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
             resumed: opened.resumed,
-            replacedSession: previous != nil && (resume == nil || !opened.resumed || opened.ptySessionID != resume?.ptySessionID)
+            replacedSession: (previous != nil || attemptedResume != nil) && !resumedSameSession
         )))
         inputForwarder = Task { [publish] in
             for await notice in opened.inputEvents { publish.yield(.input(notice)) }
@@ -212,12 +233,16 @@ public actor AirTTYTerminalAttachment {
         try Task.checkCancellation()
         let requestedSize = size
         do {
-            return (try await service.openPTY(target, size: requestedSize, term: term, resume: resume), requestedSize)
+            let opened = try await service.openPTY(
+                target, size: requestedSize, term: term, resume: resume, interactive: interactive
+            )
+            return (opened, requestedSize)
         } catch let error as AirTTYConnError where error.code == .sessionNotFound && resume != nil {
             try Task.checkCancellation()
             resume = nil
             let requestedSize = size
-            return (try await service.openPTY(target, size: requestedSize, term: term), requestedSize)
+            let opened = try await service.openPTY(target, size: requestedSize, term: term, interactive: interactive)
+            return (opened, requestedSize)
         }
     }
 

@@ -237,6 +237,32 @@ extension SFTPStreamClient {
         return (collected, attrs.permissions)
     }
 
+    public func readPrefix(
+        remotePath: String,
+        maxBytes: Int,
+        expectedSize: UInt64?
+    ) async throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
+        let limit = min(max(1, maxBytes), Int(Self.hardMaxPacketLength) - 1)
+        let handle = try await openFile(remotePath, pflags: Self.openRead, attrs: SFTPFileAttributes())
+        var buffer = Data()
+        do {
+            while buffer.count <= limit {
+                try Task.checkCancellation()
+                let count = min(effectiveReadChunkSize, limit + 1 - buffer.count)
+                let chunk = try await readChunk(handle: handle, offset: UInt64(buffer.count), length: UInt32(count))
+                if chunk.isEmpty { break }
+                buffer.append(chunk.prefix(count))
+            }
+            try await closeHandle(handle)
+        } catch {
+            try? await closeHandle(handle)
+            throw error
+        }
+        let truncated = buffer.count > limit
+        let totalSize = truncated ? expectedSize.flatMap { $0 > UInt64(limit) ? $0 : nil } : UInt64(buffer.count)
+        return (Data(buffer.prefix(limit)), totalSize, truncated)
+    }
+
     public func readTextFile(
         _ remotePath: String,
         maxBytes: UInt64 = maxEditableTextBytes

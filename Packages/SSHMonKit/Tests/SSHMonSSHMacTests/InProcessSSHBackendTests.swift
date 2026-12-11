@@ -60,9 +60,9 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertNil(try store.readSSHPrivateKey(for: serverID))
     }
 
-    // MARK: - 2. InProcessSSHClient Actions & PromptBridge
+    // MARK: - 2. InProcessSSHClient Actions
 
-    func testInProcessSSHClientActionsAndPromptBridge() async throws {
+    func testInProcessSSHClientActions() async throws {
         let mock = MockInProcessCoreBackend()
         SSHInProcessCoreRegistry.shared.backend = mock
         XCTAssertTrue(SSHInProcessCoreRegistry.shared.isAvailable)
@@ -98,8 +98,7 @@ final class InProcessSSHBackendTests: XCTestCase {
         XCTAssertTrue(decodedStatus.loggedIn)
         XCTAssertEqual(decodedStatus.serverUrl, "https://mesh.example.com")
 
-        // testConnection + deployPublicKey with PromptBridge (hostTrust + password + OTP)
-        let store = InMemoryInProcessCredentials()
+        // Test and deploy with configured credentials.
         let tempDir = URL(fileURLWithPath: "/tmp/sm-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -112,30 +111,13 @@ final class InProcessSSHBackendTests: XCTestCase {
             usesSSHConfig: false
         )
         config.knownHostsPath = tempDir.appendingPathComponent("known_hosts").path
-
-        let report = try await {
-            mock.enableMockPrompts = true
-            return try await client.testConnection(
-                configuration: config,
-                credentialStore: store,
-                interaction: { req in
-                    switch req.kind {
-                    case .hostTrust: return .approveHost
-                    case .password: return .provide("top-secret-pw", remember: true)
-                    case .oneTimeCode: return .provide("123456", remember: true)
-                    default: return .cancel
-                    }
-                },
-                timeout: 10
-            )
-        }()
+        config.passwordOverride = "configured-password"
+        let report = try await client.testConnection(configuration: config, timeout: 10)
         XCTAssertTrue(report.ok)
-        XCTAssertEqual(mock.promptResponseCount, 3)
-        XCTAssertEqual(mock.promptResponse(for: "ip-pw")?["remember"] as? Bool, true)
-        XCTAssertEqual(mock.promptResponse(for: "ip-otp")?["remember"] as? Bool, false)
-        XCTAssertEqual(store.count, 1)
+        let configuredPayload = mock.lastActionPayload("testSSH")?["connection"] as? [String: Any]
+        XCTAssertEqual(configuredPayload?["password"] as? String, "configured-password")
 
-        let deploy = try await client.deployPublicKey(configuration: config, publicKey: key.publicKey, credentialStore: store)
+        let deploy = try await client.deployPublicKey(configuration: config, publicKey: key.publicKey)
         XCTAssertTrue(deploy.ok)
         XCTAssertTrue(deploy.alreadyInstalled)
     }
@@ -144,19 +126,7 @@ final class InProcessSSHBackendTests: XCTestCase {
 final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendable {
     private let lock = NSLock()
     private var actions: [String: [String: Any]] = [:]
-    private var _enableMockPrompts = false
-    private var deliveredPrompts = false
-    private var promptResponses: [String: [String: Any]] = [:]
-
-    var enableMockPrompts: Bool {
-        get { lock.withLock { _enableMockPrompts } }
-        set { lock.withLock { _enableMockPrompts = newValue } }
-    }
-
-    var promptResponseCount: Int { lock.withLock { promptResponses.count } }
-
     func lastActionPayload(_ action: String) -> [String: Any]? { lock.withLock { actions[action] } }
-    func promptResponse(for id: String) -> [String: Any]? { lock.withLock { promptResponses[id] } }
 
     func initialize(stateDirectory: String) throws {}
 
@@ -176,30 +146,7 @@ final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendab
             return #"{"ok":true,"closed":true}"#
         case "meshControl":
             return #"{"ok":true,"statusCode":200,"body":"{\"loggedIn\":false}","error":""}"#
-        case "pollSSHPrompts":
-            let deliver = lock.withLock { () -> Bool in
-                guard _enableMockPrompts, !deliveredPrompts else { return false }
-                deliveredPrompts = true
-                return true
-            }
-            if deliver {
-                return """
-                {"ok":true,"prompts":[
-                  {"promptId":"ip-host","sessionId":"s-1","kind":"hostKeyUnknown","host":"10.0.0.42","port":2222,"username":"ops","algorithm":"ssh-ed25519","fingerprint":"SHA256:MockFP","title":"首次连接","instruction":"","promptText":"确认指纹","echo":false},
-                  {"promptId":"ip-pw","sessionId":"s-1","kind":"password","host":"10.0.0.42","port":2222,"username":"ops","algorithm":"","fingerprint":"","title":"","instruction":"","promptText":"Password:","echo":false},
-                  {"promptId":"ip-otp","sessionId":"s-1","kind":"oneTimeCode","host":"10.0.0.42","port":2222,"username":"ops","algorithm":"","fingerprint":"","title":"2FA","instruction":"OTP","promptText":"Code:","echo":true}
-                ]}
-                """
-            }
-            return #"{"ok":true,"prompts":[]}"#
-        case "respondSSHPrompt":
-            if let pid = obj["promptId"] as? String {
-                lock.withLock { promptResponses[pid] = obj }
-            }
-            return #"{"ok":true}"#
         case "testSSH":
-            let deadline = Date().addingTimeInterval(2)
-            while promptResponseCount < 3 && Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
             return #"{"ok":true,"tcpConnectMs":8,"jumpConnectMs":0,"sshHandshakeMs":16,"totalMs":35,"serverVersion":"SSH-2.0-OpenSSH_9.7","hostKeyAlgorithm":"ssh-ed25519","hostKeyFingerprint":"SHA256:MockFP","availableAuthMethods":["password","keyboard-interactive"],"authenticated":true,"remoteSystemSummary":"Linux 6.8","failedStage":"","error":"","stages":[]}"#
         case "deploySSHKey":
             return #"{"ok":true,"alreadyInstalled":true,"fingerprint":"SHA256:InProcKeyFP","message":"公钥已存在"}"#
@@ -208,7 +155,6 @@ final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendab
         }
     }
 
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
 
     func startCollector(requestJSON: String) -> Int64 { -1 }
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{"state":"stopped"}"# }
@@ -227,7 +173,6 @@ final class MockInProcessCoreBackend: SSHInProcessCoreBackend, @unchecked Sendab
 final class InMemoryInProcessCredentials: CredentialsStoring, @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String: String] = [:]
-    var count: Int { lock.withLock { storage.count } }
     func read(reference: String) throws -> String? { lock.withLock { storage[reference] } }
     func save(_ secret: String, reference: String) throws { lock.withLock { storage[reference] = secret } }
     func delete(reference: String) throws { lock.withLock { _ = storage.removeValue(forKey: reference) } }
