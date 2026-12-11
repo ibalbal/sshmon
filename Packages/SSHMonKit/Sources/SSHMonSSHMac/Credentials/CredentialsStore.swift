@@ -13,11 +13,25 @@ public protocol CredentialsStoring: Sendable {
     func delete(prefix: String) throws
 }
 
-public final class CredentialsStore: CredentialsStoring, @unchecked Sendable {
+public final class CredentialsStore: CredentialsStoring, AirTTYCredentialStore, @unchecked Sendable {
     private let service: String
     private let allowInteraction: Bool
     public init(service: String = BrandConstants.macCredentialsKeychainService, allowInteraction: Bool = true) {
         self.service = service; self.allowInteraction = allowInteraction
+    }
+
+    public var isAvailable: Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: false,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     public func read(reference: String) throws -> String? {

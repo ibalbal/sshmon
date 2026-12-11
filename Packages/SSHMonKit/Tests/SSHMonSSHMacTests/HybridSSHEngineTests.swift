@@ -232,14 +232,12 @@ final class HybridSSHEngineTests: XCTestCase {
         config.jumpHost = jump
         config.knownHostsPath = "/tmp/test-known-hosts"
 
-        // Save target passphrase + jump password using the same Keychain key scheme as OpenSSH
+        // The passphrase is keyed by its prompt, and the jump password by its saved owner.
         let expandedKey = NSString(string: "~/.ssh/id_ed25519").expandingTildeInPath
         let targetPassphraseRef = SSHCredentialReference.make(config, prompt: "Enter passphrase for key '\(expandedKey)': ")
         try store.save("key-passphrase-123", reference: targetPassphraseRef)
 
-        let jumpConfig = jump.configuration(useSavedCredentials: true, allowsInteraction: true, timeout: 45)
-        let jumpPasswordRef = SSHCredentialReference.make(jumpConfig, prompt: "jumpuser@jump.internal's password: ")
-        try store.save("jump-secret-456", reference: jumpPasswordRef)
+        try store.save(password: "jump-secret-456", for: .jump(jump.id))
 
         let payload = NativeSSHConnectionPayload.from(configuration: config, credentialStore: store)
         XCTAssertEqual(payload.serverId, "srv-hybrid-1")

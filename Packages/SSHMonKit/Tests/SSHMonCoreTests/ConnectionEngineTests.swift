@@ -62,7 +62,7 @@ final class ConnectionEngineTests: XCTestCase {
             .response(status: "400 Bad Request", body: try wireFixture("q48/error.openssh-required.json"))
         )
         do {
-            _ = try await client.maintenance.test(target)
+            _ = try await client.maintenance.test(target, requestContext: .init(source: .background))
             XCTFail("Expected OpenSSH requirement")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error.code, .opensshRequired)
@@ -84,7 +84,8 @@ final class ConnectionEngineTests: XCTestCase {
             request.target,
             sessionID: request.sessionID,
             timeoutSeconds: request.timeoutSeconds,
-            interactive: request.interactive ?? true
+            interactive: request.interactive ?? true,
+            requestContext: .init(source: .background)
         )
         XCTAssertEqual(report, try decoder.decode(AirTTYProbeReport.self, from: response))
         XCTAssertEqual(report.engine, .sshcore)
@@ -103,7 +104,7 @@ final class ConnectionEngineTests: XCTestCase {
         let options = try await service.maintenance.engineOptions(target: target)
         XCTAssertEqual(options, expected)
         XCTAssertEqual(service.fakeMaintenance.engineOptionsCalls, [target])
-        let report = try await service.maintenance.test(target)
+        let report = try await service.maintenance.test(target, requestContext: .init(source: .background))
         XCTAssertEqual(report.engine, .openssh)
     }
     #endif

@@ -31,6 +31,8 @@ public enum SSHPersistentSessionMode: String, Codable, CaseIterable, Sendable, H
 /// Contains connection metadata only. Never encode credentials in this value.
 public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var identifier: String
+    /// Runtime-only credential owner set by the saved server or jump configuration.
+    public var credentialRef: AirTTYCredentialRef?
     public var host: String
     public var username: String?
     public var port: Int?
@@ -289,8 +291,8 @@ public enum SSHConfigurationValidator {
         if !hops.isEmpty {
             components.append("jumps:" + hops.map(\.id.uuidString).joined(separator: "->"))
         } else if let jumpID = value.jumpChannelID {
-            components.append("jump:" + jumpID.uuidString)
-        } else if value.identifier.hasPrefix("jump:") {
+            components.append("jump:\(jumpID.uuidString)")
+        } else if case .jump = value.credentialRef {
             components.append("jump")
         }
         guard !components.isEmpty else {

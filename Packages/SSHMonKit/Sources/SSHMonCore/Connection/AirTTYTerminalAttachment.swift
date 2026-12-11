@@ -47,7 +47,7 @@ public actor AirTTYTerminalAttachment {
     private let target: AirTTYTarget
     private let term: String
     private let initialResume: AirTTYPTYResume?
-    private let interactive: Bool
+    private let requestContext: AirTTYConnectionRequestContext
     private var size: TerminalSize
     private var phase = Phase.idle
     private var handle: (any PTYHandle)?
@@ -60,14 +60,14 @@ public actor AirTTYTerminalAttachment {
         size: TerminalSize,
         term: String,
         resume: AirTTYPTYResume? = nil,
-        interactive: Bool = true
+        requestContext: AirTTYConnectionRequestContext
     ) {
         self.service = service
         self.target = target
         self.size = size
         self.term = term
         self.initialResume = resume
-        self.interactive = interactive
+        self.requestContext = requestContext
         (events, publish) = AsyncStream.makeStream()
     }
 
@@ -154,13 +154,19 @@ public actor AirTTYTerminalAttachment {
         defer { task = nil }
         var resume = initialResume
         var trigger: LinkEdges.Trigger?
+        let background = AirTTYConnectionRequestContext(source: .background, owner: requestContext.owner)
         while !Task.isCancelled {
             // Subscribe before the open so an edge can be buffered before a PTY failure.
             let edges = await LinkEdges(events: service.events)
             defer { edges.cancel() }
             do {
                 let attemptedResume = resume
-                let (opened, requestedSize) = try await open(resume: &resume)
+                let context: AirTTYConnectionRequestContext = switch trigger {
+                case .reconnect: .init(source: .foreground, owner: requestContext.owner)
+                case .linkReady: background
+                case nil: requestContext
+                }
+                let (opened, requestedSize) = try await open(resume: &resume, context: context)
                 await attach(opened, attemptedResume: attemptedResume)
                 guard case .attached = phase else { return }
                 if size != requestedSize { try? await opened.resize(size) }
@@ -229,19 +235,21 @@ public actor AirTTYTerminalAttachment {
         return try await handle.waitExit()
     }
 
-    private func open(resume: inout AirTTYPTYResume?) async throws -> (any PTYHandle, TerminalSize) {
+    private func open(
+        resume: inout AirTTYPTYResume?, context: AirTTYConnectionRequestContext
+    ) async throws -> (any PTYHandle, TerminalSize) {
         try Task.checkCancellation()
         let requestedSize = size
         do {
             let opened = try await service.openPTY(
-                target, size: requestedSize, term: term, resume: resume, interactive: interactive
+                target, size: requestedSize, term: term, resume: resume, requestContext: context
             )
             return (opened, requestedSize)
         } catch let error as AirTTYConnError where error.code == .sessionNotFound && resume != nil {
             try Task.checkCancellation()
             resume = nil
             let requestedSize = size
-            let opened = try await service.openPTY(target, size: requestedSize, term: term, interactive: interactive)
+            let opened = try await service.openPTY(target, size: requestedSize, term: term, requestContext: context)
             return (opened, requestedSize)
         }
     }

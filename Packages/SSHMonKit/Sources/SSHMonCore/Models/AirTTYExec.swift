@@ -5,9 +5,10 @@ public extension ConnectionService {
         _ target: AirTTYTarget,
         command: String,
         timeoutSeconds: Int,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> SSHCommandResult {
-        let handle = try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: interactive)
+        let handle = try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: interactive, requestContext: requestContext)
         return try await withTaskCancellationHandler {
             do {
                 async let stdout = Self.readExecOutput(handle.stdout)

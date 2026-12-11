@@ -14,7 +14,10 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let output = Data("准备好了".utf8)
         service.scriptExecResults([(stdout: [Data(output.prefix(2)), Data(output.dropFirst(2))],
                                    stderr: [Data("diagnostic".utf8)], exitCode: 7)])
-        let result = try await coordinator.run(configuration: configuration, script: "exit 7", timeout: 12, interactive: false)
+        let result = try await coordinator.run(
+            configuration: configuration, script: "exit 7", timeout: 12, interactive: false,
+            requestContext: .init(source: .background)
+        )
         XCTAssertEqual(result.standardOutput, "准备好了")
         XCTAssertEqual(result.standardError, "diagnostic")
         XCTAssertEqual(result.exitCode, 7)
@@ -31,7 +34,10 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let failure = AirTTYConnError(code: .outputLimitExceeded, message: "service limit", stage: .channel)
         service.scriptExecFailure(failure, stdout: [Data("partial output".utf8)])
         do {
-            _ = try await coordinator.run(configuration: configuration, script: "printf sample", timeout: 2, interactive: false)
+            _ = try await coordinator.run(
+                configuration: configuration, script: "printf sample", timeout: 2, interactive: false,
+                requestContext: .init(source: .background)
+            )
             XCTFail("Expected the exec exit error")
         } catch {
             XCTAssertEqual(error as? AirTTYConnError, failure)
@@ -54,6 +60,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let session = Task {
             try await coordinator.monitor(
                 configuration: configuration, peerNodeID: nil, interactive: false,
+                requestContext: .init(source: .background),
                 onOpen: { _ in },
                 onSessionState: { _ in },
                 onRoute: { route in routeSink.yield(route) },

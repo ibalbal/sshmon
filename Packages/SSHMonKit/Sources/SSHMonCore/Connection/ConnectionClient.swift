@@ -5,13 +5,11 @@ public final class ConnectionClient: ConnectionService, Sendable {
     private static let logger = Logger(subsystem: "com.airtty", category: "connection")
     private let http: AirTTYConnectionHTTP
     private let attachments = AirTTYPTYAttachments()
-    private let allowsInteractiveAuthentication: Bool
     public let events: ConnectionEventStore
 
-    public init(transport: any ConnectionTransport, allowsInteractiveAuthentication: Bool = true) {
+    public init(transport: any ConnectionTransport) {
         let http = AirTTYConnectionHTTP(transport: transport)
         self.http = http
-        self.allowsInteractiveAuthentication = allowsInteractiveAuthentication
         let events = ConnectionEventStore(http: http)
         self.events = events
         Task { await events.start() }
@@ -30,15 +28,16 @@ public final class ConnectionClient: ConnectionService, Sendable {
         size: TerminalSize,
         term: String,
         resume: AirTTYPTYResume?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
         let options = AirTTYPTYTicketOptions(cols: size.cols, rows: size.rows, term: term, resume: resume)
         let request = AirTTYTicketRequest(
-            target: target, kind: .pty, pty: options, interactive: interactive && allowsInteractiveAuthentication
+            target: target, kind: .pty, pty: options, interactive: interactive
         )
         if let resume { await attachments.prepareResume(resume.ptySessionID) }
         do {
-            return try await withStream(request) { wire, ticket in
+            return try await withStream(request, context: requestContext) { wire, ticket in
                 let (session, route) = try await AirTTYClientPTY.start(on: wire)
                 let handle = AirTTYClientPTY(
                     wire: wire, ticket: ticket, session: session, route: route, resume: resume, events: events
@@ -58,21 +57,24 @@ public final class ConnectionClient: ConnectionService, Sendable {
         _ target: AirTTYTarget,
         command: String,
         timeoutSeconds: Int,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle {
         let options = AirTTYExecTicketOptions(command: command, timeoutSeconds: timeoutSeconds)
         let request = AirTTYTicketRequest(
-            target: target, kind: .exec, exec: options, interactive: interactive && allowsInteractiveAuthentication
+            target: target, kind: .exec, exec: options, interactive: interactive
         )
-        return try await withStream(request) { wire, ticket in
+        return try await withStream(request, context: requestContext) { wire, ticket in
             let route = try await AirTTYClientExec.start(on: wire)
             return AirTTYClientExec(wire: wire, sessionID: ticket.sessionID, route: route)
         }
     }
 
-    public func openSFTP(_ target: AirTTYTarget, interactive: Bool) async throws -> any SFTPHandle {
+    public func openSFTP(
+        _ target: AirTTYTarget, interactive: Bool, requestContext: AirTTYConnectionRequestContext
+    ) async throws -> any SFTPHandle {
         let request = AirTTYTicketRequest(
-            target: target, kind: .sftp, interactive: interactive && allowsInteractiveAuthentication
+            target: target, kind: .sftp, interactive: interactive
         )
         let ticket = try await streamTicket(request)
         guard let step = ticket.plan.candidates.first else {
@@ -83,7 +85,7 @@ public final class ConnectionClient: ConnectionService, Sendable {
             bypassTUN: step.bypassTUN, peerService: step.peerService, observedAt: Date()
         )
         let checkpoint = await events.sftpCheckpoint
-        let wire = try await http.upgrade(kind: request.kind, ticket: ticket.ticket)
+        let wire = try await upgrade(request, ticket: ticket, context: requestContext)
         return AirTTYClientSFTP(
             wire: wire, sessionID: ticket.sessionID, route: route, events: events, checkpoint: checkpoint
         )
@@ -92,12 +94,13 @@ public final class ConnectionClient: ConnectionService, Sendable {
     public func openMonitor(
         _ target: AirTTYTarget,
         options: AirTTYMonitorOptions,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle {
         let request = AirTTYTicketRequest(
-            target: target, kind: .monitor, monitor: options, interactive: interactive && allowsInteractiveAuthentication
+            target: target, kind: .monitor, monitor: options, interactive: interactive
         )
-        return try await withStream(request) { wire, ticket in
+        return try await withStream(request, context: requestContext) { wire, ticket in
             let route = try await AirTTYClientMonitor.start(on: wire)
             return AirTTYClientMonitor(wire: wire, sessionID: ticket.sessionID, route: route)
         }
@@ -105,20 +108,53 @@ public final class ConnectionClient: ConnectionService, Sendable {
 
     private func withStream<Handle: Sendable>(
         _ request: AirTTYTicketRequest,
+        context: AirTTYConnectionRequestContext,
         makeHandle: (AirTTYHTTPResponse, AirTTYTicketResponse) async throws -> Handle
     ) async throws -> Handle {
         let ticket = try await streamTicket(request)
-        let wire = try await http.upgrade(kind: request.kind, ticket: ticket.ticket)
+        let wire = try await upgrade(request, ticket: ticket, context: context)
         do {
             return try await makeHandle(wire, ticket)
         } catch {
             wire.close()
+            await events.finishPromptRequest(ticket.sessionID)
             throw AirTTYConnectionHTTP.connectionError(error)
         }
     }
 
     private func streamTicket(_ request: AirTTYTicketRequest) async throws -> AirTTYTicketResponse {
-        return try await post("/ticket", request)
+        try await post("/ticket", request)
+    }
+
+    private func upgrade(
+        _ request: AirTTYTicketRequest, ticket: AirTTYTicketResponse, context: AirTTYConnectionRequestContext
+    ) async throws -> AirTTYHTTPResponse {
+        if request.interactive == true {
+            await events.registerPromptRequest(ticket.sessionID, target: request.target, context: context)
+        }
+        do {
+            return try await http.upgrade(kind: request.kind, ticket: ticket.ticket)
+        } catch {
+            await events.finishPromptRequest(ticket.sessionID)
+            throw error
+        }
+    }
+
+    private func withPromptRequest<Result>(
+        _ sessionID: String?, target: AirTTYTarget?, interactive: Bool, context: AirTTYConnectionRequestContext,
+        perform: (String?) async throws -> Result
+    ) async throws -> Result {
+        guard interactive else { return try await perform(sessionID) }
+        let id = sessionID ?? UUID().uuidString
+        await events.registerPromptRequest(id, target: target, context: context)
+        do {
+            let result = try await perform(id)
+            await events.finishPromptRequest(id)
+            return result
+        } catch {
+            await events.finishPromptRequest(id)
+            throw error
+        }
     }
 
     public func syncForwards(
@@ -126,15 +162,17 @@ public final class ConnectionClient: ConnectionService, Sendable {
         target: AirTTYTarget?,
         rules: [ForwardSpec],
         sessionID: String?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus] {
-        let request = AirTTYForwardsSyncRequest(
-            serverID: serverID, target: target, rules: rules, sessionID: sessionID,
-            interactive: interactive && allowsInteractiveAuthentication
-        )
-        let result: AirTTYForwardsSyncResponse = try await post("/forwards/sync", request)
-        guard result.ok else { throw AirTTYConnectionHTTP.protocolError(result.error) }
-        return result.statuses
+        try await withPromptRequest(sessionID, target: target, interactive: interactive, context: requestContext) { id in
+            let request = AirTTYForwardsSyncRequest(
+                serverID: serverID, target: target, rules: rules, sessionID: id, interactive: interactive
+            )
+            let result: AirTTYForwardsSyncResponse = try await post("/forwards/sync", request)
+            guard result.ok else { throw AirTTYConnectionHTTP.protocolError(result.error) }
+            return result.statuses
+        }
     }
 
     public func forwardStatuses(serverID: String?) async throws -> [AirTTYForwardStatus] {
@@ -224,14 +262,14 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         _ target: AirTTYTarget,
         sessionID: String?,
         timeoutSeconds: Int?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYProbeReport {
-        return try await post(
-            "/test", AirTTYTestRequest(
-                target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds,
-                interactive: interactive && allowsInteractiveAuthentication
-            )
-        )
+        try await withPromptRequest(sessionID, target: target, interactive: interactive, context: requestContext) { id in
+            try await post("/test", AirTTYTestRequest(
+                target: target, sessionID: id, timeoutSeconds: timeoutSeconds, interactive: interactive
+            ))
+        }
     }
 
     public func generateKey(
@@ -246,14 +284,14 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         _ target: AirTTYTarget,
         publicKey: String,
         sessionID: String?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYDeployKeyResult {
-        return try await post(
-            "/deploy-key", AirTTYDeployKeyRequest(
-                target: target, publicKey: publicKey, sessionID: sessionID,
-                interactive: interactive && allowsInteractiveAuthentication
-            )
-        )
+        try await withPromptRequest(sessionID, target: target, interactive: interactive, context: requestContext) { id in
+            try await post("/deploy-key", AirTTYDeployKeyRequest(
+                target: target, publicKey: publicKey, sessionID: id, interactive: interactive
+            ))
+        }
     }
 
     public func cwd(sessionID: String) async throws -> String {

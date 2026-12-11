@@ -13,7 +13,8 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             let (client, server) = try await stream("pty", initial)
             do {
                 _ = try await client.openPTY(
-                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
+                    requestContext: .init(source: .background)
                 )
                 XCTFail("Expected a structured PTY startup failure")
             } catch let error as AirTTYConnError {
@@ -31,7 +32,8 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             let output = Data("PTY output before exit".utf8)
             let (client, server) = try await stream("pty", ready + streamFrame(1, output) + exit)
             let pty = try await client.openPTY(
-                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
+                requestContext: .init(source: .background)
             )
             let peer = try await server.request(scriptUpgrade("pty"))
             peer.socket.close()
@@ -64,7 +66,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             XCTAssertEqual(failure.code, code)
             let (client, server) = try await stream("exec", (sendRoute ? route : Data()) + streamFrame(3, payload))
             if sendRoute {
-                let exec = try await client.openExec(connectionTestTarget, command: "echo x", interactive: false)
+                let exec = try await client.openExec(
+                    connectionTestTarget, command: "echo x", interactive: false,
+                    requestContext: .init(source: .background)
+                )
                 do {
                     _ = try await exec.waitExit()
                     XCTFail("Expected a structured exec failure")
@@ -73,7 +78,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
                 }
             } else {
                 do {
-                    _ = try await client.openExec(connectionTestTarget, command: "echo x", interactive: false)
+                    _ = try await client.openExec(
+                        connectionTestTarget, command: "echo x", interactive: false,
+                        requestContext: .init(source: .background)
+                    )
                     XCTFail("Expected a structured exec startup failure")
                 } catch let error as AirTTYConnError {
                     XCTAssertEqual(error, failure)
@@ -85,7 +93,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
 
     func testExecBareEOFFailsWithoutSSE() async throws {
         let (client, server) = try await stream("exec", streamFrame(4, wireFixture("stream.exec.route.json")))
-        let exec = try await client.openExec(connectionTestTarget, command: "echo x", interactive: false)
+        let exec = try await client.openExec(
+            connectionTestTarget, command: "echo x", interactive: false,
+            requestContext: .init(source: .background)
+        )
         let peer = try await server.request(scriptUpgrade("exec"))
         peer.socket.close()
         do {
@@ -104,7 +115,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         let failure = try monitorFailure()
         let (client, server) = try await stream("monitor", terminal)
         do {
-            _ = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
+            _ = try await client.openMonitor(
+                connectionTestTarget, options: .init(), interactive: false,
+                requestContext: .init(source: .background)
+            )
             XCTFail("Expected a structured monitor startup failure")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error, failure)
@@ -120,7 +134,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
         let ready = route + Data((metricLine + "\n").utf8)
         for payload in [terminal, Data(terminal.dropLast()), Data()] {
             let (client, server) = try await stream("monitor", ready + payload)
-            let monitor = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
+            let monitor = try await client.openMonitor(
+                connectionTestTarget, options: .init(), interactive: false,
+                requestContext: .init(source: .background)
+            )
             let peer = try await server.request(scriptUpgrade("monitor"))
             peer.socket.close()
             let (lines, error) = try await withAirTTYTestDeadline(
@@ -149,7 +166,10 @@ final class ConnectionStreamTerminationTests: XCTestCase {
 
     func testMonitorClientCloseDoesNotEmitError() async throws {
         let (client, server) = try await stream("monitor", monitorLine("stream.monitor.route.json"))
-        let monitor = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
+        let monitor = try await client.openMonitor(
+            connectionTestTarget, options: .init(), interactive: false,
+            requestContext: .init(source: .background)
+        )
         await monitor.close()
         var iterator = monitor.lines.makeAsyncIterator()
         let line = try await iterator.next()

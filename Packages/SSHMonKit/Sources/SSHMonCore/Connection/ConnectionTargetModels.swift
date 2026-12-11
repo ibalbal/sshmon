@@ -18,6 +18,7 @@ public struct AirTTYExternalKeySpec: Codable, Hashable, Sendable, Equatable {
 /// 跳板链中的单个跳板配置（外 → 内），对应 Go `sshcore.JumpConfig`。
 public struct AirTTYJumpConfig: Codable, Hashable, Sendable, Equatable {
     public var id: String?
+    public var credentialRef: AirTTYCredentialRef?
     public var host: String
     public var port: Int
     public var username: String
@@ -46,7 +47,8 @@ public struct AirTTYJumpConfig: Codable, Hashable, Sendable, Equatable {
         certificatePath: String? = nil,
         certificatePEM: String? = nil,
         identityAgent: String? = nil,
-        externalKeys: [AirTTYExternalKeySpec]? = nil
+        externalKeys: [AirTTYExternalKeySpec]? = nil,
+        credentialRef: AirTTYCredentialRef? = nil
     ) {
         self.id = id
         self.host = host
@@ -62,6 +64,12 @@ public struct AirTTYJumpConfig: Codable, Hashable, Sendable, Equatable {
         self.certificatePEM = certificatePEM
         self.identityAgent = identityAgent
         self.externalKeys = externalKeys
+        self.credentialRef = credentialRef
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, host, port, username, authMethod, password, privateKeyPath, identityFiles
+        case privateKeyPEM, passphrase, certificatePath, certificatePEM, identityAgent, externalKeys
     }
 }
 
@@ -70,6 +78,7 @@ public struct AirTTYJumpConfig: Codable, Hashable, Sendable, Equatable {
 /// `local` 对应 Go `json:"local,omitempty"`：为 `false` 时省略编码，解码缺省为 `false`。
 public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
     public var serverID: String
+    public var credentialRef: AirTTYCredentialRef?
     /// 显式选择本机 PTY（此时 `host` 应为空，P1-00 §8 Q1）。
     public var local: Bool
     public var host: String
@@ -121,7 +130,8 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         jumpChain: [AirTTYJumpConfig]? = nil,
         preferredLocale: String? = nil,
         persistentSessionMode: String? = nil,
-        persistentSessionName: String? = nil
+        persistentSessionName: String? = nil,
+        credentialRef: AirTTYCredentialRef? = nil
     ) {
         self.serverID = serverID
         self.local = local
@@ -148,6 +158,7 @@ public struct AirTTYTarget: Codable, Hashable, Sendable, Equatable {
         self.preferredLocale = preferredLocale
         self.persistentSessionMode = persistentSessionMode
         self.persistentSessionName = persistentSessionName
+        self.credentialRef = credentialRef
     }
 
     public init(from decoder: Decoder) throws {

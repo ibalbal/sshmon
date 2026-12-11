@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class ConnectionClientSocketTests: XCTestCase {
-    func testNonInteractiveClientSendsNonInteractiveStreamAndMaintenanceRequests() async throws {
+    func testInteractiveClientSendsInteractiveStreamAndMaintenanceRequests() async throws {
         struct AuthenticationMode: Decodable {
             let interactive: Bool
         }
@@ -17,17 +17,21 @@ final class ConnectionClientSocketTests: XCTestCase {
         for path in [scriptTicket, testPath] {
             await server.enqueue(path, .response(status: "403 Forbidden", body: errorBody))
         }
-        let client = ConnectionClient(transport: server, allowsInteractiveAuthentication: false)
+        let client = ConnectionClient(transport: server)
         do {
             _ = try await client.openPTY(
-                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: true
+                connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: true,
+                requestContext: .init(source: .foreground)
             )
             XCTFail("An unknown host key must end the PTY request")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error, failure)
         }
         do {
-            _ = try await client.maintenance.test(connectionTestTarget, sessionID: nil, timeoutSeconds: nil, interactive: true)
+            _ = try await client.maintenance.test(
+                connectionTestTarget, sessionID: nil, timeoutSeconds: nil, interactive: true,
+                requestContext: .init(source: .foreground)
+            )
             XCTFail("An unknown host key must end the maintenance request")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error, failure)
@@ -35,8 +39,20 @@ final class ConnectionClientSocketTests: XCTestCase {
         for path in [scriptTicket, testPath] {
             let request = try await server.request(path)
             let mode = try AirTTYConnectionJSON.makeDecoder().decode(AuthenticationMode.self, from: request.body)
-            XCTAssertFalse(mode.interactive, path)
+            XCTAssertTrue(mode.interactive, path)
         }
+        await server.stop()
+    }
+
+    func testExplicitPromptCancellationSendsTheBrokerCancellationReason() async throws {
+        let server = ConnectionSocketScript()
+        let path = "POST /v1/conn/prompts/prompt-test"
+        await server.enqueue(path, .response(status: "204 No Content", body: Data()))
+        let client = ConnectionClient(transport: server)
+        let cancel = AirTTYPromptAnswer(promptID: "prompt-test", accepted: false, reason: .cancelled)
+        try await client.respond(promptID: "prompt-test", cancel)
+        let request = try await server.request(path)
+        XCTAssertEqual(try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPromptAnswer.self, from: request.body), cancel)
         await server.stop()
     }
 
@@ -52,7 +68,8 @@ final class ConnectionClientSocketTests: XCTestCase {
             let client = ConnectionClient(transport: FailingConnectionTransport(error: socketError))
             do {
                 _ = try await client.openPTY(
-                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
+                    requestContext: .init(source: .background)
                 )
                 XCTFail("Expected PTY socket connection to fail")
             } catch let error as AirTTYConnError {
@@ -71,7 +88,8 @@ final class ConnectionClientSocketTests: XCTestCase {
             await server.enqueue(scriptTicket, .response(status: "503 Service Unavailable", body: errorBody))
             do {
                 _ = try await client.openPTY(
-                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false
+                    connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
+                    requestContext: .init(source: .background)
                 )
                 XCTFail("Expected a protocol error for a client-only wire error")
             } catch let error as AirTTYConnError {
@@ -110,7 +128,10 @@ final class ConnectionClientSocketTests: XCTestCase {
         )
         let client = ConnectionClient(transport: server)
         do {
-            _ = try await client.openSFTP(connectionTestTarget, interactive: false)
+            _ = try await client.openSFTP(
+                connectionTestTarget, interactive: false,
+                requestContext: .init(source: .background)
+            )
             XCTFail("Expected the SFTP upgrade to be denied")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error, try AirTTYConnectionJSON.makeDecoder().decode(
@@ -128,7 +149,10 @@ final class ConnectionClientSocketTests: XCTestCase {
         let banner = Data([0, 0, 0, 5, 2, 0, 0, 0, 3])
         await server.enqueue(scriptUpgrade("sftp"), .upgrade(banner))
         let client = ConnectionClient(transport: server)
-        let sftp = try await client.openSFTP(connectionTestTarget, interactive: false)
+        let sftp = try await client.openSFTP(
+            connectionTestTarget, interactive: false,
+            requestContext: .init(source: .background)
+        )
         let peer = try await server.request(scriptUpgrade("sftp"))
         XCTAssertEqual(peer.headers["upgrade"], "sshmon-bridge")
         XCTAssertEqual(peer.headers["connection"]?.lowercased(), "upgrade")
@@ -191,7 +215,10 @@ final class ConnectionClientSocketTests: XCTestCase {
         await server.enqueue(scriptUpgrade("exec"), .upgrade(bytes))
         let client = ConnectionClient(transport: server)
 
-        let exec = try await client.openExec(connectionTestTarget, command: "echo output", interactive: false)
+        let exec = try await client.openExec(
+            connectionTestTarget, command: "echo output", interactive: false,
+            requestContext: .init(source: .background)
+        )
         XCTAssertEqual(exec.route, try AirTTYConnectionJSON.makeDecoder().decode(AirTTYRoute.self, from: route))
         let peer = try await server.request(scriptUpgrade("exec"))
         let actualStdout = try await withAirTTYTestDeadline("Exec stdout", unblock: { peer.socket.close() }) {
@@ -219,7 +246,8 @@ final class ConnectionClientSocketTests: XCTestCase {
         let client = ConnectionClient(transport: server)
 
         let monitor = try await client.openMonitor(
-            connectionTestTarget, options: AirTTYMonitorOptions(), interactive: false
+            connectionTestTarget, options: AirTTYMonitorOptions(), interactive: false,
+            requestContext: .init(source: .background)
         )
         XCTAssertEqual(monitor.route.engine, .sshcore)
         XCTAssertEqual(monitor.route.rttMs, 12)
@@ -255,7 +283,8 @@ final class ConnectionClientSocketTests: XCTestCase {
             let pty = try await client.openPTY(
                 connectionTestTarget, size: connectionTestSize, term: "xterm",
                 resume: AirTTYPTYResume(ptySessionID: "pty-session-example", resumeOffset: offset),
-                interactive: false
+                interactive: false,
+                requestContext: .init(source: .background)
             )
             XCTAssertTrue(pty.resumed)
             XCTAssertEqual(pty.ptySessionID, "pty-session-example")

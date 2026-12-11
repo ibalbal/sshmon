@@ -34,9 +34,11 @@ final class SSHAuthenticationBroker: @unchecked Sendable {
             wire.prompt.replacingOccurrences(of: $0, with: configuration.host)
         } ?? wire.prompt
         let parsed = HostTrust.request(prompt: displayPrompt, hint: wire.hint)
+        let isJumpHost: Bool
+        if case .jump = configuration.credentialRef { isJumpHost = true } else { isJumpHost = false }
         let request = SSHAuthenticationRequest(id: parsed.id, kind: parsed.kind, prompt: clean(displayPrompt),
                                                fingerprint: parsed.fingerprint,
-                                               target: (configuration.identifier.hasPrefix("jump:") ? "跳板 · " : "") + (configuration.username.map { "\($0)@\(configuration.host)" } ?? configuration.host), isJumpHost: configuration.identifier.hasPrefix("jump:"))
+                                               target: (isJumpHost ? "跳板 · " : "") + (configuration.username.map { "\($0)@\(configuration.host)" } ?? configuration.host), isJumpHost: isJumpHost)
         // Unknown host confirmation without a SHA256 fingerprint is never approved.
         if request.kind == .hostTrust && request.fingerprint == nil { return SSHAskpassReply(value: nil) }
         let reference = SSHCredentialReference.make(configuration, prompt: wire.prompt)

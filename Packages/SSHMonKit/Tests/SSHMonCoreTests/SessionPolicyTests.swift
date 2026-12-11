@@ -2,18 +2,6 @@ import XCTest
 @testable import SSHMonCore
 
 final class SessionPolicyTests: XCTestCase {
-    func testHostCancellationPreservesOtherHostsFIFOAndRejectsLateCompletion() {
-        let a = UUID(), b = UUID(), a1 = UUID(), b1 = UUID(), a2 = UUID(), b2 = UUID()
-        var queue = AuthenticationQueuePolicy()
-        queue.enqueue(id: a1, hostID: a); queue.enqueue(id: b1, hostID: b)
-        queue.enqueue(id: a2, hostID: a); queue.enqueue(id: b2, hostID: b)
-        XCTAssertEqual(queue.cancel(hostID: a), [a1, a2])
-        XCTAssertEqual(queue.active?.id, b1)
-        XCTAssertNil(queue.remove(id: a1))
-        queue.remove(id: b1)
-        XCTAssertEqual(queue.active?.id, b2)
-    }
-
     func testInfiniteExponentialBackoffCapsAt60SecondsWithJitterAndManualStopPreventsWakeReconnect() {
         var deterministic = ReconnectPolicy(v2Enabled: true, jitterProvider: { _ in 1.0 })
         deterministic.startManually()
@@ -57,7 +45,7 @@ final class SessionPolicyTests: XCTestCase {
         XCTAssertFalse(legacy.desired)
     }
 
-    func testAuthenticationHostIdentityAndInvalidConfigurationFailuresNeverRetry() {
+    func testAuthenticationFingerprintAndInvalidConfigurationFailuresNeverRetry() {
         let terminalErrors: [SSHError] = [
             .authenticationFailed,
             .authenticationRequired,
@@ -94,18 +82,6 @@ final class SessionPolicyTests: XCTestCase {
         XCTAssertEqual(preferences.moduleOrder.count, PanelModule.allCases.count)
         XCTAssertEqual(preferences.hiddenModules, [.memory])
         XCTAssertEqual(try JSONDecoder().decode(PanelPreferences.self, from: JSONEncoder().encode(preferences)), preferences)
-    }
-
-    func testCancellingQueuedHostKeepsActivePromptAndFIFO() {
-        let a = UUID(), b = UUID(), a1 = UUID(), b1 = UUID(), a2 = UUID()
-        var queue = AuthenticationQueuePolicy()
-        XCTAssertTrue(queue.enqueue(id: a1, hostID: a))
-        XCTAssertFalse(queue.enqueue(id: a1, hostID: a))
-        queue.enqueue(id: b1, hostID: b); queue.enqueue(id: a2, hostID: a)
-        XCTAssertEqual(queue.cancel(hostID: b), [b1])
-        XCTAssertEqual(queue.active?.id, a1)
-        queue.remove(id: a1)
-        XCTAssertEqual(queue.active?.id, a2)
     }
 
     func testStableConnectionRestartsRetryBudgetWithoutResumingManualStop() {

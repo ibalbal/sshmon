@@ -53,6 +53,11 @@ public struct AirTTYPrompt: Codable, Hashable, Sendable, Equatable, Identifiable
 
     public var id: String { promptID }
 
+    /// OpenSSH askpass uses a questionless challenge to notify the user that a
+    /// security device is waiting. SSHCore only emits challenges with questions.
+    public var requiresAnswer: Bool { kind != .challenge || questions?.isEmpty == false }
+
+
     public init(
         promptID: String,
         sessionID: String,

@@ -3,39 +3,61 @@ import XCTest
 
 @MainActor
 final class AirTTYPromptPresenterTests: XCTestCase {
-    func testLivePromptsAreReviewedInArrivalOrderWithoutOpeningBackgroundPrompt() async throws {
+    func testForegroundPromptsPrecedeEarlierBackgroundPromptsAndKeepArrivalOrder() async throws {
         let store = ConnectionEventStore()
         var presenter = AirTTYPromptPresenter()
-        let first = prompt("z-first", host: "prod-1", session: "terminal")
-        let second = prompt("a-second", host: "prod-2", session: "fleet")
-        let third = prompt("b-third", host: "prod-3", session: "files")
-        let sources: [String: AirTTYPromptPresenter.Source] = ["terminal": .foreground, "files": .foreground]
+        let fleet = prompt("z-fleet", host: "prod-1", session: "fleet")
+        let terminal = prompt("b-terminal", host: "prod-2", session: "terminal")
+        let files = prompt("a-files", host: "prod-3", session: "files")
 
         try await snapshot(store, epoch: "first", end: 1)
-        for (index, prompt) in [first, second, third].enumerated() {
-            try await apply(.prompt(prompt), to: store, epoch: "first", sequence: index + 2)
-            presenter.update(await store.current, sources: sources)
-        }
-
-        XCTAssertEqual(presenter.presentation.current?.prompt, first)
-        XCTAssertEqual(presenter.presentation.current?.source, .foreground)
-        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [second, third])
-        XCTAssertEqual(presenter.presentation.queuedCount, 2)
-        XCTAssertEqual(presenter.presentation.needsAttentionCount, 3)
-
-        try await apply(.promptClosed(closed(first)), to: store, epoch: "first", sequence: 5)
-        presenter.update(await store.current, sources: sources)
+        await store.registerPromptRequest(fleet.sessionID, target: nil, context: .init(source: .background))
+        try await apply(.prompt(fleet), to: store, epoch: "first", sequence: 2)
+        presenter.update(await store.current)
         XCTAssertNil(presenter.presentation.current)
-        XCTAssertEqual(presenter.presentation.waiting.first?.source, .background)
 
+        for (index, item) in [terminal, files].enumerated() {
+            await store.registerPromptRequest(item.sessionID, target: nil, context: .init(source: .foreground))
+            try await apply(.prompt(item), to: store, epoch: "first", sequence: index + 3)
+            presenter.update(await store.current)
+        }
+        XCTAssertEqual(presenter.presentation.current?.prompt, terminal)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [files, fleet])
+
+        try await apply(.promptClosed(closed(terminal)), to: store, epoch: "first", sequence: 5)
+        presenter.update(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.prompt, files)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [fleet])
+
+        try await apply(.promptClosed(closed(files)), to: store, epoch: "first", sequence: 6)
+        presenter.update(await store.current)
+        XCTAssertNil(presenter.presentation.current)
         presenter.beginReview()
-        XCTAssertEqual(presenter.presentation.current?.prompt, second)
-        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [third])
+        XCTAssertEqual(presenter.presentation.current?.prompt, fleet)
+    }
 
-        try await apply(.promptClosed(closed(second)), to: store, epoch: "first", sequence: 6)
-        presenter.update(await store.current, sources: sources)
-        XCTAssertEqual(presenter.presentation.current?.prompt, third)
-        XCTAssertEqual(presenter.presentation.queuedCount, 0)
+    func testPassiveDismissalLeavesPromptPendingUntilBrokerClosesCancelledPrompt() async throws {
+        let store = ConnectionEventStore()
+        var presenter = AirTTYPromptPresenter()
+        let owner = UUID()
+        let terminal = prompt("terminal", host: "prod-1", session: "terminal")
+        try await snapshot(store, epoch: "first", end: 1)
+        await store.registerPromptRequest(terminal.sessionID, target: nil, context: .init(source: .foreground, owner: owner))
+        try await apply(.prompt(terminal), to: store, epoch: "first", sequence: 2)
+        presenter.update(await store.current)
+        presenter.deferCurrent()
+        presenter.update(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.needsAttentionCount, 1)
+        XCTAssertEqual(presenter.presentation.waiting.first?.prompt, terminal)
+
+        presenter.beginReview(owner: owner)
+        XCTAssertEqual(presenter.presentation.current?.prompt, terminal)
+        let cancelled = AirTTYPromptClosedEvent(promptID: terminal.id, sessionID: terminal.sessionID, reason: .cancelled)
+        try await apply(.promptClosed(cancelled), to: store, epoch: "first", sequence: 3)
+        presenter.update(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.needsAttentionCount, 0)
     }
 
     func testCommittedSnapshotDismissesActivePromptAndRemovesMissingWaitingPrompt() async throws {
@@ -44,21 +66,21 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         let active = prompt("a-active", host: "prod-1", session: "terminal")
         let obsolete = prompt("b-obsolete", host: "prod-2", session: "other-fleet")
         let survivor = prompt("c-survivor", host: "prod-3", session: "fleet")
-        let sources: [String: AirTTYPromptPresenter.Source] = ["terminal": .foreground]
 
+        await store.registerPromptRequest(active.sessionID, target: nil, context: .init(source: .foreground))
         try await snapshot(store, epoch: "first", prompts: [survivor, obsolete, active], end: 3)
-        presenter.update(await store.current, sources: sources)
+        presenter.update(await store.current)
         XCTAssertEqual(presenter.presentation.current?.prompt, active)
         XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [obsolete, survivor])
 
         let boundary = AirTTYSnapshotBoundary(epoch: "first")
         try await apply(.snapshot(boundary), to: store, epoch: "first", sequence: 0)
         try await apply(.prompt(survivor), to: store, epoch: "first", sequence: 0)
-        presenter.update(await store.current, sources: sources)
+        presenter.update(await store.current)
         XCTAssertEqual(presenter.presentation.current?.prompt, active)
 
         try await apply(.snapshotEnd(boundary), to: store, epoch: "first", sequence: 4)
-        presenter.update(await store.current, sources: sources)
+        presenter.update(await store.current)
         XCTAssertNil(presenter.presentation.current)
         XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [survivor])
     }
@@ -90,25 +112,44 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         XCTAssertEqual(presenter.presentation.current?.id.epoch, "new")
     }
 
-    func testSeveralFeaturesShareOneWaitingPositionForTheSameHost() async throws {
+    func testEachBrokerPromptRemainsVisibleEvenIfItsHostMatchesAnotherPrompt() async throws {
         let store = ConnectionEventStore()
         var presenter = AirTTYPromptPresenter()
-        let terminal = prompt("terminal", host: "prod-1", session: "terminal", serverID: "node")
-        let files = prompt("files", host: "PROD-1", session: "files", serverID: "node")
-        let fleet = prompt("fleet", host: "prod-1", session: "fleet", serverID: "node")
-        let forwards = prompt("forwards", host: "prod-1", session: "forwards", serverID: "node")
-        let otherAccount = prompt("audit", host: "prod-1", session: "audit", serverID: "node", user: "audit")
-        let sources: [String: AirTTYPromptPresenter.Source] = ["terminal": .foreground]
+        let first = prompt("terminal", host: "prod-1", session: "terminal", serverID: "node")
+        let second = prompt("files", host: "prod-1", session: "files", serverID: "node")
 
         try await snapshot(store, epoch: "first", end: 1)
-        for (index, prompt) in [terminal, files, fleet, forwards, otherAccount].enumerated() {
-            try await apply(.prompt(prompt), to: store, epoch: "first", sequence: index + 2)
-            presenter.update(await store.current, sources: sources)
-        }
-
-        XCTAssertEqual(presenter.presentation.current?.prompt, terminal)
-        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [otherAccount])
+        try await apply(.prompt(first), to: store, epoch: "first", sequence: 2)
+        presenter.update(await store.current)
+        try await apply(.prompt(second), to: store, epoch: "first", sequence: 3)
+        presenter.update(await store.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [first, second])
         XCTAssertEqual(presenter.presentation.needsAttentionCount, 2)
+    }
+
+    func testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch() throws {
+        let password = prompt("password", host: "prod-1", session: "terminal")
+        var presenter = AirTTYPromptPresenter()
+        var state = ConnectionEventState(
+            prompts: [password.id: password],
+            link: .up(epoch: "first"),
+            promptRequests: [password.sessionID: .init(context: .init(source: .foreground), target: nil)]
+        )
+        presenter.update(state)
+        let item = try XCTUnwrap(presenter.presentation.current)
+
+        state.prompts.removeAll()
+        state.sessions["other"] = .init(state: .connected)
+        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .waiting)
+
+        state.sessions[password.sessionID] = .init(state: .failed(error: AirTTYConnError(code: .authFailed, message: "Fixture password rejected")))
+        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .discard)
+
+        state.sessions[password.sessionID] = .init(state: .connected)
+        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .confirmed)
+
+        state.link = .up(epoch: "second")
+        XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .discard)
     }
 
     private func prompt(

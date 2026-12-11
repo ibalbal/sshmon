@@ -27,7 +27,8 @@ let package = Package(
         ),
         .target(
             name: "SSHMonCore",
-            dependencies: ["SSHMonShared"]
+            dependencies: ["SSHMonShared"],
+            resources: [.process("Resources")]
         ),
         .target(
             name: "SSHMonSSHMac",

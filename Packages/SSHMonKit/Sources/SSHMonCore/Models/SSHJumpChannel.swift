@@ -138,6 +138,12 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    public func hasSameAuthenticationTarget(as other: Self) -> Bool {
+        id == other.id && host == other.host && port == other.port && username == other.username
+            && authentication == other.authentication && identityID == other.identityID
+            && parentJumpChannelID == other.parentJumpChannelID
+    }
+
     public func configuration(
         useSavedCredentials: Bool = true,
         allowsInteraction: Bool = true,
@@ -162,7 +168,7 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
         let effectiveAgent = resolvedIdentity?.identityAgent ?? identityAgent
 
         var cfg = SSHConnectionConfiguration(
-            identifier: "jump:" + id.uuidString,
+            identifier: "jump:\(id.uuidString)",
             host: host,
             username: effectiveUser.isEmpty ? nil : effectiveUser,
             port: port,
@@ -182,6 +188,7 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
             jumpChain: upstreamChain
         )
         cfg.jumpChannelID = upstreamChain.last?.id
+        cfg.credentialRef = .jump(id)
         cfg.jumpHost = upstreamChain.last
         return cfg
     }

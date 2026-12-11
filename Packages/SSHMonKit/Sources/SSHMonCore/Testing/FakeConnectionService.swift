@@ -311,7 +311,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
-    public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool) async throws -> any PTYHandle {
+    public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any PTYHandle {
         let previous = lock.airttySync { resume.flatMap { state.ptyAttachments[$0.ptySessionID] } }
         if let previous, !previous.isDetached {
             _ = await previous.detach()
@@ -374,7 +374,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
-    public func openExec(_ target: AirTTYTarget, command: String, timeoutSeconds: Int, interactive: Bool) async throws -> any ExecHandle {
+    public func openExec(_ target: AirTTYTarget, command: String, timeoutSeconds: Int, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any ExecHandle {
         try lock.airttySync {
             let id = state.nextSessionID()
             state.openedExecRequests.append(OpenedExecRequest(sessionID: id, target: target, command: command, timeoutSeconds: timeoutSeconds, interactive: interactive))
@@ -389,7 +389,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
-    public func openSFTP(_ target: AirTTYTarget, interactive: Bool) async throws -> any SFTPHandle {
+    public func openSFTP(_ target: AirTTYTarget, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any SFTPHandle {
         try lock.airttySync {
             let id = state.nextSessionID()
             state.openedSFTPRequests.append(OpenedSFTPRequest(sessionID: id, target: target, interactive: interactive))
@@ -400,7 +400,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
-    public func openMonitor(_ target: AirTTYTarget, options: AirTTYMonitorOptions, interactive: Bool) async throws -> any MonitorHandle {
+    public func openMonitor(_ target: AirTTYTarget, options: AirTTYMonitorOptions, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any MonitorHandle {
         let handle = try lock.airttySync {
             let id = state.nextSessionID()
             state.openedMonitorRequests.append(OpenedMonitorRequest(sessionID: id, target: target, options: options, interactive: interactive))
@@ -413,7 +413,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         return handle
     }
 
-    public func syncForwards(serverID: String, target: AirTTYTarget?, rules: [ForwardSpec], sessionID: String?, interactive: Bool) async throws -> [AirTTYForwardStatus] {
+    public func syncForwards(serverID: String, target: AirTTYTarget?, rules: [ForwardSpec], sessionID: String?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> [AirTTYForwardStatus] {
         try lock.airttySync {
             state.recordedForwardSyncs.append(RecordedForwardSync(serverID: serverID, target: target, rules: rules, sessionID: sessionID, interactive: interactive))
             if let error = state.popError(for: .syncForwards) { throw error }

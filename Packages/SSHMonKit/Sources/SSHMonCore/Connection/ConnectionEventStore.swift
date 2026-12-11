@@ -19,26 +19,34 @@ public struct ConnectionEventState: Sendable, Equatable {
     public var link: AirTTYDaemonLink
     public var prompts: [String: AirTTYPrompt]
     public var sessions: [String: AirTTYSessionSnapshot]
+    var promptRequests: [String: AirTTYPromptRequest]
 
     public init(
         prompts: [String: AirTTYPrompt] = [:],
         sessions: [String: AirTTYSessionSnapshot] = [:],
-        link: AirTTYDaemonLink = .down
+        link: AirTTYDaemonLink = .down,
+        promptRequests: [String: AirTTYPromptRequest] = [:]
     ) {
         self.link = link
         self.prompts = prompts
         self.sessions = sessions
+        self.promptRequests = promptRequests
     }
 
     fileprivate mutating func apply(_ payload: AirTTYSSEEventPayload) {
         switch payload {
         case .prompt(let prompt):
+            removePromptNotices(for: prompt.sessionID)
             prompts[prompt.id] = prompt
         case .promptClosed(let closed):
             prompts.removeValue(forKey: closed.promptID)
         case .route(let event):
             sessions[event.sessionID, default: .init(state: .connecting)].route = event.route
         case .state(let event):
+            let phase = event.state
+            if phase == .connected || phase == .failed || phase == .closed {
+                removePromptNotices(for: event.sessionID)
+            }
             var state = event.sessionState
             if state.phase == .closed, state.error == nil,
                let previous = sessions[event.sessionID]?.state, previous.phase == .failed || previous.phase == .closed {
@@ -48,6 +56,10 @@ public struct ConnectionEventState: Sendable, Equatable {
         case .snapshot, .snapshotEnd:
             break
         }
+    }
+
+    private mutating func removePromptNotices(for sessionID: String) {
+        prompts = prompts.filter { $0.value.sessionID != sessionID || $0.value.requiresAnswer }
     }
 }
 
@@ -292,7 +304,30 @@ public actor ConnectionEventStore {
         replace(with: state)
     }
 
-    func replace(with state: ConnectionEventState) {
+    func registerPromptRequest(_ id: String, target: AirTTYTarget?, context: AirTTYConnectionRequestContext) {
+        current.promptRequests[id] = .init(context: context, target: target)
+    }
+
+    func finishPromptRequest(_ id: String) {
+        current.promptRequests.removeValue(forKey: id)
+    }
+
+    func replace(with replacement: ConnectionEventState) {
+        var state = replacement
+        state.promptRequests = current.promptRequests
+        for (id, request) in current.promptRequests {
+            switch state.sessions[id]?.state.phase {
+            case .closed, .failed:
+                state.promptRequests.removeValue(forKey: id)
+            case .reconnecting, .connected:
+                guard request.context.source == .foreground else { continue }
+                state.promptRequests[id] = .init(
+                    context: .init(source: .background, owner: request.context.owner), target: request.target
+                )
+            default:
+                break
+            }
+        }
         let previous = current
         revision &+= 1
         current = state

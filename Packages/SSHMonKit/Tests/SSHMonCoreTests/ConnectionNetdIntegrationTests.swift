@@ -63,7 +63,8 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
 
         let pty = try await withAirTTYTestDeadline("netd openPTY handshake", timeout: airTTYRealProcessTestHangLimit) {
             try await client.openPTY(
-                target, size: TerminalSize(cols: 100, rows: 30), term: "xterm", interactive: false
+                target, size: TerminalSize(cols: 100, rows: 30), term: "xterm", interactive: false,
+                requestContext: .init(source: .background)
             )
         }
         trace("openPTY completed; awaiting first frame")
@@ -107,7 +108,8 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
         trace("closed SSE observed; openExec started")
         let exec = try await withAirTTYTestDeadline("netd openExec handshake", timeout: airTTYRealProcessTestHangLimit) {
             try await client.openExec(
-                target, command: "echo \(marker)", timeoutSeconds: netdTestOperationSeconds, interactive: false
+                target, command: "echo \(marker)", timeoutSeconds: netdTestOperationSeconds, interactive: false,
+                requestContext: .init(source: .background)
             )
         }
         trace("openExec completed")
@@ -141,7 +143,8 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             trace("invalid credentials openPTY started")
             _ = try await withAirTTYTestDeadline("netd PTY authentication rejection", timeout: airTTYRealProcessTestHangLimit) {
                 try await client.openPTY(
-                    invalidCredentials, size: connectionTestSize, term: "xterm", interactive: false
+                    invalidCredentials, size: connectionTestSize, term: "xterm", interactive: false,
+                    requestContext: .init(source: .background)
                 )
             }
             XCTFail("Expected the daemon to write an authentication error before PTY session metadata")

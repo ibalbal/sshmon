@@ -1,6 +1,6 @@
-/// Reduces committed event-store states to one authentication prompt and its waiting list.
-/// The caller supplies the origin of local requests by session ID. Unrecognized requests
-/// (for example, prompts restored from another device) require explicit review.
+import Foundation
+
+/// Presents one broker prompt at a time. Requests without a local source require explicit review.
 public struct AirTTYPromptPresenter: Sendable {
     public enum Source: Equatable, Sendable {
         case foreground
@@ -15,7 +15,15 @@ public struct AirTTYPromptPresenter: Sendable {
 
         public let id: ID
         public let prompt: AirTTYPrompt
-        public let source: Source
+        public let source: Source?
+        public let owner: UUID?
+        public let target: AirTTYTarget?
+
+        public var credentialRef: AirTTYCredentialRef? {
+            guard let hop = prompt.jumpHop else { return target?.credentialRef }
+            guard let chain = target?.jumpChain, chain.indices.contains(hop) else { return nil }
+            return chain[hop].credentialRef
+        }
     }
 
     public struct Presentation: Equatable, Sendable {
@@ -26,73 +34,98 @@ public struct AirTTYPromptPresenter: Sendable {
         public var needsAttentionCount: Int { waiting.count + (current == nil ? 0 : 1) }
     }
 
-    private struct HostIdentity: Hashable, Sendable {
-        let serverID: String?
-        let host: String
-        let port: Int
-        let username: String
-        let jumpHop: Int?
-        let anonymousSessionID: String?
-
-        init(_ prompt: AirTTYPrompt) {
-            serverID = prompt.serverID
-            host = prompt.host.lowercased()
-            port = prompt.port
-            username = prompt.username
-            jumpHop = prompt.jumpHop
-            anonymousSessionID = host.isEmpty && serverID == nil ? prompt.sessionID : nil
-        }
-    }
-
     public private(set) var presentation = Presentation(current: nil, waiting: [])
     private var epoch: String?
     private var orderedPromptIDs: [String] = []
+    private var items: [Item] = []
+    private var deferred: Set<Item.ID> = []
 
     public init() {}
 
-    /// Processes states in the order emitted by `ConnectionEventStore.updates()`.
-    /// A disconnected store still contains the previous snapshot. Hide its prompts until
-    /// the link recovers so unfinished forms cannot respond to an unavailable broker.
-    public mutating func update(_ state: ConnectionEventState, sources: [String: Source] = [:]) {
+    /// The disconnected store retains its last snapshot. Hide its prompts while the broker is unavailable.
+    public mutating func update(_ state: ConnectionEventState) {
         guard case .up(let epoch) = state.link else {
-            presentation = Presentation(current: nil, waiting: [])
+            items.removeAll()
+            select(nil)
             return
         }
-
         if self.epoch != epoch {
             self.epoch = epoch
             orderedPromptIDs.removeAll()
+            deferred.removeAll()
         }
 
         orderedPromptIDs.removeAll { state.prompts[$0] == nil }
         let existing = Set(orderedPromptIDs)
-        // A committed snapshot has no arrival order for new entries. Use prompt ID
-        // as a stable tie-break and keep the arrival order of surviving entries.
+        // A snapshot has no arrival order. Keep surviving IDs in order and break ties by ID.
         orderedPromptIDs.append(contentsOf: state.prompts.keys.filter { !existing.contains($0) }.sorted())
-
-        var seenHosts: Set<HostIdentity> = []
-        let items = orderedPromptIDs.compactMap { key -> Item? in
-            guard let prompt = state.prompts[key], seenHosts.insert(HostIdentity(prompt)).inserted else {
-                return nil
-            }
+        let arrival = orderedPromptIDs.compactMap { key -> Item? in
+            guard let prompt = state.prompts[key] else { return nil }
+            let request = state.promptRequests[prompt.sessionID]
             return Item(
-                id: Item.ID(epoch: epoch, promptID: prompt.id),
+                id: .init(epoch: epoch, promptID: prompt.id),
                 prompt: prompt,
-                source: sources[prompt.sessionID, default: .background]
+                source: request?.context.source,
+                owner: request?.context.owner,
+                target: request?.target
             )
         }
-
-        if let first = items.first, first.id == presentation.current?.id || first.source == .foreground {
-            presentation = Presentation(current: first, waiting: Array(items.dropFirst()))
+        items = arrival.filter { $0.source == .foreground } + arrival.filter { $0.source != .foreground }
+        deferred.formIntersection(items.map(\.id))
+        if let activeID = presentation.current?.id, let current = items.first(where: { $0.id == activeID }) {
+            select(current)
         } else {
-            presentation = Presentation(current: nil, waiting: items)
+            select(items.first { $0.source == .foreground && !deferred.contains($0.id) })
         }
     }
 
-    /// Called when the user opens the attention indicator. Keep one prompt active
-    /// until the store removes it; the next background prompt requires another action.
-    public mutating func beginReview() {
-        guard presentation.current == nil, let first = presentation.waiting.first else { return }
-        presentation = Presentation(current: first, waiting: Array(presentation.waiting.dropFirst()))
+    public mutating func beginReview(owner: UUID? = nil) {
+        guard presentation.current == nil else { return }
+        let item = items.first { owner == nil || $0.owner == owner }
+        if let item { deferred.remove(item.id) }
+        select(item)
+    }
+
+    /// Passive sheet dismissal retains the broker's prompt and its ordered position.
+    public mutating func deferCurrent() {
+        guard let current = presentation.current else { return }
+        deferred.insert(current.id)
+        select(nil)
+    }
+
+    private mutating func select(_ current: Item?) {
+        presentation = Presentation(current: current, waiting: items.filter { $0.id != current?.id })
+    }
+}
+
+public extension AirTTYPromptPresenter {
+    enum PasswordConfirmation: Equatable, Sendable {
+        case waiting
+        case confirmed
+        case discard
+    }
+
+    /// Checks only the session and daemon epoch that issued the answered password challenge.
+    static func passwordConfirmation(for item: Item, in state: ConnectionEventState) -> PasswordConfirmation {
+        guard case .up(let epoch) = state.link else { return .waiting }
+        guard epoch == item.id.epoch else { return .discard }
+        let prompt = item.prompt
+        let replaced = state.prompts.values.contains {
+            $0.id != prompt.id && $0.sessionID == prompt.sessionID &&
+                $0.jumpHop == prompt.jumpHop && $0.kind == .password
+        }
+        if replaced { return .discard }
+        if state.prompts[prompt.id] != nil,
+           state.sessions[prompt.sessionID]?.state.phase == .connected { return .waiting }
+        return passwordConfirmation(in: state.sessions[prompt.sessionID]?.state)
+    }
+
+    /// For a form-supplied password the stream is already scoped to its authenticated handle.
+    static func passwordConfirmation(in state: AirTTYSessionState?) -> PasswordConfirmation {
+        switch state?.phase {
+        case .connected: return .confirmed
+        case .failed, .closed: return .discard
+        default: return .waiting
+        }
     }
 }

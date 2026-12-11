@@ -2,6 +2,12 @@ import Foundation
 
 /// Collects one monitor stream and processes its samples in wire order.
 public actor AirTTYMonitorStreamRunner {
+    /// A policy decision delivered after the monitor route was established.
+    public struct AccessEnded: LocalizedError, Sendable {
+        public let denial: AirTTYConnError
+        public var errorDescription: String? { denial.errorDescription }
+    }
+
     private enum State {
         case idle
         case opening
@@ -20,6 +26,7 @@ public actor AirTTYMonitorStreamRunner {
     public func run(
         target: AirTTYTarget,
         interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext,
         onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
         onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
         onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
@@ -36,7 +43,7 @@ public actor AirTTYMonitorStreamRunner {
             slowScript: peerMetrics ? nil : RemoteCollectorScript.slow,
             detailInitiallyActive: initialDetail
         )
-        let handle = try await service.openMonitor(target, options: options, interactive: interactive)
+        let handle = try await service.openMonitor(target, options: options, interactive: interactive, requestContext: requestContext)
         state = .streaming(handle)
         try await withTaskCancellationHandler {
             do {
@@ -61,6 +68,9 @@ public actor AirTTYMonitorStreamRunner {
                 }
             } catch {
                 await handle.close()
+                if let denial = error as? AirTTYConnError, denial.code == .policyDenied {
+                    throw AccessEnded(denial: denial)
+                }
                 throw error
             }
             await handle.close()

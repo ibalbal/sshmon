@@ -89,7 +89,8 @@ extension SSHConnectionConfiguration {
                 certificatePath: credentials.certificatePath,
                 certificatePEM: credentials.certificatePEM,
                 identityAgent: credentials.identityAgent,
-                externalKeys: credentials.externalKeys
+                externalKeys: credentials.externalKeys,
+                credentialRef: .jump(hop.id)
             )
         }
         let persistent = persistentSession.flatMap { $0.mode == .off || !usesSSH ? nil : $0 }
@@ -117,7 +118,8 @@ extension SSHConnectionConfiguration {
             jumpChain: jumpChain.isEmpty ? nil : jumpChain,
             preferredLocale: usesSSH ? preferredLocale : nil,
             persistentSessionMode: persistent?.mode.rawValue,
-            persistentSessionName: persistent?.name
+            persistentSessionName: persistent?.name,
+            credentialRef: usesSSH ? credentialRef : nil
         )
     }
 }

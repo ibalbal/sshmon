@@ -160,7 +160,10 @@ final class ConnectionSFTPEndTests: XCTestCase {
     ) async throws -> (any SFTPHandle, ConnectionScriptRequest) {
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
         await server.enqueue(scriptUpgrade("sftp"), .upgrade())
-        let sftp = try await client.openSFTP(connectionTestTarget, interactive: false)
+        let sftp = try await client.openSFTP(
+            connectionTestTarget, interactive: false,
+            requestContext: .init(source: .background)
+        )
         return (sftp, try await server.request(scriptUpgrade("sftp")))
     }
 

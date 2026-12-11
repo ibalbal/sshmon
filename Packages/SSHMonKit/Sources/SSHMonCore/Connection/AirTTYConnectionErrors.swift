@@ -1,5 +1,4 @@
 import Foundation
-import SSHMonShared
 
 // MARK: - Frozen Error Codes & Stages (P1-00 §8 Q10 / mesh/conn/wire.go)
 
@@ -147,24 +146,12 @@ public struct AirTTYConnError: Error, LocalizedError, Codable, Hashable, Sendabl
     }
 
     public var errorDescription: String? {
-        let text: (chinese: String, english: String)
         switch code {
-        case .hostKeyUnknown:
-            text = ("此主机的指纹尚未受信任。", "This host’s fingerprint isn’t trusted yet.")
-        case .hostKeyChanged:
-            text = ("主机指纹已变化。请核对远端主机身份。", "The host fingerprint has changed. Verify the remote host’s identity.")
-        case .hostKeyRevoked:
-            text = ("此主机的指纹已被吊销。", "This host’s fingerprint has been revoked.")
-        case .authRequired:
-            text = ("此服务器需要交互式身份验证。", "This server requires interactive authentication.")
-        case .authFailed:
-            text = ("SSH 身份验证失败。请检查登录凭据。", "SSH authentication failed. Check the login credentials.")
+        case .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked, .authRequired, .authFailed:
+            return AirTTYConnectionText.string("error.\(code.rawValue)")
         default:
             return message
         }
-        let language = L10n.resolvedLanguageCode
-        let localized = L10n.tr(text.chinese, languageCode: language)
-        return language.hasPrefix("zh") || localized != text.chinese ? localized : text.english
     }
 
     private enum CodingKeys: String, CodingKey {

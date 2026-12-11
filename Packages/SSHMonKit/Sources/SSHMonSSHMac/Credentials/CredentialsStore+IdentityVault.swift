@@ -3,6 +3,18 @@ import Foundation
 import SSHMonCore
 
 public extension CredentialsStoring {
+    func save(password: String, for reference: AirTTYCredentialRef) throws {
+        try save(password, reference: reference.passwordAccount)
+    }
+
+    func readPassword(for reference: AirTTYCredentialRef) throws -> String? {
+        try read(reference: reference.passwordAccount)
+    }
+
+    func deletePassword(for reference: AirTTYCredentialRef) throws {
+        try delete(reference: reference.passwordAccount)
+    }
+
     func saveIdentityPrivateKey(_ pem: String, for identityID: UUID) throws {
         try save(pem, reference: CredentialsStore.identityPrivateKeyReference(for: identityID))
     }
@@ -57,14 +69,6 @@ public extension CredentialsStoring {
 
     func deleteJumpPrivateKey(for channelID: UUID) throws {
         try delete(reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
-    }
-
-    func saveConfigurationPassword(_ password: String, for configuration: SSHConnectionConfiguration) throws {
-        let ref = SSHCredentialReference.make(
-            configuration,
-            prompt: AirTTYConnectionCredentials.canonicalPasswordPrompt(for: configuration)
-        )
-        try save(password, reference: ref)
     }
 
     func saveConfigurationPassphrase(_ passphrase: String, for configuration: SSHConnectionConfiguration) throws {

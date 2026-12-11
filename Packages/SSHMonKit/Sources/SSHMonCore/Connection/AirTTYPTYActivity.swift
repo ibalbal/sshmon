@@ -51,8 +51,9 @@ actor AirTTYPTYActivity {
         let state = snapshot.state
         switch state.phase {
         case .connecting:
-            // Before the first route, SSE can lag the already-complete wire handshake.
-            if phase != nil || snapshot.route != nil { phase = .connecting }
+            // The initial wire handshake already has a route. SSE can publish
+            // that same route while its initial state still says connecting.
+            if phase != nil { phase = .connecting }
         case .reconnecting:
             phase = .reconnecting
         case .connected:

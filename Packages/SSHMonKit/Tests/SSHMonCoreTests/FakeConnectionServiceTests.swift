@@ -8,16 +8,16 @@ final class FakeConnectionServiceTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeTarget(id: String = "srv-fake-1", host: String = "203.0.113.10", port: Int = 22) -> AirTTYTarget {
+    func makeTarget(id: String = "srv-fake-1", host: String = "203.0.113.10", port: Int = 22) -> AirTTYTarget {
         AirTTYTarget(serverID: id, host: host, port: port, username: "tester", authMethod: "automatic", timeoutSeconds: 15)
     }
     private func makeRoute(_ kind: AirTTYRouteKind, engine: AirTTYEngine? = nil, rttMs: Int = 5, bypassTUN: Bool = false, peerService: AirTTYPeerService? = nil) -> AirTTYRoute {
         AirTTYRoute(kind: kind, engine: engine ?? (kind == .local ? nil : .sshcore), rttMs: rttMs, bypassTUN: bypassTUN, peerService: peerService, observedAt: Self.fixedDate)
     }
-    private func err(_ code: AirTTYConnectionErrorCode, _ stage: AirTTYConnectionErrorStage? = nil, _ msg: String = "injected") -> AirTTYConnError {
+    func err(_ code: AirTTYConnectionErrorCode, _ stage: AirTTYConnectionErrorStage? = nil, _ msg: String = "injected") -> AirTTYConnError {
         AirTTYConnError(code: code, message: msg, stage: stage)
     }
-    private func eq<T: Equatable>(_ actual: T, _ expected: T, file: StaticString = #filePath, line: UInt = #line) { XCTAssertEqual(actual, expected, file: file, line: line) }
+    func eq<T: Equatable>(_ actual: T, _ expected: T, file: StaticString = #filePath, line: UInt = #line) { XCTAssertEqual(actual, expected, file: file, line: line) }
     private func expectNil<T>(_ actual: T?, file: StaticString = #filePath, line: UInt = #line) { XCTAssertNil(actual, file: file, line: line) }
     private func collect<T: Sendable>(_ stream: AsyncStream<T>) async -> [T] {
         var items: [T] = []
@@ -27,7 +27,7 @@ final class FakeConnectionServiceTests: XCTestCase {
     private func drainUTF8(_ stream: AsyncStream<Data>) async -> String {
         String(decoding: await collect(stream).reduce(into: Data()) { $0.append($1) }, as: UTF8.self)
     }
-    private func assertThrowsConnError(
+    func assertThrowsConnError(
         code expectedCode: AirTTYConnectionErrorCode,
         stage expectedStage: AirTTYConnectionErrorStage? = nil,
         file: StaticString = #filePath,
@@ -55,8 +55,14 @@ final class FakeConnectionServiceTests: XCTestCase {
         let peerMesh = makeRoute(.meshDirect, engine: .netd, rttMs: 11, peerService: .peer)
         let relay = makeRoute(.meshRelay, rttMs: 64)
         service.scriptRoutes([lan, direct])
-        let pty1 = try await service.openPTY(target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color")
-        let pty2 = try await service.openPTY(target, size: TerminalSize(cols: 120, rows: 40), term: "xterm-256color")
+        let pty1 = try await service.openPTY(
+            target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color",
+            requestContext: .init(source: .background)
+        )
+        let pty2 = try await service.openPTY(
+            target, size: TerminalSize(cols: 120, rows: 40), term: "xterm-256color",
+            requestContext: .init(source: .background)
+        )
         XCTAssertEqual(pty1.route, lan)
         XCTAssertEqual(pty2.route, direct)
 
@@ -168,7 +174,10 @@ final class FakeConnectionServiceTests: XCTestCase {
         service.scriptPTYMetadata([.init(ptySessionID: "pty-1", resumed: false, detachOffset: 100, exitCode: 0)])
         service.scriptPTYOutputs([[Data("boot\r\n".utf8)]])
 
-        let handle = try await proto.openPTY(target, size: size, term: "xterm-256color")
+        let handle = try await proto.openPTY(
+            target, size: size, term: "xterm-256color",
+            requestContext: .init(source: .background)
+        )
         let fakePTY = try XCTUnwrap(handle as? FakePTYHandle)
         XCTAssertFalse(handle.clientInstanceID.isEmpty)
         var inputEvents = handle.inputEvents.makeAsyncIterator()
@@ -205,7 +214,10 @@ final class FakeConnectionServiceTests: XCTestCase {
         let resume = AirTTYPTYResume(ptySessionID: "pty-1", resumeOffset: offset)
         service.scriptPTYMetadata([.init(ptySessionID: "pty-1", resumed: true, detachOffset: offset, exitCode: 42)])
         service.scriptPTYOutputStrings([["hello ", "airtty"]])
-        let resumed = try await service.openPTY(target, size: size, term: "xterm-256color", resume: resume, interactive: false)
+        let resumed = try await service.openPTY(
+            target, size: size, term: "xterm-256color", resume: resume, interactive: false,
+            requestContext: .init(source: .background)
+        )
         let fakeResumed = try XCTUnwrap(resumed as? FakePTYHandle)
         XCTAssertFalse(resumed.clientInstanceID.isEmpty)
         XCTAssertNotEqual(resumed.clientInstanceID, handle.clientInstanceID)
@@ -222,7 +234,10 @@ final class FakeConnectionServiceTests: XCTestCase {
         await assertThrowsConnError(code: .internal, stage: .channel) { _ = try await resumed.waitExit() }
         await resumed.close()
 
-        let third = try await proto.openPTY(target, size: size, term: "xterm", interactive: false)
+        let third = try await proto.openPTY(
+            target, size: size, term: "xterm", interactive: false,
+            requestContext: .init(source: .background)
+        )
         let fakeThird = try XCTUnwrap(third as? FakePTYHandle)
         fakeThird.emitOutput("abc")
         fakeThird.scriptDetachOffset(999)
@@ -235,7 +250,7 @@ final class FakeConnectionServiceTests: XCTestCase {
         let target = makeTarget(host: "198.51.100.20")
 
         service.scriptExecResults([(stdout: [Data("out-1\n".utf8), Data("out-2\n".utf8)], stderr: [Data("warn\n".utf8)], exitCode: 7)])
-        let exec1 = try await proto.openExec(target, command: "uname -a")
+        let exec1 = try await proto.openExec(target, command: "uname -a", requestContext: .init(source: .background))
         let fakeExec1 = try XCTUnwrap(exec1 as? FakeExecHandle)
         XCTAssertEqual(service.openedExecRequests[0].timeoutSeconds, 60)
         XCTAssertTrue(service.openedExecRequests[0].interactive)
@@ -246,13 +261,16 @@ final class FakeConnectionServiceTests: XCTestCase {
         await assertThrowsConnError(code: .timedOut, stage: .channel) { _ = try await exec1.waitExit() }
         await exec1.close()
         XCTAssertTrue(fakeExec1.isClosed)
-        let exec2 = try await service.openExec(target, command: "id", timeoutSeconds: 30, interactive: false)
+        let exec2 = try await service.openExec(
+            target, command: "id", timeoutSeconds: 30, interactive: false,
+            requestContext: .init(source: .background)
+        )
         XCTAssertEqual(service.openedExecRequests[1].timeoutSeconds, 30)
         XCTAssertFalse(service.openedExecRequests[1].interactive)
         try await eq(exec2.waitExit(), 0)
 
         service.scriptSFTPReads([[Data("abcdef".utf8)]])
-        let sftp = try await service.openSFTP(target, interactive: false)
+        let sftp = try await service.openSFTP(target, interactive: false, requestContext: .init(source: .background))
         let fakeSFTP = try XCTUnwrap(sftp as? FakeSFTPHandle)
         XCTAssertEqual(service.openedSFTPTargets, [target])
         XCTAssertFalse(service.openedSFTPRequests[0].interactive)
@@ -273,7 +291,10 @@ final class FakeConnectionServiceTests: XCTestCase {
 
         let opts = AirTTYMonitorOptions(script: "echo main", basicScript: "echo basic", slowScript: "echo slow", detailInitiallyActive: true)
         service.scriptMonitorLines([["cpu=12", "mem=48"]])
-        let monitor = try await service.openMonitor(target, options: opts, interactive: false)
+        let monitor = try await service.openMonitor(
+            target, options: opts, interactive: false,
+            requestContext: .init(source: .background)
+        )
         let fakeMonitor = try XCTUnwrap(monitor as? FakeMonitorHandle)
         XCTAssertEqual(service.openedMonitorTargets, [target])
         XCTAssertEqual(service.openedMonitorRequests[0].options, opts)
@@ -300,12 +321,18 @@ final class FakeConnectionServiceTests: XCTestCase {
         let r1 = ForwardSpec(id: "fwd-web", kind: .local, bindPort: 8080, targetHost: "203.0.113.10", targetPort: 80)
         let r2 = ForwardSpec(id: "fwd-db", enabled: false, kind: .local, bindPort: 5432, targetHost: "203.0.113.11", targetPort: 5432)
 
-        try await eq(proto.syncForwards(serverID: "srv-1", target: t1, rules: [r1]), [AirTTYForwardStatus(ruleID: "fwd-web", state: .active, boundAddress: "127.0.0.1:8080")])
-        try await eq(proto.syncForwards(serverID: "srv-2", target: t2, rules: [r2], interactive: false), [AirTTYForwardStatus(ruleID: "fwd-db", state: .stopped, boundAddress: "127.0.0.1:5432")])
+        try await eq(proto.syncForwards(serverID: "srv-1", target: t1, rules: [r1],
+            requestContext: .init(source: .background)
+        ), [AirTTYForwardStatus(ruleID: "fwd-web", state: .active, boundAddress: "127.0.0.1:8080")])
+        try await eq(proto.syncForwards(serverID: "srv-2", target: t2, rules: [r2], interactive: false,
+            requestContext: .init(source: .background)
+        ), [AirTTYForwardStatus(ruleID: "fwd-db", state: .stopped, boundAddress: "127.0.0.1:5432")])
         try await eq(proto.forwardStatuses(serverID: "srv-1").map(\.ruleID), ["fwd-web"])
         try await eq(proto.forwardStatuses().map(\.ruleID), ["fwd-web", "fwd-db"])
         XCTAssertEqual(service.recordedForwardStatusQueries, ["srv-1", nil])
-        try await eq(service.syncForwards(serverID: "srv-1", target: nil, rules: [], sessionID: "sess-1", interactive: true), [])
+        try await eq(service.syncForwards(serverID: "srv-1", target: nil, rules: [], sessionID: "sess-1", interactive: true,
+            requestContext: .init(source: .background)
+        ), [])
         try await eq(proto.forwardStatuses().map(\.ruleID), ["fwd-db"])
         XCTAssertEqual(service.recordedForwardSyncs.map(\.interactive), [true, false, true])
         XCTAssertNil(service.recordedForwardSyncs[2].target)
@@ -314,124 +341,28 @@ final class FakeConnectionServiceTests: XCTestCase {
         let scriptedStatus = [AirTTYForwardStatus(ruleID: "fwd-e", state: .error, error: "in use")]
         service.scriptForwardSyncResults([.success(scriptedSync), .failure(err(.opensshUnsupported, .channel))])
         service.scriptForwardStatusResults([.success(scriptedStatus), .failure(err(.opensshUnsupported, .channel))])
-        try await eq(proto.syncForwards(serverID: "srv-1", target: t1, rules: [r1]), scriptedSync)
-        await assertThrowsConnError(code: .opensshUnsupported, stage: .channel) { _ = try await proto.syncForwards(serverID: "srv-1", target: t1, rules: [r1]) }
+        try await eq(proto.syncForwards(serverID: "srv-1", target: t1, rules: [r1],
+            requestContext: .init(source: .background)
+        ), scriptedSync)
+        await assertThrowsConnError(code: .opensshUnsupported, stage: .channel) {
+            _ = try await proto.syncForwards(
+                serverID: "srv-1", target: t1, rules: [r1],
+                requestContext: .init(source: .background)
+            )
+        }
         try await eq(proto.forwardStatuses(serverID: "srv-1"), scriptedStatus)
         await assertThrowsConnError(code: .opensshUnsupported, stage: .channel) { _ = try await proto.forwardStatuses() }
 
-        _ = try await proto.openSFTP(t1)
-        _ = try await proto.openMonitor(t1)
-        _ = try await proto.openMonitor(t1, interactive: false)
-        _ = try await proto.openExec(t1, command: "true", interactive: false)
+        _ = try await proto.openSFTP(t1, requestContext: .init(source: .background))
+        _ = try await proto.openMonitor(t1, requestContext: .init(source: .background))
+        _ = try await proto.openMonitor(t1, interactive: false, requestContext: .init(source: .background))
+        _ = try await proto.openExec(t1, command: "true", interactive: false, requestContext: .init(source: .background))
 
         try await eq(proto.evictIdle(serverID: "srv-1"), 0)
         service.scriptEvictResults([.success(2), .failure(err(.internal, .channel))])
         try await eq(proto.evictIdle(serverID: "srv-1"), 2)
         await assertThrowsConnError(code: .internal, stage: .channel) { _ = try await proto.evictIdle(serverID: "srv-2") }
         XCTAssertEqual(service.recordedEvictServerIDs, ["srv-1", "srv-1", "srv-2"])
-    }
-
-    func testMaintenanceSubServiceScriptingAndErrors() async throws {
-        let service = FakeConnectionService()
-        let maint = service.fakeMaintenance
-        let proto: any ConnectionMaintenanceService = service.maintenance
-        XCTAssertTrue((service.maintenance as? FakeConnectionMaintenanceService) === maint)
-        let target = makeTarget(host: "198.51.100.20")
-        let pubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestDeployKey"
-        let probe = AirTTYProbeReport(
-            ok: true, tcpConnectMs: 3, jumpConnectMs: 0, sshHandshakeMs: 12, totalMs: 15,
-            serverVersion: "SSH-2.0-OpenSSH_9.7", hostKeyAlgorithm: "ssh-ed25519", hostKeyFingerprint: "SHA256:probe",
-            availableAuthMethods: ["publickey"], authenticated: true, remoteSystemSummary: "Linux x86_64",
-            failedStage: "", error: "", stages: [AirTTYProbeStage(name: "tcp", label: "TCP", status: "ok", durationMs: 3, detail: "ok")]
-        )
-        let keyPair = AirTTYGeneratedKeyPair(publicKey: pubKey, privateKeyPEM: "TEST-PEM", privateKeyPath: "/tmp/id_ed25519", publicKeyPath: "/tmp/id_ed25519.pub", fingerprint: "SHA256:gen", comment: "dev@example")
-        let deploy = AirTTYDeployKeyResult(ok: true, alreadyInstalled: false, fingerprint: "SHA256:gen", message: "ok")
-        let cwd = "/srv/app"
-        let agents = [AirTTYAgentSocketCandidate(kind: "openssh", path: "/tmp/agent.sock")]
-
-        maint.scriptTestResults([.success(probe), .failure(err(.timedOut, .tcp))])
-        maint.scriptKeygenResults([.success(keyPair), .failure(err(.policyDenied))])
-        maint.scriptDeployKeyResults([.success(deploy), .failure(err(.authFailed, .auth))])
-        maint.scriptCWDResults([.success(cwd), .failure(err(.sessionNotFound))])
-        maint.scriptAgentsResults([.success(agents), .failure(err(.internal))])
-        try await eq(proto.test(target), probe)
-        await assertThrowsConnError(code: .timedOut, stage: .tcp) { _ = try await proto.test(target, sessionID: "sess-t", timeoutSeconds: 10, interactive: false) }
-        XCTAssertEqual(maint.testCalls, [.init(target: target, sessionID: nil, timeoutSeconds: nil, interactive: true), .init(target: target, sessionID: "sess-t", timeoutSeconds: 10, interactive: false)])
-        try await eq(proto.generateKey(comment: "dev@example"), keyPair)
-        await assertThrowsConnError(code: .policyDenied) { _ = try await proto.generateKey(comment: "ops@example", savePath: "/tmp/id_ed25519", overwrite: true) }
-        XCTAssertEqual(maint.keygenCalls, [.init(comment: "dev@example", savePath: nil, overwrite: false), .init(comment: "ops@example", savePath: "/tmp/id_ed25519", overwrite: true)])
-        try await eq(proto.deployKey(target, publicKey: pubKey), deploy)
-        await assertThrowsConnError(code: .authFailed, stage: .auth) { _ = try await proto.deployKey(target, publicKey: pubKey, sessionID: "sess-d", interactive: false) }
-        XCTAssertEqual(maint.deployKeyCalls, [.init(target: target, publicKey: pubKey, sessionID: nil, interactive: true), .init(target: target, publicKey: pubKey, sessionID: "sess-d", interactive: false)])
-        try await eq(proto.cwd(sessionID: "sess-1"), cwd)
-        await assertThrowsConnError(code: .sessionNotFound) { _ = try await proto.cwd(sessionID: "sess-2") }
-        XCTAssertEqual(maint.cwdSessionIDs, ["sess-1", "sess-2"])
-        try await eq(proto.agents(), agents)
-        await assertThrowsConnError(code: .internal) { _ = try await proto.agents() }
-        XCTAssertEqual(maint.agentsCallCount, 2)
-
-        maint.enqueueError(err(.unreachable), for: .test)
-        maint.enqueueError(err(.invalidRequest), for: .generateKey)
-        maint.enqueueError(err(.authRequired), for: .deployKey)
-        maint.enqueueError(err(.sessionNotFound), for: .cwd)
-        maint.enqueueError(err(.policyDenied), for: .agents)
-        await assertThrowsConnError(code: .unreachable) { _ = try await proto.test(target) }
-        await assertThrowsConnError(code: .invalidRequest) { _ = try await proto.generateKey(comment: "x") }
-        await assertThrowsConnError(code: .authRequired) { _ = try await proto.deployKey(target, publicKey: pubKey) }
-        await assertThrowsConnError(code: .sessionNotFound) { _ = try await proto.cwd(sessionID: "sess-3") }
-        await assertThrowsConnError(code: .policyDenied) { _ = try await proto.agents() }
-
-        maint.enqueueError(err(.internal), for: .agents)
-        maint.reset()
-        XCTAssertTrue(maint.testCalls.isEmpty && maint.keygenCalls.isEmpty && maint.deployKeyCalls.isEmpty && maint.cwdSessionIDs.isEmpty)
-        XCTAssertEqual(maint.agentsCallCount, 0)
-        try await eq(proto.agents(), [])
-    }
-
-    func testErrorInjectionAcrossAllOperationsAndReset() async throws {
-        let service = FakeConnectionService()
-        let target = makeTarget(host: "192.0.2.5")
-        let size = TerminalSize(cols: 80, rows: 24)
-        let plan = AirTTYRoutePlan(target: target, candidates: [AirTTYRouteStep(kind: .direct, engine: .sshcore)], reason: "scripted")
-        service.scriptPlans([.success(plan), .failure(err(.routeUnavailable, .route))])
-        try await eq(service.plan(target), plan)
-        await assertThrowsConnError(code: .routeUnavailable, stage: .route) { _ = try await service.plan(target) }
-        service.enqueueError(err(.invalidRequest, .route), for: .plan)
-        await assertThrowsConnError(code: .invalidRequest, stage: .route) { _ = try await service.plan(target) }
-
-        service.scriptErrors([err(.timedOut, .tcp), err(.maxSessions, .channel)], for: .openPTY)
-        await assertThrowsConnError(code: .timedOut, stage: .tcp) { _ = try await service.openPTY(target, size: size, term: "xterm") }
-        await assertThrowsConnError(code: .maxSessions, stage: .channel) { _ = try await service.openPTY(target, size: size, term: "xterm") }
-        _ = try await service.openPTY(target, size: size, term: "xterm")
-        service.enqueueError(err(.authFailed, .auth), for: .openExec)
-        await assertThrowsConnError(code: .authFailed, stage: .auth) { _ = try await service.openExec(target, command: "id") }
-        service.enqueueError(err(.policyDenied, .channel), for: .openSFTP)
-        await assertThrowsConnError(code: .policyDenied, stage: .channel) { _ = try await service.openSFTP(target) }
-        service.enqueueError(err(.scriptTooLarge, .channel), for: .openMonitor)
-        await assertThrowsConnError(code: .scriptTooLarge, stage: .channel) { _ = try await service.openMonitor(target) }
-        let spec = ForwardSpec(id: "fwd-err", kind: .local, bindPort: 9000, targetHost: "192.0.2.5", targetPort: 80)
-        service.enqueueError(err(.opensshUnsupported), for: .syncForwards)
-        await assertThrowsConnError(code: .opensshUnsupported) { _ = try await service.syncForwards(serverID: "s", target: target, rules: [spec]) }
-        service.enqueueError(err(.internal), for: .forwardStatuses)
-        await assertThrowsConnError(code: .internal) { _ = try await service.forwardStatuses(serverID: "s") }
-        service.enqueueError(err(.cancelled), for: .respond)
-        await assertThrowsConnError(code: .cancelled) { try await service.respond(promptID: "p", AirTTYPromptAnswer(accepted: false, reason: .cancelled)) }
-        service.enqueueError(err(.sessionNotFound), for: .reconnectNow)
-        await assertThrowsConnError(code: .sessionNotFound) { try await service.reconnectNow(sessionID: "missing") }
-        service.enqueueError(err(.unreachable), for: .evictIdle)
-        await assertThrowsConnError(code: .unreachable) { _ = try await service.evictIdle(serverID: "s") }
-
-        for event: AirTTYEnvironmentEvent in [.sleep, .wake, .networkChanged] { await service.notifyEnvironment(event) }
-        XCTAssertEqual(service.recordedEnvironmentEvents, [.sleep, .wake, .networkChanged])
-        service.enqueueError(err(.internal), for: .openSFTP)
-        await service.reset()
-        XCTAssertTrue(service.plannedTargets.isEmpty && service.openedPTYRequests.isEmpty && service.openedExecRequests.isEmpty)
-        XCTAssertTrue(service.openedSFTPRequests.isEmpty && service.openedSFTPTargets.isEmpty && service.openedMonitorRequests.isEmpty && service.openedMonitorTargets.isEmpty)
-        XCTAssertTrue(service.recordedForwardSyncs.isEmpty && service.recordedForwardStatusQueries.isEmpty && service.recordedPromptAnswers.isEmpty)
-        XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty && service.recordedEvictServerIDs.isEmpty && service.recordedEnvironmentEvents.isEmpty)
-        XCTAssertTrue(service.ptyHandles.isEmpty && service.execHandles.isEmpty && service.sftpHandles.isEmpty && service.monitorHandles.isEmpty)
-        _ = try await service.openSFTP(target)
-        XCTAssertEqual(service.openedSFTPTargets, [target])
     }
 
     func testFakeTrustServiceReplaceScopedUserAndHashedEntries() async throws {

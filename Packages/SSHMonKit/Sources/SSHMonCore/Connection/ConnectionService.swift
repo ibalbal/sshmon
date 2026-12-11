@@ -10,19 +10,24 @@ public protocol ConnectionService: Sendable {
         size: TerminalSize,
         term: String,
         resume: AirTTYPTYResume?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle
     func openExec(
         _ target: AirTTYTarget,
         command: String,
         timeoutSeconds: Int,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle
-    func openSFTP(_ target: AirTTYTarget, interactive: Bool) async throws -> any SFTPHandle
+    func openSFTP(
+        _ target: AirTTYTarget, interactive: Bool, requestContext: AirTTYConnectionRequestContext
+    ) async throws -> any SFTPHandle
     func openMonitor(
         _ target: AirTTYTarget,
         options: AirTTYMonitorOptions,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle
     /// 声明式同步指定主机的 SSH 端口转发规则（`target == nil, rules == []` 表示清空，P1-00 §8 Q4）。
     func syncForwards(
@@ -30,7 +35,8 @@ public protocol ConnectionService: Sendable {
         target: AirTTYTarget?,
         rules: [ForwardSpec],
         sessionID: String?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus]
     /// 查询 SSH 端口转发实时状态（`serverID == nil` 查询全部主机，P1-00 §8 Q4）。
     func forwardStatuses(serverID: String?) async throws -> [AirTTYForwardStatus]
@@ -53,71 +59,80 @@ public extension ConnectionService {
         _ target: AirTTYTarget,
         size: TerminalSize,
         term: String,
-        resume: AirTTYPTYResume? = nil
+        resume: AirTTYPTYResume? = nil,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
-        try await openPTY(target, size: size, term: term, resume: resume, interactive: true)
+        try await openPTY(target, size: size, term: term, resume: resume, interactive: true, requestContext: requestContext)
     }
 
     func openPTY(
         _ target: AirTTYTarget,
         size: TerminalSize,
         term: String,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
-        try await openPTY(target, size: size, term: term, resume: nil, interactive: interactive)
+        try await openPTY(target, size: size, term: term, resume: nil, interactive: interactive, requestContext: requestContext)
     }
 
     func openExec(
         _ target: AirTTYTarget,
         command: String,
-        timeoutSeconds: Int = AirTTYConnectionWireConstants.execDefaultTimeoutSeconds
+        timeoutSeconds: Int = AirTTYConnectionWireConstants.execDefaultTimeoutSeconds,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle {
-        try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: true)
+        try await openExec(target, command: command, timeoutSeconds: timeoutSeconds, interactive: true, requestContext: requestContext)
     }
 
     func openExec(
         _ target: AirTTYTarget,
         command: String,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any ExecHandle {
         try await openExec(
             target,
             command: command,
             timeoutSeconds: AirTTYConnectionWireConstants.execDefaultTimeoutSeconds,
-            interactive: interactive
+            interactive: interactive,
+            requestContext: requestContext
         )
     }
 
-    func openSFTP(_ target: AirTTYTarget) async throws -> any SFTPHandle {
-        try await openSFTP(target, interactive: true)
+    func openSFTP(_ target: AirTTYTarget, requestContext: AirTTYConnectionRequestContext) async throws -> any SFTPHandle {
+        try await openSFTP(target, interactive: true, requestContext: requestContext)
     }
 
     func openMonitor(
         _ target: AirTTYTarget,
-        options: AirTTYMonitorOptions = AirTTYMonitorOptions()
+        options: AirTTYMonitorOptions = AirTTYMonitorOptions(),
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle {
-        try await openMonitor(target, options: options, interactive: true)
+        try await openMonitor(target, options: options, interactive: true, requestContext: requestContext)
     }
 
     func openMonitor(
         _ target: AirTTYTarget,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> any MonitorHandle {
-        try await openMonitor(target, options: AirTTYMonitorOptions(), interactive: interactive)
+        try await openMonitor(target, options: AirTTYMonitorOptions(), interactive: interactive, requestContext: requestContext)
     }
 
     func syncForwards(
         serverID: String,
         target: AirTTYTarget?,
         rules: [ForwardSpec],
-        sessionID: String? = nil
+        sessionID: String? = nil,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus] {
         try await syncForwards(
             serverID: serverID,
             target: target,
             rules: rules,
             sessionID: sessionID,
-            interactive: true
+            interactive: true,
+            requestContext: requestContext
         )
     }
 
@@ -125,14 +140,16 @@ public extension ConnectionService {
         serverID: String,
         target: AirTTYTarget?,
         rules: [ForwardSpec],
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> [AirTTYForwardStatus] {
         try await syncForwards(
             serverID: serverID,
             target: target,
             rules: rules,
             sessionID: nil,
-            interactive: interactive
+            interactive: interactive,
+            requestContext: requestContext
         )
     }
 
@@ -151,7 +168,8 @@ public protocol ConnectionMaintenanceService: Sendable {
         _ target: AirTTYTarget,
         sessionID: String?,
         timeoutSeconds: Int?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYProbeReport
     func generateKey(
         comment: String,
@@ -162,7 +180,8 @@ public protocol ConnectionMaintenanceService: Sendable {
         _ target: AirTTYTarget,
         publicKey: String,
         sessionID: String?,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYDeployKeyResult
     /// 按 `sessionID` 查询会话当前工作目录（已删除按 `serverId` 查询，P1-00 §8 Q12）。
     func cwd(sessionID: String) async throws -> String
@@ -173,9 +192,10 @@ public extension ConnectionMaintenanceService {
     func test(
         _ target: AirTTYTarget,
         sessionID: String? = nil,
-        timeoutSeconds: Int? = nil
+        timeoutSeconds: Int? = nil,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYProbeReport {
-        try await test(target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: true)
+        try await test(target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: true, requestContext: requestContext)
     }
 
     func generateKey(
@@ -188,9 +208,10 @@ public extension ConnectionMaintenanceService {
     func deployKey(
         _ target: AirTTYTarget,
         publicKey: String,
-        sessionID: String? = nil
+        sessionID: String? = nil,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> AirTTYDeployKeyResult {
-        try await deployKey(target, publicKey: publicKey, sessionID: sessionID, interactive: true)
+        try await deployKey(target, publicKey: publicKey, sessionID: sessionID, interactive: true, requestContext: requestContext)
     }
 }
 

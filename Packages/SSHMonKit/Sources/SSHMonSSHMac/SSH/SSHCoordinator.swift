@@ -15,14 +15,16 @@ public actor SSHCoordinator {
         configuration: SSHConnectionConfiguration,
         script: String,
         timeout: TimeInterval,
-        interactive: Bool
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
     ) async throws -> SSHCommandResult {
         guard timeout.isFinite, timeout > 0, timeout <= Double(AirTTYConnectionWireConstants.execMaxTimeoutSeconds) else {
             throw SSHError.invalidConfiguration("采集脚本或任务时限无效。")
         }
         let target = try configuration.connectionTarget()
         return try await service.exec(
-            target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: interactive
+            target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: interactive,
+            requestContext: requestContext
         )
     }
 
@@ -30,6 +32,7 @@ public actor SSHCoordinator {
         configuration: SSHConnectionConfiguration,
         peerNodeID: String?,
         interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext,
         onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
         onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
         onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
@@ -37,7 +40,7 @@ public actor SSHCoordinator {
     ) async throws {
         let target = try configuration.connectionTarget(peerNodeID: peerNodeID)
         try await monitorRunner.run(
-            target: target, interactive: interactive, onOpen: onOpen, onSessionState: onSessionState,
+            target: target, interactive: interactive, requestContext: requestContext, onOpen: onOpen, onSessionState: onSessionState,
             onRoute: onRoute, onSnapshot: onSnapshot
         )
     }

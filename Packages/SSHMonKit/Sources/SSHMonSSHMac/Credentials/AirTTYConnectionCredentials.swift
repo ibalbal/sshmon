@@ -214,11 +214,20 @@ extension AirTTYConnectionCredentials {
         for configuration: SSHConnectionConfiguration,
         from store: any CredentialsStoring
     ) -> String? {
+        if let reference = configuration.credentialRef {
+            do {
+                if let saved = try store.readPassword(for: reference), !saved.isEmpty { return saved }
+            } catch {
+                // Let the broker ask for the password if Keychain access was denied.
+            }
+        }
         if let identityID = configuration.identityID,
            let shared = try? store.readIdentityPassword(for: identityID),
            !shared.isEmpty {
             return shared
         }
+        // Standalone SSH consumers can use a configuration with no saved App owner.
+        guard configuration.credentialRef == nil else { return nil }
         var prompts = [canonicalPasswordPrompt(for: configuration)]
         if let user = configuration.username, !user.isEmpty, !configuration.host.isEmpty {
             prompts.append("(\(user)@\(configuration.host)) Password: ")

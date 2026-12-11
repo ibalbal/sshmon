@@ -332,6 +332,7 @@ extension ServerDefinition {
             persistentSessionName: persistentSessionName.isEmpty ? nil : persistentSessionName
         )
         result.jumpChannelID = jumpChannelID
+        result.credentialRef = .server(id)
         result.peerRouteMode = (peerNodeID != nil && !isPeerSelfHost) ? peerRouteMode : .subnet
         return result
     }

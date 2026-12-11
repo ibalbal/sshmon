@@ -321,7 +321,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         }
     }
 
-    public func test(_ target: AirTTYTarget, sessionID: String?, timeoutSeconds: Int?, interactive: Bool) async throws -> AirTTYProbeReport {
+    public func test(_ target: AirTTYTarget, sessionID: String?, timeoutSeconds: Int?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> AirTTYProbeReport {
         try lock.airttySync {
             state.testCalls.append(TestCall(target: target, sessionID: sessionID, timeoutSeconds: timeoutSeconds, interactive: interactive))
             if let error = state.popError(for: .test) { throw error }
@@ -371,7 +371,7 @@ public final class FakeConnectionMaintenanceService: ConnectionMaintenanceServic
         }
     }
 
-    public func deployKey(_ target: AirTTYTarget, publicKey: String, sessionID: String?, interactive: Bool) async throws -> AirTTYDeployKeyResult {
+    public func deployKey(_ target: AirTTYTarget, publicKey: String, sessionID: String?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> AirTTYDeployKeyResult {
         try lock.airttySync {
             state.deployKeyCalls.append(DeployKeyCall(target: target, publicKey: publicKey, sessionID: sessionID, interactive: interactive))
             if let error = state.popError(for: .deployKey) { throw error }

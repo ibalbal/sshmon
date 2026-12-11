@@ -41,6 +41,7 @@ enum SSHCredentialReference {
 public extension CredentialsStoring {
     func deleteSavedSSHCredentials(for configuration: SSHConnectionConfiguration) throws {
         try delete(prefix: SSHCredentialReference.serverPrefix(configuration))
+        if let reference = configuration.credentialRef { try deletePassword(for: reference) }
     }
 }
 #endif

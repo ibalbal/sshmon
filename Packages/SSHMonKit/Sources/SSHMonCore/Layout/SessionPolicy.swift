@@ -71,28 +71,3 @@ public struct ReconnectPolicy: Sendable {
         return base * factor
     }
 }
-
-/// One active prompt plus FIFO waiters. Cancelling one host cannot cancel a
-/// different host's prompt. The UI owns continuations; this type owns ordering.
-public struct AuthenticationQueuePolicy: Sendable {
-    public struct Entry: Equatable, Sendable {
-        public let id: UUID
-        public let hostID: UUID
-        public init(id: UUID, hostID: UUID) { self.id = id; self.hostID = hostID }
-    }
-    public private(set) var entries: [Entry] = []
-    public var active: Entry? { entries.first }
-    public init() {}
-    @discardableResult public mutating func enqueue(id: UUID, hostID: UUID) -> Bool {
-        guard !entries.contains(where: { $0.id == id }) else { return false }
-        entries.append(.init(id: id, hostID: hostID)); return true
-    }
-    @discardableResult public mutating func remove(id: UUID) -> Entry? {
-        guard let index = entries.firstIndex(where: { $0.id == id }) else { return nil }
-        return entries.remove(at: index)
-    }
-    public mutating func cancel(hostID: UUID) -> [UUID] {
-        let ids = entries.filter { $0.hostID == hostID }.map(\.id)
-        entries.removeAll { $0.hostID == hostID }; return ids
-    }
-}

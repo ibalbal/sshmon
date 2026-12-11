@@ -6,29 +6,31 @@ import XCTest
 final class AirTTYTerminalAttachmentTests: XCTestCase {
     private let unavailable = AirTTYConnError(code: .daemonUnavailable, message: "Lost IPC", stage: .channel)
 
-    func testColdLaunchUsesStoredServerPTYIdentifierWithoutPrompts() async throws {
+    func testColdLaunchUsesStoredServerPTYIdentifierInteractivelyInBackground() async throws {
         let service = FakeConnectionService()
         let resume = AirTTYPTYResume(ptySessionID: "go-managed-pty", resumeOffset: 0)
         let attachment = AirTTYTerminalAttachment(
             service: service, target: connectionTestTarget, size: connectionTestSize,
-            term: "xterm", resume: resume, interactive: false
+            term: "xterm", resume: resume,
+            requestContext: .init(source: .background)
         )
         var events = attachment.events.makeAsyncIterator()
         let (_, attached) = try await start(attachment, service, events: &events)
         XCTAssertTrue(attached.resumed)
         XCTAssertEqual(attached.ptySessionID, resume.ptySessionID)
         XCTAssertEqual(service.openedPTYRequests.first?.resume, resume)
-        XCTAssertEqual(service.openedPTYRequests.first?.interactive, false)
+        XCTAssertEqual(service.openedPTYRequests.first?.interactive, true)
         await attachment.close()
     }
 
-    func testColdLaunchReplacesMissingStoredPTYWithoutPrompts() async throws {
+    func testColdLaunchReplacesMissingStoredPTYInteractivelyInBackground() async throws {
         let service = FakeConnectionService()
         service.enqueueError(AirTTYConnError(code: .sessionNotFound, message: "PTY gone"), for: .openPTY)
         let resume = AirTTYPTYResume(ptySessionID: "go-managed-pty", resumeOffset: 0)
         let attachment = AirTTYTerminalAttachment(
             service: service, target: connectionTestTarget, size: connectionTestSize,
-            term: "xterm", resume: resume, interactive: false
+            term: "xterm", resume: resume,
+            requestContext: .init(source: .background)
         )
         var events = attachment.events.makeAsyncIterator()
         await attachment.start()
@@ -36,7 +38,7 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         XCTAssertFalse(attached.resumed)
         XCTAssertTrue(attached.replacedSession)
         XCTAssertEqual(service.openedPTYRequests.map(\.resume), [resume, nil])
-        XCTAssertEqual(service.openedPTYRequests.map(\.interactive), [false, false])
+        XCTAssertEqual(service.openedPTYRequests.map(\.interactive), [true, true])
         await attachment.close()
     }
 
@@ -294,7 +296,10 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
     }
 
     private func makeAttachment(_ service: FakeConnectionService) -> AirTTYTerminalAttachment {
-        AirTTYTerminalAttachment(service: service, target: connectionTestTarget, size: connectionTestSize, term: "xterm")
+        AirTTYTerminalAttachment(
+            service: service, target: connectionTestTarget, size: connectionTestSize, term: "xterm",
+            requestContext: .init(source: .background)
+        )
     }
 
     private func start(

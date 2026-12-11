@@ -5,6 +5,33 @@ import XCTest
 
 @MainActor
 final class ConnectionPTYInputTests: XCTestCase {
+    func testInputAfterInitialWireRouteDoesNotWaitForSSEConnected() async throws {
+        let server = ConnectionSocketScript()
+        let epoch = "initial-pty"
+        let boundary = try fixtureJSON("q38/events.snapshot.json", replacing: ["epoch": epoch])
+        let feed = sseBytes("snapshot", "\(epoch):0", boundary)
+            + sseBytes("route", "\(epoch):0", try wireFixture("events.route.json"))
+            + sseBytes("snapshotEnd", "\(epoch):1", boundary)
+        await server.enqueue(scriptEvents, .stream(epoch: epoch, feed))
+        try await enqueuePTY(server, sessionID: "session-example", managed: false, resumed: false)
+        let client = ConnectionClient(transport: server)
+        let pty = try await client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm",
+            requestContext: .init(source: .background)
+        )
+        _ = try await nextAirTTYTestEvent(await client.events.session(pty.sessionID), "Initial route with connecting SSE state") {
+            $0?.route != nil && $0?.state.phase == .connecting
+        }
+        let marker = Data("first keystroke".utf8)
+        try await pty.write(marker)
+        let peer = try await server.request(scriptUpgrade("pty"))
+        let frame = try await Self.readFrame(from: peer, label: "First keystroke sent before SSE connected")
+        XCTAssertEqual(frame.0, AirTTYPTYFrame.data)
+        XCTAssertEqual(frame.1, marker)
+        await pty.close()
+        await server.stop()
+    }
+
     func testImmediatePasteReportsUnsentInputWithoutQueueingIt() async throws {
         let fixture = try await makeSession(managed: true)
         let pty = try XCTUnwrap(fixture.pty as? AirTTYClientPTY)
@@ -45,7 +72,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         async let output = Self.replacementFrames(on: fixture.server)
         let replacement = try await fixture.client.openPTY(
             connectionTestTarget, size: connectionTestSize, term: "xterm",
-            resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0), interactive: false
+            resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0), interactive: false,
+            requestContext: .init(source: .background)
         )
         XCTAssertTrue(replacement.resumed)
         XCTAssertEqual(replacement.ptySessionID, fixture.pty.ptySessionID)
@@ -106,7 +134,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         )
         let replacement = try await fixture.client.openPTY(
             connectionTestTarget, size: connectionTestSize, term: "xterm",
-            resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0), interactive: false
+            resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0), interactive: false,
+            requestContext: .init(source: .background)
         )
         await assertNext(&notices, .discarded(bytes: 9))
         await assertNext(&notices, nil)
@@ -199,7 +228,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         async let replay = Self.readReplay(on: fixture.server, sameSession: sameSession)
         let replacement = try await fixture.client.openPTY(
             connectionTestTarget, size: connectionTestSize, term: "xterm",
-            resume: .init(ptySessionID: ptyID, resumeOffset: offset), interactive: false
+            resume: .init(ptySessionID: ptyID, resumeOffset: offset), interactive: false,
+            requestContext: .init(source: .background)
         )
         XCTAssertEqual(replacement.resumed, resumed)
         XCTAssertEqual(replacement.ptySessionID, replacementID)
@@ -269,7 +299,10 @@ final class ConnectionPTYInputTests: XCTestCase {
         await server.enqueue(scriptEvents, .stream(epoch: epoch, initial))
         try await enqueuePTY(server, sessionID: "session-example", managed: managed, resumed: false)
         let client = ConnectionClient(transport: server)
-        let pty = try await client.openPTY(connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false)
+        let pty = try await client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
+            requestContext: .init(source: .background)
+        )
         let sse = try await server.request(scriptEvents)
         let states = await client.events.session("session-example")
         if phase == .reconnecting {
