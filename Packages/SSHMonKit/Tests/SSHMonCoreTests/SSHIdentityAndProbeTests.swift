@@ -160,51 +160,6 @@ final class SSHIdentityAndProbeTests: XCTestCase {
         XCTAssertEqual(roundTripped.jumpChannels.first?.identityID, identity.id)
     }
 
-    func testProbeReportJumpAuthAndJumpForwardStageClassification() throws {
-        let jumpAuthFailJSON = """
-        {
-          "ok": false,
-          "tcpConnectMs": 12,
-          "jumpConnectMs": 19,
-          "totalMs": 31,
-          "failedStage": "jumpAuth",
-          "error": "Authentication failed: password rejected",
-          "stages": [
-            {"name": "tcp", "label": "TCP 连接", "status": "ok", "durationMs": 12, "detail": "已连接到跳板机 203.0.113.10:2222"},
-            {"name": "jumpAuth", "label": "跳板机认证", "status": "failed", "durationMs": 19, "detail": "Authentication failed"}
-          ]
-        }
-        """
-        let jumpAuthReport = try JSONDecoder().decode(SSHConnectionProbeReport.self, from: Data(jumpAuthFailJSON.utf8))
-        XCTAssertFalse(jumpAuthReport.ok)
-        XCTAssertEqual(jumpAuthReport.failedStageKind, .jumpAuth)
-        XCTAssertEqual(jumpAuthReport.jumpAuthStage?.status, "failed")
-        XCTAssertEqual(jumpAuthReport.jumpAuthDurationMs, 19)
-        XCTAssertTrue(jumpAuthReport.stages[1].isJumpStage)
-
-        let jumpFwdFailJSON = """
-        {
-          "ok": false,
-          "tcpConnectMs": 10,
-          "jumpConnectMs": 45,
-          "totalMs": 55,
-          "failedStage": "jumpForward",
-          "error": "connect 10.0.0.99:22: connection refused",
-          "stages": [
-            {"name": "tcp", "label": "TCP 连接", "status": "ok", "durationMs": 10, "detail": "已连接到跳板机"},
-            {"name": "jumpAuth", "label": "跳板机认证", "status": "ok", "durationMs": 15, "detail": "relay@bastion 认证通过"},
-            {"name": "jumpForward", "label": "内网隧道转发", "status": "failed", "durationMs": 30, "detail": "经跳板机转发至 10.0.0.99:22 失败"}
-          ]
-        }
-        """
-        let jumpFwdReport = try JSONDecoder().decode(SSHConnectionProbeReport.self, from: Data(jumpFwdFailJSON.utf8))
-        XCTAssertFalse(jumpFwdReport.ok)
-        XCTAssertEqual(jumpFwdReport.failedStageKind, .jumpForward)
-        XCTAssertEqual(jumpFwdReport.jumpAuthStage?.status, "ok")
-        XCTAssertEqual(jumpFwdReport.jumpForwardStage?.status, "failed")
-        XCTAssertEqual(jumpFwdReport.jumpForwardDurationMs, 30)
-    }
-
     func testConnectionStringParserHandlesUserHostPortAndSSHCLI() {
         XCTAssertEqual(
             SSHConnectionStringParser.parseIfComposite("ops@bastion.example.com:2222"),

@@ -6,10 +6,14 @@ public enum AirTTYCredentialRef: Hashable, Sendable {
     case jump(UUID)
 
     /// Keychain account within the platform's own credentials service.
-    public var passwordAccount: String {
+    public var passwordAccount: String { accountPrefix + ".password" }
+
+    public var passphraseAccount: String { accountPrefix + ".passphrase" }
+
+    private var accountPrefix: String {
         switch self {
-        case .server(let id): "server.\(id.uuidString.lowercased()).password"
-        case .jump(let id): "jump.\(id.uuidString.lowercased()).password"
+        case .server(let id): "server.\(id.uuidString.lowercased())"
+        case .jump(let id): "jump.\(id.uuidString.lowercased())"
         }
     }
 }

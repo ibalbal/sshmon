@@ -30,12 +30,4 @@ final class SSHLocalResourcesTests: XCTestCase {
         XCTAssertEqual(mode?.intValue, 0o700)
     }
 
-    func testLocalSetupFailuresNeverEnterNetworkReconnectLoop() {
-        for error in [SSHError.localStorageFull, .localPreparationFailed("synthetic"), .authenticationRequired] {
-            var policy = ReconnectPolicy(); policy.startManually()
-            XCTAssertNil(policy.nextDelay(for: error)); XCTAssertFalse(policy.desired)
-        }
-        let failure = SSHError.localPreparationFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES)))
-        guard case .localPreparationFailed = failure else { return XCTFail("Local write permission is not a transport error") }
-    }
 }

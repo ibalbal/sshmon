@@ -18,10 +18,8 @@ final class DaemonStatusAndSocketDefaultTests: XCTestCase {
     }
 
     #if os(macOS)
-    func testIPCClientsAgreeOnDefaultShortSocketPath() {
+    func testDefaultSocketPathFitsUnixSocketAddress() {
         let meshDefault = MeshIPCClient().socketPath
-        let nativeDefault = NativeSSHClient().socketPath
-        XCTAssertEqual(meshDefault, nativeDefault)
         XCTAssertEqual(meshDefault, MeshIPCClient.defaultSocketPath())
         XCTAssertTrue(meshDefault.hasSuffix("/c.sock"))
         XCTAssertLessThan(meshDefault.utf8.count, 100)

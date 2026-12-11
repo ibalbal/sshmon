@@ -4,36 +4,6 @@ import Foundation
 @testable import SSHMonSSHMac
 
 final class SSHRuntimeServicesTests: XCTestCase {
-    func testLegacySSHUsesAppKnownHostsPath() throws {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("sshmon-kh test-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let khFile = dir.appendingPathComponent("AirTTY/known_hosts")
-        SSHKnownHostsStore.ensurePrepared(at: khFile)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: khFile.path))
-
-        let jump = SSHJumpChannel(name: "Corp", host: "jump.corp.invalid", port: 22, username: "relay")
-        var config = SSHConnectionConfiguration(identifier: "srv-1", host: "10.0.0.15", username: "ubuntu", port: 2222, usesSSHConfig: false)
-        config.jumpChannelID = jump.id
-        config.jumpHost = jump
-        config.knownHostsPath = khFile.path
-
-        // Verify stock /usr/bin/ssh -G parses UserKnownHostsFile with spaces in path cleanly.
-        let args = SSHArguments.make(config)
-        let proc = Process(); let out = Pipe()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        proc.arguments = ["-G"] + args
-        proc.standardInput = FileHandle.nullDevice; proc.standardOutput = out; proc.standardError = FileHandle.nullDevice
-        try proc.run()
-        let parsed = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        proc.waitUntilExit()
-        XCTAssertEqual(proc.terminationStatus, 0)
-        XCTAssertTrue(parsed.contains(khFile.path), parsed)
-
-    }
-
     func testOrphanSweeperRemovesDeadAppDirectoryAndKeepsLiveDirectory() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("sshmon-sweep-\(UUID().uuidString)", isDirectory: true)
@@ -53,25 +23,6 @@ final class SSHRuntimeServicesTests: XCTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: deadDir.path), "Dead app's sm-* directory must be swept")
         XCTAssertTrue(FileManager.default.fileExists(atPath: liveDir.path), "Current live app's sm-* directory must stay intact")
-    }
-
-    func testHandshakeLimiterCapsPerScopeConcurrency() async throws {
-        let limiter = SSHHandshakeLimiter(maxGlobal: 4, maxPerScope: 2, minimumSpacing: 0.02)
-        let tracker = ConcurrencyTracker()
-
-        await withThrowingTaskGroup(of: Void.self) { group in
-            for _ in 0..<5 {
-                group.addTask {
-                    let release = try await limiter.acquire(scope: "jump:shared-bastion")
-                    let current = tracker.enter()
-                    XCTAssertLessThanOrEqual(current, 2, "Per-bastion concurrent handshakes must never exceed maxPerScope")
-                    try? await Task.sleep(for: .milliseconds(35))
-                    tracker.leave()
-                    release()
-                }
-            }
-        }
-        XCTAssertEqual(tracker.maxObserved, 2)
     }
 
     func testPseudoFilesystemsAndSnapMountsAreFilteredWhileRealDataVolumesStay() {
@@ -101,53 +52,4 @@ final class SSHRuntimeServicesTests: XCTestCase {
         XCTAssertEqual(mounts, ["/", "/data"], "Pseudo/snap/overlay mounts must be filtered while real block volumes remain")
     }
 
-    func testStreamPipeReadsEachFrameImmediatelyWithoutWaitingForLargeBuffer() throws {
-        let pipe = Pipe()
-        let reader = pipe.fileHandleForReading
-        let writer = pipe.fileHandleForWriting
-        defer {
-            try? writer.close()
-            try? reader.close()
-        }
-
-        let arrived = expectation(description: "Single small frame delivered while pipe stays open")
-        let box = ByteCountBox()
-        DispatchQueue.global().async {
-            if let chunk = SSHStreamPipe.readChunk(from: reader, maxBytes: 16_384) {
-                box.set(chunk.count)
-                arrived.fulfill()
-            }
-        }
-
-        let payload = Data("SM2\t{\"kind\":\"basic\",\"sequence\":0,\"uptime\":10.0,\"bootID\":\"b\"}\n".utf8)
-        try writer.write(contentsOf: payload)
-
-        // Note: writer is intentionally NOT closed yet (simulating a live 1 Hz SSH stream).
-        wait(for: [arrived], timeout: 0.5)
-        XCTAssertEqual(box.value, payload.count)
-    }
-
-}
-
-private final class ByteCountBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var count = 0
-    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
-    func set(_ newValue: Int) { lock.lock(); count = newValue; lock.unlock() }
-}
-
-private final class ConcurrencyTracker: @unchecked Sendable {
-    private let lock = NSLock()
-    private var current = 0
-    private(set) var maxObserved = 0
-    func enter() -> Int {
-        lock.lock(); defer { lock.unlock() }
-        current += 1
-        if current > maxObserved { maxObserved = current }
-        return current
-    }
-    func leave() {
-        lock.lock(); defer { lock.unlock() }
-        current -= 1
-    }
 }

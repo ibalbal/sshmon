@@ -244,6 +244,13 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
         )
     }
 
+    public func remove(id: String) async throws {
+        guard id.utf8.count == 16, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw AirTTYConnError(code: .invalidRequest, message: "条目不存在", retryable: false)
+        }
+        try await http.empty("DELETE", AirTTYConnectionHTTP.path("/trust/\(id)"))
+    }
+
     public func get() async throws -> AirTTYConnectionPreferences {
         try await http.json("GET", AirTTYConnectionHTTP.path("/preferences"))
     }

@@ -286,7 +286,8 @@ public enum AirTTYTrustSource: String, Codable, CaseIterable, Hashable, Sendable
 
 /// 主机公钥信任库条目（对应 `GET /v1/conn/trust`，P1-00 §7 #12 & §8 Q14）。
 /// `hashed` 对应 Go `json:"hashed,omitempty"`：为 `false` 时省略编码，解码缺省为 `false`。
-public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
+public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Identifiable {
+    public var id: String
     public var host: String
     public var port: Int
     public var algorithm: String
@@ -300,6 +301,7 @@ public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
     public var hashed: Bool
 
     public init(
+        id: String,
         host: String,
         port: Int,
         algorithm: String,
@@ -310,6 +312,7 @@ public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
         scope: String? = nil,
         hashed: Bool = false
     ) {
+        self.id = id
         self.host = host
         self.port = port
         self.algorithm = algorithm
@@ -323,6 +326,7 @@ public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
         self.host = try c.decode(String.self, forKey: .host)
         self.port = try c.decode(Int.self, forKey: .port)
         self.algorithm = try c.decode(String.self, forKey: .algorithm)
@@ -336,6 +340,7 @@ public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
         try c.encode(host, forKey: .host)
         try c.encode(port, forKey: .port)
         try c.encode(algorithm, forKey: .algorithm)
@@ -348,7 +353,7 @@ public struct AirTTYTrustEntry: Codable, Hashable, Sendable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case host, port, algorithm, fingerprintSHA256, publicKey, source, addedAt, scope, hashed
+        case id, host, port, algorithm, fingerprintSHA256, publicKey, source, addedAt, scope, hashed
     }
 }
 

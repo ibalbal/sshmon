@@ -297,8 +297,6 @@ extension ServerDefinition {
                 pool.append(jumpHost)
             }
             resolvedChain = (try? SSHJumpChannel.resolveChain(leafID: jumpID, channels: pool)) ?? []
-        } else if let jumpHost {
-            resolvedChain = [jumpHost]
         } else {
             resolvedChain = []
         }

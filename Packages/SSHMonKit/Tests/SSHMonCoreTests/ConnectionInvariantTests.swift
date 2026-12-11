@@ -247,7 +247,7 @@ final class ConnectionInvariantTests: XCTestCase {
         )
         assertDecodingError(
             AirTTYTrustEntry.self,
-            json: #"{"host":"192.0.2.10","port":22,"algorithm":"ssh-ed25519","fingerprintSHA256":"SHA256:example","publicKey":"ssh-ed25519 AAAA","source":"app","addedAt":"2026-12-08T00:00:00Z","hashed":null}"#
+            json: #"{"id":"0123456789abcdef","host":"192.0.2.10","port":22,"algorithm":"ssh-ed25519","fingerprintSHA256":"SHA256:example","publicKey":"ssh-ed25519 AAAA","source":"app","addedAt":"2026-12-08T00:00:00Z","hashed":null}"#
         )
     }
 
@@ -402,6 +402,8 @@ final class ConnectionInvariantTests: XCTestCase {
     func testSection8TrustPreferencesCWDAndEvictInvariants() throws {
         let trustEntries = try decodeFixture([AirTTYTrustEntry].self, named: "trust.get.response.json")
         XCTAssertEqual(trustEntries.count, 4)
+        XCTAssertEqual(Set(trustEntries.map(\.id)).count, 4)
+        XCTAssertTrue(trustEntries.allSatisfy { $0.id.count == 16 && $0.id.allSatisfy(\.isHexDigit) })
         XCTAssertEqual(Set(trustEntries.map(\.source)), [.app, .user])
         XCTAssertTrue(trustEntries.contains { $0.scope == "jump: bastion.example.com:22" })
         let hashedEntries = trustEntries.filter { $0.host == "(hashed)" }

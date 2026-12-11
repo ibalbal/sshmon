@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 import SSHMonShared
 
@@ -47,7 +46,6 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     public var allowsAuthenticationInteraction: Bool
     public var connectionTimeoutSeconds: Int
     public var jumpChannelID: UUID?
-    public var jumpHost: SSHJumpChannel?
     /// Ordered multi-hop bastion chain (outermost hop -> innermost hop).
     public var jumpChain: [SSHJumpChannel]
     public var peerNodeID: String?
@@ -68,27 +66,12 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
     /// Runtime-only pool lane (`"interactive"` or `"bulk"` for SFTP isolation).
     public var poolLane: String?
     public var preferredLocale: String?
+    public var jumpUsesSavedCredentials: Bool?
     /// Runtime-only in-memory overrides; deliberately excluded from Codable encoding.
     public var passwordOverride: String?
     public var privateKeyPEMOverride: String?
     public var passphraseOverride: String?
     public var certificatePEMOverride: String?
-    // Runtime-only, constructed from an authenticated, app-owned jump master.
-    public var jumpUsesSavedCredentials: Bool?
-    public var knownHostsPath: String?
-    package var jumpProxyCommand: String?
-
-    /// Ordered outermost-to-innermost jump chain, normalizing legacy single-hop `jumpHost` and multi-hop `jumpChain`.
-    public var effectiveJumpChain: [SSHJumpChannel] {
-        if !jumpChain.isEmpty {
-            return jumpChain
-        }
-        if let jumpHost {
-            return [jumpHost]
-        }
-        return []
-    }
-
     /// SSH to the peer Mac's own Remote Login through the `HOST_SSH` Mesh tunnel.
     public var usesPeerHostSSH: Bool {
         peerRouteMode == .hostSSH && !(peerNodeID?.isEmpty ?? true)
@@ -129,8 +112,6 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.connectionTimeoutSeconds = connectionTimeoutSeconds
         self.jumpChain = jumpChain
         self.jumpChannelID = jumpChain.last?.id
-        self.jumpHost = jumpChain.last
-        self.jumpProxyCommand = nil
         self.peerNodeID = peerNodeID; self.meshControlSocket = meshControlSocket; self.netdURL = netdURL
         self.enginePreference = enginePreference
         self.portForwards = portForwards
@@ -146,13 +127,13 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         self.privateKeyPEMOverride = privateKeyPEMOverride
         self.passphraseOverride = passphraseOverride
         self.certificatePEMOverride = certificatePEMOverride
-        self.jumpUsesSavedCredentials = nil; self.knownHostsPath = nil
+        self.jumpUsesSavedCredentials = nil
     }
 
     enum CodingKeys: CodingKey {
         case identifier, host, username, port, authentication, identityFile, identityFiles, certificatePath, identityAgent
         case useSavedCredentials, usesSSHConfig, allowsAuthenticationInteraction, connectionTimeoutSeconds
-        case jumpChannelID, jumpHost, jumpChain, peerNodeID, enginePreference, portForwards
+        case jumpChannelID, jumpChain, peerNodeID, enginePreference, portForwards
         case privateKeyBookmarkBase64, certificateBookmarkBase64, identityID, peerRouteMode
         case persistentSessionMode, persistentSessionName
     }
@@ -176,7 +157,6 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         let timeout = try c.decodeIfPresent(Int.self, forKey: .connectionTimeoutSeconds) ?? 30
         connectionTimeoutSeconds = (5...300).contains(timeout) ? timeout : 30
         jumpChannelID = try c.decodeIfPresent(UUID.self, forKey: .jumpChannelID)
-        jumpHost = try c.decodeIfPresent(SSHJumpChannel.self, forKey: .jumpHost)
         jumpChain = try c.decodeIfPresent([SSHJumpChannel].self, forKey: .jumpChain) ?? []
         peerNodeID = try c.decodeIfPresent(String.self, forKey: .peerNodeID)
         peerRouteMode = try c.decodeIfPresent(MeshPeerRouteMode.self, forKey: .peerRouteMode) ?? .subnet
@@ -194,7 +174,7 @@ public struct SSHConnectionConfiguration: Codable, Equatable, Sendable {
         meshControlSocket = nil; netdURL = nil
         poolLane = nil; preferredLocale = nil
         passwordOverride = nil; privateKeyPEMOverride = nil; passphraseOverride = nil; certificatePEMOverride = nil
-        jumpProxyCommand = nil; jumpUsesSavedCredentials = nil; knownHostsPath = nil
+        jumpUsesSavedCredentials = nil
     }
 }
 
@@ -215,7 +195,7 @@ public enum SSHConfigurationValidator {
     }
 
     package static func validateJumpRoute(_ value: SSHConnectionConfiguration) throws {
-        let hops = value.effectiveJumpChain
+        let hops = value.jumpChain
         if let id = value.jumpChannelID {
             guard let leaf = hops.last, leaf.id == id else {
                 throw SSHError.invalidConfiguration("跳板通道不存在，请重新选择通道。")
@@ -282,24 +262,4 @@ public enum SSHConfigurationValidator {
         }
     }
 
-    public static func hostKeyAlias(_ value: SSHConnectionConfiguration) -> String? {
-        let hops = value.effectiveJumpChain
-        var components: [String] = []
-        if let peerNodeID = value.peerNodeID {
-            components.append(value.usesPeerHostSSH ? "mesh-host-ssh:" + peerNodeID : "peer:" + peerNodeID)
-        }
-        if !hops.isEmpty {
-            components.append("jumps:" + hops.map(\.id.uuidString).joined(separator: "->"))
-        } else if let jumpID = value.jumpChannelID {
-            components.append("jump:\(jumpID.uuidString)")
-        } else if case .jump = value.credentialRef {
-            components.append("jump")
-        }
-        guard !components.isEmpty else {
-            return nil
-        }
-        components.append(contentsOf: [value.identifier, value.host, String(value.port ?? 22)])
-        let scope = components.joined(separator: "\0")
-        return "sshmon-" + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
 }

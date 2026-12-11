@@ -11,8 +11,8 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 77)
-        XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 61)
+        XCTAssertEqual(typedEntries.count, 78)
+        XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 62)
 
         for entry in typedEntries {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)

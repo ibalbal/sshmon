@@ -64,7 +64,7 @@ extension SSHConnectionConfiguration {
         if usesSSH {
             try SSHConfigurationValidator.validateJumpRoute(self)
         }
-        let hops = usesSSH ? effectiveJumpChain : []
+        let hops = usesSSH ? jumpChain : []
         let peerID = local ? nil : (directPeerID ?? peerNodeID)
         let peerService: AirTTYPeerService? = peerID.map { _ in
             if directPeerID != nil { return .peer }
@@ -72,7 +72,7 @@ extension SSHConnectionConfiguration {
         }
         let alias = usesSSH && usesSSHConfig && peerID == nil && hops.isEmpty ? host : nil
         let credentials = usesSSH ? resolveCredentials(self) : AirTTYConnectionCredentials()
-        let jumpChain = hops.map { hop in
+        let wireJumpChain = hops.map { hop in
             let configuration = hop.configuration(useSavedCredentials: jumpUsesSavedCredentials ?? useSavedCredentials)
             let credentials = resolveCredentials(configuration)
             return AirTTYJumpConfig(
@@ -115,7 +115,7 @@ extension SSHConnectionConfiguration {
             peerNodeID: peerID,
             peerService: peerService,
             sshConfigAlias: alias,
-            jumpChain: jumpChain.isEmpty ? nil : jumpChain,
+            jumpChain: wireJumpChain.isEmpty ? nil : wireJumpChain,
             preferredLocale: usesSSH ? preferredLocale : nil,
             persistentSessionMode: persistent?.mode.rawValue,
             persistentSessionName: persistent?.name,

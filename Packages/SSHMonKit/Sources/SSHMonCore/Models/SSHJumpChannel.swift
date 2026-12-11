@@ -187,9 +187,7 @@ public struct SSHJumpChannel: Identifiable, Codable, Equatable, Sendable {
             identityProfile: resolvedIdentity,
             jumpChain: upstreamChain
         )
-        cfg.jumpChannelID = upstreamChain.last?.id
         cfg.credentialRef = .jump(id)
-        cfg.jumpHost = upstreamChain.last
         return cfg
     }
 

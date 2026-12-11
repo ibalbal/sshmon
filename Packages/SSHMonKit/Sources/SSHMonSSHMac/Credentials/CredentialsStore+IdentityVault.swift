@@ -71,12 +71,17 @@ public extension CredentialsStoring {
         try delete(reference: CredentialsStore.jumpPrivateKeyReference(for: channelID))
     }
 
-    func saveConfigurationPassphrase(_ passphrase: String, for configuration: SSHConnectionConfiguration) throws {
-        let ref = SSHCredentialReference.make(
-            configuration,
-            prompt: AirTTYConnectionCredentials.canonicalPassphrasePrompt(for: configuration)
-        )
-        try save(passphrase, reference: ref)
+    func save(passphrase: String, for reference: AirTTYCredentialRef) throws {
+        try save(passphrase, reference: reference.passphraseAccount)
+    }
+
+    func readPassphrase(for reference: AirTTYCredentialRef) throws -> String? {
+        try read(reference: reference.passphraseAccount)
+    }
+
+    func deleteSavedCredentials(for reference: AirTTYCredentialRef) throws {
+        try deletePassword(for: reference)
+        try delete(reference: reference.passphraseAccount)
     }
 }
 

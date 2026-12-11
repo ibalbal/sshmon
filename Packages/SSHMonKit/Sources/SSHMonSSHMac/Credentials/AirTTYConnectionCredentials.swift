@@ -1,8 +1,11 @@
 #if os(macOS)
 import Foundation
+import os
 import SSHMonCore
 
 extension AirTTYConnectionCredentials {
+    private static let credentialLog = Logger(subsystem: "com.airtty", category: "credentials")
+
     public static func resolve(
         configuration: SSHConnectionConfiguration,
         credentialStore: (any CredentialsStoring)?
@@ -91,12 +94,7 @@ extension AirTTYConnectionCredentials {
         if let override = configuration.passphraseOverride, !override.isEmpty {
             resolvedPassphrase = override
         } else if configuration.useSavedCredentials, let store = credentialStore {
-            resolvedPassphrase = Self.readSavedPassphrase(
-                for: configuration,
-                rawKeyPath: configuration.identityFile,
-                expandedKeyPath: expandedKeyPath,
-                from: store
-            )
+            resolvedPassphrase = Self.readSavedPassphrase(for: configuration, from: store)
         } else {
             resolvedPassphrase = nil
         }
@@ -195,79 +193,44 @@ extension AirTTYConnectionCredentials {
         return NSString(string: raw).expandingTildeInPath
     }
 
-    static func canonicalPasswordPrompt(for configuration: SSHConnectionConfiguration) -> String {
-        let user = configuration.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !user.isEmpty && !configuration.host.isEmpty {
-            return "\(user)@\(configuration.host)'s password: "
-        }
-        return "native:password"
-    }
-
-    static func canonicalPassphrasePrompt(for configuration: SSHConnectionConfiguration, keyPath: String? = nil) -> String {
-        if let expanded = expandedKeyPath(keyPath ?? configuration.identityFile) {
-            return "Enter passphrase for key '\(expanded)': "
-        }
-        return "native:passphrase"
-    }
-
     static func readSavedPassword(
         for configuration: SSHConnectionConfiguration,
         from store: any CredentialsStoring
     ) -> String? {
-        if let reference = configuration.credentialRef {
-            do {
-                if let saved = try store.readPassword(for: reference), !saved.isEmpty { return saved }
-            } catch {
-                // Let the broker ask for the password if Keychain access was denied.
-            }
+        if let reference = configuration.credentialRef,
+           let saved = readKeychainSecret({ try store.readPassword(for: reference) }) {
+            return saved
         }
         if let identityID = configuration.identityID,
-           let shared = try? store.readIdentityPassword(for: identityID),
-           !shared.isEmpty {
+           let shared = readKeychainSecret({ try store.readIdentityPassword(for: identityID) }) {
             return shared
-        }
-        // Standalone SSH consumers can use a configuration with no saved App owner.
-        guard configuration.credentialRef == nil else { return nil }
-        var prompts = [canonicalPasswordPrompt(for: configuration)]
-        if let user = configuration.username, !user.isEmpty, !configuration.host.isEmpty {
-            prompts.append("(\(user)@\(configuration.host)) Password: ")
-        }
-        prompts.append("native:password")
-        for prompt in prompts {
-            let ref = SSHCredentialReference.make(configuration, prompt: prompt)
-            if let value = try? store.read(reference: ref), !value.isEmpty {
-                return value
-            }
         }
         return nil
     }
 
     static func readSavedPassphrase(
         for configuration: SSHConnectionConfiguration,
-        rawKeyPath: String?,
-        expandedKeyPath: String?,
         from store: any CredentialsStoring
     ) -> String? {
         if let identityID = configuration.identityID,
-           let shared = try? store.readIdentityPassphrase(for: identityID),
-           !shared.isEmpty {
+           let shared = readKeychainSecret({ try store.readIdentityPassphrase(for: identityID) }) {
             return shared
         }
-        var prompts: [String] = []
-        if let expandedKeyPath {
-            prompts.append("Enter passphrase for key '\(expandedKeyPath)': ")
-        }
-        if let rawKeyPath, !rawKeyPath.isEmpty, rawKeyPath != expandedKeyPath {
-            prompts.append("Enter passphrase for key '\(rawKeyPath)': ")
-        }
-        prompts.append("native:passphrase")
-        for prompt in prompts {
-            let ref = SSHCredentialReference.make(configuration, prompt: prompt)
-            if let value = try? store.read(reference: ref), !value.isEmpty {
-                return value
-            }
+        if let reference = configuration.credentialRef,
+           let saved = readKeychainSecret({ try store.readPassphrase(for: reference) }) {
+            return saved
         }
         return nil
+    }
+
+    private static func readKeychainSecret(_ read: () throws -> String?) -> String? {
+        do {
+            guard let secret = try read(), !secret.isEmpty else { return nil }
+            return secret
+        } catch {
+            credentialLog.warning("Could not read a saved SSH credential: \(error.localizedDescription, privacy: .private)")
+            return nil
+        }
     }
 }
 #endif

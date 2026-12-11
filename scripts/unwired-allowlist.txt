@@ -20,9 +20,6 @@ App/macOS/Workbench/Quota/QuotaFooterSlotView.swift:onOpenAutonomySettings  # P3
 App/macOS/Workbench/Quota/QuotaPopoverView.swift:onOpenAutonomySettings  # P3/P5: pass-through only (never supplied by caller); wire to Settings or remove
 App/macOS/Workbench/Quota/QuotaPopoverView.swift:onCopyClaudeSetupCommand  # P3: wire to Go Adapter setup command or delete when quota popover is refactored
 
-# --- Connection & Daemon layer (converged in Phase 1) ---
-App/macOS/Mesh/MeshDaemonController.swift:onPendingDaemonUpgrade  # P1: never assigned in prod (test-only in MacDaemonLifecycleTests); wire upgrade prompt or delete in DaemonConnectionService
-
 # --- Terminal layer & legacy test seams (converged in Phase 2 / Phase 5) ---
 App/macOS/Terminal/TerminalView/SSHShellView.swift:onLiveResizeDimensionsChanged  # P2: never assigned in prod (test-only in ITermResizeAndSmoothScrollTests); wire HUD overlay or remove during Metal renderer refactor
 App/macOS/Terminal/TerminalView/SSHShellView.swift:onPtyWindowSizeAppliedForTesting  # P2: test-only seam on SSHShellView; replace with protocol spy in TerminalSessionCore

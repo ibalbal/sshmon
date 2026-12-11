@@ -57,15 +57,17 @@ final class IdentityVaultResolutionTests: XCTestCase {
             identityID: serverKeyID
         )
         let cfgA = serverDefaultUser.sshConfiguration(jumpHost: jump)
-        let payloadA = NativeSSHConnectionPayload.from(configuration: cfgA, credentialStore: store)
+        let payloadA = try cfgA.connectionTarget {
+            AirTTYConnectionCredentials.resolve(configuration: $0, credentialStore: store)
+        }
         XCTAssertEqual(payloadA.username, "ubuntu")
         XCTAssertEqual(payloadA.authMethod, "privateKey")
         XCTAssertNil(payloadA.privateKeyPath)
         XCTAssertTrue(payloadA.privateKeyPEM?.contains("IDENTITY_PEM") == true)
         XCTAssertEqual(payloadA.passphrase, "identity-passphrase-789")
-        XCTAssertEqual(payloadA.jump?.username, "relay")
-        XCTAssertEqual(payloadA.jump?.authMethod, "password")
-        XCTAssertEqual(payloadA.jump?.password, "bastion-password-456")
+        XCTAssertEqual(payloadA.jumpChain?.first?.username, "relay")
+        XCTAssertEqual(payloadA.jumpChain?.first?.authMethod, "password")
+        XCTAssertEqual(payloadA.jumpChain?.first?.password, "bastion-password-456")
 
         // Server B overrides username ("ec2-user") while reusing the exact same SSH key identity
         let serverOverrideUser = ServerDefinition(
@@ -78,61 +80,42 @@ final class IdentityVaultResolutionTests: XCTestCase {
             identityID: serverKeyID
         )
         let cfgB = serverOverrideUser.sshConfiguration()
-        let payloadB = NativeSSHConnectionPayload.from(configuration: cfgB, credentialStore: store)
+        let payloadB = try cfgB.connectionTarget {
+            AirTTYConnectionCredentials.resolve(configuration: $0, credentialStore: store)
+        }
         XCTAssertEqual(payloadB.username, "ec2-user")
         XCTAssertEqual(payloadB.authMethod, "privateKey")
         XCTAssertTrue(payloadB.privateKeyPEM?.contains("IDENTITY_PEM") == true)
     }
 
-    func testSSHAuthenticationBrokerUsesIdentityPasswordAndFallsBackToLegacyReferenceWhenNil() throws {
+    func testStandalonePassphraseIsOwnedAndRemovedWithOtherSavedCredentials() throws {
         let store = InMemoryIdentityTestStore()
-        let identityID = UUID()
-        let pwIdentity = SSHIdentityProfile(
-            id: identityID,
-            name: "Shared Root",
-            username: "root",
-            authentication: .password,
-            hasSavedPassword: true
-        )
-        SSHIdentityRegistry.shared.replaceAll([pwIdentity])
-        try store.saveIdentityPassword("shared-root-secret", for: identityID)
+        let server = ServerDefinition(host: "host.example", privateKeyPath: "/tmp/test-key")
+        let jump = SSHJumpChannel(host: "host.example", username: "relay", identityFile: "/tmp/test-key")
+        let serverRef = AirTTYCredentialRef.server(server.id)
+        let jumpRef = AirTTYCredentialRef.jump(jump.id)
 
-        let serverWithIdentity = ServerDefinition(
-            host: "10.0.2.10",
-            port: 22,
-            username: "",
-            authentication: .password,
-            usesSSHConfig: false,
-            identityID: identityID
+        try store.save(password: "server-password", for: serverRef)
+        try store.save(passphrase: "server-passphrase", for: serverRef)
+        try store.save(passphrase: "jump-passphrase", for: jumpRef)
+        XCTAssertEqual(
+            AirTTYConnectionCredentials.resolve(configuration: server.sshConfiguration(), credentialStore: store).passphrase,
+            "server-passphrase"
         )
-        let brokerWithIdentity = SSHAuthenticationBroker(
-            configuration: serverWithIdentity.sshConfiguration(),
-            store: store,
-            interaction: { _ in .cancel }
+        XCTAssertEqual(
+            AirTTYConnectionCredentials.resolve(configuration: jump.configuration(), credentialStore: store).passphrase,
+            "jump-passphrase"
         )
-        let reply1 = brokerWithIdentity.handle(.init(token: "t1", prompt: "root@10.0.2.10's password: ", hint: nil))
-        XCTAssertEqual(reply1.value, "shared-root-secret")
+        XCTAssertNil(AirTTYConnectionCredentials.resolve(
+            configuration: server.sshConfiguration(useSavedCredentials: false), credentialStore: store
+        ).passphrase)
 
-        // Legacy server without identityID continues to read v2:<sha256> reference untouched
-        let legacyServer = ServerDefinition(
-            host: "10.0.2.99",
-            port: 22,
-            username: "legacy",
-            authentication: .password,
-            usesSSHConfig: false
-        )
-        let legacyConfig = legacyServer.sshConfiguration()
-        let legacyRef = SSHCredentialReference.make(legacyConfig, prompt: "legacy@10.0.2.99's password: ")
-        try store.save("legacy-only-secret", reference: legacyRef)
-
-        let legacyBroker = SSHAuthenticationBroker(
-            configuration: legacyConfig,
-            store: store,
-            interaction: { _ in .cancel }
-        )
-        let replyLegacy = legacyBroker.handle(.init(token: "t2", prompt: "legacy@10.0.2.99's password: ", hint: nil))
-        XCTAssertEqual(replyLegacy.value, "legacy-only-secret")
+        try store.deleteSavedCredentials(for: serverRef)
+        XCTAssertNil(try store.readPassword(for: serverRef))
+        XCTAssertNil(try store.readPassphrase(for: serverRef))
+        XCTAssertEqual(try store.readPassphrase(for: jumpRef), "jump-passphrase")
     }
+
 }
 
 private final class InMemoryIdentityTestStore: CredentialsStoring, @unchecked Sendable {

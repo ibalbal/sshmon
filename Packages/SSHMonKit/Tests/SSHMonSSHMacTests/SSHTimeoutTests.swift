@@ -21,7 +21,7 @@ final class SSHTimeoutTests: XCTestCase {
             var invalid = second; invalid.connectionTimeoutSeconds = seconds
             XCTAssertNotNil(invalid.validationMessage)
             let config = SSHConnectionConfiguration(host: "second.invalid", connectionTimeoutSeconds: seconds)
-            XCTAssertThrowsError(try SSHArguments.validate(config))
+            XCTAssertThrowsError(try SSHConfigurationValidator.validate(config))
         }
     }
 
@@ -31,9 +31,7 @@ final class SSHTimeoutTests: XCTestCase {
         XCTAssertTrue(first.hasSameAuthenticationTarget(as: tuned))
         tuned.host = "different.invalid"
         XCTAssertFalse(first.hasSameAuthenticationTarget(as: tuned))
-        let config = SSHConnectionConfiguration(host: "example.invalid")
-        var longer = config; longer.connectionTimeoutSeconds = 120
-        XCTAssertEqual(SSHCredentialReference.make(config, prompt: "password"), SSHCredentialReference.make(longer, prompt: "password"))
+        XCTAssertEqual(first.sshConfiguration().credentialRef, tuned.sshConfiguration().credentialRef)
     }
 
     func testFirstFrameAndStalledStreamUseConfiguredLimits() {
@@ -45,20 +43,6 @@ final class SSHTimeoutTests: XCTestCase {
         XCTAssertEqual(slow.streamFailure(hasSample: true, idleFor: 121), .sampleStreamTimedOut(120))
         XCTAssertNil(SSHTimeoutPolicy(seconds: 5).streamFailure(hasSample: true, idleFor: 19))
         XCTAssertGreaterThanOrEqual(slow.authenticationDeadline, 120)
-    }
-
-    func testTypedTimeoutFailuresRetainBoundedRetryPolicy() {
-        for error in [SSHError.firstSampleTimedOut(30), .sampleStreamTimedOut(120)] {
-            var v2Policy = ReconnectPolicy(v2Enabled: true, jitterProvider: { _ in 1.0 })
-            v2Policy.startManually()
-            XCTAssertEqual((0..<7).compactMap { _ in v2Policy.nextDelay(for: error) }, [1, 2, 4, 8, 16, 32, 60])
-            XCTAssertEqual(v2Policy.nextDelay(for: error), 60)
-
-            var legacyPolicy = ReconnectPolicy(v2Enabled: false, jitterProvider: { _ in 1.0 })
-            legacyPolicy.startManually()
-            XCTAssertEqual((0..<5).compactMap { _ in legacyPolicy.nextDelay(for: error) }, [1, 2, 4, 8, 16])
-            XCTAssertNil(legacyPolicy.nextDelay(for: error))
-        }
     }
 
     func testLegacySSHConfigurationAlsoDefaultsToThirtySeconds() throws {

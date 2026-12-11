@@ -368,9 +368,9 @@ final class FakeConnectionServiceTests: XCTestCase {
     func testFakeTrustServiceReplaceScopedUserAndHashedEntries() async throws {
         let service = FakeConnectionService()
         XCTAssertTrue((service.trust as? FakeTrustService) === service.fakeTrust)
-        let userEntry = AirTTYTrustEntry(host: "198.51.100.20", port: 22, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:user", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestUserKey", source: .user, addedAt: Self.fixedDate, scope: "via bastion-1", hashed: false)
-        let hashedApp = AirTTYTrustEntry(host: "(hashed)", port: 22, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:hashed", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestHashedKey", source: .app, addedAt: Self.fixedDate, scope: "mesh:peer-node-1", hashed: true)
-        let scopedApp = AirTTYTrustEntry(host: "192.0.2.30", port: 2222, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:scoped", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestScopedKey", source: .app, addedAt: Self.fixedDate, scope: "jump:0", hashed: false)
+        let userEntry = AirTTYTrustEntry(id: "0000000000000001", host: "198.51.100.20", port: 22, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:user", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestUserKey", source: .user, addedAt: Self.fixedDate, scope: "via bastion-1", hashed: false)
+        let hashedApp = AirTTYTrustEntry(id: "0000000000000002", host: "(hashed)", port: 22, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:hashed", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestHashedKey", source: .app, addedAt: Self.fixedDate, scope: "mesh:peer-node-1", hashed: true)
+        let scopedApp = AirTTYTrustEntry(id: "0000000000000003", host: "192.0.2.30", port: 2222, algorithm: "ssh-ed25519", fingerprintSHA256: "SHA256:scoped", publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestScopedKey", source: .app, addedAt: Self.fixedDate, scope: "jump:0", hashed: false)
         let trust = FakeTrustService(entries: [userEntry, hashedApp, scopedApp])
         try await eq(trust.list(), [userEntry, hashedApp, scopedApp])
 
@@ -386,7 +386,15 @@ final class FakeConnectionServiceTests: XCTestCase {
 
         let directTarget = AirTTYTarget(serverID: "direct", host: "203.0.113.10")
         try await trust.reset(target: directTarget)
-        try await trust.reset(target: AirTTYTarget(serverID: "scoped", host: "192.0.2.30", port: 2222))
+        try await trust.remove(id: scopedApp.id)
+        await assertThrowsConnError(code: .invalidRequest, stage: nil) {
+            try await trust.remove(id: scopedApp.id)
+        }
+        for entry in [userEntry, hashedApp] {
+            await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
+                try await trust.remove(id: entry.id)
+            }
+        }
         await assertThrowsConnError(code: .trustReadOnly, stage: .hostIdentity) {
             try await trust.reset(target: AirTTYTarget(serverID: "user", host: "198.51.100.20"))
         }

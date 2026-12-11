@@ -1,4 +1,5 @@
 #if DEBUG
+import CryptoKit
 import Foundation
 
 // MARK: - Fake Stream Handles
@@ -159,8 +160,11 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
                 )
             }
             let algorithm = publicKey.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? "ssh-ed25519"
+            let name = host.hasPrefix("airtty-scope-") || port == 22 ? host : "[\(host)]:\(port)"
+            let identity = ["app", name, algorithm, publicKey].joined(separator: "\0")
+            let id = SHA256.hash(data: Data(identity.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
             let entry = AirTTYTrustEntry(
-                host: host, port: port, algorithm: algorithm,
+                id: id, host: host, port: port, algorithm: algorithm,
                 fingerprintSHA256: "SHA256:fake-\(host)-\(port)",
                 publicKey: publicKey, source: .app, addedAt: now()
             )
@@ -184,6 +188,22 @@ public final class FakeTrustService: TrustService, @unchecked Sendable {
                 )
             }
             entries.removeAll { $0.host == host && $0.port == port && $0.source == .app && !$0.hashed }
+        }
+    }
+
+    public func remove(id: String) async throws {
+        try lock.airttySync {
+            if let error = airttyPopFirst(&errors) { throw error }
+            guard let entry = entries.first(where: { $0.id == id }) else {
+                throw AirTTYConnError(code: .invalidRequest, message: "条目不存在", retryable: false)
+            }
+            guard entry.source == .app, !entry.hashed else {
+                throw AirTTYConnError(
+                    code: .trustReadOnly, message: "Cannot delete a read-only known_hosts entry.",
+                    retryable: false, stage: .hostIdentity
+                )
+            }
+            entries.removeAll { $0.id == id }
         }
     }
 }

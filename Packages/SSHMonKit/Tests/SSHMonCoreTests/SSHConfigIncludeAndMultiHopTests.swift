@@ -134,11 +134,11 @@ final class SSHConfigIncludeAndMultiHopTests: XCTestCase {
 
         let sshCfg = meshAndJumpServer.sshConfiguration()
         XCTAssertEqual(sshCfg.peerNodeID, "connector-hk-01")
-        XCTAssertEqual(sshCfg.effectiveJumpChain.map(\.id), [hopA.id, hopB.id])
+        XCTAssertEqual(sshCfg.jumpChain.map(\.id), [hopA.id, hopB.id])
         XCTAssertNoThrow(try SSHConfigurationValidator.validate(sshCfg))
 
-        let alias = try XCTUnwrap(SSHConfigurationValidator.hostKeyAlias(sshCfg))
-        XCTAssertTrue(alias.hasPrefix("sshmon-"))
+        let target = try sshCfg.connectionTarget { _ in .init() }
+        XCTAssertEqual(target.jumpChain?.map(\.id), [hopA.id.uuidString.lowercased(), hopB.id.uuidString.lowercased()])
     }
 
     func testExplicitJumpRouteRequiresItsConfiguredUpstream() throws {
@@ -149,7 +149,7 @@ final class SSHConfigIncludeAndMultiHopTests: XCTestCase {
         )
         let unresolved = server.sshConfiguration(jumpHost: leaf)
         XCTAssertEqual(unresolved.jumpChannelID, leaf.id)
-        XCTAssertTrue(unresolved.effectiveJumpChain.isEmpty)
+        XCTAssertTrue(unresolved.jumpChain.isEmpty)
         XCTAssertThrowsError(try SSHConfigurationValidator.validate(unresolved))
 
         let partial = server.sshConfiguration(jumpChain: [leaf])

@@ -162,9 +162,9 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 89
-    static let expectedRootGoldenCount = 73
-    static let expectedNullPlaceholderCount = 12
+    static let expectedGoldenCount = 92
+    static let expectedRootGoldenCount = 76
+    static let expectedNullPlaceholderCount = 14
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
 
     /// Contract fixture root resolved from `#filePath` (directly reads `mesh/conn/testdata/contract`, no copies).
@@ -228,6 +228,7 @@ enum ConnectionContractHarness {
             .arrayOfObjects("trust.get.response.json", element: AirTTYTrustEntry.self),
             .object("trust.post.request.json", as: AirTTYTrustAcceptRequest.self),
             .object("trust.delete.request.json", as: AirTTYTrustDeleteRequest.self),
+            .object("trust.remove.not-found.response.json", as: AirTTYConnError.self),
             .object("environment.request.json", as: AirTTYEnvironmentRequest.self),
             .object("preferences.get.response.json", as: AirTTYConnectionPreferences.self),
             .object("preferences.get.ios.response.json", as: AirTTYConnectionPreferences.self),
@@ -273,6 +274,8 @@ enum ConnectionContractHarness {
             .nullPlaceholder("trust.get.request.json"),
             .nullPlaceholder("trust.post.response.json"),
             .nullPlaceholder("trust.delete.response.json"),
+            .nullPlaceholder("trust.remove.request.json"),
+            .nullPlaceholder("trust.remove.response.json"),
             .nullPlaceholder("environment.response.json"),
             .nullPlaceholder("preferences.get.request.json"),
             .nullPlaceholder("sessions.close.request.json"),

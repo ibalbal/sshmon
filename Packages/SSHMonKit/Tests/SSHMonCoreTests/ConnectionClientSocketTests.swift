@@ -56,6 +56,19 @@ final class ConnectionClientSocketTests: XCTestCase {
         await server.stop()
     }
 
+    func testTrustRemovalSendsEntryIDWithoutRequestBody() async throws {
+        let server = ConnectionSocketScript()
+        let entries = try ConnectionContractHarness.loadContractFixture(named: "trust.get.response.json")
+        let entryID = try XCTUnwrap(AirTTYConnectionJSON.makeDecoder().decode([AirTTYTrustEntry].self, from: entries).first?.id)
+        let path = "DELETE /v1/conn/trust/\(entryID)"
+        await server.enqueue(path, .response(status: "204 No Content", body: Data()))
+        let client = ConnectionClient(transport: server)
+        try await client.trust.remove(id: entryID)
+        let request = try await server.request(path)
+        XCTAssertTrue(request.body.isEmpty)
+        await server.stop()
+    }
+
     func testPTYSocketsClassifyConnectionFailuresBeforeUpgrade() async throws {
         let cases: [(AirTTYSocketError, AirTTYConnectionErrorCode, String, Bool)] = [
             (.unavailable, .daemonUnavailable, "Connection service unavailable", true),
