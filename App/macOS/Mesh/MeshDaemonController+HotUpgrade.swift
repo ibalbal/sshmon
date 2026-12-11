@@ -137,10 +137,10 @@ extension MeshDaemonController {
     func restartNowForPendingUpgrade() async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         let startGeneration = upgradeCompletionGeneration
-        let hadPending = pendingDaemonUpgrade != nil
         return await runExclusiveLifecycleOperation { [self] in
             guard !isShuttingDown else { return false }
-            if hadPending && upgradeCompletionGeneration != startGeneration && pendingDaemonUpgrade == nil {
+            // The in-flight restart clears pending before it awaits daemon exit.
+            if upgradeCompletionGeneration != startGeneration && pendingDaemonUpgrade == nil {
                 return lastUpgradeSucceeded
             }
             let targetPID = pendingDaemonUpgrade?.runningPID ?? status.pid
@@ -149,7 +149,7 @@ extension MeshDaemonController {
             if usesInProcessEngine {
                 succeeded = await performEnsureDaemonRunningIfNeeded(silent: true)
             } else {
-                await stopExistingDaemonForUpgrade(reportedPID: targetPID)
+                guard await stopExistingDaemonForUpgrade(reportedPID: targetPID) else { return false }
                 succeeded = await performEnsureDaemonRunningIfNeeded(silent: false)
             }
             lastUpgradeSucceeded = succeeded
@@ -204,7 +204,7 @@ extension MeshDaemonController {
             }
             // Always re-query fresh daemon status before killing a running daemon so a
             // stale poll snapshot can never interrupt a newly started PTY session.
-            if let fresh = try? await client.status(timeout: 1.2) {
+            if case .success(let fresh) = await probeDaemonStatus(timeout: 1.2) {
                 guard !isShuttingDown else { return false }
                 if fresh.activePTYCount > 0 {
                     current.activePTYCount = fresh.activePTYCount
@@ -221,7 +221,7 @@ extension MeshDaemonController {
                 if usesInProcessEngine {
                     succeeded = await performEnsureDaemonRunningIfNeeded(silent: true)
                 } else {
-                    await stopExistingDaemonForUpgrade(reportedPID: targetPID)
+                    guard await stopExistingDaemonForUpgrade(reportedPID: targetPID) else { return false }
                     succeeded = await performEnsureDaemonRunningIfNeeded(silent: false)
                 }
                 lastUpgradeSucceeded = succeeded

@@ -404,7 +404,7 @@ final class AppModel {
         presenter.cancelAll()
         for connection in connections.values { await connection.shutdown() }
         presenter.cancelAll()
-        meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
+        await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
     }
 }

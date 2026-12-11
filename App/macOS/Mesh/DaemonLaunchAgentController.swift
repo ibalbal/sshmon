@@ -42,6 +42,7 @@ protocol DaemonLaunchAgentServicing: Sendable {
     var isPlistBundled: Bool { get }
     func currentStatus() -> DaemonLaunchAgentStatus
     func register() throws
+    func startRegistered() async throws
     func unregister() async throws
 }
 
@@ -87,12 +88,50 @@ struct SystemDaemonLaunchAgentService: DaemonLaunchAgentServicing {
         #endif
     }
 
+    func startRegistered() async throws {
+        #if SSHMON_MAS
+        throw POSIXError(.ENOTSUP)
+        #else
+        let label = (plistName as NSString).deletingPathExtension
+        let process = Process()
+        let (events, exit) = AsyncStream<Int32>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        // With no -k, kickstart can start a stopped, loaded agent without
+        // interrupting a running instance and its terminal sessions.
+        process.arguments = ["kickstart", "gui/\(getuid())/\(label)"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { completed in
+            exit.yield(completed.terminationStatus)
+            exit.finish()
+        }
+        try Task.checkCancellation()
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+
+        var iterator = events.makeAsyncIterator()
+        guard let code = await iterator.next() else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard code == 0 else { throw AirTTYLaunchAgentStartError.exitCode(code) }
+        #endif
+    }
+
     func unregister() async throws {
         #if SSHMON_MAS
         return
         #else
         try await SMAppService.agent(plistName: plistName).unregister()
         #endif
+    }
+}
+
+private enum AirTTYLaunchAgentStartError: LocalizedError {
+    case exitCode(Int32)
+
+    var errorDescription: String? {
+        switch self {
+        case .exitCode(let code): "无法启动 LaunchAgent（launchctl 退出码 \(code)）"
+        }
     }
 }
 
@@ -153,6 +192,22 @@ final class DaemonLaunchAgentController {
         #endif
     }
 
+    func requestStartIfBundled() async -> Bool {
+        guard !Task.isCancelled, isPlistBundled else { return false }
+        if refreshStatus() != .enabled {
+            // New registration starts the bundled agent via RunAtLoad.
+            return ensureRegisteredIfBundled() == .enabled
+        }
+        do {
+            try await service.startRegistered()
+            lastError = nil
+            return true
+        } catch {
+            if !Task.isCancelled { lastError = error.localizedDescription }
+            return false
+        }
+    }
+
     func unregister() async {
         #if SSHMON_MAS
         status = .unsupportedInSandbox
@@ -169,70 +224,6 @@ final class DaemonLaunchAgentController {
 
     func recordLaunchMode(_ mode: DaemonLaunchMode) {
         lastLaunchMode = mode
-    }
-}
-
-/// Tracks a `setsid`-detached child process without tying its lifetime to the GUI.
-/// Calling `detach()` cancels exit observation without signaling the child.
-final class SpawnedDaemonHandle: @unchecked Sendable {
-    let pid: pid_t
-    private let lock = NSLock()
-    private var cachedExitCode: Int32?
-    private var exitSource: (any DispatchSourceProcess)?
-
-    init(pid: pid_t) {
-        self.pid = pid
-        let source = DispatchSource.makeProcessSource(
-            identifier: pid,
-            eventMask: .exit,
-            queue: DispatchQueue.global(qos: .utility)
-        )
-        source.setEventHandler { [weak self] in
-            _ = self?.pollExitCode()
-        }
-        self.exitSource = source
-        source.resume()
-    }
-
-    var isRunning: Bool {
-        pollExitCode() == nil && Darwin.kill(pid, 0) == 0
-    }
-
-    var terminationStatus: Int32? {
-        pollExitCode()
-    }
-
-    @discardableResult
-    func pollExitCode() -> Int32? {
-        lock.withLock {
-            if let cachedExitCode { return cachedExitCode }
-            var rawStatus: Int32 = 0
-            let waited = Darwin.waitpid(pid, &rawStatus, WNOHANG)
-            if waited == pid {
-                let signalBits = rawStatus & 0x7f
-                let decoded = signalBits == 0 ? ((rawStatus >> 8) & 0xff) : (128 + signalBits)
-                cachedExitCode = decoded
-                exitSource?.cancel()
-                exitSource = nil
-                return decoded
-            }
-            if waited == -1 && errno == ECHILD {
-                exitSource?.cancel()
-                exitSource = nil
-            }
-            return nil
-        }
-    }
-
-    func detach() {
-        lock.withLock {
-            exitSource?.cancel()
-            exitSource = nil
-        }
-    }
-
-    deinit {
-        exitSource?.cancel()
     }
 }
 

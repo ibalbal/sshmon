@@ -23,7 +23,11 @@ extension MeshDaemonController {
         if addedCount > 0 || serverSyncState == .syncing {
             serverSyncState = .synced(addedCount: addedCount, totalRemoteCount: totalRemoteCount)
             syncFeedbackClearTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(3_200))
+                do {
+                    try await Task.sleep(for: .milliseconds(3_200))
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled, let self else { return }
                 if case .synced = self.serverSyncState {
                     self.serverSyncState = .idle
@@ -216,10 +220,15 @@ extension MeshDaemonController {
         let clamped = MeshSnapshotReportResponse.clampIntervalSeconds(seconds)
         let sleepFn = syncSleepHandler
         let sleeper = Task<Void, Never> {
-            if let sleepFn {
-                try? await sleepFn(clamped)
-            } else {
-                try? await Task.sleep(for: .seconds(clamped))
+            do {
+                if let sleepFn {
+                    try await sleepFn(clamped)
+                } else {
+                    try await Task.sleep(for: .seconds(clamped))
+                }
+            } catch {
+                // An immediate sync wakes this interval by cancelling the timer.
+                return
             }
         }
         syncSleepTask = sleeper

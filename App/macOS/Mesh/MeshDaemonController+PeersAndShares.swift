@@ -139,7 +139,11 @@ extension MeshDaemonController {
         defer { pingingNodeIDs.remove(nodeID) }
 
         if isDemo {
-            try? await Task.sleep(for: .milliseconds(180))
+            do {
+                try await Task.sleep(for: .milliseconds(180))
+            } catch {
+                return
+            }
             if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
                 status.peers[index].rttMillis = status.peers[index].linkType == .direct ? 4 : 26
             }
@@ -172,7 +176,11 @@ extension MeshDaemonController {
         defer { upgradingNodeIDs.remove(trimmedID) }
 
         if isDemo {
-            try? await Task.sleep(for: .milliseconds(220))
+            do {
+                try await Task.sleep(for: .milliseconds(220))
+            } catch {
+                return (false, nil, nil)
+            }
             if let index = status.peers.firstIndex(where: { $0.node.id == trimmedID }) {
                 status.peers[index].linkType = .direct
                 status.peers[index].rttMillis = 6
