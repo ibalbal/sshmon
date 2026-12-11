@@ -192,8 +192,8 @@ extension TerminalArchitectureUpgradeTests {
         // 5C. Command Palette fuzzy filtering + variable prompt execution + Cross-Server Split + Broadcast Input (`⌥⌘I`)
         let server1 = ServerDefinition(id: serverOnlyID, name: "prod-api-01", host: "10.10.1.10", username: "deploy")
         let server2 = ServerDefinition(name: "prod-db-02", host: "10.10.1.20", username: "postgres")
-        let primarySession = SSHTerminalSession(server: server1, isDemo: true, presenter: AuthenticationPresenter())
-        let secondTab = SSHTerminalSession(server: server2, isDemo: true, presenter: AuthenticationPresenter())
+        let primarySession = SSHTerminalSession(server: server1, isDemo: true)
+        let secondTab = SSHTerminalSession(server: server2, isDemo: true)
         defer {
             primarySession.stop()
             secondTab.stop()

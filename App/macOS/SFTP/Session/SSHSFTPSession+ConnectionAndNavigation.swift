@@ -89,6 +89,7 @@ extension SSHSFTPSession {
         stopClientOnly()
         let currentGen = generation
         connectionFailure = nil
+        streamDenial = nil
         status = .connecting
         errorMessage = ""
         statusMessage = isPeerDirect ? "正在建立组网直连 SFTP 通道…" : "正在建立 SFTP 通道…"
@@ -109,15 +110,20 @@ extension SSHSFTPSession {
                     local: self.server.id == WorkbenchNodeItem.localMacNodeID,
                     peerNodeID: self.isPeerDirect ? self.server.peerNodeID : nil
                 )
-                let handle = try await service.openSFTP(target)
+                let context = AirTTYConnectionRequestContext(source: .foreground, owner: self.id)
+                let handle = try await service.openSFTP(target, requestContext: context)
                 let connectedClient = SFTPStreamClient(handle: handle)
-                guard !Task.isCancelled, self.generation == currentGen else {
+                do {
+                    try Task.checkCancellation()
+                    try await connectedClient.performHandshake()
+                    try Task.checkCancellation()
+                } catch {
                     connectedClient.close()
-                    return
+                    throw error
                 }
+                guard self.generation == currentGen else { connectedClient.close(); return }
                 self.client = connectedClient
                 self.observeEnd(of: connectedClient)
-                try await connectedClient.performHandshake()
                 let detectedHome = try await connectedClient.realPath(".")
                 guard !Task.isCancelled, self.generation == currentGen else { return }
                 self.homeDirectory = SFTPPath.normalize(detectedHome)
@@ -165,6 +171,7 @@ extension SSHSFTPSession {
         }
         stopClientOnly()
         connectionFailure = nil
+        streamDenial = nil
         if !isDemo { status = .idle }
     }
 
@@ -184,6 +191,20 @@ extension SSHSFTPSession {
 
     private func failConnection(_ error: any Error) {
         let message = Self.presentConnectionError(error)
+        if let failure = error as? AirTTYConnError {
+            if client == nil {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(
+                    failure, host: server.displayName, username: server.username, owner: id
+                )
+            } else if failure.code == .policyDenied {
+                streamDenial = failure
+                cancelPendingTextEditorLoad()
+                editingDocument = nil
+                quickLookController.cleanup()
+                externalEditManager.stopAll()
+                activeExternalUploadCount = 0
+            }
+        }
         connectionFailure = error
         pendingUploadConflict = nil
         stopClientOnly()

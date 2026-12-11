@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SSHMonShared
+import SSHMonCore
 
 extension ApplicationDelegate {
     private func menuTr(_ key: String) -> String {
@@ -102,6 +103,7 @@ extension ApplicationDelegate {
         let title = menuTr("视图")
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu(title: title)
+        menu.addItem(makeMenuItem(AirTTYConnectionText.string("attention.reviewWaitingHosts"), #selector(reviewConnectionRequests), ""))
         menu.addItem(makeMenuItem("显示 / 隐藏侧边栏", #selector(toggleWorkbenchSidebar(_:)), "\\"))
         menu.addItem(makeMenuItem("显示 / 隐藏右侧检查器", #selector(toggleWorkbenchCompanionDrawer(_:)), "]", [.command, .option]))
         menu.addItem(makeMenuItem(menuTr("显示 / 隐藏 SFTP 文件栏"), #selector(toggleWorkspaceSFTPColumn(_:)), "e", [.command, .shift]))
@@ -129,6 +131,11 @@ extension ApplicationDelegate {
         menu.addItem(fullScreen)
         item.submenu = menu
         return item
+    }
+
+    @objc private func reviewConnectionRequests() {
+        if NSApp.keyWindow == nil { _ = model?.openPrimaryWorkbenchWindow() }
+        AirTTYConnectionPresentation.shared.openRequests()
     }
 
     private func buildWindowMenu() -> NSMenuItem {

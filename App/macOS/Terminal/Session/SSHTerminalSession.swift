@@ -39,6 +39,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var connectionLifecycle: AirTTYSessionState?
     var connectionError: AirTTYConnError?
     var queuedInputBytes = 0
+    var streamDenial: AirTTYConnError?
     var lastInputNotice: AirTTYPTYInputEvent?
     var lastDiscardedInput: AirTTYPTYInputEvent?
     @ObservationIgnored var focusOnNextConnection = false
@@ -84,7 +85,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var fontFamily: String
 
     @ObservationIgnored let connectionDriver: TerminalConnectionDriver
-    @ObservationIgnored let presenter: AuthenticationPresenter
     @ObservationIgnored let storedJumpHost: SSHJumpChannel?
     @ObservationIgnored let useSavedCredentialsProvider: () -> Bool
     @ObservationIgnored let ensureMeshDaemonReadyProvider: () async -> Bool
@@ -157,7 +157,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         instanceNumber: Int = 1,
         server: ServerDefinition,
         isDemo: Bool,
-        presenter: AuthenticationPresenter,
         jumpHost: SSHJumpChannel? = nil,
         useSavedCredentials: @escaping () -> Bool = { true },
         connectionService: (any ConnectionService)? = nil,
@@ -167,7 +166,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.instanceNumber = max(1, instanceNumber)
         self.server = server
         self.isDemo = isDemo
-        self.presenter = presenter
         self.storedJumpHost = jumpHost
         self.useSavedCredentialsProvider = useSavedCredentials
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady

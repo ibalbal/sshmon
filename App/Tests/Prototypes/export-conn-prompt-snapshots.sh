@@ -10,12 +10,25 @@ fi
 device="$1"
 output="${2:-docs/refactor/design/conn-prompts}"
 language="${3:-english}"
+if [[ "$language" != english && "$language" != chinese ]]; then
+  echo "Snapshot language must be english or chinese." >&2
+  exit 2
+fi
 arch="$(uname -m)"
-mac="$PWD/.build/XcodeDerivedData/Build/Products/Debug"
-ios="$PWD/.build/IOSDerivedData/Build/Products/Debug-iphonesimulator"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/airtty-conn-prompts.XXXXXXXX")"
+work="$PWD/.build/p1-05e2"
+mac="${AIRTTY_PROMPT_MAC_PRODUCTS:-$work/mac-direct/Build/Products/Debug}"
+ios="${AIRTTY_PROMPT_IOS_PRODUCTS:-$work/workbench-shots/derived/Build/Products/Debug-iphonesimulator}"
+scratch="$(mktemp -d "$work/prompt-export.XXXXXXXX")"
 bundle="com.airtty.connection-prompt-snapshots"
-sources=(App/Shared/InProcess/Prototypes/*.swift App/Tests/Prototypes/AirTTYConnectionPromptSnapshotHost.swift)
+sources=(
+  App/Shared/ConnectionPrompts/AirTTYAuthenticationPromptView*.swift
+  App/Shared/ConnectionPrompts/AirTTYConnectionPromptText.swift
+  App/Shared/ConnectionPrompts/AirTTYConnectionPromptTypography.swift
+  App/Shared/ConnectionPrompts/AirTTYConnectionStatusView.swift
+  App/Shared/ConnectionPrompts/AirTTYFingerprintColumns.swift
+  App/Shared/InProcess/Prototypes/*.swift
+  App/Tests/Prototypes/AirTTYConnectionPromptSnapshotHost.swift
+)
 
 trap 'rm -rf "$scratch"' EXIT
 
@@ -23,16 +36,18 @@ compile() {
   local sdk="$1" target="$2" products="$3" executable="$4"
   xcrun --sdk "$sdk" swiftc -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
     -swift-version 6 -strict-concurrency=complete -disable-sandbox \
-    -module-cache-path "$scratch/modules-$sdk" -target "$target" -I "$products" \
+    -module-cache-path "$scratch/modules-$sdk" -target "$target" -I "$products" -I "$PWD/Config/CBridge" \
     "${sources[@]}" "$products/SSHMonCore.o" "$products/SSHMonShared.o" -o "$executable"
 }
 
 compile macosx "$arch-apple-macosx15.0" "$mac" "$scratch/render-mac"
+cp -R "$mac/SSHMonKit_SSHMonCore.bundle" "$scratch/"
 "$scratch/render-mac" "$scratch/png" "$language"
 
 app="$scratch/PromptSnapshots.app"
 mkdir -p "$app"
 compile iphonesimulator "$arch-apple-ios17.0-simulator" "$ios" "$app/PromptSnapshots"
+cp -R "$ios/SSHMonKit_SSHMonCore.bundle" "$app/"
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -52,16 +67,7 @@ xcrun simctl install "$device" "$app"
 container="$(xcrun simctl get_app_container "$device" "$bundle" data)"
 iphone="$container/Documents/connection-prompts"
 rm -rf "$iphone"
-SIMCTL_CHILD_AIRTTY_LANGUAGE="$language" xcrun simctl launch --terminate-running-process "$device" "$bundle"
-
-for ((second = 0; second < 60; second++)); do
-  [[ -f "$iphone/complete" || -f "$iphone/error" ]] && break
-  sleep 1
-done
-if [[ -f "$iphone/error" ]]; then
-  cat "$iphone/error" >&2
-  exit 1
-fi
+SIMCTL_CHILD_AIRTTY_LANGUAGE="$language" xcrun simctl launch --console --terminate-running-process "$device" "$bundle"
 if [[ ! -f "$iphone/complete" ]]; then
   echo "iPhone snapshot host did not finish" >&2
   exit 1

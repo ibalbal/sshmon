@@ -28,7 +28,7 @@ final class TerminalInputLatencyAndCoalescingTests: XCTestCase {
             isPeerSelfHost: false, peerRouteMode: .hostSSH
         )
         let session = SSHTerminalSession(
-            server: server, isDemo: false, presenter: AuthenticationPresenter(),
+            server: server, isDemo: false,
             connectionService: service
         )
         session.shellIntegrationAutoInject = false

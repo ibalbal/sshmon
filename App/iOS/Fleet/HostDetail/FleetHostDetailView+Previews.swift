@@ -23,7 +23,7 @@ private struct HostDetailPreviewHost: View {
                 username: "deploy", authentication: .password, privateKeyPath: "",
                 usesSSHConfig: false, connectionTimeoutSeconds: 20
             )
-            try? m.fleetStore.upsertServer(srv, secrets: .init(password: "", privateKeyPEM: "", passphrase: ""))
+            try? m.fleetStore.upsertServer(srv, password: nil, privateKeyPEM: "", passphrase: "")
         }
         self.model = m
         self.hostID = chosen.hostID

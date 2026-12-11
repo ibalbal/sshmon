@@ -266,8 +266,7 @@ struct NewTerminalSessionSheet: View {
         if saveToServers {
             do {
                 try fleetStore.upsertServer(
-                    srv,
-                    secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase)
+                    srv, password: password.isEmpty ? nil : password, privateKeyPEM: privateKeyPEM, passphrase: passphrase
                 )
             } catch {
                 validationError = error.localizedDescription

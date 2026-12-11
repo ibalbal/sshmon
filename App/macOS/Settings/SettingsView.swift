@@ -129,8 +129,10 @@ struct SettingsView: View {
                 .foregroundStyle(AirTTYPalette.Ink.primary)
                 .tint(AirTTYPalette.Signal.mint)
                 .preferredColorScheme(model.appAppearance.colorScheme)
+                .airttyConnectionPrompts()
                 .withAppLanguageEnvironment()
         }
+        .airttyConnectionPrompts()
         .onAppear {
             if model.meshController.isAccountSheetPresented {
                 activeSheet = .account

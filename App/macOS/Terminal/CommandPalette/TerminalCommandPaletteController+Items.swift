@@ -8,6 +8,21 @@ extension TerminalCommandPaletteController {
         let activeSession = context.activeSession
         let activeServerID = activeSession?.server.id
 
+        if AirTTYConnectionPresentation.shared.presentation.needsAttentionCount > 0 {
+            items.append(TerminalPaletteItem(
+                id: "action.connection.review",
+                category: .action,
+                title: AirTTYConnectionText.string("attention.reviewWaitingHosts"),
+                subtitle: AirTTYConnectionText.string("attention.waitingHosts"),
+                icon: "person.crop.circle.badge.exclamationmark",
+                shortcutHint: nil,
+                searchKeywords: AirTTYConnectionText.string("attention.requests"),
+                perform: { [weak self] _ in
+                    self?.dismiss()
+                    AirTTYConnectionPresentation.shared.review()
+                }
+            ))
+        }
         appendApprovalAndTabItems(into: &items)
         appendSnippetItems(for: activeServerID, into: &items)
         appendServerAndSplitItems(activeSession: activeSession, into: &items)

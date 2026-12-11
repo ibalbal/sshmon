@@ -13,7 +13,9 @@ extension AppModel {
     }
 
     @discardableResult
-    func syncPortForwards(for server: ServerDefinition) async throws -> [AirTTYForwardStatus] {
+    func syncPortForwards(
+        for server: ServerDefinition, source: AirTTYPromptPresenter.Source
+    ) async throws -> [AirTTYForwardStatus] {
         let service = try requireConnectionService()
         let rules = portForwards.rules(for: server)
         let target: AirTTYTarget?
@@ -26,9 +28,17 @@ extension AppModel {
         } else {
             target = nil
         }
-        return try await portForwards.sync(
-            service: service, serverID: server.id, target: target, rules: rules, interactive: true
-        ).value
+        do {
+            return try await portForwards.sync(
+                service: service, serverID: server.id, target: target, rules: rules,
+                interactive: true, requestContext: .init(source: source)
+            ).value
+        } catch let error as AirTTYConnError {
+            if source == .foreground {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(error, host: server.host, username: server.username)
+            }
+            throw error
+        }
     }
 
     func existingActiveBoundLocalPort(for serverID: UUID, remotePort: Int) -> Int? {
@@ -57,7 +67,7 @@ extension AppModel {
         )
         portForwards.add(rule, serverID: serverID, owner: ownerSessionID)
         do {
-            let statuses = try await syncPortForwards(for: server)
+            let statuses = try await syncPortForwards(for: server, source: .foreground)
             guard let status = statuses.first(where: { $0.ruleID == rule.id.uuidString }),
                   status.state == .active, let port = Self.parsePortFromBoundAddress(status.boundAddress) else {
                 let message = statuses.first(where: { $0.ruleID == rule.id.uuidString })?.error ?? ""
@@ -79,7 +89,7 @@ extension AppModel {
             guard let self, !self.isShuttingDown, let state, state.connectionGeneration == generation else { return }
             let server = state.server
             do {
-                try await self.syncPortForwards(for: server)
+                try await self.syncPortForwards(for: server, source: .background)
             } catch {
                 self.states[serverID]?.diagnostic = SSHOutputSanitizer.clean(error.localizedDescription)
             }

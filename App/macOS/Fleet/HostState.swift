@@ -9,6 +9,7 @@ final class HostState {
     let connectionState: HostConnectionState
     let telemetry: HostTelemetry
     let isDemo: Bool
+    var streamDenial: AirTTYConnError?
     var liveRTTMillis: Int? = nil {
         didSet {
             if liveRTTMillis != oldValue {
@@ -230,6 +231,7 @@ final class HostState {
         connectionGeneration = UUID()
         connecting = true
         isMonitoring = false
+        streamDenial = nil
         liveRTTMillis = nil
         if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "正在连接组网节点" : "正在连接 SSH"

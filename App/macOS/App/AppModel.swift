@@ -45,7 +45,6 @@ final class AppModel {
     let services: MonitoringServices
     let meshController: MeshDaemonController
     let idleSleepController: IdleSleepAssertionController
-    @ObservationIgnored let presenter = AuthenticationPresenter()
     var states: [UUID: HostState] = [:]
     @ObservationIgnored var connections: [UUID: ConnectionController] = [:]
     var workspaceWindows: [WorkspaceWindowController] = []
@@ -396,9 +395,7 @@ final class AppModel {
         pendingPasswordsRevision &+= 1
         for state in states.values { state.isShuttingDown = true }
         for connection in connections.values { connection.disconnect() }
-        presenter.cancelAll()
         for connection in connections.values { await connection.shutdown() }
-        presenter.cancelAll()
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
     }

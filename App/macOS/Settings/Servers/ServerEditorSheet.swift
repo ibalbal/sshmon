@@ -22,7 +22,7 @@ struct ServerEditorSheet: View {
     @State private var draft: ServerDefinition
     @State private var password = ""
     @State private var passphrase = ""
-    @State private var rememberPassword = true
+    @State private var rememberPassword = false
     @State private var saveAsIdentity = false
     @State private var newIdentityName = ""
     @State private var restoreAtLaunch: Bool
@@ -154,7 +154,7 @@ struct ServerEditorSheet: View {
         }
         .onChange(of: model.isUpdatingServers) { _, updating in
             guard !updating, case .saving(let id) = saveFeedback else { return }
-            if let server = model.selectedServer, server.id == id {
+            if let server = model.selectedServer, server.id == id, server.hasSameAuthenticationTarget(as: preparedDraft) {
                 draft = server; saveFeedback = .saved(id)
             } else { saveFeedback = .idle }
         }
@@ -254,7 +254,7 @@ struct ServerEditorSheet: View {
         restoreAtLaunch = model.selectedServer.map { model.restoreHostIDs.contains($0.id) } ?? false
     }
 
-    private func clearSecrets() { password = ""; passphrase = ""; rememberPassword = true }
+    private func clearSecrets() { password = ""; passphrase = ""; rememberPassword = false }
 
     private func ensureConnectionTab() {
         connectionSubTab = .auth
@@ -324,8 +324,9 @@ struct ServerEditorSheet: View {
         }
 
         let submission = (!server.isPeerSelfHost && server.identityID == nil && server.authentication == .password && !password.isEmpty)
-            ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword)
+            ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword && AirTTYCredentials.store.isAvailable)
             : nil
+        draft = server
         clearSecrets()
         saveFeedback = .saving(server.id)
         model.applyRestoreAtLaunchPreference(hostID: server.id, enabled: restoreAtLaunch)

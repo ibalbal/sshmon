@@ -349,7 +349,8 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
                 AirTTYTarget(serverID: WorkbenchNodeItem.localMacNodeID.uuidString, local: true),
                 size: TerminalSize(cols: 80, rows: 24),
                 term: "xterm-256color",
-                interactive: false
+                interactive: false,
+                requestContext: .init(source: .background)
             )
         } catch let error as AirTTYConnError where error.code == .internal
             && error.message.hasPrefix("start pty: fork/exec ")

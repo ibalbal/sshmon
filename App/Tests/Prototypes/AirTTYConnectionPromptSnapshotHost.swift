@@ -10,6 +10,7 @@ import AppKit
 @MainActor
 private enum AirTTYConnectionPromptSnapshots {
     enum Failure: Error {
+        case invalidLanguage
         case blankRender(String)
         case identicalVariants(String)
         case duplicateScene
@@ -19,6 +20,13 @@ private enum AirTTYConnectionPromptSnapshots {
         ("light-default", .light, .large), ("dark-default", .dark, .large),
         ("light-large", .light, largeType), ("dark-large", .dark, largeType),
     ]
+
+    static func language(from argument: String?) throws -> AirTTYPrototypeLanguage {
+        guard let argument, let language = AirTTYPrototypeLanguage(rawValue: argument) else {
+            throw Failure.invalidLanguage
+        }
+        return language
+    }
 
     #if os(iOS)
     private static let platform = "iphone"
@@ -149,12 +157,17 @@ private struct AirTTYConnectionPromptSnapshotApp: App {
         WindowGroup {
             Color.clear.task {
                 let output = URL.documentsDirectory.appendingPathComponent("connection-prompts")
-                let language = AirTTYPrototypeLanguage(rawValue: ProcessInfo.processInfo.environment["AIRTTY_LANGUAGE"] ?? "")
                 do {
-                    try await AirTTYConnectionPromptSnapshots.export(to: output, language: language ?? .english)
+                    let language = try AirTTYConnectionPromptSnapshots.language(
+                        from: ProcessInfo.processInfo.environment["AIRTTY_LANGUAGE"]
+                    )
+                    try await AirTTYConnectionPromptSnapshots.export(to: output, language: language)
                     try Data().write(to: output.appendingPathComponent("complete"), options: .atomic)
+                    exit(EXIT_SUCCESS)
                 } catch {
-                    try? Data(String(describing: error).utf8).write(to: output.appendingPathComponent("error"), options: .atomic)
+                    let message = "iPhone snapshot export failed: \(error)\n"
+                    FileHandle.standardError.write(Data(message.utf8))
+                    exit(EXIT_FAILURE)
                 }
             }
         }
@@ -165,9 +178,10 @@ private struct AirTTYConnectionPromptSnapshotApp: App {
 private enum AirTTYConnectionPromptSnapshotCLI {
     static func main() async throws {
         let arguments = CommandLine.arguments
-        let output = URL(fileURLWithPath: arguments[1], isDirectory: true)
-        let language = arguments.dropFirst(2).first.flatMap(AirTTYPrototypeLanguage.init(rawValue:))
-        try await AirTTYConnectionPromptSnapshots.export(to: output, language: language ?? .english)
+        guard let path = arguments.dropFirst().first else { throw CocoaError(.fileNoSuchFile) }
+        let output = URL(fileURLWithPath: path, isDirectory: true)
+        let language = try AirTTYConnectionPromptSnapshots.language(from: arguments.dropFirst(2).first)
+        try await AirTTYConnectionPromptSnapshots.export(to: output, language: language)
     }
 }
 #endif

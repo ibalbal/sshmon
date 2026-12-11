@@ -247,8 +247,14 @@ struct IdentityCredentialSelectorSection: View {
             }
             if showRememberPasswordToggle && !saveAsIdentity {
                 SettingsCardDivider()
-                SettingsInspectorRow("记住密码到钥匙串", subtitle: password.isEmpty ? nil : "认证通过后存入钥匙串", inlineInCreation: true) {
-                    Toggle("记住密码", isOn: $rememberPassword).labelsHidden().toggleStyle(.switch).controlSize(.small).disabled(password.isEmpty || model.isDemo)
+                let canStore = !model.isDemo && AirTTYCredentials.store.isAvailable
+                let help = canStore ? "prompt.savePasswordGuidance" : "prompt.keychainUnavailable"
+                SettingsInspectorRow("记住密码到钥匙串", subtitle: AirTTYConnectionText.string(help), inlineInCreation: true) {
+                    Toggle("记住密码", isOn: $rememberPassword)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .disabled(password.isEmpty || !canStore)
                 }
             }
         } else if authentication == .privateKey {

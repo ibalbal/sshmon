@@ -38,7 +38,10 @@ final class TerminalConnectionDriver {
         }
     }
 
-    func open(_ target: AirTTYTarget, size: TerminalSize, for session: SSHTerminalSession) {
+    func open(
+        _ target: AirTTYTarget, size: TerminalSize, for session: SSHTerminalSession,
+        requestContext: AirTTYConnectionRequestContext
+    ) {
         close()
         guard let service else {
             session.finishConnection(error: AirTTYConnError(
@@ -47,7 +50,9 @@ final class TerminalConnectionDriver {
             return
         }
 
-        let attachment = AirTTYTerminalAttachment(service: service, target: target, size: size, term: "xterm-256color")
+        let attachment = AirTTYTerminalAttachment(
+            service: service, target: target, size: size, term: "xterm-256color", requestContext: requestContext
+        )
         self.attachment = attachment
         bindInput(to: attachment, terminal: session.terminal)
         let closing = closeTask
@@ -57,7 +62,7 @@ final class TerminalConnectionDriver {
             await attachment.start()
             for await event in attachment.events {
                 guard !Task.isCancelled, let self, let session, self.attachment === attachment else { return }
-                self.render(event, in: session, events: service.events)
+                self.render(event, in: session, events: service.events, requestContext: requestContext)
             }
         }
     }
@@ -94,7 +99,8 @@ final class TerminalConnectionDriver {
     }
 
     private func render(
-        _ event: AirTTYTerminalEvent, in session: SSHTerminalSession, events: ConnectionEventStore
+        _ event: AirTTYTerminalEvent, in session: SSHTerminalSession, events: ConnectionEventStore,
+        requestContext: AirTTYConnectionRequestContext
     ) {
         switch event {
         case .attached(let info):
@@ -113,6 +119,13 @@ final class TerminalConnectionDriver {
         case .reconnectFailed(let error):
             session.reportReconnectFailure(error)
         case .ended(let exitCode, let error):
+            if let error, attached == nil, requestContext.source == .foreground {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(
+                    error, host: session.server.displayName, username: session.server.username, owner: session.id
+                )
+            } else if let error, error.code == .policyDenied {
+                session.streamDenial = error
+            }
             generation = UUID()
             forgetAttachment()
             session.finishConnection(exitCode: exitCode, error: error)

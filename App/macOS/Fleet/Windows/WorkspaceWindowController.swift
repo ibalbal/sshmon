@@ -177,7 +177,10 @@ final class WorkspaceWindowController: NSObject, NSWindowDelegate {
         )
         let container = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
         container.autoresizesSubviews = true
-        let hosting = NSHostingView(rootView: view.ignoresSafeArea(.container, edges: .top).withAppLanguageEnvironment())
+        let hosting = NSHostingView(rootView: view.ignoresSafeArea(.container, edges: .top)
+            .safeAreaInset(edge: .top, spacing: 0) { AirTTYConnectionAttention() }
+            .airttyConnectionPrompts()
+            .withAppLanguageEnvironment())
         hosting.safeAreaRegions = []
         hosting.sizingOptions = []
         hosting.frame = container.bounds

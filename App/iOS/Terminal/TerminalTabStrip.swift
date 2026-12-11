@@ -244,6 +244,7 @@ struct TerminalTopStrip: View {
                     } label: {
                         Label("重新连接当前会话", systemImage: "arrow.clockwise")
                     }
+                    .disabled(!activeSession.canReconnect)
                     Button(role: .destructive) {
                         onCloseSession(activeSession.id)
                     } label: {

@@ -296,7 +296,7 @@ struct ServerInspectorPortForwardsSection: View {
         Task {
             defer { isSyncing = false }
             do {
-                let statuses = try await model.syncPortForwards(for: targetDraft)
+                let statuses = try await model.syncPortForwards(for: targetDraft, source: .foreground)
                 let running = statuses.filter { $0.state == .active }.count
                 let failed = statuses.filter { $0.state == .error }.count
                 if failed > 0 {

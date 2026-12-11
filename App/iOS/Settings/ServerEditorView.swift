@@ -12,13 +12,15 @@ struct ServerEditorSheet: View {
     var prefillName: String = ""
     var prefillHostSSHPeerID: String? = nil
 
+    @State private var connectionPromptOwner = UUID()
     @State private var name: String = ""
     @State private var channelKind: String = "direct"
     @State private var host: String = ""
     @State private var port: String = "22"
     @State private var username: String = "root"
     @State private var authMethod: AuthenticationMethod = .password
-    @State private var password: String = ""
+    @State private var originalPassword = ""
+    @State private var enteredPassword: String?
     @State private var privateKeyPEM: String = ""
     @State private var passphrase: String = ""
     @State private var jumpID: UUID?
@@ -27,6 +29,20 @@ struct ServerEditorSheet: View {
     @State private var newServerID = UUID()
     @State private var enginePreference: AirTTYEnginePreference = .auto
     @State private var lastAutoFilledUsername: String? = nil
+
+    private var passwordField: Binding<String> {
+        Binding(get: { enteredPassword ?? savedPasswordForDraft }, set: { enteredPassword = $0 })
+    }
+
+    private var savedPasswordForDraft: String {
+        guard let existing else { return "" }
+        do {
+            return try existing.hasSameAuthenticationTarget(as: makeDraft()) ? originalPassword : ""
+        } catch {
+            // An incomplete draft has no authentication target.
+            return ""
+        }
+    }
 
     private static let hostSSHKind = "mesh_host_ssh"
     private static let unresolvedKind = "unresolved"
@@ -148,7 +164,7 @@ struct ServerEditorSheet: View {
                         .pickerStyle(.segmented)
 
                         if authMethod == .password {
-                            SecureField("SSH 登录密码", text: $password)
+                            SecureField("SSH 登录密码", text: passwordField)
                         } else {
                             HStack {
                                 Text("PEM / OpenSSH 私钥")
@@ -172,7 +188,7 @@ struct ServerEditorSheet: View {
                         authMethod: $authMethod,
                         privateKeyPEM: $privateKeyPEM,
                         passphrase: $passphrase,
-                        draftPassword: password,
+                        draftPassword: passwordField.wrappedValue,
                         serverLabel: name.isEmpty ? (isHostSSH ? (selectedPeerNode?.displayName ?? peerNodeID) : host) : name,
                         makeDeployTarget: { try makeTarget(overridePassword: $0) }
                     )
@@ -187,6 +203,8 @@ struct ServerEditorSheet: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { AirTTYWaitingForAuthentication(owner: connectionPromptOwner) }
+            .airttyConnectionPrompts(owner: connectionPromptOwner)
             .navigationTitle(existing == nil ? "添加主机" : "编辑主机")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -261,10 +279,14 @@ struct ServerEditorSheet: View {
             else if srv.peerNodeID != nil { channelKind = "mesh_subnet" }
             else { channelKind = "direct" }
 
-            let sec = MobileKeychainStore.shared.readServerSecrets(serverID: srv.id)
-            password = sec.password
+            let sec = MobileKeychainStore.shared.readServerKeyMaterial(serverID: srv.id)
             privateKeyPEM = sec.privateKeyPEM
             passphrase = sec.passphrase
+            do {
+                originalPassword = try fleetStore.connectionTarget(for: srv, includeJumpCredentials: false).password ?? ""
+            } catch {
+                errorText = error.localizedDescription
+            }
         } else {
             name = prefillName
             if let explicitPeerID = prefillHostSSHPeerID, !explicitPeerID.isEmpty {
@@ -296,7 +318,9 @@ struct ServerEditorSheet: View {
         errorText = ""
         do {
             let draft = try makeDraft()
-            try fleetStore.upsertServer(draft, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
+            try fleetStore.upsertServer(
+                draft, password: enteredPassword, privateKeyPEM: privateKeyPEM, passphrase: passphrase
+            )
             dismiss()
         } catch {
             errorText = error.localizedDescription
@@ -360,10 +384,18 @@ struct ServerEditorSheet: View {
         let hasOverride = override?.isEmpty == false
         let draft = try makeDraft(authentication: hasOverride ? .password : nil)
         let credentials = AirTTYConnectionCredentials(
-            password: hasOverride ? override : password,
+            password: hasOverride ? override : enteredPassword,
             privateKeyPEM: hasOverride ? nil : privateKeyPEM,
             passphrase: hasOverride ? nil : passphrase
         )
-        return try fleetStore.connectionTarget(for: draft, credentials: credentials)
+        var target = try fleetStore.connectionTarget(for: draft, credentials: credentials)
+        if existing?.hasSameAuthenticationTarget(as: draft) != true {
+            // An uncommitted address has no saved credential owner.
+            target.credentialRef = nil
+        } else if !hasOverride, enteredPassword == nil, let reference = target.credentialRef {
+            target.password = MobileKeychainStore.shared.readPassword(for: reference)
+        }
+        return target
     }
+
 }

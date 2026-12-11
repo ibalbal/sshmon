@@ -25,7 +25,8 @@ enum AirTTYMASRemoteProbe {
             username: "fixture", authMethod: "password", password: password
         )
         let pty = try await client.openPTY(
-            target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color", interactive: false
+            target, size: TerminalSize(cols: 80, rows: 24), term: "xterm-256color", interactive: false,
+            requestContext: .init(source: .background)
         )
         let marker = "airtty-mas-remote"
         do {
@@ -46,7 +47,10 @@ enum AirTTYMASRemoteProbe {
         await pty.close()
 
         let execMarker = "airtty-mas-exec"
-        let exec = try await client.openExec(target, command: "echo \(execMarker)", interactive: false)
+        let exec = try await client.openExec(
+            target, command: "echo \(execMarker)", interactive: false,
+            requestContext: .init(source: .background)
+        )
         let transcript = try await withAirTTYTestDeadline("MAS loopback SSH exec output", timeout: airTTYRealProcessTestHangLimit) {
             var bytes = Data()
             for await chunk in exec.stdout { bytes.append(chunk) }

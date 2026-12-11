@@ -43,12 +43,19 @@ extension AppModel {
         passphrase: String? = nil
     ) async throws -> AirTTYProbeReport {
         let service = try requireConnectionService()
-        let useSaved = (password?.isEmpty ?? true) && (states[draft.id]?.useSavedCredentials ?? true)
-        var configuration = try maintenanceConfiguration(for: draft, useSavedCredentials: useSaved, interactive: true)
+        var configuration = try editorMaintenanceConfiguration(for: draft, hasPassword: password?.isEmpty == false)
         configuration.passwordOverride = password
         configuration.passphraseOverride = passphrase
         requestConnectionNetworkAccess(for: configuration)
-        return try await service.maintenance.test(configuration.connectionTarget(peerNodeID: draft.isPeerSelfHost ? draft.peerNodeID : nil))
+        let target = try configuration.connectionTarget(peerNodeID: draft.isPeerSelfHost ? draft.peerNodeID : nil)
+        do {
+            return try await service.maintenance.test(
+                target, requestContext: .init(source: .foreground)
+            )
+        } catch let error as AirTTYConnError {
+            AirTTYConnectionPresentation.shared.reportOpenFailure(error, host: draft.host, username: draft.username)
+            throw error
+        }
     }
 
     func deploySSHPublicKey(
@@ -61,8 +68,7 @@ extension AppModel {
             throw SSHError.invalidConfiguration("请先生成或选择包含 .pub 公钥的 SSH 密钥。")
         }
         let hasPassword = !(password?.isEmpty ?? true)
-        let useSaved = !hasPassword && (states[draft.id]?.useSavedCredentials ?? true)
-        var configuration = try maintenanceConfiguration(for: draft, useSavedCredentials: useSaved, interactive: true)
+        var configuration = try editorMaintenanceConfiguration(for: draft, hasPassword: hasPassword)
         if hasPassword {
             configuration.authentication = .password
             configuration.passwordOverride = password
@@ -71,7 +77,23 @@ extension AppModel {
         }
         requestConnectionNetworkAccess(for: configuration)
         let target = try configuration.connectionTarget(peerNodeID: draft.isPeerSelfHost ? draft.peerNodeID : nil)
-        return try await requireConnectionService().maintenance.deployKey(target, publicKey: key)
+        do {
+            return try await requireConnectionService().maintenance.deployKey(
+                target, publicKey: key, requestContext: .init(source: .foreground)
+            )
+        } catch let error as AirTTYConnError {
+            AirTTYConnectionPresentation.shared.reportOpenFailure(error, host: draft.host, username: draft.username)
+            throw error
+        }
+    }
+
+    private func editorMaintenanceConfiguration(for draft: ServerDefinition, hasPassword: Bool) throws -> SSHConnectionConfiguration {
+        let state = states[draft.id]
+        let matchesSavedTarget = state?.server.hasSameAuthenticationTarget(as: sanitizedDraft(draft)) == true
+        let useSaved = !hasPassword && matchesSavedTarget && state?.useSavedCredentials == true
+        var configuration = try maintenanceConfiguration(for: draft, useSavedCredentials: useSaved, interactive: true)
+        if !matchesSavedTarget { configuration.credentialRef = nil }
+        return configuration
     }
 
     func generateRawEd25519KeyPair(displayName: String, ownerID: UUID) async throws -> AirTTYGeneratedKeyPair {

@@ -7,6 +7,7 @@ struct ServerConnectionTestSection: View {
     let makeTarget: () throws -> AirTTYTarget
 
     private var isTesting: Bool { testTask != nil }
+    @Environment(\.airttyConnectionPromptOwner) private var connectionPromptOwner
     @State private var report: AirTTYProbeReport?
     @State private var inlineError: String = ""
     @State private var testTask: Task<Void, Never>?
@@ -249,9 +250,18 @@ struct ServerConnectionTestSection: View {
             defer { if !Task.isCancelled { testTask = nil } }
             do {
                 let target = try makeTarget()
-                let result = try await MobileBridgeClient.connectionClient().maintenance.test(
-                    target, sessionID: nil, timeoutSeconds: target.timeoutSeconds, interactive: false
-                )
+                let result: AirTTYProbeReport
+                do {
+                    result = try await MobileBridgeClient.connectionClient().maintenance.test(
+                        target, timeoutSeconds: target.timeoutSeconds,
+                        requestContext: .init(source: .foreground, owner: connectionPromptOwner)
+                    )
+                } catch let error as AirTTYConnError {
+                    AirTTYConnectionPresentation.shared.reportOpenFailure(
+                        error, host: target.host, username: target.username, owner: connectionPromptOwner
+                    )
+                    throw error
+                }
                 try Task.checkCancellation()
                 report = result
                 UINotificationFeedbackGenerator().notificationOccurred(result.ok ? .success : .error)

@@ -61,7 +61,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         for workspace in model?.workspaceWindows ?? [] {
             workspace.updateWindowTitle()
         }
-        model?.presenter.refreshWindowTitle()
     }
 
     func installPreferencesAppleEventHandler() {
@@ -195,6 +194,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             customMeshController: daemon,
             connectionService: connectionService
         )
+        AirTTYConnectionPresentation.shared.observe(connectionService)
         daemon.startObservingDaemonLink { await connectionService.events.updates() }
         return model
     }
@@ -351,7 +351,6 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model?.presenter.cancelAll()
     }
 
     @objc func openSettings() {

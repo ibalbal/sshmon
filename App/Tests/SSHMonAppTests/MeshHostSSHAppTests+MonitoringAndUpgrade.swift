@@ -83,7 +83,6 @@ extension MeshHostSSHAppTests {
             kind: .meshDirect, engine: .sshcore, rttMs: 7, peerService: .hostSSH, observedAt: Date()
         )
         let connectionService = FakeConnectionService(defaultRoute: hostSSHRoute)
-        let presenter = AuthenticationPresenter()
         var monitorHandles = connectionService.openedMonitorHandles.makeAsyncIterator()
         let (snapshots, mailbox) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
         var samples = snapshots.makeAsyncIterator()
@@ -120,7 +119,7 @@ extension MeshHostSSHAppTests {
 
         // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
         let terminalSession = SSHTerminalSession(
-            server: hostSSHServer, isDemo: false, presenter: presenter,
+            server: hostSSHServer, isDemo: false,
             useSavedCredentials: { false }, connectionService: connectionService
         )
         terminalSession.persistentSessionMode = .off
@@ -180,9 +179,10 @@ extension MeshHostSSHAppTests {
             XCTAssertEqual(state.snapshot?.host?.hostname, "fixture")
             XCTAssertFalse(state.isMonitoring)
             XCTAssertTrue(state.isStale(at: Date()))
+            XCTAssertEqual(state.streamDenial, failure.code == .policyDenied ? failure : nil)
             XCTAssertEqual(state.diagnostic, failure.connectionPresentationMessage)
             XCTAssertEqual(service.openedMonitorRequests.count, 1)
-            XCTAssertEqual(service.openedMonitorRequests.first?.interactive, false)
+            XCTAssertEqual(service.openedMonitorRequests.first?.interactive, true)
             await controller.shutdown()
         }
     }

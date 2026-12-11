@@ -208,13 +208,15 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         try await waitForAirTTYTerminalState("queued bytes rendered") { session.queuedInputBytes == 5 }
         handle.emitInputEvent(.queueFull(rejectedBytes: 2))
         try await waitForAirTTYTerminalState("input overflow rendered") {
-            session.overlayState.statusToastMessage == AppLanguageStore.shared.tr("输入队列已满，部分输入未接收")
+            if case .reconnecting(5, true, _) = session.recoveryNotice { return true }
+            return false
         }
         handle.emitInputEvent(.flushed(bytes: 5))
         try await waitForAirTTYTerminalState("flushed input clears queued bytes") { session.queuedInputBytes == 0 }
         await service.emitStateUpdate(.connected, forSession: handle.sessionID)
         try await waitForAirTTYTerminalState("SSHCore session reconnect rendered") { session.status == .connected }
         XCTAssertNil(session.reconnectWaitDuration)
+        XCTAssertNil(session.recoveryNotice)
     }
 
     func testStreamDenialPreservesOutputAndDisablesInputWithReason() async throws {
@@ -240,6 +242,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         handle.finishOutput()
         try await waitForAirTTYTerminalState("stream denial") { session.status == .failed }
         XCTAssertEqual(session.connectionError, error)
+        XCTAssertEqual(session.streamDenial, error)
         XCTAssertEqual(session.connectionError?.reason, .revoked)
         XCTAssertEqual(session.connectionError?.detail, error.detail)
         XCTAssertFalse(session.terminal.acceptsShellInput)
@@ -261,6 +264,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         old.emitOutput("retained-before-restart\r\n")
         try await beginDaemonOutage(session, using: service, handle: old)
         XCTAssertEqual(session.statusText, "连接服务重启中…")
+        XCTAssertEqual(session.recoveryNotice, .serviceRestarting(queuedBytes: 0))
         XCTAssertFalse(session.isAutoReconnecting)
         XCTAssertTrue(session.terminal.acceptsShellInput)
 
@@ -397,14 +401,13 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         let screen = terminalText(of: session)
         XCTAssertTrue(screen.contains(output))
         XCTAssertTrue(screen.contains(AppLanguageStore.shared.tr("原会话已随连接服务重启结束，已打开新会话")))
-        XCTAssertEqual(session.overlayState.statusToastMessage, AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
+        XCTAssertEqual(session.discardedInputNotice, .inputDiscarded)
     }
 
     private func makeTerminal(_ service: FakeConnectionService) -> SSHTerminalSession {
         SSHTerminalSession(
             server: ServerDefinition(host: "box.invalid", username: "alice", usesSSHConfig: false),
             isDemo: false,
-            presenter: AuthenticationPresenter(),
             useSavedCredentials: { false },
             connectionService: service
         )

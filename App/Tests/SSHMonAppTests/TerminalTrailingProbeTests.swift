@@ -8,7 +8,7 @@ final class TerminalTrailingProbeTests: XCTestCase {
     func testThrottledInteractiveCLIPromptReturnResolvesWithin150msDuringPhase2DwellAndEchoDoesNotBumpActivity() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "trailing-probe", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         defer { session.stop() }
         session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         session.refreshDimensions()

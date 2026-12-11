@@ -75,6 +75,28 @@ extension SSHTerminalSession {
     var reconnectStartedAt: ContinuousClock.Instant? { overlayState.reconnectStartedAt }
     var reconnectWaitDuration: Duration? { reconnectStartedAt.map { $0.duration(to: .now) } }
 
+    var recoveryNotice: AirTTYConnectionStatus? {
+        let queueFull: Bool
+        if case .queueFull = lastInputNotice { queueFull = true }
+        else { queueFull = false }
+
+        if status == .daemonRestarting {
+            return .serviceRestarting(queuedBytes: queuedInputBytes, queueFull: queueFull)
+        }
+        if let reconnectWaitDuration {
+            return .reconnecting(
+                queuedBytes: queuedInputBytes,
+                queueFull: queueFull,
+                elapsedSeconds: Int(reconnectWaitDuration.components.seconds)
+            )
+        }
+        return nil
+    }
+
+    var discardedInputNotice: AirTTYConnectionStatus? {
+        lastDiscardedInput == nil ? nil : .inputDiscarded
+    }
+
     enum ReconnectAction {
         case reconnectNow
         case start
@@ -112,6 +134,7 @@ extension SSHTerminalSession {
         hasStarted = true
         message = ""
         connectionError = nil
+        streamDenial = nil
         connectionLifecycle = nil
         overlayState.reconnectStartedAt = nil
         directoryTracker.cancelProbe()
@@ -126,7 +149,9 @@ extension SSHTerminalSession {
         syncViewportBeforeProcessStart()
         do {
             let target = try connectionTarget()
-            connectionDriver.open(target, size: currentPTYSize, for: self)
+            connectionDriver.open(
+                target, size: currentPTYSize, for: self, requestContext: .init(source: .foreground, owner: id)
+            )
         } catch {
             finishConnection(error: error)
         }
@@ -221,7 +246,7 @@ extension SSHTerminalSession {
     }
 
     func reportReconnectFailure(_ error: any Error) {
-        let reason = (error as? AirTTYConnError)?.message ?? error.localizedDescription
+        let reason = error.localizedDescription
         showStatusToast(AppLanguageStore.shared.trFormat("重新连接失败：%@", cleanLabel(reason)))
     }
 
@@ -235,11 +260,8 @@ extension SSHTerminalSession {
         case .discarded:
             queuedInputBytes = 0
             lastDiscardedInput = notice
-            if status != .idle && status != .ended {
-                showStatusToast(AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
-            }
         case .queueFull:
-            showStatusToast(AppLanguageStore.shared.tr("输入队列已满，部分输入未接收"))
+            break
         }
     }
 
@@ -266,6 +288,9 @@ extension SSHTerminalSession {
 
     private func resetAfterStop() {
         queuedInputBytes = 0
+        streamDenial = nil
+        lastInputNotice = nil
+        lastDiscardedInput = nil
         fallbackOwnedSFTPSession?.stop()
         bellToken = UUID(); bellTask?.cancel(); bellTask = nil
         copiedBannerToken = UUID(); copiedBannerTask?.cancel(); copiedBannerTask = nil

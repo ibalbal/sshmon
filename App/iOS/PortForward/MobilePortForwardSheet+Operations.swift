@@ -32,7 +32,7 @@ extension MobilePortForwardSheet {
             statuses = try await service.forwardStatuses(serverID: target.serverID)
             updateMeshDemand()
             if statuses.isEmpty, rules.contains(where: \.enabled) {
-                try await sync(rules, using: service)
+                try await sync(rules, using: service, source: .background)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -84,7 +84,7 @@ extension MobilePortForwardSheet {
         errorMessage = ""
         defer { isSyncing = false }
         do {
-            try await sync(updated, using: MobileBridgeClient.connectionClient())
+            try await sync(updated, using: MobileBridgeClient.connectionClient(), source: .foreground)
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -92,12 +92,23 @@ extension MobilePortForwardSheet {
         }
     }
 
-    private func sync(_ updated: [SSHPortForwardRule], using service: ConnectionClient) async throws {
+    private func sync(
+        _ updated: [SSHPortForwardRule], using service: ConnectionClient, source: AirTTYPromptPresenter.Source
+    ) async throws {
         let data = try JSONEncoder().encode(updated)
-        statuses = try await service.syncForwards(
-            serverID: target.serverID, target: target, rules: updated.map(ForwardSpec.init(rule:)),
-            sessionID: nil, interactive: false
-        )
+        do {
+            statuses = try await service.syncForwards(
+                serverID: target.serverID, target: target, rules: updated.map(ForwardSpec.init(rule:)),
+                requestContext: .init(source: source, owner: promptOwner)
+            )
+        } catch let error as AirTTYConnError {
+            if source == .foreground {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(
+                    error, host: target.host, username: target.username, owner: promptOwner
+                )
+            }
+            throw error
+        }
         rules = updated
         UserDefaults.standard.set(data, forKey: rulesPersistenceKey)
         updateMeshDemand()

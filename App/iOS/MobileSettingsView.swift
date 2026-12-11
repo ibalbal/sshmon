@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UserNotifications
 import SSHMonShared
+import SSHMonCore
 
 /// Settings tab shell. Each section lives in its own child view under `App/iOS/Settings/`.
 struct MobileSettingsView: View {
@@ -59,6 +60,16 @@ struct MobileSettingsView: View {
             .background(MobilePalette.background.ignoresSafeArea())
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        AirTTYConnectionPresentation.shared.openRequests()
+                    } label: {
+                        Label(AirTTYConnectionText.string("attention.requests"), systemImage: "person.crop.circle.badge.exclamationmark")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+            }
             .task {
                 terminalFontSize = MobileTerminalFontStore.currentSize
                 await authStore.refreshTrustedHostKeys()

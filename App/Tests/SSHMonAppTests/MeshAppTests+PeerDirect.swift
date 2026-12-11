@@ -23,7 +23,7 @@ extension MeshAppTests {
             authentication: .agent, usesSSHConfig: false, peerNodeID: "node-studio-99", isPeerSelfHost: true
         )
         let session = SSHTerminalSession(
-            server: peerServer, isDemo: false, presenter: AuthenticationPresenter(),
+            server: peerServer, isDemo: false,
             connectionService: service
         )
         session.shellIntegrationAutoInject = false

@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 struct ServerKeyVaultSection: View {
+    @Environment(\.airttyConnectionPromptOwner) private var connectionPromptOwner
     @Binding var authMethod: AuthenticationMethod
     @Binding var privateKeyPEM: String
     @Binding var passphrase: String
@@ -236,9 +237,18 @@ struct ServerKeyVaultSection: View {
             defer { if !Task.isCancelled { deployTask = nil } }
             do {
                 let target = try makeDeployTarget(oneTimePassword.isEmpty ? nil : oneTimePassword)
-                let result = try await MobileBridgeClient.connectionClient().maintenance.deployKey(
-                    target, publicKey: publicKey, sessionID: nil, interactive: false
-                )
+                let result: AirTTYDeployKeyResult
+                do {
+                    result = try await MobileBridgeClient.connectionClient().maintenance.deployKey(
+                        target, publicKey: publicKey,
+                        requestContext: .init(source: .foreground, owner: connectionPromptOwner)
+                    )
+                } catch let error as AirTTYConnError {
+                    AirTTYConnectionPresentation.shared.reportOpenFailure(
+                        error, host: target.host, username: target.username, owner: connectionPromptOwner
+                    )
+                    throw error
+                }
                 try Task.checkCancellation()
                 deployResult = result
                 UINotificationFeedbackGenerator().notificationOccurred(result.ok ? .success : .error)

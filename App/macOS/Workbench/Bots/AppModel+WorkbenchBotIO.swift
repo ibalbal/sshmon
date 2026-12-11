@@ -148,7 +148,8 @@ extension AppModel {
         let server = hostState.server
         let target = try configuration.connectionTarget(peerNodeID: server.isPeerSelfHost ? server.peerNodeID : nil)
         let result = try await connectionService.exec(
-            target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: false
+            target, command: script, timeoutSeconds: Int(timeout.rounded(.up)), interactive: true,
+            requestContext: .init(source: .background)
         )
         return (result.standardOutput, result.standardError, result.exitCode)
     }

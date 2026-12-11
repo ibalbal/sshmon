@@ -236,15 +236,19 @@ extension AppModel {
         return (url.path, try? CredentialsStore.makeSecurityScopedBookmarkBase64(for: url), nil, nonEmptyPub)
     }
 
-    func saveManualJumpChannelSecrets(for channel: SSHJumpChannel, password: String?, passphrase: String?, credentialStore: (any CredentialsStoring)? = nil) {
-        guard !isDemo, channel.identityID == nil else { return }
-        let store = credentialStore ?? CredentialsStore(allowInteraction: true)
-        let config = channel.configuration(useSavedCredentials: true)
-        if channel.authentication == .password, let pw = password?.trimmingCharacters(in: CharacterSet.newlines), !pw.isEmpty {
-            try? store.saveConfigurationPassword(pw, for: config)
+    func saveManualJumpChannelSecrets(for channel: SSHJumpChannel, password: String?, passphrase: String?) throws {
+        guard !isDemo else { return }
+        let store = AirTTYCredentials.store
+        if channel.identityID == nil, channel.authentication == .privateKey,
+           let passphrase, !passphrase.isEmpty {
+            try store.saveConfigurationPassphrase(passphrase, for: channel.configuration())
         }
-        if channel.authentication == .privateKey, let pp = passphrase?.trimmingCharacters(in: CharacterSet.newlines), !pp.isEmpty {
-            try? store.saveConfigurationPassphrase(pp, for: config)
+        if channel.identityID == nil, channel.authentication == .password,
+           let password, !password.isEmpty {
+            try store.save(password: password, for: .jump(channel.id))
+        } else if let saved = jumpChannels.first(where: { $0.id == channel.id }),
+                  !saved.hasSameAuthenticationTarget(as: channel) {
+            try store.deletePassword(for: .jump(channel.id))
         }
     }
 
@@ -322,14 +326,19 @@ extension AppModel {
         let id = channel.id
         jumpProbeStore.states[id] = .probing
         do {
+            let saved = jumpChannels.first { $0.id == id }
+            let matchesSavedTarget = saved?.hasSameAuthenticationTarget(as: channel) == true
             var configuration = try jumpMaintenanceConfiguration(
-                for: channel, useSavedCredentials: manualPassword?.isEmpty ?? true, interactive: allowInteraction
+                for: channel, useSavedCredentials: matchesSavedTarget && (manualPassword?.isEmpty ?? true),
+                interactive: allowInteraction
             )
+            if !matchesSavedTarget { configuration.credentialRef = nil }
             configuration.passwordOverride = manualPassword
             configuration.passphraseOverride = manualPassphrase
             requestConnectionNetworkAccess(for: configuration)
+            let target = try configuration.connectionTarget()
             let report = try await requireConnectionService().maintenance.test(
-                configuration.connectionTarget(), sessionID: nil, timeoutSeconds: nil, interactive: allowInteraction
+                target, requestContext: .init(source: allowInteraction ? .foreground : .background)
             )
             try Task.checkCancellation()
             if report.ok || report.authenticated {
@@ -342,6 +351,9 @@ extension AppModel {
             return report
         } catch {
             if !Task.isCancelled {
+                if allowInteraction, let error = error as? AirTTYConnError {
+                    AirTTYConnectionPresentation.shared.reportOpenFailure(error, host: channel.host, username: channel.username)
+                }
                 let cleaned = SSHOutputSanitizer.clean(error.localizedDescription)
                 jumpProbeStore.states[id] = .failed(summary: cleaned, report: nil, testedAt: Date())
             }

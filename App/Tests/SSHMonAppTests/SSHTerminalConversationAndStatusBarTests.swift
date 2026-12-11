@@ -63,7 +63,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
 
         // 3. End-to-end session conversation title lifecycle without official OSC title (custom API relay scenario)
         let server = ServerDefinition(name: "dev-mac", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
 
@@ -104,7 +104,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     func testOfficialOSCTitleLocksConversationAndClearResetsForNewTopic() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "ai-node", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://ai-node/Users/deploy/projects/sshmon")
 
@@ -143,11 +143,10 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     @MainActor
     func testConnectionModeLabelRelayFallbackAndBottomTelemetryStripLayout() {
         _ = NSApplication.shared
-        let presenter = AuthenticationPresenter()
 
         // 1. Standard direct SSH -> "SSH 直连"
         let directSSHServer = ServerDefinition(name: "prod-ssh", host: "10.0.1.8", username: "ubuntu")
-        let sshSession = SSHTerminalSession(server: directSSHServer, isDemo: true, presenter: presenter)
+        let sshSession = SSHTerminalSession(server: directSSHServer, isDemo: true)
         sshSession.showPreview()
         XCTAssertEqual(sshSession.connectionModeLabel, "SSH 直连")
         XCTAssertFalse(sshSession.isRelayFallback)
@@ -163,7 +162,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
             usesSSHConfig: false,
             jumpChannelID: jumpID
         )
-        let jumpSession = SSHTerminalSession(server: jumpServer, isDemo: true, presenter: presenter)
+        let jumpSession = SSHTerminalSession(server: jumpServer, isDemo: true)
         XCTAssertEqual(jumpSession.connectionModeLabel, "跳板 SSH")
         XCTAssertFalse(jumpSession.isRelayFallback)
 
@@ -174,7 +173,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
             peerNodeID: "node-office-01",
             isPeerSelfHost: true
         )
-        let meshSession = SSHTerminalSession(server: meshServer, isDemo: true, presenter: presenter)
+        let meshSession = SSHTerminalSession(server: meshServer, isDemo: true)
         XCTAssertEqual(meshSession.meshLinkType, .direct)
         XCTAssertEqual(meshSession.connectionModeLabel, "加密直连")
         XCTAssertFalse(meshSession.isRelayFallback)
@@ -211,7 +210,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     func testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-mac", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
 
@@ -270,7 +269,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
         )
 
         // 5. Alternate-screen AI CLI (OpenCode / Codex / tmux): `OC | ` stripped, explicit title protected from generic overwrites
-        let altSession = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let altSession = SSHTerminalSession(server: server, isDemo: true)
         altSession.showPreview()
         altSession.hostCurrentDirectoryUpdate(source: altSession.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
         altSession.recordSubmittedCommandLine("deploy@dev-mac:~/data/ios/sshmon % opencode")

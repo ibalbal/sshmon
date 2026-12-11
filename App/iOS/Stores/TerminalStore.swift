@@ -131,7 +131,7 @@ public final class TerminalStore {
         } else {
             nil
         }
-        session.start(resuming: record)
+        session.start(resuming: record, source: record == nil ? .foreground : .background)
         MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
         return true
@@ -241,7 +241,7 @@ public final class TerminalStore {
         sessions.append(session)
         selectedSessionID = session.id
         if presentImmediately { isPresentingWorkspace = true }
-        session.start(resuming: record)
+        session.start(resuming: record, source: .background)
         MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
         return true

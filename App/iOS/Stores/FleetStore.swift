@@ -400,10 +400,17 @@ public final class FleetStore {
         }
     }
 
-    public func upsertServer(_ server: ServerDefinition, secrets: MobileKeychainStore.StoredSSHSecrets) throws {
+    public func upsertServer(_ server: ServerDefinition, password: String?, privateKeyPEM: String, passphrase: String) throws {
         _ = try configuredJumpChannel(for: server)
-        try MobileKeychainStore.shared.saveServerSecrets(secrets, serverID: server.id)
-        if let idx = localServers.firstIndex(where: { $0.id == server.id }) { localServers[idx] = server }
+        let index = localServers.firstIndex { $0.id == server.id }
+        let keychain = MobileKeychainStore.shared
+        try keychain.saveServerKeyMaterial(privateKeyPEM: privateKeyPEM, passphrase: passphrase, serverID: server.id)
+        if let password, !password.isEmpty, server.authentication == .password, !server.isPeerSelfHost {
+            try keychain.save(password: password, for: .server(server.id))
+        } else if password != nil || index.map({ !localServers[$0].hasSameAuthenticationTarget(as: server) }) == true {
+            try keychain.deletePassword(for: .server(server.id))
+        }
+        if let index { localServers[index] = server }
         else { localServers.append(server) }
         if isDemoMode { isDemoMode = false }
         saveLocalConfigurations()

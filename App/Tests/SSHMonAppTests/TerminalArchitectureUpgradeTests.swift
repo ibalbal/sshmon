@@ -31,7 +31,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
 
         // Automatic runtime fallback when Metal device is unavailable (`MTLCreateSystemDefaultDevice() == nil`)
         let server = ServerDefinition(name: "gpu-edge", host: "10.0.0.42", username: "deploy")
-        let fallbackSession = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let fallbackSession = SSHTerminalSession(server: server, isDemo: true)
         fallbackSession.metalDeviceAvailableOverrideForTesting = false
         fallbackSession.metalRendererEnabled = true
         let window = NSWindow(
@@ -58,7 +58,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(250_000), 100_000)
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(50_000), 50_000)
 
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         defer { session.stop() }
         XCTAssertTrue(session.fontLigaturesEnabled)
         XCTAssertTrue(session.terminal.fontLigaturesEnabled)
@@ -142,7 +142,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
     func testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "osc133-host", host: "10.0.1.9", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         defer { session.stop() }
 
         let testBoard = UpgradeTestClipboard()
@@ -259,7 +259,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
     func testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-box", host: "10.0.8.15", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: server, isDemo: true)
         let sftp = SSHSFTPSession(server: server, isDemo: true)
         defer {
             session.stop()

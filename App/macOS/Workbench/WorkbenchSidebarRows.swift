@@ -126,6 +126,7 @@ struct WorkbenchSidebarNodeRow: View {
     let onEditNode: () -> Void
     let onOpenInNewWindow: () -> Void
 
+    @Environment(\.colorScheme) private var connectionColorScheme
     @State private var isHovered = false
     @State private var isAddHovered = false
 
@@ -188,6 +189,14 @@ struct WorkbenchSidebarNodeRow: View {
                 .truncationMode(.tail)
                 .layoutPriority(1)
 
+            if let serverID = node.serverID,
+               AirTTYConnectionPresentation.shared.presentation.waiting.contains(where: {
+                   UUID(uuidString: $0.prompt.serverID ?? "") == serverID
+               }) {
+                Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .foregroundStyle(Color.airttyConnectionAttention(connectionColorScheme))
+                    .accessibilityLabel(AirTTYConnectionText.string("attention.needed"))
+            }
             Spacer(minLength: 4)
 
             if isHovered {

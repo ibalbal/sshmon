@@ -16,17 +16,27 @@ extension MobileSFTPBrowserSheet {
     func connectAndOpenInitialDirectory() async {
         isLoading = true
         errorMessage = ""
+        streamDenial = nil
         defer { isLoading = false }
+        let sftp: SFTPStreamClient
         do {
-            let service = try MobileBridgeClient.connectionClient()
-            let handle = try await service.openSFTP(target, interactive: false)
-            let sftp = SFTPStreamClient(handle: handle)
-            defer {
-                if client === sftp { client = nil }
-                sftp.close()
+            sftp = try await openSFTPClient()
+        } catch {
+            guard !Task.isCancelled else { return }
+            if let failure = error as? AirTTYConnError {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(
+                    failure, host: title, username: target.username, owner: connectionPromptOwner
+                )
             }
+            errorMessage = error.localizedDescription
+            return
+        }
+        defer {
+            if client === sftp { client = nil }
+            sftp.close()
+        }
+        do {
             try Task.checkCancellation()
-            try await sftp.performHandshake()
             let directory: String
             if let initialPath, !initialPath.isEmpty {
                 do {
@@ -48,7 +58,28 @@ extension MobileSFTPBrowserSheet {
         } catch is CancellationError {
             return
         } catch {
-            if !Task.isCancelled { errorMessage = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            if let failure = error as? AirTTYConnError, failure.code == .policyDenied {
+                streamDenial = failure
+                transferQueue.stopAfterAccessDenied(reason: failure.localizedDescription)
+            } else {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func openSFTPClient() async throws -> SFTPStreamClient {
+        let context = AirTTYConnectionRequestContext(source: .foreground, owner: connectionPromptOwner)
+        let service = try MobileBridgeClient.connectionClient()
+        let handle = try await service.openSFTP(target, requestContext: context)
+        let client = SFTPStreamClient(handle: handle)
+        do {
+            try Task.checkCancellation()
+            try await client.performHandshake()
+            return client
+        } catch {
+            client.close()
+            throw error
         }
     }
 

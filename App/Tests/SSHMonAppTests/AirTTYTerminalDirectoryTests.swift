@@ -23,7 +23,6 @@ final class AirTTYTerminalDirectoryTests: XCTestCase {
         let session = SSHTerminalSession(
             server: ServerDefinition(host: "box.invalid", username: "alice", usesSSHConfig: false),
             isDemo: false,
-            presenter: AuthenticationPresenter(),
             useSavedCredentials: { false },
             connectionService: service
         )

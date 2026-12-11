@@ -212,6 +212,17 @@ extension AppModel {
                 if let existing = connections[server.id] { await existing.shutdown() }
                 guard !isShuttingDown else { isUpdatingServers = false; return }
                 if let previous, !previous.hasSameAuthenticationTarget(as: server) {
+                    if !isDemo {
+                        do {
+                            try AirTTYCredentials.store.deletePassword(for: .server(server.id))
+                        } catch {
+                            credentialMessage = "无法清除旧服务器地址的密码：\(cleanLabel(error.localizedDescription))"
+                            states[server.id]?.isShuttingDown = false
+                            isUpdatingServers = false
+                            password?.discard()
+                            return
+                        }
+                    }
                     pendingPasswords.discard(for: server.id)
                     pendingPasswordsRevision &+= 1
                 }

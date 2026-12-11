@@ -12,7 +12,7 @@ struct AirTTYConnectionPromptGallery: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Picker(language.text("Scene", "场景"), selection: $index) {
+                Picker(language.text("preview.scene"), selection: $index) {
                     ForEach(Array(AirTTYConnectionPromptScene.snapshots.enumerated()), id: \.offset) { offset, scene in
                         Text(scene.snapshotPath).tag(offset)
                     }

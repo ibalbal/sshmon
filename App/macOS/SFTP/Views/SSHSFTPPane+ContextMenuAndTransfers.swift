@@ -240,4 +240,29 @@ extension SSHSFTPPane {
         NSPasteboard.general.setString(text, forType: .string)
         session.statusMessage = "已复制路径"
     }
+
+    var dropOverlay: some View {
+        ZStack {
+            MonitorColor.background.opacity(0.84)
+            VStack(spacing: 8) {
+                Image(systemName: "arrow.up.doc.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(MonitorColor.mint)
+                Text("松开鼠标上传至此目录")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(session.currentPath)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(MonitorColor.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(MonitorColor.mint, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                .padding(6)
+        }
+        .allowsHitTesting(false)
+    }
 }

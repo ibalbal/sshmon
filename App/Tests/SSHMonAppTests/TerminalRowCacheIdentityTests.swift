@@ -105,8 +105,7 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         let session = SSHTerminalSession(
             instanceNumber: 1,
             server: ServerDefinition(name: "test-mac", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         let largeChunk = String(repeating: "x", count: 800) + "\r\n"
 
@@ -204,10 +203,15 @@ final class TerminalRowCacheIdentityTests: XCTestCase {
         view.layoutSubtreeIfNeeded()
         let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: rep)
-        // NSBitmapImageRep uses top-down y: y = 0 is top of view, y = height - 1 is bottom remainder gap
-        let gapY = Int(view.bounds.height) - 2
-        if gapY >= Int(CGFloat(exactRows) * cellH) + 2 {
-            let pixel = try XCTUnwrap(rep.colorAt(x: 20, y: gapY)?.usingColorSpace(.sRGB))
+        // Backing bitmaps use pixels and a top-down origin. Choose the sample in
+        // view points, then convert using the bitmap's actual backing scale.
+        let gapPointY = view.bounds.height - 2
+        if gapPointY >= CGFloat(exactRows) * cellH + 2 {
+            let scaleX = CGFloat(rep.pixelsWide) / view.bounds.width
+            let scaleY = CGFloat(rep.pixelsHigh) / view.bounds.height
+            let pixel = try XCTUnwrap(rep.colorAt(
+                x: Int(20 * scaleX), y: Int(gapPointY * scaleY)
+            )?.usingColorSpace(.sRGB))
             let expectedBg = try XCTUnwrap(view.nativeBackgroundColor.usingColorSpace(.sRGB))
             XCTAssertGreaterThan(pixel.alphaComponent, 0.95)
             XCTAssertLessThan(

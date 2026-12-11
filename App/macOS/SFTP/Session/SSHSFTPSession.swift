@@ -26,6 +26,7 @@ final class SSHSFTPSession: Identifiable {
     var isLoadingDirectory = false
     var statusMessage = ""
     var errorMessage = ""
+    var streamDenial: AirTTYConnError?
     var searchQuery = ""
     var showHiddenFiles: Bool {
         didSet {

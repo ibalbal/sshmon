@@ -12,8 +12,7 @@ final class TerminalAICLIProtocolTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "ai-cli-host", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         session.refreshDimensions()
@@ -68,8 +67,7 @@ final class TerminalAICLIProtocolTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "protocol-invariants", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         let window = NSWindow(
             contentRect: NSRect(x: 60, y: 60, width: 720, height: 360),
@@ -173,8 +171,7 @@ final class TerminalAICLIProtocolTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "scrollback-integrity", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         let window = NSWindow(
             contentRect: NSRect(x: 60, y: 60, width: 760, height: 420),
@@ -308,8 +305,7 @@ final class TerminalAICLIProtocolTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "ai-state-machine", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         XCTAssertEqual(session.tabActivityState, .unstarted)
         XCTAssertFalse(session.hasCompletedUnreadTask)

@@ -125,10 +125,18 @@ public final class MobileSFTPTransferQueue {
     }
 
     public func cancelAll(clearJobs: Bool = false) {
+        stopAll(activeState: .cancelled, clearJobs: clearJobs)
+    }
+
+    func stopAfterAccessDenied(reason: String) {
+        stopAll(activeState: .failed(reason), clearJobs: true)
+    }
+
+    private func stopAll(activeState: MobileSFTPTransferState, clearJobs: Bool) {
         let now = Date()
         pendingOrder.removeAll()
         for idx in items.indices where items[idx].isActive {
-            items[idx].state = .cancelled
+            items[idx].state = activeState
             items[idx].finishedAt = now
         }
         activeRunTokens.removeAll()
@@ -141,14 +149,17 @@ public final class MobileSFTPTransferQueue {
     @discardableResult
     public func retry(id: UUID) -> Bool {
         guard let idx = items.firstIndex(where: { $0.id == id }),
-              items[idx].isRetryable,
-              jobs[id] != nil else { return false }
+              canRetry(items[idx]) else { return false }
         items[idx].bytesTransferred = 0
         items[idx].state = .queued
         items[idx].finishedAt = nil
         if !pendingOrder.contains(id) { pendingOrder.append(id) }
         drainQueue()
         return true
+    }
+
+    func canRetry(_ item: MobileSFTPTransferItem) -> Bool {
+        item.isRetryable && jobs[item.id] != nil
     }
 
     public func clearCompleted() {

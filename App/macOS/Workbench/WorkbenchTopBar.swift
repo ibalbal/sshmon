@@ -135,6 +135,7 @@ struct WorkbenchTopBar: View {
                 Spacer(minLength: 8)
                     .allowsHitTesting(false)
 
+                AirTTYConnectionAttention()
                 trailingControls
             }
             .padding(.horizontal, 10)

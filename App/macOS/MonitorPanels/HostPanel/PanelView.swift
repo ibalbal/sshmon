@@ -68,6 +68,14 @@ struct PanelView: View {
     var body: some View {
         VStack(spacing: 0) {
             if embeddedInInspector { embeddedInspectorHeader } else { header }
+            if let denial = model.streamDenial {
+                AirTTYConnectionStatusView(
+                    state: .streamDenied(denial.reason ?? .notPermitted, .fleet),
+                    host: model.server.displayName, denialDetail: denial.detail
+                )
+                .padding(.horizontal, horizontalInset)
+                .padding(.vertical, 8)
+            }
             if !embeddedInInspector && model.preferences.compact && previewActions == nil && !workspaceExpanded { compactContent }
             else {
                 ScrollView(showsIndicators: true) {

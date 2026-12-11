@@ -27,6 +27,7 @@ struct MobileHostDetailView: View {
     @State private var isLiveStreaming = false
     @State private var liveStreamStatus = "按需建立加密实时流查看容器与进程"
     @State private var liveStreamError: String?
+    @State private var liveStreamDenial: AirTTYConnError?
     @State private var liveMetrics: LinuxMetricsSnapshot?
     @State private var liveStreamTask: Task<Void, Never>?
     @State private var showingConfigureSSH = false
@@ -114,7 +115,13 @@ struct MobileHostDetailView: View {
                     .opacity(isOffline ? 0.55 : 1.0)
                     .staggeredAppear(index: 2)
 
-                if let liveStreamError {
+                AirTTYWaitingForAuthentication(owner: hostID)
+                if let liveStreamDenial {
+                    AirTTYConnectionStatusView(
+                        state: .streamDenied(liveStreamDenial.reason ?? .notPermitted, .fleet),
+                        host: host.name, denialDetail: liveStreamDenial.detail
+                    )
+                } else if let liveStreamError {
                     Label(liveStreamError, systemImage: "exclamationmark.triangle")
                         .font(.footnote)
                         .foregroundStyle(.primary)
@@ -303,6 +310,7 @@ struct MobileHostDetailView: View {
         guard liveStreamTask == nil, let target = metricsTarget else { return }
         isLiveStreaming = true
         liveStreamError = nil
+        liveStreamDenial = nil
         liveStreamStatus = "正在建立 \(target.transport.shortBadge) 采集通道…"
         let hostName = host.name
         liveStreamTask = Task {
@@ -319,9 +327,11 @@ struct MobileHostDetailView: View {
                 let runner = AirTTYMonitorStreamRunner(
                     service: try MobileBridgeClient.connectionClient(), detailInitiallyActive: true
                 )
+                let context = AirTTYConnectionRequestContext(source: .foreground, owner: hostID)
                 try await runner.run(
                     target: target.connectionTarget,
-                    interactive: false,
+                    interactive: true,
+                    requestContext: context,
                     onOpen: { _ in
                         await MainActor.run {
                             if !Task.isCancelled { liveStreamStatus = "已连接，正在等待采样…" }
@@ -340,8 +350,16 @@ struct MobileHostDetailView: View {
                 )
                 if !Task.isCancelled { liveStreamStatus = "实时采集已结束" }
             } catch {
-                if !Task.isCancelled {
-                    liveStreamStatus = "实时采集已停止"
+                guard !Task.isCancelled else { return }
+                liveStreamStatus = "实时采集已停止"
+                if let ended = error as? AirTTYMonitorStreamRunner.AccessEnded {
+                    liveStreamDenial = ended.denial
+                } else {
+                    if let failure = error as? AirTTYConnError {
+                        AirTTYConnectionPresentation.shared.reportOpenFailure(
+                            failure, host: hostName, username: target.connectionTarget.username, owner: hostID
+                        )
+                    }
                     liveStreamError = error.localizedDescription
                 }
             }

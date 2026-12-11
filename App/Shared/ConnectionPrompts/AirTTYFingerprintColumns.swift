@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Keeps the two cards adjacent when each can hold a readable fingerprint column.
-struct AirTTYFingerprintComparisonLayout: Layout {
+struct AirTTYFingerprintColumns: Layout {
     var minimumColumnWidth: CGFloat
     private let spacing: CGFloat = 12
 

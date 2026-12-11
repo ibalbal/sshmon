@@ -66,24 +66,44 @@ final class ConnectionController {
             jumpHost: model.jumpHostProvider?()
         )
         configuration.jumpUsesSavedCredentials = useSaved
+        let passwordToRemember: String?
         if peerID == nil, !configuration.usesSSHConfig,
            let username = configuration.username,
            let submission = password?.takePassword(host: configuration.host, username: username) {
             configuration.passwordOverride = submission.password
+            passwordToRemember = submission.remember ? submission.password : nil
+        } else {
+            passwordToRemember = nil
         }
         password?.discard()
         let connectionConfiguration = configuration
+        let context = AirTTYConnectionRequestContext(source: automatic ? .background : .foreground, owner: server.id)
         let previous = model.connectionTask
         model.beginMonitoring()
         let generation = model.connectionGeneration
         model.connectionTask = Task { [weak self, weak model] in
             await previous?.value
             guard !Task.isCancelled, model?.connectionGeneration == generation else { return }
+            let passwordStates = passwordToRemember.map { _ in AsyncStream<AirTTYSessionState>.makeStream() }
+            if let passwordToRemember, let passwordStates, let reference = connectionConfiguration.credentialRef {
+                Task {
+                    for await state in passwordStates.stream {
+                        let outcome = AirTTYPromptPresenter.passwordConfirmation(in: state)
+                        guard outcome != .waiting else { continue }
+                        if outcome == .confirmed {
+                            AirTTYConnectionPresentation.shared.saveConfirmedPassword(passwordToRemember, for: reference)
+                        }
+                        return
+                    }
+                }
+            }
+            defer { passwordStates?.continuation.finish() }
             do {
                 try await coordinator.monitor(
                     configuration: connectionConfiguration,
                     peerNodeID: peerID,
-                    interactive: !automatic,
+                    interactive: true,
+                    requestContext: context,
                     onOpen: { [weak self, weak model] target in
                         await MainActor.run {
                             guard let self, let model, model.connectionGeneration == generation,
@@ -91,12 +111,14 @@ final class ConnectionController {
                             let rules = self.portForwards.rules(for: server)
                             guard rules.contains(where: \.enabled) else { return }
                             _ = self.portForwards.sync(
-                                service: service, serverID: server.id, target: target, rules: rules, interactive: !automatic
+                                service: service, serverID: server.id, target: target, rules: rules,
+                                interactive: true, requestContext: .init(source: .background)
                             )
                         }
                     },
-                    onSessionState: { [weak self, weak model] _ in
+                    onSessionState: { [weak self, weak model] state in
                         guard let self, let model, await model.connectionGeneration == generation else { return }
+                        passwordStates?.continuation.yield(state)
                         await self.portForwards.refresh(service: service, for: server.id)
                     },
                     onRoute: { [weak model] route in
@@ -117,14 +139,23 @@ final class ConnectionController {
                 model.connectionMessage = "采集会话已结束"
             } catch {
                 guard !Task.isCancelled, let model, model.connectionGeneration == generation else { return }
-                Self.showMonitorFailure(error, on: model)
+                Self.showMonitorFailure(error, on: model, source: context.source)
             }
         }
     }
 
-    private static func showMonitorFailure(_ error: any Error, on model: HostState) {
+    private static func showMonitorFailure(
+        _ error: any Error, on model: HostState, source: AirTTYPromptPresenter.Source
+    ) {
         model.finishConnection()
-        let connectionError = error as? AirTTYConnError
+        let ended = (error as? AirTTYMonitorStreamRunner.AccessEnded)?.denial
+        model.streamDenial = ended
+        let connectionError = ended ?? error as? AirTTYConnError
+        if ended == nil, source == .foreground, let connectionError {
+            AirTTYConnectionPresentation.shared.reportOpenFailure(
+                connectionError, host: model.server.displayName, username: model.server.username, owner: model.server.id
+            )
+        }
         model.hostKeyChanged = connectionError?.code == .hostKeyChanged
         let message = connectionError?.connectionPresentationMessage ?? error.localizedDescription
         model.diagnostic = String(SSHOutputSanitizer.clean(message).prefix(5_000))
@@ -146,7 +177,10 @@ final class ConnectionController {
         guard let service else { return nil }
         let id = model.server.id
         portForwards.discardEphemeral(serverID: id)
-        return portForwards.sync(service: service, serverID: id, target: nil, rules: [], interactive: false)
+        return portForwards.sync(
+            service: service, serverID: id, target: nil, rules: [],
+            interactive: true, requestContext: .init(source: .background)
+        )
     }
 
     func shutdown() async {

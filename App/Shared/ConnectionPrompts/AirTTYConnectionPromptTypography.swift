@@ -1,20 +1,26 @@
 import SwiftUI
 
 extension Color {
-    static let airttyPrototypeActionFill = Color(red: 0.09, green: 0.32, blue: 0.64)
+    static let airttyConnectionActionFill = Color(red: 0.09, green: 0.32, blue: 0.64)
+
+    static func airttyConnectionAttention(_ colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 0.45, green: 0.89, blue: 0.84)
+            : Color(red: 0.00, green: 0.34, blue: 0.32)
+    }
 }
 
 extension View {
-    func airttyPrototypeFont(
+    func airttyConnectionPromptFont(
         _ style: Font.TextStyle,
         weight: Font.Weight = .regular,
         design: Font.Design = .default
     ) -> some View {
-        modifier(AirTTYPrototypeTypography(style: style, weight: weight, design: design))
+        modifier(AirTTYConnectionPromptTypography(style: style, weight: weight, design: design))
     }
 }
 
-private struct AirTTYPrototypeTypography: ViewModifier {
+private struct AirTTYConnectionPromptTypography: ViewModifier {
     let style: Font.TextStyle
     let weight: Font.Weight
     let design: Font.Design

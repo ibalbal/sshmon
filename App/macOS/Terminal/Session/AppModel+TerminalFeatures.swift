@@ -66,7 +66,6 @@ extension AppModel {
             instanceNumber: instance,
             server: state.server,
             isDemo: isDemo,
-            presenter: presenter,
             jumpHost: jumpChannel(for: state.server),
             useSavedCredentials: { [weak state] in state?.useSavedCredentials ?? true },
             connectionService: connectionService,

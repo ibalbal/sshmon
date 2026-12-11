@@ -186,6 +186,15 @@ struct SSHMonIOSApp: App {
                 cockpitStore: model.cockpitStore,
                 orchestrationStore: model.orchestrationStore
             )
+            .task {
+                do {
+                    let client = try MobileBridgeClient.connectionClient()
+                    AirTTYConnectionPresentation.shared.observe(client)
+                } catch {
+                    AirTTYConnectionPresentation.shared.serviceUnavailable()
+                    NSLog("AirTTY connection presentation failed to start: %@", error.localizedDescription)
+                }
+            }
             .onOpenURL { url in
                 model.handleIncomingURL(url)
             }
@@ -246,6 +255,8 @@ private struct RootTabShell: View {
             .environment(\.terminalZoomNamespace, terminalZoomNS)
             .tint(MobilePalette.accentText)
             .preferredColorScheme(model.appearanceMode.colorScheme)
+            .safeAreaInset(edge: .top, spacing: 0) { AirTTYConnectionAttention().padding(.horizontal) }
+            .airttyConnectionPrompts(isActive: !terminalStore.isPresentingWorkspace)
             .fullScreenCover(isPresented: $terminalStore.isPresentingWorkspace, onDismiss: {
                 model.updateFleetVisibility()
             }) {
@@ -256,6 +267,8 @@ private struct RootTabShell: View {
                     .environment(fleetStore)
                     .environment(cockpitStore)
                     .environment(orchestrationStore).environment(model.ecosystemStore)
+                    .safeAreaInset(edge: .top, spacing: 0) { AirTTYConnectionAttention().padding(.horizontal) }
+                    .airttyConnectionPrompts()
                     .preferredColorScheme(model.appearanceMode.colorScheme)
                     .zoomTransitionDestination(sourceID: "terminalCover", in: terminalZoomNS)
             }

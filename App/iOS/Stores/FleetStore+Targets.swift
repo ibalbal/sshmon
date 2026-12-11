@@ -89,19 +89,26 @@ extension FleetStore {
     func connectionTarget(
         for server: ServerDefinition,
         credentials: AirTTYConnectionCredentials? = nil,
-        includeJumpCredentials: Bool = true
+        includeJumpCredentials: Bool = true,
+        hostSSHPort: Int? = nil
     ) throws -> AirTTYTarget {
         let jump = try configuredJumpChannel(for: server)
         let configuration = server.sshConfiguration(jumpChain: jump.map { [$0] } ?? [])
-        return try configuration.connectionTarget(
+        let keychain = MobileKeychainStore.shared
+        var target = try configuration.connectionTarget(
             peerNodeID: server.isPeerSelfHost ? server.peerNodeID : nil
         ) { candidate in
             if candidate.identifier == configuration.identifier {
-                return credentials ?? Self.connectionCredentials(MobileKeychainStore.shared.readServerSecrets(serverID: server.id))
+                return credentials ?? Self.connectionCredentials(keychain.readServerKeyMaterial(serverID: server.id))
             }
             guard includeJumpCredentials, let jump else { return AirTTYConnectionCredentials() }
-            return Self.connectionCredentials(MobileKeychainStore.shared.readJumpSecrets(jumpID: jump.id))
+            return Self.connectionCredentials(keychain.readJumpSecrets(jumpID: jump.id))
         }
+        if let hostSSHPort { target.port = hostSSHPort }
+        if credentials == nil, let reference = target.credentialRef {
+            target.password = keychain.readPassword(for: reference)
+        }
+        return target
     }
 
     func connectionTarget(
@@ -151,8 +158,8 @@ extension FleetStore {
                 return (server.displayName, subtitle, .meshPeer, target)
             }
             do {
-                var target = try connectionTarget(for: server)
-                target.port = livePeer?.node.effectiveHostSSHPort ?? MeshHostSSHPort.effective(server.port)
+                let port = livePeer?.node.effectiveHostSSHPort ?? MeshHostSSHPort.effective(server.port)
+                let target = try connectionTarget(for: server, hostSSHPort: port)
                 let label = livePeer?.node.displayName ?? server.displayName
                 return (server.displayName, Self.hostSSHSubtitle(user: target.username, peerLabel: label), .meshHostSSH, target)
             } catch {

@@ -66,6 +66,7 @@ struct SSHJumpChannelEditorSheet: View {
         } footer: {
             if existing { footerBar } else { creationActions }
         }
+        .airttyConnectionPrompts()
         .onChange(of: initialChannel) { _, next in resetForChannel(next) }
         .onChange(of: draft.host) { _, next in handleHostSmartParse(next); clearStaleDiagnosis() }
         .onChange(of: draft.port) { _, _ in clearStaleDiagnosis() }
@@ -217,8 +218,16 @@ struct SSHJumpChannelEditorSheet: View {
             } catch {
                 validation = SSHOutputSanitizer.clean(error.localizedDescription); invalidSelectorField = .newIdentityName; return
             }
-        } else if candidate.identityID == nil {
-            model.saveManualJumpChannelSecrets(for: candidate, password: manualPassword.isEmpty ? nil : manualPassword, passphrase: manualPassphrase.isEmpty ? nil : manualPassphrase)
+        }
+        do {
+            try model.saveManualJumpChannelSecrets(
+                for: candidate,
+                password: manualPassword.trimmingCharacters(in: .newlines),
+                passphrase: manualPassphrase.trimmingCharacters(in: .newlines)
+            )
+        } catch {
+            validation = SSHOutputSanitizer.clean(error.localizedDescription)
+            return
         }
         draft = candidate; clearSecrets()
         model.saveJumpChannel(candidate)

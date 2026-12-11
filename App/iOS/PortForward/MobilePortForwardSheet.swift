@@ -10,6 +10,7 @@ struct MobilePortForwardSheet: View {
     let target: AirTTYTarget
     var suggestedRemotePort: Int?
 
+    @State var promptOwner = UUID()
     @State var rules: [SSHPortForwardRule] = []
     @State var statuses: [AirTTYForwardStatus] = []
 
@@ -72,6 +73,8 @@ struct MobilePortForwardSheet: View {
                 customRuleCreatorSection
             }
             .listStyle(.insetGrouped)
+            .safeAreaInset(edge: .top, spacing: 0) { AirTTYWaitingForAuthentication(owner: promptOwner) }
+            .airttyConnectionPrompts(owner: promptOwner)
             .navigationTitle("端口转发 · \(title)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

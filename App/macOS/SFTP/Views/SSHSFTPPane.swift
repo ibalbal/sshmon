@@ -108,7 +108,13 @@ struct SSHSFTPPane: View {
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
             }
 
-            if !session.errorMessage.isEmpty && session.status != .failed && session.status != .unsupported {
+            if let denial = session.streamDenial {
+                AirTTYConnectionStatusView(
+                    state: .streamDenied(denial.reason ?? .notPermitted, .sftp),
+                    host: session.server.displayName, denialDetail: denial.detail
+                )
+                .padding(8)
+            } else if !session.errorMessage.isEmpty && session.status != .failed && session.status != .unsupported {
                 errorBanner
                     .overlay(alignment: .bottom) { MonitorColor.line.frame(height: 0.5) }
             }
@@ -194,6 +200,9 @@ struct SSHSFTPPane: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
+        case .failed where session.streamDenial != nil:
+            fileList
+
         case .failed:
             VStack(spacing: 10) {
                 Image(systemName: "bolt.horizontal.circle")
@@ -233,54 +242,59 @@ struct SSHSFTPPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
         case .preview, .connected:
-            ScrollView(.vertical, showsIndicators: true) {
-                LazyVStack(spacing: 2) {
-                    if session.canGoUp && session.searchQuery.isEmpty {
-                        parentDirectoryRow
-                    }
-                    ForEach(entries) { entry in
-                        let externalEdit = session.activeExternalEdits.first(where: { $0.remotePath == entry.path })
-                        SFTPEntryRow(
-                            entry: entry,
-                            isSelected: session.selectedPaths.contains(entry.path),
-                            isExternallyEdited: externalEdit != nil,
-                            externalEditError: externalEdit?.lastError,
-                            onSelect: {
-                                listFocused = true
-                                toggleSelection(for: entry)
-                            },
-                            onActivate: { activateEntry(entry) },
-                            onQuickLook: { session.toggleQuickLook(for: entry) },
-                            onQuickEdit: { session.openTextEditor(for: entry) },
-                            onDownload: {
-                                session.promptAndDownload(entries: [entry], in: NSApp.keyWindow)
-                            },
-                            onDropIntoFolder: { urls in
-                                session.requestUploadURLs(urls, destinationDirectory: entry.path)
-                            },
-                            makeDragOutProvider: {
-                                makeFilePromiseProvider(for: entry)
-                            }
-                        )
-                        .contextMenu { entryContextMenu(for: entry) }
-                    }
-                    if entries.isEmpty && !session.isLoadingDirectory {
-                        VStack(spacing: 8) {
-                            Image(systemName: session.searchQuery.isEmpty ? "folder" : "magnifyingglass")
-                                .font(.system(size: 20, weight: .light))
-                            Text(session.searchQuery.isEmpty ? "当前文件夹为空（支持直接拖入文件上传）" : "没有匹配的文件")
-                                .font(.system(size: 10.5))
-                        }
-                        .foregroundStyle(MonitorColor.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 32)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 5)
-            }
-            .contextMenu { directoryBackgroundMenu }
+            fileList
         }
+    }
+
+    private var fileList: some View {
+        ScrollView(.vertical, showsIndicators: true) {
+            LazyVStack(spacing: 2) {
+                if session.canGoUp && session.searchQuery.isEmpty {
+                    parentDirectoryRow
+                }
+                ForEach(entries) { entry in
+                    let externalEdit = session.activeExternalEdits.first(where: { $0.remotePath == entry.path })
+                    SFTPEntryRow(
+                        entry: entry,
+                        isSelected: session.selectedPaths.contains(entry.path),
+                        isExternallyEdited: externalEdit != nil,
+                        externalEditError: externalEdit?.lastError,
+                        onSelect: {
+                            listFocused = true
+                            toggleSelection(for: entry)
+                        },
+                        onActivate: { activateEntry(entry) },
+                        onQuickLook: { session.toggleQuickLook(for: entry) },
+                        onQuickEdit: { session.openTextEditor(for: entry) },
+                        onDownload: {
+                            session.promptAndDownload(entries: [entry], in: NSApp.keyWindow)
+                        },
+                        onDropIntoFolder: { urls in
+                            session.requestUploadURLs(urls, destinationDirectory: entry.path)
+                        },
+                        makeDragOutProvider: {
+                            makeFilePromiseProvider(for: entry)
+                        }
+                    )
+                    .contextMenu { entryContextMenu(for: entry) }
+                }
+                if entries.isEmpty && !session.isLoadingDirectory {
+                    VStack(spacing: 8) {
+                        Image(systemName: session.searchQuery.isEmpty ? "folder" : "magnifyingglass")
+                            .font(.system(size: 20, weight: .light))
+                        Text(session.searchQuery.isEmpty ? "当前文件夹为空（支持直接拖入文件上传）" : "没有匹配的文件")
+                            .font(.system(size: 10.5))
+                    }
+                    .foregroundStyle(MonitorColor.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 32)
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 5)
+        }
+        .contextMenu { directoryBackgroundMenu }
+        .disabled(session.streamDenial != nil)
     }
 
     var parentDirectoryRow: some View {
@@ -305,31 +319,6 @@ struct SSHSFTPPane: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    var dropOverlay: some View {
-        ZStack {
-            MonitorColor.background.opacity(0.84)
-            VStack(spacing: 8) {
-                Image(systemName: "arrow.up.doc.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(MonitorColor.mint)
-                Text("松开鼠标上传至此目录")
-                    .font(.system(size: 12, weight: .semibold))
-                Text(session.currentPath)
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(MonitorColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 14)
-            }
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(MonitorColor.mint, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
-                .padding(6)
-        }
-        .allowsHitTesting(false)
     }
 
     var canOperateFiles: Bool {

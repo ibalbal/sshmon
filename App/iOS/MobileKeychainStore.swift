@@ -1,10 +1,11 @@
 import Foundation
 import Security
+import SSHMonCore
 import SSHMonShared
 
 /// Strict iOS Keychain store for all sensitive tokens, SSH passwords, PEM private keys, and passphrases.
 /// Secrets are NEVER written to UserDefaults or uploaded to sshmon-server.
-public struct MobileKeychainStore: Sendable {
+public struct MobileKeychainStore: AirTTYCredentialStore {
     public static let shared = MobileKeychainStore(service: BrandConstants.iosSecretsKeychainService)
     public let service: String
 
@@ -16,6 +17,19 @@ public struct MobileKeychainStore: Sendable {
     private static let deviceMachineIDKey = "mesh.device.machine-id.v1"
 
     // MARK: - Raw Keychain Operations
+
+    public var isAvailable: Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrSynchronizable as String: false,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var attributes: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &attributes)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
 
     public func readData(account: String) -> Data? {
         let query: [String: Any] = [
@@ -38,16 +52,16 @@ public struct MobileKeychainStore: Sendable {
     }
 
     public func saveData(_ data: Data, account: String) throws {
-        let baseQuery: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
         ]
-        let status = SecItemUpdate(baseQuery as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        let values = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
-            var addQuery = baseQuery
-            addQuery[kSecValueData as String] = data
+            var addQuery = query.merging(values) { _, value in value }
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
             guard addStatus == errSecSuccess else { throw KeychainStoreError.osStatus(addStatus) }
@@ -64,14 +78,17 @@ public struct MobileKeychainStore: Sendable {
         try saveData(Data(secret.utf8), account: account)
     }
 
-    public func delete(account: String) {
-        let query: [String: Any] = [
+    private func itemQuery(account: String) -> [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecAttrSynchronizable as String: false,
         ]
-        SecItemDelete(query as CFDictionary)
+    }
+
+    public func delete(account: String) {
+        SecItemDelete(itemQuery(account: account) as CFDictionary)
     }
 
     // MARK: - Typed Secret Helpers
@@ -88,20 +105,31 @@ public struct MobileKeychainStore: Sendable {
         }
     }
 
-    public func readServerSecrets(serverID: UUID) -> StoredSSHSecrets {
+    public func save(password: String, for reference: AirTTYCredentialRef) throws {
+        try saveData(Data(password.utf8), account: reference.passwordAccount)
+    }
+
+    func readPassword(for reference: AirTTYCredentialRef) -> String? {
+        readString(account: reference.passwordAccount)
+    }
+
+    func deletePassword(for reference: AirTTYCredentialRef) throws {
+        let status = SecItemDelete(itemQuery(account: reference.passwordAccount) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainStoreError.osStatus(status) }
+    }
+
+    func readServerKeyMaterial(serverID: UUID) -> StoredSSHSecrets {
         let prefix = "server.\(serverID.uuidString.lowercased())"
         return StoredSSHSecrets(
-            password: readString(account: "\(prefix).password") ?? "",
             privateKeyPEM: readString(account: "\(prefix).privateKey") ?? "",
             passphrase: readString(account: "\(prefix).passphrase") ?? ""
         )
     }
 
-    public func saveServerSecrets(_ secrets: StoredSSHSecrets, serverID: UUID) throws {
+    func saveServerKeyMaterial(privateKeyPEM: String, passphrase: String, serverID: UUID) throws {
         let prefix = "server.\(serverID.uuidString.lowercased())"
-        try saveString(secrets.password, account: "\(prefix).password")
-        try saveString(secrets.privateKeyPEM, account: "\(prefix).privateKey")
-        try saveString(secrets.passphrase, account: "\(prefix).passphrase")
+        try saveString(privateKeyPEM, account: "\(prefix).privateKey")
+        try saveString(passphrase, account: "\(prefix).passphrase")
     }
 
     public func deleteServerSecrets(serverID: UUID) {
@@ -114,7 +142,7 @@ public struct MobileKeychainStore: Sendable {
     public func readJumpSecrets(jumpID: UUID) -> StoredSSHSecrets {
         let prefix = "jump.\(jumpID.uuidString.lowercased())"
         return StoredSSHSecrets(
-            password: readString(account: "\(prefix).password") ?? "",
+            password: readPassword(for: .jump(jumpID)) ?? "",
             privateKeyPEM: readString(account: "\(prefix).privateKey") ?? "",
             passphrase: readString(account: "\(prefix).passphrase") ?? ""
         )
@@ -122,7 +150,11 @@ public struct MobileKeychainStore: Sendable {
 
     public func saveJumpSecrets(_ secrets: StoredSSHSecrets, jumpID: UUID) throws {
         let prefix = "jump.\(jumpID.uuidString.lowercased())"
-        try saveString(secrets.password, account: "\(prefix).password")
+        if secrets.password.isEmpty {
+            try deletePassword(for: .jump(jumpID))
+        } else {
+            try save(password: secrets.password, for: .jump(jumpID))
+        }
         try saveString(secrets.privateKeyPEM, account: "\(prefix).privateKey")
         try saveString(secrets.passphrase, account: "\(prefix).passphrase")
     }

@@ -71,7 +71,10 @@ final class AirTTYNetdKillTests: XCTestCase {
         }
         try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
         local.start()
-        try ssh.connectionDriver.open(loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh)
+        try ssh.connectionDriver.open(
+            loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh,
+            requestContext: .init(source: .foreground, owner: ssh.id)
+        )
         try await waitForAirTTYTerminalState("both real sessions connected", timeout: airTTYRealProcessTestHangLimit) {
             local.status == .connected && ssh.status == .connected
         }
@@ -103,7 +106,6 @@ final class AirTTYNetdKillTests: XCTestCase {
             local.queuedInputBytes == staleInput.count
         }
 
-        let statusToasts = observeAirTTYStatusToast(in: local)
         await transport.resumeNewConnections()
         try await waitForAirTTYTerminalState("observer relaunched isolated netd", timeout: airTTYRealProcessTestHangLimit) {
             daemon.status.running && daemon.status.pid != Int(oldPID)
@@ -123,11 +125,8 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertFalse(newLocal.resumed)
         XCTAssertFalse(newSSH.resumed)
         XCTAssertEqual(local.lastDiscardedInput, .discarded(bytes: staleInput.count))
+        XCTAssertEqual(local.discardedInputNotice, .inputDiscarded)
         XCTAssertEqual(local.queuedInputBytes, 0)
-        let toast = try await nextAirTTYTestEvent(
-            statusToasts, "discarded input status toast", timeout: airTTYRealProcessTestHangLimit
-        )
-        XCTAssertEqual(toast, AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
 
         try await waitForLocalShell(in: local, daemonPID: newPID)
         try await printLocalMarker("local-after-kill", in: local)
@@ -153,12 +152,25 @@ final class AirTTYNetdKillTests: XCTestCase {
         }
     }
 
+    func testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce() async throws {
+        try await withLoopbackService("auth", trustFixture: false) { service, endpoint, _ in
+            let evidence = ProcessInfo.processInfo.environment["AIRTTY_C1_EVIDENCE_DIR"].map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+            }
+            let result = try await AirTTYConcurrentAuthenticationScenario.run(
+                service, port: endpoint.port, evidence: evidence, platform: "macOS direct App test host with real netd"
+            )
+            print(result)
+        }
+    }
+
     func testRealNetdControlPlaneWhenRequested() async throws {
         try await withLoopbackService("control") { service, endpoint, _ in
             let server = loopbackServer(endpoint)
             let passwordTarget = try loopbackTarget(server)
             let report = try await service.maintenance.test(
-                passwordTarget, sessionID: nil, timeoutSeconds: nil, interactive: false
+                passwordTarget, sessionID: nil, timeoutSeconds: nil, interactive: false,
+                requestContext: .init(source: .background)
             )
             XCTAssertTrue(report.ok, report.error)
             XCTAssertTrue(report.authenticated)
@@ -167,7 +179,8 @@ final class AirTTYNetdKillTests: XCTestCase {
 
             let key = try await service.maintenance.generateKey(comment: "airtty-control-fixture", savePath: nil, overwrite: false)
             let deployment = try await service.maintenance.deployKey(
-                passwordTarget, publicKey: key.publicKey, sessionID: nil, interactive: false
+                passwordTarget, publicKey: key.publicKey, sessionID: nil, interactive: false,
+                requestContext: .init(source: .background)
             )
             XCTAssertTrue(deployment.ok, deployment.message)
             XCTAssertFalse(deployment.alreadyInstalled)
@@ -179,7 +192,8 @@ final class AirTTYNetdKillTests: XCTestCase {
                 useSavedCredentials: false, allowsAuthenticationInteraction: false
             ).connectionTarget { _ in AirTTYConnectionCredentials(privateKeyPEM: key.privateKeyPEM, identityAgent: "none") }
             let keyReport = try await service.maintenance.test(
-                keyTarget, sessionID: nil, timeoutSeconds: nil, interactive: false
+                keyTarget, sessionID: nil, timeoutSeconds: nil, interactive: false,
+                requestContext: .init(source: .background)
             )
             XCTAssertTrue(keyReport.ok, keyReport.error)
             XCTAssertTrue(keyReport.authenticated)
@@ -206,7 +220,8 @@ final class AirTTYNetdKillTests: XCTestCase {
     private func verifyForward(_ service: ConnectionClient, target: AirTTYTarget, echoPort: Int) async throws {
         let rule = ForwardSpec(id: "control-fixture", kind: .local, targetHost: "127.0.0.1", targetPort: echoPort)
         let statuses = try await service.syncForwards(
-            serverID: target.serverID, target: target, rules: [rule], sessionID: nil, interactive: false
+            serverID: target.serverID, target: target, rules: [rule], sessionID: nil, interactive: false,
+            requestContext: .init(source: .background)
         )
         let forward = try XCTUnwrap(statuses.first { $0.ruleID == rule.id })
         XCTAssertEqual(forward.state, .active, forward.error)
@@ -219,7 +234,8 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertEqual(echoed, expected)
 
         let cleared = try await service.syncForwards(
-            serverID: target.serverID, target: nil, rules: [], sessionID: nil, interactive: false
+            serverID: target.serverID, target: nil, rules: [], sessionID: nil, interactive: false,
+            requestContext: .init(source: .background)
         )
         XCTAssertTrue(cleared.isEmpty)
         let remaining = try await service.forwardStatuses(serverID: target.serverID)
@@ -228,6 +244,7 @@ final class AirTTYNetdKillTests: XCTestCase {
 
     private func withLoopbackService(
         _ scenario: String,
+        trustFixture: Bool = true,
         run: (ConnectionClient, SSHEndpoint, URL) async throws -> Void
     ) async throws {
         guard let fixturePath = ProcessInfo.processInfo.environment["AIRTTY_NETD_KILL_FIXTURE_DIR"] else {
@@ -261,12 +278,14 @@ final class AirTTYNetdKillTests: XCTestCase {
         ))
         daemon.startObservingDaemonLink { await service.events.updates() }
         _ = try await daemonEpoch(in: service)
-        try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
+        if trustFixture {
+            try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
+        }
         try await run(service, endpoint, scratch)
     }
 
     private func verifySFTPAndMonitor(_ service: ConnectionClient, target: AirTTYTarget, in scratch: URL) async throws {
-        let handle = try await service.openSFTP(target, interactive: false)
+        let handle = try await service.openSFTP(target, interactive: false, requestContext: .init(source: .background))
         let sftp = SFTPStreamClient(handle: handle)
         defer { sftp.close() }
         try await sftp.performHandshake()
@@ -291,7 +310,8 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), data)
 
         let monitor = try await service.openMonitor(
-            target, options: AirTTYMonitorOptions(basicScript: "airtty fixture monitor"), interactive: false
+            target, options: AirTTYMonitorOptions(basicScript: "airtty fixture monitor"), interactive: false,
+            requestContext: .init(source: .background)
         )
         let line: String
         do {
@@ -403,7 +423,7 @@ final class AirTTYNetdKillTests: XCTestCase {
 
     private func terminal(_ server: ServerDefinition, service: ConnectionClient) -> SSHTerminalSession {
         let session = SSHTerminalSession(
-            server: server, isDemo: false, presenter: AuthenticationPresenter(),
+            server: server, isDemo: false,
             useSavedCredentials: { false }, connectionService: service
         )
         session.shellIntegrationAutoInject = false

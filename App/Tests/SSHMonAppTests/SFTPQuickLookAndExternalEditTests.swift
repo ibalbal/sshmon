@@ -116,6 +116,7 @@ final class SFTPQuickLookAndExternalEditTests: XCTestCase {
         await endObserver.value
 
         XCTAssertEqual(session.status, .failed)
+        XCTAssertEqual(session.streamDenial, error)
         XCTAssertFalse(session.canReconnect)
         XCTAssertFalse(session.isPreventingSystemSleep)
         XCTAssertEqual(session.errorMessage, error.connectionPresentationMessage)

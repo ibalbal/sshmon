@@ -17,6 +17,8 @@ struct MobileSFTPBrowserSheet: View {
     @State var entries: [SFTPDirectoryEntry] = []
     @State var isLoading: Bool = true
     @State var errorMessage: String = ""
+    @State var streamDenial: AirTTYConnError?
+    @State var connectionPromptOwner = UUID()
     @State private var searchQuery: String = ""
     @State private var showHiddenFiles: Bool = false
 
@@ -44,6 +46,7 @@ struct MobileSFTPBrowserSheet: View {
 
     private var hasPresentedModal: Bool {
         quickLookURL != nil || sharingFileURL != nil || inlinePreviewEntry != nil || isImportingFiles
+            || AirTTYConnectionPresentation.shared.presentation.current?.owner == connectionPromptOwner
     }
 
     private var filteredEntries: [SFTPDirectoryEntry] {
@@ -70,9 +73,16 @@ struct MobileSFTPBrowserSheet: View {
                     )
                 }
 
-                if !errorMessage.isEmpty {
+                if let streamDenial {
+                    AirTTYConnectionStatusView(
+                        state: .streamDenied(streamDenial.reason ?? .notPermitted, .sftp),
+                        host: title, denialDetail: streamDenial.detail
+                    )
+                    .padding(.horizontal)
+                } else if !errorMessage.isEmpty {
                     errorBanner
                 }
+                AirTTYWaitingForAuthentication(owner: connectionPromptOwner)
 
                 directoryContent
             }
@@ -98,15 +108,18 @@ struct MobileSFTPBrowserSheet: View {
                         Button { newFolderName = ""; showingNewFolderAlert = true } label: {
                             Label("新建文件夹", systemImage: "folder.badge.plus")
                         }
+                        .disabled(client == nil)
                         Button { showHiddenFiles.toggle() } label: {
                             Label(showHiddenFiles ? "隐藏点文件 (.*)" : "显示隐藏文件 (.*)", systemImage: "eye")
                         }
                         Button { Task { await reloadDirectory() } } label: {
                             Label("刷新目录", systemImage: "arrow.clockwise")
                         }
+                        .disabled(client == nil)
                     } label: { Image(systemName: "ellipsis.circle") }
                 }
             }
+            .airttyConnectionPrompts(owner: connectionPromptOwner)
             .fileImporter(
                 isPresented: $isImportingFiles,
                 allowedContentTypes: [.item],
@@ -208,6 +221,7 @@ struct MobileSFTPBrowserSheet: View {
                     entryRow(entry)
                 }
             }
+            .disabled(streamDenial != nil)
             .listStyle(.plain)
             .refreshable { await reloadDirectory() }
         }

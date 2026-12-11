@@ -103,10 +103,10 @@ final class AirTTYConnectionSettingsTests: XCTestCase {
         let graph = model.buildServerTopology(draft: peer, report: peerReport, isTesting: false)
         XCTAssertEqual(graph.edges.first?.protocolLabel, route.displayName)
         XCTAssertEqual(graph.edges.first?.latencyMs, route.rttMs)
-        let forwards = try await model.syncPortForwards(for: peerWithForward)
+        let forwards = try await model.syncPortForwards(for: peerWithForward, source: .foreground)
         XCTAssertEqual(forwards.first?.state, .active)
         XCTAssertEqual(service.recordedForwardSyncs.last?.target?.peerService, .peer)
-        let cleared = try await model.syncPortForwards(for: peer)
+        let cleared = try await model.syncPortForwards(for: peer, source: .foreground)
         XCTAssertTrue(cleared.isEmpty)
 
         do {

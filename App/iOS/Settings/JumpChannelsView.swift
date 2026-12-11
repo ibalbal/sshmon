@@ -197,6 +197,18 @@ struct JumpChannelEditorSheet: View {
                     password = sec.password; privateKeyPEM = sec.privateKeyPEM; passphrase = sec.passphrase
                 }
             }
+            .onChange(of: host) { clearPasswordForChangedAddress() }
+            .onChange(of: port) { clearPasswordForChangedAddress() }
+            .onChange(of: username) { clearPasswordForChangedAddress() }
+            .onChange(of: auth) { clearPasswordForChangedAddress() }
+        }
+    }
+
+    private func clearPasswordForChangedAddress() {
+        guard let existing else { return }
+        if host != existing.host || Int(port) != existing.port || username != existing.username
+            || auth != (existing.authentication == .privateKey ? .privateKey : .password) {
+            password = ""
         }
     }
 

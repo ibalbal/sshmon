@@ -209,18 +209,20 @@ struct MobileSFTPTransferBannerView: View {
             .accessibilityLabel("取消传输")
         case .failed, .cancelled:
             HStack(spacing: 0) {
-                Button {
-                    queue.retry(id: item.id)
-                    selectHaptic += 1
-                } label: {
-                    Image(systemName: "arrow.clockwise.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(MobilePalette.accentText)
-                        .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
-                        .contentShape(Rectangle())
+                if queue.canRetry(item) {
+                    Button {
+                        queue.retry(id: item.id)
+                        selectHaptic += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundStyle(MobilePalette.accentText)
+                            .frame(minWidth: MobileMetrics.minTapSize, minHeight: MobileMetrics.minTapSize)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("重试传输")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("重试传输")
 
                 Button {
                     queue.remove(id: item.id)

@@ -13,7 +13,7 @@ final class TerminalSplitPolishTests: XCTestCase {
     func testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "split-parity", host: "10.0.0.42", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: false, presenter: AuthenticationPresenter())
+        let primary = SSHTerminalSession(server: server, isDemo: false)
         defer { primary.stop() }
 
         let companion1 = try XCTUnwrap(primary.splitRight())
@@ -74,7 +74,7 @@ final class TerminalSplitPolishTests: XCTestCase {
     func testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "demo-prefs", host: "demo.invalid", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let primary = SSHTerminalSession(server: server, isDemo: true)
         primary.showPreview()
         let companion = try XCTUnwrap(primary.splitRight())
 
@@ -131,7 +131,7 @@ final class TerminalSplitPolishTests: XCTestCase {
     func testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "bg-tab", host: "demo.invalid", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true, presenter: AuthenticationPresenter())
+        let primary = SSHTerminalSession(server: server, isDemo: true)
         primary.showPreview()
         let companion = try XCTUnwrap(primary.splitRight())
 
@@ -182,7 +182,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         let controller = WorkspaceWindowController(model: model, initialHostID: hostID)
 
         let liveServer = ServerDefinition(name: "live-check", host: "10.0.0.77", username: "root")
-        let liveTab = SSHTerminalSession(server: liveServer, isDemo: false, presenter: AuthenticationPresenter())
+        let liveTab = SSHTerminalSession(server: liveServer, isDemo: false)
         let companion = try XCTUnwrap(liveTab.splitRight())
 
         // Mark both panes connected before mounting so activate() does not spawn external SSH processes

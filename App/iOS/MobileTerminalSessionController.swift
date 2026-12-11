@@ -45,6 +45,10 @@ public final class MobileTerminalSessionController: Identifiable {
     public var pendingMultilinePaste: PendingMultilinePasteItem?
     public private(set) var queuedInputBytes = 0
     public private(set) var connectionNotice: String?
+    private(set) var connectionFailure: AirTTYConnError?
+    private(set) var streamDenial: AirTTYConnError?
+    private(set) var inputNotice: AirTTYPTYInputEvent?
+    private(set) var discardedInput: AirTTYPTYInputEvent?
     public private(set) var persistenceError: String?
     public internal(set) var ptySessionID = ""
     public internal(set) var isResumedPersistentPTY = false
@@ -64,6 +68,7 @@ public final class MobileTerminalSessionController: Identifiable {
     public var shareCollabID: String?
     public var shareCollabPolicy: ShareCollabPolicy?
     public var isPTYInputLocked: Bool {
+        if connectionFailure?.code == .policyDenied { return true }
         guard let sid = shareCollabID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty else { return false }
         return !(shareCollabPolicy?.effectiveAllowsPTYInput ?? false)
     }
@@ -90,6 +95,8 @@ public final class MobileTerminalSessionController: Identifiable {
         case .exited, .failed: return false
         }
     }
+
+    var canReconnect: Bool { connectionFailure?.code != .policyDenied }
 
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
     @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
@@ -145,16 +152,20 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func start() {
-        start(resuming: nil)
+        start(resuming: nil, source: .foreground)
     }
 
-    func start(resuming record: PersistentPTYSessionRecord?) {
+    func start(resuming record: PersistentPTYSessionRecord?, source: AirTTYPromptPresenter.Source) {
         guard attachment == nil else { return }
         ptySessionID = record?.ptySessionID ?? ""
         workspaceID = record?.workspaceID
         isResumedPersistentPTY = false
         activeLinkType = nil
         queuedInputBytes = 0
+        inputNotice = nil
+        discardedInput = nil
+        connectionFailure = nil
+        streamDenial = nil
         connectionNotice = nil
         persistenceError = nil
         setPhase(.connecting)
@@ -166,11 +177,12 @@ public final class MobileTerminalSessionController: Identifiable {
             setPhase(.failed(error.localizedDescription))
             return
         }
+        let requestContext = AirTTYConnectionRequestContext(source: source, owner: id)
         let attachment = AirTTYTerminalAttachment(
             service: service, target: target, size: .init(cols: currentCols, rows: currentRows),
             term: "xterm-256color",
             resume: record.map { .init(ptySessionID: $0.ptySessionID, resumeOffset: 0) },
-            interactive: false
+            requestContext: requestContext
         )
         self.attachment = attachment
         self.inputs = Self.bindInput(to: attachment, session: self)
@@ -197,7 +209,7 @@ public final class MobileTerminalSessionController: Identifiable {
                     let rendered = await MainActor.run { [weak self] in
                         guard let self, self.attachment === attachment else { return false }
                         coalescer.flushSynchronously()
-                        self.render(event, events: service.events)
+                        self.render(event, events: service.events, requestContext: requestContext)
                         return true
                     }
                     if !rendered { return }
@@ -238,7 +250,9 @@ public final class MobileTerminalSessionController: Identifiable {
         return inputs
     }
 
-    private func render(_ event: AirTTYTerminalEvent, events: ConnectionEventStore) {
+    private func render(
+        _ event: AirTTYTerminalEvent, events: ConnectionEventStore, requestContext: AirTTYConnectionRequestContext
+    ) {
         switch event {
         case .attached(let info):
             let previousPTY = ptySessionID
@@ -261,16 +275,24 @@ public final class MobileTerminalSessionController: Identifiable {
         case .reconnectFailed(let error):
             connectionNotice = error.localizedDescription
         case .input(let notice):
+            inputNotice = notice
             switch notice {
             case .queued(let totalBytes): queuedInputBytes = totalBytes
             case .flushed: queuedInputBytes = 0
             case .discarded:
                 queuedInputBytes = 0
-                connectionNotice = String(localized: "断线期间输入的内容未发送")
-            case .queueFull:
-                connectionNotice = String(localized: "输入队列已满，部分输入未接收")
+                discardedInput = notice
+            case .queueFull: break
             }
         case .ended(let exitCode, let error):
+            connectionFailure = error
+            if let error, attachedSessionID == nil, requestContext.source == .foreground {
+                AirTTYConnectionPresentation.shared.reportOpenFailure(
+                    error, host: title, username: target.username, owner: id
+                )
+            } else if let error, error.code == .policyDenied {
+                streamDenial = error
+            }
             forgetAttachment()
             activeLinkType = nil
             terminalView.resetModesPreservingHistory()
@@ -296,6 +318,8 @@ public final class MobileTerminalSessionController: Identifiable {
                 switch snapshot.state.phase {
                 case .reconnecting:
                     if case .reconnecting = self.phase { continue }
+                    self.setPhase(.reconnecting(Date()))
+                case .connecting where self.phase == .connected:
                     self.setPhase(.reconnecting(Date()))
                 case .connected:
                     self.setPhase(.connected)
@@ -346,6 +370,7 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     public func reconnect() {
+        guard canReconnect else { return }
         if let attachment {
             Task { await attachment.reconnectNow() }
         } else {

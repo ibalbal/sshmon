@@ -5,10 +5,17 @@ enum AirTTYPrototypeLanguage: String {
     case english
     case chinese
 
-    var locale: Locale { Locale(identifier: self == .chinese ? "zh-Hans" : "en_US") }
+    var languageCode: String {
+        switch self {
+        case .english: "en"
+        case .chinese: "zh-Hans"
+        }
+    }
 
-    func text(_ english: String, _ chinese: String) -> String {
-        self == .chinese ? chinese : english
+    var locale: Locale { self == .english ? Locale(identifier: "en_US") : Locale(identifier: languageCode) }
+
+    func text(_ key: String, _ arguments: CVarArg...) -> String {
+        AirTTYConnectionText.string(key, arguments: arguments, languageCode: languageCode)
     }
 }
 
@@ -20,7 +27,7 @@ enum AirTTYConnectionPromptScene {
     case queueDetails
     case reviewingQueue
     case snapshotDismissed
-    case status(String, AirTTYPrototypeConnectionState)
+    case status(String, AirTTYConnectionStatus)
 
     enum AuthDetail { case standard, jump, replace, noKeychain }
 
@@ -73,12 +80,12 @@ enum AirTTYConnectionPromptScene {
         }
     }
 
-    var status: AirTTYPrototypeConnectionState? {
+    var status: AirTTYConnectionStatus? {
         guard case let .status(_, state) = self else { return nil }
         return state
     }
 
-    var surfaces: AirTTYPrototypeStreamSurface {
+    var surfaces: AirTTYConnectionSurface {
         if case let .streamDenied(_, surface) = status { return surface }
         return .terminal
     }
@@ -93,13 +100,13 @@ struct AirTTYConnectionPromptFixture {
     )
 
     private(set) var presenter = AirTTYPromptPresenter()
-    private var state = ConnectionEventState(link: .up(epoch: "preview"))
-    private var sources: [String: AirTTYPromptPresenter.Source] = [:]
+    private var prompts: [String: AirTTYPrompt] = [:]
+    private var promptRequests: [String: AirTTYPromptRequest] = [:]
 
     init(scene: AirTTYConnectionPromptScene, language: AirTTYPrototypeLanguage) {
         switch scene {
         case let .authentication(kind, detail):
-            enqueue(kind, detail: detail, language: language)
+            enqueue(kind, detail: detail, source: .foreground, language: language)
         case .foregroundQueue, .backgroundQueue, .queueDetails, .reviewingQueue, .snapshotDismissed:
             let background: Bool
             if case .foregroundQueue = scene { background = false } else { background = true }
@@ -117,17 +124,21 @@ struct AirTTYConnectionPromptFixture {
     }
 
     mutating func beginReview() { presenter.beginReview() }
+    mutating func deferCurrent() { presenter.deferCurrent() }
 
     mutating func removePrompt(_ id: String) {
-        state.prompts.removeValue(forKey: id)
-        presenter.update(state, sources: sources)
+        if let prompt = prompts.removeValue(forKey: id) {
+            promptRequests.removeValue(forKey: prompt.sessionID)
+        }
+        publishSnapshot()
     }
 
     mutating func replaceSnapshot() {
         if let current = presenter.presentation.current {
-            state.prompts.removeValue(forKey: current.prompt.id)
+            removePrompt(current.prompt.id)
+        } else {
+            publishSnapshot()
         }
-        presenter.update(state, sources: sources)
     }
 
     private mutating func enqueue(
@@ -135,7 +146,7 @@ struct AirTTYConnectionPromptFixture {
         detail: AirTTYConnectionPromptScene.AuthDetail = .standard,
         host: String = "prod-1",
         user: String = "deploy",
-        source: AirTTYPromptPresenter.Source = .foreground,
+        source: AirTTYPromptPresenter.Source,
         language: AirTTYPrototypeLanguage
     ) {
         let isJump = detail == .jump
@@ -152,19 +163,23 @@ struct AirTTYConnectionPromptFixture {
             fingerprint: "SHA256:j8Dz4OwQ1r6MdLkX2YSB4UcpzegJCeWvUqK7xtgPNpM",
             title: "",
             instruction: kind == .externalSign
-                ? language.text("Touch your security key to confirm your identity.", "请触碰安全密钥以确认身份。")
+                ? language.text("prompt.touchKey")
                 : "",
             serverID: host,
             jumpHop: isJump ? 1 : nil,
             previousAlgorithm: "ssh-ed25519",
             previousFingerprint: "SHA256:18EUkkf7jHlF4OcYSvZhh5JL4b2UM3XGdrn7lSxBjPM",
             questions: kind == .challenge ? [
-                .init(text: language.text("Account name", "账号名称"), echo: true),
-                .init(text: language.text("Verification code", "验证码"), echo: false),
+                .init(text: language.text("prompt.accountName"), echo: true),
+                .init(text: language.text("prompt.verificationQuestion"), echo: false),
             ] : nil
         )
-        sources[sessionID] = source
-        state.prompts[prompt.id] = prompt
-        presenter.update(state, sources: sources)
+        promptRequests[sessionID] = .init(context: .init(source: source), target: nil)
+        prompts[prompt.id] = prompt
+        publishSnapshot()
+    }
+
+    private mutating func publishSnapshot() {
+        presenter.update(.init(prompts: prompts, link: .up(epoch: "preview"), promptRequests: promptRequests))
     }
 }

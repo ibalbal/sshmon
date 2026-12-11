@@ -47,7 +47,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     @MainActor
     func testDemoNeverStartsAShellOrAcceptsInputAndDoesNotDuplicateOutput() {
         _ = NSApplication.shared
-        let session = SSHTerminalSession(server: ServerDefinition(name: "preview", host: "demo.invalid"), isDemo: true, presenter: AuthenticationPresenter())
+        let session = SSHTerminalSession(server: ServerDefinition(name: "preview", host: "demo.invalid"), isDemo: true)
         session.start()
         session.showPreview()
         let first = buffer(session.terminal)
@@ -62,7 +62,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testHistoryStaysAnchoredDuringOutputAndReturningResumesFollowing() async throws {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "scroll", host: "demo.invalid"),
-            isDemo: true, presenter: AuthenticationPresenter())
+            isDemo: true)
         let terminal = session.terminal
         terminal.feed(text: (1...180).map { "log line \($0)\r\n" }.joined())
         terminal.scroll(toPosition: 0.4)
@@ -85,7 +85,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent() {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "grid", host: "demo.invalid"),
-            isDemo: true, presenter: AuthenticationPresenter())
+            isDemo: true)
         let terminal = session.terminal
         let originalRows = terminal.getTerminal().rows
         terminal.lineHeightMultiplier = 1.4
@@ -106,7 +106,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testStreamingOutputKeepsManualSelectionInANormalShell() {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "selection", host: "demo.invalid"),
-            isDemo: true, presenter: AuthenticationPresenter())
+            isDemo: true)
         session.terminal.feed(text: "copy this log line\r\n")
         session.terminal.selectAll()
         XCTAssertTrue(session.terminal.hasSelection)
@@ -141,7 +141,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges() throws {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "cursor", host: "demo.invalid"),
-            isDemo: true, presenter: AuthenticationPresenter())
+            isDemo: true)
         XCTAssertTrue(session.terminal.getTerminal().options.cursorStyle == .blinkBar)
         func blinkAnimation() -> CAAnimation? {
             session.terminal.subviews.compactMap { $0.layer?.animation(forKey: "opacity") }.first
@@ -207,7 +207,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testInverseVideoRendersOpaquePillOverTransparentTerminalBacking() async throws {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "inverse", host: "demo.invalid"),
-                                         isDemo: true, presenter: AuthenticationPresenter())
+                                         isDemo: true)
         let terminal = session.terminal
         let window = NSWindow(contentRect: terminal.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -249,7 +249,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes() throws {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "menu", host: "demo.invalid"),
-                                         isDemo: true, presenter: AuthenticationPresenter())
+                                         isDemo: true)
         session.useInMemoryClipboardForTesting()
         let terminal = session.terminal
         let rightClick = try XCTUnwrap(NSEvent.mouseEvent(
@@ -294,7 +294,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testClearScreenErasesScrollbackAndPreservesAlternateScreenContent() {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "clear", host: "demo.invalid"),
-                                         isDemo: true, presenter: AuthenticationPresenter())
+                                         isDemo: true)
         let terminal = session.terminal
         terminal.feed(text: (1...140).map { "history line \($0)\r\n" }.joined())
         terminal.scroll(toPosition: 0.2)
@@ -315,7 +315,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
     func testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized() throws {
         _ = NSApplication.shared
         let session = SSHTerminalSession(server: ServerDefinition(name: "ops", host: "demo.invalid"),
-                                         isDemo: true, presenter: AuthenticationPresenter())
+                                         isDemo: true)
         var reconnectCount = 0
         session.terminal.acceptsShellInput = false
         session.terminal.reconnectRequested = { reconnectCount += 1 }
@@ -342,8 +342,7 @@ final class TerminalCoreEmulationTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "cli-render", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         XCTAssertFalse(session.terminal.clearsDefaultBackground)
         XCTAssertTrue(session.terminal.disableFullRedrawOnAnyChanges,

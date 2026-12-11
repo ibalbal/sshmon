@@ -115,7 +115,8 @@ struct TerminalSessionPage: View {
                     }
                 }
 
-                connectionFeedback
+                AirTTYWaitingForAuthentication(owner: session.id)
+                if session.canReconnect { connectionFeedback }
 
                 ZStack(alignment: .bottomTrailing) {
                     MobileTerminalRepresentable(session: session, isFocusedSession: isActive)
@@ -145,6 +146,18 @@ struct TerminalSessionPage: View {
                         .buttonStyle(PressableButtonStyle())
                         .padding(12)
                     }
+                }
+
+                if let denial = session.streamDenial {
+                    AirTTYConnectionStatusView(
+                        state: .streamDenied(denial.reason ?? .notPermitted, .terminal),
+                        host: session.title, denialDetail: denial.detail
+                    )
+                    .padding(8)
+                }
+                if session.discardedInput != nil {
+                    AirTTYConnectionStatusView(state: .inputDiscarded, host: session.title)
+                        .padding(8)
                 }
             }
             .motionAware(MobileMotion.content, value: isDisconnected)
@@ -242,18 +255,20 @@ struct TerminalSessionPage: View {
     private var connectionFeedback: some View {
         switch session.phase {
         case .reconnecting(let startedAt):
-            reconnectBanner(String(localized: "正在重新连接…"), since: startedAt)
-        case .daemonRestarting(let startedAt):
-            reconnectBanner(String(localized: "连接服务重启中…"), since: startedAt)
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                reconnectBanner(.reconnecting(
+                    queuedBytes: session.queuedInputBytes, queueFull: queueFull,
+                    elapsedSeconds: max(0, Int(context.date.timeIntervalSince(startedAt)))
+                ))
+            }
+        case .daemonRestarting:
+            reconnectBanner(.serviceRestarting(queuedBytes: session.queuedInputBytes, queueFull: queueFull))
         case .failed(let message):
             disconnectedBanner(message)
         case .exited(let code):
             disconnectedBanner(String(localized: "会话已结束（退出码 \(code)）"))
         case .connecting, .connected:
             EmptyView()
-        }
-        if session.queuedInputBytes > 0 {
-            connectionMessage(String(localized: "已排队 \(session.queuedInputBytes) 字节输入"))
         }
         if let message = session.connectionNotice {
             connectionMessage(message)
@@ -263,22 +278,16 @@ struct TerminalSessionPage: View {
         }
     }
 
-    private func reconnectBanner(_ message: String, since startedAt: Date) -> some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(message)
-                    .font(.footnote.weight(.semibold))
-                Text(startedAt, style: .timer)
-                    .font(.caption.monospacedDigit())
-            }
-            .foregroundStyle(MobilePalette.text)
-            Spacer(minLength: 6)
-            reconnectButton(String(localized: "立即重连"))
+    private var queueFull: Bool {
+        if case .queueFull = session.inputNotice { return true }
+        return false
+    }
+
+    private func reconnectBanner(_ state: AirTTYConnectionStatus) -> some View {
+        AirTTYConnectionStatusView(state: state, host: session.title) { action in
+            if action == .reconnectNow { session.reconnect() }
         }
-        .padding(.horizontal, 14)
-        .background(MobilePalette.attentionFill)
+        .padding(8)
     }
 
     private func disconnectedBanner(_ message: String) -> some View {

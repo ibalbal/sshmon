@@ -41,13 +41,13 @@ final class AirTTYPortForwardStore {
 
     func sync(
         service: any ConnectionService, serverID: UUID, target: AirTTYTarget?,
-        rules: [SSHPortForwardRule], interactive: Bool
+        rules: [SSHPortForwardRule], interactive: Bool, requestContext: AirTTYConnectionRequestContext
     ) -> Task<[AirTTYForwardStatus], Error> {
         let specs = rules.map(\.connectionSpec)
         return submit(for: serverID) {
             try await service.syncForwards(
                 serverID: serverID.uuidString, target: target, rules: specs,
-                sessionID: nil, interactive: interactive
+                sessionID: nil, interactive: interactive, requestContext: requestContext
             )
         }
     }

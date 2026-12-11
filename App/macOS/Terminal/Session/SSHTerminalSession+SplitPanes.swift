@@ -169,7 +169,6 @@ extension SSHTerminalSession {
                 instanceNumber: instanceNumber,
                 server: resolvedServer,
                 isDemo: isDemo,
-                presenter: presenter,
                 jumpHost: effectiveJump,
                 useSavedCredentials: useSavedCredentialsProvider,
                 connectionService: connectionDriver.service,

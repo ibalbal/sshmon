@@ -159,21 +159,18 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         let terminal: SSHShellView
         let localSession: LocalPTYSession?
         let sshSession: SSHTerminalSession?
-        let presenter: AuthenticationPresenter?
         private var metalProxy: MetalDrawCounterProxy?
         private weak var originalDelegate: MTKViewDelegate?
 
         init(local: LocalPTYSession) {
             self.localSession = local
             self.sshSession = nil
-            self.presenter = nil
             self.terminal = local.terminal
         }
 
-        init(ssh: SSHTerminalSession, presenter: AuthenticationPresenter) {
+        init(ssh: SSHTerminalSession) {
             self.localSession = nil
             self.sshSession = ssh
-            self.presenter = presenter
             self.terminal = ssh.terminal
         }
 
@@ -223,7 +220,6 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             metalProxy = nil
             localSession?.stop()
             sshSession?.stop()
-            presenter?.cancelAll()
             terminal.changeScrollback(100)
             terminal.removeFromSuperview()
         }
@@ -247,11 +243,9 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             return ManagedBenchSession(local: session)
 
         case .ssh(let server, _):
-            let presenter = AuthenticationPresenter()
             let session = SSHTerminalSession(
                 server: server,
                 isDemo: false,
-                presenter: presenter,
                 useSavedCredentials: { false },
                 connectionService: connectionService
             )
@@ -260,7 +254,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             session.metalRendererEnabled = SSHTerminalSession.isMetalHardwareSupported
             session.terminal.frame = frame
             session.terminal.changeScrollback(scrollback)
-            return ManagedBenchSession(ssh: session, presenter: presenter)
+            return ManagedBenchSession(ssh: session)
         }
     }
 

@@ -11,7 +11,7 @@ struct AirTTYConnectionPromptPrototype: View {
     @State private var fixture: AirTTYConnectionPromptFixture
     @State private var showsWaitingHosts: Bool
     @State private var initialNoticeDismissed = false
-    @State private var statusOverride: AirTTYPrototypeConnectionState?
+    @State private var statusOverride: AirTTYConnectionStatus?
     @State private var sampleInput = ""
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -34,14 +34,15 @@ struct AirTTYConnectionPromptPrototype: View {
         }
     }
 
-    private var status: AirTTYPrototypeConnectionState? {
+    private var status: AirTTYConnectionStatus? {
         let state = statusOverride ?? (initialNoticeDismissed ? nil : scene.status)
         if case let .reconnecting(queuedBytes, full, seconds) = state {
             let total = min(65_536, queuedBytes + sampleInput.utf8.count)
             return .reconnecting(queuedBytes: total, queueFull: full || total == 65_536, elapsedSeconds: seconds)
         }
-        if case let .serviceRestarting(queuedBytes) = state {
-            return .serviceRestarting(queuedBytes: min(65_536, queuedBytes + sampleInput.utf8.count))
+        if case let .serviceRestarting(queuedBytes, full) = state {
+            let total = min(65_536, queuedBytes + sampleInput.utf8.count)
+            return .serviceRestarting(queuedBytes: total, queueFull: full || total == 65_536)
         }
         return state
     }
@@ -76,7 +77,7 @@ struct AirTTYConnectionPromptPrototype: View {
                 workspace
                     .sheet(isPresented: Binding(
                         get: { showsModal },
-                        set: { if !$0 { dismissModal() } }
+                        set: { if !$0 { dismissSheet() } }
                     )) {
                         nativeSheet
                     }
@@ -95,6 +96,13 @@ struct AirTTYConnectionPromptPrototype: View {
             VStack(spacing: 0) {
                 workspaceHeader
                 Divider()
+                #if os(iOS)
+                if pending.current == nil, pending.waiting.first?.source == .foreground {
+                    Button(language.text("attention.waitingContinue")) { fixture.beginReview() }
+                        .frame(minHeight: 44)
+                        .buttonStyle(.bordered)
+                }
+                #endif
                 if showsWaitingHosts, !pending.waiting.isEmpty {
                     waitingHosts
                     Divider()
@@ -144,12 +152,12 @@ struct AirTTYConnectionPromptPrototype: View {
     private var workspaceLabel: some View {
         VStack(alignment: .leading, spacing: 2) {
             if status == .empty || status == .loading {
-                Text(language.text("Connection Requests", "连接请求"))
-                    .airttyPrototypeFont(.headline, weight: .semibold)
+                Text(language.text("attention.requests"))
+                    .airttyConnectionPromptFont(.headline, weight: .semibold)
                     .accessibilityAddTraits(.isHeader)
             } else {
-                Text(host).airttyPrototypeFont(.headline, weight: .semibold).accessibilityAddTraits(.isHeader)
-                Text(scene.surfaces.fixtureTitle(language)).airttyPrototypeFont(.subheadline)
+                Text(host).airttyConnectionPromptFont(.headline, weight: .semibold).accessibilityAddTraits(.isHeader)
+                Text(scene.surfaces.fixtureTitle(language)).airttyConnectionPromptFont(.subheadline)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -164,10 +172,10 @@ struct AirTTYConnectionPromptPrototype: View {
             #endif
         } label: {
             Label(
-                language.text("Needs You · \(pending.needsAttentionCount)", "需要你 · \(pending.needsAttentionCount)"),
+                language.text("attention.count", pending.needsAttentionCount),
                 systemImage: "person.crop.circle.badge.exclamationmark"
             )
-            .airttyPrototypeFont(.subheadline, weight: .semibold)
+            .airttyConnectionPromptFont(.subheadline, weight: .semibold)
             .foregroundStyle(attentionInk)
             .padding(.horizontal, 12)
             #if os(iOS)
@@ -178,29 +186,29 @@ struct AirTTYConnectionPromptPrototype: View {
             .background(attentionInk.opacity(colorScheme == .dark ? 0.16 : 0.10), in: Capsule())
         }
         .buttonStyle(.plain)
-        .help(language.text("Review Waiting Hosts", "处理等待认证的主机"))
+        .help(language.text("attention.reviewWaitingHosts"))
         .accessibilityHint(Self.isPhone
-            ? language.text("Shows hosts waiting for authentication.", "显示等待认证的主机。")
-            : language.text("Reviews one host at a time.", "每次处理一台主机。"))
+            ? language.text("attention.waitingHostsHint")
+            : language.text("attention.oneAtATime"))
     }
 
     private var waitingHosts: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(language.text("Waiting for Authentication", "等待认证的主机"))
-                .airttyPrototypeFont(.headline, weight: .semibold)
+            Text(language.text("attention.waitingHosts"))
+                .airttyConnectionPromptFont(.headline, weight: .semibold)
                 .accessibilityAddTraits(.isHeader)
             ForEach(pending.waiting) { item in
                 Label("\(item.prompt.username)@\(item.prompt.host)",
                       systemImage: "person.crop.circle.badge.exclamationmark")
-                    .airttyPrototypeFont(.subheadline)
+                    .airttyConnectionPromptFont(.subheadline)
                     .foregroundStyle(attentionInk)
             }
             Button {
                 showsWaitingHosts = false
                 fixture.beginReview()
             } label: {
-                Text(language.text("Review Next Host", "处理下一台主机"))
-                    .airttyPrototypeFont(.body, weight: .semibold)
+                Text(language.text("attention.reviewNextHost"))
+                    .airttyConnectionPromptFont(.body, weight: .semibold)
                     .frame(minHeight: Self.isPhone ? 44 : 28)
             }
             .buttonStyle(.bordered)
@@ -216,18 +224,16 @@ struct AirTTYConnectionPromptPrototype: View {
     }
 
     private var attentionInk: Color {
-        colorScheme == .dark
-            ? Color(red: 0.45, green: 0.89, blue: 0.84)
-            : Color(red: 0.00, green: 0.34, blue: 0.32)
+        .airttyConnectionAttention(colorScheme)
     }
 
     #if os(macOS)
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 18) {
             Label("AirTTY", systemImage: "terminal")
-                .airttyPrototypeFont(.headline, weight: .semibold)
+                .airttyConnectionPromptFont(.headline, weight: .semibold)
             VStack(alignment: .leading, spacing: 12) {
-                Text(language.text("Hosts", "主机")).airttyPrototypeFont(.caption, weight: .semibold)
+                Text(language.text("preview.hosts")).airttyConnectionPromptFont(.caption, weight: .semibold)
                     .accessibilityAddTraits(.isHeader)
                 hostRow(host, icon: "terminal", selected: true)
                 if usesActiveTerminal {
@@ -238,7 +244,7 @@ struct AirTTYConnectionPromptPrototype: View {
             }
             Spacer(minLength: 0)
             if showsSnapshotControl {
-                Button(language.text("Simulate a New Snapshot", "模拟新快照")) { fixture.replaceSnapshot() }
+                Button(language.text("preview.newSnapshot")) { fixture.replaceSnapshot() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
@@ -249,13 +255,13 @@ struct AirTTYConnectionPromptPrototype: View {
 
     private func hostRow(_ title: String, icon: String, selected: Bool = false) -> some View {
         Label(title, systemImage: icon)
-            .airttyPrototypeFont(.subheadline)
+            .airttyConnectionPromptFont(.subheadline)
             .foregroundStyle(selected ? Color.primary : attentionInk)
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(selected ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .accessibilityHint(selected ? "" : language.text("Needs you.", "需要你。"))
+            .accessibilityHint(selected ? "" : language.text("attention.needed"))
     }
     #endif
 
@@ -314,10 +320,9 @@ struct AirTTYConnectionPromptPrototype: View {
     @ViewBuilder private var modalContent: some View {
         if let current = pending.current {
             let detail = authDetail
-            AirTTYAuthenticationPrototype(
+            AirTTYAuthenticationPromptView(
                 content: .prompt(current.prompt),
                 waitingCount: pending.queuedCount,
-                language: language,
                 rememberPasswordSupported: detail != .noKeychain,
                 destination: detail == .jump ? AirTTYConnectionPromptFixture.destination : nil,
                 externalSignInstruction: current.prompt.kind == .externalSign ? current.prompt.instruction : nil,
@@ -327,12 +332,12 @@ struct AirTTYConnectionPromptPrototype: View {
             }
             .id(current.id)
             if showsSnapshotControl {
-                Button(language.text("Simulate a New Snapshot", "模拟新快照")) { fixture.replaceSnapshot() }
+                Button(language.text("preview.newSnapshot")) { fixture.replaceSnapshot() }
                     .padding(.bottom, 12)
             }
         } else if isRevoked {
-            AirTTYAuthenticationPrototype(
-                content: .revoked(host: "prod-1", username: "deploy"), language: language
+            AirTTYAuthenticationPromptView(
+                content: .revoked(host: "prod-1", username: "deploy")
             ) { _ in
                 dismissModal()
             }
@@ -351,9 +356,19 @@ struct AirTTYConnectionPromptPrototype: View {
         initialNoticeDismissed = true
     }
 
-    private func statusView(_ state: AirTTYPrototypeConnectionState) -> some View {
-        AirTTYConnectionStatusPrototype(
-            state: state, host: host, language: language,
+    private func dismissSheet() {
+        #if os(iOS)
+        if pending.current != nil {
+            fixture.deferCurrent()
+            return
+        }
+        #endif
+        dismissModal()
+    }
+
+    private func statusView(_ state: AirTTYConnectionStatus) -> some View {
+        AirTTYConnectionStatusView(
+            state: state, host: host,
             denialDetail: AirTTYConnectionPromptFixture.denialDetail
         ) { action in
             switch action {

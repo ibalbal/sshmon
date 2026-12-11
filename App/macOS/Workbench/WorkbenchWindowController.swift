@@ -175,6 +175,7 @@ final class WorkbenchWindowController: NSObject, NSWindowDelegate {
         let preservedFrame = window.frame
         let root = WorkbenchRootView(model: model, state: state, ownerWindow: self)
             .ignoresSafeArea(.container, edges: .top)
+            .airttyConnectionPrompts()
             .withAppLanguageEnvironment()
         let container = NSView(frame: NSRect(origin: .zero, size: preservedFrame.size))
         container.autoresizesSubviews = true

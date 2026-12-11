@@ -12,8 +12,7 @@ final class TerminalKeyboardAndTypingTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "shift-keys", host: "demo.invalid"),
-            isDemo: true,
-            presenter: AuthenticationPresenter()
+            isDemo: true
         )
         session.showPreview()
         let shell = session.terminal
@@ -204,7 +203,6 @@ final class TerminalKeyboardAndTypingTests: SSHTerminalTestCase {
     @MainActor
     func testHiddenCursorInteractiveTypingZeroDelayAndServerFreeDynamicTabLabel() async throws {
         _ = NSApplication.shared
-        let presenter = AuthenticationPresenter()
         let serverA = ServerDefinition(
             name: "production-shenzhen-node-01",
             host: "10.0.0.8",
@@ -213,14 +211,12 @@ final class TerminalKeyboardAndTypingTests: SSHTerminalTestCase {
         let session = SSHTerminalSession(
             instanceNumber: 1,
             server: serverA,
-            isDemo: true,
-            presenter: presenter
+            isDemo: true
         )
         let tab2 = SSHTerminalSession(
             instanceNumber: 2,
             server: serverA,
-            isDemo: true,
-            presenter: presenter
+            isDemo: true
         )
         let shell = session.terminal
         shell.frame = NSRect(x: 0, y: 0, width: 720, height: 360)

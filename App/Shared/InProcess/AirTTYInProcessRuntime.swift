@@ -25,8 +25,7 @@ final class AirTTYInProcessRuntime: Sendable {
 
     private init() {
         connectionClient = ConnectionClient(
-            transport: CBridgeTransport { SMConn_Connect() },
-            allowsInteractiveAuthentication: false
+            transport: CBridgeTransport { SMConn_Connect() }
         )
     }
 
