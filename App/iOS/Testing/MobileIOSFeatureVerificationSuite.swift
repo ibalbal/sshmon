@@ -264,8 +264,8 @@ public enum MobileIOSFeatureVerificationSuite {
             let daemon = MeshDaemonStatus()
             guard store.resolveConnectionTarget(for: direct.id, daemonStatus: daemon)?.transport == .direct,
                   let jump = store.resolveConnectionTarget(for: singleHop.id, daemonStatus: daemon),
-                  jump.transport == .jump, jump.sshConfig.jump?.id == parent.id.uuidString,
-                  MobileBridgeClient.makeNativeConnectionPayload(from: jump.sshConfig).jump?.id == parent.id.uuidString else {
+                  jump.transport == .jump,
+                  jump.connectionTarget.jumpChain?.last?.id == parent.id.uuidString.lowercased() else {
                 throw TestFailure("Expected direct and single-hop routes to resolve")
             }
             for server in [missing, nested, mixed] {
@@ -297,7 +297,7 @@ public enum MobileIOSFeatureVerificationSuite {
             }
         }
 
-        await runProtocolAndLifecycleChecks(check: check, checkAsync: checkAsync)
+        runProtocolAndLifecycleChecks(check: check)
         await runCockpitChecks(check: check, checkAsync: checkAsync)
         await runSFTPQueueAndPreviewChecks(check: check, checkAsync: checkAsync)
         await runDiffAndSnippetSyncChecks(check: check, checkAsync: checkAsync)

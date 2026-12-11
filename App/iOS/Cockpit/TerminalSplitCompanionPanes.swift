@@ -173,8 +173,7 @@ struct TerminalSplitDiffCompanionPane: View {
     }
 }
 
-/// iPad `.sftpAndTerminal` companion: embeds the live SFTP browser (same `MobileSFTPFDClient` route,
-/// transfer queue, and preview stack as the sheet) beside the terminal once the session is connected.
+/// Embeds the shared SFTP browser beside a connected iPad terminal.
 struct TerminalSplitSFTPCompanionPane: View {
     let session: MobileTerminalSessionController
 
@@ -183,9 +182,7 @@ struct TerminalSplitSFTPCompanionPane: View {
             if session.phase == .connected {
                 MobileSFTPBrowserSheet(
                     title: session.title,
-                    transport: session.transport,
-                    sshConfig: session.sshConfig,
-                    peerNodeID: session.peerNodeID,
+                    target: session.target,
                     initialPath: session.requestedSFTPInitialPath,
                     isEmbedded: true
                 )

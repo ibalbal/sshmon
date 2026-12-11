@@ -4,21 +4,15 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Native iOS SFTP File Browser & Transfer Sheet:
-/// - Connects over `SMMobile_OpenSFTPFD` (`MobileSFTPFDClient`) across Direct, Jump, and Mesh routes
-/// - Bounded 2-way concurrent background transfer queue (`MobileSFTPTransferQueue`) never blocking upload
-/// - Inline read-only syntax preview (<= 256 KiB in-memory), QuickLook preview, upload, and export
 struct MobileSFTPBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let title: String
-    let transport: MobileChannelTransport
-    let sshConfig: MobileBridgeSSHConfig
-    let peerNodeID: String?
+    let target: AirTTYTarget
     var initialPath: String?
     var isEmbedded: Bool = false
 
-    @State var client: MobileSFTPFDClient?
+    @State var client: SFTPStreamClient?
     @State var currentPath: String = "/"
     @State var entries: [SFTPDirectoryEntry] = []
     @State var isLoading: Bool = true
@@ -163,7 +157,7 @@ struct MobileSFTPBrowserSheet: View {
                 Button("取消", role: .cancel) { deletingEntry = nil }
             }
             .task {
-                if transport.requiresPeerNode {
+                if target.peerNodeID != nil {
                     meshDemandToken = MobileLifecycleCoordinator.shared.acquireMeshDemand()
                 }
                 await connectAndOpenInitialDirectory()

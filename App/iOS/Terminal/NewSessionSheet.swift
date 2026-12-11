@@ -8,8 +8,9 @@ struct NewTerminalSessionSheet: View {
     @Environment(FleetStore.self) private var fleetStore
     @Environment(\.dismiss) private var dismiss
 
-    var hostedInsideCover: Bool = false
-    var onConnected: (() -> Void)? = nil
+    var presentAfterDismissal: Binding<Bool>? = nil
+
+    private var hostedInsideCover: Bool { presentAfterDismissal == nil }
 
     @State private var transport: MobileChannelTransport = .direct
     @State private var host: String = ""
@@ -198,21 +199,14 @@ struct NewTerminalSessionSheet: View {
                 validationError = "请选择或输入要直连的组网节点 ID。"
                 return
             }
-            let dummy = MobileBridgeSSHConfig(
-                identifier: trimmedPeerID, host: trimmedPeerID, port: 22, timeoutSeconds: 20,
-                transport: .meshPeer, auth: MobileBridgeSSHAuth(method: "automatic", username: "peer"),
-                jump: nil, peerNodeId: trimmedPeerID
-            )
             model.openCustomTerminal(
                 title: aliasName.isEmpty ? "节点 \(trimmedPeerID.prefix(8))" : aliasName,
                 subtitle: "直连（免 SSHD）· \(trimmedPeerID)",
                 transport: .meshPeer,
-                peerNodeID: trimmedPeerID,
-                sshConfig: dummy,
+                target: AirTTYTarget(serverID: trimmedPeerID, peerNodeID: trimmedPeerID, peerService: .peer),
                 presentImmediately: hostedInsideCover
             )
-            onConnected?()
-            dismiss()
+            finishOpening()
             return
         }
 
@@ -241,16 +235,6 @@ struct NewTerminalSessionSheet: View {
             }
         }
 
-        let jumpEndpoint: MobileBridgeJumpEndpoint?
-        do {
-            jumpEndpoint = transport == .jump
-                ? fleetStore.jumpEndpoint(for: try fleetStore.requiredJumpChannel(for: selectedJumpID))
-                : nil
-        } catch {
-            validationError = error.localizedDescription
-            return
-        }
-
         if transport == .meshSubnet && trimmedPeerID.isEmpty {
             validationError = "请选择作为内网穿透出口的组网节点。"
             return
@@ -260,25 +244,26 @@ struct NewTerminalSessionSheet: View {
         let resolvedAlias = aliasName.trimmingCharacters(in: .whitespacesAndNewlines)
         let peerLabel = selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8))
 
+        let srv = ServerDefinition(
+            name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
+            host: trimmedHost,
+            port: portNum,
+            username: trimmedUser,
+            authentication: authKind == "privateKey" ? .privateKey : .password,
+            privateKeyPath: authKind == "privateKey" ? "keychain://inline" : "",
+            usesSSHConfig: false,
+            connectionTimeoutSeconds: 30,
+            jumpChannelID: transport == .jump ? selectedJumpID : nil,
+            peerNodeID: resolvedPeerID,
+            isPeerSelfHost: false,
+            peerRouteMode: isHostSSH ? .hostSSH : .subnet
+        )
+        if let message = srv.validationMessage {
+            validationError = message
+            return
+        }
+
         if saveToServers {
-            let srv = ServerDefinition(
-                name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
-                host: trimmedHost,
-                port: portNum,
-                username: trimmedUser,
-                authentication: authKind == "privateKey" ? .privateKey : .password,
-                privateKeyPath: authKind == "privateKey" ? "keychain://inline" : "",
-                usesSSHConfig: false,
-                connectionTimeoutSeconds: 30,
-                jumpChannelID: transport == .jump ? selectedJumpID : nil,
-                peerNodeID: resolvedPeerID,
-                isPeerSelfHost: false,
-                peerRouteMode: isHostSSH ? .hostSSH : .subnet
-            )
-            if isHostSSH, let message = srv.validationMessage {
-                validationError = message
-                return
-            }
             do {
                 try fleetStore.upsertServer(
                     srv,
@@ -293,24 +278,24 @@ struct NewTerminalSessionSheet: View {
                     ?? String(localized: "主机连接通道当前不可用。")
                 return
             }
-            onConnected?()
-            dismiss()
+            finishOpening()
             return
         }
 
-        let cfg = MobileBridgeSSHConfig(
-            identifier: UUID().uuidString,
-            host: trimmedHost,
-            port: portNum,
-            timeoutSeconds: 30,
-            transport: transport,
-            auth: MobileBridgeSSHAuth(
-                method: authKind, username: trimmedUser,
-                password: password, privateKeyPem: privateKeyPEM, passphrase: passphrase
-            ),
-            jump: jumpEndpoint,
-            peerNodeId: resolvedPeerID
-        )
+        let target: AirTTYTarget
+        do {
+            target = try fleetStore.connectionTarget(
+                for: srv,
+                credentials: AirTTYConnectionCredentials(
+                    password: password.isEmpty ? nil : password,
+                    privateKeyPEM: privateKeyPEM.isEmpty ? nil : privateKeyPEM,
+                    passphrase: passphrase.isEmpty ? nil : passphrase
+                )
+            )
+        } catch {
+            validationError = error.localizedDescription
+            return
+        }
         let title = resolvedAlias.isEmpty ? (isHostSSH ? peerLabel : trimmedHost) : resolvedAlias
         let subtitle = isHostSSH
             ? FleetStore.hostSSHSubtitle(user: trimmedUser, peerLabel: peerLabel)
@@ -319,11 +304,14 @@ struct NewTerminalSessionSheet: View {
             title: title,
             subtitle: subtitle,
             transport: transport,
-            peerNodeID: resolvedPeerID,
-            sshConfig: cfg,
+            target: target,
             presentImmediately: hostedInsideCover
         )
-        onConnected?()
+        finishOpening()
+    }
+
+    private func finishOpening() {
+        presentAfterDismissal?.wrappedValue = true
         dismiss()
     }
 }

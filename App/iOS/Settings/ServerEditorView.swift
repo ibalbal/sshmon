@@ -24,6 +24,8 @@ struct ServerEditorSheet: View {
     @State private var jumpID: UUID?
     @State private var peerNodeID: String = ""
     @State private var errorText: String = ""
+    @State private var newServerID = UUID()
+    @State private var enginePreference: AirTTYEnginePreference = .auto
     @State private var lastAutoFilledUsername: String? = nil
 
     private static let hostSSHKind = "mesh_host_ssh"
@@ -44,6 +46,7 @@ struct ServerEditorSheet: View {
     }
 
     private var isHostSSH: Bool { channelKind == Self.hostSSHKind }
+    private var isNativePeer: Bool { channelKind == "mesh_peer" }
 
     /// Approved peers advertising the sandbox-compliant `HOST_SSH` tunnel into their own Remote Login.
     private var hostSSHPeers: [MeshPeerRuntimeStatus] {
@@ -116,7 +119,7 @@ struct ServerEditorSheet: View {
                     hostSSHPeerSection
                 }
 
-                if channelKind != "mesh_peer" {
+                if !isNativePeer {
                     Section("目标地址") {
                         if isHostSSH {
                             LabeledContent("远端 sshd 端口") {
@@ -171,21 +174,12 @@ struct ServerEditorSheet: View {
                         passphrase: $passphrase,
                         draftPassword: password,
                         serverLabel: name.isEmpty ? (isHostSSH ? (selectedPeerNode?.displayName ?? peerNodeID) : host) : name,
-                        makeDeployConnection: { overridePwd in
-                            let trimmedOverride = overridePwd?.trimmingCharacters(in: .newlines) ?? ""
-                            if !trimmedOverride.isEmpty {
-                                return buildNativeSSHConnection(overrideAuthMethod: "password", overridePassword: trimmedOverride)
-                            }
-                            return buildNativeSSHConnection(overrideAuthMethod: "automatic", overridePassword: nil)
-                        }
-                    )
-
-                    ServerConnectionTestSection(
-                        makeConnection: {
-                            buildNativeSSHConnection()
-                        }
+                        makeDeployTarget: { try makeTarget(overridePassword: $0) }
                     )
                 }
+
+                AirTTYServerEngineSection(selection: $enginePreference, request: engineInspectionRequest)
+                ServerConnectionTestSection(makeTarget: { try makeTarget() })
 
                 if !errorText.isEmpty {
                     Section {
@@ -204,6 +198,7 @@ struct ServerEditorSheet: View {
                 if isHostSSH { applyHostSSHPeerDefaults() }
             }
             .onChange(of: channelKind) { _, _ in
+                if isNativePeer { enginePreference = .auto }
                 if isHostSSH { applyHostSSHPeerDefaults() }
             }
         }
@@ -256,6 +251,7 @@ struct ServerEditorSheet: View {
             port = String(srv.port)
             username = srv.username
             authMethod = srv.authentication == .privateKey ? .privateKey : .password
+            enginePreference = srv.enginePreference
             jumpID = srv.jumpChannelID
             peerNodeID = srv.peerNodeID ?? ""
             if existingCombinesJumpAndMesh { channelKind = Self.unresolvedKind }
@@ -298,152 +294,76 @@ struct ServerEditorSheet: View {
 
     private func save() {
         errorText = ""
-        let selectedJump: SSHJumpChannel?
         do {
-            selectedJump = try selectedJumpChannel()
-        } catch {
-            errorText = error.localizedDescription
-            return
-        }
-        let id = existing?.id ?? prefillID ?? UUID()
-        let portNum = Int(port) ?? 22
-        let isPeerSelf = channelKind == "mesh_peer"
-        let trimmedPeerID = peerNodeID.trimmingCharacters(in: .whitespaces)
-
-        if isHostSSH {
-            guard !trimmedPeerID.isEmpty else {
-                errorText = String(localized: "请选择开放本机 SSH 的组网节点。")
-                return
-            }
-            guard !username.trimmingCharacters(in: .whitespaces).isEmpty else {
-                errorText = String(localized: "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。")
-                return
-            }
-        } else if !isPeerSelf {
-            guard !host.trimmingCharacters(in: .whitespaces).isEmpty,
-                  !username.trimmingCharacters(in: .whitespaces).isEmpty else {
-                errorText = "请填写主机地址与 SSH 用户名。"
-                return
-            }
-        } else if trimmedPeerID.isEmpty {
-            errorText = "请选择组网节点。"
-            return
-        }
-
-        let trimmedName = name.trimmingCharacters(in: .whitespaces)
-        let resolvedName: String
-        if isHostSSH, trimmedName.isEmpty {
-            resolvedName = selectedPeerNode?.displayName ?? ""
-        } else {
-            resolvedName = trimmedName
-        }
-        let usesPeer = channelKind == "mesh_subnet" || isPeerSelf || isHostSSH
-
-        let def = ServerDefinition(
-            id: id,
-            name: resolvedName,
-            host: isHostSSH ? ServerDefinition.hostSSHPlaceholderHost : host.trimmingCharacters(in: .whitespaces),
-            port: isHostSSH ? (selectedPeerNode?.effectiveHostSSHPort ?? portNum) : portNum,
-            username: username.trimmingCharacters(in: .whitespaces),
-            authentication: authMethod,
-            privateKeyPath: authMethod == .privateKey ? "keychain://inline" : "",
-            usesSSHConfig: false,
-            connectionTimeoutSeconds: existing?.connectionTimeoutSeconds ?? 30,
-            jumpChannelID: selectedJump?.id,
-            peerNodeID: usesPeer ? trimmedPeerID : nil,
-            isPeerSelfHost: isPeerSelf,
-            tunBypassPolicy: existing?.tunBypassPolicy ?? .inherit,
-            sshEngineMode: existing?.sshEngineMode ?? .native,
-            portForwards: existing?.portForwards ?? [],
-            peerRouteMode: isHostSSH ? .hostSSH : .subnet
-        )
-
-        if isHostSSH, let message = def.validationMessage {
-            errorText = message
-            return
-        }
-
-        do {
-            try fleetStore.upsertServer(def, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
+            let draft = try makeDraft()
+            try fleetStore.upsertServer(draft, secrets: .init(password: password, privateKeyPEM: privateKeyPEM, passphrase: passphrase))
             dismiss()
         } catch {
             errorText = error.localizedDescription
         }
     }
 
-    private func buildNativeSSHConnection(
-        overrideAuthMethod: String? = nil,
-        overridePassword: String? = nil
-    ) -> Result<MobileNativeSSHConnectionPayload, MobileBridgeError> {
-        // HOST_SSH: Go ignores host/port for dialing (the peer always uses its own loopback sshd).
-        let trimmedHost = isHostSSH
-            ? ServerDefinition.hostSSHPlaceholderHost
-            : host.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func makeDraft(authentication: AuthenticationMethod? = nil) throws -> ServerDefinition {
+        let jump = try selectedJumpChannel()
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let portNum = isHostSSH
-            ? (selectedPeerNode?.effectiveHostSSHPort ?? Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22)
-            : (Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 22)
-
-        if isHostSSH {
-            guard !trimmedUser.isEmpty else {
-                return .failure(.message(String(localized: "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。")))
-            }
-        } else {
-            guard !trimmedHost.isEmpty, !trimmedUser.isEmpty else {
-                return .failure(.message("请先填写主机地址与 SSH 用户名。"))
-            }
+        let trimmedPeerID = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let usesPeer = channelKind == "mesh_subnet" || isNativePeer || isHostSSH
+        if usesPeer && trimmedPeerID.isEmpty {
+            throw MobileBridgeError.message(String(localized: "请选择组网节点。"))
         }
-        guard (1...65535).contains(portNum) else {
-            return .failure(.message("端口号应在 1–65535 之间。"))
+        if !isNativePeer && !isHostSSH && (trimmedHost.isEmpty || trimmedUser.isEmpty) {
+            throw MobileBridgeError.message(String(localized: "请填写主机地址与 SSH 用户名。"))
         }
-
-        let jumpPayload: MobileNativeSSHJumpPayload?
-        do {
-            jumpPayload = try selectedJumpChannel().map {
-                MobileNativeSSHJumpPayload(endpoint: fleetStore.jumpEndpoint(for: $0))
-            }
-        } catch {
-            return .failure(error)
-        }
-
-        var resolvedPeerNodeID: String?
-        var peerRoute: String?
-        if channelKind == "mesh_subnet" {
-            let pid = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !pid.isEmpty else {
-                return .failure(.message("请先选择或填写用于内网穿透的组网节点 ID。"))
-            }
-            resolvedPeerNodeID = pid
-        } else if isHostSSH {
-            let pid = peerNodeID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !pid.isEmpty else {
-                return .failure(.message(String(localized: "请选择开放本机 SSH 的组网节点。")))
-            }
-            resolvedPeerNodeID = pid
-            peerRoute = MeshPeerRouteMode.hostSSH.rawValue
-        }
-
-        let effectiveAuthMethod = overrideAuthMethod ?? (authMethod == .privateKey ? "privateKey" : "password")
-        let effectivePassword = overridePassword ?? password
-        let includePrivateKey = effectiveAuthMethod != "password"
-        let serverID = (existing?.id ?? prefillID ?? UUID()).uuidString
-
-        return .success(
-            MobileNativeSSHConnectionPayload(
-                serverId: serverID,
-                host: trimmedHost,
-                port: portNum,
-                username: trimmedUser,
-                authMethod: effectiveAuthMethod,
-                password: effectivePassword,
-                privateKeyPEM: includePrivateKey ? privateKeyPEM : nil,
-                passphrase: includePrivateKey ? passphrase : nil,
-                timeoutSeconds: min(existing?.connectionTimeoutSeconds ?? 15, 30),
-                bypassTUN: false,
-                peerNodeId: resolvedPeerNodeID,
-                peerRoute: peerRoute,
-                jump: jumpPayload
-            )
+        let auth = authentication ?? authMethod
+        let enteredPort = Int(port.trimmingCharacters(in: .whitespacesAndNewlines))
+        let draft = ServerDefinition(
+            id: existing?.id ?? prefillID ?? newServerID,
+            name: isHostSSH && trimmedName.isEmpty ? selectedPeerNode?.displayName ?? "" : trimmedName,
+            host: isHostSSH ? ServerDefinition.hostSSHPlaceholderHost : trimmedHost,
+            port: (isHostSSH ? selectedPeerNode?.effectiveHostSSHPort : nil) ?? enteredPort ?? 0,
+            username: trimmedUser,
+            authentication: auth,
+            privateKeyPath: auth == .privateKey ? "keychain://inline" : "",
+            usesSSHConfig: false,
+            connectionTimeoutSeconds: existing?.connectionTimeoutSeconds ?? 30,
+            jumpChannelID: jump?.id,
+            peerNodeID: usesPeer ? trimmedPeerID : nil,
+            isPeerSelfHost: isNativePeer,
+            enginePreference: isNativePeer ? .auto : enginePreference,
+            portForwards: existing?.portForwards ?? [],
+            peerRouteMode: isHostSSH ? .hostSSH : .subnet
         )
+        if let message = draft.validationMessage {
+            throw MobileBridgeError.message(message)
+        }
+        return draft
+    }
+
+    private var engineInspectionRequest: AirTTYServerEngineSection.Request {
+        let targetAddress = isNativePeer || isHostSSH ? peerNodeID : host
+        guard !targetAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .incomplete }
+        do {
+            var draft = try makeDraft()
+            draft.enginePreference = .auto
+            return .ready(try fleetStore.connectionTarget(
+                for: draft, credentials: AirTTYConnectionCredentials(), includeJumpCredentials: false
+            ))
+        } catch {
+            return .invalid(error.localizedDescription)
+        }
+    }
+
+    private func makeTarget(overridePassword: String? = nil) throws -> AirTTYTarget {
+        let override = overridePassword?.trimmingCharacters(in: .newlines)
+        let hasOverride = override?.isEmpty == false
+        let draft = try makeDraft(authentication: hasOverride ? .password : nil)
+        let credentials = AirTTYConnectionCredentials(
+            password: hasOverride ? override : password,
+            privateKeyPEM: hasOverride ? nil : privateKeyPEM,
+            passphrase: hasOverride ? nil : passphrase
+        )
+        return try fleetStore.connectionTarget(for: draft, credentials: credentials)
     }
 }

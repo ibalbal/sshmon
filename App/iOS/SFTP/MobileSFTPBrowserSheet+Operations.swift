@@ -1,5 +1,4 @@
 import CryptoKit
-import Darwin
 import Foundation
 import os
 import SSHMonCore
@@ -17,32 +16,40 @@ extension MobileSFTPBrowserSheet {
     func connectAndOpenInitialDirectory() async {
         isLoading = true
         errorMessage = ""
+        defer { isLoading = false }
         do {
-            if let old = client {
-                old.close()
-                client = nil
+            let service = try MobileBridgeClient.connectionClient()
+            let handle = try await service.openSFTP(target, interactive: false)
+            let sftp = SFTPStreamClient(handle: handle)
+            defer {
+                if client === sftp { client = nil }
+                sftp.close()
             }
-            let fd = try await MobileBridgeClient.shared.openSFTPSocketFD(
-                transport: transport,
-                sshConfig: sshConfig,
-                peerNodeID: peerNodeID
-            )
-            let sftp = try await MobileSFTPFDClient.connect(socketFD: fd)
-            self.client = sftp
-
-            let targetDir: String
-            if let initRaw = initialPath, !initRaw.isEmpty {
-                let st = try? await sftp.stat(initRaw, followSymlinks: true)
-                targetDir = (st?.isDirectory == true) ? SFTPPath.normalize(initRaw) : SFTPPath.parent(of: initRaw)
+            try Task.checkCancellation()
+            try await sftp.performHandshake()
+            let directory: String
+            if let initialPath, !initialPath.isEmpty {
+                do {
+                    let attributes = try await sftp.stat(initialPath)
+                    directory = attributes.isDirectory ? SFTPPath.normalize(initialPath) : SFTPPath.parent(of: initialPath)
+                } catch SFTPError.remoteStatus(code: 2, message: _) {
+                    directory = SFTPPath.parent(of: initialPath)
+                }
             } else {
-                targetDir = (try? await sftp.realPath(".")) ?? "/"
+                directory = try await sftp.realPath(".")
             }
-            currentPath = targetDir
-            entries = try await sftp.listDirectory(targetDir)
+            let listing = try await sftp.listDirectory(directory)
+            try Task.checkCancellation()
+            currentPath = directory
+            entries = listing
+            client = sftp
+            isLoading = false
+            try await sftp.waitForEnd()
+        } catch is CancellationError {
+            return
         } catch {
-            errorMessage = error.localizedDescription
+            if !Task.isCancelled { errorMessage = error.localizedDescription }
         }
-        isLoading = false
     }
 
     func navigate(to path: String) async {
@@ -106,33 +113,21 @@ extension MobileSFTPBrowserSheet {
     func makePreviewFetcher(
         for entry: SFTPDirectoryEntry
     ) -> @Sendable () async throws -> (data: Data, totalSize: UInt64?, truncated: Bool) {
-        let routeTransport = transport
-        let routeSSH = sshConfig
-        let routePeerID = peerNodeID
-        let remotePath = entry.path
-        let expectedSize = entry.size
+        let connected = client
         return {
-            try await Self.withDedicatedSFTPClient(
-                transport: routeTransport,
-                sshConfig: routeSSH,
-                peerNodeID: routePeerID
-            ) { worker in
-                try await worker.readPrefix(
-                    remotePath: remotePath,
-                    maxBytes: MobileSFTPSyntaxHighlighter.maxPreviewBytes,
-                    expectedSize: expectedSize
-                )
-            }
+            guard let connected else { throw SFTPError.disconnected }
+            return try await connected.readPrefix(
+                remotePath: entry.path,
+                maxBytes: MobileSFTPSyntaxHighlighter.maxPreviewBytes,
+                expectedSize: entry.size
+            )
         }
     }
 
     // MARK: - 2-Way Concurrent Background Transfers
 
     func downloadEntry(_ entry: SFTPDirectoryEntry, forQuickLook: Bool) {
-        guard client != nil else { return }
-        let routeTransport = transport
-        let routeSSH = sshConfig
-        let routePeerID = peerNodeID
+        guard let client else { return }
         let itemID = UUID()
         let previewRoot = sessionPreviewDir
         let lifetime = sessionLifetime
@@ -170,30 +165,19 @@ extension MobileSFTPBrowserSheet {
                         try? FileManager.default.removeItem(at: previewRoot)
                     }
                 }
-                try await Self.withDedicatedSFTPClient(
-                    transport: routeTransport,
-                    sshConfig: routeSSH,
-                    peerNodeID: routePeerID
-                ) { worker in
-                    guard !lifetime.isInvalidated else { throw CancellationError() }
-                    try await worker.downloadFile(
-                        remotePath: remotePath,
-                        expectedSize: expectedSize,
-                        localURL: localURL
-                    ) { done, total in
-                        reportProgress(done, total)
-                    }
-                }
+                try await client.downloadFile(
+                    remotePath: remotePath,
+                    expectedSize: expectedSize,
+                    localURL: localURL,
+                    progress: reportProgress
+                )
             }
         )
     }
 
     func uploadPickedFiles(_ urls: [URL]) {
-        guard client != nil else { return }
+        guard let client else { return }
         let targetFolder = currentPath
-        let routeTransport = transport
-        let routeSSH = sshConfig
-        let routePeerID = peerNodeID
         let lifetime = sessionLifetime
 
         for url in urls {
@@ -216,15 +200,11 @@ extension MobileSFTPBrowserSheet {
                     guard !lifetime.isInvalidated else { throw CancellationError() }
                     let accessed = url.startAccessingSecurityScopedResource()
                     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                    try await Self.withDedicatedSFTPClient(
-                        transport: routeTransport,
-                        sshConfig: routeSSH,
-                        peerNodeID: routePeerID
-                    ) { worker in
-                        guard !lifetime.isInvalidated else { throw CancellationError() }
-                        try await worker.uploadFile(localURL: url, remotePath: remoteDest) { done, total in
-                            reportProgress(done, total)
-                        }
+                    try await client.uploadItem(
+                        localURL: url,
+                        remoteParentDirectory: targetFolder
+                    ) { done, total in
+                        reportProgress(done, total)
                     }
                 }
             )
@@ -335,40 +315,5 @@ extension MobileSFTPBrowserSheet {
     private nonisolated static func removeSafelyIfInside(_ target: URL, root: URL) {
         guard isStrictlyInside(target, root: root) else { return }
         try? FileManager.default.removeItem(at: target.standardizedFileURL)
-    }
-
-    /// Opens an isolated `MobileSFTPFDClient` for one transfer or preview read.
-    /// Attaches the client BEFORE `performHandshake()` so cancellation immediately shuts down the FD.
-    private nonisolated static func withDedicatedSFTPClient<T: Sendable>(
-        transport: MobileChannelTransport,
-        sshConfig: MobileBridgeSSHConfig,
-        peerNodeID: String?,
-        body: @Sendable (MobileSFTPFDClient) async throws -> T
-    ) async throws -> T {
-        let box = MobileSFTPCancellableClientBox()
-        return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
-            let fd = try await MobileBridgeClient.shared.openSFTPSocketFD(
-                transport: transport,
-                sshConfig: sshConfig,
-                peerNodeID: peerNodeID
-            )
-            if Task.isCancelled {
-                _ = Darwin.close(fd)
-                throw CancellationError()
-            }
-            let worker = try MobileSFTPFDClient(socketFD: fd)
-            guard box.attach(worker) else {
-                throw CancellationError()
-            }
-            defer {
-                box.clear()
-                worker.close()
-            }
-            try await worker.performHandshake()
-            return try await body(worker)
-        } onCancel: {
-            box.cancelAndClose()
-        }
     }
 }

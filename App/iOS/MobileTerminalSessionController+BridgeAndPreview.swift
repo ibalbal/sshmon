@@ -162,69 +162,6 @@ extension TerminalSnippetStore {
 }
 
 extension MobileTerminalSessionController {
-    private var shouldPersistPTYSession: Bool {
-        guard transport == .meshPeer else { return false }
-        if peerNodeID == "node-preview" { return false }
-        return serverID != nil || !(peerNodeID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-    }
-
-    func restoreOrMintPersistentPTYSessionID(
-        workspaceID: String? = nil,
-        store: PersistentPTYSessionStore = .shared
-    ) {
-        if shouldPersistPTYSession,
-           let saved = store.restoreRecord(hostID: serverID, nodeID: peerNodeID, workspaceID: workspaceID) {
-            ptySessionID = saved.ptySessionID
-            receivedBytes = saved.receivedBytes
-            return
-        }
-        ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-    }
-
-    /// Forces a fresh `mpty-*` ID (used for explicit parallel / split sessions to avoid colliding with an active PTY).
-    public func mintFreshPersistentPTYSessionID() {
-        guard transport == .meshPeer else { return }
-        ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-        receivedBytes = 0
-    }
-
-    /// Explicitly binds this controller to a persisted cold-launch PTY record prior to `start()`.
-    public func applyPersistedPTYRecord(_ record: PersistentPTYSessionRecord) {
-        guard transport == .meshPeer, !record.ptySessionID.isEmpty else { return }
-        ptySessionID = record.ptySessionID
-        receivedBytes = record.receivedBytes
-    }
-
-    func persistPTYSessionState(
-        detached: Bool,
-        workspaceID: String? = nil,
-        store: PersistentPTYSessionStore = .shared
-    ) {
-        guard shouldPersistPTYSession, !ptySessionID.isEmpty else { return }
-        let now = Date()
-        let record = PersistentPTYSessionRecord(
-            sessionID: id,
-            ptySessionID: ptySessionID,
-            hostID: serverID,
-            nodeID: peerNodeID,
-            workspaceID: workspaceID,
-            title: dynamicTitle.isEmpty ? title : dynamicTitle,
-            subtitle: subtitle,
-            receivedBytes: receivedBytes,
-            detachedAt: detached ? now : nil,
-            updatedAt: now
-        )
-        store.upsert(record, now: now)
-    }
-
-    func clearPersistedPTYSessionState(store: PersistentPTYSessionStore = .shared) {
-        guard shouldPersistPTYSession else { return }
-        store.remove(sessionID: id)
-        if !ptySessionID.isEmpty {
-            store.remove(ptySessionID: ptySessionID)
-        }
-    }
-
     public func syncToolbarSnippets() {
         guard let bar = terminalView.accessoryToolbar else { return }
         bar.customSnippets = TerminalSnippetStore.shared.toolbarItems
@@ -335,7 +272,6 @@ extension MobileTerminalSessionController {
             }
             guard !Task.isCancelled, let self else { return }
             if let term = self.terminalView.terminal, term.isSynchronizedOutputActive {
-                self.scheduleViewportSettle(until: ContinuousClock.now + .milliseconds(150))
                 return
             }
             if let snapshot = self.captureViewportSnapshot(),
@@ -358,25 +294,6 @@ extension MobileTerminalSessionController {
         self.currentRows = rows
     }
 
-    public func injectTestMeta(
-        state: String,
-        linkType: String? = nil,
-        ptySessionID: String? = nil,
-        resumed: Bool? = nil,
-        receivedBytes: UInt64? = nil
-    ) {
-        _ = handleMeta(MobileTerminalMetaPayload(
-            state: state,
-            linkType: linkType,
-            ptySessionId: ptySessionID,
-            resumed: resumed,
-            receivedBytes: receivedBytes,
-            prompt: nil,
-            exitCode: nil,
-            error: nil
-        ))
-    }
-
     public static func makePreviewSession(
         title: String,
         subtitle: String = "deploy@prod-01:22",
@@ -386,23 +303,15 @@ extension MobileTerminalSessionController {
         rows: Int = 40,
         sampleOutput: String? = nil
     ) -> MobileTerminalSessionController {
-        let cfg = MobileBridgeSSHConfig(
-            identifier: UUID().uuidString,
-            host: title,
-            port: 22,
-            timeoutSeconds: 20,
-            transport: transport,
-            auth: MobileBridgeSSHAuth(method: "password", username: "deploy"),
-            jump: nil,
-            peerNodeId: transport == .meshPeer ? "node-preview" : nil
-        )
         let ctrl = MobileTerminalSessionController(
             title: title,
             subtitle: subtitle,
             transport: transport,
-            serverID: nil,
-            peerNodeID: cfg.peerNodeId,
-            sshConfig: cfg
+            target: AirTTYTarget(
+                serverID: UUID().uuidString, host: title, port: 22, username: "deploy",
+                peerNodeID: transport == .meshPeer ? "node-preview" : nil,
+                peerService: transport == .meshPeer ? .peer : nil
+            )
         )
         ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)
         if let sampleOutput, !sampleOutput.isEmpty {

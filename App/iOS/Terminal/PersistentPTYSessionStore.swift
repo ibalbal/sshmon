@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
+import os
 import SSHMonShared
 
-/// Serializable snapshot of an active or detached 12h persistent remote PTY session
-/// so iOS can seamlessly reattach after a cold relaunch.
+/// The Go-owned PTY identifier and the information needed to show it after a cold launch.
 public struct PersistentPTYSessionRecord: Codable, Equatable, Identifiable, Sendable {
     public var sessionID: UUID
     public var ptySessionID: String
@@ -12,11 +12,8 @@ public struct PersistentPTYSessionRecord: Codable, Equatable, Identifiable, Send
     public var workspaceID: String?
     public var title: String
     public var subtitle: String
-    public var receivedBytes: UInt64
-    public var detachedAt: Date?
-    public var updatedAt: Date
 
-    public var id: UUID { sessionID }
+    public var id: String { ptySessionID }
 
     public init(
         sessionID: UUID,
@@ -25,10 +22,7 @@ public struct PersistentPTYSessionRecord: Codable, Equatable, Identifiable, Send
         nodeID: String? = nil,
         workspaceID: String? = nil,
         title: String = "",
-        subtitle: String = "",
-        receivedBytes: UInt64 = 0,
-        detachedAt: Date? = nil,
-        updatedAt: Date = Date()
+        subtitle: String = ""
     ) {
         self.sessionID = sessionID
         self.ptySessionID = ptySessionID
@@ -37,49 +31,20 @@ public struct PersistentPTYSessionRecord: Codable, Equatable, Identifiable, Send
         self.workspaceID = workspaceID
         self.title = title
         self.subtitle = subtitle
-        self.receivedBytes = receivedBytes
-        self.detachedAt = detachedAt
-        self.updatedAt = updatedAt
-    }
-
-    public func isExpired(
-        relativeTo now: Date = Date(),
-        ttl: TimeInterval = PersistentPTYSessionStore.defaultPTYDetachedTTL
-    ) -> Bool {
-        let anchor = detachedAt ?? updatedAt
-        return now.timeIntervalSince(anchor) > ttl
-    }
-
-    public func remainingTTL(
-        relativeTo now: Date = Date(),
-        ttl: TimeInterval = PersistentPTYSessionStore.defaultPTYDetachedTTL
-    ) -> TimeInterval {
-        let anchor = detachedAt ?? updatedAt
-        return max(0, ttl - now.timeIntervalSince(anchor))
     }
 }
 
-/// Atomically persists active remote `PEER_PTY` session identifiers and byte offsets to an
-/// App Support / App Group JSON file (`O_CREAT | O_EXCL | O_NOFOLLOW`, mode `0o600`, `fsync`, `rename`,
-/// `FileProtectionType.completeUntilFirstUserAuthentication`), pruning entries older than 12 hours.
+/// An atomic, bounded history of managed PTYs. The host decides which sessions can still attach.
 @MainActor
 public final class PersistentPTYSessionStore {
-    public nonisolated static let defaultPTYDetachedTTL: TimeInterval = 12 * 60 * 60
-    public nonisolated static let fileName = "airtty-persistent-pty-sessions-v1.json"
+    public nonisolated static let fileName = "airtty-persistent-pty-sessions-v2.json"
     private static let maxStoredRecords = 64
     private static let maxFileBytes = 1_048_576
     private static let maxTitleScalars = 256
-    private static let maxIdentifierScalars = 128
+    private static let logger = Logger(subsystem: "com.airtty", category: "terminal-history")
 
     public static let shared = PersistentPTYSessionStore()
-
     public let fileURL: URL
-    public let ttl: TimeInterval
-
-    private struct Envelope: Codable {
-        var version: Int = 1
-        var records: [PersistentPTYSessionRecord]
-    }
 
     private enum StoreIOError: Error {
         case unsafeParentDirectory
@@ -87,15 +52,12 @@ public final class PersistentPTYSessionStore {
         case writeFailed(Int32)
         case syncFailed(Int32)
         case renameFailed(Int32)
+        case removeFailed(Int32)
         case payloadTooLarge
     }
 
-    public init(
-        fileURL: URL? = nil,
-        ttl: TimeInterval = PersistentPTYSessionStore.defaultPTYDetachedTTL
-    ) {
+    public init(fileURL: URL? = nil) {
         self.fileURL = fileURL ?? Self.defaultFileURL()
-        self.ttl = max(60, ttl)
     }
 
     public static func defaultFileURL() -> URL {
@@ -109,112 +71,41 @@ public final class PersistentPTYSessionStore {
             .appendingPathComponent(fileName)
     }
 
-    /// Returns all non-expired records sorted newest-first, removing expired entries from disk when found.
-    public func activeRecords(now: Date = Date()) -> [PersistentPTYSessionRecord] {
-        let loaded = readRawRecords()
-        let fresh = loaded
-            .filter { !$0.ptySessionID.isEmpty && !$0.isExpired(relativeTo: now, ttl: ttl) }
-            .sorted { $0.updatedAt > $1.updatedAt }
-        if fresh.count != loaded.count {
-            try? writeRecordsAtomically(fresh)
-        }
-        return fresh
-    }
-
-    /// Finds the most recent non-expired record matching `workspaceID` (if provided), `hostID`, or `nodeID`.
-    public func restoreRecord(
-        hostID: UUID?,
-        nodeID: String?,
-        workspaceID: String? = nil,
-        now: Date = Date()
-    ) -> PersistentPTYSessionRecord? {
-        let records = activeRecords(now: now)
-        if let ws = normalizedNonEmpty(workspaceID),
-           let match = records.first(where: { normalizedNonEmpty($0.workspaceID) == ws }) {
-            return match
-        }
-        if let hostID,
-           let match = records.first(where: { $0.hostID == hostID }) {
-            return match
-        }
-        if let nid = normalizedNonEmpty(nodeID),
-           let match = records.first(where: { normalizedNonEmpty($0.nodeID) == nid }) {
-            return match
-        }
-        return nil
-    }
-
-    /// Inserts or replaces a session record and prunes expired records atomically.
-    public func upsert(_ record: PersistentPTYSessionRecord, now: Date = Date()) {
-        let trimmedPTY = truncate(record.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars)
-        guard !trimmedPTY.isEmpty else { return }
-
-        var next = readRawRecords().filter { existing in
-            !existing.ptySessionID.isEmpty
-                && !existing.isExpired(relativeTo: now, ttl: ttl)
-                && existing.sessionID != record.sessionID
-                && existing.ptySessionID != trimmedPTY
-        }
-        var sanitized = sanitizeRecord(record)
-        sanitized.ptySessionID = trimmedPTY
-        if !sanitized.isExpired(relativeTo: now, ttl: ttl) {
-            next.append(sanitized)
-        }
-        next.sort { $0.updatedAt > $1.updatedAt }
-        if next.count > Self.maxStoredRecords {
-            next = Array(next.prefix(Self.maxStoredRecords))
-        }
-        try? writeRecordsAtomically(next)
-    }
-
-    public func remove(sessionID: UUID, now: Date = Date()) {
-        let current = readRawRecords()
-        let filtered = current.filter {
-            $0.sessionID != sessionID && !$0.isExpired(relativeTo: now, ttl: ttl)
-        }
-        guard filtered.count != current.count else { return }
-        try? writeRecordsAtomically(filtered)
-    }
-
-    public func remove(ptySessionID: String, now: Date = Date()) {
-        let trimmed = ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let current = readRawRecords()
-        let filtered = current.filter {
-            $0.ptySessionID != trimmed && !$0.isExpired(relativeTo: now, ttl: ttl)
-        }
-        guard filtered.count != current.count else { return }
-        try? writeRecordsAtomically(filtered)
-    }
-
-    @discardableResult
-    public func pruneExpired(now: Date = Date()) -> Int {
-        let current = readRawRecords()
-        let fresh = current.filter { !$0.ptySessionID.isEmpty && !$0.isExpired(relativeTo: now, ttl: ttl) }
-        let removed = current.count - fresh.count
-        if removed > 0 {
-            try? writeRecordsAtomically(fresh)
-        }
-        return removed
-    }
-
-    public func clearAll() {
-        _ = Darwin.unlink(fileURL.path)
-    }
-
-    private func readRawRecords() -> [PersistentPTYSessionRecord] {
-        guard let data = try? DeviceNodeIdentityLoader.readRegularFileNoFollow(
-            path: fileURL.path,
-            maxBytes: Self.maxFileBytes
-        ), !data.isEmpty else {
+    public func activeRecords() -> [PersistentPTYSessionRecord] {
+        do {
+            return try readRecords()
+        } catch {
+            Self.logger.error("Could not read terminal history: \(error.localizedDescription)")
             return []
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        if let env = try? decoder.decode(Envelope.self, from: data) {
-            return env.records
+    }
+
+    public func upsert(_ record: PersistentPTYSessionRecord) throws {
+        var records = try readRecords()
+        records.removeAll { $0.ptySessionID == record.ptySessionID }
+        records.insert(record, at: 0)
+        try writeRecordsAtomically(Array(records.prefix(Self.maxStoredRecords)))
+    }
+
+    public func remove(ptySessionID: String) throws {
+        let records = try readRecords()
+        let remaining = records.filter { $0.ptySessionID != ptySessionID }
+        if remaining.count != records.count { try writeRecordsAtomically(remaining) }
+    }
+
+    public func clearAll() throws {
+        if Darwin.unlink(fileURL.path) != 0, errno != ENOENT {
+            throw StoreIOError.removeFailed(errno)
         }
-        return (try? decoder.decode([PersistentPTYSessionRecord].self, from: data)) ?? []
+    }
+
+    private func readRecords() throws -> [PersistentPTYSessionRecord] {
+        do {
+            let data = try DeviceNodeIdentityLoader.readRegularFileNoFollow(path: fileURL.path, maxBytes: Self.maxFileBytes)
+            return try JSONDecoder().decode([PersistentPTYSessionRecord].self, from: data)
+        } catch DeviceIdentityLoadError.fileMissing {
+            return []
+        }
     }
 
     private func writeRecordsAtomically(_ records: [PersistentPTYSessionRecord]) throws {
@@ -231,15 +122,8 @@ public final class PersistentPTYSessionStore {
         }
 
         let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .millisecondsSince1970
         encoder.outputFormatting = [.sortedKeys]
-
-        var bounded = records.map(sanitizeRecord)
-        var data = try encoder.encode(Envelope(version: 1, records: bounded))
-        while data.count > Self.maxFileBytes && !bounded.isEmpty {
-            bounded.removeLast()
-            data = try encoder.encode(Envelope(version: 1, records: bounded))
-        }
+        let data = try encoder.encode(records.map(sanitizeRecord))
         guard data.count <= Self.maxFileBytes else {
             throw StoreIOError.payloadTooLarge
         }
@@ -264,7 +148,7 @@ public final class PersistentPTYSessionStore {
         _ = Darwin.close(fd)
         fdOpen = false
 
-        try? FileManager.default.setAttributes(
+        try FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
             ofItemAtPath: tmpPath
         )
@@ -293,9 +177,6 @@ public final class PersistentPTYSessionStore {
 
     private func sanitizeRecord(_ record: PersistentPTYSessionRecord) -> PersistentPTYSessionRecord {
         var copy = record
-        copy.ptySessionID = truncate(record.ptySessionID.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars)
-        copy.nodeID = record.nodeID.map { truncate($0.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars) }
-        copy.workspaceID = record.workspaceID.map { truncate($0.trimmingCharacters(in: .whitespacesAndNewlines), maxScalars: Self.maxIdentifierScalars) }
         copy.title = truncate(record.title, maxScalars: Self.maxTitleScalars)
         copy.subtitle = truncate(record.subtitle, maxScalars: Self.maxTitleScalars)
         return copy
@@ -306,10 +187,4 @@ public final class PersistentPTYSessionStore {
         return String(s.unicodeScalars.prefix(maxScalars))
     }
 
-    private func normalizedNonEmpty(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return nil
-        }
-        return trimmed
-    }
 }

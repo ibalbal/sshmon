@@ -101,7 +101,11 @@ public extension MobileAppModel {
             }
         }
         await MobileLifecycleCoordinator.shared.endAndClearLiveActivitiesForLogout()
-        PersistentPTYSessionStore.shared.clearAll()
+        do {
+            try PersistentPTYSessionStore.shared.clearAll()
+        } catch {
+            fleetStore.setPollError(error.localizedDescription)
+        }
         MobileSnippetSyncService.shared.clearForLogout()
         cockpitStore.clearForLogout()
         orchestrationStore.clearForLogout()
@@ -335,7 +339,7 @@ public extension MobileAppModel {
             guard parsed.valid else { return false }
             selectedTab = .terminal
             if let wsID = parsed.segment,
-               let persisted = PersistentPTYSessionStore.shared.restoreRecord(hostID: nil, nodeID: nil, workspaceID: wsID) {
+               let persisted = PersistentPTYSessionStore.shared.activeRecords().first(where: { $0.workspaceID == wsID }) {
                 _ = reattachPersistedPTYSession(persisted)
             }
             return true

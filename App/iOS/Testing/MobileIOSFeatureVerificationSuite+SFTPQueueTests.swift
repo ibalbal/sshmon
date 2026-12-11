@@ -1,5 +1,4 @@
 #if DEBUG
-import Darwin
 import Foundation
 import os
 import SwiftUI
@@ -54,7 +53,6 @@ extension MobileIOSFeatureVerificationSuite {
         await checkAsync("18. SFTP 2-Way Transfer Queue Isolation & Inline Syntax Preview Highlighter") {
             try await verifyTransferQueueCoreAndRetryOverlap()
             try verifyDownloadStagingSanitization()
-            try await verifyHandshakeCancelAndReadPrefixBounds()
             try verifySyntaxHighlighterAndRedaction()
         }
     }
@@ -152,71 +150,6 @@ extension MobileIOSFeatureVerificationSuite {
               !MobileSFTPBrowserSheet.isStrictlyInside(root, root: root),
               !MobileSFTPBrowserSheet.isStrictlyInside(root.deletingLastPathComponent(), root: root) else {
             throw TestFailure("Filename UTF-8 byte clamp or root containment check failed")
-        }
-    }
-
-    private static func verifyHandshakeCancelAndReadPrefixBounds() async throws {
-        // 1. Handshake cancellation unblocks immediately when client is attached before performHandshake().
-        var hFDs: [Int32] = [-1, -1]
-        guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &hFDs) == 0 else { throw TestFailure("socketpair failed") }
-        let (hSrv, hCli) = (hFDs[0], hFDs[1])
-        defer { _ = Darwin.close(hSrv) }
-        let box = MobileSFTPCancellableClientBox()
-        let hsTask = Task {
-            try await withTaskCancellationHandler {
-                let worker = try MobileSFTPFDClient(socketFD: hCli)
-                guard box.attach(worker) else { throw CancellationError() }
-                defer { box.clear(); worker.close() }
-                try await worker.performHandshake()
-            } onCancel: { box.cancelAndClose() }
-        }
-        try? await Task.sleep(for: .milliseconds(25))
-        let hsStart = ContinuousClock.now
-        hsTask.cancel()
-        if case .success = await hsTask.result { throw TestFailure("Expected stalled handshake to cancel") }
-        guard ContinuousClock.now - hsStart < .milliseconds(250) else {
-            throw TestFailure("Cancelled handshake took too long to unblock")
-        }
-
-        // 2. readPrefix clamps oversized server chunks, handles Int.max safely, and fixes shrunk-file EOF.
-        var pFDs: [Int32] = [-1, -1]
-        guard Darwin.socketpair(AF_UNIX, SOCK_STREAM, 0, &pFDs) == 0 else { throw TestFailure("socketpair failed") }
-        let (pSrv, pCli) = (pFDs[0], pFDs[1])
-        let mockSrv = Task.detached {
-            defer { _ = Darwin.close(pSrv) }
-            var shrunkRead = false
-            while let (kind, reqID, pkt) = Self.readMockSFTPPacket(fd: pSrv) {
-                switch kind {
-                case 1: Self.sendMockSFTPPacket(fd: pSrv, type: 2, body: Self.u32(3))
-                case 3:
-                    let path = String(decoding: pkt.dropFirst(9), as: UTF8.self)
-                    shrunkRead = path.contains("shrunk")
-                    Self.sendMockSFTPPacket(fd: pSrv, type: 102, body: Self.u32(reqID) + Self.str("fh1"))
-                case 5:
-                    let off = Self.parseReadOffset(pkt)
-                    if shrunkRead {
-                        if off == 0 {
-                            let d = Data("tiny".utf8)
-                            Self.sendMockSFTPPacket(fd: pSrv, type: 103, body: Self.u32(reqID) + Self.u32(UInt32(d.count)) + d)
-                        } else {
-                            Self.sendMockSFTPPacket(fd: pSrv, type: 101, body: Self.u32(reqID) + Self.u32(1) + Self.str("EOF") + Self.str(""))
-                        }
-                    } else {
-                        let huge = Data(repeating: 0x41, count: 4096) // Oversized reply for maxBytes = 64
-                        Self.sendMockSFTPPacket(fd: pSrv, type: 103, body: Self.u32(reqID) + Self.u32(UInt32(huge.count)) + huge)
-                    }
-                default:
-                    Self.sendMockSFTPPacket(fd: pSrv, type: 101, body: Self.u32(reqID) + Self.u32(0) + Self.str("") + Self.str(""))
-                }
-            }
-        }
-        let client = try await MobileSFTPFDClient.connect(socketFD: pCli)
-        let capped = try await client.readPrefix(remotePath: "/oversized.txt", maxBytes: 64, expectedSize: 64)
-        let shrunk = try await client.readPrefix(remotePath: "/shrunk.txt", maxBytes: Int.max, expectedSize: 99_999)
-        client.close(); _ = await mockSrv.value
-        guard capped.data.count == 64, capped.truncated,
-              shrunk.data == Data("tiny".utf8), !shrunk.truncated, shrunk.totalSize == 4 else {
-            throw TestFailure("readPrefix bounds/EOF failed: capped=\(capped.data.count)/\(capped.truncated) shrunk=\(shrunk)")
         }
     }
 

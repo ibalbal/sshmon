@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import SSHMonCore
-import SSHMonMobileCore
 import SwiftTerm
 import UIKit
 
@@ -10,26 +9,26 @@ import UIKit
 public final class MobileTerminalSessionController: Identifiable {
     public enum ConnectionPhase: Equatable {
         case connecting
-        case awaitingHostTrust(MobilePromptEvent)
-        case awaitingInteractivePrompt(MobileSSHPromptItem)
+        case reconnecting(Date)
+        case daemonRestarting(Date)
         case connected
         case exited(Int)
         case failed(String)
     }
 
-    private static let closeQueue = DispatchQueue(
-        label: "com.sshmon.ios.terminal.close",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
+    private enum Input: Sendable {
+        case bytes(Data)
+        case review(Data, sessionID: String, CheckedContinuation<Bool, Never>)
+        case size(TerminalSize)
+    }
 
     public let id: UUID = UUID()
     public var title: String
     public let subtitle: String
     public let transport: MobileChannelTransport
     public let serverID: UUID?
-    public let peerNodeID: String?
-    public let sshConfig: MobileBridgeSSHConfig
+    public let target: AirTTYTarget
+    public var peerNodeID: String? { target.peerNodeID }
 
     /// Persistent `MobileTerminalView` owned by the session so switching tabs/splits never recreates the emulator view.
     @ObservationIgnored public let terminalView: MobileTerminalView
@@ -44,14 +43,12 @@ public final class MobileTerminalSessionController: Identifiable {
     public var currentRows: Int = 24
     public var fontSize: CGFloat = MobileTerminalFontStore.currentSize
     public var pendingMultilinePaste: PendingMultilinePasteItem?
-    public var isAutoReconnectingAfterBackground: Bool = false
-
-    // MARK: - 12h Persistent PTY Reattach & Live Link State
-    public internal(set) var ptySessionID: String = ""
-    public internal(set) var receivedBytes: UInt64 = 0
-    public private(set) var isResumedPersistentPTY: Bool = false
-    public private(set) var activeLinkType: String? // "direct" | "relay"
-    public private(set) var isSuspendedDetachedPTY: Bool = false
+    public private(set) var queuedInputBytes = 0
+    public private(set) var connectionNotice: String?
+    public private(set) var persistenceError: String?
+    public internal(set) var ptySessionID = ""
+    public internal(set) var isResumedPersistentPTY = false
+    public private(set) var activeLinkType: String?
 
     // MARK: - AI CLI Activity, Search, Snapshot & Drawer Triggers
     public internal(set) var aiActivityState: TerminalViewportActivityState = .idle
@@ -71,9 +68,6 @@ public final class MobileTerminalSessionController: Identifiable {
         return !(shareCollabPolicy?.effectiveAllowsPTYInput ?? false)
     }
 
-    @ObservationIgnored private var hostTrustRejected = false
-    @ObservationIgnored private var interactivePromptRejected = false
-    @ObservationIgnored private var lastModalDismissedAt: Date?
     @ObservationIgnored var viewportHysteresis = TerminalActivityHysteresis()
     @ObservationIgnored var viewportSettleTask: Task<Void, Never>?
 
@@ -92,38 +86,32 @@ public final class MobileTerminalSessionController: Identifiable {
 
     public var hasLiveOrConnectingTransport: Bool {
         switch phase {
-        case .connecting, .connected, .awaitingHostTrust, .awaitingInteractivePrompt: return !isSuspendedDetachedPTY
+        case .connecting, .connected, .reconnecting, .daemonRestarting: return true
         case .exited, .failed: return false
         }
     }
-    public var isExplicitlyExited: Bool { if case .exited = phase { return true }; return false }
-    public var isDroppedConnection: Bool {
-        if case .failed = phase { return !hostTrustRejected && !interactivePromptRejected }
-        return false
-    }
 
     @ObservationIgnored private let delegateBridge = SessionViewDelegateBridge()
-    @ObservationIgnored private var handle: Int64 = 0
-    @ObservationIgnored private var readerTask: Task<Void, Never>?
-    @ObservationIgnored private var promptPollTask: Task<Void, Never>?
-    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
-    @ObservationIgnored var inputDispatcher: MobileAcknowledgedInputDispatcher?
+    @ObservationIgnored private var attachment: AirTTYTerminalAttachment?
+    @ObservationIgnored private var attachedSessionID: String?
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var stateTask: Task<Void, Never>?
     @ObservationIgnored private var outputCoalescer: TerminalOutputCoalescer?
+    @ObservationIgnored private var inputs: AsyncStream<Input>.Continuation?
+    @ObservationIgnored private var workspaceID: String?
 
     public init(
         title: String,
         subtitle: String,
         transport: MobileChannelTransport,
         serverID: UUID? = nil,
-        peerNodeID: String? = nil,
-        sshConfig: MobileBridgeSSHConfig
+        target: AirTTYTarget
     ) {
         self.title = title
         self.subtitle = subtitle
         self.transport = transport
         self.serverID = serverID
-        self.peerNodeID = peerNodeID
-        self.sshConfig = sshConfig
+        self.target = target
 
         let initialSize = MobileTerminalFontStore.currentSize
         self.fontSize = initialSize
@@ -132,7 +120,6 @@ public final class MobileTerminalSessionController: Identifiable {
         self.terminalView = view
         self.delegateBridge.owner = self
         view.mobileDelegate = self.delegateBridge
-        if transport == .meshPeer { restoreOrMintPersistentPTYSessionID() }
         syncToolbarSnippets()
     }
 
@@ -149,324 +136,265 @@ public final class MobileTerminalSessionController: Identifiable {
         }
     }
 
-    // MARK: - Start, 12h Persistent PTY Reattach & Detach
+    deinit {
+        eventTask?.cancel()
+        stateTask?.cancel()
+        outputCoalescer?.invalidate()
+        inputs?.finish()
+        if let attachment { Task { await attachment.close() } }
+    }
 
     public func start() {
-        stop(terminateRemotePTY: false)
-        if case .exited = phase {
-            // Fresh launch after explicit remote shell exit: mint a fresh session ID & reset byte counter
-            if transport == .meshPeer {
-                ptySessionID = "mpty-\(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())"
-            }
-            receivedBytes = 0
-            isResumedPersistentPTY = false
-        }
+        start(resuming: nil)
+    }
 
-        hostTrustRejected = false
-        interactivePromptRejected = false
-        isSuspendedDetachedPTY = false
-        phase = .connecting
-        onPhaseOrActivityChanged?()
+    func start(resuming record: PersistentPTYSessionRecord?) {
+        guard attachment == nil else { return }
+        ptySessionID = record?.ptySessionID ?? ""
+        workspaceID = record?.workspaceID
+        isResumedPersistentPTY = false
+        activeLinkType = nil
+        queuedInputBytes = 0
+        connectionNotice = nil
+        persistenceError = nil
+        setPhase(.connecting)
 
+        let service: ConnectionClient
         do {
-            try MobileBridgeClient.shared.initializeIfNeeded()
+            service = try MobileBridgeClient.connectionClient()
         } catch {
-            phase = .failed(error.localizedDescription)
-            onPhaseOrActivityChanged?()
+            setPhase(.failed(error.localizedDescription))
             return
         }
-
-        let promptSID = transport == .meshPeer
-            ? nil
-            : "ios-term-\(id.uuidString.lowercased())-\(UUID().uuidString.prefix(8))"
-        var resolvedSSH = sshConfig
-        resolvedSSH.promptSessionId = promptSID
-
-        let persistentSID = (transport == .meshPeer && !ptySessionID.isEmpty) ? ptySessionID : nil
-        let payload = MobileTerminalOpenPayload(
-            transport: transport,
-            ssh: resolvedSSH,
-            peerNodeId: peerNodeID,
-            isPeerSelfHost: transport == .meshPeer ? true : nil,
-            ptySessionId: persistentSID,
-            sessionId: persistentSID,
-            receivedBytes: transport == .meshPeer ? receivedBytes : nil,
-            cols: currentCols,
-            rows: currentRows,
-            term: "xterm-256color"
+        let attachment = AirTTYTerminalAttachment(
+            service: service, target: target, size: .init(cols: currentCols, rows: currentRows),
+            term: "xterm-256color",
+            resume: record.map { .init(ptySessionID: $0.ptySessionID, resumeOffset: 0) },
+            interactive: false
         )
-        guard let reqData = try? JSONEncoder().encode(payload) else {
-            phase = .failed("无法编码终端会话参数")
-            onPhaseOrActivityChanged?()
-            return
-        }
-        let reqStr = String(decoding: reqData, as: UTF8.self)
-        let newHandle = reqStr.withCString { SMMobile_OpenTerminal($0) }
-        self.handle = newHandle
-        self.inputDispatcher = MobileAcknowledgedInputDispatcher(
-            label: "com.sshmon.ios.terminal.io.\(newHandle)",
-            qos: .userInteractive,
-            writeHandler: { bytes in
-                bytes.withUnsafeBufferPointer { buf in
-                    guard let base = buf.baseAddress else { return false }
-                    return SMMobile_WriteTerminal(newHandle, base, Int32(buf.count)) == Int32(buf.count)
-                }
-            },
-            resizeHandler: { cols, rows in
-                _ = SMMobile_ResizeTerminal(newHandle, Int32(cols), Int32(rows))
-            }
-        )
-
-        if let promptSID {
-            startPromptPolling(sessionID: promptSID)
-        }
+        self.attachment = attachment
+        self.inputs = Self.bindInput(to: attachment, session: self)
 
         let coalescer = TerminalOutputCoalescer(
-            maxBatchBytes: 65_536,
-            timeSliceNanoseconds: TerminalOutputCoalescer.defaultTimeSliceNanoseconds,
-            highWaterBytes: 1_048_576,
-            deliveryQueue: .main
+            maxBatchBytes: 65_536, timeSliceNanoseconds: TerminalOutputCoalescer.defaultTimeSliceNanoseconds,
+            highWaterBytes: 1_048_576, deliveryQueue: .main
         )
+        outputCoalescer = coalescer
         coalescer.setBatchHandler { [weak self] batch in
             MainActor.assumeIsolated {
-                guard let self, self.handle == newHandle, !batch.isEmpty else { return }
-                if self.transport == .meshPeer {
-                    self.receivedBytes &+= UInt64(batch.count)
-                }
+                guard let self, self.attachment === attachment else { return }
                 self.terminalView.feed(Data(batch))
             }
         }
-        self.outputCoalescer = coalescer
+        eventTask = Task.detached(priority: .userInitiated) { [weak self] in
+            defer { coalescer.invalidate() }
+            await attachment.start()
+            for await event in attachment.events {
+                guard !Task.isCancelled else { return }
+                if case .output(let bytes) = event {
+                    coalescer.enqueue(bytes)
+                } else {
+                    let rendered = await MainActor.run { [weak self] in
+                        guard let self, self.attachment === attachment else { return false }
+                        coalescer.flushSynchronously()
+                        self.render(event, events: service.events)
+                        return true
+                    }
+                    if !rendered { return }
+                }
+            }
+        }
+    }
 
-        readerTask = Task.detached(priority: .userInitiated) { [weak self] in
-            while !Task.isCancelled {
-                var rawBytes: UnsafeMutablePointer<UInt8>?
-                var rawLen: Int32 = 0
-                var rawMeta: UnsafeMutablePointer<CChar>?
-
-                let kind = SMMobile_ReadTerminal(newHandle, 250, &rawBytes, &rawLen, &rawMeta)
-                if kind == 1 {
-                    var chunk: [UInt8] = []
-                    if let rawBytes, rawLen > 0 {
-                        chunk = Array(UnsafeBufferPointer(start: rawBytes, count: Int(rawLen)))
-                        SMMobile_FreeBytes(UnsafeMutableRawPointer(rawBytes))
+    private static func bindInput(
+        to attachment: AirTTYTerminalAttachment, session: MobileTerminalSessionController
+    ) -> AsyncStream<Input>.Continuation {
+        let (stream, inputs) = AsyncStream<Input>.makeStream()
+        Task { [weak session] in
+            for await input in stream {
+                switch input {
+                case .bytes(let data):
+                    guard let session, session.attachment === attachment, !session.isPTYInputLocked else { continue }
+                    await attachment.write(data)
+                case .size(let size): await attachment.resize(size)
+                case .review(let data, let sessionID, let completion):
+                    guard let session, session.attachment === attachment, !session.isPTYInputLocked else {
+                        completion.resume(returning: false)
+                        continue
                     }
-                    if !chunk.isEmpty {
-                        coalescer.enqueue(chunk)
-                    }
-                } else if kind == 2 {
-                    var metaStr = ""
-                    if let rawMeta {
-                        metaStr = String(cString: rawMeta)
-                        SMMobile_FreeString(rawMeta)
-                    }
-                    if let meta = try? JSONDecoder().decode(MobileTerminalMetaPayload.self, from: Data(metaStr.utf8)) {
-                        let shouldBreak = await MainActor.run { [weak self] () -> Bool in
-                            guard let self, self.handle == newHandle else { return true }
-                            coalescer.flushSynchronously()
-                            return self.handleMeta(meta)
+                    do {
+                        let sent = try await attachment.writeImmediately(data, forSessionID: sessionID)
+                        let stayedConnected = session.phase == .connected && session.attachedSessionID == sessionID
+                        completion.resume(returning: sent && stayedConnected && !session.isPTYInputLocked)
+                    } catch {
+                        if session.attachedSessionID == sessionID {
+                            session.connectionNotice = error.localizedDescription
                         }
-                        if shouldBreak { break }
+                        completion.resume(returning: false)
                     }
+                }
+            }
+        }
+        return inputs
+    }
+
+    private func render(_ event: AirTTYTerminalEvent, events: ConnectionEventStore) {
+        switch event {
+        case .attached(let info):
+            let previousPTY = ptySessionID
+            ptySessionID = info.ptySessionID ?? ""
+            attachedSessionID = info.sessionID
+            isResumedPersistentPTY = info.resumed
+            applyRoute(info.route)
+            if info.replacedSession {
+                terminalView.resetModesPreservingHistory()
+                connectionNotice = String(localized: "原会话已结束，已打开新会话")
+                removePersistedRecord(previousPTY)
+            }
+            savePersistedRecord()
+            setPhase(.connected)
+            observeSession(info.sessionID, events: events)
+        case .daemonRestarting:
+            stateTask?.cancel()
+            stateTask = nil
+            setPhase(.daemonRestarting(Date()))
+        case .reconnectFailed(let error):
+            connectionNotice = error.localizedDescription
+        case .input(let notice):
+            switch notice {
+            case .queued(let totalBytes): queuedInputBytes = totalBytes
+            case .flushed: queuedInputBytes = 0
+            case .discarded:
+                queuedInputBytes = 0
+                connectionNotice = String(localized: "断线期间输入的内容未发送")
+            case .queueFull:
+                connectionNotice = String(localized: "输入队列已满，部分输入未接收")
+            }
+        case .ended(let exitCode, let error):
+            forgetAttachment()
+            activeLinkType = nil
+            terminalView.resetModesPreservingHistory()
+            removePersistedRecord(ptySessionID)
+            ptySessionID = ""
+            if let error {
+                setPhase(.failed(error.localizedDescription))
+            } else {
+                setPhase(.exited(Int(exitCode ?? 0)))
+            }
+        case .output:
+            break
+        }
+    }
+
+    private func observeSession(_ id: String, events: ConnectionEventStore) {
+        stateTask?.cancel()
+        stateTask = Task { [weak self] in
+            for await snapshot in await events.session(id) {
+                guard !Task.isCancelled, let self, self.attachedSessionID == id else { return }
+                guard let snapshot else { continue }
+                if let route = snapshot.route, self.applyRoute(route) { self.onPhaseOrActivityChanged?() }
+                switch snapshot.state.phase {
+                case .reconnecting:
+                    if case .reconnecting = self.phase { continue }
+                    self.setPhase(.reconnecting(Date()))
+                case .connected:
+                    self.setPhase(.connected)
+                case .connecting, .failed, .closed:
+                    // The attachment delivers the stream's terminal result.
+                    break
                 }
             }
         }
     }
 
     @discardableResult
-    func handleMeta(_ meta: MobileTerminalMetaPayload) -> Bool {
-        let sessionChanged: Bool
-        if let sid = meta.ptySessionId, !sid.isEmpty {
-            sessionChanged = !ptySessionID.isEmpty && sid != ptySessionID
-            ptySessionID = sid
-        } else {
-            sessionChanged = false
+    private func applyRoute(_ route: AirTTYRoute) -> Bool {
+        let link: String? = switch route.kind {
+        case .meshRelay: "relay"
+        case .lan, .meshDirect: "direct"
+        default: nil
         }
-        if meta.resumed == false || sessionChanged {
-            receivedBytes = meta.receivedBytes ?? 0
-        } else if let bytes = meta.receivedBytes, bytes >= receivedBytes {
-            receivedBytes = bytes
-        }
-        if let lt = meta.linkType, !lt.isEmpty {
-            activeLinkType = lt
-        }
-        if let resumed = meta.resumed {
-            isResumedPersistentPTY = resumed
-        }
-
-        switch meta.state {
-        case "connected":
-            stopPromptPolling()
-            phase = .connected
-            isAutoReconnectingAfterBackground = false
-            isSuspendedDetachedPTY = false
-            persistPTYSessionState(detached: false)
-            onPhaseOrActivityChanged?()
-            return false
-        case "link_changed":
-            // Live Direct <-> Relay upgrade notification from `TerminalSession.SetOnLinkChange`!
-            persistPTYSessionState(detached: false)
-            onPhaseOrActivityChanged?()
-            return false
-        case "prompt":
-            if let prompt = meta.prompt {
-                phase = .awaitingHostTrust(prompt)
-                onPhaseOrActivityChanged?()
-            }
-            return false
-        case "exited":
-            stopPromptPolling()
-            inputDispatcher?.invalidate()
-            inputDispatcher = nil
-            let code = meta.exitCode ?? 0
-            if let err = meta.error, !err.isEmpty, code != 0 {
-                phase = .failed(err)
-            } else {
-                phase = .exited(code)
-            }
-            terminalView.feed(Data("\r\n\u{001B}[90m[会话已结束，退出码 \(code)]\u{001B}[0m\r\n".utf8))
-            clearPersistedPTYSessionState()
-            onPhaseOrActivityChanged?()
-            return true
-        case "error":
-            stopPromptPolling()
-            inputDispatcher?.invalidate()
-            inputDispatcher = nil
-            let msg = meta.error ?? "终端连接失败"
-            phase = .failed(msg)
-            terminalView.feed(Data("\r\n\u{001B}[31m[连接错误] \(msg)\u{001B}[0m\r\n".utf8))
-            onPhaseOrActivityChanged?()
-            return true
-        default:
-            return false
-        }
+        guard link != activeLinkType else { return false }
+        activeLinkType = link
+        return true
     }
 
-    public func respondHostTrust(approved: Bool) {
-        guard case .awaitingHostTrust(let prompt) = phase else { return }
-        hostTrustRejected = !approved
-        lastModalDismissedAt = Date()
-        phase = approved ? .connecting : .failed("已拒绝信任主机指纹")
-        MobileBridgeClient.shared.respondToPrompt(promptID: prompt.id, approved: approved)
+    private func setPhase(_ phase: ConnectionPhase) {
+        guard self.phase != phase else { return }
+        self.phase = phase
+        onPhaseOrActivityChanged?()
     }
 
-    public func respondInteractivePrompt(accepted: Bool, secret: String = "", remember: Bool = false) {
-        guard case .awaitingInteractivePrompt(let prompt) = phase else { return }
-        interactivePromptRejected = !accepted
-        lastModalDismissedAt = Date()
-        phase = accepted ? .connecting : .failed("已取消交互式验证")
-        let pid = prompt.promptId
-        Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pid, accepted: accepted, secret: secret, remember: remember) }
-    }
-
-    private func startPromptPolling(sessionID: String) {
-        stopPromptPolling()
-        promptPollTask = MobileBridgeClient.shared.makeSSHPromptPollingTask(
-            sessionID: sessionID,
-            lastDismissedAt: { [weak self] in self?.lastModalDismissedAt },
-            onPrompt: { [weak self] item in self?.phase = .awaitingInteractivePrompt(item) }
-        )
-    }
-
-    private func stopPromptPolling() {
-        promptPollTask?.cancel()
-        promptPollTask = nil
+    func writeReviewInput(_ data: Data) async -> Bool {
+        guard phase == .connected, !isPTYInputLocked, let attachedSessionID, let inputs else { return false }
+        return await withCheckedContinuation { completion in
+            let result = inputs.yield(.review(data, sessionID: attachedSessionID, completion))
+            if case .terminated = result { completion.resume(returning: false) }
+        }
     }
 
     public func sendData(_ data: Data) {
-        guard !isPTYInputLocked, handle > 0, !data.isEmpty else { return }
-        _ = inputDispatcher?.enqueueWrite(data)
+        guard !isPTYInputLocked, !data.isEmpty else { return }
+        inputs?.yield(.bytes(data))
     }
 
     public func resize(cols: Int, rows: Int) {
         guard cols > 0, rows > 0 else { return }
         currentCols = cols
         currentRows = rows
-        if handle > 0 {
-            _ = inputDispatcher?.enqueueResize(cols: cols, rows: rows)
-        }
-    }
-
-    /// Detaches the local `PEER_PTY` stream without killing the remote 12-hour `managedPTYSession`.
-    public func detachPreservingRemotePTY() async {
-        guard transport == .meshPeer, handle > 0 else { return }
-        let currentHandle = handle
-        let detached = await MobileBridgeClient.shared.detachTerminal(handle: currentHandle)
-        if let sid = detached.ptySessionID, !sid.isEmpty {
-            ptySessionID = sid
-        }
-        if let bytes = detached.receivedBytes, bytes >= receivedBytes {
-            receivedBytes = bytes
-        }
-        isSuspendedDetachedPTY = true
-        persistPTYSessionState(detached: true)
-        stop(terminateRemotePTY: false)
+        inputs?.yield(.size(.init(cols: cols, rows: rows)))
     }
 
     public func reconnect() {
-        guard reconnectTask == nil else { return }
-        if transport == .meshPeer && handle > 0 {
-            let oldHandle = handle
-            handle = 0
-            stopPromptPolling()
-            inputDispatcher?.invalidate()
-            inputDispatcher = nil
-            readerTask?.cancel()
-            readerTask = nil
-            outputCoalescer?.invalidate()
-            outputCoalescer = nil
-            phase = .connecting
-            onPhaseOrActivityChanged?()
-
-            reconnectTask = Task { @MainActor [weak self] in
-                defer { self?.reconnectTask = nil }
-                let detached = await MobileBridgeClient.shared.detachTerminal(handle: oldHandle)
-                Self.closeQueue.async { SMMobile_CloseTerminal(oldHandle) }
-                guard !Task.isCancelled, let self else { return }
-                if let sid = detached.ptySessionID, !sid.isEmpty { self.ptySessionID = sid }
-                if let bytes = detached.receivedBytes, bytes >= self.receivedBytes { self.receivedBytes = bytes }
-                self.terminalView.resetModesPreservingHistory()
-                self.terminalView.feedText("\r\n\u{001B}[36m[正在恢复 12h 持久会话连接…]\u{001B}[0m\r\n")
-                self.start()
-            }
-            return
+        if let attachment {
+            Task { await attachment.reconnectNow() }
+        } else {
+            start()
         }
-        terminalView.resetModesPreservingHistory()
-        terminalView.feedText("\r\n\u{001B}[36m[正在重新建立连接…]\u{001B}[0m\r\n")
-        start()
     }
 
-    public func stop(terminateRemotePTY: Bool = true) {
-        if terminateRemotePTY {
-            reconnectTask?.cancel()
-            reconnectTask = nil
-        }
-        if case .awaitingInteractivePrompt(let pending) = phase {
-            let pid = pending.promptId
-            Task {
-                try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pid, accepted: false)
-            }
-        }
-        stopPromptPolling()
+    public func stop() {
+        let attachment = self.attachment
+        eventTask?.cancel()
+        forgetAttachment()
         viewportSettleTask?.cancel()
         viewportSettleTask = nil
-        inputDispatcher?.invalidate()
-        inputDispatcher = nil
-        readerTask?.cancel()
-        readerTask = nil
+        removePersistedRecord(ptySessionID)
+        if let attachment { Task { await attachment.close() } }
+    }
+
+    private func forgetAttachment() {
+        attachment = nil
+        attachedSessionID = nil
+        eventTask = nil
+        stateTask?.cancel()
+        stateTask = nil
         outputCoalescer?.invalidate()
         outputCoalescer = nil
-        if handle > 0 {
-            let h = handle
-            handle = 0
-            let isPeer = (transport == .meshPeer)
-            Self.closeQueue.async {
-                if isPeer && !terminateRemotePTY {
-                    let req = #"{"action":"detachTerminal","handle":\#(h)}"#
-                    if let ptr = req.withCString({ SMMobile_MeshCall($0) }) { SMMobile_FreeString(ptr) }
-                }
-                SMMobile_CloseTerminal(h)
-            }
+        inputs?.finish()
+        inputs = nil
+        queuedInputBytes = 0
+    }
+
+    private func savePersistedRecord() {
+        guard transport == .meshPeer, !ptySessionID.isEmpty, let peerNodeID else { return }
+        let record = PersistentPTYSessionRecord(
+            sessionID: id, ptySessionID: ptySessionID, hostID: serverID, nodeID: peerNodeID,
+            workspaceID: workspaceID, title: dynamicTitle.isEmpty ? title : dynamicTitle, subtitle: subtitle
+        )
+        do {
+            try PersistentPTYSessionStore.shared.upsert(record)
+        } catch {
+            persistenceError = String(localized: "无法保存会话记录：\(error.localizedDescription)")
+        }
+    }
+
+    private func removePersistedRecord(_ id: String) {
+        guard !id.isEmpty else { return }
+        do {
+            try PersistentPTYSessionStore.shared.remove(ptySessionID: id)
+        } catch {
+            persistenceError = String(localized: "无法移除会话记录：\(error.localizedDescription)")
         }
     }
 }

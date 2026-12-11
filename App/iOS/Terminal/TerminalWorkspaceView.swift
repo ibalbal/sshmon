@@ -139,9 +139,7 @@ struct MobileTerminalWorkspaceView: View {
                     model.isPresentingTerminal = true
                 }
             }) {
-                NewTerminalSessionSheet(hostedInsideCover: false) {
-                    pendingPresentAfterSheet = true
-                }
+                NewTerminalSessionSheet(presentAfterDismissal: $pendingPresentAfterSheet)
             }
             .sheet(item: $editingServer) { server in
                 ServerEditorSheet(existing: server)

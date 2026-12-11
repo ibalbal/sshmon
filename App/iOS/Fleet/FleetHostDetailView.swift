@@ -24,21 +24,10 @@ struct MobileHostDetailView: View {
     @State private var historySamples: [BasicHistorySample] = []
     @State private var scrubbedDate: Date?
 
-    private enum LiveStreamPromptModal: Identifiable {
-        case hostKey(MobilePromptEvent), interactive(MobileSSHPromptItem)
-        var id: String {
-            switch self {
-            case .hostKey(let p): return "host:\(p.id)"
-            case .interactive(let item): return "ssh:\(item.promptId)"
-            }
-        }
-    }
-
     @State private var isLiveStreaming = false
     @State private var liveStreamStatus = "按需建立加密实时流查看容器与进程"
+    @State private var liveStreamError: String?
     @State private var liveMetrics: LinuxMetricsSnapshot?
-    @State private var livePromptModal: LiveStreamPromptModal?
-    @State private var lastLivePromptDismissedAt: Date?
     @State private var liveStreamTask: Task<Void, Never>?
     @State private var showingConfigureSSH = false
     @State private var showingSFTPSheet = false
@@ -56,17 +45,11 @@ struct MobileHostDetailView: View {
         fleetStore.localServers.first(where: { $0.id == hostID })
     }
 
-    private var metricsTarget: (
-        title: String, subtitle: String, transport: MobileChannelTransport,
-        sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
-    )? {
+    private var metricsTarget: FleetStore.ConnectionTarget? {
         fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .metrics)
     }
 
-    private var terminalTarget: (
-        title: String, subtitle: String, transport: MobileChannelTransport,
-        sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
-    )? {
+    private var terminalTarget: FleetStore.ConnectionTarget? {
         fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus, purpose: .terminal)
     }
 
@@ -130,6 +113,15 @@ struct MobileHostDetailView: View {
                 HostDetailHardwareSpecGrid(host: host, liveMetrics: liveMetrics, isOffline: isOffline)
                     .opacity(isOffline ? 0.55 : 1.0)
                     .staggeredAppear(index: 2)
+
+                if let liveStreamError {
+                    Label(liveStreamError, systemImage: "exclamationmark.triangle")
+                        .font(.footnote)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                        .serverCard()
+                }
 
                 HostDetailOperationsCard(
                     liveMetrics: liveMetrics,
@@ -199,21 +191,6 @@ struct MobileHostDetailView: View {
             model.setHostDetailVisible(false)
             stopLiveStream()
         }
-        .sheet(item: $livePromptModal) { modal in
-            switch modal {
-            case .hostKey(let prompt):
-                HostKeyVerificationModal(prompt: prompt) { approved in
-                    MobileBridgeClient.shared.respondToPrompt(promptID: prompt.id, approved: approved)
-                    lastLivePromptDismissedAt = Date(); livePromptModal = nil
-                }
-            case .interactive(let item):
-                TwoFactorPromptModal(
-                    prompt: item,
-                    onSubmit: { respondLiveSSHPrompt(item, accepted: true, secret: $0) },
-                    onCancel: { respondLiveSSHPrompt(item, accepted: false, secret: "") }
-                )
-            }
-        }
         .sheet(isPresented: $showingConfigureSSH) {
             ServerEditorSheet(existing: localServer, prefillID: hostID, prefillName: host.name)
         }
@@ -221,9 +198,7 @@ struct MobileHostDetailView: View {
             if let target = terminalTarget {
                 MobileSFTPBrowserSheet(
                     title: host.name,
-                    transport: target.transport,
-                    sshConfig: target.sshConfig,
-                    peerNodeID: target.peerNodeID
+                    target: target.connectionTarget
                 )
             }
         }
@@ -231,9 +206,7 @@ struct MobileHostDetailView: View {
             if let target = terminalTarget {
                 MobilePortForwardSheet(
                     title: host.name,
-                    transport: target.transport,
-                    sshConfig: target.sshConfig,
-                    peerNodeID: target.peerNodeID
+                    target: target.connectionTarget
                 )
             }
         }
@@ -327,49 +300,59 @@ struct MobileHostDetailView: View {
     }
 
     private func startLiveStream() {
-        stopLiveStream()
-        guard let target = metricsTarget else { return }
+        guard liveStreamTask == nil, let target = metricsTarget else { return }
         isLiveStreaming = true
+        liveStreamError = nil
         liveStreamStatus = "正在建立 \(target.transport.shortBadge) 采集通道…"
         let hostName = host.name
         liveStreamTask = Task {
-            let stream = MobileBridgeClient.shared.streamLiveMetrics(
-                transport: target.transport, sshConfig: target.sshConfig, peerNodeID: target.peerNodeID, includeSlow: true
-            )
-            for await event in stream {
-                if Task.isCancelled { break }
-                switch event {
-                case .connecting: liveStreamStatus = "正在握手认证…"
-                case .prompt(let p): livePromptModal = .hostKey(p); liveStreamStatus = "请确认服务器主机密钥指纹"
-                case .sshPrompt(let item):
-                    if let dismissed = lastLivePromptDismissedAt {
-                        let elapsed = Date().timeIntervalSince(dismissed)
-                        if elapsed < 0.4 {
-                            try? await Task.sleep(for: .milliseconds(Int((0.4 - elapsed) * 1000)))
-                        }
-                    }
-                    guard !Task.isCancelled else { break }
-                    livePromptModal = .interactive(item)
-                    liveStreamStatus = item.isOneTimeCode ? "请完成二次验证 (2FA / OTP)" : "请完成交互式身份认证"
-                case .snapshot(let snap):
-                    liveMetrics = snap
-                    liveStreamStatus = "实时采集中 · #\(snap.sequence)"
-                    fleetStore.recordLocalLiveMetrics(hostID: hostID, name: hostName, metrics: snap)
-                case .error(let msg): liveStreamStatus = "采集停止：\(msg)"; isLiveStreaming = false
-                case .stopped: liveStreamStatus = "实时采集已结束"; isLiveStreaming = false
+            let lifecycle = MobileLifecycleCoordinator.shared
+            let demand = target.connectionTarget.peerNodeID == nil ? nil : lifecycle.acquireMeshDemand()
+            defer {
+                if let demand { lifecycle.releaseMeshDemand(demand) }
+                if !Task.isCancelled {
+                    isLiveStreaming = false
+                    liveStreamTask = nil
                 }
             }
-            isLiveStreaming = false
+            do {
+                let runner = AirTTYMonitorStreamRunner(
+                    service: try MobileBridgeClient.connectionClient(), detailInitiallyActive: true
+                )
+                try await runner.run(
+                    target: target.connectionTarget,
+                    interactive: false,
+                    onOpen: { _ in
+                        await MainActor.run {
+                            if !Task.isCancelled { liveStreamStatus = "已连接，正在等待采样…" }
+                        }
+                    },
+                    onSessionState: { _ in },
+                    onRoute: { _ in },
+                    onSnapshot: { sample in
+                        await MainActor.run {
+                            guard !Task.isCancelled else { return }
+                            liveMetrics = sample
+                            liveStreamStatus = "实时采集中"
+                            fleetStore.recordLocalLiveMetrics(hostID: hostID, name: hostName, metrics: sample)
+                        }
+                    }
+                )
+                if !Task.isCancelled { liveStreamStatus = "实时采集已结束" }
+            } catch {
+                if !Task.isCancelled {
+                    liveStreamStatus = "实时采集已停止"
+                    liveStreamError = error.localizedDescription
+                }
+            }
         }
     }
 
-    private func respondLiveSSHPrompt(_ item: MobileSSHPromptItem, accepted: Bool, secret: String) {
-        lastLivePromptDismissedAt = Date(); livePromptModal = nil
-        Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: item.promptId, accepted: accepted, secret: secret) }
-    }
-
     private func stopLiveStream() {
-        liveStreamTask?.cancel(); liveStreamTask = nil; isLiveStreaming = false
+        liveStreamTask?.cancel()
+        liveStreamTask = nil
+        isLiveStreaming = false
+        liveStreamStatus = "实时采集已停止"
     }
 
     private func loadDemoDeepSnapshot() {

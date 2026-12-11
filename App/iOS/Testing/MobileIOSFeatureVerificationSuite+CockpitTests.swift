@@ -9,68 +9,36 @@ extension MobileIOSFeatureVerificationSuite {
         check: (String, () throws -> Void) -> Void,
         checkAsync: (String, @MainActor () async throws -> Void) async -> Void
     ) async {
-        check("11. PersistentPTYSessionStore Round-Trip, 0600 Perms & 12h Expiry Prune") {
-            guard PersistentPTYSessionStore.defaultPTYDetachedTTL == 12 * 60 * 60 else {
-                throw TestFailure("Expected defaultPTYDetachedTTL == 43200s (12h)")
-            }
+        check("11. Managed PTY history stores server IDs with 0600 permissions") {
             let tempDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("airtty-pty-store-\(UUID().uuidString)", isDirectory: true)
             defer { try? FileManager.default.removeItem(at: tempDir) }
             let storeURL = tempDir.appendingPathComponent("sessions.json")
             let store = PersistentPTYSessionStore(fileURL: storeURL)
-
-            let baseNow = Date(timeIntervalSince1970: 1_800_000_000)
-            let hostID = UUID()
-            let freshRec = PersistentPTYSessionRecord(
-                sessionID: UUID(),
-                ptySessionID: "mpty-fresh-01",
-                hostID: hostID,
-                nodeID: "node-mac-01",
-                workspaceID: "ws-auth",
-                title: "This Mac",
-                subtitle: "T3 Mesh",
-                receivedBytes: 32_768,
-                detachedAt: baseNow.addingTimeInterval(-60 * 60),
-                updatedAt: baseNow.addingTimeInterval(-60 * 60)
+            let record = PersistentPTYSessionRecord(
+                sessionID: UUID(), ptySessionID: "server-pty-01", hostID: UUID(),
+                nodeID: "node-mac-01", workspaceID: "ws-auth", title: "This Mac", subtitle: "T3 Mesh"
             )
-            let expiredRec = PersistentPTYSessionRecord(
-                sessionID: UUID(),
-                ptySessionID: "mpty-stale-02",
-                hostID: UUID(),
-                nodeID: "node-old-02",
-                workspaceID: "ws-old",
-                title: "old-box",
-                subtitle: "T3 Mesh",
-                receivedBytes: 1_024,
-                detachedAt: baseNow.addingTimeInterval(-(12 * 60 * 60 + 5)),
-                updatedAt: baseNow.addingTimeInterval(-(12 * 60 * 60 + 5))
-            )
-
-            store.upsert(freshRec, now: baseNow)
-            store.upsert(expiredRec, now: baseNow)
-
+            try store.upsert(record)
             let reloaded = PersistentPTYSessionStore(fileURL: storeURL)
-            let active = reloaded.activeRecords(now: baseNow)
-            guard active.count == 1,
-                  active.first == freshRec,
-                  let restored = reloaded.restoreRecord(hostID: hostID, nodeID: nil, workspaceID: nil, now: baseNow),
-                  restored.ptySessionID == "mpty-fresh-01",
-                  restored.receivedBytes == 32_768 else {
-                throw TestFailure("Expected fresh PTY record round-trip and stale >12h record pruned, got \(active)")
+            guard reloaded.activeRecords() == [record] else {
+                throw TestFailure("Expected the server PTY identifier and host metadata to survive relaunch")
             }
 
+            var updated = record
+            updated.sessionID = UUID()
+            updated.title = "This Mac (attached again)"
+            try reloaded.upsert(updated)
+            guard reloaded.activeRecords() == [updated] else {
+                throw TestFailure("Expected a server PTY identifier to identify one history record")
+            }
             let attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
-            if let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue {
-                guard (perms & 0o777) == 0o600 else {
-                    throw TestFailure("Expected 0o600 permissions on PTY store file, got \(String(perms, radix: 8))")
-                }
+            guard let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue, (perms & 0o777) == 0o600 else {
+                throw TestFailure("Expected 0o600 permissions on PTY history")
             }
-
-            // Advance wall clock past 12h from detachedAt -> pruned automatically!
-            let afterTTL = baseNow.addingTimeInterval(11 * 60 * 60 + 10)
-            let prunedCount = reloaded.pruneExpired(now: afterTTL)
-            guard prunedCount == 1, reloaded.activeRecords(now: afterTTL).isEmpty else {
-                throw TestFailure("Expected record to expire after 12h TTL (pruned=\(prunedCount))")
+            try reloaded.remove(ptySessionID: record.ptySessionID)
+            guard reloaded.activeRecords().isEmpty else {
+                throw TestFailure("Expected the closed PTY to disappear from history")
             }
         }
 

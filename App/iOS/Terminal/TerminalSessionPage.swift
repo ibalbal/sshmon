@@ -29,42 +29,6 @@ struct TerminalSessionPage: View {
         }
     }
 
-    private enum SessionAuthModal: Identifiable {
-        case hostTrust(MobilePromptEvent)
-        case interactive(MobileSSHPromptItem)
-
-        var id: String {
-            switch self {
-            case .hostTrust(let p): return "host:\(p.id)"
-            case .interactive(let item): return "ssh:\(item.promptId)"
-            }
-        }
-    }
-
-    private var activeModal: Binding<SessionAuthModal?> {
-        Binding(
-            get: {
-                guard isActive else { return nil }
-                switch session.phase {
-                case .awaitingHostTrust(let p): return .hostTrust(p)
-                case .awaitingInteractivePrompt(let item): return .interactive(item)
-                default: return nil
-                }
-            },
-            set: { newVal in
-                guard newVal == nil else { return }
-                switch session.phase {
-                case .awaitingHostTrust:
-                    session.respondHostTrust(approved: false)
-                case .awaitingInteractivePrompt:
-                    session.respondInteractivePrompt(accepted: false)
-                default:
-                    break
-                }
-            }
-        )
-    }
-
     var body: some View {
         ZStack {
             VStack(spacing: 0) {
@@ -151,51 +115,7 @@ struct TerminalSessionPage: View {
                     }
                 }
 
-                if session.isAutoReconnectingAfterBackground && !isDisconnected {
-                    HStack(spacing: 8) {
-                        ProgressView()
-                            .scaleEffect(0.8)
-                            .tint(MobilePalette.amber)
-                        Text(session.transport == .meshPeer ? "正在重连 12h 持久会话…" : "重新连接中…")
-                            .font(MobileType.footnoteStrong)
-                            .foregroundStyle(MobilePalette.text)
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(MobilePalette.attentionFill)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(MobilePalette.line).frame(height: 0.5)
-                    }
-                    .motionAwareTransition(.move(edge: .top).combined(with: .opacity))
-                } else if isDisconnected {
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(MobilePalette.coral)
-                            .frame(width: MobileMetrics.statusDotSize, height: MobileMetrics.statusDotSize)
-                        Text("连接已断开")
-                            .font(MobileType.footnoteStrong)
-                            .foregroundStyle(MobilePalette.text)
-                        Spacer()
-                        Button {
-                            session.reconnect()
-                        } label: {
-                            Text("重新连接")
-                                .font(MobileType.footnoteStrong)
-                                .foregroundStyle(MobilePalette.pulse)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                        }
-                        .buttonStyle(PressableButtonStyle())
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(MobilePalette.coral.opacity(0.14))
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(MobilePalette.coral.opacity(0.3)).frame(height: 0.5)
-                    }
-                    .motionAwareTransition(.move(edge: .top).combined(with: .opacity))
-                }
+                connectionFeedback
 
                 ZStack(alignment: .bottomTrailing) {
                     MobileTerminalRepresentable(session: session, isFocusedSession: isActive)
@@ -228,7 +148,6 @@ struct TerminalSessionPage: View {
                 }
             }
             .motionAware(MobileMotion.content, value: isDisconnected)
-            .motionAware(MobileMotion.content, value: session.isAutoReconnectingAfterBackground)
 
             if showingFontSizeHUD || previewShowFontHUD {
                 Text("\(Int(session.fontSize.rounded())) pt")
@@ -279,30 +198,6 @@ struct TerminalSessionPage: View {
         }
         .sensoryFeedback(.warning, trigger: disconnectWarningTrigger)
         .sensoryFeedback(.impact(flexibility: .rigid), trigger: fontBoundaryTrigger)
-        .sheet(item: activeModal) { modal in
-            switch modal {
-            case .hostTrust(let prompt):
-                HostKeyVerificationModal(prompt: prompt) { approved in
-                    session.respondHostTrust(approved: approved)
-                }
-            case .interactive(let item):
-                if item.isHostKeyPrompt {
-                    HostKeyVerificationModal(prompt: item.asMobilePromptEvent) { approved in
-                        session.respondInteractivePrompt(accepted: approved, remember: approved)
-                    }
-                } else {
-                    TwoFactorPromptModal(
-                        prompt: item,
-                        onSubmit: { secret in
-                            session.respondInteractivePrompt(accepted: true, secret: secret)
-                        },
-                        onCancel: {
-                            session.respondInteractivePrompt(accepted: false)
-                        }
-                    )
-                }
-            }
-        }
         .sheet(isPresented: Bindable(session).isShowingSnapshotSheet) {
             TerminalTextSnapshotSheet(
                 title: session.title,
@@ -330,21 +225,94 @@ struct TerminalSessionPage: View {
         .sheet(isPresented: Bindable(session).isShowingSFTPSheet) {
             MobileSFTPBrowserSheet(
                 title: session.title,
-                transport: session.transport,
-                sshConfig: session.sshConfig,
-                peerNodeID: session.peerNodeID,
+                target: session.target,
                 initialPath: session.requestedSFTPInitialPath
             )
         }
         .sheet(isPresented: Bindable(session).isShowingPortForwardSheet) {
             MobilePortForwardSheet(
                 title: session.title,
-                transport: session.transport,
-                sshConfig: session.sshConfig,
-                peerNodeID: session.peerNodeID,
+                target: session.target,
                 suggestedRemotePort: session.requestedPortForwardPort ?? session.detectedLocalhostPort
             )
         }
+    }
+
+    @ViewBuilder
+    private var connectionFeedback: some View {
+        switch session.phase {
+        case .reconnecting(let startedAt):
+            reconnectBanner(String(localized: "正在重新连接…"), since: startedAt)
+        case .daemonRestarting(let startedAt):
+            reconnectBanner(String(localized: "连接服务重启中…"), since: startedAt)
+        case .failed(let message):
+            disconnectedBanner(message)
+        case .exited(let code):
+            disconnectedBanner(String(localized: "会话已结束（退出码 \(code)）"))
+        case .connecting, .connected:
+            EmptyView()
+        }
+        if session.queuedInputBytes > 0 {
+            connectionMessage(String(localized: "已排队 \(session.queuedInputBytes) 字节输入"))
+        }
+        if let message = session.connectionNotice {
+            connectionMessage(message)
+        }
+        if let message = session.persistenceError {
+            connectionMessage(message)
+        }
+    }
+
+    private func reconnectBanner(_ message: String, since startedAt: Date) -> some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(message)
+                    .font(.footnote.weight(.semibold))
+                Text(startedAt, style: .timer)
+                    .font(.caption.monospacedDigit())
+            }
+            .foregroundStyle(MobilePalette.text)
+            Spacer(minLength: 6)
+            reconnectButton(String(localized: "立即重连"))
+        }
+        .padding(.horizontal, 14)
+        .background(MobilePalette.attentionFill)
+    }
+
+    private func disconnectedBanner(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Label(message, systemImage: "exclamationmark.circle")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(MobilePalette.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            reconnectButton(String(localized: "重新连接"))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .background(MobilePalette.coral.opacity(0.14))
+    }
+
+    private func reconnectButton(_ title: String) -> some View {
+        Button(action: session.reconnect) {
+            Text(title)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(MobilePalette.accentText)
+                .frame(minHeight: MobileMetrics.minTapSize)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func connectionMessage(_ message: String) -> some View {
+        Text(message)
+            .font(.footnote)
+            .foregroundStyle(MobilePalette.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(MobilePalette.surface)
     }
 
     private func recomputeSearch() {

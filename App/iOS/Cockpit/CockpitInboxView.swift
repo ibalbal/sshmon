@@ -239,9 +239,7 @@ struct CockpitInboxView: View {
                     model.isPresentingTerminal = true
                 }
             }) {
-                NewTerminalSessionSheet(hostedInsideCover: false) {
-                    pendingPresentAfterSheet = true
-                }
+                NewTerminalSessionSheet(presentAfterDismissal: $pendingPresentAfterSheet)
             }
             .sheet(item: $bindableCockpit.quickReplyTarget) { item in
                 CockpitQuickReplySheet(item: item)

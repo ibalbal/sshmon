@@ -232,7 +232,7 @@ extension MobileIOSFeatureVerificationSuite {
             defer { try? FileManager.default.removeItem(at: dir) }
             let real = dir.appendingPathComponent("real.json")
             let link = dir.appendingPathComponent("link.json")
-            PersistentPTYSessionStore(fileURL: real).upsert(PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "mpty-s1"))
+            try PersistentPTYSessionStore(fileURL: real).upsert(PersistentPTYSessionRecord(sessionID: UUID(), ptySessionID: "mpty-s1"))
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
             guard PersistentPTYSessionStore(fileURL: link).activeRecords().isEmpty else {
                 throw TestFailure("Expected symlink PTY store file to be refused via O_NOFOLLOW")

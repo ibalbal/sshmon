@@ -3,43 +3,28 @@ import SSHMonCore
 import SwiftUI
 import UIKit
 
-/// Native iOS Port-Forwarding & 1-Tap Localhost Web Preview Sheet:
-/// - Supports both SSH `-L` / `-R` / `-D` port forwarding (`syncSSHPortForwards`) AND zero-SSHD Mesh `STREAM_LOCAL_PORT` (`startMeshLocalForward`)
-/// - 1-tap dev port presets (`:3000`, `:5173`, `:8000`, `:8080`) + terminal auto-detected port prefill
-/// - Embedded `SFSafariViewController` 1-tap Web Preview for `http://127.0.0.1:<localPort>`
 struct MobilePortForwardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let title: String
-    let transport: MobileChannelTransport
-    let sshConfig: MobileBridgeSSHConfig
-    let peerNodeID: String?
+    let target: AirTTYTarget
     var suggestedRemotePort: Int?
 
-    @State var sshRules: [SSHPortForwardRule] = []
-    @State var sshStatuses: [SSHPortForwardStatus] = []
-    @State var meshForwards: [MobileMeshLocalForwardItem] = []
+    @State var rules: [SSHPortForwardRule] = []
+    @State var statuses: [AirTTYForwardStatus] = []
 
     @State var newKind: SSHPortForwardKind = .local
     @State var remotePortInput: String = "5173"
     @State var localPortInput: String = "5173"
     @State var remoteHostInput: String = "127.0.0.1"
+    @State var bindSocketPath = ""
+    @State var targetSocketPath = ""
 
     @State var isSyncing: Bool = false
     @State var errorMessage: String = ""
     @State var previewWebURL: IdentifiableWebURL?
 
-    var isZeroSSHDMesh: Bool {
-        transport == .meshPeer
-    }
-
-    var meshDemandKey: String {
-        "portforward:\(peerNodeID ?? sshConfig.identifier)"
-    }
-
-    var rulesPersistenceKey: String {
-        "ios.portforwards.\(sshConfig.identifier).v1"
-    }
+    var rulesPersistenceKey: String { "ios.portforwards.\(target.serverID).v1" }
 
     var body: some View {
         NavigationStack {
@@ -56,7 +41,7 @@ struct MobilePortForwardSheet: View {
                     }
                 }
 
-                Section("1-Tap 开发端口快速转发预览") {
+                Section("开发端口") {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(quickPresetPorts, id: \.port) { preset in
@@ -70,7 +55,7 @@ struct MobilePortForwardSheet: View {
                                             .font(MobileType.monoCaptionStrong)
                                     }
                                     .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
+                                    .frame(minHeight: 44)
                                     .background(MobilePalette.wellBackground, in: Capsule())
                                     .foregroundStyle(MobilePalette.accentText)
                                 }
@@ -82,11 +67,7 @@ struct MobilePortForwardSheet: View {
                     }
                 }
 
-                if isZeroSSHDMesh {
-                    meshActiveForwardsSection
-                } else {
-                    sshActiveForwardsSection
-                }
+                activeForwardsSection
 
                 customRuleCreatorSection
             }
@@ -102,7 +83,7 @@ struct MobilePortForwardSheet: View {
                         ProgressView()
                     } else {
                         Button {
-                            Task { await refreshStatuses() }
+                            Task { await refreshForwards() }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                         }
@@ -119,8 +100,7 @@ struct MobilePortForwardSheet: View {
                     remotePortInput = "\(suggested)"
                     localPortInput = "\(suggested)"
                 }
-                loadSavedSSHRules()
-                await refreshStatuses()
+                await refreshForwards()
             }
         }
     }
@@ -141,154 +121,78 @@ struct MobilePortForwardSheet: View {
 
     // MARK: - Active Sections
 
-    private var meshActiveForwardsSection: some View {
-        Section("活跃组网本地转发 (\(meshForwards.count))") {
-            if meshForwards.isEmpty {
-                Text("暂无活跃转发。点击上方预设端口或下方添加即可将远端 127.0.0.1 映射至本机。")
-                    .font(MobileType.caption)
-                    .foregroundStyle(MobilePalette.secondary)
-            } else {
-                ForEach(meshForwards) { item in
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(MobilePalette.pulse)
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("127.0.0.1:\(item.localPort) → 远端 :\(item.remotePort)")
-                                .font(MobileType.monoCaptionStrong)
-                                .foregroundStyle(MobilePalette.text)
-                            Text("活跃连接 \(item.activeConnections) · \(item.localUrl)")
-                                .font(MobileType.monoMicro)
-                                .foregroundStyle(MobilePalette.secondary)
-                        }
-                        Spacer()
+    private var activeForwardsSection: some View {
+        Section("转发规则") {
+            if rules.isEmpty {
+                Text("暂无转发规则").foregroundStyle(.secondary)
+            }
+            ForEach(rules) { rule in
+                let status = statuses.first { $0.ruleID == rule.id.uuidString }
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(rule.cliSummary).font(MobileType.monoCaptionStrong)
+                        Text(statusDescription(status)).font(MobileType.caption)
+                            .foregroundStyle(statusColor(for: status, enabled: rule.enabled))
+                    }
+                    Spacer()
+                    if rule.kind == .local, let url = previewURL(for: status) {
                         Button {
-                            if let url = URL(string: item.localUrl) {
-                                previewWebURL = IdentifiableWebURL(url: url)
-                            }
+                            previewWebURL = IdentifiableWebURL(url: url)
                         } label: {
                             Label("预览", systemImage: "safari")
-                                .font(MobileType.captionStrong)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.bordered)
                     }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            Task { await stopMeshForward(item) }
-                        } label: {
-                            Label("停止", systemImage: "stop.circle")
-                        }
+                }
+                .swipeActions {
+                    Button(role: .destructive) {
+                        Task { await removeRule(id: rule.id) }
+                    } label: {
+                        Label("删除", systemImage: "trash")
                     }
+                    .disabled(isSyncing)
                 }
             }
         }
     }
 
-    private var sshActiveForwardsSection: some View {
-        Section("SSH 转发规则 (\(sshRules.count))") {
-            if sshRules.isEmpty {
-                Text("暂无转发规则。支持本地转发 (-L)、远端暴露 (-R) 与动态 SOCKS5 (-D)。")
-                    .font(MobileType.caption)
-                    .foregroundStyle(MobilePalette.secondary)
-            } else {
-                ForEach(sshRules) { rule in
-                    let status = sshStatuses.first(where: { $0.ruleId == rule.id.uuidString })
-                    HStack(spacing: 10) {
-                        Circle()
-                            .fill(statusColor(for: status, enabled: rule.enabled))
-                            .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(rule.cliSummary)
-                                .font(MobileType.monoCaptionStrong)
-                                .foregroundStyle(MobilePalette.text)
-                            if let err = status?.error, !err.isEmpty {
-                                Text(err)
-                                    .font(MobileType.caption)
-                                    .foregroundStyle(MobilePalette.coral)
-                            } else {
-                                Text(status?.state == .active ? "已就绪 · 活跃连接 \(status?.activeConnections ?? 0)" : "未激活")
-                                    .font(MobileType.monoMicro)
-                                    .foregroundStyle(MobilePalette.secondary)
-                            }
-                        }
-                        Spacer()
-                        if rule.kind == .local, rule.enabled {
-                            Button {
-                                let port = resolvedBoundPort(status: status, fallback: rule.bindPort)
-                                if let url = URL(string: "http://127.0.0.1:\(port)") {
-                                    previewWebURL = IdentifiableWebURL(url: url)
-                                }
-                            } label: {
-                                Label("预览", systemImage: "safari")
-                                    .font(MobileType.captionStrong)
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            Task { await removeSSHRule(id: rule.id) }
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                    }
-                }
-            }
+    private func statusDescription(_ status: AirTTYForwardStatus?) -> String {
+        switch status?.state {
+        case .active: return "已就绪 · 活跃连接 \(status?.activeConnections ?? 0)"
+        case .reconnecting: return "正在重新连接…"
+        case .error:
+            if let status, !status.error.isEmpty { return status.error }
+            return "端口转发失败"
+        default: return "未激活"
         }
     }
 
     private var customRuleCreatorSection: some View {
         Section("自定义端口映射") {
-            if !isZeroSSHDMesh {
-                Picker("转发模式", selection: $newKind) {
-                    ForEach(SSHPortForwardKind.allCases, id: \.self) { kind in
-                        Text(kind.displayName).tag(kind)
-                    }
+            Picker("转发模式", selection: $newKind) {
+                ForEach(target.peerService == .peer ? [.local] : SSHPortForwardKind.allCases, id: \.self) { kind in
+                    Text(kind.displayName).tag(kind)
                 }
             }
-
-            HStack {
-                Text("本机监听端口")
-                Spacer()
-                TextField("如 5173", text: $localPortInput)
-                    .keyboardType(.numberPad)
-                    .multilineTextAlignment(.trailing)
-                    .font(MobileType.monoCaptionStrong)
+            if newKind.usesBindSocket {
+                TextField("监听套接字路径", text: $bindSocketPath)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            } else {
+                TextField("监听端口", text: $localPortInput).keyboardType(.numberPad)
             }
-
-            if isZeroSSHDMesh || newKind != .dynamicSOCKS5 {
-                if !isZeroSSHDMesh {
-                    HStack {
-                        Text("远端目标地址")
-                        Spacer()
-                        TextField("127.0.0.1", text: $remoteHostInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing)
-                            .font(MobileType.monoCaption)
-                    }
-                }
-                HStack {
-                    Text("远端目标端口")
-                    Spacer()
-                    TextField("如 5173", text: $remotePortInput)
-                        .keyboardType(.numberPad)
-                        .multilineTextAlignment(.trailing)
-                        .font(MobileType.monoCaptionStrong)
-                }
+            if newKind.usesTargetSocket {
+                TextField("目标套接字路径（可选）", text: $targetSocketPath)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-
-            Button {
-                Task { await addCustomForward() }
-            } label: {
-                HStack {
-                    Spacer()
-                    Text(isZeroSSHDMesh ? "启动组网端口转发" : "添加并同步 SSH 转发")
-                        .font(MobileType.subheadlineStrong)
-                    Spacer()
+            if newKind != .dynamicSOCKS5 && (!newKind.usesTargetSocket || targetSocketPath.isEmpty) {
+                if target.peerService != .peer {
+                    TextField("目标地址", text: $remoteHostInput)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
+                TextField("目标端口", text: $remotePortInput).keyboardType(.numberPad)
             }
-            .disabled(isSyncing)
+            Button("添加转发") { Task { await addCustomForward() } }
+                .disabled(isSyncing)
         }
     }
 }

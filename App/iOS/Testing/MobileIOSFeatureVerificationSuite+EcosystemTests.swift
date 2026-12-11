@@ -1,6 +1,5 @@
 #if DEBUG
 import Foundation
-import os
 import SSHMonCore
 import SSHMonShared
 
@@ -162,11 +161,6 @@ extension MobileIOSFeatureVerificationSuite {
             // Controller PTY lock + MobileDiffTerminalBridge.deliver fail-closed (0 bytes written) + APNs quick-action check.
             let locked = MobileTerminalSessionController.makePreviewSession(title: "shared-01", phase: .connected)
             locked.terminalView.feedText("\u{001B}[?2004h")
-            let written = OSAllocatedUnfairLock(initialState: 0)
-            locked.inputDispatcher = MobileAcknowledgedInputDispatcher(
-                label: "test.ecosystem.locked", qos: .userInitiated,
-                writeHandler: { b in written.withLock { $0 += b.count }; return true }, resizeHandler: { _, _ in }
-            )
             locked.shareCollabID = spectate; locked.shareCollabPolicy = store.sharePoliciesByID[spectate]
             locked.ptySessionID = "mpty-late-arrived"
             let deliveredLocked = await MobileDiffTerminalBridge.deliver("echo injected", to: locked)
@@ -184,7 +178,7 @@ extension MobileIOSFeatureVerificationSuite {
                 kind: .quickApproveOnce, category: AirTTYNotificationCategory.aiApproval,
                 approvalID: "apr-3", sessionID: "sess-owned", policyTier: .tierBAsk
             )
-            guard locked.isPTYInputLocked, !deliveredLocked, written.withLock({ $0 }) == 0,
+            guard locked.isPTYInputLocked, !deliveredLocked,
                   !store.evaluateQuickNotificationApproval(route: spectateRoute, pendingApprovals: [], liveSessions: [locked]).allowed,
                   !store.evaluateQuickNotificationApproval(route: unknownTierRoute, pendingApprovals: [], liveSessions: [unknownTierCollab]).allowed,
                   store.evaluateQuickNotificationApproval(route: ownedRoute, pendingApprovals: [], liveSessions: [locked]).allowed else {

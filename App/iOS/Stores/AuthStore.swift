@@ -13,7 +13,9 @@ public final class AuthStore {
     public var authErrorMessage: String = ""
     public var isTOTPChallengePresented: Bool = false
     public var totpErrorMessage: String = ""
-    public private(set) var trustedHostKeys: [MobileTrustedHostKey] = []
+    public private(set) var trustedHostKeys: [AirTTYTrustEntry] = []
+    public private(set) var trustedHostKeysError: String?
+    @ObservationIgnored private var trustedHostKeysLoad: Task<Void, Never>?
     public private(set) var pendingNodeActionIDs: Set<String> = []
     public var nodeManagementFeedback: String = ""
     public var nodeManagementFeedbackIsError: Bool = false
@@ -279,11 +281,24 @@ public final class AuthStore {
     }
 
     public func refreshTrustedHostKeys() async {
-        trustedHostKeys = await MobileBridgeClient.shared.listTrustedHostKeys()
+        trustedHostKeysLoad?.cancel()
+        let load = Task {
+            do {
+                let entries = try await MobileBridgeClient.connectionClient().trust.list()
+                try Task.checkCancellation()
+                trustedHostKeys = entries
+                trustedHostKeysError = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                trustedHostKeysError = error.localizedDescription
+            }
+        }
+        trustedHostKeysLoad = load
+        await load.value
     }
 
-    public func resetTrustedHostKey(_ scopeKey: String) async {
-        try? await MobileBridgeClient.shared.resetTrustedHostKey(scopeKey: scopeKey)
+    public func resetHostTrust(target: AirTTYTarget) async throws {
+        try await MobileBridgeClient.connectionClient().trust.reset(target: target)
         await refreshTrustedHostKeys()
     }
 

@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import os
 
 public enum MobileSFTPTransferDirection: String, Sendable, Equatable { case upload, download }
 
@@ -48,42 +47,9 @@ public struct MobileSFTPTransferItem: Identifiable, Sendable, Equatable {
     }
 }
 
-/// Lock-guarded box so cancelling one transfer immediately shuts down ONLY its own `MobileSFTPFDClient`.
-public final class MobileSFTPCancellableClientBox: Sendable {
-    private struct BoxState: Sendable {
-        var client: MobileSFTPFDClient?
-        var cancelled: Bool = false
-    }
-
-    private let state = OSAllocatedUnfairLock(initialState: BoxState())
-
-    public init() {}
-
-    public func attach(_ client: MobileSFTPFDClient) -> Bool {
-        let shouldClose = state.withLock { box -> Bool in
-            if box.cancelled { return true }
-            box.client = client
-            return false
-        }
-        if shouldClose { client.close(); return false }
-        return true
-    }
-
-    public func cancelAndClose() {
-        let existing = state.withLock { box -> MobileSFTPFDClient? in
-            box.cancelled = true
-            defer { box.client = nil }
-            return box.client
-        }
-        existing?.close()
-    }
-
-    public func clear() { state.withLock { $0.client = nil } }
-}
-
 /// Bounded 2-way FIFO concurrent SFTP transfer scheduler for iOS (Master Plan Section 5.5 #6).
 /// Enqueueing never blocks the upload button or cancels sibling transfers; cancelling one item
-/// tears down only that item's task/socket and promotes the next FIFO item when the slot unwinds.
+/// cancels only that item's task and promotes the next FIFO item when the slot unwinds.
 @MainActor
 @Observable
 public final class MobileSFTPTransferQueue {

@@ -9,20 +9,17 @@ struct ServerKeyVaultSection: View {
 
     let draftPassword: String
     let serverLabel: String
-    let makeDeployConnection: (_ overridePassword: String?) -> Result<MobileNativeSSHConnectionPayload, MobileBridgeError>
+    let makeDeployTarget: (_ overridePassword: String?) throws -> AirTTYTarget
 
-    @State private var generatedKey: GeneratedSSHKeyInfo?
+    @State private var generatedKey: AirTTYGeneratedKeyPair?
     @State private var publicKeyText: String = ""
     @State private var oneTimePassword: String = ""
     @State private var isGenerating = false
-    @State private var isDeploying = false
-    @State private var deployResult: SSHPublicKeyDeployResult?
+    private var isDeploying: Bool { deployTask != nil }
+    @State private var deployResult: AirTTYDeployKeyResult?
     @State private var actionError: String = ""
     @State private var copiedPublicKey = false
-    @State private var activePrompt: MobileSSHPromptItem?
-    @State private var lastPromptDismissedAt: Date?
     @State private var deployTask: Task<Void, Never>?
-    @State private var promptPollTask: Task<Void, Never>?
 
     private var hasPublicKey: Bool {
         !publicKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -43,7 +40,7 @@ struct ServerKeyVaultSection: View {
                     Text(isGenerating ? "正在生成 Ed25519 密钥…" : "生成 Ed25519 密钥")
                         .font(MobileType.subheadlineStrong)
                 }
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
             }
             .disabled(isGenerating || isDeploying)
 
@@ -74,22 +71,9 @@ struct ServerKeyVaultSection: View {
         .onDisappear {
             cancelDeploy()
         }
-        .sheet(item: $activePrompt) { item in
-            if item.isHostKeyPrompt {
-                HostKeyVerificationModal(prompt: item.asMobilePromptEvent) { approved in
-                    respondToPrompt(item, accepted: approved, secret: "", remember: approved)
-                }
-            } else {
-                TwoFactorPromptModal(
-                    prompt: item,
-                    onSubmit: { respondToPrompt(item, accepted: true, secret: $0, remember: false) },
-                    onCancel: { respondToPrompt(item, accepted: false, secret: "", remember: false) }
-                )
-            }
-        }
     }
 
-    private func generatedKeyPreview(_ info: GeneratedSSHKeyInfo) -> some View {
+    private func generatedKeyPreview(_ info: AirTTYGeneratedKeyPair) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.shield.fill")
@@ -157,7 +141,7 @@ struct ServerKeyVaultSection: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
 
-            HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
                 Button {
                     startDeploy()
                 } label: {
@@ -168,10 +152,10 @@ struct ServerKeyVaultSection: View {
                             Image(systemName: "arrow.up.to.line.circle.fill")
                                 .font(MobileType.subheadlineStrong)
                         }
-                        Text(isDeploying ? "正在部署公钥到服务器…" : "一键部署公钥到服务器")
+                        Text(isDeploying ? "正在部署公钥…" : "部署公钥")
                             .font(MobileType.subheadlineStrong)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
                 }
                 .disabled(isDeploying || isGenerating)
 
@@ -180,13 +164,13 @@ struct ServerKeyVaultSection: View {
                         cancelDeploy()
                     }
                     .font(MobileType.footnoteStrong)
-                    .foregroundStyle(MobilePalette.coral)
+                    .frame(minHeight: MobileMetrics.minTapSize)
                 }
             }
         }
     }
 
-    private func deployFeedbackRow(_ res: SSHPublicKeyDeployResult) -> some View {
+    private func deployFeedbackRow(_ res: AirTTYDeployKeyResult) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: res.ok ? (res.alreadyInstalled ? "checkmark.circle" : "checkmark.circle.fill") : "xmark.circle.fill")
                 .foregroundStyle(res.ok ? (res.alreadyInstalled ? MobilePalette.accent : MobilePalette.pulse) : MobilePalette.coral)
@@ -224,7 +208,7 @@ struct ServerKeyVaultSection: View {
         Task {
             defer { isGenerating = false }
             do {
-                let info = try await MobileBridgeClient.shared.generateEd25519Key(comment: comment)
+                let info = try await MobileBridgeClient.connectionClient().maintenance.generateKey(comment: comment)
                 generatedKey = info
                 publicKeyText = info.publicKey
                 privateKeyPEM = info.privateKeyPEM
@@ -239,44 +223,23 @@ struct ServerKeyVaultSection: View {
     }
 
     private func startDeploy() {
-        cancelDeploy()
         actionError = ""
         deployResult = nil
 
-        let pubLine = publicKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !pubLine.isEmpty else {
-            actionError = "请先生成 Ed25519 密钥或粘贴单行 OpenSSH 公钥。"
+        let publicKey = publicKeyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !publicKey.isEmpty else {
+            actionError = String(localized: "请先生成 Ed25519 密钥或粘贴单行 OpenSSH 公钥。")
             return
         }
-
-        let effectivePassword = oneTimePassword.isEmpty ? draftPassword : oneTimePassword
-        let conn: MobileNativeSSHConnectionPayload
-        switch makeDeployConnection(effectivePassword) {
-        case .success(let built): conn = built
-        case .failure(let err):
-            actionError = err.localizedDescription
-            return
-        }
-
-        let sessionID = "ios-deploy-\(UUID().uuidString.lowercased())"
-        isDeploying = true
-
-        promptPollTask = MobileBridgeClient.shared.makeSSHPromptPollingTask(
-            sessionID: sessionID,
-            lastDismissedAt: { lastPromptDismissedAt },
-            onPrompt: { activePrompt = $0 }
-        )
 
         deployTask = Task {
-            defer {
-                promptPollTask?.cancel(); promptPollTask = nil
-                activePrompt = nil; isDeploying = false
-            }
+            defer { if !Task.isCancelled { deployTask = nil } }
             do {
-                let result = try await MobileBridgeClient.shared.deploySSHPublicKey(
-                    conn, publicKey: pubLine, promptSessionID: sessionID
+                let target = try makeDeployTarget(oneTimePassword.isEmpty ? nil : oneTimePassword)
+                let result = try await MobileBridgeClient.connectionClient().maintenance.deployKey(
+                    target, publicKey: publicKey, sessionID: nil, interactive: false
                 )
-                guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
                 deployResult = result
                 UINotificationFeedbackGenerator().notificationOccurred(result.ok ? .success : .error)
             } catch {
@@ -287,25 +250,8 @@ struct ServerKeyVaultSection: View {
         }
     }
 
-    private func respondToPrompt(_ item: MobileSSHPromptItem, accepted: Bool, secret: String, remember: Bool) {
-        if activePrompt?.id == item.id {
-            lastPromptDismissedAt = Date()
-            activePrompt = nil
-        }
-        Task {
-            try? await MobileBridgeClient.shared.respondSSHPrompt(
-                promptID: item.promptId, accepted: accepted, secret: secret, remember: remember
-            )
-        }
-    }
-
     private func cancelDeploy() {
-        if let pending = activePrompt {
-            activePrompt = nil
-            Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pending.promptId, accepted: false) }
-        }
-        promptPollTask?.cancel(); promptPollTask = nil
-        deployTask?.cancel(); deployTask = nil
-        isDeploying = false
+        deployTask?.cancel()
+        deployTask = nil
     }
 }

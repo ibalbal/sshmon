@@ -1,6 +1,5 @@
 #if DEBUG
 import Foundation
-import os
 import SSHMonCore
 import SSHMonShared
 import SSHMonPersistence
@@ -139,15 +138,12 @@ extension MobileIOSFeatureVerificationSuite {
         let bBinding = MobileDiffTerminalBridge.BindingIdentity(sessionID: b.id, ptySessionID: "", workspaceID: "run-A", patch: summary.diffPatch)
         let nextRun = MobileDiffTerminalBridge.BindingIdentity(sessionID: a.id, ptySessionID: "", workspaceID: "run-B", patch: summary.diffPatch)
         guard aBinding != bBinding, aBinding != nextRun else { throw TestFailure("Identical patches masked session/run changes") }
-        let dispatcher = MobileAcknowledgedInputDispatcher(label: "test.failed-write", qos: .userInteractive,
-                                                          writeHandler: { _ in false }, resizeHandler: { _, _ in })
-        a.inputDispatcher = dispatcher
         a.terminalView.feedText("\u{001B}[?2004h")
         let store = MobileDiffReviewStore(workspaceID: "test")
         let comment = store.addComment(filePath: "file", side: .new, line: 1, body: "note")!
         store.deliverToAgent = { [weak a] text in await MobileDiffTerminalBridge.deliver(text, to: a) }
         guard await store.sendOpenNotesToAgent() == 0, store.comment(id: comment.id)?.status == .open else {
-            throw TestFailure("Failed transport write marked review note sent")
+            throw TestFailure("Disconnected transport marked review note sent")
         }
         await store.load(patch: summary.diffPatch!)
         store.deliverToAgent = { [weak b] text in await MobileDiffTerminalBridge.deliver(text, to: b) }
@@ -155,15 +151,7 @@ extension MobileIOSFeatureVerificationSuite {
         guard await store.sendOpenNotesToAgent() == 0, store.openCount == 1 else {
             throw TestFailure("Identical patch retained delivery to previous session")
         }
-        dispatcher.invalidate()
-        guard !(await dispatcher.writeAcknowledged([1])) else { throw TestFailure("Invalidated writer acknowledged bytes") }
-        let recorded = OSAllocatedUnfairLock(initialState: [UInt8]())
-        let successful = MobileAcknowledgedInputDispatcher(label: "test.ack-fifo", qos: .userInteractive,
-            writeHandler: { bytes in recorded.withLock { $0.append(contentsOf: bytes) }; return true }, resizeHandler: { _, _ in })
-        successful.enqueueWrite(Data([1]))
-        guard await successful.writeAcknowledged([2]), recorded.withLock({ $0 }) == [1, 2] else {
-            throw TestFailure("Acknowledged writes did not preserve input FIFO order")
-        }
+
     }
 
     private static func commentCapacityRegressions() async throws {

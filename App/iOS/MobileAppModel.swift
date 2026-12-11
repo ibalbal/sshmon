@@ -91,9 +91,6 @@ public final class MobileAppModel {
         bindCallbacks()
         bindCockpitCallbacks()
         MobileLifecycleCoordinator.shared.attach(terminalStore: terminal, authStore: auth)
-        _ = try? MobileBridgeClient.shared.prepareDeviceMachineID(
-            vendorIdentifier: UIDevice.current.identifierForVendor?.uuidString
-        )
         if autoBootstrap {
             isBootstrapping = true
             Task { await bootstrapSession() }
@@ -138,7 +135,12 @@ public final class MobileAppModel {
             fleetStore.startPolling(immediatePoll: false)
             MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         }
-        try? MobileBridgeClient.shared.initializeIfNeeded()
+        do {
+            _ = try MobileBridgeClient.connectionClient()
+        } catch {
+            fleetStore.setPollError(error.localizedDescription)
+            return
+        }
         await authStore.refreshTrustedHostKeys()
         authStore.restoreCachedBundle()
         fleetStore.restoreCachedCloudHosts(hasAuth: authStore.authBundle != nil)
@@ -318,9 +320,7 @@ public final class MobileAppModel {
         }
     }
 
-    public func resolveConnectionTarget(for hostID: UUID) -> (
-        title: String, subtitle: String, transport: MobileChannelTransport, sshConfig: MobileBridgeSSHConfig, peerNodeID: String?
-    )? {
+    public func resolveConnectionTarget(for hostID: UUID) -> FleetStore.ConnectionTarget? {
         fleetStore.resolveConnectionTarget(for: hostID, daemonStatus: authStore.daemonStatus)
     }
 
@@ -338,11 +338,11 @@ public final class MobileAppModel {
 
     public func openCustomTerminal(
         title: String, subtitle: String, transport: MobileChannelTransport,
-        peerNodeID: String?, sshConfig: MobileBridgeSSHConfig, presentImmediately: Bool = true
+        target: AirTTYTarget, presentImmediately: Bool = true
     ) {
         terminalStore.openCustomSession(
             title: title, subtitle: subtitle, transport: transport,
-            peerNodeID: peerNodeID, sshConfig: sshConfig, presentImmediately: presentImmediately
+            target: target, presentImmediately: presentImmediately
         )
         updateFleetVisibility()
     }

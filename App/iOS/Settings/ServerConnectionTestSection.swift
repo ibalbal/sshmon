@@ -1,17 +1,15 @@
 import SSHMonCore
+import SSHMonShared
 import SwiftUI
 import UIKit
 
 struct ServerConnectionTestSection: View {
-    let makeConnection: () -> Result<MobileNativeSSHConnectionPayload, MobileBridgeError>
+    let makeTarget: () throws -> AirTTYTarget
 
-    @State private var isTesting = false
-    @State private var report: SSHConnectionProbeReport?
+    private var isTesting: Bool { testTask != nil }
+    @State private var report: AirTTYProbeReport?
     @State private var inlineError: String = ""
-    @State private var activePrompt: MobileSSHPromptItem?
-    @State private var lastPromptDismissedAt: Date?
     @State private var testTask: Task<Void, Never>?
-    @State private var promptPollTask: Task<Void, Never>?
     @State private var copiedFingerprint = false
 
     private static let stageDisplayNames: [String: String] = [
@@ -25,7 +23,7 @@ struct ServerConnectionTestSection: View {
 
     var body: some View {
         Section {
-            HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
                 Button {
                     startConnectionTest()
                 } label: {
@@ -40,7 +38,7 @@ struct ServerConnectionTestSection: View {
                         Text(isTesting ? "正在诊断连接阶段…" : "测试连接与阶段诊断")
                             .font(MobileType.subheadlineStrong)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .frame(maxWidth: .infinity, minHeight: MobileMetrics.minTapSize)
                 }
                 .disabled(isTesting)
 
@@ -49,7 +47,7 @@ struct ServerConnectionTestSection: View {
                         cancelTest()
                     }
                     .font(MobileType.footnoteStrong)
-                    .foregroundStyle(MobilePalette.coral)
+                    .frame(minHeight: MobileMetrics.minTapSize)
                 }
             }
 
@@ -65,32 +63,15 @@ struct ServerConnectionTestSection: View {
         } header: {
             Text("连接诊断")
         } footer: {
-            Text("按当前草稿逐阶段校验 TCP、跳板、SSH 握手、主机指纹、身份认证与远端系统环境，不修改已保存配置。")
+            Text("使用当前填写的地址和凭据测试。")
         }
         .onDisappear {
             cancelTest()
         }
-        .sheet(item: $activePrompt) { item in
-            if item.isHostKeyPrompt {
-                HostKeyVerificationModal(prompt: item.asMobilePromptEvent) { approved in
-                    respondToPrompt(item, accepted: approved, secret: "", remember: approved)
-                }
-            } else {
-                TwoFactorPromptModal(
-                    prompt: item,
-                    onSubmit: { secret in
-                        respondToPrompt(item, accepted: true, secret: secret, remember: false)
-                    },
-                    onCancel: {
-                        respondToPrompt(item, accepted: false, secret: "", remember: false)
-                    }
-                )
-            }
-        }
     }
 
     @ViewBuilder
-    private func probeSummaryView(_ report: SSHConnectionProbeReport) -> some View {
+    private func probeSummaryView(_ report: AirTTYProbeReport) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: report.ok ? "checkmark.seal.fill" : "xmark.octagon.fill")
@@ -109,14 +90,15 @@ struct ServerConnectionTestSection: View {
 
             if !report.stages.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    ForEach(report.stages) { stage in
+                    ForEach(Array(report.stages.enumerated()), id: \.offset) { _, stage in
                         stageRow(stage)
                     }
                 }
             }
 
             if !report.serverVersion.isEmpty || !report.hostKeyFingerprint.isEmpty ||
-                !report.availableAuthMethods.isEmpty || !report.remoteSystemSummary.isEmpty {
+                !report.availableAuthMethods.isEmpty || !report.remoteSystemSummary.isEmpty || report.engine != nil ||
+                !report.engineReasons.isEmpty || report.route != nil {
                 Divider()
                 diagnosticMetadataView(report)
             }
@@ -131,13 +113,14 @@ struct ServerConnectionTestSection: View {
         .padding(.vertical, 4)
     }
 
-    private func stageRow(_ stage: SSHConnectionProbeStage) -> some View {
+    private func stageRow(_ stage: AirTTYProbeStage) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: stageIcon(stage.status))
                 .font(MobileType.footnoteStrong)
                 .foregroundStyle(stageColor(stage.status))
                 .frame(width: 16, alignment: .center)
                 .padding(.top, 1)
+                .accessibilityLabel(statusLabel(stage.status))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -156,20 +139,33 @@ struct ServerConnectionTestSection: View {
                     Text(stage.detail)
                         .font(MobileType.caption)
                         .foregroundStyle(stage.status == "failed" ? MobilePalette.coral : MobilePalette.secondary)
-                        .lineLimit(3)
                 }
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private func diagnosticMetadataView(_ report: SSHConnectionProbeReport) -> some View {
+    private func diagnosticMetadataView(_ report: AirTTYProbeReport) -> some View {
         VStack(alignment: .leading, spacing: 5) {
+            if let engine = report.engine {
+                metadataRow(label: String(localized: "SSH 连接引擎"), value: engine.displayName, mono: false)
+            }
+            if !report.engineReasons.isEmpty {
+                metadataRow(
+                    label: String(localized: "引擎选择原因"),
+                    value: report.engineReasons.map { $0.localizedDescription() }.joined(separator: L10n.tr("、")),
+                    mono: false
+                )
+            }
+            if let route = report.route {
+                metadataRow(label: String(localized: "连接路径"), value: route.displayName(), mono: false)
+            }
             if !report.serverVersion.isEmpty {
                 metadataRow(label: "服务端标识", value: report.serverVersion, mono: true)
             }
             if !report.hostKeyFingerprint.isEmpty {
-                HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(report.hostKeyAlgorithm.isEmpty ? "主机指纹" : "主机指纹 · \(report.hostKeyAlgorithm)")
                             .font(MobileType.caption)
@@ -179,7 +175,6 @@ struct ServerConnectionTestSection: View {
                             .foregroundStyle(MobilePalette.text)
                             .textSelection(.enabled)
                     }
-                    Spacer(minLength: 6)
                     Button(copiedFingerprint ? "已复制" : "复制") {
                         UIPasteboard.general.string = report.hostKeyFingerprint
                         copiedFingerprint = true
@@ -190,6 +185,7 @@ struct ServerConnectionTestSection: View {
                         }
                     }
                     .font(MobileType.captionStrong)
+                    .frame(minHeight: MobileMetrics.minTapSize)
                 }
             }
             if !report.availableAuthMethods.isEmpty {
@@ -213,7 +209,7 @@ struct ServerConnectionTestSection: View {
         }
     }
 
-    private func failureHeadline(for report: SSHConnectionProbeReport) -> String {
+    private func failureHeadline(for report: AirTTYProbeReport) -> String {
         if !report.failedStage.isEmpty {
             let stageName = Self.stageDisplayNames[report.failedStage] ?? report.failedStage
             return "在「\(stageName)」阶段失败"
@@ -229,6 +225,14 @@ struct ServerConnectionTestSection: View {
         }
     }
 
+    private func statusLabel(_ status: String) -> Text {
+        switch status {
+        case "ok": Text("通过")
+        case "failed": Text("失败")
+        default: Text("跳过")
+        }
+    }
+
     private func stageColor(_ status: String) -> Color {
         switch status {
         case "ok": return MobilePalette.pulse
@@ -238,39 +242,17 @@ struct ServerConnectionTestSection: View {
     }
 
     private func startConnectionTest() {
-        cancelTest()
         inlineError = ""
         report = nil
 
-        let conn: MobileNativeSSHConnectionPayload
-        switch makeConnection() {
-        case .success(let built): conn = built
-        case .failure(let err):
-            inlineError = err.localizedDescription
-            return
-        }
-
-        let sessionID = "ios-probe-\(UUID().uuidString.lowercased())"
-        isTesting = true
-
-        promptPollTask = MobileBridgeClient.shared.makeSSHPromptPollingTask(
-            sessionID: sessionID,
-            lastDismissedAt: { lastPromptDismissedAt },
-            onPrompt: { activePrompt = $0 }
-        )
-
         testTask = Task {
-            defer {
-                promptPollTask?.cancel()
-                promptPollTask = nil
-                activePrompt = nil
-                isTesting = false
-            }
+            defer { if !Task.isCancelled { testTask = nil } }
             do {
-                let result = try await MobileBridgeClient.shared.testSSHConnection(
-                    conn, promptSessionID: sessionID, timeoutSeconds: conn.timeoutSeconds
+                let target = try makeTarget()
+                let result = try await MobileBridgeClient.connectionClient().maintenance.test(
+                    target, sessionID: nil, timeoutSeconds: target.timeoutSeconds, interactive: false
                 )
-                guard !Task.isCancelled else { return }
+                try Task.checkCancellation()
                 report = result
                 UINotificationFeedbackGenerator().notificationOccurred(result.ok ? .success : .error)
             } catch {
@@ -281,25 +263,8 @@ struct ServerConnectionTestSection: View {
         }
     }
 
-    private func respondToPrompt(_ item: MobileSSHPromptItem, accepted: Bool, secret: String, remember: Bool) {
-        if activePrompt?.id == item.id {
-            lastPromptDismissedAt = Date()
-            activePrompt = nil
-        }
-        Task {
-            try? await MobileBridgeClient.shared.respondSSHPrompt(
-                promptID: item.promptId, accepted: accepted, secret: secret, remember: remember
-            )
-        }
-    }
-
     private func cancelTest() {
-        if let pending = activePrompt {
-            activePrompt = nil
-            Task { try? await MobileBridgeClient.shared.respondSSHPrompt(promptID: pending.promptId, accepted: false) }
-        }
-        promptPollTask?.cancel(); promptPollTask = nil
-        testTask?.cancel(); testTask = nil
-        isTesting = false
+        testTask?.cancel()
+        testTask = nil
     }
 }

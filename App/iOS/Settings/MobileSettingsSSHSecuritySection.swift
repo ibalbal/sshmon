@@ -50,6 +50,10 @@ struct MobileSettingsSSHSecuritySection: View {
                     MobileSettingsMonochromeNavRow(symbol: "key", title: "受信任主机指纹", count: authStore.trustedHostKeys.count)
                 }
                 .buttonStyle(.plain)
+
+                Divider().overlay(MobilePalette.line).padding(.leading, 14)
+
+                AirTTYBypassSettingsRow()
             }
             .serverCard()
         }

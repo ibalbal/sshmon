@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import os
 import SSHMonCore
 import UIKit
 import UserNotifications
@@ -37,23 +38,21 @@ public struct MobileMeshHibernationPolicy: Equatable, Sendable {
     }
 }
 
-/// Coordinates iOS Mesh on-demand hibernation/wake, ~30s `UIApplication.beginBackgroundTask` grace window,
-/// `NWPathMonitor` roaming (`/v1/network-changed` + half-open SSH liveness probes), AI CLI local notifications,
-/// and Dynamic Island / Lock Screen Live Activities.
+/// Forwards system environment changes to the connection service and manages Mesh power and Live Activities.
 @Observable
 @MainActor
 public final class MobileLifecycleCoordinator {
     public static let shared = MobileLifecycleCoordinator()
+    private static let logger = Logger(subsystem: "com.airtty", category: "mobile-lifecycle")
 
     public private(set) var isMeshHibernated: Bool = false
-    public private(set) var currentNetworkSignature: String = "initial"
-    public private(set) var isHoldingBackgroundGraceTask: Bool = false
     public private(set) var activeMeshDemandTokens: Int = 0
 
     @ObservationIgnored private var pathMonitor: NWPathMonitor?
     @ObservationIgnored private let pathQueue = DispatchQueue(label: "com.sshmon.ios.nwpath", qos: .utility)
-    @ObservationIgnored private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    @ObservationIgnored private var backgroundGraceTimerTask: Task<Void, Never>?
+    @ObservationIgnored private var currentNetworkSignature: String?
+    @ObservationIgnored private let environmentEvents: AsyncStream<AirTTYEnvironmentEvent>.Continuation
+    @ObservationIgnored private var environmentTask: Task<Void, Never>?
     @ObservationIgnored private var hibernateDebounceTask: Task<Void, Never>?
     @ObservationIgnored private var activeDemandTokenIDs: Set<UUID> = []
     @ObservationIgnored private var keyedMeshDemands: Set<String> = []
@@ -71,7 +70,26 @@ public final class MobileLifecycleCoordinator {
     @ObservationIgnored var lastReportedLiveActivityTokens: [String: String] = [:]
     @ObservationIgnored var inFlightLiveActivityTokens: [String: String] = [:]
 
-    public init() {}
+    public init() {
+        let (events, continuation) = AsyncStream<AirTTYEnvironmentEvent>.makeStream()
+        environmentEvents = continuation
+        environmentTask = Task {
+            for await event in events {
+                do {
+                    let connection = try MobileBridgeClient.connectionClient()
+                    await connection.notifyEnvironment(event)
+                } catch {
+                    Self.logger.error("Cannot notify the connection service: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    deinit {
+        environmentEvents.finish()
+        environmentTask?.cancel()
+        pathMonitor?.cancel()
+    }
 
     public func attach(terminalStore: TerminalStore, authStore: AuthStore) {
         self.terminalStore = terminalStore
@@ -128,15 +146,9 @@ public final class MobileLifecycleCoordinator {
     }
 
     public func currentHibernationPolicy() -> MobileMeshHibernationPolicy {
-        let meshTerminals = (terminalStore?.sessions ?? []).filter { sess in
-            guard sess.transport.requiresPeerNode else { return false }
-            switch sess.phase {
-            case .connecting, .connected, .awaitingHostTrust, .awaitingInteractivePrompt:
-                return true
-            case .exited, .failed:
-                return false
-            }
-        }.count
+        let meshTerminals = (terminalStore?.sessions ?? []).count { session in
+            session.target.peerNodeID != nil && session.hasLiveOrConnectingTransport
+        }
         return MobileMeshHibernationPolicy(
             hasLoggedInMeshBundle: authStore?.authBundle != nil,
             activeMeshTerminalCount: meshTerminals,
@@ -160,7 +172,7 @@ public final class MobileLifecycleCoordinator {
             Task { await hibernateMeshNow() }
         } else {
             hibernateDebounceTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(3.0))
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 if self.currentHibernationPolicy().shouldHibernate {
                     await self.hibernateMeshNow()
@@ -171,112 +183,47 @@ public final class MobileLifecycleCoordinator {
 
     public func wakeMeshNow() async {
         guard authStore?.authBundle != nil else { return }
-        if let status = try? await MobileBridgeClient.shared.wakeMeshOnDemand() {
+        do {
+            let status = try await MobileBridgeClient.shared.wakeMeshOnDemand()
             isMeshHibernated = false
             authStore?.applyDaemonStatus(status)
-        } else {
-            isMeshHibernated = false
+        } catch {
+            Self.logger.error("Cannot wake Mesh: \(error.localizedDescription)")
         }
     }
 
     public func hibernateMeshNow() async {
         guard currentHibernationPolicy().shouldHibernate else { return }
-        if let status = try? await MobileBridgeClient.shared.hibernateMesh() {
+        do {
+            let status = try await MobileBridgeClient.shared.hibernateMesh()
             isMeshHibernated = true
             authStore?.applyDaemonStatus(status)
-        } else {
-            isMeshHibernated = true
+        } catch {
+            Self.logger.error("Cannot hibernate Mesh: \(error.localizedDescription)")
         }
     }
-
-    // MARK: - Scene Foreground / Background (~30s Grace Task & Half-Open Recovery)
 
     public func handleSceneActiveChanged(_ active: Bool) {
-        let wasActive = isSceneActive
+        guard isSceneActive != active else { return }
         isSceneActive = active
-
-        if active {
-            let hadGraceAlive = isHoldingBackgroundGraceTask
-            endBackgroundGraceTask()
-
-            guard !wasActive else { return }
-            Task {
-                await recoverSessionsAfterForegroundOrNetworkChange(
-                    reason: hadGraceAlive ? "foreground_within_grace" : "foreground_resume"
-                )
-                schedulePowerPolicyEvaluation()
-                syncLiveActivity()
-            }
-        } else if wasActive {
-            syncLiveActivity()
-            let activeSessions = (terminalStore?.sessions ?? []).filter { $0.hasLiveOrConnectingTransport }
-            if !activeSessions.isEmpty || activeMeshDemandTokens > 0 {
-                beginBackgroundGraceWindow(seconds: 28.0)
-            } else {
-                schedulePowerPolicyEvaluation(immediate: true)
-            }
-        }
+        schedulePowerPolicyEvaluation(immediate: !active)
+        syncLiveActivity()
     }
 
-    private func beginBackgroundGraceWindow(seconds: TimeInterval) {
-        endBackgroundGraceTask()
-        let app = UIApplication.shared
-        let bgID = app.beginBackgroundTask(withName: "com.sshmon.ios.terminal-grace") { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                await self.detachSurvivableMeshPTYSessionsBeforeSuspend()
-                self.endBackgroundGraceTask()
-                self.schedulePowerPolicyEvaluation(immediate: true)
-            }
-        }
-        guard bgID != .invalid else { return }
-        backgroundTaskID = bgID
-        isHoldingBackgroundGraceTask = true
-
-        let waitDuration = max(5.0, min(seconds, app.backgroundTimeRemaining.isFinite ? app.backgroundTimeRemaining - 2.0 : seconds))
-        backgroundGraceTimerTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(waitDuration))
-            guard !Task.isCancelled, let self else { return }
-            if !self.isSceneActive {
-                await self.detachSurvivableMeshPTYSessionsBeforeSuspend()
-                self.endBackgroundGraceTask()
-            }
-        }
+    public func notifyEnvironment(_ event: AirTTYEnvironmentEvent) {
+        environmentEvents.yield(event)
     }
-
-    private func endBackgroundGraceTask() {
-        backgroundGraceTimerTask?.cancel()
-        backgroundGraceTimerTask = nil
-        isHoldingBackgroundGraceTask = false
-        if backgroundTaskID != .invalid {
-            let id = backgroundTaskID
-            backgroundTaskID = .invalid
-            UIApplication.shared.endBackgroundTask(id)
-        }
-    }
-
-    private func detachSurvivableMeshPTYSessionsBeforeSuspend() async {
-        guard let sessions = terminalStore?.sessions else { return }
-        for sess in sessions where sess.transport == .meshPeer && sess.hasLiveOrConnectingTransport {
-            await sess.detachPreservingRemotePTY()
-        }
-    }
-
-    // MARK: - NWPathMonitor Network Roaming (`Wi-Fi <-> Cellular`)
 
     private func startNetworkPathMonitorIfNeeded() {
         guard pathMonitor == nil else { return }
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            let sig = Self.makePathSignature(path)
-            let satisfied = (path.status == .satisfied)
+            let signature = Self.makePathSignature(path)
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let prev = self.currentNetworkSignature
-                guard sig != prev else { return }
-                self.currentNetworkSignature = sig
-                guard prev != "initial", satisfied else { return }
-                await self.recoverSessionsAfterForegroundOrNetworkChange(reason: "network_path_changed:\(sig)")
+                guard let self, signature != self.currentNetworkSignature else { return }
+                let previous = self.currentNetworkSignature
+                self.currentNetworkSignature = signature
+                if previous != nil { self.notifyEnvironment(.networkChanged) }
             }
         }
         monitor.start(queue: pathQueue)
@@ -292,42 +239,6 @@ public final class MobileLifecycleCoordinator {
         if path.usesInterfaceType(.other) { kinds.append("vpn") }
         let names = path.availableInterfaces.map(\.name).sorted().joined(separator: ",")
         return "\(kinds.joined(separator: "+"))[\(names)]"
-    }
-
-    /// Unified recovery on foreground return (including `< 30s` switches!) and `NWPathMonitor` transitions:
-    /// 1. Wakes Mesh & triggers `/v1/network-changed` if Mesh sessions exist.
-    /// 2. Reconnects any session already in `.failed` (dropped) or detached-on-suspend state.
-    /// 3. Probes `.connected` SSH sessions via `measureSSHRTT` to catch silent half-open TCP sockets!
-    public func recoverSessionsAfterForegroundOrNetworkChange(reason: String) async {
-        _ = reason
-        guard let sessions = terminalStore?.sessions, !sessions.isEmpty else { return }
-
-        let hasMeshSession = sessions.contains { $0.transport.requiresPeerNode && !$0.isExplicitlyExited }
-        if hasMeshSession && authStore?.authBundle != nil {
-            if isMeshHibernated {
-                await wakeMeshNow()
-            }
-            if let status = try? await MobileBridgeClient.shared.notifyNetworkChanged() {
-                authStore?.applyDaemonStatus(status)
-            }
-        }
-
-        for sess in sessions {
-            if sess.isDroppedConnection || sess.isSuspendedDetachedPTY {
-                sess.isAutoReconnectingAfterBackground = true
-                sess.reconnect()
-            } else if sess.phase == .connected, sess.transport != .meshPeer {
-                let serverKey = sess.sshConfig.identifier
-                guard !serverKey.isEmpty else { continue }
-                Task { [weak sess] in
-                    let alive = await MobileBridgeClient.shared.probeSSHLiveness(serverID: serverKey, timeoutMs: 3200)
-                    if !alive, let sess, sess.phase == .connected {
-                        sess.isAutoReconnectingAfterBackground = true
-                        sess.reconnect()
-                    }
-                }
-            }
-        }
     }
 
     // MARK: - AI CLI Notifications & ActivityKit Live Activity

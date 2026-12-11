@@ -112,7 +112,7 @@ struct MobileFullScreenTerminalView: View {
             terminalStore.onRequestNewSessionSheet = nil
         }
         .sheet(isPresented: $showingNewConnectionSheet) {
-            NewTerminalSessionSheet(hostedInsideCover: true, onConnected: nil)
+            NewTerminalSessionSheet()
         }
         .background { MobileEcosystemTerminalSheetHost() }
     }

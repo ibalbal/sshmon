@@ -28,6 +28,7 @@ struct CockpitTerminalsView: View {
     @State private var pendingPresentAfterSheet = false
     @State private var configuringHostSSHPeer: MeshPeerRuntimeStatus?
     @State private var editingServer: ServerDefinition?
+    @State private var terminalHistoryError: String?
     @State private var persistedRecords: [PersistentPTYSessionRecord] = []
 
     private var filteredSessions: [MobileTerminalSessionController] {
@@ -127,16 +128,26 @@ struct CockpitTerminalsView: View {
                     }
                 }
 
+                if let terminalHistoryError {
+                    Text(terminalHistoryError)
+                        .font(.footnote)
+                        .foregroundStyle(MobilePalette.coral)
+                }
+
                 if !recoverableRecords.isEmpty {
-                    Section("可续接 12h 持久 PTY · \(recoverableRecords.count)") {
+                    Section("会话记录 · \(recoverableRecords.count)") {
                         ForEach(recoverableRecords) { rec in
                             CockpitRecoverablePTYRow(record: rec) {
                                 _ = model.reattachPersistedPTYSession(rec)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button(role: .destructive) {
-                                    PersistentPTYSessionStore.shared.remove(sessionID: rec.sessionID)
-                                    persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
+                                    do {
+                                        try PersistentPTYSessionStore.shared.remove(ptySessionID: rec.ptySessionID)
+                                        persistedRecords = PersistentPTYSessionStore.shared.activeRecords()
+                                    } catch {
+                                        terminalHistoryError = error.localizedDescription
+                                    }
                                 } label: {
                                     Label("移除记录", systemImage: "trash")
                                 }
@@ -224,9 +235,7 @@ struct CockpitTerminalsView: View {
                     model.isPresentingTerminal = true
                 }
             }) {
-                NewTerminalSessionSheet(hostedInsideCover: false) {
-                    pendingPresentAfterSheet = true
-                }
+                NewTerminalSessionSheet(presentAfterDismissal: $pendingPresentAfterSheet)
             }
             .sheet(item: $editingServer) { server in
                 ServerEditorSheet(existing: server)

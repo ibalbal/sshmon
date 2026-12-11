@@ -146,7 +146,6 @@ struct SSHMonIOSApp: App {
                     title: "prod-01", transport: .meshPeer, phase: .connected, cols: 80, rows: 24,
                     sampleOutput: DebugLaunchOptions.sampleTerminalANSI
                 )
-                s1.injectTestMeta(state: "connected", linkType: "direct", ptySessionID: s1.ptySessionID, resumed: true, receivedBytes: 16384)
                 let s2 = MobileTerminalSessionController.makePreviewSession(
                     title: "mysql-01", phase: .connected, cols: 80, rows: 24,
                     sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n"
@@ -187,9 +186,6 @@ struct SSHMonIOSApp: App {
                 cockpitStore: model.cockpitStore,
                 orchestrationStore: model.orchestrationStore
             )
-            .onChange(of: scenePhase) { _, newPhase in
-                model.setSceneActive(newPhase == .active)
-            }
             .onOpenURL { url in
                 model.handleIncomingURL(url)
             }
@@ -216,6 +212,14 @@ struct SSHMonIOSApp: App {
             #else
             root
             #endif
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            model.setSceneActive(newPhase == .active)
+            if newPhase == .background {
+                MobileLifecycleCoordinator.shared.notifyEnvironment(.sleep)
+            } else if oldPhase == .background {
+                MobileLifecycleCoordinator.shared.notifyEnvironment(.wake)
+            }
         }
     }
 }

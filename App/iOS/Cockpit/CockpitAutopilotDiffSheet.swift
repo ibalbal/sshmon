@@ -14,11 +14,11 @@ enum MobileDiffTerminalBridge {
 
     @MainActor
     static func deliver(_ text: String, to session: MobileTerminalSessionController?) async -> Bool {
-        guard let session, session.phase == .connected, !session.isPTYInputLocked,
-              let bytes = reviewPayload(text, bracketedPasteMode: session.terminalView.terminal?.bracketedPasteMode == true),
-              let dispatcher = session.inputDispatcher else { return false }
-        let acknowledged = await dispatcher.writeAcknowledged(bytes)
-        return acknowledged && session.phase == .connected && !session.isPTYInputLocked && session.inputDispatcher === dispatcher
+        guard let session,
+              let bytes = reviewPayload(text, bracketedPasteMode: session.terminalView.terminal?.bracketedPasteMode == true) else {
+            return false
+        }
+        return await session.writeReviewInput(Data(bytes))
     }
 
     static func reviewPayload(_ text: String, bracketedPasteMode: Bool) -> [UInt8]? {

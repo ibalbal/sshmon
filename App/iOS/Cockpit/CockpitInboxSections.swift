@@ -79,19 +79,10 @@ struct CockpitAutopilotPromptBar: View {
     }
 }
 
-/// Shared row for cold-launch recoverable 12h persistent remote PTY records.
+/// Shows a managed terminal available in local session history.
 struct CockpitRecoverablePTYRow: View {
     let record: PersistentPTYSessionRecord
     let onReattach: () -> Void
-
-    private var subtitleText: String {
-        let bytesText = ByteCountFormatter.string(
-            fromByteCount: Int64(min(record.receivedBytes, UInt64(Int64.max))),
-            countStyle: .binary
-        )
-        let remainHours = max(1, Int(ceil(record.remainingTTL() / 3600)))
-        return "12h PTY · 已收 \(bytesText) · 剩余约 \(remainHours)h"
-    }
 
     var body: some View {
         Button(action: onReattach) {
@@ -104,7 +95,7 @@ struct CockpitRecoverablePTYRow: View {
                         .font(MobileType.subheadlineStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    Text(subtitleText)
+                    Text(record.subtitle)
                         .font(MobileType.monoMicro)
                         .monospacedDigit()
                         .foregroundStyle(MobilePalette.secondary)

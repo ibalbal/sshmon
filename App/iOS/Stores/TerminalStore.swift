@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SSHMonCore
 import SwiftTerm
 
 @Observable
@@ -89,13 +90,7 @@ public final class TerminalStore {
 
     public func openSessionForHost(
         _ hostID: UUID,
-        resolvedTarget: (
-            title: String,
-            subtitle: String,
-            transport: MobileChannelTransport,
-            sshConfig: MobileBridgeSSHConfig,
-            peerNodeID: String?
-        )?,
+        resolvedTarget: FleetStore.ConnectionTarget?,
         presentImmediately: Bool = true,
         forceNewSession: Bool = false
     ) -> Bool {
@@ -116,12 +111,8 @@ public final class TerminalStore {
             subtitle: target.subtitle,
             transport: target.transport,
             serverID: hostID,
-            peerNodeID: target.peerNodeID,
-            sshConfig: target.sshConfig
+            target: target.connectionTarget
         )
-        if forceNewSession || (!session.ptySessionID.isEmpty && sessions.contains(where: { $0.ptySessionID == session.ptySessionID })) {
-            session.mintFreshPersistentPTYSessionID()
-        }
         wireSession(session)
         sessions.append(session)
         if splitMode == .sideBySideTerminals && focusedSplitPane == .secondary && sessions.count >= 2 {
@@ -132,7 +123,15 @@ public final class TerminalStore {
         if presentImmediately {
             isPresentingWorkspace = true
         }
-        session.start()
+        let record: PersistentPTYSessionRecord? = if target.transport == .meshPeer && !forceNewSession {
+            PersistentPTYSessionStore.shared.activeRecords().first { record in
+                record.hostID == hostID && record.nodeID == target.connectionTarget.peerNodeID
+                    && !sessions.contains(where: { $0.ptySessionID == record.ptySessionID })
+            }
+        } else {
+            nil
+        }
+        session.start(resuming: record)
         MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
         return true
@@ -142,8 +141,7 @@ public final class TerminalStore {
         title: String,
         subtitle: String,
         transport: MobileChannelTransport,
-        peerNodeID: String?,
-        sshConfig: MobileBridgeSSHConfig,
+        target: AirTTYTarget,
         presentImmediately: Bool = true
     ) {
         let session = MobileTerminalSessionController(
@@ -151,12 +149,8 @@ public final class TerminalStore {
             subtitle: subtitle,
             transport: transport,
             serverID: nil,
-            peerNodeID: peerNodeID,
-            sshConfig: sshConfig
+            target: target
         )
-        if !session.ptySessionID.isEmpty && sessions.contains(where: { $0.ptySessionID == session.ptySessionID }) {
-            session.mintFreshPersistentPTYSessionID()
-        }
         wireSession(session)
         sessions.append(session)
         if splitMode == .sideBySideTerminals && focusedSplitPane == .secondary && sessions.count >= 2 {
@@ -179,10 +173,8 @@ public final class TerminalStore {
             subtitle: source.subtitle,
             transport: source.transport,
             serverID: source.serverID,
-            peerNodeID: source.peerNodeID,
-            sshConfig: source.sshConfig
+            target: source.target
         )
-        dup.mintFreshPersistentPTYSessionID()
         wireSession(dup)
         sessions.append(dup)
         secondarySessionID = dup.id
@@ -223,17 +215,11 @@ public final class TerminalStore {
         }
     }
 
-    /// Reattaches a persisted 12h remote `PEER_PTY` record across cold relaunch.
+    /// Uses the recorded Go PTY identifier to replay a managed terminal after relaunch.
     @discardableResult
     public func reattachPersistedPTY(
         _ record: PersistentPTYSessionRecord,
-        resolvedTarget: (
-            title: String,
-            subtitle: String,
-            transport: MobileChannelTransport,
-            sshConfig: MobileBridgeSSHConfig,
-            peerNodeID: String?
-        )?,
+        resolvedTarget: FleetStore.ConnectionTarget?,
         presentImmediately: Bool = true
     ) -> Bool {
         if let existing = sessions.first(where: { $0.ptySessionID == record.ptySessionID }) {
@@ -241,22 +227,21 @@ public final class TerminalStore {
             if presentImmediately { isPresentingWorkspace = true }
             return true
         }
-        guard let target = resolvedTarget else { return false }
+        guard let target = resolvedTarget, target.transport == .meshPeer,
+              target.connectionTarget.peerNodeID == record.nodeID else { return false }
         if let hostID = record.hostID { recordRecentHost(hostID) }
         let session = MobileTerminalSessionController(
             title: record.title.isEmpty ? target.title : record.title,
             subtitle: record.subtitle.isEmpty ? target.subtitle : record.subtitle,
             transport: target.transport,
             serverID: record.hostID,
-            peerNodeID: record.nodeID ?? target.peerNodeID,
-            sshConfig: target.sshConfig
+            target: target.connectionTarget
         )
-        session.applyPersistedPTYRecord(record)
         wireSession(session)
         sessions.append(session)
         selectedSessionID = session.id
         if presentImmediately { isPresentingWorkspace = true }
-        session.start()
+        session.start(resuming: record)
         MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
         MobileLifecycleCoordinator.shared.syncLiveActivity()
         return true
@@ -276,8 +261,7 @@ public final class TerminalStore {
     public func closeSession(id: UUID) {
         guard let idx = sessions.firstIndex(where: { $0.id == id }) else { return }
         let closed = sessions[idx]
-        closed.clearPersistedPTYSessionState()
-        closed.stop(terminateRemotePTY: true)
+        closed.stop()
         sessions.remove(at: idx)
         if selectedSessionID == id {
             selectedSessionID = sessions.last?.id

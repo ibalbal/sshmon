@@ -318,7 +318,7 @@ private struct SessionTabItem: View {
     private var isPulsingStatus: Bool {
         if session.aiActivityState.isWaitingApproval { return true }
         switch session.phase {
-        case .connecting, .awaitingHostTrust, .awaitingInteractivePrompt: return true
+        case .connecting, .reconnecting, .daemonRestarting: return true
         default: return false
         }
     }
@@ -329,7 +329,7 @@ private struct SessionTabItem: View {
         }
         switch session.phase {
         case .connected: return MobilePalette.pulse
-        case .connecting, .awaitingHostTrust, .awaitingInteractivePrompt: return MobilePalette.amber
+        case .connecting, .reconnecting, .daemonRestarting: return MobilePalette.amber
         case .exited, .failed: return MobilePalette.coral
         }
     }
