@@ -297,8 +297,9 @@ public final class AuthStore {
         await load.value
     }
 
-    public func resetHostTrust(target: AirTTYTarget) async throws {
-        try await MobileBridgeClient.connectionClient().trust.reset(target: target)
+    public func removeTrustedHostKey(id: String) async throws {
+        try await MobileBridgeClient.connectionClient().trust.remove(id: id)
+        trustedHostKeys.removeAll { $0.id == id }
         await refreshTrustedHostKeys()
     }
 

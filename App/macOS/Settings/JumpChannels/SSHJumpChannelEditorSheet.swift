@@ -12,7 +12,7 @@ struct SSHJumpChannelEditorSheet: View {
     var onSavedChannel: ((SSHJumpChannel) -> Void)? = nil
     var onRequestDelete: (SSHJumpChannel) -> Void = { _ in }
     var onRequestForgetCredentials: (SSHJumpChannel) -> Void = { _ in }
-    var onRequestResetTrust: (SSHJumpChannel) -> Void = { _ in }
+    let onOpenTrustList: () -> Void
 
     @State private var draft: SSHJumpChannel
     @State private var manualPassword = ""
@@ -35,14 +35,14 @@ struct SSHJumpChannelEditorSheet: View {
         onSaved: @escaping () -> Void = {}, onSavedChannel: ((SSHJumpChannel) -> Void)? = nil,
         onRequestDelete: @escaping (SSHJumpChannel) -> Void = { _ in },
         onRequestForgetCredentials: @escaping (SSHJumpChannel) -> Void = { _ in },
-        onRequestResetTrust: @escaping (SSHJumpChannel) -> Void = { _ in }
+        onOpenTrustList: @escaping () -> Void
     ) {
         self.model = model; self.initialChannel = initialChannel
         self.embeddedInSystemSheet = embeddedInSystemSheet; self.onClose = onClose
         self.onSaved = onSaved; self.onSavedChannel = onSavedChannel
         self.onRequestDelete = onRequestDelete
         self.onRequestForgetCredentials = onRequestForgetCredentials
-        self.onRequestResetTrust = onRequestResetTrust
+        self.onOpenTrustList = onOpenTrustList
         self._draft = State(initialValue: initialChannel)
     }
 
@@ -167,7 +167,7 @@ struct SSHJumpChannelEditorSheet: View {
             busy: busy,
             boundCount: boundCount,
             validation: validation,
-            onResetTrust: { onRequestResetTrust(draft) },
+            onOpenTrustList: onOpenTrustList,
             onForgetCredentials: { onRequestForgetCredentials(draft) },
             onDelete: { onRequestDelete(draft) },
             onTest: test,

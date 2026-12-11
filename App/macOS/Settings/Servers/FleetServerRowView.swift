@@ -7,7 +7,7 @@ struct FleetServerRowView: View {
     var state: HostState
     let server: ServerDefinition
     let onEdit: () -> Void
-    let onRequestResetTrust: () -> Void
+    let onOpenTrustList: () -> Void
     let onRequestForgetCredentials: () -> Void
     let onRequestDelete: () -> Void
 
@@ -297,7 +297,7 @@ struct FleetServerRowView: View {
         }
         Divider()
         if !isPeerSelf {
-            Button("重置信任的主机指纹…") { onRequestResetTrust() }.disabled(model.isDemo || model.isUpdatingServers || model.isShuttingDown)
+            Button("管理受信任主机指纹…") { onOpenTrustList() }.disabled(model.isDemo || model.isUpdatingServers || model.isShuttingDown)
             Button("清除已保存凭据…", role: .destructive) { onRequestForgetCredentials() }.disabled(model.isDemo || model.isUpdatingServers || model.isShuttingDown)
             Divider()
         }

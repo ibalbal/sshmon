@@ -14,7 +14,7 @@ struct ServerEditorSheet: View {
     var embeddedInSystemSheet: Bool = true
     let onClose: () -> Void
     let onSaved: () -> Void
-    let onRequestResetTrust: (ServerDefinition) -> Void
+    let onOpenTrustList: () -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
 
@@ -39,7 +39,7 @@ struct ServerEditorSheet: View {
         model: AppModel, connectionSubTab: Binding<ConnectionSubTab>, addServerResetRevision: Int,
         embeddedInSystemSheet: Bool = true,
         onClose: @escaping () -> Void, onSaved: @escaping () -> Void,
-        onRequestResetTrust: @escaping (ServerDefinition) -> Void,
+        onOpenTrustList: @escaping () -> Void,
         onRequestForgetCredentials: @escaping (ServerDefinition) -> Void,
         onRequestDeleteServer: @escaping (ServerDefinition) -> Void
     ) {
@@ -47,7 +47,7 @@ struct ServerEditorSheet: View {
         self.addServerResetRevision = addServerResetRevision
         self.embeddedInSystemSheet = embeddedInSystemSheet
         self.onClose = onClose; self.onSaved = onSaved
-        self.onRequestResetTrust = onRequestResetTrust
+        self.onOpenTrustList = onOpenTrustList
         self.onRequestForgetCredentials = onRequestForgetCredentials
         self.onRequestDeleteServer = onRequestDeleteServer
         self._draft = State(initialValue: Self.makeInitialDraft(for: model))
@@ -99,7 +99,7 @@ struct ServerEditorSheet: View {
                 SSHJumpChannelEditorSheet(
                     model: model, initialChannel: item.channel, embeddedInSystemSheet: embeddedInSystemSheet,
                     onClose: { nestedJumpSheet = nil }, onSaved: { nestedJumpSheet = nil },
-                    onSavedChannel: applySavedJumpChannel
+                    onSavedChannel: applySavedJumpChannel, onOpenTrustList: onOpenTrustList
                 )
             } else {
                 SettingsModalSheet(
@@ -117,7 +117,7 @@ struct ServerEditorSheet: View {
                     if editingExisting {
                         ServerEditorInspectorPage(
                             model: model, tab: inspectorTabBinding, draft: preparedDraft,
-                            busy: busy, hasTypedPassword: !password.isEmpty, onRequestResetTrust: onRequestResetTrust,
+                            busy: busy, hasTypedPassword: !password.isEmpty, onOpenTrustList: onOpenTrustList,
                             onRequestForgetCredentials: onRequestForgetCredentials, onRequestDeleteServer: onRequestDeleteServer
                         ) { connectionTabContent }
                     } else {
@@ -167,7 +167,7 @@ struct ServerEditorSheet: View {
 
     @ViewBuilder private var connectionTabContent: some View {
         if editingExisting && model.hostKeyChanged && !isPeerSelf {
-            ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+            ServerHostKeyChangedBannerCard(busy: busy, onOpenTrustList: onOpenTrustList)
         }
         if isPeerSelf, let peerID = draft.peerNodeID {
             ServerPeerSelfInspectorCard(model: model, peerID: peerID, draft: $draft)
@@ -317,11 +317,9 @@ struct ServerEditorSheet: View {
                 ensureConnectionTab(); validation = SSHOutputSanitizer.clean(error.localizedDescription)
                 invalidSelectorField = .newIdentityName; return
             }
-        } else if !isPeerSelf && server.identityID == nil && !model.isDemo
-                    && server.authentication == .privateKey && !passphrase.isEmpty {
-            try? CredentialsStore(allowInteraction: true)
-                .saveConfigurationPassphrase(passphrase, for: server.sshConfiguration())
         }
+        let savedPassphrase = !isPeerSelf && server.identityID == nil && server.authentication == .privateKey && !passphrase.isEmpty
+            ? passphrase : nil
 
         let submission = (!server.isPeerSelfHost && server.identityID == nil && server.authentication == .password && !password.isEmpty)
             ? PasswordSubmission(host: server.host, username: server.username, password: password, remember: rememberPassword && AirTTYCredentials.store.isAvailable)
@@ -330,7 +328,10 @@ struct ServerEditorSheet: View {
         clearSecrets()
         saveFeedback = .saving(server.id)
         model.applyRestoreAtLaunchPreference(hostID: server.id, enabled: restoreAtLaunch)
-        model.save(server: server, connect: openTerminal, password: submission, reveal: false, openTerminal: openTerminal)
+        model.save(
+            server: server, connect: openTerminal, password: submission, passphrase: savedPassphrase,
+            reveal: false, openTerminal: openTerminal
+        )
         onSaved()
     }
 }

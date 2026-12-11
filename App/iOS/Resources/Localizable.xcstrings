@@ -1,6 +1,159 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "会话已结束（退出码未知）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session ended (exit code unknown)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话已结束（退出码未知）"
+          }
+        }
+      }
+    },
+    "会话已结束（退出码 %lld）" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session ended (exit code %lld)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "会话已结束（退出码 %lld）"
+          }
+        }
+      }
+    },
+    "正在删除指纹…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deleting Fingerprint…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在删除指纹…"
+          }
+        }
+      }
+    },
+    "此指纹来自 ~/.ssh/known_hosts，为只读。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This fingerprint is read-only because it comes from ~/.ssh/known_hosts."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此指纹来自 ~/.ssh/known_hosts，为只读。"
+          }
+        }
+      }
+    },
+    "哈希主机名条目为只读。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hashed hostname entries are read-only."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "哈希主机名条目为只读。"
+          }
+        }
+      }
+    },
+    "哈希主机名" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hashed Hostname"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "哈希主机名"
+          }
+        }
+      }
+    },
+    "此指纹将从 AirTTY 的信任列表移除。" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This fingerprint will be removed from AirTTY’s trust list."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此指纹将从 AirTTY 的信任列表移除。"
+          }
+        }
+      }
+    },
+    "删除指纹" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Fingerprint"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除指纹"
+          }
+        }
+      }
+    },
+    "删除此指纹？" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete This Fingerprint?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "删除此指纹？"
+          }
+        }
+      }
+    },
     "此主机的指纹尚未受信任。" : {
       "extractionState" : "manual",
       "localizations" : {

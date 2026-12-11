@@ -213,7 +213,15 @@ final class AirTTYNetdKillTests: XCTestCase {
             try await service.trust.reset(target: trustTarget)
             let trustEntries = try await service.trust.list()
             XCTAssertFalse(trustEntries.contains { $0.host == "127.0.0.1" && $0.port == endpoint.port })
-            print("P1-05 5c-2 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference \(initial.bypassTUN) → \(current.bypassTUN), trust reset.")
+
+            try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
+            let restoredTrust = try await service.trust.list()
+            let entry = try XCTUnwrap(restoredTrust.first { $0.host == "127.0.0.1" && $0.port == endpoint.port })
+            XCTAssertEqual(entry.id.count, 16)
+            try await service.trust.remove(id: entry.id)
+            let remainingTrust = try await service.trust.list()
+            XCTAssertFalse(remainingTrust.contains { $0.id == entry.id })
+            print("P1-05 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference \(initial.bypassTUN) → \(current.bypassTUN), trust reset and removal by ID.")
         }
     }
 

@@ -121,8 +121,6 @@ final class MeshDaemonController {
     var pendingDaemonUpgrade: PendingDaemonUpgrade?
     let launchAgentController: DaemonLaunchAgentController
 
-    @ObservationIgnored var onPendingDaemonUpgrade: (@MainActor (PendingDaemonUpgrade) -> Void)?
-
     @ObservationIgnored var snapshotCollector: (@MainActor () -> [MeshScalarHostSnapshot])? {
         didSet {
             if isDemo, let snapshotCollector {
@@ -142,7 +140,6 @@ final class MeshDaemonController {
 
     var daemonLogURL: URL { stateDirectory.appendingPathComponent("netd.log") }
     var daemonRotatedLogURL: URL { stateDirectory.appendingPathComponent("netd.log.1") }
-    var isPollingActive: Bool { pollTask != nil }
 
     @ObservationIgnored let client: any MeshIPCClientProtocol
     @ObservationIgnored let usesInjectedIPCClient: Bool
@@ -163,7 +160,6 @@ final class MeshDaemonController {
     @ObservationIgnored var upgradeCompletionGeneration: Int = 0
     @ObservationIgnored var lastUpgradeSucceeded: Bool = false
     @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
-    @ObservationIgnored var pollTask: Task<Void, Never>?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
     @ObservationIgnored var snapshotDebounceTask: Task<Void, Never>?
@@ -304,7 +300,7 @@ final class MeshDaemonController {
         }
     }
 
-    // MARK: - Lifecycle & Polling
+    // MARK: - Lifecycle
 
     func startObservingDaemonLink(
         _ updates: @escaping @Sendable () async -> AsyncStream<ConnectionEventState>
@@ -353,7 +349,6 @@ final class MeshDaemonController {
                 resetServerSyncState()
             }
         }
-        updatePollingLoop()
     }
 
     func triggerLocalNetworkAuthorizationIfNeeded() {
@@ -364,46 +359,9 @@ final class MeshDaemonController {
     func setSettingsVisible(_ visible: Bool) {
         guard isSettingsVisible != visible else { return }
         isSettingsVisible = visible
-        guard !isDemo, !isShuttingDown else { return }
-        if visible {
-            Task { [weak self] in
-                guard let self else { return }
-                let ready = await self.ensureDaemonRunningIfNeeded(silent: false)
-                if ready {
-                    await self.refreshStatusSilently()
-                }
-                self.updatePollingLoop()
-            }
-        } else {
-            updatePollingLoop()
-        }
-    }
-
-    func updatePollingLoop() {
-        guard !isDemo, !isShuttingDown else {
-            pollTask?.cancel()
-            pollTask = nil
-            return
-        }
-        let shouldPoll = status.loggedIn || isSettingsVisible
-        if shouldPoll {
-            guard pollTask == nil else { return }
-            pollTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    do {
-                        try await Task.sleep(for: .seconds(3))
-                    } catch {
-                        break
-                    }
-                    guard !Task.isCancelled, let self, !self.isShuttingDown else { break }
-                    if !(self.status.loggedIn || self.isSettingsVisible) { break }
-                    await self.refreshStatusSilently()
-                }
-                self?.pollTask = nil
-            }
-        } else {
-            pollTask?.cancel()
-            pollTask = nil
+        guard visible, !isDemo, !isShuttingDown else { return }
+        Task { [weak self] in
+            await self?.ensureDaemonRunningIfNeeded()
         }
     }
 
@@ -449,7 +407,6 @@ final class MeshDaemonController {
         if !sanitized.loggedIn { resetServerSyncState() }
         reconcilePendingDaemonUpgrade(with: sanitized)
         updateSleepAssertion()
-        updatePollingLoop()
         updateSnapshotSyncLoop()
 
         if sanitized.loggedIn && (!wasLoggedIn || prevSignalConnected != sanitized.signalConnected || prevSelfID != sanitized.selfNodeId || prevPeerSig != nextPeerSig) {

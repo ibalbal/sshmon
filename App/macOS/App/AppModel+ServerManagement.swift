@@ -78,6 +78,8 @@ extension AppModel {
             routeKey = "connection"
         case .identities:
             routeKey = "identities"
+        case .trustedHostKeys:
+            routeKey = "trustedHostKeys"
         case .channels:
             routeKey = "channels"
         case .mesh:
@@ -110,6 +112,8 @@ extension AppModel {
                 settingsRoute = .connection
             case "identities":
                 settingsRoute = .identities
+            case "trustedHostKeys":
+                settingsRoute = .trustedHostKeys
             case "channels":
                 settingsRoute = .channels
             case "mesh":
@@ -186,6 +190,7 @@ extension AppModel {
         server rawServer: ServerDefinition,
         connect: Bool = false,
         password: PasswordSubmission? = nil,
+        passphrase: String? = nil,
         reveal: Bool = false,
         openTerminal: Bool = false
     ) {
@@ -203,7 +208,7 @@ extension AppModel {
         settingsPresentation.suppressAutoEditorAfterDelete = false
         let previous = states[server.id]?.server
         let requiresSessionReset = previous.map {
-            Self.connectionParametersChanged(from: $0, to: server) || password != nil
+            Self.connectionParametersChanged(from: $0, to: server) || password != nil || passphrase != nil
         } ?? false
         isUpdatingServers = true
         Task {
@@ -211,12 +216,13 @@ extension AppModel {
                 discardTerminal(for: server.id)
                 if let existing = connections[server.id] { await existing.shutdown() }
                 guard !isShuttingDown else { isUpdatingServers = false; return }
-                if let previous, !previous.hasSameAuthenticationTarget(as: server) {
+                if let previous, !previous.hasSameAuthenticationTarget(as: server)
+                    || previous.privateKeyBookmarkBase64 != server.privateKeyBookmarkBase64 {
                     if !isDemo {
                         do {
-                            try AirTTYCredentials.store.deletePassword(for: .server(server.id))
+                            try AirTTYCredentials.store.deleteSavedCredentials(for: .server(server.id))
                         } catch {
-                            credentialMessage = "无法清除旧服务器地址的密码：\(cleanLabel(error.localizedDescription))"
+                            credentialMessage = "无法清除旧服务器的凭据：\(cleanLabel(error.localizedDescription))"
                             states[server.id]?.isShuttingDown = false
                             isUpdatingServers = false
                             password?.discard()
@@ -225,6 +231,16 @@ extension AppModel {
                     }
                     pendingPasswords.discard(for: server.id)
                     pendingPasswordsRevision &+= 1
+                }
+            }
+            if let passphrase, !isDemo {
+                do {
+                    try AirTTYCredentials.store.save(passphrase: passphrase, for: .server(server.id))
+                } catch {
+                    credentialMessage = "无法保存私钥口令：\(cleanLabel(error.localizedDescription))"
+                    states[server.id]?.isShuttingDown = false
+                    isUpdatingServers = false
+                    return
                 }
             }
             if let password {
@@ -333,45 +349,6 @@ extension AppModel {
         }
     }
 
-    func resetHostTrust(for server: ServerDefinition) {
-        guard !isUpdatingServers, !isShuttingDown, let connection = connections[server.id] else { return }
-        discardTerminal(for: server.id)
-        isUpdatingServers = true
-        Task {
-            do {
-                let configuration = try maintenanceConfiguration(for: server, useSavedCredentials: false)
-                let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
-                credentialMessage = await connection.resetHostTrust(target: target).message
-            } catch {
-                credentialMessage = "无法重置主机指纹：\(cleanLabel(error.localizedDescription))"
-            }
-            isUpdatingServers = false
-        }
-    }
-
-    func resetJumpChannelHostTrust(_ channel: SSHJumpChannel) {
-        guard !isUpdatingServers, !isShuttingDown else { return }
-        isUpdatingServers = true
-        Task {
-            let attached = serversUsingJumpChannel(channel.id)
-            for server in attached {
-                discardTerminal(for: server.id)
-                await connections[server.id]?.shutdown()
-            }
-            guard !isShuttingDown else { isUpdatingServers = false; return }
-            for server in attached { states[server.id]?.isShuttingDown = false }
-            do {
-                let configuration = try jumpMaintenanceConfiguration(for: channel, useSavedCredentials: false, interactive: false)
-                let target = try configuration.connectionTarget { _ in AirTTYConnectionCredentials() }
-                try await requireConnectionService().trust.reset(target: target)
-                channelMessage = "已清除跳板「\(cleanLabel(channel.displayName))」的旧主机指纹记录，下次连接或测试时将提示重新核对。"
-            } catch {
-                channelMessage = "无法清除跳板指纹记录：\(cleanLabel(error.localizedDescription))"
-            }
-            isUpdatingServers = false
-        }
-    }
-
     func persist() {
         if !isDemo, let data = try? JSONEncoder().encode(servers) {
             defaults.set(data, forKey: "servers.v1")
@@ -433,9 +410,7 @@ extension AppModel {
             for server in attached { states[server.id]?.isShuttingDown = false }
             do {
                 if !isDemo {
-                    try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
-                        for: channel.configuration(useSavedCredentials: false)
-                    )
+                    try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .jump(channel.id))
                 }
                 channelMessage = "已删除“\(cleanLabel(channel.displayName))”保存的跳板凭据。下次连接需重新输入。"
             } catch {
@@ -459,9 +434,7 @@ extension AppModel {
         Task {
             do {
                 if !isDemo {
-                    try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
-                        for: channel.configuration(useSavedCredentials: false)
-                    )
+                    try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .jump(channel.id))
                 }
                 jumpChannels.removeAll { $0.id == channel.id }
                 persistJumpChannels()

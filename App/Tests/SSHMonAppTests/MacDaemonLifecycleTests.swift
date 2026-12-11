@@ -245,16 +245,12 @@ final class MacDaemonLifecycleTests: XCTestCase {
         )
         addTeardownBlock { @MainActor in await controller.shutdown() }
 
-        var notified: [MeshDaemonController.PendingDaemonUpgrade] = []
-        controller.onPendingDaemonUpgrade = { notified.append($0) }
-
         let ready = await controller.ensureDaemonRunningIfNeeded(silent: false)
         XCTAssertTrue(ready)
         XCTAssertEqual(ipc.shutdownCalls, 0, "Must not blindly kill daemon while activePTYCount > 0")
         XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 2)
         XCTAssertEqual(controller.pendingDaemonUpgrade?.reason, .incompatibleVersion)
         XCTAssertEqual(controller.pendingDaemonUpgrade?.deferredUntilIdle, false)
-        XCTAssertEqual(notified.count, 1)
 
         // Choose deferUntilIdle; while PTY count drops from 2 -> 1, still must not restart.
         await controller.handlePendingDaemonUpgrade(.deferUntilIdle)

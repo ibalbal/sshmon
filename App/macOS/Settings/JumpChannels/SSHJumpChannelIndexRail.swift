@@ -13,7 +13,7 @@ struct SSHJumpChannelIndexRail: View {
     let onSelect: (UUID) -> Void
     let onEdit: (SSHJumpChannel) -> Void
     let onProbe: (SSHJumpChannel) -> Void
-    let onResetHostTrust: (SSHJumpChannel) -> Void
+    let onOpenTrustList: () -> Void
     let onForgetCredentials: (SSHJumpChannel) -> Void
     let onDelete: (SSHJumpChannel) -> Void
     let onResetFilter: () -> Void
@@ -41,7 +41,7 @@ struct SSHJumpChannelIndexRail: View {
                                 onSelect: { onSelect(channel.id) },
                                 onEdit: { onEdit(channel) },
                                 onProbe: { onProbe(channel) },
-                                onResetHostTrust: { onResetHostTrust(channel) },
+                                onOpenTrustList: onOpenTrustList,
                                 onForgetCredentials: { onForgetCredentials(channel) },
                                 onDelete: { onDelete(channel) }
                             )
@@ -98,7 +98,7 @@ private struct SSHJumpChannelIndexRow: View {
     let onSelect: () -> Void
     let onEdit: () -> Void
     let onProbe: () -> Void
-    let onResetHostTrust: () -> Void
+    let onOpenTrustList: () -> Void
     let onForgetCredentials: () -> Void
     let onDelete: () -> Void
 
@@ -144,7 +144,7 @@ private struct SSHJumpChannelIndexRow: View {
             Button("编辑通道", action: onEdit)
             Button("探测连通性", action: onProbe).disabled(busy || probeState.isProbing)
             Divider()
-            Button("重置跳板主机指纹", action: onResetHostTrust).disabled(isDemo || busy)
+            Button("管理受信任主机指纹", action: onOpenTrustList).disabled(isDemo || busy)
             Button("清除保存的凭据", role: .destructive, action: onForgetCredentials).disabled(isDemo || busy)
             Divider()
             Button("删除此通道", role: .destructive, action: onDelete).disabled(busy || boundCount > 0)

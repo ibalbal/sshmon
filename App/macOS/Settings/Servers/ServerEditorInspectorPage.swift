@@ -7,7 +7,7 @@ struct ServerEditorInspectorPage<Connection: View>: View {
     let draft: ServerDefinition
     let busy: Bool
     let hasTypedPassword: Bool
-    let onRequestResetTrust: (ServerDefinition) -> Void
+    let onOpenTrustList: () -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
     @ViewBuilder var connection: Connection
@@ -30,11 +30,11 @@ struct ServerEditorInspectorPage<Connection: View>: View {
         case .security:
             VStack(alignment: .leading, spacing: 12) {
                 if model.hostKeyChanged && !draft.isPeerSelfHost {
-                    ServerHostKeyChangedBannerCard(draft: draft, busy: busy, onRequestResetTrust: onRequestResetTrust)
+                    ServerHostKeyChangedBannerCard(busy: busy, onOpenTrustList: onOpenTrustList)
                 }
                 ServerInspectorSecuritySection(
                     model: model, draft: draft, editingExisting: true, busy: busy, hasTypedPassword: hasTypedPassword,
-                    onRequestResetTrust: onRequestResetTrust, onRequestForgetCredentials: onRequestForgetCredentials,
+                    onOpenTrustList: onOpenTrustList, onRequestForgetCredentials: onRequestForgetCredentials,
                     onRequestDeleteServer: onRequestDeleteServer
                 )
             }

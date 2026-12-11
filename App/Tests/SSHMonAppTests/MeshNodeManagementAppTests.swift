@@ -11,7 +11,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
 
     func testInProcessMeshIPCClientDispatchesDeletePeerNodeAndApproveNode() async throws {
         let backend = NodeMgmtMockInProcessBackend()
-        let client = InProcessMeshIPCClient(backend: backend)
+        let client = InProcessMeshIPCClient(meshCall: backend.meshCall)
 
         let approved = try await client.approveNode(nodeID: "node-pending-1", approved: true, timeout: 10)
         XCTAssertEqual(backend.calls.last?.method, "POST")
@@ -412,7 +412,7 @@ private final class NodeMgmtStubMeshIPCClient: MeshIPCClientProtocol, @unchecked
     }
 }
 
-private final class NodeMgmtMockInProcessBackend: SSHInProcessCoreBackend, @unchecked Sendable {
+private final class NodeMgmtMockInProcessBackend: @unchecked Sendable {
     struct RecordedCall {
         var method: String
         var path: String
@@ -424,7 +424,6 @@ private final class NodeMgmtMockInProcessBackend: SSHInProcessCoreBackend, @unch
     private var _calls: [RecordedCall] = []
     var calls: [RecordedCall] { lock.withLock { _calls } }
 
-    func initialize(stateDirectory: String) throws {}
     func meshCall(requestJSON: String) -> String {
         if let data = requestJSON.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -444,10 +443,4 @@ private final class NodeMgmtMockInProcessBackend: SSHInProcessCoreBackend, @unch
         }
         return #"{"ok":true,"statusCode":200,"body":{"running":true,"loggedIn":true,"signalConnected":true,"selfNodeId":"node-inproc-mac","peers":[]}}"#
     }
-    func startCollector(requestJSON: String) -> Int64 { 0 }
-    func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{}"# }
-    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
-    func stopCollector(handle: Int64) {}
-    func execScript(requestJSON: String) -> String { #"{"ok":true}"# }
-    func openSFTPFD(requestJSON: String) throws -> Int32 { -1 }
 }

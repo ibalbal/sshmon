@@ -108,11 +108,7 @@ extension MeshDaemonController {
             reason: reason,
             deferredUntilIdle: alreadyDeferred
         )
-        let shouldNotify = (pendingDaemonUpgrade != next) && !alreadyDeferred
         pendingDaemonUpgrade = next
-        if shouldNotify {
-            onPendingDaemonUpgrade?(next)
-        }
         if !silent && !alreadyDeferred {
             setBanner(
                 "检测到新版后台守护进程，当前有 \(activePTYCount) 个活跃会话；可立即重启或等待空闲后自动升级。",

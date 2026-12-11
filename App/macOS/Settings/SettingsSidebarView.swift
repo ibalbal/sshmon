@@ -37,6 +37,16 @@ struct SettingsSidebarView: View {
                     onSelectRoute(.identities)
                 }
 
+                sidebarRow(
+                    symbol: "checkmark.shield",
+                    title: "受信任主机指纹",
+                    count: nil,
+                    selected: model.settingsRoute == .trustedHostKeys,
+                    hasAlert: false
+                ) {
+                    onSelectRoute(.trustedHostKeys)
+                }
+
                 let channelsActive = model.settingsRoute == .channels
                 sidebarRow(
                     symbol: "point.3.connected.trianglepath.dotted",

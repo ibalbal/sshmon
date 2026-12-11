@@ -8,7 +8,7 @@ struct ServerInspectorSecuritySection: View {
     let busy: Bool
     let hasTypedPassword: Bool
     var password: String = ""
-    let onRequestResetTrust: (ServerDefinition) -> Void
+    let onOpenTrustList: () -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
 
@@ -34,9 +34,9 @@ struct ServerInspectorSecuritySection: View {
 
                     SettingsCardDivider()
 
-                    SettingsInspectorRow("主机指纹信任记录", subtitle: "重装系统后移除旧密钥") {
-                        Button("重置信任的主机指纹…") {
-                            onRequestResetTrust(draft)
+                    SettingsInspectorRow("主机指纹信任记录", subtitle: "查看并管理已保存的主机密钥") {
+                        Button("管理受信任主机指纹…") {
+                            onOpenTrustList()
                         }
                         .controlSize(.small)
                         .fixedSize()
@@ -94,9 +94,8 @@ struct ServerInspectorSecuritySection: View {
 }
 
 struct ServerHostKeyChangedBannerCard: View {
-    let draft: ServerDefinition
     let busy: Bool
-    let onRequestResetTrust: (ServerDefinition) -> Void
+    let onOpenTrustList: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -116,7 +115,7 @@ struct ServerHostKeyChangedBannerCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer(minLength: 0)
-                Button("清除旧指纹并重新核对…", role: .destructive) { onRequestResetTrust(draft) }
+                Button("管理受信任主机指纹…") { onOpenTrustList() }
                     .controlSize(.small).fixedSize().disabled(busy)
             }
         }

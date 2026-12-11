@@ -152,7 +152,7 @@ enum SSHMonCLIRenderer {
             capture(editorPreview(SSHIdentityEditorSheet(model: model, onClose: {})),
                     name: "12-create-identity-\(suffix)", scheme: scheme)
             model.settingsRoute = .channels
-            capture(editorPreview(SSHJumpChannelEditorSheet(model: model, onClose: {})),
+            capture(editorPreview(SSHJumpChannelEditorSheet(model: model, onClose: {}, onOpenTrustList: {})),
                     name: "13-create-jump-\(suffix)", scheme: scheme)
         }
 

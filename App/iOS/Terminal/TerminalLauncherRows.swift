@@ -73,7 +73,9 @@ struct TerminalActiveSessionRow: View {
         case .connecting: return "连接中"
         case .reconnecting: return "正在重连"
         case .daemonRestarting: return "连接服务重启中"
-        case .exited(let code): return "已断开（退出码 \(code)）"
+        case .exited(let code):
+            return code.map { String(localized: "会话已结束（退出码 \($0)）") }
+                ?? String(localized: "会话已结束（退出码未知）")
         case .failed: return "连接已断开"
         }
     }

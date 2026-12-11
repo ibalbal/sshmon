@@ -12,7 +12,7 @@ public final class MobileTerminalSessionController: Identifiable {
         case reconnecting(Date)
         case daemonRestarting(Date)
         case connected
-        case exited(Int)
+        case exited(Int?)
         case failed(String)
     }
 
@@ -301,7 +301,7 @@ public final class MobileTerminalSessionController: Identifiable {
             if let error {
                 setPhase(.failed(error.localizedDescription))
             } else {
-                setPhase(.exited(Int(exitCode ?? 0)))
+                setPhase(.exited(exitCode.map(Int.init)))
             }
         case .output:
             break

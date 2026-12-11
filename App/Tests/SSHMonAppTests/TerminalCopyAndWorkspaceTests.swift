@@ -249,23 +249,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
     }
 
     @MainActor
-    func testInteractiveSSHKeepAliveSeparationAndActivityAssertion() {
-        let config = SSHConnectionConfiguration(
-            identifier: UUID().uuidString,
-            host: "192.168.10.2",
-            username: "deploy",
-            port: 22
-        )
-        let monitorArgs = SSHArguments.monitorMaster(config, controlPath: "/tmp/mon.sock")
-        let interactiveArgs = SSHArguments.interactiveMaster(config, controlPath: "/tmp/term.sock")
-
-        XCTAssertTrue(monitorArgs.contains("ServerAliveInterval=15"))
-        XCTAssertTrue(monitorArgs.contains("ServerAliveCountMax=2"))
-
-        XCTAssertTrue(interactiveArgs.contains("ServerAliveInterval=20"))
-        XCTAssertTrue(interactiveArgs.contains("ServerAliveCountMax=15"))
-        XCTAssertTrue(interactiveArgs.contains("TCPKeepAlive=yes"))
-
+    func testInteractiveTerminalActivityAssertion() {
         let probeID = UUID()
         TerminalActivityAssertion.shared.setActive(probeID, active: true)
         XCTAssertTrue(TerminalActivityAssertion.shared.isActive)

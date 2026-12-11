@@ -98,7 +98,7 @@ extension MeshDaemonController {
         }
         #if SSHMON_MAS
         if !silent {
-            setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true, source: .daemonLifecycle)
+            setBanner(AppLanguageStore.shared.tr("连接服务不可用"), isError: true, source: .daemonLifecycle)
         }
         return false
         #else
@@ -375,7 +375,7 @@ extension MeshDaemonController {
         }
     }
 
-    /// Detaches UI polling/assertions by default (`stopBackgroundDaemon == false`) so
+    /// Detaches UI observers and assertions by default (`stopBackgroundDaemon == false`) so
     /// `airtty-netd` and managed PTYs survive GUI quit. Pass `true` (e.g. `⌥⌘Q`) to
     /// send `SIGTERM` to the background daemon.
     func shutdown(stopBackgroundDaemon: Bool = false) async {
@@ -383,8 +383,6 @@ extension MeshDaemonController {
         isShuttingDown = true
         stopObservingDaemonLink()
         cancelTOTPChallenge()
-        pollTask?.cancel()
-        pollTask = nil
         inFlightLifecycleTask?.cancel()
         cancelSnapshotSyncTasks()
         releaseSleepAssertion()

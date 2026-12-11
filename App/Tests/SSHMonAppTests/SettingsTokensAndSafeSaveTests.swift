@@ -390,7 +390,7 @@ final class SettingsTokensAndSafeSaveTests: XCTestCase {
                 embeddedInSystemSheet: true,
                 onClose: {},
                 onSaved: {},
-                onRequestResetTrust: { _ in },
+                onOpenTrustList: {},
                 onRequestForgetCredentials: { _ in },
                 onRequestDeleteServer: { _ in }
             )

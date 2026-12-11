@@ -10,13 +10,12 @@ struct SettingsView: View {
     }
 
     private enum PendingConfirmation {
-        case delete(ServerDefinition), forgetCredentials(ServerDefinition), resetHostTrust(ServerDefinition)
+        case delete(ServerDefinition), forgetCredentials(ServerDefinition)
 
         var title: String {
             switch self {
             case .delete(let s): "删除服务器「\(cleanLabel(s.displayName))」？"
             case .forgetCredentials: "清除此连接保存的凭据？"
-            case .resetHostTrust: "清除旧主机指纹并重新核对？"
             }
         }
 
@@ -24,7 +23,6 @@ struct SettingsView: View {
             switch self {
             case .delete: "删除"
             case .forgetCredentials: "清除"
-            case .resetHostTrust: "清除旧指纹"
             }
         }
 
@@ -32,7 +30,6 @@ struct SettingsView: View {
             switch self {
             case .delete: "将断开当前会话，并永久移除该服务器配置、钥匙串凭据与本地脱敏监控快照。"
             case .forgetCredentials: "将断开此连接并删除 App 为它保存的钥匙串凭据。下次连接需要重新认证。"
-            case .resetHostTrust: "仅在你确认服务器已重装系统或正常更换了 SSH 主机密钥时执行。清除后下次连接会弹出新 SHA256 指纹供你核对确认。"
             }
         }
     }
@@ -72,6 +69,7 @@ struct SettingsView: View {
         switch route {
         case .connection, .hostPanel: pane = lang.tr("服务器")
         case .identities: pane = lang.tr("身份凭证")
+        case .trustedHostKeys: pane = lang.tr("受信任主机指纹")
         case .channels: pane = lang.tr("跳板通道")
         case .mesh: pane = lang.tr("组网与协作")
         case .global:
@@ -205,6 +203,8 @@ struct SettingsView: View {
     private var detailStage: some View {
         switch model.settingsRoute {
         case .identities: SSHIdentitiesView(model: model)
+        case .trustedHostKeys:
+            AirTTYTrustedHostKeysView(resolveService: { try model.requireConnectionService().trust })
         case .mesh: MeshNetworkView(model: model, mesh: model.meshController)
         case .channels: SSHJumpChannelsView(model: model)
         case .global: GlobalSettingsView(model: model)
@@ -214,7 +214,7 @@ struct SettingsView: View {
                 onImportSSHConfig: { activeSheet = .sshConfigImport },
                 onEditServer: openServerEditor,
                 onReviewHostKey: { id in connectionSubTab = .auth; openServerEditor(id) },
-                onRequestResetTrust: { s in model.selectServer(s.id); pendingConfirmation = .resetHostTrust(s) },
+                onOpenTrustList: openTrustList,
                 onRequestForgetCredentials: { s in model.selectServer(s.id); pendingConfirmation = .forgetCredentials(s) },
                 onRequestDeleteServer: { pendingConfirmation = .delete($0) }
             )
@@ -247,7 +247,7 @@ struct SettingsView: View {
                     model.settingsPresentation.presentAddServer = false
                     activeSheet = nil
                 },
-                onRequestResetTrust: { pendingConfirmation = .resetHostTrust($0) },
+                onOpenTrustList: openTrustList,
                 onRequestForgetCredentials: { pendingConfirmation = .forgetCredentials($0) },
                 onRequestDeleteServer: { pendingConfirmation = .delete($0) }
             )
@@ -287,10 +287,13 @@ struct SettingsView: View {
                 model.delete(server: target)
             case .forgetCredentials(let target):
                 model.forgetCredentials?(target)
-            case .resetHostTrust(let target):
-                model.resetHostTrust(for: target)
             }
         }
+    }
+
+    private func openTrustList() {
+        dismissForNavigation()
+        model.settingsRoute = .trustedHostKeys
     }
 
     private func handleSheetDismiss() {

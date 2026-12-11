@@ -116,7 +116,7 @@ struct SSHJumpChannelEditorFooterBar: View {
     let busy: Bool
     let boundCount: Int
     let validation: String?
-    let onResetTrust: () -> Void
+    let onOpenTrustList: () -> Void
     let onForgetCredentials: () -> Void
     let onDelete: () -> Void
     let onTest: () -> Void
@@ -131,7 +131,7 @@ struct SSHJumpChannelEditorFooterBar: View {
             SettingsFooterBar {
                 if existing {
                     Menu {
-                        Button("重置跳板主机指纹…", action: onResetTrust).disabled(isDemo)
+                        Button("管理受信任主机指纹…", action: onOpenTrustList).disabled(isDemo)
                         Button("清除保存的凭据…", role: .destructive, action: onForgetCredentials).disabled(isDemo)
                         Divider()
                         Button("删除此通道…", role: .destructive, action: onDelete).disabled(boundCount > 0)

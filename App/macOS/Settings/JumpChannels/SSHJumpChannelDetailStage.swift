@@ -14,7 +14,7 @@ struct SSHJumpChannelDetailStage: View {
     let busy: Bool
     let onProbe: () -> Void
     let onEdit: () -> Void
-    let onResetHostTrust: () -> Void
+    let onOpenTrustList: () -> Void
     let onForgetCredentials: () -> Void
     let onDelete: () -> Void
     let onOpenIdentities: () -> Void
@@ -278,7 +278,7 @@ struct SSHJumpChannelDetailStage: View {
 
     private var overflowMenuButton: some View {
         Menu {
-            Button("重置跳板主机指纹…", action: onResetHostTrust).disabled(isDemo || busy)
+            Button("管理受信任主机指纹…", action: onOpenTrustList).disabled(isDemo || busy)
             Button("清除保存的凭据…", role: .destructive, action: onForgetCredentials).disabled(isDemo || busy)
             Divider()
             Button("删除此通道…", role: .destructive, action: onDelete).disabled(busy || !downstreamHosts.isEmpty)

@@ -262,7 +262,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         )
         let statusBodyJSON = String(decoding: try MeshJSON.makeEncoder().encode(expectedStatus), as: UTF8.self)
         let mock = MockMeshControlBackend(statusBodyJSON: statusBodyJSON)
-        let client = InProcessMeshIPCClient(backend: mock)
+        let client = InProcessMeshIPCClient(meshCall: mock.meshCall)
 
         let decoded = try await client.status(timeout: 5)
         XCTAssertTrue(decoded.running && decoded.loggedIn && decoded.signalConnected)
@@ -292,7 +292,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
         do {
             _ = try await InProcessMeshIPCClient { _ in
-                throw InProcessSSHError.bridgeError("Mesh response missing")
+                throw NSError(domain: "MeshFixture", code: 1, userInfo: [NSLocalizedDescriptionKey: "Mesh response missing"])
             }.status(timeout: 2)
             XCTFail("Expected the bridge failure to reach the Mesh caller")
         } catch let MeshIPCError.apiError(statusCode, message) {
@@ -431,8 +431,6 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         #if !SSHMON_MAS
         XCTAssertFalse(model.meshController.usesInProcessEngine,
                        "Direct Developer ID build must use external non-sandboxed sshmon-netd so allowHostPTY works")
-        XCTAssertFalse(SSHInProcessCoreRegistry.shared.isAvailable,
-                       "Direct build must not auto-bootstrap sandboxed MacInProcessCoreBridge into global registry")
         #endif
 
         // Defense-in-depth: if an engine ever strips allowHostPTY back to false, surface an error banner.
@@ -443,7 +441,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             autoLaunchDaemon: false,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("state", isDirectory: true),
-            ipcClient: InProcessMeshIPCClient(backend: restrictedBackend),
+            ipcClient: InProcessMeshIPCClient(meshCall: restrictedBackend.meshCall),
             defaults: suiteDefaults,
             ownerAuthenticator: { _ in true }
         )
@@ -458,15 +456,10 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     }
 }
 
-extension InProcessMeshIPCClient {
-    init(backend: any SSHInProcessCoreBackend) {
-        self.init(meshCall: backend.meshCall)
-    }
-}
 
 private struct RecordedMeshControlCall: Equatable, Sendable { let action, method, path: String }
 
-private final class MockMeshControlBackend: SSHInProcessCoreBackend, @unchecked Sendable {
+private final class MockMeshControlBackend: @unchecked Sendable {
     private let lock = NSLock()
     private let statusBodyJSON: String
     private var calls: [RecordedMeshControlCall] = []
@@ -477,7 +470,6 @@ private final class MockMeshControlBackend: SSHInProcessCoreBackend, @unchecked 
         get { lock.withLock { _overrideResponse } }
         set { lock.withLock { _overrideResponse = newValue } }
     }
-    func initialize(stateDirectory: String) throws {}
     func meshCall(requestJSON: String) -> String {
         let obj = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
         let call = RecordedMeshControlCall(action: obj["action"] as? String ?? "", method: obj["method"] as? String ?? "", path: obj["path"] as? String ?? "")
@@ -485,10 +477,4 @@ private final class MockMeshControlBackend: SSHInProcessCoreBackend, @unchecked 
         let env = InProcessMeshControlResponse(ok: (200..<300).contains(code), statusCode: code, body: body, error: "")
         return String(decoding: (try? MeshJSON.makeEncoder().encode(env)) ?? Data("{}".utf8), as: UTF8.self)
     }
-    func startCollector(requestJSON: String) -> Int64 { 0 }
-    func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{"state":"stopped"}"# }
-    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { false }
-    func stopCollector(handle: Int64) {}
-    func execScript(requestJSON: String) -> String { #"{"ok":false,"error":"unused"}"# }
-    func openSFTPFD(requestJSON: String) throws -> Int32 { throw InProcessSSHError.bridgeError("unused") }
 }

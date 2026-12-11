@@ -266,7 +266,8 @@ struct TerminalSessionPage: View {
         case .failed(let message):
             disconnectedBanner(message)
         case .exited(let code):
-            disconnectedBanner(String(localized: "会话已结束（退出码 \(code)）"))
+            disconnectedBanner(code.map { String(localized: "会话已结束（退出码 \($0)）") }
+                ?? String(localized: "会话已结束（退出码未知）"))
         case .connecting, .connected:
             EmptyView()
         }

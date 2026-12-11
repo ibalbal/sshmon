@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Darwin
 import Foundation
 import MetalKit
@@ -71,13 +72,6 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
             let engineRaw = (env["AIRTTY_BENCH_SSH_ENGINE"] ?? "native").lowercased()
             let enginePreference: AirTTYEnginePreference = engineRaw == "openssh" ? .openssh : .sshcore
 
-            let knownHostsRestore = try installTemporaryKnownHostIfNeeded(
-                host: host,
-                port: port,
-                hostKeyPubPath: hostKeyPub
-            )
-            defer { knownHostsRestore() }
-
             let server = ServerDefinition(
                 name: "bench-\(host)",
                 host: host,
@@ -89,6 +83,9 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 connectionTimeoutSeconds: 15,
                 enginePreference: enginePreference
             )
+            if !hostKeyPub.isEmpty {
+                try await trustBenchmarkHost(server, publicKeyPath: hostKeyPub)
+            }
             let (sshRes, sshFallback, sshFPS) = try await runSuite(
                 kind: .ssh(server: server, engineLabel: enginePreference.rawValue),
                 payloadPath: sshPayload50Path,
@@ -333,35 +330,50 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
         )
     }
 
-    // MARK: - Known Hosts Helper (ephemeral loopback only)
-
-    private func installTemporaryKnownHostIfNeeded(host: String, port: Int, hostKeyPubPath: String) throws -> () -> Void {
-        guard !hostKeyPubPath.isEmpty, FileManager.default.fileExists(atPath: hostKeyPubPath) else {
-            return {}
-        }
-        let pubRaw = try String(contentsOfFile: hostKeyPubPath, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = pubRaw.split(separator: " ")
-        guard parts.count >= 2 else { return {} }
-        let hostToken = port == 22 ? host : "[\(host)]:\(port)"
-        let entry = "\(hostToken) \(parts[0]) \(parts[1])\n"
-
-        let url = SSHKnownHostsStore.defaultKnownHostsURL
-        SSHKnownHostsStore.ensurePrepared(at: url)
-        let existed = FileManager.default.fileExists(atPath: url.path)
-        let originalData = try? Data(contentsOf: url)
-        var updated = originalData.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        if !updated.isEmpty && !updated.hasSuffix("\n") { updated.append("\n") }
-        updated.append(entry)
-        try updated.write(to: url, atomically: true, encoding: .utf8)
-
-        return {
-            if existed, let originalData {
-                try? originalData.write(to: url, options: .atomic)
-            } else {
-                try? FileManager.default.removeItem(at: url)
+    @MainActor
+    private func trustBenchmarkHost(_ server: ServerDefinition, publicKeyPath: String) async throws {
+        let publicKey = try String(contentsOfFile: publicKeyPath, encoding: .utf8)
+        let fields = publicKey.split(whereSeparator: \.isWhitespace)
+        let blob = try XCTUnwrap(fields.dropFirst().first.flatMap { Data(base64Encoded: String($0)) })
+        let digest = Data(SHA256.hash(data: blob)).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let fingerprint = "SHA256:" + digest
+        let service = connectionService
+        let target = try server.sshConfiguration().connectionTarget { AirTTYConnectionCredentials.forEngineInspection($0) }
+        let entriesBefore = Set(try await service.trust.list().map(\.id))
+        addTeardownBlock {
+            for entry in try await service.trust.list()
+            where entry.source == .app && !entry.hashed && entry.host == server.host &&
+                entry.port == server.port && entry.fingerprintSHA256 == fingerprint &&
+                !entriesBefore.contains(entry.id) {
+                try await service.trust.remove(id: entry.id)
             }
         }
+        let sessionID = UUID().uuidString
+        let updates = await service.events.updates()
+        let report = try await withThrowingTaskGroup(of: AirTTYProbeReport?.self) { group in
+            group.addTask {
+                try await service.test(
+                    target, sessionID: sessionID, timeoutSeconds: 15,
+                    interactive: true, requestContext: .init(source: .foreground)
+                )
+            }
+            group.addTask {
+                for await state in updates {
+                    guard let prompt = state.prompts.values.first(where: {
+                        $0.sessionID == sessionID && $0.requiresAnswer
+                    }) else { continue }
+                    let accept = prompt.kind == .hostKeyUnknown && prompt.fingerprint == fingerprint
+                    try await service.respond(promptID: prompt.id, .init(accepted: accept))
+                    return nil
+                }
+                return nil
+            }
+            defer { group.cancelAll() }
+            for try await report in group {
+                if let report { return report }
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        if !report.ok { throw NSError(domain: "AirTTYBench", code: 4, userInfo: [NSLocalizedDescriptionKey: report.error]) }
     }
-
 }

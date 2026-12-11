@@ -22,7 +22,6 @@ final class HostState {
     @ObservationIgnored var jumpHostProvider: (() -> SSHJumpChannel?)?
     @ObservationIgnored var showHost: ((UUID) -> Void)?
     @ObservationIgnored var isDetailVisible = false
-    @ObservationIgnored var resetHostTrust: (() -> Void)?
     @ObservationIgnored var snapshotDidChange: ((UUID, LinuxMetricsSnapshot) -> Void)?
     @ObservationIgnored var connectionStateDidChange: ((UUID) -> Void)?
     @ObservationIgnored var connectionAttemptDidBegin: (() -> Void)?

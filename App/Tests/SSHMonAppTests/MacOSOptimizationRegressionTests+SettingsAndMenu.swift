@@ -7,17 +7,17 @@ import XCTest
 
 extension MacOSOptimizationRegressionTests {
 
-    // MARK: - 4. Settings Window Close Stops Mesh Poll, StatusBar Alert Lag & Main Menu Shortcuts
+    // MARK: - Settings Window, Status Bar Alerts & Main Menu Shortcuts
 
     @MainActor
-    func testClosingSettingsWindowStopsMeshBackgroundPollingAndReopenRestoresIt() async throws {
+    func testClosingAndReopeningSettingsTracksMeshVisibility() async throws {
         _ = NSApplication.shared
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-settings-poll-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            .appendingPathComponent("sm-settings-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
-        let suiteName = "com.sshmon.tests.settings.poll.\(UUID().uuidString)"
+        let suiteName = "com.sshmon.tests.settings.\(UUID().uuidString)"
         let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { testDefaults.removePersistentDomain(forName: suiteName) }
 
@@ -41,31 +41,19 @@ extension MacOSOptimizationRegressionTests {
         delegate.configureForTesting(model: model, observeStatusBar: true)
 
         XCTAssertFalse(model.meshController.isSettingsVisible)
-        XCTAssertFalse(model.meshController.isPollingActive)
         XCTAssertNil(delegate.statusBarStaleTimer, "Stale timer must not run when zero hosts are monitoring")
 
         model.settingsRoute = .mesh
         delegate.openSettings()
-        for _ in 0..<30 {
-            if model.meshController.isPollingActive { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
         XCTAssertTrue(model.meshController.isSettingsVisible)
-        XCTAssertTrue(model.meshController.isPollingActive)
 
         let settingsWin = try XCTUnwrap(delegate.settingsWindow)
         XCTAssertFalse(settingsWin.isReleasedWhenClosed)
         settingsWin.close()
         XCTAssertFalse(model.meshController.isSettingsVisible)
-        XCTAssertFalse(model.meshController.isPollingActive)
 
         delegate.openSettings()
-        for _ in 0..<30 {
-            if model.meshController.isPollingActive { break }
-            try await Task.sleep(for: .milliseconds(15))
-        }
         XCTAssertTrue(model.meshController.isSettingsVisible)
-        XCTAssertTrue(model.meshController.isPollingActive)
         settingsWin.close()
         XCTAssertFalse(model.meshController.isSettingsVisible)
 

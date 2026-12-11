@@ -25,7 +25,6 @@ struct SSHJumpChannelsView: View {
     @State private var editorPresented = false
     @State private var deleting: SSHJumpChannel?
     @State private var forgettingCredentials: SSHJumpChannel?
-    @State private var resettingHostTrust: SSHJumpChannel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(model: AppModel) {
@@ -81,7 +80,7 @@ struct SSHJumpChannelsView: View {
                     },
                     onRequestDelete: { deleting = $0 },
                     onRequestForgetCredentials: { forgettingCredentials = $0 },
-                    onRequestResetTrust: { resettingHostTrust = $0 }
+                    onOpenTrustList: { model.settingsRoute = .trustedHostKeys }
                 )
                 .transition(.opacity)
             }
@@ -124,15 +123,6 @@ struct SSHJumpChannelsView: View {
         } message: {
             Text("将断开关联会话并删除钥匙串中此跳板的独立密码或口令，通道配置与服务器绑定关系保留。")
         }
-        .alert("重置此跳板的主机指纹？", isPresented: Binding(get: { resettingHostTrust != nil }, set: { if !$0 { resettingHostTrust = nil } })) {
-            Button("取消", role: .cancel) { resettingHostTrust = nil }
-            Button("清除旧指纹", role: .destructive) {
-                if let value = resettingHostTrust { model.resetJumpChannelHostTrust(value) }
-                resettingHostTrust = nil
-            }
-        } message: {
-            Text("仅在跳板机重装或正常更换 SSH 主机密钥后使用。下次连接将重新提示核对 SHA256 指纹。")
-        }
     }
 
     private var masterDetailCanvas: some View {
@@ -154,7 +144,7 @@ struct SSHJumpChannelsView: View {
                     busy: busy, isDemo: model.isDemo, probeState: { model.probeState(forJumpChannel: $0) },
                     boundCount: { model.channelUseCount($0) }, onSelect: { selectedChannelID = $0; showingDetail = true },
                     onEdit: openEditSheet, onProbe: { model.triggerBackgroundJumpProbe($0) },
-                    onResetHostTrust: { resettingHostTrust = $0 }, onForgetCredentials: { forgettingCredentials = $0 },
+                    onOpenTrustList: { model.settingsRoute = .trustedHostKeys }, onForgetCredentials: { forgettingCredentials = $0 },
                     onDelete: { deleting = $0 }, onResetFilter: resetFilters
                 )
             } detail: {
@@ -179,7 +169,7 @@ struct SSHJumpChannelsView: View {
                     busy: busy,
                     onProbe: { model.triggerBackgroundJumpProbe(channel) },
                     onEdit: { openEditSheet(for: channel) },
-                    onResetHostTrust: { resettingHostTrust = channel },
+                    onOpenTrustList: { model.settingsRoute = .trustedHostKeys },
                     onForgetCredentials: { forgettingCredentials = channel },
                     onDelete: { deleting = channel },
                     onOpenIdentities: {

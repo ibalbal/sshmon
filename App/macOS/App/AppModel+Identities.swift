@@ -239,16 +239,19 @@ extension AppModel {
     func saveManualJumpChannelSecrets(for channel: SSHJumpChannel, password: String?, passphrase: String?) throws {
         guard !isDemo else { return }
         let store = AirTTYCredentials.store
-        if channel.identityID == nil, channel.authentication == .privateKey,
-           let passphrase, !passphrase.isEmpty {
-            try store.saveConfigurationPassphrase(passphrase, for: channel.configuration())
+        let reference = AirTTYCredentialRef.jump(channel.id)
+        if let saved = jumpChannels.first(where: { $0.id == channel.id }),
+           !saved.hasSameAuthenticationTarget(as: channel)
+            || saved.identityFile != channel.identityFile
+            || saved.privateKeyBookmarkBase64 != channel.privateKeyBookmarkBase64 {
+            try store.deleteSavedCredentials(for: reference)
         }
-        if channel.identityID == nil, channel.authentication == .password,
-           let password, !password.isEmpty {
-            try store.save(password: password, for: .jump(channel.id))
-        } else if let saved = jumpChannels.first(where: { $0.id == channel.id }),
-                  !saved.hasSameAuthenticationTarget(as: channel) {
-            try store.deletePassword(for: .jump(channel.id))
+        guard channel.identityID == nil else { return }
+        if channel.authentication == .privateKey, let passphrase, !passphrase.isEmpty {
+            try store.save(passphrase: passphrase, for: reference)
+        }
+        if channel.authentication == .password, let password, !password.isEmpty {
+            try store.save(password: password, for: reference)
         }
     }
 

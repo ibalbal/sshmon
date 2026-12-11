@@ -2,69 +2,24 @@ import SSHMonCore
 import SwiftUI
 
 struct TrustedHostKeysSubpage: View {
-    private enum ResetSelection {
-        case server(ServerDefinition)
-        case jump(SSHJumpChannel)
-
-        var name: String {
-            switch self {
-            case .server(let server): server.displayName
-            case .jump(let jump): jump.displayName
-            }
-        }
-    }
-
     @Environment(AuthStore.self) private var authStore
-    @Environment(FleetStore.self) private var fleetStore
-    @State private var pendingReset: ResetSelection?
-    @State private var resetStatus: String?
-    @State private var resetError: String?
-    @State private var isResetting = false
-
-    private var sshServers: [ServerDefinition] { fleetStore.localServers.filter { !$0.isPeerSelfHost } }
+    @State private var selection: AirTTYTrustEntry?
+    @State private var removalError: String?
+    @State private var isRemoving = false
 
     var body: some View {
         List {
-            Section {
-                if let error = authStore.trustedHostKeysError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                }
-                if authStore.trustedHostKeys.isEmpty && authStore.trustedHostKeysError == nil {
-                    ContentUnavailableView("暂无受信任主机指纹", systemImage: "key.viewfinder")
-                }
-                ForEach(Array(authStore.trustedHostKeys.enumerated()), id: \.offset) { _, entry in
-                    trustRow(entry)
-                }
-            } header: {
-                Text("已保存的指纹")
+            if let error = removalError ?? authStore.trustedHostKeysError {
+                Label(error, systemImage: "exclamationmark.triangle")
             }
-
-            if !sshServers.isEmpty || !fleetStore.jumpChannels.isEmpty {
-                Section {
-                    Menu("选择主机或跳板") {
-                        ForEach(sshServers) { server in
-                            Button(server.displayName) { pendingReset = .server(server) }
-                        }
-                        if !sshServers.isEmpty && !fleetStore.jumpChannels.isEmpty { Divider() }
-                        ForEach(fleetStore.jumpChannels) { jump in
-                            Button(jump.displayName) { pendingReset = .jump(jump) }
-                        }
-                    }
-                    .disabled(isResetting)
-
-                    if isResetting {
-                        ProgressView("正在重置指纹…")
-                    } else if let resetStatus {
-                        Label(resetStatus, systemImage: "checkmark.circle")
-                    }
-                    if let resetError {
-                        Label(resetError, systemImage: "exclamationmark.triangle")
-                    }
-                } header: {
-                    Text("重置主机指纹")
-                } footer: {
-                    Text("通过保存的主机或跳板配置重置对应的指纹。")
-                }
+            if authStore.trustedHostKeys.isEmpty && authStore.trustedHostKeysError == nil {
+                ContentUnavailableView("暂无受信任主机指纹", systemImage: "key.viewfinder")
+            }
+            if isRemoving {
+                ProgressView("正在删除指纹…")
+            }
+            ForEach(authStore.trustedHostKeys) { entry in
+                trustRow(entry)
             }
         }
         .listStyle(.insetGrouped)
@@ -74,69 +29,84 @@ struct TrustedHostKeysSubpage: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
+                    removalError = nil
                     Task { await authStore.refreshTrustedHostKeys() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
                 .accessibilityLabel("刷新指纹列表")
+                .disabled(isRemoving)
             }
         }
         .confirmationDialog(
-            "确认重置此主机指纹？",
+            "删除此指纹？",
             isPresented: Binding(
-                get: { pendingReset != nil },
-                set: { if !$0 { pendingReset = nil } }
+                get: { selection != nil },
+                set: { if !$0 { selection = nil } }
             ),
             titleVisibility: .visible,
-            presenting: pendingReset
-        ) { selection in
-            Button("清除「\(selection.name)」历史指纹", role: .destructive) {
-                pendingReset = nil
-                reset(selection)
-            }
-            Button("取消", role: .cancel) { pendingReset = nil }
+            presenting: selection
+        ) { entry in
+            Button("删除指纹", role: .destructive) { remove(entry.id) }
+            Button("取消", role: .cancel) { selection = nil }
+        } message: { _ in
+            Text("此指纹将从 AirTTY 的信任列表移除。")
         }
     }
 
     private func trustRow(_ entry: AirTTYTrustEntry) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(entry.host) · \(entry.port) · \(entry.algorithm)")
-                .font(MobileType.subheadlineStrong)
+        VStack(alignment: .leading, spacing: 6) {
+            if entry.hashed {
+                Text("哈希主机名")
+                    .font(MobileType.subheadlineStrong)
+            } else {
+                Text("\(entry.host) · \(entry.port)")
+                    .font(MobileType.subheadlineStrong)
+            }
             if let scope = entry.scope, !scope.isEmpty {
                 Text(scope)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
+            Text(entry.algorithm)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
             Text(entry.fingerprintSHA256)
                 .font(MobileType.monoCaption)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+            Button(role: .destructive) {
+                selection = entry
+            } label: {
+                Text("删除指纹")
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .disabled(entry.hashed || entry.source == .user || isRemoving)
+            Group {
+                if entry.hashed {
+                    Text("哈希主机名条目为只读。")
+                } else if entry.source == .user {
+                    Text("此指纹来自 ~/.ssh/known_hosts，为只读。")
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
 
-    private func reset(_ selection: ResetSelection) {
-        isResetting = true
-        resetStatus = nil
-        resetError = nil
+    private func remove(_ id: String) {
+        selection = nil
+        isRemoving = true
+        removalError = nil
         Task {
-            defer { isResetting = false }
+            defer { isRemoving = false }
             do {
-                let target: AirTTYTarget
-                switch selection {
-                case .server(let server):
-                    target = try fleetStore.connectionTarget(
-                        for: server, credentials: AirTTYConnectionCredentials(), includeJumpCredentials: false
-                    )
-                case .jump(let jump):
-                    target = try fleetStore.connectionTarget(
-                        for: jump, credentials: AirTTYConnectionCredentials(), includeJumpCredentials: false
-                    )
-                }
-                try await authStore.resetHostTrust(target: target)
-                resetStatus = String(localized: "已重置「\(selection.name)」的主机指纹。")
+                try await authStore.removeTrustedHostKey(id: id)
             } catch {
-                resetError = error.localizedDescription
+                removalError = error.localizedDescription
             }
         }
     }

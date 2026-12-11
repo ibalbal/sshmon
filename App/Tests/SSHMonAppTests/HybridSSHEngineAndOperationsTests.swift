@@ -118,7 +118,7 @@ final class HybridSSHEngineAndOperationsTests: XCTestCase {
         )
         XCTAssertEqual(nativeConfig.enginePreference, .sshcore)
         XCTAssertEqual(nativeConfig.portForwards, [forward])
-        XCTAssertEqual(nativeConfig.jumpHost, jump)
+        XCTAssertEqual(nativeConfig.jumpChain, [jump])
         XCTAssertEqual(nativeConfig.netdURL, netdURL)
         XCTAssertEqual(nativeConfig.meshControlSocket, "/tmp/mesh.sock")
 

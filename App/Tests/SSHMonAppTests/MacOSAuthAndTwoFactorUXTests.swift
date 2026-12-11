@@ -78,7 +78,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
     @MainActor
     func testInProcessMeshIPCClientThrowsMeshTOTPChallengeErrorOnTotpRequired() async throws {
         let backend = TwoFactorAuthMockBackend(expectedUser: "alice", expectedPassword: "validPassword123", validTOTP: "654321")
-        let client = InProcessMeshIPCClient(backend: backend)
+        let client = InProcessMeshIPCClient(meshCall: backend.meshCall)
 
         // Wrong password -> regular MeshIPCError.apiError (totpRequired omitted/false)
         do {
@@ -124,7 +124,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let backend = TwoFactorAuthMockBackend(expectedUser: "ops", expectedPassword: "CorrectHorseBattery!", validTOTP: "246810")
-        let client = InProcessMeshIPCClient(backend: backend)
+        let client = InProcessMeshIPCClient(meshCall: backend.meshCall)
         let controller = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: false,
@@ -206,7 +206,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             autoLaunchDaemon: false,
             customSocketPath: tempDir.appendingPathComponent("ctrl.sock").path,
             customStateDirectory: tempDir.appendingPathComponent("mesh-state", isDirectory: true),
-            ipcClient: InProcessMeshIPCClient(backend: backend),
+            ipcClient: InProcessMeshIPCClient(meshCall: backend.meshCall),
             defaults: defaults
         )
         addTeardownBlock { @MainActor in
@@ -290,7 +290,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
     }
 }
 
-private final class TwoFactorAuthMockBackend: SSHInProcessCoreBackend, @unchecked Sendable {
+private final class TwoFactorAuthMockBackend: @unchecked Sendable {
     private let lock = NSLock()
     private let expectedUser: String
     private let expectedPassword: String
@@ -304,7 +304,6 @@ private final class TwoFactorAuthMockBackend: SSHInProcessCoreBackend, @unchecke
         self.currentStatus = MeshDaemonStatus(running: true, version: "0.7.9", loggedIn: false, serverUrl: "https://api.sshmon.com")
     }
 
-    func initialize(stateDirectory: String) throws {}
 
     func meshCall(requestJSON: String) -> String {
         let outer = (try? JSONSerialization.jsonObject(with: Data(requestJSON.utf8)) as? [String: Any]) ?? [:]
@@ -358,11 +357,4 @@ private final class TwoFactorAuthMockBackend: SSHInProcessCoreBackend, @unchecke
         let data = (try? MeshJSON.makeEncoder().encode(envelope)) ?? Data("{}".utf8)
         return String(decoding: data, as: UTF8.self)
     }
-
-    func startCollector(requestJSON: String) -> Int64 { 0 }
-    func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{"state":"stopped"}"# }
-    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { false }
-    func stopCollector(handle: Int64) {}
-    func execScript(requestJSON: String) -> String { #"{"ok":false,"error":"unused"}"# }
-    func openSFTPFD(requestJSON: String) throws -> Int32 { throw InProcessSSHError.bridgeError("unused") }
 }

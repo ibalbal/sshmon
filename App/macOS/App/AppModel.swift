@@ -328,10 +328,6 @@ final class AppModel {
         }
         state.resetPosition = { [weak self] in self?.showPanel(for: server.id) }
         state.hidePanel = { [weak self] in self?.hidePanel(for: server.id) }
-        state.resetHostTrust = { [weak self] in
-            guard let self, let current = self.states[server.id]?.server else { return }
-            self.resetHostTrust(for: current)
-        }
         state.connectSelected = { [weak self] in self?.start(server.id) }
         state.cancelConnection = { [weak connection] in connection?.disconnect() }
         state.snapshotDidChange = { [weak self, weak state] id, value in

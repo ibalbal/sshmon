@@ -176,7 +176,7 @@ final class MeshHostSSHAppTests: XCTestCase {
 
     func testInProcessMeshIPCClientDispatchesHostSSHProbe() async throws {
         let mockBackend = HostSSHMockInProcessBackend()
-        let client = InProcessMeshIPCClient(backend: mockBackend)
+        let client = InProcessMeshIPCClient(meshCall: mockBackend.meshCall)
         let result = try await client.probeHostSSH(port: 2222, timeout: 5)
         XCTAssertEqual(mockBackend.lastMethod, "GET")
         XCTAssertEqual(mockBackend.lastPath, "/v1/host-ssh/probe?port=2222")
@@ -459,12 +459,11 @@ private final class HostSSHStubMeshIPCClient: MeshIPCClientProtocol, @unchecked 
     }
 }
 
-private final class HostSSHMockInProcessBackend: SSHInProcessCoreBackend, @unchecked Sendable {
+private final class HostSSHMockInProcessBackend: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var lastMethod: String?
     private(set) var lastPath: String?
 
-    func initialize(stateDirectory: String) throws {}
 
     func meshCall(requestJSON: String) -> String {
         if let data = requestJSON.data(using: .utf8),
@@ -476,11 +475,4 @@ private final class HostSSHMockInProcessBackend: SSHInProcessCoreBackend, @unche
         }
         return #"{"ok":true,"statusCode":200,"body":{"reachable":true,"port":2222,"banner":"SSH-2.0-OpenSSH_9.9","error":""}}"#
     }
-
-    func startCollector(requestJSON: String) -> Int64 { 0 }
-    func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{}"# }
-    func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
-    func stopCollector(handle: Int64) {}
-    func execScript(requestJSON: String) -> String { #"{"ok":true}"# }
-    func openSFTPFD(requestJSON: String) throws -> Int32 { -1 }
 }

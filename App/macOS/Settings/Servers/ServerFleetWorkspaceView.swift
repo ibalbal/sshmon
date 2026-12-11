@@ -7,7 +7,7 @@ struct ServerFleetWorkspaceView: View {
     let onImportSSHConfig: () -> Void
     let onEditServer: (UUID) -> Void
     let onReviewHostKey: (UUID) -> Void
-    let onRequestResetTrust: (ServerDefinition) -> Void
+    let onOpenTrustList: () -> Void
     let onRequestForgetCredentials: (ServerDefinition) -> Void
     let onRequestDeleteServer: (ServerDefinition) -> Void
 
@@ -125,7 +125,7 @@ struct ServerFleetWorkspaceView: View {
                                     FleetServerRowView(
                                         model: model, state: state, server: server,
                                         onEdit: { onEditServer(server.id) },
-                                        onRequestResetTrust: { onRequestResetTrust(server) },
+                                        onOpenTrustList: onOpenTrustList,
                                         onRequestForgetCredentials: { onRequestForgetCredentials(server) },
                                         onRequestDelete: { onRequestDeleteServer(server) }
                                     )

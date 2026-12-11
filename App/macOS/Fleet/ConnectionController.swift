@@ -215,26 +215,6 @@ final class ConnectionController {
             }
         }
     }
-    func resetHostTrust(target: AirTTYTarget) async -> (success: Bool, message: String) {
-        guard let model else { return (false, "连接已移除。") }
-        let server = model.server
-        let pending = model.connectionTask
-        let clearing = disconnect()
-        await pending?.value
-        do {
-            _ = try await clearing?.value
-            guard let service else {
-                throw AirTTYConnError(code: .daemonUnavailable, message: "连接服务不可用。")
-            }
-            try await service.trust.reset(target: target)
-            model.hostKeyChanged = false
-            model.connectionMessage = "旧主机指纹已清除"
-            model.diagnostic = "已移除「\(cleanLabel(server.displayName))」的旧 SSH 主机密钥记录。点击「开始监控」或「保存并监控」即可重新核对新主机 SHA256 指纹。"
-            return (true, "已清除“\(cleanLabel(server.displayName))”的旧主机指纹，下次连接将提示核对新指纹。")
-        } catch {
-            return (false, "无法重置主机指纹：\(cleanLabel(error.localizedDescription))")
-        }
-    }
     func deleteCredentials() async -> (success: Bool, message: String) {
         guard let model else { return (false, "连接已移除。") }
         let server = model.server
@@ -244,9 +224,7 @@ final class ConnectionController {
         _ = await clearing?.result
         do {
             if !model.isDemo {
-                try CredentialsStore(allowInteraction: false).deleteSavedSSHCredentials(
-                    for: server.sshConfiguration(useSavedCredentials: false, jumpHost: model.jumpHostProvider?())
-                )
+                try CredentialsStore(allowInteraction: false).deleteSavedCredentials(for: .server(server.id))
             }
             await evictIdle()
             return (true, "已删除“\(cleanLabel(server.displayName))”保存的凭据。")

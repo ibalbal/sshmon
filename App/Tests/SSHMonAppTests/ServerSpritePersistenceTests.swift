@@ -101,7 +101,7 @@ final class ServerSpritePersistenceTests: XCTestCase {
         let rowHost = NSHostingView(
             rootView: FleetServerRowView(
                 model: model, state: state, server: sshServer,
-                onEdit: {}, onRequestResetTrust: {}, onRequestForgetCredentials: {}, onRequestDelete: {}
+                onEdit: {}, onOpenTrustList: {}, onRequestForgetCredentials: {}, onRequestDelete: {}
             )
             .frame(width: 680)
             .fixedSize(horizontal: true, vertical: true)
