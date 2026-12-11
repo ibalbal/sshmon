@@ -379,7 +379,8 @@ func listKnownHostsBytes(raw []byte, label string, fallback time.Time, source Tr
 				continue
 			}
 			h, p, hashed := parseKnownHostToken(tok)
-			e := TrustEntry{Host: h, Port: p, Algorithm: algo, FingerprintSHA256: fp, PublicKey: pubText, Source: source, AddedAt: fallback, Hashed: hashed}
+			name := trustEntryName(tok, h, p, hashed)
+			e := TrustEntry{ID: trustEntryID(source, name, algo, pubText), Host: h, Port: p, Algorithm: algo, FingerprintSHA256: fp, PublicKey: pubText, Source: source, AddedAt: fallback, Hashed: hashed}
 			if !hashed {
 				if m, ok := meta[strings.ToLower(tok)]; ok {
 					e.AddedAt, e.Scope = m.addedAt, m.scope

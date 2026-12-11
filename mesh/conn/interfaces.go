@@ -171,6 +171,7 @@ func (s *TrustSource) UnmarshalJSON(data []byte) error {
 // TrustEntry is one host-key record returned by TrustStore.List and GET /v1/conn/trust.
 // PublicKey uses OpenSSH authorized_keys text encoding.
 type TrustEntry struct {
+	ID                string      `json:"id"`
 	Host              string      `json:"host"`
 	Port              int         `json:"port"`
 	Algorithm         string      `json:"algorithm"`
@@ -192,6 +193,7 @@ type TrustStore interface {
 	Check(host string, port int, key ssh.PublicKey) (TrustResult, error)
 	Accept(host string, port int, key ssh.PublicKey, replace bool) error
 	Reset(host string, port int) error
+	Remove(id string) (TrustEntry, error)
 	List() ([]TrustEntry, error)
 	Path() string
 }

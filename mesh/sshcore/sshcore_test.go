@@ -848,10 +848,22 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		PromptSessionID: "deploy-1",
 	}
 
-	// First deployment installs the key
-	res1, err := DeployPublicKey(context.Background(), req, pair.PublicKey, opts)
+	if _, err := PreparePublicKeyDeployment(pair.PublicKey + "\n$(id)"); err == nil {
+		t.Fatal("expected multiline key to be rejected during preparation")
+	}
+	deployment, err := PreparePublicKeyDeployment(pair.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	pool := NewPool()
+	defer pool.Close()
+	pc := mustAcquire(t, pool, req, opts)
+	defer pc.Release()
+
+	res1, err := deployment.DeployOnClient(ctx, pc)
 	if err != nil || !res1.OK || res1.AlreadyInstalled {
-		t.Fatalf("first DeployPublicKey failed: res=%+v err=%v", res1, err)
+		t.Fatalf("first deployment should install key: res=%+v err=%v", res1, err)
 	}
 	if res1.Fingerprint != pair.Fingerprint {
 		t.Fatalf("fingerprint mismatch: got %s want %s", res1.Fingerprint, pair.Fingerprint)
@@ -868,16 +880,6 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 		t.Fatalf("expected authorized_keys mode 0600, got err=%v mode=%v", err, akStat.Mode().Perm())
 	}
 
-	// Deployment over an existing lease reports the same fingerprint and is idempotent.
-	ctx := context.Background()
-	pool := NewPool()
-	defer pool.Close()
-	pc := mustAcquire(t, pool, req, opts)
-	defer pc.Release()
-	deployment, err := PreparePublicKeyDeployment(pair.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	res2, err := deployment.DeployOnClient(ctx, pc)
 	if err != nil || !res2.OK || !res2.AlreadyInstalled {
 		t.Fatalf("leased deployment should report alreadyInstalled=true: res=%+v err=%v", res2, err)
@@ -891,14 +893,12 @@ func TestGenerateEd25519KeyPairAndDeployIdempotency(t *testing.T) {
 	if refs != 1 {
 		t.Fatalf("deployment should leave the caller's lease intact, got %d references", refs)
 	}
-	akRaw, _ := os.ReadFile(akPath)
+	akRaw, err := os.ReadFile(akPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Count(string(akRaw), "ssh-ed25519 ") != 1 {
 		t.Fatalf("expected authorized_keys to contain key exactly once, got:\n%s", string(akRaw))
-	}
-
-	// Reject multi-line shell injection attempt
-	if _, err := DeployPublicKey(context.Background(), req, pair.PublicKey+"\n$(id)", opts); err == nil {
-		t.Fatalf("expected multi-line key injection to be rejected")
 	}
 }
 

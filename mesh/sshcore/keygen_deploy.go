@@ -167,35 +167,6 @@ printf '%s\n' "$key" >> "$auth"
 printf 'INSTALLED\n'
 `
 
-// DeployPublicKey idempotently installs publicKeyLine into the remote user's ~/.ssh/authorized_keys
-// using stdin delivery (zero shell injection) and strict permissions (0700 / 0600).
-func DeployPublicKey(ctx context.Context, req ConnectionRequest, publicKeyLine string, opts DialOptions) (DeployKeyResult, error) {
-	return DeployPublicKeyWithPool(ctx, nil, req, publicKeyLine, opts)
-}
-
-// DeployPublicKeyWithPool deploys a public key reusing pool when provided (or dialing standalone when nil).
-func DeployPublicKeyWithPool(ctx context.Context, pool *Pool, req ConnectionRequest, publicKeyLine string, opts DialOptions) (DeployKeyResult, error) {
-	return DeployPublicKeyWithCommand(publicKeyLine, func(command, input string) (string, error) {
-		var client *ssh.Client
-		if pool != nil {
-			pc, err := pool.Acquire(ctx, req, opts)
-			if err != nil {
-				return "", err
-			}
-			defer pc.Release()
-			client = pc.Client()
-		} else {
-			dialed, err := dialSSHClient(ctx, req, opts)
-			if err != nil {
-				return "", err
-			}
-			defer dialed.closeAll()
-			client = dialed.client
-		}
-		return runDeploySSHCommand(ctx, client, command, input)
-	})
-}
-
 // DeployPublicKeyWithCommand shares key validation, script and result handling
 // with engines that run remote commands using a different transport.
 func DeployPublicKeyWithCommand(publicKeyLine string, run func(command, input string) (string, error)) (DeployKeyResult, error) {

@@ -6,7 +6,8 @@
     "fingerprintSHA256": "SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA",
     "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
     "source": "app",
-    "addedAt": "2026-12-08T00:00:00Z"
+    "addedAt": "2026-12-08T00:00:00Z",
+    "id": "ed065e045ba1d369"
   },
   {
     "host": "198.51.100.20",
@@ -15,7 +16,8 @@
     "fingerprintSHA256": "SHA256:92JdxjLFoAyn8ODCmcF0GRGj0e9rY7V34Q2XAh7CrUI",
     "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v",
     "source": "user",
-    "addedAt": "2026-12-01T00:00:00Z"
+    "addedAt": "2026-12-01T00:00:00Z",
+    "id": "ad84ce8db9af138a"
   },
   {
     "host": "airtty-scope-3f2a9c1b7d4e-10.0.0.5:22",
@@ -25,7 +27,8 @@
     "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f",
     "source": "app",
     "addedAt": "2026-12-08T00:00:00Z",
-    "scope": "jump: bastion.example.com:22"
+    "scope": "jump: bastion.example.com:22",
+    "id": "9502bab351eff2dc"
   },
   {
     "host": "(hashed)",
@@ -35,6 +38,7 @@
     "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4v",
     "source": "user",
     "addedAt": "2026-12-01T00:00:00Z",
-    "hashed": true
+    "hashed": true,
+    "id": "f4652e21cba1c59d"
   }
 ]

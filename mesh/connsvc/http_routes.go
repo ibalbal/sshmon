@@ -19,6 +19,7 @@ func (s *Service) managementHandler() http.Handler {
 	mux.HandleFunc("GET /v1/conn/trust", s.handleTrustList)
 	mux.HandleFunc("POST /v1/conn/trust", s.handleTrustAccept)
 	mux.HandleFunc("DELETE /v1/conn/trust", s.handleTrustReset)
+	mux.HandleFunc("DELETE /v1/conn/trust/{id}", s.handleTrustRemove)
 	mux.HandleFunc("POST /v1/conn/environment", s.handleEnvironment)
 	mux.HandleFunc("GET /v1/conn/preferences", s.handlePreferencesGet)
 	mux.HandleFunc("PUT /v1/conn/preferences", s.handlePreferencesPut)

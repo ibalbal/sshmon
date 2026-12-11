@@ -1,6 +1,7 @@
 package connsvc
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -98,4 +99,22 @@ func (s *Service) handleTrustReset(w http.ResponseWriter, r *http.Request) {
 
 func validTrustAddress(host string, port int) bool {
 	return host != "" && !strings.ContainsAny(host, " \t\r\n\x00,") && port > 0 && port <= 65535
+}
+
+func (s *Service) handleTrustRemove(w http.ResponseWriter, r *http.Request) {
+	if _, ok := query(w, r); !ok || !requireNoBody(w, r) {
+		return
+	}
+	entry, err := s.trust.Remove(r.PathValue("id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	s.pool.DisconnectTrust(entry.Host, entry.Port)
+	if s.masters != nil {
+		if err := s.masters.EvictTrust(r.Context(), entry.Host, entry.Port); err != nil {
+			slog.Warn("retire OpenSSH connections after removing a trust entry", "error", conn.SanitizeErrorMessage(err.Error()))
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

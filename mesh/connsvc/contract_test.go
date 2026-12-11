@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -365,7 +366,7 @@ func TestHTTPTrustGoldens(t *testing.T) {
 		t.Fatal(err)
 	}
 	userHost := knownhosts.Normalize(net.JoinHostPort(entries[1].Host, strconv.Itoa(entries[1].Port)))
-	hashedHost := knownhosts.HashHostname("hashed.example")
+	const hashedHost = "|1|AAECAwQFBgcICQoLDA0ODxAREhM=|fdLE3hXPaTAOXV+bPV77OkdsKnU=" // hashed.example, fixture salt
 	data := userHost + " " + entries[1].PublicKey + "\n" + hashedHost + " " + entries[3].PublicKey + "\n"
 	if err := os.WriteFile(filepath.Join(sshDir, "known_hosts"), []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -381,6 +382,29 @@ func TestHTTPTrustGoldens(t *testing.T) {
 	got := assertHTTPGolden[[]conn.TrustEntry](t, get, http.StatusOK, "trust.get")
 	if len(got) != len(entries) {
 		t.Fatalf("trust list has %d entries, want %d", len(got), len(entries))
+	}
+	for _, entry := range entries {
+		if !slices.ContainsFunc(got, func(actual conn.TrustEntry) bool { return actual.ID == entry.ID }) {
+			t.Fatalf("trust list is missing %s for %s", entry.ID, entry.Host)
+		}
+	}
+
+	orphan := "trust/" + entries[2].ID
+	removeOrphan := requestHTTPGolden(t, s, http.MethodDelete, orphan, "trust.remove")
+	assertHTTPGolden[any](t, removeOrphan, http.StatusNoContent, "trust.remove")
+	missing := requestHTTPGolden(t, s, http.MethodDelete, orphan, "trust.remove")
+	missingError := assertHTTPGolden[conn.APIError](t, missing, http.StatusBadRequest, "trust.remove.not-found")
+	if want := httpGolden[conn.APIError](t, "trust.remove.not-found.response"); !reflect.DeepEqual(missingError, want) {
+		t.Fatalf("missing pin error = %+v, want %+v", missingError, want)
+	}
+	for _, i := range []int{1, 3} {
+		readOnly := requestHTTPGolden(t, s, http.MethodDelete, "trust/"+entries[i].ID, "trust.remove")
+		assertHTTPAPIError(t, readOnly, http.StatusConflict, conn.ErrCodeTrustReadOnly)
+	}
+	listAfterRemoval := requestHTTPGolden(t, s, http.MethodGet, "trust", "trust.get")
+	remaining := assertHTTPGolden[[]conn.TrustEntry](t, listAfterRemoval, http.StatusOK, "trust.get")
+	if len(remaining) != 3 || slices.ContainsFunc(remaining, func(entry conn.TrustEntry) bool { return entry.ID == entries[2].ID }) {
+		t.Fatalf("unexpected pins after deleting the orphan: %+v", remaining)
 	}
 
 	change := httpGolden[conn.TrustAcceptRequest](t, "trust.post.request")

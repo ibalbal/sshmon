@@ -414,7 +414,7 @@ func (s *FileTrustStore) List() ([]TrustEntry, error) {
 		out = append(out, entries...)
 	}
 	slices.SortFunc(out, func(a, b TrustEntry) int {
-		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Algorithm, b.Algorithm), cmp.Compare(a.FingerprintSHA256, b.FingerprintSHA256))
+		return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port), cmp.Compare(a.Algorithm, b.Algorithm), cmp.Compare(a.FingerprintSHA256, b.FingerprintSHA256), cmp.Compare(a.ID, b.ID))
 	})
-	return out, nil
+	return slices.CompactFunc(out, func(a, b TrustEntry) bool { return a.ID == b.ID }), nil
 }
