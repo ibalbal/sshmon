@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
@@ -27,7 +28,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         XCTAssertFalse(replacement.clientInstanceID.isEmpty)
         XCTAssertNotEqual(replacement.clientInstanceID, fixture.pty.clientInstanceID)
         let oldPeer = try await fixture.server.request(scriptUpgrade("pty"))
-        let oldFrame = try await Self.readFrame(from: oldPeer)
+        let oldFrame = try await Self.readFrame(from: oldPeer, label: "Old PTY detach frame")
         XCTAssertEqual(oldFrame.0, 9, "Disconnected-session input must stay off the old wire")
 
         let (firstFrame, secondFrame) = try await output
@@ -49,7 +50,9 @@ final class ConnectionPTYInputTests: XCTestCase {
         await assertNext(&notices, .queued(totalBytes: pending.count))
 
         try await fixture.sse.sendSSE("prompt", "queue-epoch:3", wireFixture("events.prompt.json"))
-        try await connectionTestEventually { await fixture.client.events.current.prompts["prompt-example"] != nil }
+        try await nextAirTTYTestEvent(await fixture.client.events.updates(), "PTY authorization prompt") {
+            $0.prompts["prompt-example"] != nil
+        }
         let promptPath = "POST /v1/conn/prompts/prompt-example"
         await fixture.server.enqueue(promptPath, .response(status: "204 No Content"))
         let answer = AirTTYPromptAnswer(accepted: true, secret: "explicit-approval")
@@ -62,7 +65,7 @@ final class ConnectionPTYInputTests: XCTestCase {
 
         try await fixture.pty.write(Data("fresh".utf8))
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
-        let frame = try await Self.readFrame(from: peer)
+        let frame = try await Self.readFrame(from: peer, label: "Input after new shell connects")
         XCTAssertEqual(frame.0, 1)
         XCTAssertEqual(frame.1, Data("fresh".utf8))
         await fixture.pty.close()
@@ -87,7 +90,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         XCTAssertEqual(replacement.ptySessionID, "new-pty")
         try await replacement.write(Data("new".utf8))
         let peer = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
-        let frame = try await Self.readFrame(from: peer)
+        let frame = try await Self.readFrame(from: peer, label: "Input on replacement PTY")
         XCTAssertEqual(frame.0, 1)
         XCTAssertEqual(frame.1, Data("new".utf8))
         await replacement.close()
@@ -102,8 +105,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         await assertNext(&notices, .queued(totalBytes: pending.count))
 
         try await fixture.sse.sendSSE("state", "queue-epoch:3", wireFixture("q36/events.state.failed.json"))
-        try await connectionTestEventually {
-            await fixture.client.events.current.sessions["session-example"]?.state.phase == .failed
+        try await nextAirTTYTestEvent(await fixture.client.events.session("session-example"), "PTY failure state") {
+            $0?.state.phase == .failed
         }
         let later = Data("queued while the wire is open".utf8)
         try await fixture.pty.write(later)
@@ -291,11 +294,16 @@ final class ConnectionPTYInputTests: XCTestCase {
 
     private nonisolated static func replacementFrames(on server: ConnectionSocketScript) async throws -> ((UInt8, Data), (UInt8, Data)) {
         let peer = try await server.request(scriptUpgrade("pty"), index: 1)
-        return try await (readFrame(from: peer), readFrame(from: peer))
+        return try await (
+            readFrame(from: peer, label: "First queued frame on replacement PTY"),
+            readFrame(from: peer, label: "Second queued frame on replacement PTY")
+        )
     }
 
-    private nonisolated static func readFrame(from peer: ConnectionScriptRequest) async throws -> (UInt8, Data) {
-        try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+    private nonisolated static func readFrame(
+        from peer: ConnectionScriptRequest, label: String
+    ) async throws -> (UInt8, Data) {
+        try await withAirTTYTestDeadline(label, unblock: { peer.socket.close() }) {
             try await peer.readFrame()
         }
     }

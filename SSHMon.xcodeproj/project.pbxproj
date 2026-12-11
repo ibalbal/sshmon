@@ -11,6 +11,7 @@
 		231FEA7DC7289DA8A36BD3E4 /* SSHMonAskpass in Embed SSHMonAskpass */ = {isa = PBXBuildFile; fileRef = E86E184E29978040F4DE8DFF /* SSHMonAskpass */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		28265816B9410EDA61102242 /* SSHMonPersistence in Frameworks */ = {isa = PBXBuildFile; productRef = 23E06C9937B9E7024D36C446 /* SSHMonPersistence */; };
 		340DD9ACABD543FDABCF7E71 /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = AB96EF8D80F81C5174B40818 /* SSHMonSSHMac */; };
+		52F436E8BAFE4FF9A6308659 /* SSHMonTestSupport in Frameworks */ = {isa = PBXBuildFile; productRef = 48DC8E9DBB0E4AC68C28877A /* SSHMonTestSupport */; };
 		792CB07F59EBC3AD4A2FEC0B /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 662E0BBDC9A50B552AB5B035 /* SSHMonShared */; };
 		8569CC5AD926E5426B84F14C /* SSHMonShared in Frameworks */ = {isa = PBXBuildFile; productRef = 0C3DC17EBB198D57E680D515 /* SSHMonShared */; };
 		8B75F103546A090CC325338B /* SSHMonSSHMac in Frameworks */ = {isa = PBXBuildFile; productRef = 309917BC44BCE1CC9FF3AEA8 /* SSHMonSSHMac */; };
@@ -165,6 +166,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				52F436E8BAFE4FF9A6308659 /* SSHMonTestSupport in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -402,6 +404,7 @@
 			);
 			name = SSHMonAppTests;
 			packageProductDependencies = (
+				48DC8E9DBB0E4AC68C28877A /* SSHMonTestSupport */,
 			);
 			productName = SSHMonAppTests.xctest;
 			productReference = 0BAD944CE3F31073AC145969 /* SSHMonAppTests.xctest */;
@@ -1131,6 +1134,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
 			productName = SSHMonSSHMac;
+		};
+		48DC8E9DBB0E4AC68C28877A /* SSHMonTestSupport */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 63445B957FB919EE726B5063 /* XCLocalSwiftPackageReference "Packages/SSHMonKit" */;
+			productName = SSHMonTestSupport;
 		};
 		662E0BBDC9A50B552AB5B035 /* SSHMonShared */ = {
 			isa = XCSwiftPackageProductDependency;

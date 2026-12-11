@@ -44,20 +44,24 @@ final class MacDaemonLifecycleTests: XCTestCase {
         private var _bundled: Bool
         private var _status: DaemonLaunchAgentStatus
         private var _statusAfterRegister: DaemonLaunchAgentStatus
-        private var _registerError: Error?
+        private let registerError: (any Error)?
+        private let startError: (any Error)?
         private(set) var registerCalls = 0
+        private(set) var startCalls = 0
         private(set) var unregisterCalls = 0
 
         init(
             bundled: Bool,
             status: DaemonLaunchAgentStatus,
             statusAfterRegister: DaemonLaunchAgentStatus? = nil,
-            registerError: Error? = nil
+            registerError: (any Error)? = nil,
+            startError: (any Error)? = nil
         ) {
             self._bundled = bundled
             self._status = status
             self._statusAfterRegister = statusAfterRegister ?? status
-            self._registerError = registerError
+            self.registerError = registerError
+            self.startError = startError
         }
 
         var isPlistBundled: Bool { lock.withLock { _bundled } }
@@ -66,8 +70,15 @@ final class MacDaemonLifecycleTests: XCTestCase {
         func register() throws {
             try lock.withLock {
                 registerCalls += 1
-                if let err = _registerError { throw err }
+                if let registerError { throw registerError }
                 _status = _statusAfterRegister
+            }
+        }
+
+        func startRegistered() async throws {
+            try lock.withLock {
+                startCalls += 1
+                if let startError { throw startError }
             }
         }
 
@@ -137,103 +148,6 @@ final class MacDaemonLifecycleTests: XCTestCase {
 
     #if !SSHMON_MAS
     @MainActor
-    func testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("at-detach-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
-
-        let argsFile = tempDir.appendingPathComponent("args.txt")
-        let pidFile = tempDir.appendingPathComponent("pid.txt")
-        let mockNetd = tempDir.appendingPathComponent("mock-netd")
-        let script = """
-        #!/bin/sh
-        printf '%s\\n' "$*" > "\(argsFile.path)"
-        printf '%d' "$$" > "\(pidFile.path)"
-        sleep 10
-        """
-        try Data(script.utf8).write(to: mockNetd)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
-
-        let sockDir = tempDir.appendingPathComponent("run", isDirectory: true)
-        let sockPath = sockDir.appendingPathComponent("c.sock").path
-        let ipc = UpgradeProbeIPCClient(
-            status: MeshDaemonStatus(running: true, version: MeshDaemonStatus.minimumRequiredDaemonVersion, pid: 0)
-        )
-        ipc.isReachable = false
-
-        let suiteName = "com.airtty.tests.detach.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let controller = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: true,
-            customSocketPath: sockPath,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults,
-            netdURLProvider: { mockNetd }
-        )
-
-        Task {
-            try? await Task.sleep(for: .milliseconds(160))
-            ipc.isReachable = true
-        }
-
-        let started = await controller.ensureDaemonRunningIfNeeded(silent: false)
-        XCTAssertTrue(started)
-        XCTAssertEqual(controller.launchAgentController.lastLaunchMode, .detachedSetsid)
-
-        // Socket parent directory must be created with 0700 permissions.
-        var dirStat = stat()
-        XCTAssertEqual(lstat(sockDir.path, &dirStat), 0)
-        XCTAssertEqual(dirStat.st_mode & 0o777, mode_t(0o700))
-
-        for _ in 0..<200 {
-            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
-               Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) != nil {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        let spawnedPID = try XCTUnwrap(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
-        defer { _ = Darwin.kill(spawnedPID, SIGKILL) }
-
-        let capturedArgs = try String(contentsOf: argsFile, encoding: .utf8)
-        XCTAssertFalse(capturedArgs.contains("--watch-ppid"), "Detached daemon must not receive --watch-ppid; got: \(capturedArgs)")
-        XCTAssertTrue(capturedArgs.contains("--control-socket \(sockPath)"))
-        XCTAssertEqual(getsid(spawnedPID), spawnedPID, "Spawned daemon must run in its own POSIX session via POSIX_SPAWN_SETSID")
-
-        // Default shutdown() MUST detach without terminating the background daemon.
-        controller.shutdown()
-        try await Task.sleep(for: .milliseconds(120))
-        XCTAssertEqual(Darwin.kill(spawnedPID, 0), 0, "Default shutdown() must leave detached daemon running")
-
-        // Explicit shutdown(stopBackgroundDaemon: true) MUST terminate the daemon.
-        let stopController = MeshDaemonController(
-            isDemo: false,
-            autoLaunchDaemon: false,
-            customSocketPath: sockPath,
-            customStateDirectory: tempDir.appendingPathComponent("mesh", isDirectory: true),
-            ipcClient: ipc,
-            defaults: defaults
-        )
-        stopController.spawnedDaemon = SpawnedDaemonHandle(pid: spawnedPID)
-        stopController.shutdown(stopBackgroundDaemon: true)
-
-        var exited = false
-        for _ in 0..<40 {
-            if Darwin.kill(spawnedPID, 0) != 0 {
-                exited = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        XCTAssertTrue(exited, "shutdown(stopBackgroundDaemon: true) must stop detached daemon")
-    }
-
-    @MainActor
     func testLaunchAgentControllerRegistrationAndFallbackStates() async {
         let unbundled = DaemonLaunchAgentController(
             service: MockLaunchAgentService(bundled: false, status: .notFound)
@@ -270,6 +184,34 @@ final class MacDaemonLifecycleTests: XCTestCase {
         XCTAssertEqual(enabledService.unregisterCalls, 1)
         XCTAssertEqual(enabled.status, .notRegistered)
     }
+
+    @MainActor
+    func testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService() async {
+        let newlyRegisteredService = MockLaunchAgentService(
+            bundled: true, status: .notRegistered, statusAfterRegister: .enabled
+        )
+        let newlyRegistered = DaemonLaunchAgentController(service: newlyRegisteredService)
+        let acceptedRegistration = await newlyRegistered.requestStartIfBundled()
+        XCTAssertTrue(acceptedRegistration)
+        XCTAssertEqual(newlyRegisteredService.registerCalls, 1)
+        XCTAssertEqual(newlyRegisteredService.startCalls, 0)
+
+        let enabledService = MockLaunchAgentService(bundled: true, status: .enabled)
+        let enabled = DaemonLaunchAgentController(service: enabledService)
+        let acceptedStart = await enabled.requestStartIfBundled()
+        XCTAssertTrue(acceptedStart)
+        XCTAssertEqual(enabledService.registerCalls, 0)
+        XCTAssertEqual(enabledService.startCalls, 1)
+
+        let unavailableService = MockLaunchAgentService(
+            bundled: true, status: .enabled, startError: POSIXError(.EPERM)
+        )
+        let unavailable = DaemonLaunchAgentController(service: unavailableService)
+        let acceptedUnavailableStart = await unavailable.requestStartIfBundled()
+        XCTAssertFalse(acceptedUnavailableStart)
+        XCTAssertEqual(unavailableService.startCalls, 1)
+        XCTAssertNotNil(unavailable.lastError)
+    }
     #endif
 
     // MARK: - Hot-Upgrade Precheck
@@ -301,7 +243,7 @@ final class MacDaemonLifecycleTests: XCTestCase {
             netdURLProvider: { fakeBinary },
             allowUpgradeCheckWithInjectedClient: true
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         var notified: [MeshDaemonController.PendingDaemonUpgrade] = []
         controller.onPendingDaemonUpgrade = { notified.append($0) }

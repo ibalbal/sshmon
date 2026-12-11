@@ -2,6 +2,7 @@ import AppKit
 import Darwin
 import Foundation
 import SwiftTerm
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore

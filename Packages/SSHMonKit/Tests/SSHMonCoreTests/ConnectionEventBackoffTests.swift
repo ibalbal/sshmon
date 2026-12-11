@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
@@ -23,7 +24,7 @@ final class ConnectionEventBackoffTests: XCTestCase {
         }
         await store.start()
 
-        let recorded = try await connectionTestDeadline {
+        let recorded = try await withAirTTYTestDeadline("SSE retry delay sequence") {
             var delays: [Duration] = []
             for await delay in recorder.delays { delays.append(delay) }
             return delays

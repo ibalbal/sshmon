@@ -1,15 +1,35 @@
 #if os(macOS)
 import Darwin
+import Dispatch
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
+
+// Real subprocesses contend with the test runner and the Go linker in CI. This
+// limit guards against a hang; assertions verify the round trip and its results.
+private let netdTestOperationSeconds = Int(airTTYRealProcessTestHangLimit.components.seconds)
 
 @MainActor
 final class ConnectionNetdIntegrationTests: XCTestCase {
     func testPlanPTYRoundTripAndExecAgainstRealNetd() async throws {
         let fixture = try NetdIntegrationFixture()
         defer { fixture.stop() }
-        let endpoint = try await fixture.start()
+        let start = ContinuousClock.now
+        let trace: @Sendable (String) -> Void = {
+            print("Real netd +\(start.duration(to: .now)): \($0)")
+        }
+        do {
+            try await verifyRoundTrip(fixture, trace: trace)
+        } catch {
+            XCTFail("Real netd: \(String(reflecting: error)); test cancelled=\(Task.isCancelled)\n\(fixture.diagnostics())")
+        }
+    }
+
+    private func verifyRoundTrip(
+        _ fixture: NetdIntegrationFixture, trace: @escaping @Sendable (String) -> Void
+    ) async throws {
+        let endpoint = try await fixture.start(trace: trace)
         let client = ConnectionClient(transport: UnixSocketTransport(
             socketPath: fixture.socketPath,
             stateDirectory: fixture.stateDirectory.path
@@ -22,63 +42,87 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             authMethod: "password",
             password: "loopback-fixture-password",
             identityAgent: "none",
-            timeoutSeconds: 5,
+            timeoutSeconds: netdTestOperationSeconds,
             bypassOverride: .off
         )
 
-        try await client.trust.accept(
-            host: target.host, port: target.port, publicKey: endpoint.publicKey, replace: false
-        )
-        let plan = try await client.plan(target)
+        trace("trust.accept started")
+        try await withAirTTYTestDeadline("netd trust accept", timeout: airTTYRealProcessTestHangLimit) {
+            try await client.trust.accept(
+                host: target.host, port: target.port, publicKey: endpoint.publicKey, replace: false
+            )
+        }
+        trace("trust.accept completed; plan started")
+        let plan = try await withAirTTYTestDeadline("netd plan", timeout: airTTYRealProcessTestHangLimit) {
+            try await client.plan(target)
+        }
+        trace("plan completed; openPTY started")
         XCTAssertEqual(plan.target.host, target.host)
         XCTAssertEqual(plan.target.port, target.port)
         XCTAssertEqual(plan.candidates.first?.engine, .sshcore)
 
-        let pty: any PTYHandle
-        do {
-            pty = try await client.openPTY(
+        let pty = try await withAirTTYTestDeadline("netd openPTY handshake", timeout: airTTYRealProcessTestHangLimit) {
+            try await client.openPTY(
                 target, size: TerminalSize(cols: 100, rows: 30), term: "xterm", interactive: false
             )
-        } catch {
-            let sessions = await client.events.current.sessions
-            XCTFail("PTY open: \(error) cancelled=\(Task.isCancelled) sessions=\(sessions) \(fixture.diagnostics())")
-            return
         }
+        trace("openPTY completed; awaiting first frame")
         XCTAssertEqual(pty.route.engine, .sshcore)
         XCTAssertFalse(pty.resumed)
         let marker = UUID().uuidString.lowercased()
         let ready = Data("pty-ready\n".utf8)
         let reply = Data(("pty-reply:" + marker + "\n").utf8)
-        let output = try await connectionTestDeadline(.seconds(5)) {
+        let output = try await withAirTTYTestDeadline("netd PTY first frame and echo", timeout: airTTYRealProcessTestHangLimit) {
             var data = Data()
             var wroteMarker = false
             for await part in pty.output {
+                if data.isEmpty { trace("first PTY frame") }
                 data.append(part)
                 if !wroteMarker, data.range(of: ready) != nil {
-                    try await pty.write(Data((marker + "\n").utf8))
+                    let state = await client.events.current.sessions[pty.sessionID]
+                    trace("starting pty.write, SSE phase=\(String(describing: state?.state.phase)), route present=\(state?.route != nil)")
+                    do {
+                        try await pty.write(Data((marker + "\n").utf8))
+                        trace("pty.write returned")
+                    } catch {
+                        trace("pty.write threw \(error), operation child cancelled=\(Task.isCancelled)")
+                        throw error
+                    }
                     wroteMarker = true
                 }
-                if data.range(of: reply) != nil { return data }
+                if data.range(of: reply) != nil { trace("PTY reply"); return data }
             }
+            trace("PTY stream ended, operation child cancelled=\(Task.isCancelled)")
             return data
         }
         XCTAssertNotNil(output.range(of: reply), "netd PTY output: \(String(decoding: output, as: UTF8.self))")
+        trace("pty.close started")
         await pty.close()
-        try await connectionTestEventually {
-            await client.events.current.sessions[pty.sessionID]?.state.phase == .closed
-        }
-
-        let exec = try await client.openExec(
-            target, command: "echo \(marker)", timeoutSeconds: 5, interactive: false
+        trace("pty.close returned")
+        try await nextAirTTYTestEvent(
+            await client.events.session(pty.sessionID), "netd PTY closed event", timeout: airTTYRealProcessTestHangLimit,
+            where: { $0?.state.phase == .closed }
         )
+
+        trace("closed SSE observed; openExec started")
+        let exec = try await withAirTTYTestDeadline("netd openExec handshake", timeout: airTTYRealProcessTestHangLimit) {
+            try await client.openExec(
+                target, command: "echo \(marker)", timeoutSeconds: netdTestOperationSeconds, interactive: false
+            )
+        }
+        trace("openExec completed")
         XCTAssertEqual(exec.route.engine, .sshcore)
-        let stdout = try await connectionTestDeadline {
+        let stdout = try await withAirTTYTestDeadline("netd exec stdout EOF", timeout: airTTYRealProcessTestHangLimit) {
             var data = Data()
             for await part in exec.stdout { data.append(part) }
             return data
         }
-        let exitCode = try await connectionTestDeadline { try await exec.waitExit() }
+        trace("stdout finished; waitExit started")
+        let exitCode = try await withAirTTYTestDeadline("netd exec exit status", timeout: airTTYRealProcessTestHangLimit) {
+            try await exec.waitExit()
+        }
         XCTAssertEqual(stdout, Data((marker + "\n").utf8))
+        trace("waitExit completed")
         XCTAssertEqual(exitCode, 0)
         await exec.close()
 
@@ -90,15 +134,19 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             authMethod: "password",
             password: "wrong-fixture-password",
             identityAgent: "none",
-            timeoutSeconds: 5,
+            timeoutSeconds: netdTestOperationSeconds,
             bypassOverride: .off
         )
         do {
-            _ = try await client.openPTY(
-                invalidCredentials, size: connectionTestSize, term: "xterm", interactive: false
-            )
+            trace("invalid credentials openPTY started")
+            _ = try await withAirTTYTestDeadline("netd PTY authentication rejection", timeout: airTTYRealProcessTestHangLimit) {
+                try await client.openPTY(
+                    invalidCredentials, size: connectionTestSize, term: "xterm", interactive: false
+                )
+            }
             XCTFail("Expected the daemon to write an authentication error before PTY session metadata")
         } catch let error as AirTTYConnError {
+            trace("invalid credentials openPTY threw \(error.code)")
             XCTAssertEqual(error.code, .authFailed)
             XCTAssertEqual(error.stage, .auth)
             XCTAssertFalse(error.retryable)
@@ -140,21 +188,49 @@ private final class NetdIntegrationFixture {
         )
     }
 
-    func start() async throws -> Endpoint {
+    func start(trace: @Sendable (String) -> Void) async throws -> Endpoint {
+        trace("building loopback SSH fixture")
         let ssh = try build("connection-ssh", "./../Packages/SSHMonKit/Tests/Fixtures/connection-ssh.go")
+        trace("loopback SSH fixture built; building netd")
         let netd = try build("sshmon-netd", "./netd/cmd/sshmon-netd")
+        trace("netd built; starting loopback SSH fixture")
         let ready = scratch.appendingPathComponent("ssh.json")
-        let sshProcess = try launch(ssh, arguments: [ready.path], log: "ssh")
-        try await waitUntilReady(ready.path, process: sshProcess, log: "ssh")
+        try await launchReady(ssh, arguments: [ready.path], log: "ssh", readyPath: ready.path)
         let endpoint = try JSONDecoder().decode(Endpoint.self, from: Data(contentsOf: ready))
+        trace("loopback SSH fixture ready; starting netd")
 
-        let daemon = try launch(
+        try await launchReady(
             netd,
             arguments: ["daemon", "--state-dir", stateDirectory.path, "--control-socket", socketPath],
-            log: "netd"
+            log: "netd", readyPath: socketPath
         )
-        try await waitUntilReady(socketPath, process: daemon, log: "netd")
+        trace("netd ready")
         return endpoint
+    }
+
+    private func launchReady(_ binary: URL, arguments: [String], log: String, readyPath: String) async throws {
+        let directory = Darwin.open(scratch.path, O_EVTONLY | O_CLOEXEC)
+        guard directory >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: directory, eventMask: .write, queue: .global())
+        let checkReadiness: @Sendable () -> Void = {
+            if FileManager.default.fileExists(atPath: readyPath) { continuation.yield(()) }
+        }
+        source.setRegistrationHandler(handler: checkReadiness)
+        source.setEventHandler(handler: checkReadiness)
+        source.setCancelHandler { @Sendable in _ = Darwin.close(directory) }
+        source.activate()
+        defer {
+            source.cancel()
+            continuation.finish()
+        }
+        let process = try launch(binary, arguments: arguments, log: log) { _ in continuation.finish() }
+        do {
+            try await nextAirTTYTestEvent(events, "\(log) readiness at \(readyPath)", timeout: airTTYRealProcessTestHangLimit)
+        } catch AirTTYTestWaitError.streamFinished {
+            throw launchFailure(log)
+        }
+        guard process.isRunning else { throw launchFailure(log) }
     }
 
     func stop() {
@@ -192,7 +268,7 @@ private final class NetdIntegrationFixture {
 
     private func launch(
         _ binary: URL, arguments: [String], log: String, directory: URL? = nil,
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil, onExit: (@Sendable (Process) -> Void)? = nil
     ) throws -> Process {
         let logFile = scratch.appendingPathComponent(log + ".log")
         try Data().write(to: logFile)
@@ -205,18 +281,10 @@ private final class NetdIntegrationFixture {
         process.environment = environment
         process.standardOutput = output
         process.standardError = output
+        process.terminationHandler = onExit
         try process.run()
         processes.append(process)
         return process
-    }
-
-    private func waitUntilReady(_ path: String, process: Process, log: String) async throws {
-        let until = ContinuousClock.now + .seconds(5)
-        while ContinuousClock.now < until && process.isRunning {
-            if FileManager.default.fileExists(atPath: path) { return }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        throw launchFailure(log)
     }
 
     func diagnostics() -> String {

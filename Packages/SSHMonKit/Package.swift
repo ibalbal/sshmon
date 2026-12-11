@@ -13,8 +13,10 @@ let package = Package(
         .library(name: "SSHMonPersistence", targets: ["SSHMonPersistence"]),
         .library(name: "SSHMonCore", targets: ["SSHMonCore"]),
         .library(name: "SSHMonSSHMac", targets: ["SSHMonSSHMac"]),
+        .library(name: "SSHMonTestSupport", targets: ["SSHMonTestSupport"]),
     ],
     targets: [
+        .target(name: "SSHMonTestSupport"),
         .target(
             name: "SSHMonShared"
         ),
@@ -41,7 +43,11 @@ let package = Package(
         ),
         .testTarget(
             name: "SSHMonCoreTests",
-            dependencies: ["SSHMonCore"]
+            dependencies: ["SSHMonCore", "SSHMonTestSupport"]
+        ),
+        .testTarget(
+            name: "SSHMonTestSupportTests",
+            dependencies: ["SSHMonTestSupport"]
         ),
         .testTarget(
             name: "SSHMonSSHMacTests",

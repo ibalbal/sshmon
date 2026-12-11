@@ -32,7 +32,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
             customStateDirectory: stateDir,
             defaults: testDefaults
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         XCTAssertEqual(controller.daemonLogURL, stateDir.appendingPathComponent("netd.log"))
 
@@ -79,10 +79,9 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
 
     @MainActor
     func testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset() async throws {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-netdproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let tempDir = URL(fileURLWithPath: "/tmp/sm-netdproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: tempDir) }
+        addTeardownBlock { try FileManager.default.removeItem(at: tempDir) }
 
         let suiteName = "com.sshmon.tests.netdproc.\(UUID().uuidString)"
         let testDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -95,14 +94,20 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         /bin/dd if=/dev/zero bs=1024 count=140 2>/dev/null | LC_ALL=C /usr/bin/tr '\\0' 'X' >&2
         printf '\\nCOMPLETED_140KB_STDERR\\n' >&2
         /usr/bin/touch "\(doneMarker.path)"
-        /bin/sleep 2
+        umask 0177
+        exec /usr/bin/nc -d -lU "$5"
         """
         try Data(heavyScript.utf8).write(to: mockNetd)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockNetd.path)
 
-        let ipcProbe = ToggleableStatusIPCClient(initiallyReachable: false, becomesReachableOnAttempt: 3)
         let stateDir = tempDir.appendingPathComponent("state-heavy", isDirectory: true)
         let sockPath = tempDir.appendingPathComponent("heavy.sock").path
+        let ipcProbe = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
+            guard FileManager.default.fileExists(atPath: sockPath) else {
+                throw MeshIPCError.daemonUnavailable
+            }
+            return MeshDaemonStatus(running: true)
+        }
         let heavyController = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: true,
@@ -112,18 +117,12 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
             defaults: testDefaults,
             netdURLProvider: { mockNetd }
         )
-        defer { heavyController.shutdown(stopBackgroundDaemon: true) }
+        addTeardownBlock { @MainActor in await heavyController.shutdown(stopBackgroundDaemon: true) }
 
         let started = await heavyController.ensureDaemonRunningIfNeeded(silent: false)
         XCTAssertTrue(started)
 
-        // Allow up to 5s (200 * 25ms) for detached /bin/sh + dd|tr startup under heavy parallel test CPU load;
-        // fast path still returns on the first tick once doneMarker is written.
-        for _ in 0..<200 {
-            if FileManager.default.fileExists(atPath: doneMarker.path) { break }
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        let logData = (try? Data(contentsOf: heavyController.daemonLogURL)) ?? Data()
+        let logData = try Data(contentsOf: heavyController.daemonLogURL)
         let childExit = heavyController.spawnedDaemon?.terminationStatus.map(String.init) ?? "running"
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: doneMarker.path),
@@ -131,7 +130,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         )
         XCTAssertGreaterThan(logData.count, 140 * 1_024)
         XCTAssertTrue(String(decoding: logData.suffix(64), as: UTF8.self).contains("COMPLETED_140KB_STDERR"))
-        heavyController.shutdown(stopBackgroundDaemon: true)
+        await heavyController.shutdown(stopBackgroundDaemon: true)
 
         let failStateDir = tempDir.appendingPathComponent("state-fail", isDirectory: true)
         try FileManager.default.createDirectory(at: failStateDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -149,7 +148,9 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
         try Data(failScript.utf8).write(to: failingNetd)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failingNetd.path)
 
-        let alwaysDownIPC = ToggleableStatusIPCClient(initiallyReachable: false, becomesReachableOnAttempt: nil)
+        let alwaysDownIPC = MacDaemonLifecycleTests.SequencedUpgradeIPCClient(statuses: []) {
+            throw MeshIPCError.daemonUnavailable
+        }
         let failController = MeshDaemonController(
             isDemo: false,
             autoLaunchDaemon: true,
@@ -159,7 +160,7 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
             defaults: testDefaults,
             netdURLProvider: { failingNetd }
         )
-        defer { failController.shutdown() }
+        addTeardownBlock { @MainActor in await failController.shutdown() }
 
         let failStarted = await failController.ensureDaemonRunningIfNeeded(silent: false)
         XCTAssertFalse(failStarted)
@@ -294,56 +295,5 @@ final class MacOSOptimizationRegressionTests: XCTestCase {
 
         workspace2.forceCloseAndDisconnect()
         await model2.shutdown()
-    }
-}
-
-private final class ToggleableStatusIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
-    private let lock = NSLock()
-    private var attempts = 0
-    private let initiallyReachable: Bool
-    private let becomesReachableOnAttempt: Int?
-
-    init(initiallyReachable: Bool, becomesReachableOnAttempt: Int?) {
-        self.initiallyReachable = initiallyReachable
-        self.becomesReachableOnAttempt = becomesReachableOnAttempt
-    }
-
-    func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
-        let ok = lock.withLock { () -> Bool in
-            attempts += 1
-            if initiallyReachable { return true }
-            if let threshold = becomesReachableOnAttempt, attempts >= threshold { return true }
-            return false
-        }
-        guard ok else { throw MeshIPCError.daemonUnavailable }
-        return MeshDaemonStatus(running: true, loggedIn: false)
-    }
-    func login(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
-        MeshDaemonStatus(running: true, loggedIn: true, serverUrl: serverURL)
-    }
-    func register(serverURL: String, username: String, password: String, deviceName: String, timeout: TimeInterval) async throws -> MeshDaemonStatus {
-        MeshDaemonStatus(running: true, loggedIn: true, serverUrl: serverURL)
-    }
-    func logout(timeout: TimeInterval) async throws -> MeshDaemonStatus { MeshDaemonStatus(running: true, loggedIn: false) }
-    func updateSelfPolicy(_ policy: MeshNodeSelfPolicy, timeout: TimeInterval) async throws -> MeshDaemonStatus {
-        MeshDaemonStatus(running: true, loggedIn: true, selfPolicy: policy)
-    }
-    func createShare(_ createRequest: MeshCreateShareRequest, timeout: TimeInterval) async throws -> MeshShareCodeInfo {
-        MeshShareCodeInfo(id: "s", code: "AT-0000-0000", shareUrl: "airtty://share/AT-0000-0000", nodeId: createRequest.nodeId)
-    }
-    func revokeShare(shareID: String, timeout: TimeInterval) async throws {}
-    func revokeGrant(grantID: String, timeout: TimeInterval) async throws {}
-    func redeemShare(serverURL: String, code: String, timeout: TimeInterval) async throws -> MeshShareGrantInfo {
-        MeshShareGrantInfo(id: "g", code: code, nodeId: "node")
-    }
-    func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), linkType: .direct, rttMillis: 4)
-    }
-    func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { MeshDaemonStatus(running: true, loggedIn: true) }
-    func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {
-        MeshSnapshotReportResponse(ok: true, nextIntervalSeconds: 15)
-    }
-    func createWatchToken(timeout: TimeInterval) async throws -> MeshWatchTokenResponse {
-        MeshWatchTokenResponse(token: "smw_000000000000000000000000000000000000000000000000", createdAt: "2026-11-26T00:00:00Z")
     }
 }

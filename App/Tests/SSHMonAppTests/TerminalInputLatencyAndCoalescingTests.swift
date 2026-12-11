@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MetalKit
+import SSHMonTestSupport
 import XCTest
 @testable import SwiftTerm
 @testable import SSHMonApp

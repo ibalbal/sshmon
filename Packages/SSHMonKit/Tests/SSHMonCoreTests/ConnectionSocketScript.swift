@@ -1,41 +1,23 @@
 import Darwin
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
 enum ConnectionTestFailure: Error, Equatable {
-    case timeout
     case request(String)
     case unexpectedEOF
 }
 
-func connectionTestDeadline<T: Sendable>(
-    _ duration: Duration = .seconds(3),
-    unblock: @escaping @Sendable () -> Void = {},
-    _ operation: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask(operation: operation)
-        group.addTask {
-            try await Task.sleep(for: duration)
-            unblock()
-            throw ConnectionTestFailure.timeout
-        }
-        defer { group.cancelAll() }
-        guard let value = try await group.next() else { throw ConnectionTestFailure.unexpectedEOF }
-        return value
-    }
-}
-
 func connectionTestEventually(
+    _ label: String,
     _ condition: @escaping @Sendable () async throws -> Bool
 ) async throws {
-    let deadline = ContinuousClock.now + .seconds(3)
-    while ContinuousClock.now < deadline {
-        if try await condition() { return }
-        try await Task.sleep(for: .milliseconds(2))
+    try await withAirTTYTestDeadline(label) {
+        while try await !condition() {
+            try await Task.sleep(for: .milliseconds(2))
+        }
     }
-    throw ConnectionTestFailure.timeout
 }
 
 struct ConnectionScriptRequest: Sendable {

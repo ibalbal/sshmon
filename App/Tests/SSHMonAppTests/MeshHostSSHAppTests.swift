@@ -32,7 +32,7 @@ final class MeshHostSSHAppTests: XCTestCase {
                 try authBox.authenticate(reason: reason)
             }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         await controller.refreshStatusSilently()
         XCTAssertFalse(controller.status.selfPolicy.allowHostSSH)
@@ -130,7 +130,7 @@ final class MeshHostSSHAppTests: XCTestCase {
             defaults: defaults,
             ownerAuthenticator: { _ in true }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         await controller.refreshStatusSilently()
         let unreachable = await controller.probeHostSSH(port: 2222)

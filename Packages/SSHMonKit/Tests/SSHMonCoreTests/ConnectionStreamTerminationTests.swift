@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
@@ -122,7 +123,9 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             let monitor = try await client.openMonitor(connectionTestTarget, options: .init(), interactive: false)
             let peer = try await server.request(scriptUpgrade("monitor"))
             peer.socket.close()
-            let (lines, error) = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+            let (lines, error) = try await withAirTTYTestDeadline(
+                "Monitor termination after metrics", unblock: { peer.socket.close() }
+            ) {
                 var lines = [String]()
                 do {
                     for try await line in monitor.lines { lines.append(line) }

@@ -133,7 +133,7 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             ipcClient: client,
             defaults: defaults
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         controller.setBanner("上一轮残留提示", isError: true, source: .operation)
 
@@ -209,9 +209,9 @@ final class MacOSAuthAndTwoFactorUXTests: XCTestCase {
             ipcClient: InProcessMeshIPCClient(backend: backend),
             defaults: defaults
         )
-        defer {
-            mesh.shutdown()
-            Task { await model.shutdown() }
+        addTeardownBlock { @MainActor in
+            await mesh.shutdown()
+            await model.shutdown()
         }
 
         mesh.setBanner("陈旧报错应在打开弹窗时清除", isError: true, source: .operation)

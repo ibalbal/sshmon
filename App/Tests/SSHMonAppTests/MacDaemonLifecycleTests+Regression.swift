@@ -1,24 +1,31 @@
+import Darwin
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
 
 extension MacDaemonLifecycleTests {
-    private final class SequencedUpgradeIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
+    final class SequencedUpgradeIPCClient: MeshIPCClientProtocol, @unchecked Sendable {
         private let lock = NSLock()
         private var queuedStatuses: [MeshDaemonStatus]
         private var fallbackStatus: MeshDaemonStatus
         private var statusFailures: [MeshIPCError] = []
         private var statusTimeouts: [TimeInterval] = []
-        var shutdownDelay: Duration = .zero
+        private let statusOverride: (@Sendable () async throws -> MeshDaemonStatus)?
+        var shutdownOverride: (@Sendable () async -> Void)?
         private(set) var shutdownCalls = 0
         private(set) var maxConcurrentShutdowns = 0
         private var activeShutdowns = 0
 
-        init(statuses: [MeshDaemonStatus]) {
+        init(
+            statuses: [MeshDaemonStatus],
+            statusOverride: (@Sendable () async throws -> MeshDaemonStatus)? = nil
+        ) {
             self.queuedStatuses = statuses
             self.fallbackStatus = statuses.last ?? MeshDaemonStatus()
+            self.statusOverride = statusOverride
         }
 
         func failNextStatus(with error: MeshIPCError) {
@@ -33,7 +40,11 @@ extension MacDaemonLifecycleTests {
         }
 
         func status(timeout: TimeInterval) async throws -> MeshDaemonStatus {
-            try lock.withLock {
+            if let statusOverride {
+                lock.withLock { statusTimeouts.append(timeout) }
+                return try await statusOverride()
+            }
+            return try lock.withLock {
                 statusTimeouts.append(timeout)
                 if !statusFailures.isEmpty { throw statusFailures.removeFirst() }
                 if !queuedStatuses.isEmpty {
@@ -48,17 +59,14 @@ extension MacDaemonLifecycleTests {
         var recordedStatusTimeouts: [TimeInterval] { lock.withLock { statusTimeouts } }
 
         func shutdown(timeout: TimeInterval) async throws {
-            let delay = lock.withLock { () -> Duration in
+            lock.withLock {
                 shutdownCalls += 1
                 activeShutdowns += 1
                 if activeShutdowns > maxConcurrentShutdowns {
                     maxConcurrentShutdowns = activeShutdowns
                 }
-                return shutdownDelay
             }
-            if delay > .zero {
-                try? await Task.sleep(for: delay)
-            }
+            if let shutdownOverride { await shutdownOverride() }
             lock.withLock {
                 activeShutdowns -= 1
                 fallbackStatus.version = MeshDaemonStatus.minimumRequiredDaemonVersion
@@ -97,7 +105,7 @@ extension MacDaemonLifecycleTests {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
         let observer = try XCTUnwrap(controller.daemonLinkTask)
@@ -135,7 +143,7 @@ extension MacDaemonLifecycleTests {
             defaults: defaults,
             netdURLProvider: { missingNetd }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         controller.startObservingDaemonLink { states }
         let observer = try XCTUnwrap(controller.daemonLinkTask)
@@ -177,7 +185,7 @@ extension MacDaemonLifecycleTests {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
         let message = MeshIPCError.daemonUnavailable.localizedDescription
         controller.setBanner(message, isError: true, source: .operation)
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
@@ -203,7 +211,7 @@ extension MacDaemonLifecycleTests {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let controller = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, ipcClient: ipc, defaults: defaults)
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
         let (states, continuation) = AsyncStream<ConnectionEventState>.makeStream()
         let (subscriptions, subscribed) = AsyncStream<Void>.makeStream()
         controller.startObservingDaemonLink {
@@ -215,7 +223,7 @@ extension MacDaemonLifecycleTests {
         var subscriptionsIterator = subscriptions.makeAsyncIterator()
         _ = await subscriptionsIterator.next()
 
-        controller.shutdown()
+        await controller.shutdown()
         continuation.yield(ConnectionEventState(link: .down))
         continuation.finish()
         await observer.value
@@ -238,7 +246,13 @@ extension MacDaemonLifecycleTests {
         let ipc = SequencedUpgradeIPCClient(statuses: [
             MeshDaemonStatus(running: true, version: "0.7.0", pid: 88881, activePTYCount: 2)
         ])
-        ipc.shutdownDelay = .milliseconds(120)
+        let (shutdowns, shutdownStarted) = AsyncStream<Void>.makeStream()
+        let (releases, releaseShutdown) = AsyncStream<Void>.makeStream()
+        defer { releaseShutdown.finish() }
+        ipc.shutdownOverride = {
+            shutdownStarted.yield(())
+            for await _ in releases {}
+        }
 
         let suiteName = "com.airtty.tests.serial.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -254,16 +268,28 @@ extension MacDaemonLifecycleTests {
             netdURLProvider: { fakeBinary },
             allowUpgradeCheckWithInjectedClient: true
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         _ = await controller.ensureDaemonRunningIfNeeded(silent: true)
         XCTAssertEqual(controller.pendingDaemonUpgrade?.activePTYCount, 2)
 
-        async let firstRestart = controller.handlePendingDaemonUpgrade(.restartNow)
-        async let secondRestart = controller.handlePendingDaemonUpgrade(.restartNow)
-        async let concurrentEnsure = controller.ensureDaemonRunningIfNeeded(silent: true)
+        let firstRestart = Task { await controller.handlePendingDaemonUpgrade(.restartNow) }
+        try await nextAirTTYTestEvent(shutdowns, "first restart enters shutdown")
+        XCTAssertNil(controller.pendingDaemonUpgrade)
 
-        let results = await [firstRestart, secondRestart, concurrentEnsure]
+        let (callers, entered) = AsyncStream<Void>.makeStream()
+        let secondRestart = Task { @MainActor in
+            entered.yield(())
+            return await controller.handlePendingDaemonUpgrade(.restartNow)
+        }
+        let concurrentEnsure = Task { @MainActor in
+            entered.yield(())
+            return await controller.ensureDaemonRunningIfNeeded(silent: true)
+        }
+        try await nextAirTTYTestEvent(callers, "one concurrent lifecycle caller enters")
+        try await nextAirTTYTestEvent(callers, "both concurrent lifecycle callers enter")
+        releaseShutdown.finish()
+        let results = await [firstRestart.value, secondRestart.value, concurrentEnsure.value]
         XCTAssertEqual(results, [true, true, true])
         XCTAssertEqual(ipc.shutdownCalls, 1, "Duplicate restartNow + concurrent ensure must coalesce to 1 upgrade restart")
         XCTAssertEqual(ipc.maxConcurrentShutdowns, 1)
@@ -301,7 +327,7 @@ extension MacDaemonLifecycleTests {
             netdURLProvider: { fakeBinary },
             allowUpgradeCheckWithInjectedClient: true
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         _ = await controller.ensureDaemonRunningIfNeeded(silent: true)
         await controller.handlePendingDaemonUpgrade(.deferUntilIdle)
@@ -346,7 +372,7 @@ extension MacDaemonLifecycleTests {
             netdURLProvider: { fakeBinary },
             allowUpgradeCheckWithInjectedClient: true
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         let restarted = await controller.restartDaemonForBridgeUpgrade()
         XCTAssertFalse(restarted)

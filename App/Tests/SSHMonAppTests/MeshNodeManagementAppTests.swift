@@ -85,7 +85,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
             ipcClient: stub,
             defaults: defaults
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         var deletedCallbacks: [String] = []
         controller.onPeerDeleted = { deletedCallbacks.append($0) }

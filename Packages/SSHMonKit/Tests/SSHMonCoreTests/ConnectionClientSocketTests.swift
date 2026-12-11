@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
@@ -97,7 +98,7 @@ final class ConnectionClientSocketTests: XCTestCase {
         XCTAssertEqual(peer.headers["upgrade"], "sshmon-bridge")
         XCTAssertEqual(peer.headers["connection"]?.lowercased(), "upgrade")
 
-        let received = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let received = try await withAirTTYTestDeadline("SFTP upgrade banner", unblock: { peer.socket.close() }) {
             var data = Data()
             while data.count < banner.count {
                 let bytes = try await sftp.read(maxBytes: banner.count - data.count)
@@ -109,25 +110,30 @@ final class ConnectionClientSocketTests: XCTestCase {
         XCTAssertEqual(received, banner)
         let input = Data([0, 0, 0, 5, 1, 0, 0, 0, 3])
         try await sftp.write(input)
-        let serverInput = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let serverInput = try await withAirTTYTestDeadline("SFTP request on peer", unblock: { peer.socket.close() }) {
             try await ConnectionScriptRequest.readExactly(input.count, from: peer.socket)
         }
         XCTAssertEqual(serverInput, input)
 
         let progress = SocketReadProgress()
+        let (started, signal) = AsyncStream<Void>.makeStream()
         let suspendedRead = Task {
-            await progress.start()
+            signal.yield(())
+            signal.finish()
             let result: Result<Data, any Error>
             do { result = .success(try await sftp.read(maxBytes: 8)) }
             catch { result = .failure(error) }
             await progress.finish()
             return result
         }
-        try await connectionTestEventually { await progress.started }
+        defer { suspendedRead.cancel() }
+        try await nextAirTTYTestEvent(started, "SFTP read started")
         try await Task.sleep(for: .milliseconds(25))
         let finishedBeforeClose = await progress.finished
         XCTAssertFalse(finishedBeforeClose, "The peer is open and sent no bytes")
-        let completion = try await connectionTestDeadline(.seconds(1), unblock: { peer.socket.close() }) {
+        let completion = try await withAirTTYTestDeadline(
+            "SFTP read released by close", timeout: .seconds(1), unblock: { peer.socket.close() }
+        ) {
             await sftp.close()
             return await suspendedRead.value
         }
@@ -153,10 +159,10 @@ final class ConnectionClientSocketTests: XCTestCase {
         let exec = try await client.openExec(connectionTestTarget, command: "echo output", interactive: false)
         XCTAssertEqual(exec.route, try AirTTYConnectionJSON.makeDecoder().decode(AirTTYRoute.self, from: route))
         let peer = try await server.request(scriptUpgrade("exec"))
-        let actualStdout = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let actualStdout = try await withAirTTYTestDeadline("Exec stdout", unblock: { peer.socket.close() }) {
             await collectBytes(exec.stdout)
         }
-        let actualStderr = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let actualStderr = try await withAirTTYTestDeadline("Exec stderr", unblock: { peer.socket.close() }) {
             await collectBytes(exec.stderr)
         }
         let actualExit = try await exec.waitExit()
@@ -183,7 +189,7 @@ final class ConnectionClientSocketTests: XCTestCase {
         XCTAssertEqual(monitor.route.engine, .sshcore)
         XCTAssertEqual(monitor.route.rttMs, 12)
         let peer = try await server.request(scriptUpgrade("monitor"))
-        let observed = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let observed = try await withAirTTYTestDeadline("Monitor metrics line", unblock: { peer.socket.close() }) {
             for try await line in monitor.lines { return line }
             throw ConnectionTestFailure.unexpectedEOF
         }
@@ -191,7 +197,7 @@ final class ConnectionClientSocketTests: XCTestCase {
         try await monitor.setDetailActive(true)
         try await monitor.setDetailActive(false)
         let controls = Data("detail\nbasic\n".utf8)
-        let actualControls = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+        let actualControls = try await withAirTTYTestDeadline("Monitor detail controls", unblock: { peer.socket.close() }) {
             try await ConnectionScriptRequest.readExactly(controls.count, from: peer.socket)
         }
         XCTAssertEqual(actualControls, controls)
@@ -220,7 +226,7 @@ final class ConnectionClientSocketTests: XCTestCase {
             XCTAssertEqual(pty.ptySessionID, "pty-session-example")
 
             let peer = try await server.request(scriptUpgrade("pty"))
-            let output = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+            let output = try await withAirTTYTestDeadline("Resumed PTY output", unblock: { peer.socket.close() }) {
                 var bytes = Data()
                 for await chunk in pty.output {
                     bytes.append(chunk)
@@ -231,7 +237,7 @@ final class ConnectionClientSocketTests: XCTestCase {
             XCTAssertEqual(output, Data("pre12345real".utf8))
             let cursor = await pty.detach()
             XCTAssertEqual(cursor, expected)
-            let (type, payload) = try await connectionTestDeadline(unblock: { peer.socket.close() }) {
+            let (type, payload) = try await withAirTTYTestDeadline("PTY detach frame", unblock: { peer.socket.close() }) {
                 try await peer.readFrame()
             }
             XCTAssertEqual(type, 9)
@@ -250,10 +256,8 @@ private struct FailingConnectionTransport: ConnectionTransport {
 }
 
 private actor SocketReadProgress {
-    private(set) var started = false
     private(set) var finished = false
 
-    func start() { started = true }
     func finish() { finished = true }
 }
 

@@ -148,7 +148,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
             defaults: suiteDefaults,
             ownerAuthenticator: { _ in try authBox.result.get() }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         await controller.refreshStatusSilently()
         XCTAssertEqual(controller.policyRefreshToken, 0)

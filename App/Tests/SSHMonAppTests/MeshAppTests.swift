@@ -83,7 +83,7 @@ final class MeshAppTests: XCTestCase {
                 authTracker.record(reason)
             }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         await controller.refreshStatusSilently()
         XCTAssertFalse(controller.status.selfPolicy.allowHostPTY)
@@ -205,7 +205,7 @@ final class MeshAppTests: XCTestCase {
     }
 
     @MainActor
-    func testNetdBinaryLookupAndIdleSleepConnectorToggle() throws {
+    func testNetdBinaryLookupAndIdleSleepConnectorToggle() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-netd-lookup-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -226,7 +226,7 @@ final class MeshAppTests: XCTestCase {
         XCTAssertFalse(mesh.sleepAssertionActive)
         mesh.setPreventSleepWhenConnector(true)
         XCTAssertTrue(mesh.sleepAssertionActive)
-        mesh.shutdown()
+        await mesh.shutdown()
     }
 
     @MainActor

@@ -2,6 +2,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
@@ -9,6 +10,8 @@ import XCTest
 /// Runs inside the normal macOS App test host with isolated daemon state and loopback SSH.
 @MainActor
 final class AirTTYNetdKillTests: XCTestCase {
+    private static let localShellPromptPrefix = "airtty-shell-ready-"
+
     private struct SSHEndpoint: Decodable {
         let port: Int
         let publicKey: String
@@ -28,42 +31,50 @@ final class AirTTYNetdKillTests: XCTestCase {
 
         let scratch = URL(fileURLWithPath: "/tmp/airtty-kill-\(UUID().uuidString.prefix(12))", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: scratch) }
+        addTeardownBlock { try FileManager.default.removeItem(at: scratch) }
+        let launcher = try makeDaemonLauncher(netd, in: scratch)
         let sshProcess = Process()
-        defer { if sshProcess.isRunning { sshProcess.terminate() } }
         let endpoint = try await startSSH(sshProcess, executable: sshFixture, in: scratch)
 
         let defaultsName = "com.airtty.tests.netd-kill.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
-        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        addTeardownBlock { @MainActor in
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
         let daemon = MeshDaemonController(
             isDemo: false,
             customSocketPath: scratch.appendingPathComponent("netd.sock").path,
             customStateDirectory: scratch.appendingPathComponent("state", isDirectory: true),
             defaults: defaults,
-            netdURLProvider: { netd }
+            netdURLProvider: { launcher }
         )
-        defer { daemon.shutdown(stopBackgroundDaemon: true) }
+        addTeardownBlock { @MainActor in
+            await daemon.shutdown(stopBackgroundDaemon: true)
+        }
         let transport = NetdKillTransport(socket: UnixSocketTransport(
             socketPath: daemon.controlSocketPath, stateDirectory: daemon.stateDirectory.path
         ))
         let service = ConnectionClient(transport: transport)
         daemon.startObservingDaemonLink { await service.events.updates() }
-        try await waitForAirTTYTerminalState("observer started isolated netd") { daemon.status.running }
+        try await waitForAirTTYTerminalState("observer started isolated netd", timeout: airTTYRealProcessTestHangLimit) { daemon.status.running }
         let oldPID = try XCTUnwrap(daemon.spawnedDaemon?.pid)
         XCTAssertEqual(daemon.status.pid, Int(oldPID))
         let oldEpoch = try await daemonEpoch(in: service)
 
         let local = terminal(ServerDefinition(id: WorkbenchNodeItem.localMacNodeID, name: "Test Mac"), service: service)
         let ssh = terminal(loopbackServer(endpoint), service: service)
-        defer {
-            local.stop()
-            ssh.stop()
+        // XCTest runs these blocks after recording the scenario result, in reverse order.
+        // Drain both attachments before stopping their shared daemon.
+        addTeardownBlock { @MainActor in
+            await local.shutdown()
+            await ssh.shutdown()
         }
         try await service.trust.accept(host: "127.0.0.1", port: endpoint.port, publicKey: endpoint.publicKey, replace: false)
         local.start()
         try ssh.connectionDriver.open(loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh)
-        try await waitForAirTTYTerminalState("both real sessions connected") { local.status == .connected && ssh.status == .connected }
+        try await waitForAirTTYTerminalState("both real sessions connected", timeout: airTTYRealProcessTestHangLimit) {
+            local.status == .connected && ssh.status == .connected
+        }
         let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
         let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
         XCTAssertNil(ssh.connectionDriver.attached?.ptySessionID)
@@ -71,6 +82,7 @@ final class AirTTYNetdKillTests: XCTestCase {
         // The planner classifies loopback as LAN. The fixture is reached directly by sshcore.
         XCTAssertEqual(ssh.connectionRoute?.kind, .lan)
         XCTAssertEqual(ssh.connectionRoute?.engine, .sshcore)
+        try await waitForLocalShell(in: local, daemonPID: oldPID)
         try await printLocalMarker("local-before-kill", in: local)
         try await sendSSHMarker("ssh-before", in: ssh)
 
@@ -79,7 +91,7 @@ final class AirTTYNetdKillTests: XCTestCase {
             return XCTFail("Isolated netd exited before the kill step")
         }
         XCTAssertEqual(Darwin.kill(oldPID, SIGKILL), 0)
-        try await waitForAirTTYTerminalState("both real sessions detected channel EOF") {
+        try await waitForAirTTYTerminalState("both real sessions detected channel EOF", timeout: airTTYRealProcessTestHangLimit) {
             local.status == .daemonRestarting && ssh.status == .daemonRestarting
         }
         XCTAssertFalse(ssh.terminal.acceptsShellInput)
@@ -87,15 +99,16 @@ final class AirTTYNetdKillTests: XCTestCase {
 
         let staleInput = Array("printf '%s%s\\n' 'stale-' 'local-input'\r".utf8)
         local.terminal.sendSessionBytes(staleInput)
-        try await waitForAirTTYTerminalState("local PTY queued keystrokes during the daemon outage") {
+        try await waitForAirTTYTerminalState("local PTY queued keystrokes during the daemon outage", timeout: airTTYRealProcessTestHangLimit) {
             local.queuedInputBytes == staleInput.count
         }
 
+        let statusToasts = observeAirTTYStatusToast(in: local)
         await transport.resumeNewConnections()
-        try await waitForAirTTYTerminalState("observer relaunched isolated netd") {
+        try await waitForAirTTYTerminalState("observer relaunched isolated netd", timeout: airTTYRealProcessTestHangLimit) {
             daemon.status.running && daemon.status.pid != Int(oldPID)
         }
-        try await waitForAirTTYTerminalState("both replacement shells connected automatically") {
+        try await waitForAirTTYTerminalState("both replacement shells connected automatically", timeout: airTTYRealProcessTestHangLimit) {
             local.status == .connected && ssh.status == .connected
         }
         let newEpoch = try await daemonEpoch(in: service, after: oldEpoch)
@@ -111,8 +124,12 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertFalse(newSSH.resumed)
         XCTAssertEqual(local.lastDiscardedInput, .discarded(bytes: staleInput.count))
         XCTAssertEqual(local.queuedInputBytes, 0)
-        XCTAssertEqual(local.overlayState.statusToastMessage, AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
+        let toast = try await nextAirTTYTestEvent(
+            statusToasts, "discarded input status toast", timeout: airTTYRealProcessTestHangLimit
+        )
+        XCTAssertEqual(toast, AppLanguageStore.shared.tr("断线期间输入的内容未发送"))
 
+        try await waitForLocalShell(in: local, daemonPID: newPID)
         try await printLocalMarker("local-after-kill", in: local)
         try await sendSSHMarker("ssh-after", in: ssh)
         let localText = screen(local)
@@ -220,14 +237,15 @@ final class AirTTYNetdKillTests: XCTestCase {
         let netd = fixtures.appendingPathComponent("sshmon-netd")
         let scratch = URL(fileURLWithPath: "/tmp/airtty-\(scenario)-\(UUID().uuidString.prefix(12))", isDirectory: true)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: scratch) }
+        addTeardownBlock { try FileManager.default.removeItem(at: scratch) }
         let process = Process()
-        defer { if process.isRunning { process.terminate() } }
         let endpoint = try await startSSH(process, executable: fixtures.appendingPathComponent("connection-ssh"), in: scratch)
 
         let defaultsName = "com.airtty.tests.netd-\(scenario).\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: defaultsName))
-        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        addTeardownBlock { @MainActor in
+            defaults.removePersistentDomain(forName: defaultsName)
+        }
         let daemon = MeshDaemonController(
             isDemo: false,
             customSocketPath: scratch.appendingPathComponent("netd.sock").path,
@@ -235,7 +253,9 @@ final class AirTTYNetdKillTests: XCTestCase {
             defaults: defaults,
             netdURLProvider: { netd }
         )
-        defer { daemon.shutdown(stopBackgroundDaemon: true) }
+        addTeardownBlock { @MainActor in
+            await daemon.shutdown(stopBackgroundDaemon: true)
+        }
         let service = ConnectionClient(transport: UnixSocketTransport(
             socketPath: daemon.controlSocketPath, stateDirectory: daemon.stateDirectory.path
         ))
@@ -310,32 +330,74 @@ final class AirTTYNetdKillTests: XCTestCase {
 
     private func daemonEpoch(in service: ConnectionClient, after previous: String? = nil) async throws -> String {
         let updates = await service.events.updates()
-        while true {
-            let state = try await nextAirTTYTestEvent(updates, "daemon link up")
-            if case .up(let epoch) = state.link, epoch != previous { return epoch }
+        let label = previous == nil ? "initial daemon SSE epoch" : "replacement daemon SSE epoch"
+        return try await nextAirTTYTestEvent(updates, label, timeout: airTTYRealProcessTestHangLimit) { state in
+            guard case .up(let epoch) = state.link, epoch != previous else { return nil }
+            return epoch
         }
+    }
+
+    private func makeDaemonLauncher(_ netd: URL, in scratch: URL) throws -> URL {
+        let files = FileManager.default
+        let shellDirectory = scratch.appendingPathComponent("zsh", isDirectory: true)
+        try files.createDirectory(at: shellDirectory, withIntermediateDirectories: false)
+        try files.createSymbolicLink(at: scratch.appendingPathComponent("sshmon-netd"), withDestinationURL: netd)
+
+        // Exercise a real login shell and PTY without the host's interactive startup scripts.
+        let shell = shellDirectory.appendingPathComponent("login-shell")
+        try """
+        #!/bin/sh
+        export PS1="$AIRTTY_FIXTURE_PROMPT"
+        exec /bin/zsh -f "$@"
+
+        """.write(to: shell, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
+
+        // exec preserves the PID that MeshDaemonController records and the test kills.
+        let launcher = scratch.appendingPathComponent("launch-netd")
+        try """
+        #!/bin/sh
+        export ZDOTDIR="${0%/*}/zsh"
+        export SHELL="$ZDOTDIR/login-shell"
+        export AIRTTY_FIXTURE_PROMPT="\(Self.localShellPromptPrefix)$$> "
+        exec "${0%/*}/sshmon-netd" "$@"
+
+        """.write(to: launcher, atomically: true, encoding: .utf8)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+        return launcher
     }
 
     private func startSSH(_ process: Process, executable: URL, in scratch: URL) async throws -> SSHEndpoint {
         let ready = scratch.appendingPathComponent("ssh.json")
-        let directory = Darwin.open(scratch.path, O_EVTONLY)
+        let directory = Darwin.open(scratch.path, O_EVTONLY | O_CLOEXEC)
         guard directory >= 0 else { throw POSIXError(.EIO) }
         let (events, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: directory, eventMask: .write, queue: .global())
-        source.setEventHandler { @Sendable in
+        let checkReadiness: @Sendable () -> Void = {
             if FileManager.default.fileExists(atPath: ready.path) { continuation.yield(()) }
         }
+        source.setRegistrationHandler(handler: checkReadiness)
+        source.setEventHandler(handler: checkReadiness)
         source.setCancelHandler { @Sendable in _ = Darwin.close(directory) }
-        source.resume()
+        source.activate()
         defer {
             source.cancel()
             continuation.finish()
         }
         process.executableURL = executable
         process.arguments = [ready.path]
-        process.terminationHandler = { @Sendable _ in continuation.finish() }
+        let (exits, didExit) = AsyncStream<Void>.makeStream()
+        process.terminationHandler = { @Sendable _ in
+            continuation.finish()
+            didExit.yield(())
+            didExit.finish()
+        }
         try process.run()
-        try await nextAirTTYTestEvent(events, "loopback SSH readiness file")
+        addTeardownBlock {
+            if process.isRunning { process.terminate() }
+            try await nextAirTTYTestEvent(exits, "loopback SSH teardown", timeout: airTTYRealProcessTestHangLimit)
+        }
+        try await nextAirTTYTestEvent(events, "loopback SSH readiness file", timeout: airTTYRealProcessTestHangLimit)
         return try JSONDecoder().decode(SSHEndpoint.self, from: Data(contentsOf: ready))
     }
 
@@ -349,17 +411,26 @@ final class AirTTYNetdKillTests: XCTestCase {
         return session
     }
 
+    private func waitForLocalShell(in session: SSHTerminalSession, daemonPID: pid_t) async throws {
+        // The stream can be attached while zsh is still initializing. A PID in
+        // the prompt lets the replacement shell signal readiness with scrollback intact.
+        let prompt = "\(Self.localShellPromptPrefix)\(daemonPID)>"
+        if screen(session).contains(prompt) { return }
+        let output = observeAirTTYTerminalOutput(session.terminal, containing: prompt)
+        try await nextAirTTYTestEvent(output, "local shell prompt for daemon \(daemonPID)", timeout: airTTYRealProcessTestHangLimit)
+    }
+
     private func printLocalMarker(_ marker: String, in session: SSHTerminalSession) async throws {
         let output = observeAirTTYTerminalOutput(session.terminal, containing: marker)
         let command = "printf '%s%s\\n' '\(marker.prefix(7))' '\(marker.dropFirst(7))'\r"
         session.terminal.sendSessionBytes(Array(command.utf8))
-        try await nextAirTTYTestEvent(output, marker)
+        try await nextAirTTYTestEvent(output, "\(marker) terminal output after local PTY write", timeout: airTTYRealProcessTestHangLimit)
     }
 
     private func sendSSHMarker(_ marker: String, in session: SSHTerminalSession) async throws {
         let output = observeAirTTYTerminalOutput(session.terminal, containing: "pty-reply:\(marker)")
         session.terminal.sendSessionBytes(Array("\(marker)\n".utf8))
-        try await nextAirTTYTestEvent(output, marker)
+        try await nextAirTTYTestEvent(output, "\(marker) terminal output after SSH PTY write", timeout: airTTYRealProcessTestHangLimit)
     }
 
     private func screen(_ session: SSHTerminalSession) -> String {

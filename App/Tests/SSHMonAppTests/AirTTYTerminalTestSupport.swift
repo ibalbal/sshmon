@@ -1,48 +1,27 @@
 import Foundation
 import Observation
+import SSHMonTestSupport
 import SwiftTerm
 @testable import SSHMonApp
 @testable import SSHMonCore
 
-private enum AirTTYTerminalTestError: Error {
-    case timedOut(String)
-    case streamFinished(String)
-}
-
-func nextAirTTYTestEvent<Value: Sendable>(
-    _ stream: AsyncStream<Value>,
-    _ description: String
-) async throws -> Value {
-    try await withThrowingTaskGroup(of: Value.self) { group in
-        group.addTask {
-            var iterator = stream.makeAsyncIterator()
-            guard let item = await iterator.next() else {
-                throw AirTTYTerminalTestError.streamFinished(description)
-            }
-            return item
-        }
-        group.addTask {
-            try await Task.sleep(for: .seconds(3))
-            throw AirTTYTerminalTestError.timedOut(description)
-        }
-        defer { group.cancelAll() }
-        guard let item = try await group.next() else {
-            throw AirTTYTerminalTestError.streamFinished(description)
-        }
-        return item
-    }
-}
-
 @MainActor
 func waitForAirTTYTerminalState(
-    _ description: String,
+    _ label: String,
+    timeout: Duration = .seconds(3),
     until condition: @escaping @MainActor () -> Bool
 ) async throws {
     let (changes, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     defer { continuation.finish() }
-    while !withObservationTracking(condition, onChange: { continuation.yield(()) }) {
-        try await nextAirTTYTestEvent(changes, description)
+    let observe: @MainActor () -> Bool = {
+        withObservationTracking(condition, onChange: { continuation.yield(()) })
     }
+    try Task.checkCancellation()
+    if observe() { return }
+
+    try await nextAirTTYTestEvent(changes, label, timeout: timeout, matching: { @MainActor _ in
+        observe() ? () : nil
+    })
 }
 
 @MainActor
@@ -74,4 +53,32 @@ func observeAirTTYTerminalOutput(_ terminal: SSHShellView, containing token: Str
         continuation.finish()
     }
     return output
+}
+
+@MainActor
+func observeAirTTYStatusToast(in session: SSHTerminalSession) -> AsyncStream<String> {
+    let (messages, continuation) = AsyncStream<String>.makeStream()
+    let overlay = session.overlayState
+    let snapshot: @MainActor @Sendable () -> Void = { [weak overlay] in
+        if let message = overlay?.statusToastMessage {
+            continuation.yield(message)
+            continuation.finish()
+        }
+    }
+    withObservationTracking {
+        _ = overlay.statusToastMessage
+    } onChange: { [weak overlay] in
+        MainActor.assumeIsolated {
+            guard let overlay else { return }
+            // Observation fires before the mutation. Sample after display, and
+            // also before removal in case the main queue has yet to sample it.
+            withObservationTracking {
+                _ = overlay.statusToastMessage
+            } onChange: {
+                MainActor.assumeIsolated { snapshot() }
+            }
+            DispatchQueue.main.async { snapshot() }
+        }
+    }
+    return messages
 }

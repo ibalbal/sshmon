@@ -308,7 +308,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         defaults.set("https://mesh.sshmon.app", forKey: "mesh.server-url.v1")
         let migrated = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, defaults: defaults)
         XCTAssertEqual(migrated.serverURLInput, "https://api.sshmon.com")
-        migrated.shutdown()
+        await migrated.shutdown()
 
         // Verify REAL Go C-bridge (libSSHMonCoreMac.a) <-> Swift InProcessMeshIPCClient round-trip (NO mock!)
         let tmpState = FileManager.default.temporaryDirectory

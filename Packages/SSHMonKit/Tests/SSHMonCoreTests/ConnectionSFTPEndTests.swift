@@ -1,4 +1,5 @@
 import Foundation
+import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
@@ -11,12 +12,20 @@ final class ConnectionSFTPEndTests: XCTestCase {
         let client = ConnectionClient(transport: server)
         let initial = try await server.request(scriptEvents)
         try await sendSnapshot(on: initial, epoch: epoch, sequence: 11, includeSession: false)
-        try await connectionTestEventually { await client.events.lastEventID == "first-sftp:11" }
+        try await nextAirTTYTestEvent(await client.events.updates(), "Initial SFTP event snapshot") {
+            $0.link == .up(epoch: epoch)
+        }
+        let snapshotCursor = await client.events.lastEventID
+        XCTAssertEqual(snapshotCursor, "first-sftp:11")
 
         let (sftp, wire) = try await openSFTP(client, server: server)
         let id = sftp.sessionID
         try await initial.sendSSE("state", "first-sftp:12", connectedState(sessionID: id))
-        try await connectionTestEventually { await client.events.lastEventID == "first-sftp:12" }
+        try await nextAirTTYTestEvent(await client.events.session(id), "SFTP session connected event") {
+            $0?.state.phase == .connected
+        }
+        let connectedCursor = await client.events.lastEventID
+        XCTAssertEqual(connectedCursor, "first-sftp:12")
         await server.enqueue(scriptEvents, .stream(epoch: epoch))
         initial.socket.close()
         wire.socket.close()
@@ -32,7 +41,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
         let expected = ISO8601DateFormatter().date(from: "2026-12-09T14:30:00Z")
         for _ in 0..<2 {
             do {
-                _ = try await connectionTestDeadline { try await sftp.read(maxBytes: 1) }
+                _ = try await withAirTTYTestDeadline("SFTP read after replayed failure") {
+                    try await sftp.read(maxBytes: 1)
+                }
                 XCTFail("Expected the structured SFTP failure")
             } catch let error as AirTTYConnError {
                 XCTAssertEqual(error.code, .policyDenied)
@@ -53,7 +64,11 @@ final class ConnectionSFTPEndTests: XCTestCase {
             try await sendSnapshot(
                 on: initial, epoch: "old-sftp", sequence: 12, includeSession: knownSession, id: sftp.sessionID
             )
-            try await connectionTestEventually { await client.events.lastEventID == "old-sftp:12" }
+            try await nextAirTTYTestEvent(await client.events.updates(), "Old daemon SFTP event snapshot") {
+                $0.link == .up(epoch: "old-sftp")
+            }
+            let snapshotCursor = await client.events.lastEventID
+            XCTAssertEqual(snapshotCursor, "old-sftp:12")
             await server.enqueue(scriptEvents, .stream(epoch: "restarted-sftp"))
             initial.socket.close()
             wire.socket.close()
@@ -62,7 +77,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
             XCTAssertEqual(reconnected.headers["last-event-id"], "old-sftp:12")
             try await sendSnapshot(on: reconnected, epoch: "restarted-sftp", sequence: 0, includeSession: false)
             do {
-                _ = try await connectionTestDeadline { try await sftp.read(maxBytes: 1) }
+                _ = try await withAirTTYTestDeadline("SFTP read after missing session in replacement snapshot") {
+                    try await sftp.read(maxBytes: 1)
+                }
                 XCTFail("Expected a connection error for a missing SFTP session")
             } catch let error as AirTTYConnError {
                 XCTAssertEqual(error.code, .daemonUnavailable)
@@ -98,7 +115,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
                     }
                 }
                 do {
-                    let eof = try await connectionTestDeadline { try await sftp.read(maxBytes: 1) }
+                    let eof = try await withAirTTYTestDeadline(localClose ? "SFTP local close EOF" : "SFTP remote close EOF") {
+                        try await sftp.read(maxBytes: 1)
+                    }
                     XCTAssertTrue(eof.isEmpty)
                 } catch {
                     XCTFail("SFTP close did not release the pending read: \(error)")
@@ -124,7 +143,9 @@ final class ConnectionSFTPEndTests: XCTestCase {
         XCTAssertNil(refreshed.headers["last-event-id"])
         try await sendSnapshot(on: refreshed, epoch: "cold-sftp", sequence: 20, includeSession: false)
         do {
-            _ = try await connectionTestDeadline(unblock: { read.cancel() }) { try await read.value }
+            _ = try await withAirTTYTestDeadline("SFTP read after refreshed snapshot", unblock: { read.cancel() }) {
+                try await read.value
+            }
             XCTFail("Expected a connection error after the refreshed snapshot")
         } catch let error as AirTTYConnError {
             XCTAssertEqual(error.code, .daemonUnavailable)

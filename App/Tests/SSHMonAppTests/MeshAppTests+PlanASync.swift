@@ -43,7 +43,7 @@ extension MeshAppTests {
                 try await Task.sleep(for: .milliseconds(25))
             }
         )
-        defer { controller.shutdown() }
+        addTeardownBlock { @MainActor in await controller.shutdown() }
 
         XCTAssertTrue(controller.cloudSnapshotSyncEnabled)
 
