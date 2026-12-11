@@ -1,0 +1,110 @@
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/p1-05ctr2/fixtures" ./scripts/test-all.sh
+exit 0
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 124 wired, 17 allowlisted across 659 files).
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdLaunchReplacesMissingStoredPTYWithoutPrompts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdLaunchUsesStoredServerPTYIdentifierWithoutPrompts]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testNonInteractiveClientSendsNonInteractiveStreamAndMaintenanceRequests]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.SFTPStreamClientResumeAndLimitsTests testPreviewPrefixIsBoundedAndUpdatesShrunkFileSize]' passed (0.002 seconds).
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:236: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+	 Executed 507 tests, with 1 test skipped and 0 failures (0 unexpected) in 56.680 (56.763) seconds
+	 Executed 507 tests, with 1 test skipped and 0 failures (0 unexpected) in 56.680 (56.764) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+P1-05b-r2 SIGKILL netd 22279 -> 22284, epoch Z54L2336H4AR5A2SBNR56V5SJI -> W5H7V5MQXXQBIAMXBAYQBMW2CJ: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+P1-05 5c-1 real netd: SFTP list/upload/download matched 196608 bytes; monitor parsed loopback-fixture.
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 61.316 (61.457) seconds
+	 Executed 358 tests, with 1 test skipped and 0 failures (0 unexpected) in 61.316 (61.457) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+
+$ SSHMON_TRACK=direct SSHMON_MAS_BUILD=NO ./scripts/build-ios.sh
+exit 0
+** BUILD SUCCEEDED **
+iOS product: /Users/y/data/ios/sshmon/.build/IOSDerivedData/Build/Products
+
+$ SSHMON_MAS_BUILD=YES ./scripts/build-xcode.sh --track mas
+exit 0
+Building SSHMon (Debug) — Mac App Store Sandbox (Opt-in, SSHMON_MAS_BUILD=YES)
+note: SSHMON_MAS_BUILD=YES — skipping sshmon-netd and removing Contents/Helpers & LaunchAgent plist for Mac App Store sandbox compliance
+** BUILD SUCCEEDED **
+Xcode product (mas): /Users/y/data/ios/sshmon/.build/XcodeDerivedData/Build/Products/Debug/SSH Mon.app
+
+$ ./scripts/check-apple-standards.sh && ./scripts/check-go-file-size.sh
+exit 0
+==> [1/7] Checking Xcode 16+ Buildable Folders project structure...
+==> [2/7] Checking Assets.xcassets & String Catalog resources...
+==> [3/7] Checking Swift source file line limits across all targets (hard ceiling <= 500 lines)...
+==> [4/7] Checking SwiftUI View & CommandPalette file line limits (target <= 350 lines)...
+WARN: iOS SwiftUI view App/iOS/Settings/AccountTwoFactorSheet.swift has 462 lines (+112 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Terminal/TerminalTabStrip.swift has 422 lines (+72 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetListView.swift has 413 lines (+63 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountAuthFormCard.swift has 394 lines (+44 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/AccountSettingsView.swift has 382 lines (+32 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostDetailView.swift has 374 lines (+24 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Settings/ServerEditorView.swift has 369 lines (+19 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Fleet/FleetHostRow.swift has 362 lines (+12 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/Cockpit/CockpitTerminalsView.swift has 359 lines (+9 over 350-line target; split when refactoring)
+WARN: iOS SwiftUI view App/iOS/SSHMonIOSApp.swift has 352 lines (+2 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController+Items.swift has 426 lines (+76 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteView.swift has 375 lines (+25 over 350-line target; split when refactoring)
+WARN: CommandPalette file App/macOS/Terminal/CommandPalette/TerminalCommandPaletteController.swift has 366 lines (+16 over 350-line target; split when refactoring)
+==> [5/7] Checking pure @Observable adoption across App/ and Packages/SSHMonKit/Sources/...
+==> [6/7] Checking tracked files for exposed non-documentation 139.224.*.* addresses or Go IPv4 tuples...
+==> [7/7] Checking dual-track macOS distribution & signing invariants (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+  - Dual-track check: Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/823
+  - Largest App Swift file: 482 (App/macOS/Mesh/MeshDaemonController.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
+
+$ cd mesh && go vet ./... && go test ./...
+exit 0
+ok  	sshmon/mesh	4.349s
+ok  	sshmon/mesh/agent	7.575s
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	1.558s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	5.728s
+ok  	sshmon/mesh/conn/bypass	(cached)
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	16.345s
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	4.160s
+ok  	sshmon/mesh/dispatch	2.456s
+ok  	sshmon/mesh/frame	(cached)
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	(cached)
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	4.351s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	56.720s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	(cached)
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	5.719s
+
+$ nm -arch arm64 -gU .build/IOSDerivedData/Build/Products/Debug-iphonesimulator/SSHMonIOS.app/SSHMonIOS | [four C bridge entries]
+_SMConn_Connect
+_SMMobile_FreeString
+_SMMobile_Init
+_SMMobile_MeshCall

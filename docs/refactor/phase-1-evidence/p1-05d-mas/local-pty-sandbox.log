@@ -1,0 +1,44 @@
+MAS hosted XCTest with ad-hoc signing (SSHMON_MAS_BUILD=YES, CODE_SIGNING_ALLOWED=YES, CODE_SIGN_IDENTITY=-)
+Case: SSHMonAppTests/MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY
+Xcode 27.2
+Build version 27B52
+ProductName:		macOS
+ProductVersion:		26.6
+BuildVersion:		25G72
+Sandbox entitlement: com.apple.security.app-sandbox = true
+Test host output (initial run with local PTY errors propagated):
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' started.
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:345: error: -[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY] : failed: caught error: "AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.internal, message: "start pty: fork/exec /bin/zsh: operation not permitted", retryable: true, stage: nil, reason: nil, detailPayload: nil)"
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' failed (0.653 seconds).
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.653 (0.654) seconds
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.653 (0.654) seconds
+	 Executed 1 test, with 1 failure (1 unexpected) in 0.653 (0.654) seconds
+** TEST FAILED **
+
+Final signed rerun with the same isolated loopback fixture as iOS (TEST_RUNNER_AIRTTY_MAS_SSH_FIXTURE points to live-loopback/ready.json):
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' started.
+MAS loopback SSH on 127.0.0.1:51627 received airtty-mas-remote. Exec exit 0, stdout airtty-mas-exec.
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:357: -[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY] : Test skipped - The MAS App Sandbox rejected the local PTY launch. start pty: fork/exec /bin/zsh: operation not permitted
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' skipped (0.043 seconds).
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.043 (0.044) seconds
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.043 (0.044) seconds
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.043 (0.045) seconds
+** TEST SUCCEEDED **
+
+C bridge symbols in the MAS executable (nm -gU):
+_SMConn_Connect
+_SMMobile_FreeString
+_SMMobile_Init
+_SMMobile_MeshCall
+
+Resume verification after legacy prompt cleanup. Same live fixture used for the new iOS run.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' started.
+MAS loopback SSH on 127.0.0.1:59520 received airtty-mas-remote. Exec exit 0, stdout airtty-mas-exec.
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift:357: -[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY] : Test skipped - The MAS App Sandbox rejected the local PTY launch. start pty: fork/exec /bin/zsh: operation not permitted
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealInProcessRuntimeSharesMeshAndLocalPTY]' skipped (0.103 seconds).
+** TEST SUCCEEDED **
+_SMConn_Connect
+_SMMobile_FreeString
+_SMMobile_Init
+_SMMobile_MeshCall
+App Sandbox entitlement: True

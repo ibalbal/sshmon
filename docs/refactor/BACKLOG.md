@@ -47,3 +47,9 @@
 | 2026-12-10 | Claude（P1-03j 审查） | `App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift`（SIGKILL 恢复用例） | 真实 netd 测试的等待期限曾在 XCTest 中被显示为清理阶段的取消。5c-t 复现了 Swift 撤销 PTY/SSE 后台读任务的报错，并定位到 macOS 本机 shell 初始化延迟与 SSE 断连早于旧进程退出的重启竞态。已补齐带阶段和耗时的等待错误、隔离 shell 配置并接入进程退出通知。Swift 满载 50/50，App 整类满载 20/20。[进度](cards/P1-05.progress.md) · [日志](phase-1-evidence/p1-05ct-test.log)。 | ✅ P1-05 5c-t |
 | 2026-12-11 | Claude（P1-05 5c-t-r 审查） | `App/macOS/Mesh/MeshDaemonController.swift` 设置页状态刷新（`pollTask`，每 3 秒） | 设置页可见或已登录时，每 3 秒请求一次 `status`，属于轮询。应改为订阅 netd 的 SSE 事件，状态变化时才刷新，并删除 `pollTask`。 | P1-05 5f |
 | 2026-12-11 | Claude（P1-05 5c-t-r2 审查） | `mesh/netd/control_unix.go` `publishControlSocket` | 直接用 `syscall.Socket`/`Bind`/`Listen`/`ForkLock` 加 `net.FileListener`，并手写路径前缀处理（符号链接后接 `..`）。临时名随机、目录 0700 归 netd 所有，改为 `net.ListenUnix`（临时路径）→ chmod → rename 即可得到同样的保证。同时处理被忽略的 `rand.Read` 返回值，删除多余的 `tempName == socketName` 判断。 | P1-05 5f |
+| 2026-12-11 | Claude（P1-05 5d 审查） | `SSHMonCore` `ConnectionClient(allowsInteractiveAuthentication:)`、`AirTTYTerminalAttachment(interactive:)` | 5e 之前的过渡开关：客户端级总开关会静默与上每次调用的 `interactive`。有了提示界面后，删除总开关和构造参数，所有入口都按交互请求。 | P1-05 5e |
+| 2026-12-11 | Claude（P1-05 5d 审查） | `AirTTYConnectionErrors.swift` `errorDescription` | 写死了中英两套文案，并加了「中文 key 没有翻译就退回英文」的判断，绕开了本地化资源。改为使用包内本地化资源。 | P1-05 5e |
+| 2026-12-11 | Claude（P1-05 5d 审查） | iOS 终端控制器 `exitCode ?? 0` | 退出码缺失时显示为 0，把「未知」当成「成功」。改为显示「退出码未知」。 | P1-05 5f |
+| 2026-12-11 | Codex（P1-05 5d 自查） | `MobilePortForwardSheet` | 预填后，字段的视觉标签只留在无障碍树里（Medium）。 | P1-06 |
+| 2026-12-11 | Claude（P1-05 5d 审查，用户裁定） | MAS 本机终端（`mesh/ptyhost` 经 cbridge 在 App Sandbox 内启动 `/bin/zsh`） | 返回 `operation not permitted`，被拒的步骤未定位。定位具体调用和沙盒操作名称，按根因修复；MAS 文件夹授权先出原型；验收为打开本机终端、执行命令、访问已授权的文件夹。 | P1-05 5f |
+| 2026-12-11 | Claude（P1-05 5d 审查，用户裁定） | `trust` 接口 | 已删除或改名的服务器，其信任记录无法通过 `reset(target:)` 删除。`trust.list` 返回 Go 生成的条目 ID，新增 `trust.remove(id:)`。 | P1-05 5f |

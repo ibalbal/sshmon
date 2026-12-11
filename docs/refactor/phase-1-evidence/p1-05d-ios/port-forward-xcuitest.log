@@ -1,0 +1,247 @@
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project .build/p1-05d/terminal-uitest/Smoke.xcodeproj -scheme Smoke -derivedDataPath .build/p1-05d/terminal-uitest/DerivedData -destination "platform=iOS Simulator,id=A7A0C3B0-BE4A-48FC-AF11-A44824034BDD" -parallel-testing-enabled NO "-only-testing:SmokeTests/SmokeTests/testForwardRuleActivation" -resultBundlePath .build/p1-05d/terminal-uitest/forward-run-2.xcresult test
+
+Test Suite 'Selected tests' started at 2026-12-11 12:25:32.895.
+Test Suite 'SmokeTests.xctest' started at 2026-12-11 12:25:32.895.
+Test Suite 'SmokeTests' started at 2026-12-11 12:25:32.895.
+Test Case '-[SmokeTests.SmokeTests testForwardRuleActivation]' started.
+    t =     0.00s Start Test at 2026-12-11 12:25:32.896
+    t =     0.02s Set Up
+    t =     0.02s Open com.sshmon.ios
+    t =     0.02s     Launch com.sshmon.ios
+    t =     0.02s         Terminate com.sshmon.ios:28592
+objc[29187]: Class UIAccessibilityLoaderWebShared is implemented in both /Library/Developer/CoreSimulator/Volumes/iOS_23E254a/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.4.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore (0x107214310) and /Library/Developer/CoreSimulator/Volumes/iOS_23E254a/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.4.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebKit.axbundle/WebKit (0x106ef8398). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+    t =     1.19s         Setting up automation session
+    t =     1.67s         Wait for com.sshmon.ios to idle
+    t =     3.19s Waiting 12.0s for "终端" Button to exist
+    t =     4.25s     Checking `Expect predicate `existsNoRetry == 1` for object "终端" Button`
+    t =     4.25s         Checking existence of `"终端" Button`
+    t =     4.32s Tap "终端" Button
+    t =     4.32s     Wait for com.sshmon.ios to idle
+    t =     4.34s     Find the "终端" Button
+    t =     4.34s     Check for interrupting elements affecting "终端" Button
+    t =     4.42s     Synthesize event
+    t =     4.71s     Wait for com.sshmon.ios to idle
+    t =     5.98s Waiting 10.0s for "新建会话" Button to exist
+    t =     7.02s     Checking `Expect predicate `existsNoRetry == 1` for object "新建会话" Button`
+    t =     7.02s         Checking existence of `"新建会话" Button`
+    t =     7.06s Tap "新建会话" Button
+    t =     7.06s     Wait for com.sshmon.ios to idle
+    t =     7.07s     Find the "新建会话" Button
+    t =     7.09s     Check for interrupting elements affecting "plus" Button
+    t =     7.13s     Synthesize event
+    t =     7.42s     Wait for com.sshmon.ios to idle
+    t =     8.26s Waiting 12.0s for "IP 或域名" TextField to exist
+    t =     9.32s     Checking `Expect predicate `existsNoRetry == 1` for object "IP 或域名" TextField`
+    t =     9.32s         Checking existence of `"IP 或域名" TextField`
+    t =     9.42s Tap "IP 或域名" TextField
+    t =     9.42s     Wait for com.sshmon.ios to idle
+    t =     9.42s     Find the "IP 或域名" TextField
+    t =     9.47s     Check for interrupting elements affecting "IP 或域名" TextField
+    t =     9.52s     Synthesize event
+    t =     9.81s     Wait for com.sshmon.ios to idle
+    t =    10.53s Type '127.0.0.1' into "IP 或域名" TextField
+    t =    10.53s     Wait for com.sshmon.ios to idle
+    t =    10.54s     Find the "IP 或域名" TextField
+    t =    10.62s     Check for interrupting elements affecting "IP 或域名" TextField
+    t =    10.68s     Synthesize event
+    t =    11.03s     Wait for com.sshmon.ios to idle
+    t =    11.04s Find the "端口" TextField
+    t =    11.12s Find the "端口" TextField
+    t =    11.19s Find the "端口" TextField
+    t =    11.26s Find the "端口" TextField
+    t =    11.33s Find the "端口" TextField
+    t =    11.40s Find the "端口" TextField
+    t =    11.46s Find the "端口" TextField
+    t =    11.53s Tap "端口" TextField
+    t =    11.53s     Wait for com.sshmon.ios to idle
+    t =    11.53s     Find the "端口" TextField
+    t =    11.59s     Check for interrupting elements affecting "端口" TextField
+    t =    11.65s     Synthesize event
+    t =    11.94s     Wait for com.sshmon.ios to idle
+    t =    12.48s Type '<Backspace><Backspace>' into "端口" TextField
+    t =    12.48s     Wait for com.sshmon.ios to idle
+    t =    12.49s     Find the "端口" TextField
+    t =    12.56s     Check for interrupting elements affecting "端口" TextField
+    t =    12.61s     Synthesize event
+    t =    12.84s     Wait for com.sshmon.ios to idle
+    t =    12.84s Type '59520' into "端口" TextField
+    t =    12.84s     Wait for com.sshmon.ios to idle
+    t =    12.85s     Find the "端口" TextField
+    t =    12.90s     Check for interrupting elements affecting "端口" TextField
+    t =    12.96s     Synthesize event
+    t =    13.24s     Wait for com.sshmon.ios to idle
+    t =    13.24s Find the "用户名" TextField
+    t =    13.31s Find the "用户名" TextField
+    t =    13.37s Find the "用户名" TextField
+    t =    13.43s Find the "用户名" TextField
+    t =    13.50s Find the "用户名" TextField
+    t =    13.56s Find the "用户名" TextField
+    t =    13.62s Find the "用户名" TextField
+    t =    13.68s Tap "用户名" TextField
+    t =    13.68s     Wait for com.sshmon.ios to idle
+    t =    13.68s     Find the "用户名" TextField
+    t =    13.74s     Check for interrupting elements affecting "用户名" TextField
+    t =    13.79s     Synthesize event
+    t =    14.08s     Wait for com.sshmon.ios to idle
+    t =    14.63s Type '<Backspace><Backspace><Backspace><Backspace>fixture' into "用户名" TextField
+    t =    14.63s     Wait for com.sshmon.ios to idle
+    t =    14.64s     Find the "用户名" TextField
+    t =    14.72s     Check for interrupting elements affecting "用户名" TextField
+    t =    14.78s     Synthesize event
+    t =    15.17s     Wait for com.sshmon.ios to idle
+    t =    15.18s Find the "SSH 登录密码" SecureTextField
+    t =    15.27s Swipe up Application 'com.sshmon.ios'
+    t =    15.27s     Wait for com.sshmon.ios to idle
+    t =    15.27s     Find the Application 'com.sshmon.ios'
+    t =    15.32s     Check for interrupting elements affecting "AirTTY" Application
+    t =    15.38s     Synthesize event
+    t =    15.86s     Wait for com.sshmon.ios to idle
+    t =    16.50s Find the "SSH 登录密码" SecureTextField
+    t =    16.57s Find the "SSH 登录密码" SecureTextField
+    t =    16.64s Find the "SSH 登录密码" SecureTextField
+    t =    16.70s Find the "SSH 登录密码" SecureTextField
+    t =    16.77s Find the "SSH 登录密码" SecureTextField
+    t =    16.83s Find the "SSH 登录密码" SecureTextField
+    t =    16.90s Tap "SSH 登录密码" SecureTextField
+    t =    16.90s     Wait for com.sshmon.ios to idle
+    t =    16.90s     Find the "SSH 登录密码" SecureTextField
+    t =    16.96s     Check for interrupting elements affecting "SSH 登录密码" SecureTextField
+    t =    17.02s     Synthesize event
+    t =    17.31s     Wait for com.sshmon.ios to idle
+    t =    17.32s Type '[fixture credential omitted]' into "SSH 登录密码" SecureTextField
+    t =    17.32s     Wait for com.sshmon.ios to idle
+    t =    17.32s     Find the "SSH 登录密码" SecureTextField
+    t =    17.38s     Check for interrupting elements affecting "SSH 登录密码" SecureTextField
+    t =    17.44s     Synthesize event
+    t =    18.06s     Wait for com.sshmon.ios to idle
+    t =    18.48s Find the "保存至本机主机列表" Switch
+    t =    18.56s Find the "保存至本机主机列表" Switch
+    t =    18.62s Find the "保存至本机主机列表" Switch
+    t =    18.69s Find the "保存至本机主机列表" Switch
+    t =    18.76s Find the "保存至本机主机列表" Switch
+    t =    18.82s Find the "保存至本机主机列表" Switch
+    t =    18.89s Find the "保存至本机主机列表" Switch
+    t =    18.96s Find the "保存至本机主机列表" Switch
+    t =    19.02s Tap "保存至本机主机列表" Switch[0.92, 0.50]
+    t =    19.02s     Wait for com.sshmon.ios to idle
+    t =    19.02s     Find the "保存至本机主机列表" Switch
+    t =    19.08s     Check for interrupting elements affecting "保存至本机主机列表" Switch
+    t =    19.14s     Synthesize event
+    t =    19.14s         Find the "保存至本机主机列表" Switch
+    t =    19.19s         Find the "保存至本机主机列表" Switch
+    t =    19.25s         Find the "保存至本机主机列表" Switch
+    t =    19.60s     Wait for com.sshmon.ios to idle
+    t =    21.95s Checking `Expect predicate `value == "0"` for object "保存至本机主机列表" Switch`
+    t =    21.95s     Find the "保存至本机主机列表" Switch
+    t =    22.02s Find the "保存至本机主机列表" Switch
+    t =    22.08s Tap "连接" Button
+    t =    22.08s     Wait for com.sshmon.ios to idle
+    t =    22.08s     Find the "连接" Button
+    t =    22.11s     Check for interrupting elements affecting "连接" Button
+    t =    22.17s     Synthesize event
+    t =    22.47s     Wait for com.sshmon.ios to idle
+    t =    23.97s Waiting 15.0s for "更多终端操作" Button to exist
+    t =    25.01s     Checking `Expect predicate `existsNoRetry == 1` for object "更多终端操作" Button`
+    t =    25.01s         Checking existence of `"更多终端操作" Button`
+    t =    25.03s Tap "更多终端操作" Button
+    t =    25.03s     Wait for com.sshmon.ios to idle
+    t =    25.03s     Find the "更多终端操作" Button
+    t =    25.04s     Check for interrupting elements affecting "更多终端操作" Button
+    t =    25.10s     Synthesize event
+    t =    25.39s     Wait for com.sshmon.ios to idle
+    t =    26.60s Waiting 8.0s for "端口转发与本地 Web 预览" Button to exist
+    t =    27.65s     Checking `Expect predicate `existsNoRetry == 1` for object "端口转发与本地 Web 预览" Button`
+    t =    27.65s         Checking existence of `"端口转发与本地 Web 预览" Button`
+    t =    27.72s Tap "端口转发与本地 Web 预览" Button
+    t =    27.72s     Wait for com.sshmon.ios to idle
+    t =    27.72s     Find the "端口转发与本地 Web 预览" Button
+    t =    27.76s     Check for interrupting elements affecting "globe" Button
+    t =    27.82s     Synthesize event
+    t =    28.11s     Wait for com.sshmon.ios to idle
+    t =    29.43s Find the "监听端口" TextField
+    t =    29.51s Find the "监听端口" TextField
+    t =    29.56s Find the "监听端口" TextField
+    t =    29.62s Find the "监听端口" TextField
+    t =    29.68s Find the "监听端口" TextField
+    t =    29.74s Find the "监听端口" TextField
+    t =    29.80s Find the "监听端口" TextField
+    t =    29.86s Tap "监听端口" TextField
+    t =    29.86s     Wait for com.sshmon.ios to idle
+    t =    29.86s     Find the "监听端口" TextField
+    t =    29.91s     Check for interrupting elements affecting "监听端口" TextField
+    t =    29.97s     Synthesize event
+    t =    30.26s     Wait for com.sshmon.ios to idle
+    t =    30.59s Type '<Backspace><Backspace><Backspace><Backspace>63396' into "监听端口" TextField
+    t =    30.59s     Wait for com.sshmon.ios to idle
+    t =    30.59s     Find the "监听端口" TextField
+    t =    30.66s     Check for interrupting elements affecting "监听端口" TextField
+    t =    30.73s     Synthesize event
+    t =    31.08s     Wait for com.sshmon.ios to idle
+    t =    31.08s Find the "目标端口" TextField
+    t =    31.15s Swipe up Application 'com.sshmon.ios'
+    t =    31.15s     Wait for com.sshmon.ios to idle
+    t =    31.15s     Find the Application 'com.sshmon.ios'
+    t =    31.21s     Check for interrupting elements affecting "AirTTY" Application
+    t =    31.27s     Synthesize event
+    t =    31.76s     Wait for com.sshmon.ios to idle
+    t =    32.53s Find the "目标端口" TextField
+    t =    32.62s Find the "目标端口" TextField
+    t =    32.68s Find the "目标端口" TextField
+    t =    32.75s Find the "目标端口" TextField
+    t =    32.82s Find the "目标端口" TextField
+    t =    32.88s Find the "目标端口" TextField
+    t =    32.95s Tap "目标端口" TextField
+    t =    32.95s     Wait for com.sshmon.ios to idle
+    t =    32.96s     Find the "目标端口" TextField
+    t =    33.02s     Check for interrupting elements affecting "目标端口" TextField
+    t =    33.08s     Synthesize event
+    t =    33.37s     Wait for com.sshmon.ios to idle
+    t =    33.38s Type '<Backspace><Backspace><Backspace><Backspace>59519' into "目标端口" TextField
+    t =    33.38s     Wait for com.sshmon.ios to idle
+    t =    33.38s     Find the "目标端口" TextField
+    t =    33.45s     Check for interrupting elements affecting "目标端口" TextField
+    t =    33.51s     Synthesize event
+    t =    33.86s     Wait for com.sshmon.ios to idle
+    t =    33.87s Find the "添加转发" Button
+    t =    33.96s Find the "添加转发" Button
+    t =    34.03s Find the "添加转发" Button
+    t =    34.10s Find the "添加转发" Button
+    t =    34.17s Find the "添加转发" Button
+    t =    34.24s Find the "添加转发" Button
+    t =    34.31s Find the "添加转发" Button
+    t =    34.38s Tap "添加转发" Button
+    t =    34.38s     Wait for com.sshmon.ios to idle
+    t =    34.42s     Find the "添加转发" Button
+    t =    34.48s     Check for interrupting elements affecting "添加转发" Button
+    t =    34.55s     Synthesize event
+    t =    34.84s     Wait for com.sshmon.ios to idle
+    t =    35.09s Find the StaticText (First Match)
+    t =    35.18s Find the "已就绪 · 活跃连接 0" StaticText
+    t =    35.25s Find the "已就绪 · 活跃连接 0" StaticText
+    t =    35.32s Find the "已就绪 · 活跃连接 0" StaticText
+    t =    35.38s Waiting 7.0s for "已就绪 · 活跃连接 0" StaticText to exist
+    t =    36.44s     Checking `Expect predicate `existsNoRetry == 1` for object "已就绪 · 活跃连接 0" StaticText`
+    t =    36.44s         Checking existence of `"已就绪 · 活跃连接 0" StaticText`
+    t =    36.52s Find the "已就绪 · 活跃连接 0" StaticText
+    t =    36.69s Added attachment named 'p1-05d-ios-port-forward-active'
+    t =    36.69s Tear Down
+Test Case '-[SmokeTests.SmokeTests testForwardRuleActivation]' passed (37.093 seconds).
+Test Suite 'SmokeTests' passed at 2026-12-11 12:26:09.989.
+	 Executed 1 test, with 0 failures (0 unexpected) in 37.093 (37.094) seconds
+Test Suite 'SmokeTests.xctest' passed at 2026-12-11 12:26:09.990.
+	 Executed 1 test, with 0 failures (0 unexpected) in 37.093 (37.095) seconds
+Test Suite 'Selected tests' passed at 2026-12-11 12:26:09.990.
+	 Executed 1 test, with 0 failures (0 unexpected) in 37.093 (37.096) seconds
+2026-12-11 12:26:10.296 xcodebuild[29139:24211707] [MT] IDETestOperationsObserverDebug: 38.669 elapsed -- Testing started completed.
+2026-12-11 12:26:10.296 xcodebuild[29139:24211707] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-11 12:26:10.296 xcodebuild[29139:24211707] [MT] IDETestOperationsObserverDebug: 38.669 sec, +38.669 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/y/data/ios/sshmon/.build/p1-05d/terminal-uitest/forward-run-2.xcresult
+
+** TEST SUCCEEDED **
+
+SSHMonIOS listener confirmed by lsof at 127.0.0.1:63396.
+$ curl --noproxy '*' --max-time 5 --fail --silent --show-error --data-binary 'p1-05d-forward-http-echo' http://127.0.0.1:63396/
+p1-05d-forward-http-echo

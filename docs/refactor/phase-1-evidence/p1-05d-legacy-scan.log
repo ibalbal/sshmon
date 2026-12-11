@@ -1,0 +1,11 @@
+$ rg -n 'SMMobile_(OpenTerminal|ReadTerminal|WriteTerminal|ResizeTerminal|CloseTerminal|FreeBytes|OpenSFTPFD|StartCollector|PollCollector|StopCollector|RespondPrompt)' App Packages
+(stdout empty)
+exit 1
+
+$ rg -n 'pollSSHPrompts|makeSSHPromptPollingTask|respondSSHPrompt|MobileSSHPromptItem|promptPollTask|probeSSHLiveness|openSFTPSocketFD|streamLiveMetrics|syncSSHPortForwards|startMeshLocalForward|unavailableSSHResponse|MobileSFTPFDClient|MobileSFTPWireBuffer' App Packages
+(stdout empty)
+exit 1
+
+$ rg -n 'SSHConnectionProbeReport' App/iOS
+(stdout empty)
+exit 1

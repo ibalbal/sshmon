@@ -1,0 +1,58 @@
+AirTTY P1-05d iOS Simulator smoke
+Device: iPhone 17 Pro, iOS 26.4 (isolated AirTTY-P1-05d simulator).
+Xcode 27.2. App: com.sshmon.ios. Scratch XCUITest target: SmokeTests.
+Source app: Xcode ad-hoc signed Debug iOS simulator product. No product source changes for fixture setup.
+Local File Provider supplied the synthetic upload source. Both fixture host public keys were pinned in the isolated app data directory.
+127.0.0.1:59520 required fixture credentials, used for editor diagnostics and terminal-launched SFTP.
+127.0.0.1:62641 accepted the single synthetic test account without a client credential, used for Fleet UI when simulator Keychain returned -34018.
+The mock Fleet fixture executes no processes. It returned deterministic SM2 samples through the real SSH monitor stream.
+
+Test Case '-[SmokeTests.SmokeTests testSettingsCapabilities]' started.
+    t =     6.40s Checking existence of `"当前平台不支持 TUN 绕过。" StaticText`
+    t =     6.56s Added attachment named 'p1-05d-ios-settings-tun'
+    t =    14.26s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.32s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.38s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.44s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.51s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.57s Find the "当前平台不支持系统 OpenSSH" StaticText
+    t =    14.84s Added attachment named 'p1-05d-ios-settings-engine'
+Test Case '-[SmokeTests.SmokeTests testSettingsCapabilities]' passed (15.137 seconds).
+
+Test Case '-[SmokeTests.SmokeTests testFixtureDiagnostics]' started.
+    t =    16.43s Waiting 15.0s for "连接诊断全部通过" StaticText to exist
+    t =    17.48s     Checking `Expect predicate `existsNoRetry == 1` for object "连接诊断全部通过" StaticText`
+    t =    17.49s         Checking existence of `"连接诊断全部通过" StaticText`
+    t =    17.56s Find the "连接诊断全部通过" StaticText
+    t =    19.45s Find the "连接诊断全部通过" StaticText
+    t =    19.53s Find the "连接诊断全部通过" StaticText
+    t =    19.60s Find the "连接诊断全部通过" StaticText
+    t =    19.67s Find the "连接诊断全部通过" StaticText
+    t =    19.74s Find the "连接诊断全部通过" StaticText
+    t =    19.81s Find the "连接诊断全部通过" StaticText
+    t =    19.98s Added attachment named 'p1-05d-ios-settings-diagnostics'
+    t =    24.74s Added attachment named 'p1-05d-ios-settings-trust'
+Test Case '-[SmokeTests.SmokeTests testFixtureDiagnostics]' passed (25.163 seconds).
+
+Test Case '-[SmokeTests.SmokeTests testFixtureFleet]' started.
+    t =     8.73s Added attachment named 'p1-05d-ios-fleet-metrics'
+Test Case '-[SmokeTests.SmokeTests testFixtureFleet]' passed (9.024 seconds).
+
+Test Case '-[SmokeTests.SmokeTests testFixtureSFTPUpload]' started.
+    t =    24.03s Waiting 15.0s for "smoke-upload.txt" StaticText to exist
+    t =    25.05s     Checking `Expect predicate `existsNoRetry == 1` for object "smoke-upload.txt" StaticText`
+    t =    25.05s         Checking existence of `"smoke-upload.txt" StaticText`
+    t =    25.25s Added attachment named 'p1-05d-ios-sftp-directory'
+    t =    30.98s     Check for interrupting elements affecting "我的iPhone" StaticText
+    t =    32.65s     Check for interrupting elements affecting "p1-05d-upload-proof, txt" Cell
+    t =    33.73s Waiting 20.0s for "p1-05d-upload-proof.txt" StaticText to exist
+    t =    34.78s     Checking `Expect predicate `existsNoRetry == 1` for object "p1-05d-upload-proof.txt" StaticText`
+    t =    34.78s         Checking existence of `"p1-05d-upload-proof.txt" StaticText`
+    t =    34.93s Added attachment named 'p1-05d-ios-sftp-upload'
+Test Case '-[SmokeTests.SmokeTests testFixtureSFTPUpload]' passed (35.411 seconds).
+
+2026/12/11 12:25:04 Monitor fixture received the production basic collector
+2026/12/11 12:25:04 Monitor fixture received the production basic collector
+2026/12/11 12:25:59 Monitor fixture received the production basic collector
+2026/12/11 12:25:59 Monitor fixture received the production basic collector
+Read 46 bytes over an independent SSH/SFTP channel from 127.0.0.1:59520/samples/p1-05d-upload-proof.txt. SHA-256 125a0da7961df668d83070329ffe46b312552d9eac8637c64e03207ac984ae72. Matches the simulator file exactly.
