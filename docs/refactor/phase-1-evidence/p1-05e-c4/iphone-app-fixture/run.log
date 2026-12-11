@@ -1,0 +1,14 @@
+AirTTY iOS App host · typed fixtures in separate test bundle
+
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingCredentialForms]' started.
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingCredentialForms]' passed (2.388 seconds).
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingQueueAndLoadingScreens]' started.
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingQueueAndLoadingScreens]' passed (2.181 seconds).
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingRecoveryScreens]' started.
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testRemainingRecoveryScreens]' passed (1.659 seconds).
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testStructuredDenialScreens]' started.
+Test Case '-[HostedIPhoneStatusFixture.HostedIPhoneStatusFixture testStructuredDenialScreens]' passed (8.262 seconds).
+Executed 4 tests, with 0 failures (0 unexpected) in 14.491 (14.493) seconds
+Executed 4 tests, with 0 failures (0 unexpected) in 14.491 (14.494) seconds
+Executed 4 tests, with 0 failures (0 unexpected) in 14.491 (14.494) seconds
+** TEST EXECUTE SUCCEEDED **

@@ -1,0 +1,45 @@
+Final focus-fixed app · manual input and swipe deferral
+
+Isolated loopback endpoints configured on dedicated simulator A7A0C3B0-BE4A-48FC-AF11-A44824034BDD.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' started.
+t =    11.36s Tap "Continue" Button
+t =    13.55s Added attachment named 'auth-failed'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' passed (13.796 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testConnectionPromptsAndSwipeDeferral]' started.
+t =    10.12s Added attachment named 'hostKeyUnknown'
+t =    14.41s Added attachment named 'password'
+t =    14.41s Press Application 'com.airtty.p105e.evidence'[0.50, 0.10] for 0.1 seconds, then drag to Application 'com.airtty.p105e.evidence'[0.50, 0.75] with velocity of 500.00 pixels per second, and then hold for 0.0 seconds
+t =    16.53s Waiting 12.0s for "Waiting for Authentication · Tap to Continue" Button to exist
+t =    17.60s     Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication · Tap to Continue" Button`
+t =    17.61s         Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    17.65s Waiting 12.0s for "Waiting for Authentication · Tap to Continue" Button to exist
+t =    18.73s     Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication · Tap to Continue" Button`
+t =    18.73s         Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    19.00s Added attachment named 'deferred'
+t =    19.02s     Check for interrupting elements affecting "Needs You · 1" Button
+t =    19.36s Waiting 12.0s for "Waiting for Authentication" StaticText to exist
+t =    20.44s     Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication" StaticText`
+t =    20.44s         Checking existence of `"Waiting for Authentication" StaticText`
+t =    20.62s Added attachment named 'hosts'
+t =    20.62s Waiting 12.0s for "Review Next Host" Button to exist
+t =    21.66s     Checking `Expect predicate `existsNoRetry == 1` for object "Review Next Host" Button`
+t =    21.67s         Checking existence of `"Review Next Host" Button`
+t =    21.69s Tap "Review Next Host" Button
+t =    21.70s     Find the "Review Next Host" Button
+t =    21.71s     Check for interrupting elements affecting "Review Next Host" Button
+t =    24.04s Added attachment named 'review'
+t =    27.09s Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    27.31s Added attachment named 'cancelled'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testConnectionPromptsAndSwipeDeferral]' passed (27.593 seconds).
+Executed 2 tests, with 0 failures (0 unexpected) in 41.389 (41.391) seconds
+Executed 2 tests, with 0 failures (0 unexpected) in 41.389 (41.392) seconds
+Executed 2 tests, with 0 failures (0 unexpected) in 41.389 (41.393) seconds
+** TEST SUCCEEDED **
+File: A5D742D0-6B4B-4828-A1A6-9A8612A69D61.png, suggested name: "auth-failed_0_CFF035E1-AE26-45FC-88E4-10906D095DFE.png"
+Exported 6 attachments for: LiveAuthScreenTests/testConnectionPromptsAndSwipeDeferral():
+File: 998BF3C0-30BD-4B60-8087-7941A6DA221C.png, suggested name: "cancelled_0_48F8F3CB-DC2A-448F-BC29-3AF2A515EAEA.png"
+File: B471DE04-CEF7-42FD-B104-0EE76F06C788.png, suggested name: "review_0_BFC2E6C0-D6BC-4C99-A93E-30AD88636227.png"
+File: E94DDA73-9B87-4FFF-951A-EC72904059EE.png, suggested name: "hosts_0_BDE60B15-23C5-4BB5-A4E9-C1157EF93574.png"
+File: F3F52736-2EF8-4528-9BE3-118E40DFC8C0.png, suggested name: "deferred_0_CB9E6E1B-BBD6-4B18-AB35-5D7B30680849.png"
+File: 96502313-284D-48D8-B4E7-8A631F58B142.png, suggested name: "password_0_88871DFF-E0F0-402D-B2B5-C8176B040FC9.png"
+File: 6A1A6F4E-8AEB-4F0F-BFFD-5A3CDF8D3D91.png, suggested name: "hostKeyUnknown_0_548AD81C-826D-4BDD-B7D6-832DE33FEC5A.png"

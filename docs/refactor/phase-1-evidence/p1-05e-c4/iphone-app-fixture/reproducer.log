@@ -1,0 +1,16 @@
+iPhone App-hosted snapshot reproducer
+App/Tests/Prototypes/run-ios-app-hosted-snapshots.sh <iPhone simulator UDID> .build/p1-05e2/workbench-shots/derived/Build/Products/Debug-iphonesimulator
+
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingCredentialForms]' started.
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingCredentialForms]' passed (2.379 seconds).
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingQueueAndLoadingScreens]' started.
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingQueueAndLoadingScreens]' passed (2.156 seconds).
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingRecoveryScreens]' started.
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testRemainingRecoveryScreens]' passed (1.668 seconds).
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testStructuredDenialScreens]' started.
+Test Case '-[AirTTYIPhoneAppHostedSnapshots.AirTTYIPhoneAppHostedSnapshots testStructuredDenialScreens]' passed (8.202 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 14.405 (14.408) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 14.405 (14.408) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 14.405 (14.409) seconds
+** TEST EXECUTE SUCCEEDED **
+Exported screenshot attachments: 31

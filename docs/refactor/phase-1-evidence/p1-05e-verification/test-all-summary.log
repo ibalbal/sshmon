@@ -1,0 +1,47 @@
+Command: bash .build/p1-05e2/verify-in-place.sh (runs ./scripts/test-all.sh)
+Exit: 0
+
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+  - Missing 'en' l10n: macOS 0/2580 (ceiling <= 0), iOS 0/823
+  - Largest App Swift file: 488 (App/Shared/InProcess/Prototypes/AirTTYAuthenticationPrototype.swift)
+  - Largest SSHMonKit file: 483 (Packages/SSHMonKit/Sources/SSHMonCore/Mesh/MeshNodeModels.swift)
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 124 wired, 17 allowlisted across 671 files).
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+Test Case '-[SSHMonCoreTests.AirTTYPasswordEndpointTests testPasswordScopeTracksAccountAndEveryHopButIgnoresSecretsAndTimeout]' passed (0.000 seconds).
+Test Suite 'AirTTYPasswordEndpointTests' passed at 2026-12-11 21:38:58.916.
+Test Case '-[SSHMonCoreTests.AirTTYPromptNoticeTests testQuestionlessChallengeSurvivesUntilSameSessionAsksOrEnds]' passed (0.001 seconds).
+Test Suite 'AirTTYPromptNoticeTests' passed at 2026-12-11 21:38:58.917.
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testCommittedSnapshotDismissesActivePromptAndRemovesMissingWaitingPrompt]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testEachBrokerPromptRemainsVisibleEvenIfItsHostMatchesAnotherPrompt]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testForegroundPromptsPrecedeEarlierBackgroundPromptsAndKeepArrivalOrder]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testNewEpochClearsOldPromptsAndDoesNotReuseSelectedIdentity]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPassiveDismissalLeavesPromptPendingUntilBrokerClosesCancelledPrompt]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPromptPresenterTests testPasswordConfirmationRequiresConnectedForThePromptSessionAndEpoch]' passed (0.000 seconds).
+Test Suite 'AirTTYPromptPresenterTests' passed at 2026-12-11 21:38:58.920.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testExplicitPromptCancellationSendsTheBrokerCancellationReason]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputAfterInitialWireRouteDoesNotWaitForSSEConnected]' passed (0.002 seconds).
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:236: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+	 Executed 515 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.764 (38.880) seconds
+	 Executed 515 tests, with 1 test skipped and 0 failures (0 unexpected) in 38.764 (38.881) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+P1-05b-r2 SIGKILL netd 60846 -> 60849, epoch TUBKRDLUMTYFTU36PCPKAIE7PM -> 5TPZ5ZO6TVRK4TFG66W7MGOFVW: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.921 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAlternateScreenDistinguishesVimFromAltScreenAICLIAndTmux]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAltScreenAICLIInterruptClearsBusyWhilePlainVimStaysInteractiveTUI]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' passed (2.823 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' passed (4.251 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState]' passed (3.116 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testScreenActivityProbeClassifiesClaudeCodexGeminiOpenCodeAiderAndIgnoresProse]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testStateMachineZeroOscillationAcrossThinkingPausesApprovalsAndHighRTTEchoes]' passed (0.001 seconds).
+Test Suite 'TerminalAIActivityStateTests' passed at 2026-12-11 21:40:35.057.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndViewportBounds]' passed (0.017 seconds).
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 63.734 (63.924) seconds
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 63.734 (63.925) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+iOS products: .build/p1-05e2/workbench-shots/derived/Build/Products/Debug-iphonesimulator

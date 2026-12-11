@@ -1,0 +1,26 @@
+xcodebuild test -only-testing:SSHMonAppTests/AirTTYWorkbenchPromptScreenshotTests
+Opt-in environment TEST_RUNNER_AIRTTY_WORKBENCH_PROMPT_SHOTS; SSHMON_MAS_BUILD=NO; CODE_SIGNING_ALLOWED=NO
+
+Test Suite 'Selected tests' started at 2026-12-11 21:25:55.487.
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-11 21:25:55.487.
+Test Suite 'AirTTYWorkbenchPromptScreenshotTests' started at 2026-12-11 21:25:55.488.
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultOpenFailuresWhenRequested]' started.
+2026-12-11 21:25:55.493157+0800 SSHMonApp[34129:26061733] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultOpenFailuresWhenRequested]' passed (1.303 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultQueueAndPromptFormsWhenRequested]' started.
+2026-12-11 21:25:56.796045+0800 SSHMonApp[34129:26061733] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultQueueAndPromptFormsWhenRequested]' passed (2.169 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultStreamFailuresAndRecoveryWhenRequested]' started.
+2026-12-11 21:25:58.962937+0800 SSHMonApp[34129:26061733] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultStreamFailuresAndRecoveryWhenRequested]' passed (1.413 seconds).
+Test Suite 'AirTTYWorkbenchPromptScreenshotTests' passed at 2026-12-11 21:26:00.374.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 4.885 (4.886) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-11 21:26:00.374.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 4.885 (4.886) seconds
+Test Suite 'Selected tests' passed at 2026-12-11 21:26:00.374.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 4.885 (4.887) seconds
+2026-12-11 21:26:00.677 xcodebuild[33883:26059874] [MT] IDETestOperationsObserverDebug: 6.642 elapsed -- Testing started completed.
+2026-12-11 21:26:00.677 xcodebuild[33883:26059874] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-11 21:26:00.677 xcodebuild[33883:26059874] [MT] IDETestOperationsObserverDebug: 6.642 sec, +6.642 sec -- end
+
+** TEST SUCCEEDED **

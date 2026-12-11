@@ -1,0 +1,6 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05e2-c1-mac -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05e2-c1-mac/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05e2-c1-mac/PackageCache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon/.build/p1-05e2-c1-module-cache build
+Existing DerivedData: .build/p1-05e2-c1-mac
+Exit: 0
+SSHMON_MAS_BUILD=YES
+CODE_SIGNING_ALLOWED=NO
+** BUILD SUCCEEDED **

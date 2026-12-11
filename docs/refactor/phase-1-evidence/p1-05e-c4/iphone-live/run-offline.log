@@ -1,0 +1,8 @@
+App · isolated cbridge bootstrap failure
+
+Isolated loopback endpoints configured on dedicated simulator A7A0C3B0-BE4A-48FC-AF11-A44824034BDD.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestsOffline]' started.
+t =     6.01s Added attachment named 'offline'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestsOffline]' passed (6.261 seconds).
+** TEST SUCCEEDED **
+File: 8F1AA0CE-36EB-4F79-9A59-F48AA2F9877D.png, suggested name: "offline_0_B5FE42F8-8C2F-4ED6-8F1E-106593D5FED6.png"

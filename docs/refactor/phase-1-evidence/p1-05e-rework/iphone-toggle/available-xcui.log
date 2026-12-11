@@ -1,0 +1,141 @@
+/Users/y/data/ios/sshmon/.build/p1-05e2-toggle/available.app: replacing existing signature
+Isolated loopback password fixture ready. Signing recipe: embedded
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/LiveAuthScreens.xcodeproj -scheme LiveAuthScreenTests -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived -destination "platform=iOS Simulator,id=F9CCA35F-6EFE-4AE1-8461-5FB87CBC0255" -resultBundlePath /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/toggle-embedded-a91db0f5.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test "-only-testing:LiveAuthScreenTests/LiveAuthScreenTests/testAvailableKeychainSwitchChangesValue"
+
+Build settings from command line:
+    CODE_SIGNING_ALLOWED = NO
+
+2026-12-11 23:42:13.952 xcodebuild[15329:26644998] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+Writing result bundle at path:
+	/Users/y/data/ios/sshmon/.build/p1-05e2-toggle/toggle-embedded-a91db0f5.xcresult
+
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (1 target)
+    Target 'LiveAuthScreenTests' in project 'LiveAuthScreens' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: 744fe8d5c3a7aadc093db08009eede12
+Build description path: /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/XCBuildData/744fe8d5c3a7aadc093db08009eede12.xcbuilddata
+ClangStatCache /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/SDKStatCaches.noindex/iphonesimulator27.2-24B8118-9aa026f88bf9ed31cff8761912ac5bd1cc78df9d8a9de6526dea716b1c70fd8e.sdkstatcache
+    cd /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/LiveAuthScreens.xcodeproj
+    /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator27.2.sdk -o /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/SDKStatCaches.noindex/iphonesimulator27.2-24B8118-9aa026f88bf9ed31cff8761912ac5bd1cc78df9d8a9de6526dea716b1c70fd8e.sdkstatcache
+
+warning: Traditional headermap style is no longer supported; please migrate to using separate headermaps and set 'ALWAYS_SEARCH_USER_PATHS' to NO. (in target 'LiveAuthScreenTests' from project 'LiveAuthScreens')
+ProcessInfoPlistFile /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/Info.plist /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/LiveAuthScreens.build/Debug-iphonesimulator/LiveAuthScreenTests.build/empty-LiveAuthScreenTests.plist (in target 'LiveAuthScreenTests' from project 'LiveAuthScreens')
+    cd /Users/y/data/ios/sshmon/.build/p1-05e2-toggle
+    builtin-infoPlistUtility /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/LiveAuthScreens.build/Debug-iphonesimulator/LiveAuthScreenTests.build/empty-LiveAuthScreenTests.plist -producttype com.apple.product-type.bundle.ui-testing -expandbuildsettings -format binary -platform iphonesimulator -additionalcontentfile /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/LiveAuthScreens.build/Debug-iphonesimulator/LiveAuthScreenTests.build/ProductTypeInfoPlistAdditions.plist -o /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/Info.plist
+
+CopySwiftLibs /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest (in target 'LiveAuthScreenTests' from project 'LiveAuthScreens')
+    cd /Users/y/data/ios/sshmon/.build/p1-05e2-toggle
+    builtin-swiftStdLibTool --copy --verbose --scan-executable /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/LiveAuthScreenTests --scan-folder /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/Frameworks --scan-folder /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/PlugIns --scan-folder /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/SystemExtensions --scan-folder /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/Extensions --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf/Metal.xctoolchain --toolchain /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Products/Debug-iphonesimulator/LiveAuthScreenTests-Runner.app/PlugIns/LiveAuthScreenTests.xctest/Frameworks --strip-bitcode --scan-executable /Applications/Xcode.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/usr/lib/libXCTestSwiftSupport.dylib --strip-bitcode-tool /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/LiveAuthScreens.build/Debug-iphonesimulator/LiveAuthScreenTests.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os
+Ignoring --strip-bitcode because --sign was not passed
+
+PruneExplicitPrecompiledModules /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/SDKExplicitPrecompiledModules
+
+PruneExplicitPrecompiledModules /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/derived/Build/Intermediates.noindex/ExplicitPrecompiledModules
+
+Testing started
+2026-12-11 23:42:15.347463+0800 LiveAuthScreenTests-Runner[15344:26645146] [Default] Running tests...
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2026-12-11 23:42:15.819.
+Test Suite 'LiveAuthScreenTests.xctest' started at 2026-12-11 23:42:15.820.
+Test Suite 'LiveAuthScreenTests' started at 2026-12-11 23:42:15.820.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAvailableKeychainSwitchChangesValue]' started.
+    t =     0.00s Start Test at 2026-12-11 23:42:15.821
+    t =     0.02s Set Up
+    t =     0.02s Open com.airtty.p105er.toggle.available
+    t =     0.02s     Launch com.airtty.p105er.toggle.available
+    t =     0.15s         Setting up automation session
+objc[15344]: Class UIAccessibilityLoaderWebShared is implemented in both /Library/Developer/CoreSimulator/Volumes/iOS_23E254a/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.4.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebCore.axbundle/WebCore (0x1089c8310) and /Library/Developer/CoreSimulator/Volumes/iOS_23E254a/Library/Developer/CoreSimulator/Profiles/Runtimes/iOS 26.4.simruntime/Contents/Resources/RuntimeRoot/System/Library/AccessibilityBundles/WebKit.axbundle/WebKit (0x1085b4398). This may cause spurious casting failures and mysterious crashes. One of the duplicates must be removed or renamed.
+    t =     0.67s         Wait for com.airtty.p105er.toggle.available to idle
+    t =     2.35s Waiting 15.0s for "Password Fixture" StaticText to exist
+    t =     3.40s     Checking `Expect predicate `existsNoRetry == 1` for object "Password Fixture" StaticText`
+    t =     3.40s         Checking existence of `"Password Fixture" StaticText`
+    t =     3.50s Tap "Password Fixture" StaticText
+    t =     3.50s     Wait for com.airtty.p105er.toggle.available to idle
+    t =     3.51s     Find the "Password Fixture" StaticText
+    t =     3.54s     Check for interrupting elements affecting "Password Fixture" StaticText
+    t =     3.57s     Synthesize event
+    t =     3.85s     Wait for com.airtty.p105er.toggle.available to idle
+    t =     4.82s Waiting 12.0s for Button (First Match) to exist
+    t =     5.86s     Checking `Expect predicate `existsNoRetry == 1` for object Button (First Match)`
+    t =     5.86s         Checking existence of `Button (First Match)`
+    t =     5.91s Tap Button (First Match)
+    t =     5.91s     Wait for com.airtty.p105er.toggle.available to idle
+    t =     5.92s     Find the Button (First Match)
+    t =     5.94s     Check for interrupting elements affecting ">_, 打开 SSH 终端" Button
+    t =     5.97s     Synthesize event
+    t =     6.26s     Wait for com.airtty.p105er.toggle.available to idle
+    t =     7.22s Waiting 12.0s for SecureTextField (First Match) to exist
+    t =     8.30s     Checking `Expect predicate `existsNoRetry == 1` for object SecureTextField (First Match)`
+    t =     8.30s         Checking existence of `SecureTextField (First Match)`
+    t =     8.34s Find the SecureTextField (First Match)
+    t =     8.36s Waiting 12.0s for "Remember in Keychain" Switch to exist
+    t =     9.40s     Checking `Expect predicate `existsNoRetry == 1` for object "Remember in Keychain" Switch`
+    t =     9.40s         Checking existence of `"Remember in Keychain" Switch`
+    t =     9.41s Find the "Remember in Keychain" Switch
+    t =     9.43s Find the "airtty-remember-password" Switch
+    t =     9.45s Find the "airtty-remember-password" Switch
+    t =     9.46s Checking existence of `"Save this password for future connections to this host." StaticText`
+    t =     9.51s Checking existence of `"Keychain is unavailable on this device." StaticText`
+    t =     9.55s Find the Application 'com.airtty.p105er.toggle.available'
+    t =     9.68s Added attachment named 'password-keychain-available-off'
+    t =     9.68s Tap "airtty-remember-password" Switch
+    t =     9.68s     Wait for com.airtty.p105er.toggle.available to idle
+    t =     9.68s     Find the "airtty-remember-password" Switch
+    t =     9.70s     Check for interrupting elements affecting "airtty-remember-password" Switch
+    t =     9.74s     Synthesize event
+    t =    10.03s     Wait for com.airtty.p105er.toggle.available to idle
+    t =    12.38s Checking `Expect predicate `value == "1"` for object "airtty-remember-password" Switch`
+    t =    12.38s     Find the "airtty-remember-password" Switch
+    t =    12.42s Find the "airtty-remember-password" Switch
+Available Keychain: enabled=true, hittable=true, switch changed from 0 to 1 after tap, normal save explanation visible
+    t =    12.43s Find the Application 'com.airtty.p105er.toggle.available'
+    t =    12.57s Added attachment named 'password-keychain-available-on'
+    t =    12.57s Terminate com.airtty.p105er.toggle.available:15350
+    t =    13.64s Tear Down
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAvailableKeychainSwitchChangesValue]' passed (13.757 seconds).
+Test Suite 'LiveAuthScreenTests' passed at 2026-12-11 23:42:29.578.
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.757 (13.758) seconds
+Test Suite 'LiveAuthScreenTests.xctest' passed at 2026-12-11 23:42:29.578.
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.757 (13.758) seconds
+Test Suite 'Selected tests' passed at 2026-12-11 23:42:29.579.
+	 Executed 1 test, with 0 failures (0 unexpected) in 13.757 (13.759) seconds
+2026-12-11 23:42:29.898 xcodebuild[15329:26644998] [MT] IDETestOperationsObserverDebug: 15.261 elapsed -- Testing started completed.
+2026-12-11 23:42:29.898 xcodebuild[15329:26644998] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-11 23:42:29.898 xcodebuild[15329:26644998] [MT] IDETestOperationsObserverDebug: 15.261 sec, +15.261 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/y/data/ios/sshmon/.build/p1-05e2-toggle/toggle-embedded-a91db0f5.xcresult
+
+** TEST SUCCEEDED **
+
+Exported 2 attachments for: LiveAuthScreenTests/testAvailableKeychainSwitchChangesValue():
+File: D278BAC2-689E-4A20-A6FF-7240A0F76FAE.png, suggested name: "password-keychain-available-on_0_95795A3B-4758-4074-A15F-6AB3CE037626.png"
+File: 46194B7F-4927-4A8C-8791-3A975F0AC3BD.png, suggested name: "password-keychain-available-off_0_1A3D7BB2-A13B-4A9A-84CC-E97CBF9A19E7.png"
+
+Generated manifest file with attachment details: /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/toggle-embedded-a91db0f5-attachments/manifest.json
+Exported attachments: /Users/y/data/ios/sshmon/.build/p1-05e2-toggle/toggle-embedded-a91db0f5-attachments

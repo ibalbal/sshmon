@@ -1,0 +1,35 @@
+App · live SSH disconnection and empty request state
+
+Isolated loopback endpoints configured on dedicated simulator A7A0C3B0-BE4A-48FC-AF11-A44824034BDD.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' started.
+/Users/y/data/ios/sshmon/.build/p1-05e2/LiveAuthScreenTests.swift:105: error: -[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure] : Failed to synthesize event: Neither element nor any descendant has keyboard focus. Event dispatch snapshot: Application, pid: 39832, label: 'AirTTY'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' failed (13.317 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testReconnectingTerminal]' started.
+t =    10.88s Added attachment named 'reconnecting'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testReconnectingTerminal]' passed (11.178 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestQueueEmpty]' started.
+t =     7.15s Added attachment named 'empty'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestQueueEmpty]' passed (7.418 seconds).
+Executed 3 tests, with 1 failure (0 unexpected) in 31.914 (31.917) seconds
+Executed 3 tests, with 1 failure (0 unexpected) in 31.914 (31.918) seconds
+Executed 3 tests, with 1 failure (0 unexpected) in 31.914 (31.919) seconds
+** TEST FAILED **
+Exported 16 attachments for: LiveAuthScreenTests/testAuthenticationFailure():
+File: A3AAF83A-9A02-4B2B-9EF9-C3F81B88D1AF, suggested name: "UI Snapshot 2026-12-11 at 09.27.45 下午"
+File: B445CE21-4A89-4618-B7FD-FC8529DA7F31.txt, suggested name: "App UI hierarchy for com.airtty.p105e_1_04A56EE5-499E-47DD-8F88-3974F0724E81.evidence"
+File: 9562DCA0-47AD-46F6-B232-7C9850D4F88C, suggested name: "UI Snapshot 2026-12-11 at 09.27.45 下午"
+File: BDD42391-0A4B-475B-98F0-D77007D27B0D, suggested name: "UI Snapshot 2026-12-11 at 09.27.43 下午"
+File: D3330BE6-A89A-4F90-A9B0-C481B6761AA5.txt, suggested name: "App UI hierarchy for com.airtty.p105e_1_1F1D97B2-47F8-40FD-A381-6977187CC74D.evidence"
+File: 8ABA294F-7BD0-4FCA-8E6E-16FD48B0C0B5, suggested name: "UI Snapshot 2026-12-11 at 09.27.43 下午"
+File: 8C8ADB64-F5F9-4ED7-9690-686F4E964978, suggested name: "UI Snapshot 2026-12-11 at 09.27.41 下午"
+File: 67726343-AC6B-4C3E-9130-A152783904E7.txt, suggested name: "App UI hierarchy for com.airtty.p105e_1_9B0CF7AB-B46E-47F5-84F0-154CCBDA3594.evidence"
+File: 2FD66983-4700-43CF-800A-5DC30C904E12, suggested name: "UI Snapshot 2026-12-11 at 09.27.42 下午"
+File: 5279E1C2-B255-43E8-A93C-C1714CA7D598, suggested name: "Synthesized Event 2026-12-11 at 09.27.40 下午"
+File: 973319B5-2F56-4EA0-BB81-F8FB7BB577F1, suggested name: "Synthesized Event 2026-12-11 at 09.27.38 下午"
+File: E8A44B01-FB9D-4D4F-A277-77EC6DACBDD8, suggested name: "Synthesized Event 2026-12-11 at 09.27.37 下午"
+File: 6E733F28-9FE7-4273-A697-DBA7E45B897A.mp4, suggested name: "Screen Recording 2026-12-11 at 09.27.32 下午.mp4"
+File: D0084C6E-E551-4359-A564-7B1B01A6B112.txt, suggested name: "Complete Issue Description.txt"
+File: 3AD110AC-57CF-4263-93E0-BB6B5C478BBE.txt, suggested name: "App UI hierarchy for com.airtty.p105e_0_3358F364-58A7-412F-BC2D-5656FB4186B3.evidence"
+File: 31B74461-D629-40F4-A8F5-276325E43559, suggested name: "UI Snapshot 2026-12-11 at 09.27.45 下午"
+File: CD65B23B-141B-4E2F-9807-332D6FBFF1C5.png, suggested name: "reconnecting_0_3DC54F3D-15D1-4C8E-9E6A-C0F5B1A84E95.png"
+File: 20C4BB7C-6170-4766-8CCD-70EA162A715A.png, suggested name: "empty_0_3DCB6421-F1BB-46C6-A841-9288E3E1A476.png"

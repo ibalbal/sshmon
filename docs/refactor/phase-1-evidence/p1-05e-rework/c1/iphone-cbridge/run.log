@@ -1,0 +1,15 @@
+/Users/y/data/ios/sshmon/.build/p1-05e2/airtty-c1.MOz31NNQ/AirTTYConcurrentAuth.app: replacing existing signature
+com.airtty.concurrent-auth-test: 29041
+2026-12-11 23:50:16.993 AirTTYConcurrentAuth[29041:26702527] Unbalanced calls to begin/end appearance transitions for <_TtGC7SwiftUI19UIHostingControllerGVS_15ModifiedContentGS1_GS1_GS1_GS1_GS1_V20AirTTYConcurrentAuth30AirTTYAuthenticationPromptViewVS_16_FixedSizeLayout_VS_14_PaddingLayout_VS_12_FrameLayout_GVS_24_BackgroundStyleModifierVS_5Color__GVS_30_EnvironmentKeyWritingModifierOS_11ColorScheme__GS9_OS_15DynamicTypeSize___: 0x1035c4500>.
+2026-12-11 23:50:16.994 AirTTYConcurrentAuth[29041:26702527] Unbalanced calls to begin/end appearance transitions for <_TtGC7SwiftUI19UIHostingControllerGVS_15ModifiedContentGS1_GS1_GS1_GS1_GS1_V20AirTTYConcurrentAuth30AirTTYAuthenticationPromptViewVS_16_FixedSizeLayout_VS_14_PaddingLayout_VS_12_FrameLayout_GVS_24_BackgroundStyleModifierVS_5Color__GVS_30_EnvironmentKeyWritingModifierOS_11ColorScheme__GS9_OS_15DynamicTypeSize___: 0x1035c4a00>.
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+iPhone Simulator with real cbridge initial connection: broker=[hostKeyUnknown, password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 327e0842-0692-4df5-b0f2-c89c04668736, 79353ffe-d8c0-4607-a10c-45fabcfd40c2, 86cd9ef9-c383-46dc-a5d0-bfa446ac9615.
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+AIRTTY-C1 PASS iPhone Simulator with real cbridge: broker=[hostKeyUnknown, password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 327e0842-0692-4df5-b0f2-c89c04668736, 79353ffe-d8c0-4607-a10c-45fabcfd40c2, 86cd9ef9-c383-46dc-a5d0-bfa446ac9615. Reconnect after leaving Remember off: broker=[password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 942a1424-59d4-4a1b-9060-051ad6a06df4, a9937239-4683-41bb-92d9-ee1d4ff3add8, e8784be3-3820-4787-a07f-71495ee60f46. Reconnect with confirmed Keychain password: broker=[], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 218a899f-14e6-4d36-8870-cc86ede40ae5, a60fc741-6618-4ac8-9c43-1f2cbdd263b7, c6460da6-419a-48bc-9e65-92015d4fa9a5.

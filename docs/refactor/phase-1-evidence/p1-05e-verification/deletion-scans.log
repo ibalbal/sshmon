@@ -1,0 +1,6 @@
+rg -n 'allowsInteractiveAuthentication|HostIdentity' App Packages
+exit=1 (zero matches)
+
+rg -n 'interactive: Bool = true' Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+exit=1 (zero matches)
+

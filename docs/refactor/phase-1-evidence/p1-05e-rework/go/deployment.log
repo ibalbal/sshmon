@@ -1,0 +1,5 @@
+go test ./sshcore -run TestGenerateEd25519KeyPairAndDeployIdempotency -count=1 -v
+=== RUN   TestGenerateEd25519KeyPairAndDeployIdempotency
+--- PASS: TestGenerateEd25519KeyPairAndDeployIdempotency (0.04s)
+PASS
+ok  	sshmon/mesh/sshcore	5.068s

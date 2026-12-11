@@ -1,0 +1,22 @@
+$ rg -n 'allowLegacy|preservePassword|rememberSubmittedPassword|"jump:"|@TaskLocal|sources:' App Packages --type swift
+Packages/SwiftTerm/Package.swift:15:            sources: ["Sources/SwiftTerm"],
+Packages/SwiftTerm/Package.swift:16:            resources: [.copy("Resources/Shaders.metal.txt"), .copy("LICENSE")]
+Packages/SSHMonKit/Package.swift:31:            resources: [.process("Resources")]
+App/macOS/MonitorPanels/Dock/DockTableColumns.swift:5:    let resources: CGFloat = 58
+exit=0
+
+$ rg -n 'Prototype' App/macOS App/iOS App/Shared --type swift --glob '!**/Prototypes/**'
+exit=1
+
+$ git diff --check
+exit=0
+
+$ plutil -lint SSHMon.xcodeproj/project.pbxproj
+SSHMon.xcodeproj/project.pbxproj: OK
+exit=0
+Changed Swift files: 152
+494 App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift
+489 App/Shared/ConnectionPrompts/AirTTYAuthenticationPromptView.swift
+481 Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift
+475 App/macOS/App/AppModel+ServerManagement.swift
+475 App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift

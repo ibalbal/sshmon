@@ -1,0 +1,22 @@
+rg -n allowsInteractiveAuthentication|HostIdentity App Packages
+App/Shared/InProcess/AirTTYInProcessRuntime.swift:29:            allowsInteractiveAuthentication: false
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPromptPresenter.swift:29:    private struct HostIdentity: Hashable, Sendable {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPromptPresenter.swift:73:        var seenHosts: Set<HostIdentity> = []
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPromptPresenter.swift:75:            guard let prompt = state.prompts[key], seenHosts.insert(HostIdentity(prompt)).inserted else {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:8:    private let allowsInteractiveAuthentication: Bool
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:11:    public init(transport: any ConnectionTransport, allowsInteractiveAuthentication: Bool = true) {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:14:        self.allowsInteractiveAuthentication = allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:37:            target: target, kind: .pty, pty: options, interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:65:            target: target, kind: .exec, exec: options, interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:75:            target: target, kind: .sftp, interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:98:            target: target, kind: .monitor, monitor: options, interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:133:            interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:232:                interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:254:                interactive: interactive && allowsInteractiveAuthentication
+Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift:20:        let client = ConnectionClient(transport: server, allowsInteractiveAuthentication: false)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/SessionPolicyTests.swift:60:    func testAuthenticationHostIdentityAndInvalidConfigurationFailuresNeverRetry() {
+exit=0
+
+rg -n "interactive: Bool = true" Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+63:        interactive: Bool = true
+exit=0

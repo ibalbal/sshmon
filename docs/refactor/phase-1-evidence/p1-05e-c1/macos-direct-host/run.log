@@ -1,0 +1,6 @@
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: SFTP listing ready
+macOS direct App test host with real netd: broker=[hostKeyUnknown, password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 1ec00098-fcda-42ab-91a9-f7fce060b5c8, 80bfa53b-8e24-499f-81ae-193a2b415e17, 893c86e6-3e37-420d-a827-d2e9b4538210.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.921 seconds).

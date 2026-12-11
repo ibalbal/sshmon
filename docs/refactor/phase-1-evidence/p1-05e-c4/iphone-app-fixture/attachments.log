@@ -1,0 +1,37 @@
+XCTest screenshot attachment export
+
+Exported 3 attachments for: HostedIPhoneStatusFixture/testRemainingCredentialForms():
+File: AF7CC313-FAFA-4260-BC29-49C82090C077.png, suggested name: "externalSign_0_55F933B3-9D7B-4193-B9AB-0A44AC0F2865.png"
+File: FCEF149B-BC50-4FC3-B7CD-8E561067B018.png, suggested name: "passphrase_0_3ECE7203-CA81-439E-94D0-65073E129242.png"
+File: 9CC42BAF-DCCD-4D08-AEE7-580A2F95A6E9.png, suggested name: "password_0_59B58CC2-6D79-4203-91CF-2FC971464C54.png"
+Exported 4 attachments for: HostedIPhoneStatusFixture/testRemainingQueueAndLoadingScreens():
+File: 021D8FCF-7BBC-4D27-82F3-1D09A7C2FD79.png, suggested name: "snapshot-dismissed_0_82573C84-CDFA-4598-B044-C612576B4948.png"
+File: C6649AEE-7653-450F-9D73-AD339EDE851C.png, suggested name: "foreground_0_CECC57AE-3D74-4618-AC52-3297C079C705.png"
+File: F9715622-E665-4F50-8B5D-D13DF63FB816.png, suggested name: "background_0_B7A44939-303B-429A-9026-FDD7A098849F.png"
+File: E24B03CF-3A6D-4693-8110-BC6873AD794B.png, suggested name: "loading_0_1EE9E1FF-9F28-4BF4-941D-4FBEF42547BC.png"
+Exported 4 attachments for: HostedIPhoneStatusFixture/testRemainingRecoveryScreens():
+File: 68F2F1BD-7975-48E7-A667-863852FB266A.png, suggested name: "auth-required_0_0A881E78-9B96-451F-AD86-19350428B269.png"
+File: E0119FD8-6ECD-4D36-9B67-4863B409CC5A.png, suggested name: "new-session_0_850C7C40-4262-47F2-8F99-85CADC9A4F01.png"
+File: 9235ADE9-EC8F-4D65-9739-45F7BDA7E439.png, suggested name: "service-restarting_0_785E632F-FB76-4DA6-9CF2-109EF8C7DF35.png"
+File: C6D5545A-BE09-428B-9831-C89ADEFDB87B.png, suggested name: "queue-full_0_51AD9992-1A3C-4A73-BDA5-5412E59E358D.png"
+Exported 20 attachments for: HostedIPhoneStatusFixture/testStructuredDenialScreens():
+File: C6B89895-EA50-469C-9C12-A5B842CD0E01.png, suggested name: "fleet-unidentified_0_4F4EAE90-DB14-4598-985B-5E86B0F97E59.png"
+File: 4D244F5A-D9A5-465D-B5E3-359232CB314D.png, suggested name: "sftp-unidentified_0_A8D331E9-AE80-4C46-865E-840227582F51.png"
+File: F0CB1B7A-6A6B-4408-BD61-06474E194658.png, suggested name: "terminal-unidentified_0_757E9D3D-42B3-4698-A293-EC559E6E6EFF.png"
+File: 68BC3AE4-1FFA-465A-966E-8CBCED804A71.png, suggested name: "open-unidentified_0_BD5D9CEF-9694-4D54-9005-94C5E56A50E1.png"
+File: C0D0B270-E4BB-48BC-A9D4-49F6DFE092CA.png, suggested name: "fleet-deviceRemoved_0_EBD0641F-BAAA-49EA-AB96-AF8BF7BE0C53.png"
+File: D32CBCC7-C17B-4B2C-AA5B-B500D30F7AFC.png, suggested name: "sftp-deviceRemoved_0_B8E769C3-F143-4156-A086-E1CB7C27FC1B.png"
+File: 1A3E8220-9899-48AE-9E3E-535C9155F165.png, suggested name: "terminal-deviceRemoved_0_FB2B3027-1E07-41DB-B491-2A7504FBF98E.png"
+File: C1EFF902-CAD4-4A28-9D88-5F7BF208C6A6.png, suggested name: "open-deviceRemoved_0_805598EE-91AA-4223-A46A-7CFBE8A76C13.png"
+File: 52E0B90C-B04B-41A9-803B-404086C81CFB.png, suggested name: "fleet-expired_0_CDC0F238-CE54-4F76-83F2-E5DE39EECC7C.png"
+File: 99564057-B97A-4862-9A8C-964B54203507.png, suggested name: "sftp-expired_0_3C366E1F-B8CA-4F5C-AE35-4CC2236E69AE.png"
+File: 1F767EA1-4432-4D3F-8765-B605E7D6978C.png, suggested name: "terminal-expired_0_5641AEC2-8FD8-422D-8CE0-7E0FB6D95038.png"
+File: 1D517C5F-F509-41E5-B776-3C26D9AF5E96.png, suggested name: "open-expired_0_3F4F2395-34DC-47EC-98E0-FDB5A0422A40.png"
+File: 36E12DB4-5156-4F07-9CAE-45A77474AC69.png, suggested name: "fleet-revoked_0_EC4869AD-28A9-47EF-A5D3-E210B12C7793.png"
+File: D5D69033-4427-4A62-950B-E096B5BFA252.png, suggested name: "sftp-revoked_0_FB655548-8F73-4972-9A7E-5FCBDDCE8753.png"
+File: 1B63AE5E-1A95-4910-9FF2-A8944CBD4054.png, suggested name: "terminal-revoked_0_5C065F89-8CAA-4EB6-A7BE-DAA0622BCB28.png"
+File: 0BB2D655-21DA-4F96-B474-757702035EF6.png, suggested name: "open-revoked_0_B7385AD2-8E6A-4E85-96B1-DC031A6669F5.png"
+File: 07CE300F-D746-431B-9753-2A0287D1554F.png, suggested name: "fleet-notPermitted_0_2A62BBCF-B81A-4D57-ABF8-8A301A11A97B.png"
+File: AA0FC09B-E64B-41BC-89D4-DD0E8E218660.png, suggested name: "sftp-notPermitted_0_4E241EA5-02F1-4E0E-B2FE-152EDE4C61BF.png"
+File: A65E9E6A-D0F5-4E8C-B828-4803A38BD250.png, suggested name: "terminal-notPermitted_0_D7E296F5-F2B2-41CC-9EF2-F19C3982BB30.png"
+File: D661BB6D-9FAE-49A7-A4E1-3C992C663283.png, suggested name: "open-notPermitted_0_15ED2BD7-0DC3-4B42-B626-A846EED63266.png"

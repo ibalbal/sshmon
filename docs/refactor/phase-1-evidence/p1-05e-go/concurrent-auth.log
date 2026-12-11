@@ -1,0 +1,162 @@
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.06s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.05s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.05s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.03s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.04s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+=== RUN   TestHTTPStreamTicketsShareSSHConnection
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/trusted_host
+    http_stream_test.go:134: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[password])
+=== RUN   TestHTTPStreamTicketsShareSSHConnection/unknown_host
+    http_stream_test.go:135: PTY, SFTP, monitor and exec shared one pooled SSH client (dials=1, authentications=1, prompt events=[hostKeyUnknown password])
+--- PASS: TestHTTPStreamTicketsShareSSHConnection (0.03s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/trusted_host (0.02s)
+    --- PASS: TestHTTPStreamTicketsShareSSHConnection/unknown_host (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	2.307s

@@ -1,0 +1,22 @@
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$PWD/.build/p1-05ctr2/fixtures" ./scripts/test-all.sh
+Executed through .build/p1-05e2/rework/verify-in-place.sh to redirect Xcode caches and DerivedData.
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 124 wired, 17 allowlisted across 672 files).
+PASS: Go file size limits (332 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:236: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+	 Executed 514 tests, with 1 test skipped and 0 failures (0 unexpected) in 57.148 (57.270) seconds
+	 Executed 514 tests, with 1 test skipped and 0 failures (0 unexpected) in 57.148 (57.271) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+P1-05b-r2 SIGKILL netd 28068 -> 28072, epoch GQ56BWBL6AQALULEJ3ZY7DUJFP -> P736577OEXTPR2WLHQCTU5MU7G: local and direct SSH reopened with retained output and replacement notice; local discarded 39 queued bytes; direct had no resumable input queue
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.687 (59.849) seconds
+	 Executed 361 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.687 (59.850) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+
+$ xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS SSHMON_MAS_BUILD=YES CODE_SIGNING_ALLOWED=NO build
+** BUILD SUCCEEDED **

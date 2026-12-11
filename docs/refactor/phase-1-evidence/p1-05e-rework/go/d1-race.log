@@ -1,0 +1,763 @@
+go test -race ./connsvc -run 'TestSSHCoreMaintenanceAuthentication|TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure' -count=20 -v
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.18s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.08s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.14s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.18s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.20s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.08s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.03s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.14s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.03s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.14s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.14s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.13s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.01s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.04s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.01s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.01s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.01s)
+PASS
+ok  	sshmon/mesh/connsvc	4.535s

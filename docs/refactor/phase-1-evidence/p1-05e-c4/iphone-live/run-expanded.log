@@ -1,0 +1,93 @@
+Pre-final app · extended loopback auth matrix
+
+Isolated loopback endpoints configured on dedicated simulator A7A0C3B0-BE4A-48FC-AF11-A44824034BDD.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' started.
+/Users/y/data/ios/sshmon/.build/p1-05e2/LiveAuthScreenTests.swift:102: error: -[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure] : Failed to synthesize event: Neither element nor any descendant has keyboard focus. Event dispatch snapshot: SecureTextField, {{34.0, 484.0}, {310.7, 21.0}}, placeholderValue: ' ', value:
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testAuthenticationFailure]' failed (13.818 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testChallenge]' started.
+t =     9.75s Added attachment named 'challenge'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testChallenge]' passed (10.026 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testConnectionPromptsAndSwipeDeferral]' started.
+t =     8.74s Added attachment named 'hostKeyUnknown'
+t =    13.84s Added attachment named 'password'
+t =    13.84s     Press Application 'com.airtty.p105e.evidence'[0.50, 0.10] for 0.1 seconds, then drag to Application 'com.airtty.p105e.evidence'[0.50, 0.75] with velocity of 500.00 pixels per second, and then hold for 0.0 seconds
+t =    15.94s     Waiting 12.0s for "Waiting for Authentication · Tap to Continue" Button to exist
+t =    16.96s         Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication · Tap to Continue" Button`
+t =    16.96s             Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    17.01s     Waiting 12.0s for "Waiting for Authentication · Tap to Continue" Button to exist
+t =    18.03s         Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication · Tap to Continue" Button`
+t =    18.03s             Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    18.28s Added attachment named 'deferred'
+t =    18.30s         Check for interrupting elements affecting "Needs You · 1" Button
+t =    18.64s     Waiting 12.0s for "Waiting for Authentication" StaticText to exist
+t =    19.65s         Checking `Expect predicate `existsNoRetry == 1` for object "Waiting for Authentication" StaticText`
+t =    19.65s             Checking existence of `"Waiting for Authentication" StaticText`
+t =    19.82s Added attachment named 'hosts'
+t =    19.82s     Waiting 12.0s for "Review Next Host" Button to exist
+t =    20.84s         Checking `Expect predicate `existsNoRetry == 1` for object "Review Next Host" Button`
+t =    20.85s             Checking existence of `"Review Next Host" Button`
+t =    20.86s     Tap "Review Next Host" Button
+t =    20.86s         Find the "Review Next Host" Button
+t =    20.87s         Check for interrupting elements affecting "Review Next Host" Button
+t =    23.16s Added attachment named 'review'
+t =    26.15s     Checking existence of `"Waiting for Authentication · Tap to Continue" Button`
+t =    26.37s Added attachment named 'cancelled'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testConnectionPromptsAndSwipeDeferral]' passed (26.632 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testFingerprintChangeAndConfirm]' started.
+t =    11.71s Added attachment named 'hostKeyChanged'
+t =    14.28s Added attachment named 'hostKeyChanged-confirm'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testFingerprintChangeAndConfirm]' passed (16.483 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testJumpHost]' started.
+t =     9.72s Added attachment named 'hostKeyUnknown-jump'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testJumpHost]' passed (12.110 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testOneTimeCode]' started.
+t =     8.91s Added attachment named 'oneTimeCode'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testOneTimeCode]' passed (9.203 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestQueueEmpty]' started.
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRequestQueueEmpty]' failed (16.362 seconds).
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRevokedFingerprint]' started.
+t =    10.03s Added attachment named 'revoked'
+Test Case '-[LiveAuthScreenTests.LiveAuthScreenTests testRevokedFingerprint]' passed (10.275 seconds).
+Executed 8 tests, with 2 failures (0 unexpected) in 114.908 (114.913) seconds
+Executed 8 tests, with 2 failures (0 unexpected) in 114.908 (114.914) seconds
+Executed 8 tests, with 2 failures (0 unexpected) in 114.908 (114.915) seconds
+** TEST FAILED **
+Exported 7 attachments for: LiveAuthScreenTests/testAuthenticationFailure():
+File: CB635D0B-F3C2-4356-9A98-8D5112F80923, suggested name: "Synthesized Event 2026-12-11 at 09.23.32 下午"
+File: 497E8AE3-48DA-48ED-A8DC-206A7F684E0E, suggested name: "Synthesized Event 2026-12-11 at 09.23.30 下午"
+File: E7FA4C6F-2487-45CC-B926-8D9AFA10B24E, suggested name: "Synthesized Event 2026-12-11 at 09.23.27 下午"
+File: 53B6BEF1-A372-41A3-A95B-17D86B11D94F.mp4, suggested name: "Screen Recording 2026-12-11 at 09.23.23 下午.mp4"
+File: 17B2E784-855A-4A13-9EC9-D94BE5101D0B.txt, suggested name: "Complete Issue Description.txt"
+File: B9633E49-A403-4F12-9FD8-493F39E1740C.txt, suggested name: "App UI hierarchy for com.airtty.p105e_0_6D1223D3-2D21-4DF2-AF32-E0DBF50CA27F.evidence"
+File: 7F67DB9E-9B4D-456B-9554-99253A613090, suggested name: "UI Snapshot 2026-12-11 at 09.23.36 下午"
+File: 81FAFA85-7595-446B-8A53-B6B24EDBA3E2.png, suggested name: "challenge_0_EA3A5208-C935-4DE6-AB4F-42425F62EC67.png"
+Exported 6 attachments for: LiveAuthScreenTests/testConnectionPromptsAndSwipeDeferral():
+File: 7C0EA990-2A4F-43B7-9CEC-5BB218954125.png, suggested name: "cancelled_0_18ADB3D9-A48B-4CF2-AE69-6AE94B967514.png"
+File: DFA27445-D168-44F7-A759-E4AA0F125ED6.png, suggested name: "review_0_FC21EFAF-B607-48E3-8970-5F236E04E89E.png"
+File: C6C459EF-268D-4302-A916-15B3802A1A79.png, suggested name: "hosts_0_77CA79A0-2706-4818-BCBB-293A2AE9CC5A.png"
+File: 54A15BA6-E488-4C7E-92A1-6F7280E051D3.png, suggested name: "deferred_0_754F5DD0-45C3-4865-8987-BF6353356C07.png"
+File: 3D4A5632-F570-4363-A772-05B539F529F8.png, suggested name: "password_0_C882D34A-B4BD-4E32-84B4-6E424796C8D1.png"
+File: AE2A8777-9EF8-421D-91D8-5A17475CF8CF.png, suggested name: "hostKeyUnknown_0_637A0D1E-CFBF-4B17-B90B-0AD6C9605F77.png"
+Exported 2 attachments for: LiveAuthScreenTests/testFingerprintChangeAndConfirm():
+File: 15AA2733-9D3A-4713-94A6-62E8364D30FD.png, suggested name: "hostKeyChanged-confirm_0_C7A98F35-508F-4F85-A41C-2F5AE83D1780.png"
+File: 6510F151-65FA-4724-96D6-493564B9175C.png, suggested name: "hostKeyChanged_0_3E3F1F2B-CE36-447C-9290-5A8D026092C2.png"
+File: E8F33FB5-2193-4C53-B034-0BC37A85D895.png, suggested name: "hostKeyUnknown-jump_0_80DE9B64-834C-427B-95A3-F834D244D83D.png"
+File: E465EB2A-0B71-45E4-B0F3-24FD03C0CDE8.png, suggested name: "oneTimeCode_0_F165D50C-B87A-4B67-900A-9C24AD4EC53C.png"
+Exported 16 attachments for: LiveAuthScreenTests/testRequestQueueEmpty():
+File: 3E36182A-1CFE-4B83-80B1-420DA44CA1AB.txt, suggested name: "App UI hierarchy for com.airtty.p105e_0_B1732C5B-30BC-49CA-8B56-E4A13806CA4B.evidence"
+File: A09B7CB1-3657-4151-AFA7-9538756F3B43, suggested name: "UI Snapshot 2026-12-11 at 09.25.07 下午"
+File: 79B04B13-3136-4C55-BDA9-293DF6DFE8DB.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_A50C5983-2C4D-4B06-8328-16AE70EF21D9.txt"
+File: 537DF28D-8494-4EB8-B856-C5464EB95AFA.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_0BC00E3B-D27C-4F7A-AF66-BBFC9D5215E4.txt"
+File: C0CCD20E-8F10-4D34-95A7-5844CE219A25.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_12B7BDD3-B0A8-42EF-9395-F3D21834C50E.txt"
+File: B62D3E7E-C5A4-4954-BC65-8B696FDC5294.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_4E3BB064-362A-4A79-BA8E-83CA5F94F789.txt"
+File: E7CB5959-7A1B-4C84-A80D-8BF380F968E5.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_DCDFBD64-6573-49A7-8689-DA850A40EEFF.txt"
+File: 8CF8FB3D-3504-4A98-857A-C03CF3749ECF.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_22E65688-1315-47A4-9AF5-B33BBCF04DE5.txt"
+File: 5CD5CFC8-8413-4B45-BFA0-477217357E38.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_90BAEAA9-F6F3-40B3-9CE1-D318C505B030.txt"
+File: F332190B-A039-4025-AE48-F029AF5169B1.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_9CECB2C9-6C7C-4EDC-AFC8-3D77E3B76B5B.txt"
+File: 1F953C63-E05F-4569-A750-4ED882D11B40.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_5A5471FE-1634-4683-9F64-D7F6AC8DB039.txt"
+File: A5E0F4E1-109F-41A9-997A-0CBD961B0D24.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_8C482AB8-084D-45CF-B17F-B7997A0C607C.txt"
+File: 3A7C86AB-FCC7-4F43-9A15-18F45FBF0BC6.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_113EBA31-E64B-405C-BAAC-D0E368F63D9B.txt"
+File: CE721E7C-C4BB-4340-AEBE-C14CED8F90BD.txt, suggested name: "Debug description for `"Connection Requests" Button`_0_EAE6EED1-D503-4866-B657-7798DCF3237E.txt"
+File: 77C11E96-6C64-41DB-9854-85BD52713151.mp4, suggested name: "Screen Recording 2026-12-11 at 09.24.51 下午.mp4"
+File: 84C73B08-5E49-46D7-B41F-3C8E95247B34.txt, suggested name: "Complete Issue Description.txt"
+File: 28E37687-137E-4F0A-9376-0FE9F36C222A.png, suggested name: "revoked_0_AEFCF5CE-6381-4498-83C7-9351AB4F0DE6.png"

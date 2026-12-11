@@ -1,0 +1,16 @@
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+2026-12-11 23:48:22.763356+0800 SSHMonApp[28061:26692926] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: SFTP listing ready
+macOS direct App test host with real netd initial connection: broker=[hostKeyUnknown, password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 299c5705-656a-4414-b94f-4d4bf6fdb86f, 9aed1062-41ef-49e8-878b-de769b8fc50a, ba6e5610-df4f-4347-adf4-d2c9f8b1034e.
+2026-12-11 23:48:23.162905+0800 SSHMonApp[28061:26692926] [logging-persist] cannot open file at line 51044 of [f0ca7bba1c]
+2026-12-11 23:48:23.162919+0800 SSHMonApp[28061:26692926] [logging-persist] os_unix.c:51044: (2) open(/private/var/db/DetachedSignatures) - No such file or directory
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+macOS direct App test host with real netd: broker=[hostKeyUnknown, password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 299c5705-656a-4414-b94f-4d4bf6fdb86f, 9aed1062-41ef-49e8-878b-de769b8fc50a, ba6e5610-df4f-4347-adf4-d2c9f8b1034e. Reconnect after leaving Remember off: broker=[password], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 87c94b64-418b-40b5-84d9-f0051db24c79, cdf8a1c4-5349-4443-ac75-b5dba8cedd42, cfd3bf22-b801-49e5-8ecb-6226cc2fd5a9. Reconnect with confirmed Keychain password: broker=[], Terminal echoed a marker, SFTP listed the fixture root, Fleet decoded a real sample. Three distinct session IDs: 63130418-b258-49a4-800d-646b70bffb1a, 81fcae83-8cfd-41f9-bfcd-e7615f2e0a99, e8133e25-6b80-473f-beab-7c8ce35eb3fd.
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.016 seconds).

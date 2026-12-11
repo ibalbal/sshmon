@@ -1,0 +1,6 @@
+=== RUN   TestSSHCoreMaintenanceQ20Observation
+    contract_maintenance_test.go:442: POST /v1/conn/test sessionId=session-example engine=sshcore status=200 ok=true authenticated=true
+    contract_maintenance_test.go:460: Event hub replay after completed RPC: event kinds=[prompt promptClosed prompt promptClosed] session states=[]
+--- PASS: TestSSHCoreMaintenanceQ20Observation (0.03s)
+PASS
+ok  	sshmon/mesh/connsvc	3.498s
