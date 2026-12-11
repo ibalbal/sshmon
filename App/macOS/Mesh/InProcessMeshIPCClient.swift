@@ -2,13 +2,12 @@ import Foundation
 import SSHMonCore
 import SSHMonSSHMac
 
-/// Routes all macOS Mesh `/v1/*` control requests directly to the embedded Go Mesh daemon
-/// via `InProcessSSHClient.meshControl(method:path:body:)` — zero `sshmon-netd` subprocesses.
+/// Routes Mesh control requests to the embedded Go runtime.
 struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
-    private let explicitBackend: (any SSHInProcessCoreBackend)?
+    private let meshCall: @Sendable (String) throws -> String
 
-    init(backend: (any SSHInProcessCoreBackend)? = nil) {
-        self.explicitBackend = backend
+    init(meshCall: @escaping @Sendable (String) throws -> String) {
+        self.meshCall = meshCall
     }
 
     // MARK: - MeshIPCClientProtocol
@@ -213,17 +212,6 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
         timeout: TimeInterval
     ) async throws -> Response {
         _ = timeout
-        let client: InProcessSSHClient
-        if let explicitBackend {
-            client = InProcessSSHClient(backend: explicitBackend)
-        } else {
-            do {
-                client = try InProcessSSHClient.current()
-            } catch {
-                throw MeshIPCError.daemonUnavailable
-            }
-        }
-
         let bodyString: String?
         if let body {
             let encoded = try MeshJSON.makeEncoder().encode(body)
@@ -234,9 +222,9 @@ struct InProcessMeshIPCClient: MeshIPCClientProtocol, Sendable {
 
         let response: InProcessMeshControlResponse
         do {
-            response = try await client.meshControl(method: method, path: path, body: bodyString)
-        } catch InProcessSSHError.backendUnavailable {
-            throw MeshIPCError.daemonUnavailable
+            response = try await AirTTYInProcessMeshControl.request(method: method, path: path, body: bodyString) { requestJSON in
+                try await Task.detached(priority: .userInitiated) { try meshCall(requestJSON) }.value
+            }
         } catch {
             throw MeshIPCError.apiError(statusCode: 500, message: SSHOutputSanitizer.clean(error.localizedDescription))
         }

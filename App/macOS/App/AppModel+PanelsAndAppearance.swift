@@ -53,9 +53,6 @@ extension AppModel {
             GlobalHotKeyCenter.shared.onTrigger = { [weak self] in self?.toggleServerSidebar() }
             GlobalHotKeyCenter.shared.setEnabled(globalHotKeyEnabled)
             installMeshServerSyncHooksIfNeeded()
-            #if SSHMON_MAS
-            meshController.bootstrapIfAvailable()
-            #endif
             for id in restoreHostIDs { start(id, automatic: true) }
         }
     }

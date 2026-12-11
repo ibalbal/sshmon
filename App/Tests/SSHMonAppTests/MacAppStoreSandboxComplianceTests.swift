@@ -5,6 +5,7 @@ import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 @testable import SSHMonSSHMac
+import SSHMonTestSupport
 
 final class MacAppStoreSandboxComplianceTests: XCTestCase {
 
@@ -289,17 +290,19 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
             XCTAssertEqual(message, "mesh paused")
         }
 
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
-        SSHInProcessCoreRegistry.shared.backend = nil
         do {
-            _ = try await InProcessMeshIPCClient().status(timeout: 2)
-            XCTFail("Expected MeshIPCError.daemonUnavailable when registry backend is nil")
-        } catch MeshIPCError.daemonUnavailable {}
+            _ = try await InProcessMeshIPCClient { _ in
+                throw InProcessSSHError.bridgeError("Mesh response missing")
+            }.status(timeout: 2)
+            XCTFail("Expected the bridge failure to reach the Mesh caller")
+        } catch let MeshIPCError.apiError(statusCode, message) {
+            XCTAssertEqual(statusCode, 500)
+            XCTAssertEqual(message, "Mesh response missing")
+        }
     }
 
     @MainActor
-    func testRealInProcessGoBridgeMeshControlRoundTripAndDefaultServerURL() async throws {
+    func testDefaultServerURLMigration() async throws {
         // Verify default server URL & legacy https://mesh.sshmon.app migration
         XCTAssertEqual(MeshDaemonController.defaultServerURL, "https://api.sshmon.com")
         let suiteName = "sshmon.test.defaulturl.\(UUID().uuidString)"
@@ -309,14 +312,18 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         let migrated = MeshDaemonController(isDemo: false, autoLaunchDaemon: false, defaults: defaults)
         XCTAssertEqual(migrated.serverURLInput, "https://api.sshmon.com")
         await migrated.shutdown()
+    }
 
-        // Verify REAL Go C-bridge (libSSHMonCoreMac.a) <-> Swift InProcessMeshIPCClient round-trip (NO mock!)
+    #if SSHMON_MAS
+    func testRealInProcessRuntimeSharesMeshAndLocalPTY() async throws {
         let tmpState = FileManager.default.temporaryDirectory
             .appendingPathComponent("sm-live-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: tmpState) }
-        try MacInProcessCoreBridge.shared.initialize(stateDirectory: tmpState.path)
+        addTeardownBlock { try FileManager.default.removeItem(at: tmpState) }
+        let runtime = try AirTTYInProcessRuntime.start(stateDirectory: tmpState)
+        let second = try AirTTYInProcessRuntime.start(stateDirectory: tmpState)
+        XCTAssertTrue(runtime.connectionClient === second.connectionClient)
 
-        let liveClient = InProcessMeshIPCClient(backend: MacInProcessCoreBridge.shared)
+        let liveClient = InProcessMeshIPCClient(meshCall: runtime.meshCall)
         let status = try await liveClient.status(timeout: 5)
         XCTAssertTrue(status.running)
         XCTAssertFalse(status.selfPolicy.allowHostPTY)
@@ -328,7 +335,41 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         )
         XCTAssertTrue(updated.running)
         XCTAssertFalse(updated.selfPolicy.allowHostMetrics)
+
+        let client = runtime.connectionClient
+        let link = await client.events.updates()
+        try await nextAirTTYTestEvent(link, "MAS connection service snapshot", timeout: airTTYRealProcessTestHangLimit) {
+            if case .up = $0.link { return true }
+            return false
+        }
+        try await AirTTYMASRemoteProbe.runIfConfigured(on: client)
+        let pty: any PTYHandle
+        do {
+            pty = try await client.openPTY(
+                AirTTYTarget(serverID: WorkbenchNodeItem.localMacNodeID.uuidString, local: true),
+                size: TerminalSize(cols: 80, rows: 24),
+                term: "xterm-256color",
+                interactive: false
+            )
+        } catch let error as AirTTYConnError where error.code == .internal
+            && error.message.hasPrefix("start pty: fork/exec ")
+            && error.message.hasSuffix(": operation not permitted") {
+            throw XCTSkip("The MAS App Sandbox rejected the local PTY launch. \(error.message)")
+        }
+        addTeardownBlock { await pty.close() }
+        XCTAssertEqual(pty.route.kind, .local)
+
+        try await pty.write(Data("printf '<%s>%s\\n' airtty mas; exit\n".utf8))
+        let transcript = try await withAirTTYTestDeadline("MAS local shell output", timeout: airTTYRealProcessTestHangLimit) {
+            var output = Data()
+            for await bytes in pty.output { output.append(bytes) }
+            return String(decoding: output, as: UTF8.self)
+        }
+        XCTAssertTrue(transcript.contains("<airtty>mas"), transcript)
+        let exitCode = try await pty.waitExit()
+        XCTAssertEqual(exitCode, 0)
     }
+    #endif
 
     // MARK: - 4. Distribution Track Build Flags & Apple Privacy Manifest Integrity
 
@@ -369,10 +410,6 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     @MainActor
     func testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge() async throws {
         _ = NSApplication.shared
-        let previousBackend = SSHInProcessCoreRegistry.shared.backend
-        SSHInProcessCoreRegistry.shared.backend = nil
-        defer { SSHInProcessCoreRegistry.shared.backend = previousBackend }
-
         let suiteName = "com.sshmon.tests.direct.netd.\(UUID().uuidString)"
         let suiteDefaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { suiteDefaults.removePersistentDomain(forName: suiteName) }
@@ -390,10 +427,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         )
         defer { Task { await model.shutdown() } }
 
-        #if SSHMON_MAS
-        XCTAssertTrue(model.meshController.usesInProcessEngine)
-        XCTAssertTrue(SSHInProcessCoreRegistry.shared.isAvailable)
-        #else
+        #if !SSHMON_MAS
         XCTAssertFalse(model.meshController.usesInProcessEngine,
                        "Direct Developer ID build must use external non-sandboxed sshmon-netd so allowHostPTY works")
         XCTAssertFalse(SSHInProcessCoreRegistry.shared.isAvailable,
@@ -423,6 +457,12 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     }
 }
 
+extension InProcessMeshIPCClient {
+    init(backend: any SSHInProcessCoreBackend) {
+        self.init(meshCall: backend.meshCall)
+    }
+}
+
 private struct RecordedMeshControlCall: Equatable, Sendable { let action, method, path: String }
 
 private final class MockMeshControlBackend: SSHInProcessCoreBackend, @unchecked Sendable {
@@ -444,7 +484,6 @@ private final class MockMeshControlBackend: SSHInProcessCoreBackend, @unchecked 
         let env = InProcessMeshControlResponse(ok: (200..<300).contains(code), statusCode: code, body: body, error: "")
         return String(decoding: (try? MeshJSON.makeEncoder().encode(env)) ?? Data("{}".utf8), as: UTF8.self)
     }
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
     func startCollector(requestJSON: String) -> Int64 { 0 }
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{"state":"stopped"}"# }
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { false }

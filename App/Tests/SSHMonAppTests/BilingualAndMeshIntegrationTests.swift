@@ -99,15 +99,13 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: inprocDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: tempRoot) }
 
-        // 1. Default state directories flow from centralized BrandConstants.appSupportDirName (D4 Clean Reboot)
+        // 1. The MAS runtime state directory follows the central brand directory.
+        #if SSHMON_MAS
         XCTAssertTrue(
-            MacInProcessCoreBridge.defaultStateDirectory().path
+            ApplicationDelegate.inProcessStateDirectory().path
                 .hasSuffix("/\(BrandConstants.appSupportDirName)/mesh-inproc")
         )
-        XCTAssertTrue(
-            MacInProcessCoreBridge.defaultDirectClientSSHStateDirectory().path
-                .hasSuffix("/\(BrandConstants.appSupportDirName)/ssh-inproc")
-        )
+        #endif
 
         // 2. Self-node exclusion + silent remote peer sync without starting monitoring
         let suiteName = "com.sshmon.tests.silentsync.\(UUID().uuidString)"

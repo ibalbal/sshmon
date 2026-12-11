@@ -65,8 +65,6 @@ extension AppModel {
         let ipcClient: any AgentBrokerIPCClientProtocol
         if let conforming = meshController.client as? any AgentBrokerIPCClientProtocol {
             ipcClient = conforming
-        } else if meshController.usesInProcessEngine {
-            ipcClient = InProcessMeshIPCClient()
         } else {
             ipcClient = MeshIPCClient(socketPath: meshController.controlSocketPath)
         }

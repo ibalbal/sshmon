@@ -49,20 +49,16 @@ extension MeshDaemonController {
     func performEnsureDaemonRunningIfNeeded(silent: Bool = false) async -> Bool {
         guard !isDemo, !isShuttingDown else { return isDemo }
         if usesInProcessEngine {
-            launchAgentController.recordLaunchMode(.inProcess)
-            if !SSHInProcessCoreRegistry.shared.isAvailable {
-                guard autoLaunchDaemon,
-                      MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: stateDirectory) else {
-                    if !silent {
-                        setBanner(InProcessSSHError.backendUnavailable.localizedDescription, isError: true, source: .daemonLifecycle)
-                    }
-                    return false
-                }
-            }
-            if case .success(let reachable) = await probeDaemonStatus(timeout: 2) {
+            switch await probeDaemonStatus(timeout: 2) {
+            case .success(let reachable):
                 applyStatus(reachable)
+                return true
+            case .failure(let error):
+                if !silent {
+                    setBanner(cleanLabel(error.localizedDescription), isError: true, source: .daemonLifecycle)
+                }
+                return false
             }
-            return true
         }
         let probe = await probeDaemonStatus(timeout: 1.2)
         if case .success(let reachable) = probe {

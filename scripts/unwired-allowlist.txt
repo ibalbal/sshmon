@@ -22,7 +22,6 @@ App/macOS/Workbench/Quota/QuotaPopoverView.swift:onCopyClaudeSetupCommand  # P3:
 
 # --- Connection & Daemon layer (converged in Phase 1) ---
 App/macOS/Mesh/MeshDaemonController.swift:onPendingDaemonUpgrade  # P1: never assigned in prod (test-only in MacDaemonLifecycleTests); wire upgrade prompt or delete in DaemonConnectionService
-App/macOS/Terminal/Session/SSHTerminalSession.swift:onUpgradePeerDirect  # P1/P2: self-forwarded across split panes only (never assigned in prod); delete when route switching moves to ConnectionService
 
 # --- Terminal layer & legacy test seams (converged in Phase 2 / Phase 5) ---
 App/macOS/Terminal/TerminalView/SSHShellView.swift:onLiveResizeDimensionsChanged  # P2: never assigned in prod (test-only in ITermResizeAndSmoothScrollTests); wire HUD overlay or remove during Metal renderer refactor

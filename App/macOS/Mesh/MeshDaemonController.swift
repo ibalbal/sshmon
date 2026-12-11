@@ -178,6 +178,7 @@ final class MeshDaemonController {
          customSocketPath: String? = nil,
          customStateDirectory: URL? = nil,
          ipcClient: (any MeshIPCClientProtocol)? = nil,
+         inProcessClient: InProcessMeshIPCClient? = nil,
          defaults: UserDefaults = .standard,
          snapshotDebounceDuration: Duration = .milliseconds(350),
          syncSleepHandler: (@Sendable (Int) async throws -> Void)? = nil,
@@ -207,23 +208,14 @@ final class MeshDaemonController {
             resolvedInjected = true
             resolvedInProcess = false
             resolvedClient = ipcClient
-        } else if SSHInProcessCoreRegistry.shared.isAvailable {
+        } else if let inProcessClient {
             resolvedInjected = false
             resolvedInProcess = true
-            resolvedClient = InProcessMeshIPCClient()
+            resolvedClient = inProcessClient
         } else {
-            #if SSHMON_MAS
-            if !isDemo && autoLaunchDaemon {
-                _ = MacInProcessCoreBridge.bootstrapIfNeeded(stateDirectory: customStateDirectory)
-            }
-            resolvedInjected = false
-            resolvedInProcess = true
-            resolvedClient = InProcessMeshIPCClient()
-            #else
             resolvedInjected = false
             resolvedInProcess = false
             resolvedClient = MeshIPCClient(socketPath: resolvedSocketPath)
-            #endif
         }
         self.usesInjectedIPCClient = resolvedInjected
         self.usesInProcessEngine = resolvedInProcess
@@ -231,8 +223,6 @@ final class MeshDaemonController {
 
         if let customStateDirectory {
             self.stateDirectory = customStateDirectory
-        } else if resolvedInProcess {
-            self.stateDirectory = MacInProcessCoreBridge.defaultStateDirectory()
         } else {
             self.stateDirectory = appSupport
                 .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
@@ -275,6 +265,7 @@ final class MeshDaemonController {
         } else {
             self.status = MeshDaemonStatus()
         }
+        if resolvedInProcess { self.launchAgentController.recordLaunchMode(.inProcess) }
     }
 
     deinit { daemonLinkTask?.cancel() }
@@ -330,7 +321,9 @@ final class MeshDaemonController {
                 guard let self, !self.isShuttingDown, !Task.isCancelled else { break }
                 let enteredDown = state.link == .down && previousLink != .down
                 previousLink = state.link
-                if enteredDown { await self.ensureDaemonRunningIfNeeded(silent: false) }
+                if enteredDown, !self.usesInProcessEngine {
+                    await self.ensureDaemonRunningIfNeeded(silent: false)
+                }
                 if case .up(let epoch) = state.link, epoch != refreshedEpoch {
                     refreshedEpoch = epoch
                     await self.refreshAfterBootstrap()
@@ -343,16 +336,6 @@ final class MeshDaemonController {
         daemonLinkTask?.cancel()
         daemonLinkTask = nil
     }
-
-    #if SSHMON_MAS
-    func bootstrapIfAvailable() {
-        guard !isDemo, !isShuttingDown else { return }
-        Task { [weak self] in
-            guard let self, await self.ensureDaemonRunningIfNeeded(silent: true) else { return }
-            await self.refreshAfterBootstrap()
-        }
-    }
-    #endif
 
     private func refreshAfterBootstrap() async {
         let refreshedStatus = await refreshStatusSilently()

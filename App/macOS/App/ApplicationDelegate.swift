@@ -102,7 +102,14 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if let index = CommandLine.arguments.firstIndex(of: "--shared-snapshot-directory"), index + 1 < CommandLine.arguments.count {
             sharedDirectory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
         }
-        let appModel = makeAppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
+        let appModel: AppModel
+        do {
+            appModel = try makeAppModel(isDemo: SSHMonMacApp.demoMode, sharedDirectory: sharedDirectory)
+        } catch {
+            NSAlert(error: error).runModal()
+            NSApp.terminate(nil)
+            return
+        }
         model = appModel
         if appModel.isDemo {
             appModel.seedDemoBotsIfNeeded()
@@ -163,18 +170,25 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
     }
 
-    private func makeAppModel(isDemo: Bool, sharedDirectory: URL?) -> AppModel {
-        #if SSHMON_MAS
-        // 5d supplies CBridgeTransport here after initializing the process runtime.
-        return AppModel(isDemo: isDemo, sharedDirectory: sharedDirectory, connectionService: nil)
-        #else
+    private func makeAppModel(isDemo: Bool, sharedDirectory: URL?) throws -> AppModel {
         guard !isDemo else { return AppModel(isDemo: true, sharedDirectory: sharedDirectory) }
+        #if SSHMON_MAS
+        let stateDirectory = Self.inProcessStateDirectory()
+        let runtime = try AirTTYInProcessRuntime.start(stateDirectory: stateDirectory)
+        let daemon = MeshDaemonController(
+            isDemo: false,
+            customStateDirectory: stateDirectory,
+            inProcessClient: InProcessMeshIPCClient(meshCall: runtime.meshCall)
+        )
+        let connectionService = runtime.connectionClient
+        #else
         let daemon = MeshDaemonController(isDemo: false)
         let transport = UnixSocketTransport(
             socketPath: daemon.controlSocketPath,
             stateDirectory: daemon.stateDirectory.path
         )
         let connectionService = ConnectionClient(transport: transport)
+        #endif
         let model = AppModel(
             isDemo: false,
             sharedDirectory: sharedDirectory,
@@ -183,8 +197,18 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         )
         daemon.startObservingDaemonLink { await connectionService.events.updates() }
         return model
-        #endif
     }
+
+    #if SSHMON_MAS
+    static func inProcessStateDirectory() -> URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+                .appendingPathComponent("Library/Application Support", isDirectory: true)
+        return appSupport
+            .appendingPathComponent(BrandConstants.appSupportDirName, isDirectory: true)
+            .appendingPathComponent("mesh-inproc", isDirectory: true)
+    }
+    #endif
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard model != nil else { return }

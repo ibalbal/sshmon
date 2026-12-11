@@ -359,7 +359,6 @@ private final class TwoFactorAuthMockBackend: SSHInProcessCoreBackend, @unchecke
         return String(decoding: data, as: UTF8.self)
     }
 
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
     func startCollector(requestJSON: String) -> Int64 { 0 }
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{"state":"stopped"}"# }
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { false }

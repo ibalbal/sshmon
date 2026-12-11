@@ -444,7 +444,6 @@ private final class NodeMgmtMockInProcessBackend: SSHInProcessCoreBackend, @unch
         }
         return #"{"ok":true,"statusCode":200,"body":{"running":true,"loggedIn":true,"signalConnected":true,"selfNodeId":"node-inproc-mac","peers":[]}}"#
     }
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
     func startCollector(requestJSON: String) -> Int64 { 0 }
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{}"# }
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }

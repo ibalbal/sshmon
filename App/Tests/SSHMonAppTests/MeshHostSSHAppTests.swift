@@ -477,7 +477,6 @@ private final class HostSSHMockInProcessBackend: SSHInProcessCoreBackend, @unche
         return #"{"ok":true,"statusCode":200,"body":{"reachable":true,"port":2222,"banner":"SSH-2.0-OpenSSH_9.9","error":""}}"#
     }
 
-    func respondPrompt(promptID: String, approved: Bool) -> Bool { true }
     func startCollector(requestJSON: String) -> Int64 { 0 }
     func pollCollector(handle: Int64, timeoutMs: Int32) -> String { #"{}"# }
     func setCollectorDetail(handle: Int64, detailActive: Bool) -> Bool { true }
