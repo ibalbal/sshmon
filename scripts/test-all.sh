@@ -66,6 +66,8 @@ swift test --disable-sandbox --build-system native \
 echo "=================================================================="
 echo "[3/4] Running macOS SSHMonAppTests via xcodebuild (${SSHMON_TRACK_LABEL})..."
 echo "=================================================================="
+bash scripts/build-netd-fixture.sh
+export TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="${TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR:-$ROOT/.build/netd-fixture}"
 python3 scripts/sync-signing-config.py
 export CLANG_MODULE_CACHE_PATH="$ROOT/.build/xcode-module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/xcode-module-cache"
