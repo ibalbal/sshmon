@@ -73,6 +73,7 @@ func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 		deadlineWake:     make(chan struct{}, 1),
 		keepalivePeriod:  defaultKeepalivePeriod,
 		closedCh:         make(chan struct{}),
+		homeRelayWake:    make(chan struct{}, 1),
 	}
 	m.boundIfIdx4.Store(-1)
 	m.boundIfIdx6.Store(-1)
@@ -99,8 +100,6 @@ func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 	go m.keepaliveLoop()
 	go m.relayMaintainLoop()
 	go m.bypassRefreshLoop()
-	if statusChanged != nil {
-		go m.watchRelayStatus()
-	}
+	go m.watchRelayStatus()
 	return m, nil
 }

@@ -12,12 +12,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
-	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -238,6 +238,7 @@ type Daemon struct {
 	wg           sync.WaitGroup
 
 	stateMu          sync.RWMutex
+	stateWrite       stateTx
 	identity         *persistedIdentity
 	machineID        string
 	pubKey           ed25519.PublicKey
@@ -291,8 +292,6 @@ type Daemon struct {
 	givenGrantExpiries     map[grantStreamKey]time.Time
 	givenGrantRefreshAfter time.Time
 	ptyManager             *ptyhost.Host
-	ptyStatusMu            sync.Mutex
-	lastActivePTYCount     int
 	resumableManager       *resumableSessionManager
 	forwardManager         *MeshForwardManager
 	// Service is initialized at startup. An injected Service can outlive the daemon.
@@ -455,13 +454,7 @@ func (d *Daemon) Close() error {
 		}
 		cleanupControlSocket(d.cfg.ControlSocket)
 
-		d.connMu.Lock()
-		closingConns := d.activeConns
-		d.activeConns = make(map[string]*peerConnEntry)
-		d.connMu.Unlock()
-		for _, entry := range closingConns {
-			entry.closeGracefully()
-		}
+		d.closeActiveConns()
 
 		if d.ptyManager != nil {
 			d.ptyManager.CloseAll()
@@ -575,15 +568,15 @@ func (d *Daemon) SetSelfPolicyLocal(policy proto.NodeSelfPolicy) error {
 		policy.SubnetPolicy.Mode = proto.SubnetNone
 	}
 	d.normalizeSelfPolicy(&policy)
-	d.stateMu.Lock()
-	previous := d.identity.SelfPolicy
-	d.identity.SelfPolicy = cloneSelfPolicy(policy)
-	idCopy := *d.identity
-	denials := d.disallowedInboundStreamsLocked(previous, policy)
-	d.stateMu.Unlock()
-	if !reflect.DeepEqual(previous, policy) {
-		d.publishDaemonStatusChange()
-	}
+	var previous proto.NodeSelfPolicy
+	var idCopy persistedIdentity
+	var denials []inboundDenial
+	d.updateState(func(tx *stateTx) {
+		previous = d.identity.SelfPolicy
+		tx.SetSelfPolicy(policy)
+		idCopy = *d.identity
+		denials = d.disallowedInboundStreamsLocked(previous, policy)
+	})
 	dispatchInboundDenials(denials)
 	d.terminateDisallowedBackends(previous, policy)
 	var saveErr error
@@ -662,15 +655,15 @@ func (d *Daemon) GetSelfNATType() proto.NATType {
 }
 
 func (d *Daemon) SetSelfNATForTest(nat proto.NATType, endpoints []proto.CandidateEndpoint, lanSubnets []string) {
-	d.stateMu.Lock()
-	d.selfNAT = nat
-	if endpoints != nil {
-		d.selfEndpoints = append([]proto.CandidateEndpoint(nil), endpoints...)
-	}
-	if lanSubnets != nil {
-		d.selfLANSubnets = append([]string(nil), lanSubnets...)
-	}
-	d.stateMu.Unlock()
+	d.updateState(func(tx *stateTx) {
+		tx.SetSelfNAT(nat)
+		if endpoints != nil {
+			d.selfEndpoints = append([]proto.CandidateEndpoint(nil), endpoints...)
+		}
+		if lanSubnets != nil {
+			d.selfLANSubnets = append([]string(nil), lanSubnets...)
+		}
+	})
 }
 
 func (d *Daemon) GetSelfLANSubnets() []string {
@@ -703,30 +696,31 @@ func (d *Daemon) SetServerPublicKey(pub ed25519.PublicKey) {
 }
 
 func (d *Daemon) SetOwnerUserForTest(user proto.UserInfo) {
-	d.stateMu.Lock()
-	u := user
-	d.session.User = &u
-	d.session.LoggedIn = true
-	d.stateMu.Unlock()
+	d.updateState(func(tx *stateTx) {
+		session := *d.session
+		session.User = &user
+		session.LoggedIn = true
+		tx.SetSession(&session)
+	})
 }
 
-func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged bool) {
+func (d *Daemon) prepareDirectoryPeerLocked(tx *stateTx, peer proto.NodeInfo) (_ proto.NodeInfo, pinnedChanged bool) {
 	if peer.PublicKey != "" {
 		if pubBytes, err := DecodeEd25519PublicKey(peer.PublicKey); err == nil {
 			canon := encodeEd25519Base64(pubBytes)
 			if pinned, exists := d.knownPeerKeys[peer.ID]; !exists || pinned == "" {
 				d.knownPeerKeys[peer.ID] = canon
-				d.peerKeyConflict[peer.ID] = false
+				tx.SetPeerKeyConflict(peer.ID, false)
 				delete(d.peerLatestKeys, peer.ID)
 				peer.PublicKey = canon
 				pinnedChanged = true
 			} else if pinned != canon {
 				// TOFU Violation: Server or attacker attempted to swap this peer's Ed25519 public key!
-				d.peerKeyConflict[peer.ID] = true
+				tx.SetPeerKeyConflict(peer.ID, true)
 				d.peerLatestKeys[peer.ID] = canon
 				peer.PublicKey = pinned // Keep pinned key so MITM handshake is strictly blocked!
 			} else {
-				d.peerKeyConflict[peer.ID] = false
+				tx.SetPeerKeyConflict(peer.ID, false)
 				delete(d.peerLatestKeys, peer.ID)
 				peer.PublicKey = canon
 			}
@@ -736,19 +730,15 @@ func (d *Daemon) applyTOFUAndStorePeerLocked(peer proto.NodeInfo) (pinnedChanged
 		}
 	}
 	prevPeer, hadPrev := d.peers[peer.ID]
-	d.peers[peer.ID] = peer
 	d.indexPeerKeyLocked(peer.ID, peer.PublicKey, true)
 	d.forgetRemovedPeerLocked(peer.ID)
 	if d.magicsock != nil {
 		d.magicsock.SetPeerHomeRelay(peer.ID, peer.HomeRelayID)
 	}
-	meta, ok := d.peerMeta[peer.ID]
-	if !ok {
-		d.peerMeta[peer.ID] = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
-	} else if hasNewCandidateEndpoints(prevPeer.Endpoints, peer.Endpoints, hadPrev) {
-		meta.lastPunch = time.Time{}
+	if hasNewCandidateEndpoints(prevPeer.Endpoints, peer.Endpoints, hadPrev) {
+		tx.SetPeerLastPunch(peer.ID, time.Time{})
 	}
-	return pinnedChanged
+	return peer, pinnedChanged
 }
 
 func (d *Daemon) indexPeerKeyLocked(nodeID, pubKeyB64 string, includeReverse bool) {
@@ -821,13 +811,9 @@ func encodeEd25519Base64(pub ed25519.PublicKey) string {
 }
 
 func (d *Daemon) retirePeerConnection(peerID string, deviceRemoved bool) {
-	var active *peerConnEntry
+	active := d.evictConnEntry(peerID, nil)
 	var subs []chan struct{}
 	d.connMu.Lock()
-	if entry, ok := d.activeConns[peerID]; ok {
-		active = entry
-		delete(d.activeConns, peerID)
-	}
 	if waiters, ok := d.directUpgradeSubs[peerID]; ok {
 		subs = waiters
 		delete(d.directUpgradeSubs, peerID)
@@ -844,7 +830,7 @@ func (d *Daemon) retirePeerConnection(peerID string, deviceRemoved bool) {
 		}
 	}
 	if d.magicsock != nil {
-		d.magicsock.InvalidatePeerDirect(peerID)
+		d.magicsock.ForgetPeerDirect(peerID)
 	}
 }
 
@@ -867,25 +853,21 @@ func (d *Daemon) RemovePeerLocal(nodeID string) {
 		return
 	}
 	var pinnedSnap map[string]string
-	d.stateMu.Lock()
-	_, statusChanged := d.peers[nodeID]
-	denials := d.removeDeviceLocked(nodeID)
-	delete(d.peers, nodeID)
-	delete(d.punchPeers, nodeID)
-	delete(d.peerMeta, nodeID)
-	delete(d.peerLatestKeys, nodeID)
-	delete(d.peerKeyConflict, nodeID)
-	d.removePeerKeyIndexLocked(nodeID)
-	if _, hadPin := d.knownPeerKeys[nodeID]; hadPin {
-		delete(d.knownPeerKeys, nodeID)
-		pinnedSnap = copyStringMap(d.knownPeerKeys)
-	}
-	d.stateMu.Unlock()
+	var denials []inboundDenial
+	d.updateState(func(tx *stateTx) {
+		denials = d.removeDeviceLocked(nodeID)
+		tx.DeletePeer(nodeID)
+		tx.DeletePeerDiagnostics(nodeID)
+		delete(d.punchPeers, nodeID)
+		delete(d.peerLatestKeys, nodeID)
+		d.removePeerKeyIndexLocked(nodeID)
+		if _, hadPin := d.knownPeerKeys[nodeID]; hadPin {
+			delete(d.knownPeerKeys, nodeID)
+			pinnedSnap = copyStringMap(d.knownPeerKeys)
+		}
+	})
 	dispatchInboundDenials(denials)
 	d.retirePeerConnection(nodeID, true)
-	if statusChanged {
-		d.publishDaemonStatusChange()
-	}
 	if d.forwardManager != nil {
 		d.forwardManager.CloseByPeer(nodeID)
 	}
@@ -904,21 +886,19 @@ func (d *Daemon) UpsertPeer(peer proto.NodeInfo) {
 	if peer.ID == "" || peer.ID == d.SelfNodeID() {
 		return
 	}
-	d.stateMu.Lock()
-	previous, present := d.peers[peer.ID]
-	previousConflict := d.peerKeyConflict[peer.ID]
-	changed := d.applyTOFUAndStorePeerLocked(peer)
-	stored := d.peers[peer.ID]
-	conflict := d.peerKeyConflict[peer.ID]
+	var stored proto.NodeInfo
+	var conflict bool
 	var snapshot map[string]string
-	if changed {
-		snapshot = copyStringMap(d.knownPeerKeys)
-	}
-	d.stateMu.Unlock()
-	if !present || previousConflict != conflict || !reflect.DeepEqual(previous, stored) {
-		d.publishDaemonStatusChange()
-	}
-	if changed {
+	d.updateState(func(tx *stateTx) {
+		var pinnedChanged bool
+		stored, pinnedChanged = d.prepareDirectoryPeerLocked(tx, peer)
+		tx.SetPeer(stored)
+		if pinnedChanged {
+			snapshot = copyStringMap(d.knownPeerKeys)
+		}
+		conflict = d.peerKeyConflict[peer.ID]
+	})
+	if snapshot != nil {
 		_ = saveKnownPeerKeys(d.cfg.StateDir, snapshot)
 	}
 	if !conflict {
@@ -929,29 +909,26 @@ func (d *Daemon) UpsertPeer(peer proto.NodeInfo) {
 // TrustPeerKey explicitly accepts and re-pins the latest server-advertised Ed25519 public key for a reinstalled peer.
 func (d *Daemon) TrustPeerKey(nodeID string) error {
 	nodeID = strings.TrimSpace(nodeID)
-	d.stateMu.Lock()
-	peer, ok := d.peers[nodeID]
-	if !ok {
-		d.stateMu.Unlock()
+	var snapshot map[string]string
+	d.updateState(func(tx *stateTx) {
+		peer, ok := d.peers[nodeID]
+		if !ok {
+			return
+		}
+		if latest := d.peerLatestKeys[nodeID]; latest != "" {
+			d.knownPeerKeys[nodeID] = latest
+			peer.PublicKey = latest
+			peer.KeyFingerprint = proto.PublicKeyFingerprint(latest)
+			tx.SetPeer(peer)
+			d.indexPeerKeyLocked(nodeID, latest, true)
+		}
+		tx.SetPeerKeyConflict(nodeID, false)
+		delete(d.peerLatestKeys, nodeID)
+		snapshot = copyStringMap(d.knownPeerKeys)
+	})
+	if snapshot == nil {
 		return fmt.Errorf("unknown peer %q", nodeID)
 	}
-	latest := d.peerLatestKeys[nodeID]
-	statusChanged := d.peerKeyConflict[nodeID] || (latest != "" && latest != peer.PublicKey)
-	if latest != "" {
-		d.knownPeerKeys[nodeID] = latest
-		peer.PublicKey = latest
-		peer.KeyFingerprint = proto.PublicKeyFingerprint(latest)
-		d.peers[nodeID] = peer
-		d.indexPeerKeyLocked(nodeID, latest, true)
-	}
-	d.peerKeyConflict[nodeID] = false
-	delete(d.peerLatestKeys, nodeID)
-	snapshot := copyStringMap(d.knownPeerKeys)
-	d.stateMu.Unlock()
-	if statusChanged {
-		d.publishDaemonStatusChange()
-	}
-
 	return saveKnownPeerKeys(d.cfg.StateDir, snapshot)
 }
 
@@ -1372,18 +1349,33 @@ func (d *Daemon) peerDialMutex(peerID string) *sync.Mutex {
 	return m
 }
 
-func (d *Daemon) evictConnEntry(peerID string, target *peerConnEntry) {
+// evictConnEntry conditionally removes the expected entry; a nil target
+// retires whichever entry is current and leaves its shutdown to the caller.
+func (d *Daemon) evictConnEntry(peerID string, target *peerConnEntry) *peerConnEntry {
 	d.connMu.Lock()
-	removed := target != nil && d.activeConns[peerID] == target
-	if removed {
+	current := d.activeConns[peerID]
+	var removed *peerConnEntry
+	if current != nil && (target == nil || current == target) {
 		delete(d.activeConns, peerID)
+		removed = current
 	}
 	d.connMu.Unlock()
-	if removed {
+	if removed != nil {
 		d.publishDaemonStatusChange()
 	}
 	if target != nil {
 		target.startDrain()
+	}
+	return removed
+}
+
+func (d *Daemon) closeActiveConns() {
+	d.connMu.Lock()
+	closing := maps.Clone(d.activeConns)
+	d.connMu.Unlock()
+	for peerID, entry := range closing {
+		d.evictConnEntry(peerID, entry)
+		entry.closeGracefully()
 	}
 }
 
@@ -1965,12 +1957,28 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 		}
 	}
 
+	activeRouteChanged := !oldLive || old.linkType != linkType || old.remoteAddr != remoteAddr ||
+		old.pathTier != tier || old.usesAux != entry.usesAux
 	d.activeConns[peerID] = entry
 	if isUpgrade {
 		notifySubs = d.directUpgradeSubs[peerID]
 		delete(d.directUpgradeSubs, peerID)
 	}
 	d.connMu.Unlock()
+
+	d.updateState(func(tx *stateTx) {
+		tx.SetPeerLink(peerID, linkType, remoteAddr)
+		if rtt > 0 {
+			tx.SetPeerRTT(peerID, directRTTMillis(int64(rtt)), time.Now())
+		}
+		tx.SetPeerError(peerID, "")
+		// The transaction already invalidates both views when it changes
+		// diagnostics. A changed active route can also stand on its own.
+		activeRouteChanged = activeRouteChanged && !tx.changed
+	})
+	if activeRouteChanged {
+		d.publishDaemonStatusChange()
+	}
 
 	if old != nil && old != entry {
 		old.startDrain()
@@ -1988,18 +1996,6 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 		entry.closeGracefully()
 	}
 
-	rttMS := int64(-1)
-	if rtt > 0 {
-		rttMS = rtt.Milliseconds()
-		if rttMS == 0 {
-			rttMS = 1
-		}
-	}
-	if !d.updatePeerLinkMeta(peerID, linkType, remoteAddr, rttMS, "") {
-		// An active path can change its observed tier even if the last
-		// diagnostic sample still has the same link and address.
-		d.publishDaemonStatusChange()
-	}
 	return entry
 }
 
@@ -2115,19 +2111,17 @@ func (d *Daemon) runDirectUpgrade(peerID string, addr *net.UDPAddr, flight *dire
 }
 
 func (d *Daemon) triggerHolePunchForUpgrade(peer proto.NodeInfo) {
-	d.stateMu.Lock()
-	meta, ok := d.peerMeta[peer.ID]
-	if !ok {
-		meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
-		d.peerMeta[peer.ID] = meta
-	}
-	throttled := time.Since(meta.lastPunch) < 1500*time.Millisecond
-	if !throttled {
-		meta.lastPunch = time.Now()
-	}
-	selfNAT := d.selfNAT
-	selfID := d.identity.NodeID
-	d.stateMu.Unlock()
+	var selfNAT proto.NATType
+	var selfID string
+	var throttled bool
+	d.updateState(func(tx *stateTx) {
+		meta := d.peerMeta[peer.ID]
+		throttled = meta != nil && time.Since(meta.lastPunch) < 1500*time.Millisecond
+		if !throttled {
+			tx.SetPeerLastPunch(peer.ID, time.Now())
+		}
+		selfNAT, selfID = d.selfNAT, d.identity.NodeID
+	})
 
 	if !throttled {
 		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
@@ -2143,20 +2137,20 @@ func (d *Daemon) triggerHolePunchForUpgrade(peer proto.NodeInfo) {
 }
 
 func (d *Daemon) triggerHolePunch(peer proto.NodeInfo) {
-	d.stateMu.Lock()
-	meta, ok := d.peerMeta[peer.ID]
-	if !ok {
-		meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
-		d.peerMeta[peer.ID] = meta
-	}
-	if time.Since(meta.lastPunch) < 1500*time.Millisecond {
-		d.stateMu.Unlock()
+	var selfNAT proto.NATType
+	var selfID string
+	var throttled bool
+	d.updateState(func(tx *stateTx) {
+		meta := d.peerMeta[peer.ID]
+		throttled = meta != nil && time.Since(meta.lastPunch) < 1500*time.Millisecond
+		if !throttled {
+			tx.SetPeerLastPunch(peer.ID, time.Now())
+		}
+		selfNAT, selfID = d.selfNAT, d.identity.NodeID
+	})
+	if throttled {
 		return
 	}
-	meta.lastPunch = time.Now()
-	selfNAT := d.selfNAT
-	selfID := d.identity.NodeID
-	d.stateMu.Unlock()
 
 	_ = d.sendSignalEnvelope(proto.SignalEnvelope{
 		Type:       "punch_request",
@@ -2182,37 +2176,33 @@ func (d *Daemon) prewarmPeerDirectPaths(candidates []proto.NodeInfo) {
 	var toProbe []proto.NodeInfo
 	var selfNAT proto.NATType
 
-	d.stateMu.Lock()
-	selfID := d.identity.NodeID
-	selfNAT = d.selfNAT
-	for _, p := range candidates {
-		if len(toProbe) >= 8 {
-			break
+	d.updateState(func(tx *stateTx) {
+		selfID := d.identity.NodeID
+		selfNAT = d.selfNAT
+		for _, p := range candidates {
+			if len(toProbe) >= 8 {
+				break
+			}
+			if p.ID == "" || p.ID == selfID || !p.Online || p.PendingApproval || p.PublicKey == "" || len(p.Endpoints) == 0 {
+				continue
+			}
+			if d.peerKeyConflict[p.ID] {
+				continue
+			}
+			if _, _, ok := d.magicsock.VerifiedUDPAddr(p.ID, directPathFreshDuration); ok {
+				continue
+			}
+			meta := d.peerMeta[p.ID]
+			// Keep background pre-warming sparse (at least 15s apart) and do NOT block an immediate
+			// explicit triggerHolePunch (which checks lastPunch < 1.5s) by leaving lastPunch untouched here
+			// unless we haven't prewarmed recently: use a 2s backdate so explicit connects still send punch_request!
+			if meta != nil && !meta.lastPunch.IsZero() && time.Since(meta.lastPunch) < 15*time.Second {
+				continue
+			}
+			tx.SetPeerLastPunch(p.ID, time.Now().Add(-2*time.Second))
+			toProbe = append(toProbe, p)
 		}
-		if p.ID == "" || p.ID == selfID || !p.Online || p.PendingApproval || p.PublicKey == "" || len(p.Endpoints) == 0 {
-			continue
-		}
-		if d.peerKeyConflict[p.ID] {
-			continue
-		}
-		if _, _, ok := d.magicsock.VerifiedUDPAddr(p.ID, directPathFreshDuration); ok {
-			continue
-		}
-		meta, ok := d.peerMeta[p.ID]
-		if !ok {
-			meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
-			d.peerMeta[p.ID] = meta
-		}
-		// Keep background pre-warming sparse (at least 15s apart) and do NOT block an immediate
-		// explicit triggerHolePunch (which checks lastPunch < 1.5s) by leaving lastPunch untouched here
-		// unless we haven't prewarmed recently: use a 2s backdate so explicit connects still send punch_request!
-		if !meta.lastPunch.IsZero() && time.Since(meta.lastPunch) < 15*time.Second {
-			continue
-		}
-		meta.lastPunch = time.Now().Add(-2 * time.Second)
-		toProbe = append(toProbe, p)
-	}
-	d.stateMu.Unlock()
+	})
 
 	for _, peer := range toProbe {
 		d.magicsock.StartPunch(d.ctx, selfNAT, peer)
@@ -2697,15 +2687,11 @@ func (d *Daemon) refreshNATProbe(ctx context.Context, serverURL string) (proto.N
 	nat, cands, subnets := d.magicsock.ProbeNATWithOptions(probeCtx, s1, s2, opts)
 	cancel()
 
-	d.stateMu.Lock()
-	changed := d.selfNAT != nat
-	d.selfNAT = nat
-	d.selfEndpoints = cands
-	d.selfLANSubnets = subnets
-	d.stateMu.Unlock()
-	if changed {
-		d.publishDaemonStatusChange()
-	}
+	d.updateState(func(tx *stateTx) {
+		tx.SetSelfNAT(nat)
+		d.selfEndpoints = cands
+		d.selfLANSubnets = subnets
+	})
 	return nat, cands, subnets
 }
 
@@ -2750,25 +2736,22 @@ func (d *Daemon) authenticate(ctx context.Context, isRegister bool, serverURL, u
 		srvPub, _ = DecodeEd25519PublicKey(authResp.ServerPublicKey)
 	}
 
-	d.stateMu.Lock()
-	u := authResp.User
-	statusChanged := !d.session.LoggedIn || d.session.ServerURL != normURL || d.session.User == nil || *d.session.User != u
-	d.session = &persistedSession{
-		LoggedIn:        true,
-		ServerURL:       normURL,
-		AccessToken:     authResp.AccessToken,
-		RefreshToken:    authResp.RefreshToken,
-		ExpiresAt:       authResp.ExpiresAt,
-		ServerPublicKey: authResp.ServerPublicKey,
-		DeviceName:      strings.TrimSpace(deviceName),
-		User:            &u,
-	}
-	d.serverPubKey = srvPub
-	sessCopy := *d.session
-	d.stateMu.Unlock()
-	if statusChanged {
-		d.publishDaemonStatusChange()
-	}
+	var sessCopy persistedSession
+	d.updateState(func(tx *stateTx) {
+		u := authResp.User
+		tx.SetSession(&persistedSession{
+			LoggedIn:        true,
+			ServerURL:       normURL,
+			AccessToken:     authResp.AccessToken,
+			RefreshToken:    authResp.RefreshToken,
+			ExpiresAt:       authResp.ExpiresAt,
+			ServerPublicKey: authResp.ServerPublicKey,
+			DeviceName:      strings.TrimSpace(deviceName),
+			User:            &u,
+		})
+		d.serverPubKey = srvPub
+		sessCopy = *d.session
+	})
 
 	d.refreshMeshBypass()
 
@@ -2805,37 +2788,24 @@ func (d *Daemon) Logout() (proto.DaemonStatus, error) {
 		d.magicsock.DisconnectRelay()
 	}
 
-	d.connMu.Lock()
-	closingConns := d.activeConns
-	d.activeConns = make(map[string]*peerConnEntry)
-	d.connMu.Unlock()
-	for _, entry := range closingConns {
-		entry.closeGracefully()
-	}
+	d.closeActiveConns()
 
-	d.stateMu.Lock()
-	statusChanged := d.session.LoggedIn || d.session.ServerURL != "" || d.session.User != nil ||
-		len(d.peers) > 0 || len(d.myShares) > 0 || len(d.receivedGrants) > 0
-	d.session = &persistedSession{}
-	d.serverPubKey = nil
-	d.peers = make(map[string]proto.NodeInfo)
-	d.punchPeers = make(map[string]proto.NodeInfo)
-	d.peerMeta = make(map[string]*peerRuntimeMeta)
-	d.peerPubByID = make(map[string]ed25519.PublicKey)
-	d.peerIDByPubKey = make(map[[ed25519.PublicKeySize]byte]string)
-	d.knownPeerKeys = make(map[string]string)
-	d.peerLatestKeys = make(map[string]string)
-	d.peerKeyConflict = make(map[string]bool)
-	d.myShares = []proto.ShareCodeInfo{}
-	d.receivedGrants = []proto.ShareGrantInfo{}
-	d.removedPeerIDs = nil
-	d.removedPeerKeys = nil
-	sessCopy := *d.session
-	d.stateMu.Unlock()
-
-	if statusChanged {
-		d.publishDaemonStatusChange()
-	}
+	sessCopy := persistedSession{}
+	d.updateState(func(tx *stateTx) {
+		tx.SetSession(&persistedSession{})
+		tx.ReplacePeers(make(map[string]proto.NodeInfo))
+		tx.ResetPeerDiagnostics()
+		tx.SetMyShares(nil)
+		tx.SetReceivedGrants(nil)
+		d.serverPubKey = nil
+		d.punchPeers = make(map[string]proto.NodeInfo)
+		d.peerPubByID = make(map[string]ed25519.PublicKey)
+		d.peerIDByPubKey = make(map[[ed25519.PublicKeySize]byte]string)
+		d.knownPeerKeys = make(map[string]string)
+		d.peerLatestKeys = make(map[string]string)
+		d.removedPeerIDs = nil
+		d.removedPeerKeys = nil
+	})
 	d.syncGivenGrants("", nil)
 	d.refreshMeshBypass()
 
@@ -2861,27 +2831,12 @@ func (d *Daemon) ensureFreshToken(ctx context.Context) (serverURL string, token 
 		if rerr := d.doServerJSON(ctx, serverURL, "", http.MethodPost, "/api/v1/auth/refresh", map[string]string{
 			"refreshToken": refresh,
 		}, &authResp); rerr == nil && authResp.AccessToken != "" {
-			d.stateMu.Lock()
-			d.session.AccessToken = authResp.AccessToken
-			if authResp.RefreshToken != "" {
-				d.session.RefreshToken = authResp.RefreshToken
-			}
-			if authResp.ExpiresAt > 0 {
-				d.session.ExpiresAt = authResp.ExpiresAt
-			}
-			if authResp.ServerPublicKey != "" {
-				d.session.ServerPublicKey = authResp.ServerPublicKey
-				if spk, derr := DecodeEd25519PublicKey(authResp.ServerPublicKey); derr == nil {
-					d.serverPubKey = spk
-				}
-			}
-			statusChanged := d.updateStatusUserLocked(authResp.User)
-			sessCopy := *d.session
-			token = d.session.AccessToken
-			d.stateMu.Unlock()
-			if statusChanged {
-				d.publishDaemonStatusChange()
-			}
+			var sessCopy persistedSession
+			d.updateState(func(tx *stateTx) {
+				tx.RefreshSession(authResp)
+				sessCopy = *d.session
+			})
+			token = sessCopy.AccessToken
 			_ = saveSession(d.cfg.StateDir, &sessCopy)
 			if d.magicsock != nil {
 				d.magicsock.ConfigureRelay(serverURL, token, d.SelfNodeID())
@@ -2975,14 +2930,14 @@ func (d *Daemon) syncWithServer(ctx context.Context) error {
 
 	if registered.ID != "" && registered.ID != nodeID {
 		newCert, cerr := BuildNodeTLSCertificate(d.privKey, registered.ID)
-		d.stateMu.Lock()
-		d.identity.NodeID = registered.ID
-		if cerr == nil {
-			d.tlsCert = newCert
-		}
-		idCopy := *d.identity
-		d.stateMu.Unlock()
-		d.publishDaemonStatusChange()
+		var idCopy persistedIdentity
+		d.updateState(func(tx *stateTx) {
+			tx.SetSelfNodeID(registered.ID)
+			if cerr == nil {
+				d.tlsCert = newCert
+			}
+			idCopy = *d.identity
+		})
 		if d.magicsock != nil {
 			d.magicsock.SetSelfNodeID(registered.ID)
 		}
@@ -3033,33 +2988,16 @@ func (d *Daemon) forceRefreshToken(ctx context.Context, serverURL string) (strin
 		return "", errors.New("empty access token in refresh response")
 	}
 
-	d.stateMu.Lock()
-	d.session.AccessToken = authResp.AccessToken
-	if authResp.RefreshToken != "" {
-		d.session.RefreshToken = authResp.RefreshToken
-	}
-	if authResp.ExpiresAt > 0 {
-		d.session.ExpiresAt = authResp.ExpiresAt
-	}
-	if authResp.ServerPublicKey != "" {
-		d.session.ServerPublicKey = authResp.ServerPublicKey
-		if spk, derr := DecodeEd25519PublicKey(authResp.ServerPublicKey); derr == nil {
-			d.serverPubKey = spk
-		}
-	}
-	statusChanged := d.updateStatusUserLocked(authResp.User)
-	sessCopy := *d.session
-	newToken := d.session.AccessToken
-	d.stateMu.Unlock()
-	if statusChanged {
-		d.publishDaemonStatusChange()
-	}
-
+	var sessCopy persistedSession
+	d.updateState(func(tx *stateTx) {
+		tx.RefreshSession(authResp)
+		sessCopy = *d.session
+	})
 	_ = saveSession(d.cfg.StateDir, &sessCopy)
 	if d.magicsock != nil {
-		d.magicsock.ConfigureRelay(serverURL, newToken, d.SelfNodeID())
+		d.magicsock.ConfigureRelay(serverURL, sessCopy.AccessToken, d.SelfNodeID())
 	}
-	return newToken, nil
+	return sessCopy.AccessToken, nil
 }
 
 func (d *Daemon) doAuthedServerJSON(ctx context.Context, method, path string, reqBody any, respOut any) (int, error) {
@@ -3490,58 +3428,54 @@ func (d *Daemon) applySignalPunchStart(selfID string, env proto.SignalEnvelope) 
 	d.magicsock.sendUDPRelayRegister()
 	if env.FromNodeID != "" && env.FromNodeID != selfID {
 		var punchTarget proto.NodeInfo
-		var allowPunch, statusChanged bool
+		var allowPunch bool
+		var selfNAT proto.NATType
 		var pinnedSnap map[string]string
 
-		d.stateMu.Lock()
-		peer, exists := d.peers[env.FromNodeID]
-		conflict := d.peerKeyConflict[env.FromNodeID]
-		if exists {
-			if !peer.PendingApproval && !conflict {
-				previous := peer
-				if env.NATType != "" {
-					peer.NATType = env.NATType
-				}
-				if len(env.Endpoints) > 0 {
-					peer.Endpoints = env.Endpoints
-				}
-				d.peers[env.FromNodeID] = peer
-				statusChanged = !reflect.DeepEqual(previous, peer)
-				punchTarget = peer
-				allowPunch = true
-			}
-		} else if env.Node != nil && env.Node.ID == env.FromNodeID && !env.Node.PendingApproval && env.Node.PublicKey != "" {
-			if pubBytes, err := DecodeEd25519PublicKey(env.Node.PublicKey); err == nil {
-				canon := encodeEd25519Base64(pubBytes)
-				if pinned, hasPin := d.knownPeerKeys[env.FromNodeID]; !hasPin || pinned == "" {
-					d.knownPeerKeys[env.FromNodeID] = canon
-					d.peerKeyConflict[env.FromNodeID] = false
-					pinnedSnap = copyStringMap(d.knownPeerKeys)
-				} else if pinned != canon {
-					d.peerKeyConflict[env.FromNodeID] = true
-					d.peerLatestKeys[env.FromNodeID] = canon
-				}
-				if !d.peerKeyConflict[env.FromNodeID] {
-					transient := *env.Node
-					transient.PublicKey = canon
+		d.updateState(func(tx *stateTx) {
+			peer, exists := d.peers[env.FromNodeID]
+			conflict := d.peerKeyConflict[env.FromNodeID]
+			if exists {
+				if !peer.PendingApproval && !conflict {
 					if env.NATType != "" {
-						transient.NATType = env.NATType
+						peer.NATType = env.NATType
 					}
 					if len(env.Endpoints) > 0 {
-						transient.Endpoints = env.Endpoints
+						peer.Endpoints = env.Endpoints
 					}
-					d.punchPeers[env.FromNodeID] = transient
-					d.indexPeerKeyLocked(env.FromNodeID, canon, false)
-					punchTarget = transient
+					tx.SetPeer(peer)
+					punchTarget = peer
 					allowPunch = true
 				}
+			} else if env.Node != nil && env.Node.ID == env.FromNodeID && !env.Node.PendingApproval && env.Node.PublicKey != "" {
+				if pubBytes, err := DecodeEd25519PublicKey(env.Node.PublicKey); err == nil {
+					canon := encodeEd25519Base64(pubBytes)
+					if pinned, hasPin := d.knownPeerKeys[env.FromNodeID]; !hasPin || pinned == "" {
+						d.knownPeerKeys[env.FromNodeID] = canon
+						tx.SetPeerKeyConflict(env.FromNodeID, false)
+						pinnedSnap = copyStringMap(d.knownPeerKeys)
+					} else if pinned != canon {
+						tx.SetPeerKeyConflict(env.FromNodeID, true)
+						d.peerLatestKeys[env.FromNodeID] = canon
+					}
+					if !d.peerKeyConflict[env.FromNodeID] {
+						transient := *env.Node
+						transient.PublicKey = canon
+						if env.NATType != "" {
+							transient.NATType = env.NATType
+						}
+						if len(env.Endpoints) > 0 {
+							transient.Endpoints = env.Endpoints
+						}
+						d.punchPeers[env.FromNodeID] = transient
+						d.indexPeerKeyLocked(env.FromNodeID, canon, false)
+						punchTarget = transient
+						allowPunch = true
+					}
+				}
 			}
-		}
-		selfNAT := d.selfNAT
-		d.stateMu.Unlock()
-		if statusChanged {
-			d.publishDaemonStatusChange()
-		}
+			selfNAT = d.selfNAT
+		})
 
 		if pinnedSnap != nil {
 			_ = saveKnownPeerKeys(d.cfg.StateDir, pinnedSnap)

@@ -46,9 +46,7 @@ func (m *Host) InjectForTest(spec InjectSpec) *Session {
 			wakeCh: make(chan struct{}, 1),
 		}
 	}
-	m.mu.Lock()
-	m.sessions[spec.ID] = sess
-	m.mu.Unlock()
+	m.updateSessions(func() { m.registerSessionLocked(sess, false) })
 	go sess.readPTYLoop()
 	return sess
 }

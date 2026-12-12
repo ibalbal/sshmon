@@ -7,19 +7,17 @@ import (
 )
 
 func (pm *PortMapper) SetEnabled(enabled bool) {
-	pm.mu.Lock()
-	previous := pm.statusStringLocked()
-	wasEnabled := pm.enabled
-	pm.enabled = enabled
+	var wasEnabled bool
 	var prev *PortMapping
-	if !enabled && pm.mapping != nil {
-		prev = pm.mapping
-		pm.mapping = nil
-		pm.lastErr = ""
-	}
-	changed := previous != pm.statusStringLocked()
-	pm.mu.Unlock()
-	pm.notifyStatusChange(changed)
+	pm.updateStatus(func() {
+		wasEnabled = pm.enabled
+		pm.enabled = enabled
+		if !enabled && pm.mapping != nil {
+			prev = pm.mapping
+			pm.mapping = nil
+			pm.lastErr = ""
+		}
+	})
 	if wasEnabled && !enabled && prev != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 		pm.deleteMapping(ctx, prev)
@@ -65,13 +63,11 @@ func (pm *PortMapper) statusStringLocked() string {
 }
 
 func (pm *PortMapper) Close() {
-	pm.mu.Lock()
-	previous := pm.statusStringLocked()
-	prev := pm.mapping
-	pm.mapping = nil
-	changed := previous != pm.statusStringLocked()
-	pm.mu.Unlock()
-	pm.notifyStatusChange(changed)
+	var prev *PortMapping
+	pm.updateStatus(func() {
+		prev = pm.mapping
+		pm.mapping = nil
+	})
 	if prev != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
 		pm.deleteMapping(ctx, prev)
@@ -80,16 +76,18 @@ func (pm *PortMapper) Close() {
 }
 
 func (pm *PortMapper) storeMapping(m *PortMapping, errStr string) {
-	pm.mu.Lock()
-	previous := pm.statusStringLocked()
-	pm.mapping = m
-	pm.lastErr = errStr
-	changed := previous != pm.statusStringLocked()
-	pm.mu.Unlock()
-	pm.notifyStatusChange(changed)
+	pm.updateStatus(func() {
+		pm.mapping = m
+		pm.lastErr = errStr
+	})
 }
 
-func (pm *PortMapper) notifyStatusChange(changed bool) {
+func (pm *PortMapper) updateStatus(update func()) {
+	pm.mu.Lock()
+	previous := pm.statusStringLocked()
+	update()
+	changed := previous != pm.statusStringLocked()
+	pm.mu.Unlock()
 	if changed && pm.statusChanged != nil {
 		pm.statusChanged()
 	}

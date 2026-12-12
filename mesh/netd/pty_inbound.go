@@ -134,9 +134,6 @@ func (d *Daemon) openInboundPTY(sessionID string, caller ptyhost.Caller, req pro
 		Labels:            req.Labels,
 		RingCapacityBytes: req.RingCapacityBytes,
 	})
-	if err == nil && !resumed {
-		d.noteActivePTYCount()
-	}
 	return session, resumed, err
 }
 
@@ -201,9 +198,6 @@ func (d *Daemon) runInboundPTYCtrl(ctx context.Context, bs *inboundPeerWire, cal
 		_ = bs.SetReadDeadline(time.Time{})
 
 		resp, createdSess := d.ptyManager.HandleCtrlRequestWithSession(caller, ctrlReq)
-		if resp.OK && strings.EqualFold(strings.TrimSpace(ctrlReq.Action), proto.PTYCtrlCreateSession) {
-			d.noteActivePTYCount()
-		}
 		denial, expired := d.ptyControlExpiry(ticketPayload, time.Now())
 		if ctx.Err() != nil || expired {
 			if createdSess != nil {

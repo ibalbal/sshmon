@@ -154,7 +154,6 @@ func (d *Daemon) handleControlAgentLocalPTY(w http.ResponseWriter, r *http.Reque
 			writeControlError(w, code, errors.New(resp.Error))
 			return
 		}
-		d.noteActivePTYCount()
 		writeControlJSON(w, http.StatusCreated, agentLocalPTYCreateResponse{Session: resp.Session})
 
 	default:

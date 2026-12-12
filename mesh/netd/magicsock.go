@@ -279,6 +279,8 @@ type peerDirectState struct {
 	bestTier     int
 	lastPong     time.Time
 	rttNano      int64
+	lastRTTAddr  *net.UDPAddr
+	lastRTTAt    time.Time
 	pinnedAux    *auxSocket
 	waiters      []chan *net.UDPAddr
 	sentNonces   map[[12]byte]int64 // nonce -> sent unix nano
@@ -338,6 +340,7 @@ type MagicSock struct {
 	onDirect        DirectReadyHook
 	statusChanged   func()
 	relayStatusWake chan struct{}
+	homeRelayWake   chan struct{}
 
 	incomingCh chan rxPacket
 	discoCh    chan discoWorkItem
@@ -520,11 +523,13 @@ func (m *MagicSock) RefreshBypassTUNBinding() {
 
 func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
 	m.bypassBindMu.Lock()
+	changed := false
 	if isV6 {
 		log.Printf("netd: magicsock IPv6 TUN bypass auto-disabled for %v (%s); falling back to normal OS routing", bypass.SuppressDuration, reason)
 		if m.udp6Conn != nil {
 			if prev := m.boundIfIdx6.Swap(0); prev != 0 {
 				bypass.SetUDPConnBoundInterface(m.udp6Conn, true, 0)
+				changed = prev > 0
 			}
 		}
 	} else {
@@ -532,11 +537,14 @@ func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
 		if !m.udpConnDualStack {
 			if prev := m.boundIfIdx4.Swap(0); prev != 0 {
 				bypass.SetUDPConnBoundInterface(m.udpConn, false, 0)
+				changed = prev > 0
 			}
 		}
 	}
 	m.bypassBindMu.Unlock()
-	m.notifyStatusChange()
+	if changed {
+		m.notifyStatusChange()
+	}
 	// Trigger an immediate UDP relay re-register over normal OS routing so UDP 3480 recovers promptly.
 	go m.sendUDPRelayRegister()
 }
@@ -1784,6 +1792,7 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 
 	m.peerMu.Lock()
 	ps := m.ensurePeerStateLocked(peerID)
+	previousAddr, previousRTT, previousPong := ps.bestAddr, ps.rttNano, ps.lastPong
 	if isPong {
 		if sentAt, ok := ps.sentNonces[nonce]; ok {
 			rtt = time.Duration(now.UnixNano() - sentAt)
@@ -1836,12 +1845,18 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			needReversePing = true
 		}
 	}
-	if bestUpdated {
+	if bestUpdated && chosenRTT > 0 {
+		ps.lastRTTAddr, ps.lastRTTAt = chosenAddr, now
+	}
+	sameAddr := previousAddr == chosenAddr || (udpAddrEqual(previousAddr, chosenAddr) && previousAddr.Zone == chosenAddr.Zone)
+	verifiedChanged := bestUpdated && (!sameAddr || directRTTMillis(previousRTT) != directRTTMillis(ps.rttNano) ||
+		!previousPong.Equal(ps.lastPong))
+	if verifiedChanged {
 		m.armDirectStatusExpiry(ps)
 	}
 	m.peerMu.Unlock()
 
-	if unverifiedAddrChanged {
+	if verifiedChanged || unverifiedAddrChanged {
 		m.notifyStatusChange()
 	}
 	if releasedAux != nil {
@@ -1856,12 +1871,8 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			}
 			close(w)
 		}
-		if bestUpdated {
-			if m.onDirect != nil {
-				go m.onDirect(peerID, chosenAddr, chosenRTT)
-			} else {
-				m.notifyStatusChange()
-			}
+		if bestUpdated && m.onDirect != nil {
+			go m.onDirect(peerID, chosenAddr, chosenRTT)
 		}
 	}
 	return needReversePing
@@ -1961,33 +1972,6 @@ func (m *MagicSock) VerifiedUDPPath(peerID string, maxAge time.Duration) (addr *
 func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.UDPAddr, time.Duration, bool) {
 	addr, rtt, _, _, ok := m.VerifiedUDPPath(peerID, maxAge)
 	return addr, rtt, ok
-}
-
-// InvalidatePeerDirect clears a peer's cached direct UDP address when a direct QUIC dial fails.
-func (m *MagicSock) InvalidatePeerDirect(peerID string) {
-	var releasedAux *auxSocket
-	var statusChanged bool
-	m.peerMu.Lock()
-	if ps, ok := m.peers[peerID]; ok {
-		statusChanged = ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) <= directPathFreshDuration
-		if ps.statusExpiry != nil {
-			ps.statusExpiry.Stop()
-			ps.statusExpiry = nil
-		}
-		if ps.pinnedAux != nil {
-			releasedAux = ps.pinnedAux
-			ps.pinnedAux = nil
-		}
-		ps.bestAddr = nil
-		ps.lastPong = time.Time{}
-	}
-	m.peerMu.Unlock()
-	if releasedAux != nil {
-		releasedAux.release()
-	}
-	if statusChanged {
-		m.notifyStatusChange()
-	}
 }
 
 // WaitDirectAddr waits until a verified SMDC PONG arrives for peerID or ctx expires.
@@ -2456,7 +2440,7 @@ func (m *MagicSock) clearUDPRelayLocked() {
 	m.udpRelayAddr = nil
 	m.udpRelayHasToken = false
 	m.udpRelayRegions = nil
-	m.homeRelayID = ""
+	m.setHomeRelayLocked("")
 	m.lastUDPRelayPongNs.Store(0)
 }
 
@@ -2588,9 +2572,6 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 	}
 	isPong := pktType == udpRelayTypePong
 
-	var homeChangedID string
-	var homeChangedRTT time.Duration
-	var homeChangedFn func(string, time.Duration)
 	type pmtuConfirm struct {
 		addr *net.UDPAddr
 		tok  [udpRelayTokenSize]byte
@@ -2713,16 +2694,10 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 		}
 		if matched && len(m.udpRelayRegions) > 0 {
 			if best := pickBestUDPRelayRegionLocked(m.udpRelayRegions, m.homeRelayID, nowNs); best != nil {
-				prevHome := m.homeRelayID
-				m.homeRelayID = best.id
 				m.udpRelayAddr = best.udpAddr
 				m.udpRelayToken = best.token
 				m.udpRelayHasToken = best.hasToken
-				if best.id != "" && best.id != prevHome && m.onHomeRelayChanged != nil {
-					homeChangedID = best.id
-					homeChangedRTT = time.Duration(best.rttNs)
-					homeChangedFn = m.onHomeRelayChanged
-				}
+				m.setHomeRelayLocked(best.id)
 			}
 		}
 		m.udpRelayMu.Unlock()
@@ -2737,9 +2712,6 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 			for _, c := range confirms {
 				m.sendUDPRelayPMTUConfirm(selfID, c.addr, c.tok, c.cap)
 			}
-		}
-		if homeChangedFn != nil {
-			go homeChangedFn(homeChangedID, homeChangedRTT)
 		}
 		// Once stateless SMUR UDP is healthy, close any idle WSS /relay fallback socket to save battery/FDs.
 		m.closeIdleWSSRelayIfUDPActive(nowNs)

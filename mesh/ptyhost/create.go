@@ -82,11 +82,16 @@ func (m *Host) GetOrCreate(
 	sess := m.newSession(sessionID, caller, cleanSpec, cleanLabels, ptyH, res.ringCap, opts.WriteMode, opts.Cols, opts.Rows, now)
 	sess.localOnly, sess.attachmentMetadata = opts.LocalOnly, opts.AttachmentMetadata
 
-	m.mu.Lock()
-	m.releasePendingLocked(res)
-	released = true
-	if raceExisting, ok := m.sessions[sessionID]; ok {
-		m.mu.Unlock()
+	var raceExisting *Session
+	m.updateSessions(func() {
+		m.releasePendingLocked(res)
+		released = true
+		raceExisting = m.sessions[sessionID]
+		if raceExisting == nil {
+			m.registerSessionLocked(sess, opts.StartDetachedTTL)
+		}
+	})
+	if raceExisting != nil {
 		ptyH.Terminate()
 		_ = ptyH.Close()
 		_ = ptyH.Wait()
@@ -95,9 +100,6 @@ func (m *Host) GetOrCreate(
 		}
 		return liveCreateResult(raceExisting, sessionID, opts.AttachMode)
 	}
-	m.registerSessionLocked(sess, opts.StartDetachedTTL)
-	m.mu.Unlock()
-
 	go sess.readPTYLoop()
 	return sess, false, nil
 }
@@ -154,9 +156,7 @@ func (s *Session) isClosed() bool {
 // reuseForCreate resolves sessionID against live sessions before anything is launched.
 // done=false means the caller must create the session; a closed entry is dropped first.
 func (m *Host) reuseForCreate(sessionID string, caller Caller, attachMode string) (sess *Session, reused bool, err error, done bool) {
-	m.mu.Lock()
-	if existing, ok := m.sessions[sessionID]; ok {
-		m.mu.Unlock()
+	if existing := m.Lookup(sessionID); existing != nil {
 		if err := existing.AuthorizeCaller(caller); err != nil {
 			return nil, false, err, true
 		}
@@ -164,13 +164,8 @@ func (m *Host) reuseForCreate(sessionID string, caller Caller, attachMode string
 			sess, reused, err = liveCreateResult(existing, sessionID, attachMode)
 			return sess, reused, err, true
 		}
-		// Previously closed session; fall through to recreate under lock.
-		m.mu.Lock()
-		if cur, stillThere := m.sessions[sessionID]; stillThere && cur == existing {
-			delete(m.sessions, sessionID)
-		}
+		m.Remove(sessionID, existing)
 	}
-	m.mu.Unlock()
 	if attachMode == proto.PTYAttachObserve {
 		return nil, false, fmt.Errorf("pty session %q does not exist", sessionID), true
 	}
@@ -180,21 +175,25 @@ func (m *Host) reuseForCreate(sessionID string, caller Caller, attachMode string
 // reserveSlot re-checks sessionID (returning a live session if one appeared) and otherwise
 // reserves a session slot and ring bytes against the global and per-grant budgets.
 func (m *Host) reserveSlot(sessionID string, caller Caller, requestedRing int, labels map[string]string) (reservation, *Session, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if existing, ok := m.sessions[sessionID]; ok {
-		if !existing.isClosed() {
-			return reservation{}, existing, nil
+	var res reservation
+	var live *Session
+	var err error
+	m.updateSessions(func() {
+		if existing := m.sessions[sessionID]; existing != nil {
+			if !existing.isClosed() {
+				live = existing
+				return
+			}
+			m.removeSessionLocked(sessionID, existing)
 		}
-		delete(m.sessions, sessionID)
-	}
-	ringCap := resolvePTYRingCapacity(requestedRing, labels, m.ringCap)
-	if err := m.checkBudgetLocked(caller, ringCap); err != nil {
-		return reservation{}, nil, err
-	}
-	res := reservation{grantID: caller.GrantID, ringCap: ringCap, starter: m.startFn}
-	m.addPendingLocked(res)
-	return res, nil, nil
+		ringCap := resolvePTYRingCapacity(requestedRing, labels, m.ringCap)
+		if err = m.checkBudgetLocked(caller, ringCap); err != nil {
+			return
+		}
+		res = reservation{grantID: caller.GrantID, ringCap: ringCap, starter: m.startFn}
+		m.addPendingLocked(res)
+	})
+	return res, live, err
 }
 
 func (m *Host) newSession(

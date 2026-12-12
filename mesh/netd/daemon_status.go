@@ -19,72 +19,49 @@ func (d *Daemon) publishDaemonStatusChange() {
 	}
 }
 
-func (d *Daemon) updatePeerLinkMeta(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, lastErr string) bool {
+func (d *Daemon) updatePeerLinkMeta(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, lastErr string) {
 	var updatedAt time.Time
 	if rttMillis > 0 {
 		updatedAt = time.Now()
 	}
-	return d.updatePeerLinkMetaAt(peerID, link, remoteAddr, rttMillis, updatedAt, lastErr)
+	d.updatePeerLinkMetaAt(peerID, link, remoteAddr, rttMillis, updatedAt, lastErr)
 }
 
-func (d *Daemon) updatePeerLinkMetaAt(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, rttUpdatedAt time.Time, lastErr string) bool {
-	d.stateMu.Lock()
-	meta, ok := d.peerMeta[peerID]
-	if !ok {
-		meta = &peerRuntimeMeta{}
-		d.peerMeta[peerID] = meta
-	}
-	previous := *meta
-	if link != "" {
-		meta.linkType = link
-	}
-	if remoteAddr != "" {
-		meta.remoteAddr = remoteAddr
-	}
-	if rttMillis >= 0 {
-		meta.rttMillis = rttMillis
-		if !rttUpdatedAt.IsZero() && (meta.rttUpdatedAt.IsZero() || rttUpdatedAt.After(meta.rttUpdatedAt)) {
-			meta.rttUpdatedAt = rttUpdatedAt
+func (d *Daemon) updatePeerLinkMetaAt(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, rttUpdatedAt time.Time, lastErr string) {
+	d.updateState(func(tx *stateTx) {
+		tx.SetPeerLink(peerID, link, remoteAddr)
+		if rttMillis >= 0 {
+			tx.SetPeerRTT(peerID, rttMillis, rttUpdatedAt)
 		}
-	}
-	meta.lastError = lastErr
-	_, known := d.peers[peerID]
-	changed := previous != *meta
-	d.stateMu.Unlock()
-	if known && changed {
-		d.publishDaemonStatusChange()
-		return true
-	}
-	return false
+		tx.SetPeerError(peerID, lastErr)
+	})
 }
 
 // ActivePeerLink returns the active LinkType for peerID (inspecting live QUIC connections first).
 func (d *Daemon) ActivePeerLink(peerID string) (proto.LinkType, string) {
+	link, addr, _ := d.peerLink(peerID)
+	return link, addr
+}
+
+func (d *Daemon) peerLink(peerID string) (proto.LinkType, string, bool) {
 	d.connMu.Lock()
 	if entry, ok := d.activeConns[peerID]; ok && entry.conn.Context().Err() == nil && !entry.draining.Load() {
 		lt, ra := entry.linkType, entry.remoteAddr
 		d.connMu.Unlock()
-		return lt, ra
+		return lt, ra, true
 	}
 	d.connMu.Unlock()
 
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	if meta, ok := d.peerMeta[peerID]; ok && meta.linkType != "" {
-		return meta.linkType, meta.remoteAddr
+		return meta.linkType, meta.remoteAddr, false
 	}
-	return proto.LinkDisconnected, ""
+	return proto.LinkDisconnected, "", false
 }
 
 func (d *Daemon) GetPeerStatus(peerID string) proto.PeerRuntimeStatus {
-	lt, ra := d.ActivePeerLink(peerID)
-	var udpAddr *net.UDPAddr
-	var udpRTT time.Duration
-	var udpPongAt time.Time
-	var hasUDP bool
-	if d.magicsock != nil {
-		udpAddr, udpRTT, udpPongAt, _, hasUDP = d.magicsock.VerifiedUDPPath(peerID, directPathFreshDuration)
-	}
+	lt, ra, active := d.peerLink(peerID)
 
 	d.stateMu.RLock()
 	node := d.peers[peerID]
@@ -102,16 +79,12 @@ func (d *Daemon) GetPeerStatus(peerID string) proto.PeerRuntimeStatus {
 	}
 	d.stateMu.RUnlock()
 
-	if hasUDP && udpRTT > 0 && !udpPongAt.IsZero() {
-		matchesLink := lt == proto.LinkDisconnected ||
-			(lt == proto.LinkDirect && (ra == "" || udpAddr == nil || ra == udpAddr.String()))
-		if matchesLink && (rtt <= 0 || udpPongAt.After(rttUpdatedAt)) {
-			ms := udpRTT.Milliseconds()
-			if ms == 0 {
-				ms = 1
-			}
-			rtt = ms
-			rttUpdatedAt = udpPongAt
+	if d.magicsock != nil {
+		addr, udpRTT, observedAt := d.magicsock.LastDirectRTT(peerID)
+		matchesLink := !active || (lt == proto.LinkDirect && (ra == "" || addr == nil || ra == addr.String()))
+		if udpRTT > 0 && (matchesLink || rtt == 0) && (rtt <= 0 || observedAt.After(rttUpdatedAt)) {
+			rtt = directRTTMillis(int64(udpRTT))
+			rttUpdatedAt = observedAt
 		}
 	}
 	if conflict && lastErr == "" {
@@ -155,10 +128,6 @@ func (d *Daemon) BuildStatus() proto.DaemonStatus {
 	homeRelayID := d.homeRelayID
 	relayRegions := append([]proto.RelayRegion(nil), d.relayRegions...)
 	d.stateMu.RUnlock()
-
-	if homeRelayID == "" && d.magicsock != nil {
-		homeRelayID = d.magicsock.HomeRelayID()
-	}
 
 	sort.Strings(peerIDs)
 	peerStatuses := make([]proto.PeerRuntimeStatus, 0, len(peerIDs))
@@ -210,22 +179,22 @@ func (d *Daemon) GetHomeRelayID() string {
 
 func (d *Daemon) onHomeRelayChanged(regionID string, _ time.Duration) {
 	regionID = strings.TrimSpace(regionID)
-	if regionID == "" {
-		return
-	}
-	d.stateMu.Lock()
-	changed := d.homeRelayID != regionID
-	d.homeRelayID = regionID
-	selfID := d.identity.NodeID
-	nat := d.selfNAT
-	eps := append([]proto.CandidateEndpoint(nil), d.selfEndpoints...)
-	subnets := append([]string(nil), d.selfLANSubnets...)
-	d.stateMu.Unlock()
-
-	if changed {
-		d.publishDaemonStatusChange()
-	}
-	if changed && d.signalConnected.Load() {
+	var selfID string
+	var nat proto.NATType
+	var eps []proto.CandidateEndpoint
+	var subnets []string
+	d.updateState(func(tx *stateTx) {
+		if d.homeRelayID == regionID {
+			return
+		}
+		tx.SetHomeRelay(regionID)
+		if regionID != "" && d.signalConnected.Load() {
+			selfID, nat = d.identity.NodeID, d.selfNAT
+			eps = slices.Clone(d.selfEndpoints)
+			subnets = slices.Clone(d.selfLANSubnets)
+		}
+	})
+	if selfID != "" {
 		_ = d.sendSignalEnvelope(proto.SignalEnvelope{
 			Type:        "hello",
 			FromNodeID:  selfID,
@@ -245,30 +214,20 @@ func (d *Daemon) setSignalConnected(connected bool) {
 	}
 }
 
-// updateStatusUserLocked updates the publicly visible account data after token refresh.
-func (d *Daemon) updateStatusUserLocked(user proto.UserInfo) bool {
-	if user.ID == "" || (d.session.User != nil && *d.session.User == user) {
-		return false
-	}
-	d.session.User = &user
-	return true
-}
-
 // updateStatusRelayRegions applies the optional regions in a signaling message.
 func (d *Daemon) updateStatusRelayRegions(regions []proto.RelayRegion) (string, []proto.RelayRegion) {
-	d.stateMu.Lock()
-	changed := len(regions) > 0 && !slices.Equal(d.relayRegions, regions)
-	if changed {
-		d.relayRegions = slices.Clone(regions)
-	}
-	server, current := d.session.ServerURL, slices.Clone(d.relayRegions)
-	d.stateMu.Unlock()
-	if changed {
-		d.publishDaemonStatusChange()
-	}
+	var server string
+	var current []proto.RelayRegion
+	d.updateState(func(tx *stateTx) {
+		if len(regions) > 0 {
+			tx.SetRelayRegions(regions)
+		}
+		server, current = d.session.ServerURL, slices.Clone(d.relayRegions)
+	})
 	return server, current
 }
-func (d *Daemon) onDirectReady(peerID string, addr *net.UDPAddr, rtt time.Duration) {
+
+func (d *Daemon) onDirectReady(peerID string, addr *net.UDPAddr, _ time.Duration) {
 	if addr == nil {
 		return
 	}
@@ -281,31 +240,9 @@ func (d *Daemon) onDirectReady(peerID string, addr *net.UDPAddr, rtt time.Durati
 
 	d.connMu.Lock()
 	cur := d.activeConns[peerID]
-	curLive := cur != nil && cur.conn.Context().Err() == nil && !cur.draining.Load()
-	matchesActiveDirect := curLive && cur.linkType == proto.LinkDirect && (cur.remoteUDP == nil || udpAddrEqual(cur.remoteUDP, addr))
 	needUpgrade := shouldUpgradeExistingConn(cur, addr, usesAux)
 	d.connMu.Unlock()
 
-	if rtt > 0 {
-		ms := rtt.Milliseconds()
-		if ms == 0 {
-			ms = 1
-		}
-		now := time.Now()
-		d.stateMu.Lock()
-		meta, ok := d.peerMeta[peerID]
-		if !ok {
-			meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
-			d.peerMeta[peerID] = meta
-		}
-		if !curLive || matchesActiveDirect || meta.rttMillis == 0 {
-			meta.rttMillis = ms
-			meta.rttUpdatedAt = now
-		}
-		d.stateMu.Unlock()
-	}
-
-	d.publishDaemonStatusChange()
 	if needUpgrade {
 		go d.tryUpgradeToDirect(d.ctx, peerID, addr)
 	}

@@ -252,17 +252,18 @@ func (s *Session) armDetachTimerLocked(detachedGen uint64, ttl time.Duration) {
 		if mgr == nil {
 			return
 		}
-		mgr.mu.Lock()
-		s.mu.Lock()
-		stillDetached := mgr.sessions[s.id] == s &&
-			len(s.attachments) == 0 &&
-			s.attachSeq == detachedGen &&
-			!s.closed
-		if stillDetached {
-			delete(mgr.sessions, s.id)
-		}
-		s.mu.Unlock()
-		mgr.mu.Unlock()
+		var stillDetached bool
+		mgr.updateSessions(func() {
+			s.mu.Lock()
+			stillDetached = mgr.sessions[s.id] == s &&
+				len(s.attachments) == 0 &&
+				s.attachSeq == detachedGen &&
+				!s.closed
+			if stillDetached {
+				mgr.removeSessionLocked(s.id, s)
+			}
+			s.mu.Unlock()
+		})
 		if stillDetached {
 			s.Terminate()
 		}

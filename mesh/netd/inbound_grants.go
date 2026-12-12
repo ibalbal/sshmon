@@ -3,7 +3,6 @@ package netd
 import (
 	"context"
 	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
@@ -209,19 +208,14 @@ func (d *Daemon) revokeGrantOrShareAt(grantID, shareID string, revokedAt, expire
 		[]inboundRevocation{{shareID, revokedAt, expiresAt}},
 	)
 	if grantID != "" {
-		d.stateMu.Lock()
-		changed := false
-		for id, peer := range d.peers {
-			if peer.IsSharedWithMe && peer.GrantID == grantID {
-				delete(d.peers, id)
-				changed = true
-				d.removePeerKeyIndexLocked(id)
+		d.updateState(func(tx *stateTx) {
+			for id, peer := range d.peers {
+				if peer.IsSharedWithMe && peer.GrantID == grantID {
+					tx.DeletePeer(id)
+					d.removePeerKeyIndexLocked(id)
+				}
 			}
-		}
-		d.stateMu.Unlock()
-		if changed {
-			d.publishDaemonStatusChange()
-		}
+		})
 	}
 	return count
 }
@@ -332,17 +326,16 @@ func (d *Daemon) refreshSharesDirectory(ctx context.Context) error {
 		return err
 	}
 	selfID := d.SelfNodeID()
-	d.stateMu.Lock()
-	if d.session != session {
-		d.stateMu.Unlock()
+	var sameSession bool
+	d.updateState(func(tx *stateTx) {
+		sameSession = d.session == session
+		if sameSession {
+			tx.SetMyShares(snapshot.Created)
+			tx.SetReceivedGrants(snapshot.GrantsReceived)
+		}
+	})
+	if !sameSession {
 		return nil
-	}
-	changed := !reflect.DeepEqual(d.myShares, snapshot.Created) || !reflect.DeepEqual(d.receivedGrants, snapshot.GrantsReceived)
-	d.myShares = snapshot.Created
-	d.receivedGrants = snapshot.GrantsReceived
-	d.stateMu.Unlock()
-	if changed {
-		d.publishDaemonStatusChange()
 	}
 	// Report a revocation before scheduling timers for records that also have
 	// an elapsed expiry.

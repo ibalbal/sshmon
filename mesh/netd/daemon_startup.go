@@ -130,24 +130,15 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 		ctx:                 ctx,
 		cancel:              cancel,
 		shutdownCh:          make(chan struct{}),
-		identity:            id,
 		machineID:           machineID,
 		pubKey:              pub,
 		privKey:             priv,
 		tlsCert:             tlsCert,
-		session:             sess,
-		selfNAT:             proto.NATUnknown,
-		netPrefs:            netPrefs,
-		peers:               make(map[string]proto.NodeInfo),
 		punchPeers:          make(map[string]proto.NodeInfo),
-		peerMeta:            make(map[string]*peerRuntimeMeta),
 		peerPubByID:         make(map[string]ed25519.PublicKey),
 		peerIDByPubKey:      make(map[[ed25519.PublicKeySize]byte]string),
 		knownPeerKeys:       loadKnownPeerKeys(cfg.StateDir),
 		peerLatestKeys:      make(map[string]string),
-		peerKeyConflict:     make(map[string]bool),
-		myShares:            []proto.ShareCodeInfo{},
-		receivedGrants:      []proto.ShareGrantInfo{},
 		tlsSessionCache:     tls.NewLRUClientSessionCache(64),
 		activeConns:         make(map[string]*peerConnEntry),
 		dialLocks:           make(map[string]*sync.Mutex),
@@ -159,8 +150,9 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 		resumableManager:    newResumableSessionManager(),
 		signalMetricsWakeCh: make(chan struct{}, 1),
 	}
+	d.updateState(func(tx *stateTx) { tx.initialize(id, sess, netPrefs) })
 	if d.agentHookAllowed() {
-		d.ptyManager = ptyhost.NewHost(ptyhost.WithStarter(d.startStatusObservedPTY))
+		d.ptyManager = ptyhost.NewHost(ptyhost.WithSessionCountChanged(d.publishDaemonStatusChange))
 	}
 	d.forwardManager = newMeshForwardManager(d)
 	d.httpTransport = &http.Transport{
@@ -201,11 +193,7 @@ func (d *Daemon) startMeshTransport() error {
 
 	// Discover initial local interface candidates and LAN subnets immediately (with accurate dual IPv4/IPv6 ports)
 	cands, subnets, hasIPv6 := DiscoverLocalInterfacesDualPort(ms.UDPPort(), ms.UDP6Port())
-	d.selfEndpoints = cands
-	d.selfLANSubnets = subnets
-	if hasIPv6 {
-		d.selfNAT = proto.NATPublicOrIPv6
-	}
+	d.updateState(func(tx *stateTx) { tx.initializeNetwork(hasIPv6, cands, subnets) })
 
 	d.quicTransport = &quic.Transport{
 		Conn:               ms,
@@ -236,7 +224,7 @@ func (d *Daemon) startConnectionService() error {
 	executable, _ := os.Executable()
 	hooks := ConnServiceHooks(func() (*Daemon, error) { return d, nil }, connsvc.Hooks{
 		StateDir: d.cfg.StateDir, Caps: platformCaps(), PTYHost: d.ptyManager,
-		LocalPTYCaller: d.connLocalPTYCaller, LocalPTYCreated: d.noteActivePTYCount, Executable: executable, ControlSocket: d.cfg.ControlSocket,
+		LocalPTYCaller: d.connLocalPTYCaller, Executable: executable, ControlSocket: d.cfg.ControlSocket,
 		RefreshMeshNetwork: d.RefreshMeshNetwork,
 	})
 	svc, err := connsvc.New(hooks)

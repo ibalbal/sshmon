@@ -11,18 +11,19 @@ import (
 // Host owns every persistent PTY session on this machine: creation under memory and grant
 // budgets, lookup, listing, multi-client attachment, detach/resume, and teardown.
 type Host struct {
-	mu                sync.Mutex
-	sessions          map[string]*Session
-	pendingSessions   int
-	pendingRingBytes  int64
-	pendingByGrant    map[string]int
-	pendingRingGrant  map[string]int64
-	detachedTTL       time.Duration
-	exitedTTL         time.Duration
-	ringCap           int
-	maxTotalRingBytes int64
-	maxGrantRingBytes int64
-	startFn           StartFunc
+	mu                  sync.Mutex
+	sessions            map[string]*Session
+	pendingSessions     int
+	pendingRingBytes    int64
+	pendingByGrant      map[string]int
+	pendingRingGrant    map[string]int64
+	detachedTTL         time.Duration
+	exitedTTL           time.Duration
+	ringCap             int
+	maxTotalRingBytes   int64
+	maxGrantRingBytes   int64
+	startFn             StartFunc
+	sessionCountChanged func()
 }
 
 // StartFunc launches the process behind a new session.
@@ -34,6 +35,12 @@ type Option func(*Host)
 // WithStarter replaces the process launcher (tests inject fake handles; OpenSSH hosting injects ssh).
 func WithStarter(fn StartFunc) Option {
 	return func(h *Host) { h.startFn = fn }
+}
+
+// WithSessionCountChanged installs a callback for changes to the number of
+// registered sessions. The host calls it outside its lock.
+func WithSessionCountChanged(fn func()) Option {
+	return func(h *Host) { h.sessionCountChanged = fn }
 }
 
 // WithRingCapacity sets the default per-session replay ring size in bytes (n <= 0 keeps the default).
@@ -104,6 +111,18 @@ func (m *Host) ActiveCount() int {
 	return len(m.sessions)
 }
 
+// updateSessions serializes changes to the registry and notifies once per change.
+func (m *Host) updateSessions(fn func()) {
+	m.mu.Lock()
+	count := len(m.sessions)
+	fn()
+	changed := len(m.sessions) != count
+	m.mu.Unlock()
+	if changed && m.sessionCountChanged != nil {
+		m.sessionCountChanged()
+	}
+}
+
 func (m *Host) Lookup(sessionID string) *Session {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -138,59 +157,47 @@ func (m *Host) List(caller Caller) []proto.ManagedPTYSessionInfo {
 }
 
 func (m *Host) Remove(sessionID string, target *Session) {
-	m.mu.Lock()
-	if cur, ok := m.sessions[sessionID]; ok && (target == nil || cur == target) {
-		delete(m.sessions, sessionID)
-	}
-	m.mu.Unlock()
+	m.updateSessions(func() { m.removeSessionLocked(sessionID, target) })
 }
 
 func (m *Host) TerminateSession(sessionID string) {
-	m.mu.Lock()
-	sess := m.sessions[sessionID]
-	delete(m.sessions, sessionID)
-	m.mu.Unlock()
-	if sess != nil {
-		sess.Terminate()
-	}
+	m.CloseSessionClean(sessionID, nil)
 }
 
 func (m *Host) TerminateIfMatch(sessionID string, target *Session) {
 	if target == nil {
 		return
 	}
-	m.mu.Lock()
-	if cur, ok := m.sessions[sessionID]; ok && cur == target {
-		delete(m.sessions, sessionID)
-	}
-	m.mu.Unlock()
+	m.Remove(sessionID, target)
 	target.Terminate()
 }
 
 func (m *Host) CloseSessionClean(sessionID string, target *Session) {
-	m.mu.Lock()
-	sess := m.sessions[sessionID]
-	if sess != nil && (target == nil || sess == target) {
-		delete(m.sessions, sessionID)
-	} else {
-		sess = nil
-	}
-	m.mu.Unlock()
+	var sess *Session
+	m.updateSessions(func() { sess = m.removeSessionLocked(sessionID, target) })
 	if sess != nil {
 		sess.Terminate()
 	}
 }
 
+func (m *Host) removeSessionLocked(sessionID string, target *Session) *Session {
+	sess := m.sessions[sessionID]
+	if sess == nil || (target != nil && sess != target) {
+		return nil
+	}
+	delete(m.sessions, sessionID)
+	return sess
+}
+
 func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
 	var victims []*Session
-	m.mu.Lock()
-	for id, sess := range m.sessions {
-		if (grantID != "" && sess.grantID == grantID) || (shareID != "" && sess.shareID == shareID) {
-			victims = append(victims, sess)
-			delete(m.sessions, id)
+	m.updateSessions(func() {
+		for id, sess := range m.sessions {
+			if (grantID != "" && sess.grantID == grantID) || (shareID != "" && sess.shareID == shareID) {
+				victims = append(victims, m.removeSessionLocked(id, sess))
+			}
 		}
-	}
-	m.mu.Unlock()
+	})
 	for _, s := range victims {
 		s.Terminate()
 	}
@@ -198,13 +205,13 @@ func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
 }
 
 func (m *Host) CloseAll() {
-	m.mu.Lock()
-	victims := make([]*Session, 0, len(m.sessions))
-	for id, sess := range m.sessions {
-		victims = append(victims, sess)
-		delete(m.sessions, id)
-	}
-	m.mu.Unlock()
+	var victims []*Session
+	m.updateSessions(func() {
+		victims = make([]*Session, 0, len(m.sessions))
+		for id, sess := range m.sessions {
+			victims = append(victims, m.removeSessionLocked(id, sess))
+		}
+	})
 	for _, s := range victims {
 		s.Terminate()
 	}

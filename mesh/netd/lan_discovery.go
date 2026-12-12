@@ -429,32 +429,28 @@ func (d *Daemon) onVerifiedLANBeacon(peerID string, quicAddr *net.UDPAddr) {
 	}
 	epStr := quicAddr.String()
 
-	d.stateMu.Lock()
-	peer, exists := d.peers[peerID]
-	conflict := d.peerKeyConflict[peerID]
-	selfNAT := d.selfNAT
-	if !exists || conflict || peer.PendingApproval {
-		d.stateMu.Unlock()
-		return
-	}
-	wasOnline := peer.Online
-	hasEP := false
-	for _, ep := range peer.Endpoints {
-		if ep.Addr == epStr {
-			hasEP = true
-			break
+	var allowed bool
+	d.updateState(func(tx *stateTx) {
+		peer, exists := d.peers[peerID]
+		if !exists || d.peerKeyConflict[peerID] || peer.PendingApproval {
+			return
 		}
-	}
-	if !hasEP {
-		peer.Endpoints = append([]proto.CandidateEndpoint{{Addr: epStr, Kind: "lan"}}, peer.Endpoints...)
-	}
-	if !peer.Online {
+		allowed = true
+		hasEndpoint := false
+		for _, ep := range peer.Endpoints {
+			if ep.Addr == epStr {
+				hasEndpoint = true
+				break
+			}
+		}
+		if !hasEndpoint {
+			peer.Endpoints = append([]proto.CandidateEndpoint{{Addr: epStr, Kind: "lan"}}, peer.Endpoints...)
+		}
 		peer.Online = true
-	}
-	d.peers[peerID] = peer
-	d.stateMu.Unlock()
-	if !hasEP || !wasOnline {
-		d.publishDaemonStatusChange()
+		tx.SetPeer(peer)
+	})
+	if !allowed {
+		return
 	}
 
 	// Fire an immediate signed SMDC Disco PING directly to the verified LAN address so
@@ -462,5 +458,4 @@ func (d *Daemon) onVerifiedLANBeacon(peerID string, quicAddr *net.UDPAddr) {
 	nonce := d.magicsock.registerSentNonce(peerID)
 	ping := d.magicsock.buildDiscoPacket(discoTypePing, nonce, time.Now().UnixNano())
 	_, _ = d.magicsock.writePrimaryUDP(ping, quicAddr)
-	_ = selfNAT
 }

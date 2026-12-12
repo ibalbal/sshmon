@@ -488,7 +488,7 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 	m.udpRelayToken = best.token
 	m.udpRelayHasToken = best.hasToken
 	if m.homeRelayID == "" && best.id != "" {
-		m.homeRelayID = best.id
+		m.setHomeRelayLocked(best.id)
 	}
 	bestLastPong := atomic.LoadInt64(&best.lastPongNs)
 	if bestLastPong > 0 {

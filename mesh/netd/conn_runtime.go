@@ -5,7 +5,6 @@ import (
 	"context"
 	"net"
 	"net/netip"
-	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -260,11 +259,11 @@ func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferen
 	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
 		return d.BuildStatus(), err
 	}
-	d.stateMu.Lock()
-	changed := !reflect.DeepEqual(d.netPrefs, prefs)
-	d.netPrefs = prefs
-	serverURL := d.session.ServerURL
-	d.stateMu.Unlock()
+	var serverURL string
+	d.updateState(func(tx *stateTx) {
+		tx.SetNetPrefs(prefs)
+		serverURL = d.session.ServerURL
+	})
 
 	if d.portMapper != nil {
 		d.portMapper.SetEnabled(prefs.EnablePortMap)
@@ -278,9 +277,6 @@ func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferen
 		} else {
 			go d.refreshNATProbeAndBroadcast(d.ctx)
 		}
-	}
-	if changed {
-		d.publishDaemonStatusChange()
 	}
 	return d.BuildStatus(), nil
 }

@@ -17,6 +17,14 @@ func (d *Daemon) IsHibernated() bool {
 	return d.hibernated.Load()
 }
 
+func (d *Daemon) setHibernated(hibernated bool) bool {
+	if d.hibernated.Swap(hibernated) == hibernated {
+		return false
+	}
+	d.publishDaemonStatusChange()
+	return true
+}
+
 // SetLazyRelayDial configures MagicSock to dial WSS /relay strictly on-demand when SMUR UDP is
 // unavailable and an outbound packet actually targets RelayAddr.
 func (d *Daemon) SetLazyRelayDial(lazy bool) {
@@ -36,7 +44,7 @@ func (d *Daemon) IsWSSRelayConnected() bool {
 // Hibernate suspends background /ws/signal, WSS /relay, SMUR registration, LAN multicast, UPnP port-mapping,
 // and idle QUIC keepalives while keeping persisted credentials, TOFU peer keys, and remote 12h PTY sessions intact.
 func (d *Daemon) Hibernate() proto.DaemonStatus {
-	changed := !d.hibernated.Swap(true)
+	d.setHibernated(true)
 	d.stopSignalLoop()
 
 	if d.lanDiscoverer != nil {
@@ -49,17 +57,7 @@ func (d *Daemon) Hibernate() proto.DaemonStatus {
 		d.magicsock.DisconnectRelay()
 	}
 
-	d.connMu.Lock()
-	closingConns := d.activeConns
-	d.activeConns = make(map[string]*peerConnEntry)
-	d.connMu.Unlock()
-	for _, entry := range closingConns {
-		entry.closeGracefully()
-	}
-
-	if changed || len(closingConns) != 0 {
-		d.publishDaemonStatusChange()
-	}
+	d.closeActiveConns()
 	return d.BuildStatus()
 }
 
@@ -68,8 +66,7 @@ func (d *Daemon) WakeOnDemand(ctx context.Context) proto.DaemonStatus {
 	if ctx == nil {
 		ctx = d.ctx
 	}
-	wasHibernated := d.hibernated.Swap(false)
-	if !wasHibernated {
+	if !d.setHibernated(false) {
 		return d.BuildStatus()
 	}
 	d.stateMu.RLock()
@@ -97,7 +94,6 @@ func (d *Daemon) WakeOnDemand(ctx context.Context) proto.DaemonStatus {
 			d.refreshNATProbeAndBroadcast(wCtx)
 		}()
 	}
-	d.publishDaemonStatusChange()
 	return d.BuildStatus()
 }
 

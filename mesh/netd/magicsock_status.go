@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"net"
 	"sync/atomic"
 	"time"
 )
@@ -30,25 +31,88 @@ func (m *MagicSock) armDirectStatusExpiry(p *peerDirectState) {
 		return
 	default:
 	}
-	pong := p.lastPong
-	expires := pong.Add(directPathFreshDuration + time.Nanosecond)
-	p.statusExpiry = time.AfterFunc(time.Until(expires), func() {
+	expires := p.lastPong.Add(directPathFreshDuration + time.Nanosecond)
+	var timer *time.Timer
+	timer = time.AfterFunc(time.Until(expires), func() {
 		m.peerMu.Lock()
-		expired := p.lastPong == pong && time.Since(pong) > directPathFreshDuration
+		expired := p.statusExpiry == timer
+		if expired {
+			p.statusExpiry = nil
+		}
 		m.peerMu.Unlock()
 		if expired {
 			m.notifyStatusChange()
 		}
 	})
+	p.statusExpiry = timer
+}
+
+func directRTTMillis(rttNano int64) int64 {
+	if rttNano <= 0 {
+		return 0
+	}
+	return max(1, time.Duration(rttNano).Milliseconds())
+}
+
+// LastDirectRTT preserves the most recent measured RTT after a path expires or is invalidated.
+func (m *MagicSock) LastDirectRTT(peerID string) (addr *net.UDPAddr, rtt time.Duration, at time.Time) {
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	if ps := m.peers[peerID]; ps != nil && !ps.lastRTTAt.IsZero() {
+		return ps.lastRTTAddr, time.Duration(ps.rttNano), ps.lastRTTAt
+	}
+	return nil, 0, time.Time{}
+}
+
+// InvalidatePeerDirect clears a peer's cached direct UDP address when a direct QUIC dial fails.
+func (m *MagicSock) InvalidatePeerDirect(peerID string) {
+	m.invalidatePeerDirect(peerID, false)
+}
+
+// ForgetPeerDirect also discards the measured RTT when a peer leaves the directory.
+func (m *MagicSock) ForgetPeerDirect(peerID string) {
+	m.invalidatePeerDirect(peerID, true)
+}
+
+func (m *MagicSock) invalidatePeerDirect(peerID string, forgetSample bool) {
+	var releasedAux *auxSocket
+	var statusChanged bool
+	m.peerMu.Lock()
+	if ps, ok := m.peers[peerID]; ok {
+		statusChanged = ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) <= directPathFreshDuration
+		if ps.statusExpiry != nil {
+			// A pending timer owns the expiry notification until we cancel it.
+			statusChanged = true
+			ps.statusExpiry.Stop()
+			ps.statusExpiry = nil
+		}
+		if ps.pinnedAux != nil {
+			releasedAux = ps.pinnedAux
+			ps.pinnedAux = nil
+		}
+		ps.bestAddr = nil
+		ps.lastPong = time.Time{}
+		if forgetSample {
+			ps.rttNano = 0
+			ps.lastRTTAddr = nil
+			ps.lastRTTAt = time.Time{}
+		}
+	}
+	m.peerMu.Unlock()
+	if releasedAux != nil {
+		releasedAux.release()
+	}
+	if statusChanged {
+		m.notifyStatusChange()
+	}
 }
 
 // IsUDPRelayActive reports whether a configured relay acknowledged recently.
 func (m *MagicSock) IsUDPRelayActive() bool {
-	_, deadline := m.relayStatus()
-	return deadline.After(time.Now())
+	return m.relayStatusDeadline().After(time.Now())
 }
 
-func (m *MagicSock) relayStatus() (string, time.Time) {
+func (m *MagicSock) relayStatusDeadline() time.Time {
 	m.udpRelayMu.RLock()
 	defer m.udpRelayMu.RUnlock()
 	var latest int64
@@ -60,7 +124,7 @@ func (m *MagicSock) relayStatus() (string, time.Time) {
 	if m.udpRelayAddr != nil && m.udpRelayHasToken {
 		latest = max(latest, m.lastUDPRelayPongNs.Load())
 	}
-	return m.homeRelayID, time.Unix(0, latest).Add(udpRelayFreshWindow + time.Nanosecond)
+	return time.Unix(0, latest).Add(udpRelayFreshWindow + time.Nanosecond)
 }
 
 func (m *MagicSock) signalRelayStatus() {
@@ -68,6 +132,33 @@ func (m *MagicSock) signalRelayStatus() {
 	case m.relayStatusWake <- struct{}{}:
 	default:
 	}
+}
+
+// setHomeRelayLocked records relay selection changes under udpRelayMu.
+func (m *MagicSock) setHomeRelayLocked(regionID string) {
+	if m.homeRelayID == regionID {
+		return
+	}
+	m.homeRelayID = regionID
+	if m.onHomeRelayChanged != nil || m.statusChanged != nil {
+		select {
+		case m.homeRelayWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (m *MagicSock) homeRelaySelection() (string, time.Duration, func(string, time.Duration)) {
+	m.udpRelayMu.RLock()
+	defer m.udpRelayMu.RUnlock()
+	var rtt time.Duration
+	for _, relay := range m.udpRelayRegions {
+		if relay.id == m.homeRelayID && udpAddrEqual(relay.udpAddr, m.udpRelayAddr) {
+			rtt = time.Duration(relay.rttNs)
+			break
+		}
+	}
+	return m.homeRelayID, rtt, m.onHomeRelayChanged
 }
 
 // watchRelayStatus observes both actual relay traffic/configuration and its
@@ -86,11 +177,21 @@ func (m *MagicSock) watchRelayStatus() {
 		select {
 		case <-m.closedCh:
 			return
+		case <-m.homeRelayWake:
+			home, rtt, homeChanged := m.homeRelaySelection()
+			if home != previousHome {
+				previousHome = home
+				if homeChanged != nil {
+					homeChanged(home, rtt)
+				} else {
+					m.notifyStatusChange()
+				}
+			}
+			continue
 		case <-m.relayStatusWake:
 		case <-expiry:
 		}
-		home, deadline := m.relayStatus()
-		d := time.Until(deadline)
+		d := time.Until(m.relayStatusDeadline())
 		active := d > 0
 		if timer != nil {
 			timer.Stop()
@@ -104,14 +205,14 @@ func (m *MagicSock) watchRelayStatus() {
 			}
 			expiry = timer.C
 		}
-		if previousActive != active || previousHome != home {
-			previousActive, previousHome = active, home
+		if previousActive != active {
+			previousActive = active
 			m.notifyStatusChange()
 		}
 	}
 }
 
-// SetHomeRelayCallback registers an async listener notified whenever latency probing selects a new lowest-RTT HomeRelayID.
+// SetHomeRelayCallback registers an async listener for relay selection and removal.
 func (m *MagicSock) SetHomeRelayCallback(fn func(regionID string, rtt time.Duration)) {
 	m.udpRelayMu.Lock()
 	m.onHomeRelayChanged = fn

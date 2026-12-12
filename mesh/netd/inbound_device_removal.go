@@ -2,7 +2,6 @@ package netd
 
 import (
 	"crypto/ed25519"
-	"reflect"
 
 	"sshmon/mesh/proto"
 )
@@ -78,10 +77,14 @@ func (d *Daemon) removeDeviceLocked(id string) []inboundDenial {
 	return denials
 }
 
-func (d *Daemon) removeAbsentPeersLocked(present map[string]bool, keepPending bool) []removedDirectoryPeer {
+func (d *Daemon) retainPendingAndRemoveAbsentPeersLocked(tx *stateTx, next map[string]proto.NodeInfo, keepPending bool) []removedDirectoryPeer {
 	var removals []removedDirectoryPeer
 	for id, peer := range d.peers {
-		if present[id] || (keepPending && peer.PendingApproval) {
+		if _, present := next[id]; present {
+			continue
+		}
+		if keepPending && peer.PendingApproval {
+			next[id] = peer
 			continue
 		}
 		// A vanished shared peer can mean a grant expired or was revoked. Only
@@ -91,10 +94,8 @@ func (d *Daemon) removeAbsentPeersLocked(present map[string]bool, keepPending bo
 		if device {
 			removal.denials = d.removeDeviceLocked(id)
 		}
-		delete(d.peers, id)
-		delete(d.peerMeta, id)
+		tx.DeletePeerDiagnostics(id)
 		delete(d.peerLatestKeys, id)
-		delete(d.peerKeyConflict, id)
 		d.removePeerKeyIndexLocked(id)
 		removals = append(removals, removal)
 	}
@@ -115,36 +116,32 @@ func (d *Daemon) applyPeerRemovals(removals []removedDirectoryPeer) {
 func (d *Daemon) applyDirectoryPeers(nodes []proto.NodeInfo, keepPending bool) {
 	selfID := d.SelfNodeID()
 	var pinnedSnap map[string]string
-	d.stateMu.Lock()
-	present := make(map[string]bool, len(nodes))
-	pinnedChanged, statusChanged := false, false
-	for _, node := range nodes {
-		if node.ID == "" || node.ID == selfID {
-			continue
+	var removals []removedDirectoryPeer
+	var prewarmList []proto.NodeInfo
+	d.updateState(func(tx *stateTx) {
+		next := make(map[string]proto.NodeInfo, len(nodes))
+		pinnedChanged := false
+		for _, node := range nodes {
+			if node.ID == "" || node.ID == selfID {
+				continue
+			}
+			peer, changed := d.prepareDirectoryPeerLocked(tx, node)
+			next[node.ID] = peer
+			pinnedChanged = pinnedChanged || changed
 		}
-		present[node.ID] = true
-		previous, known := d.peers[node.ID]
-		conflict := d.peerKeyConflict[node.ID]
-		if d.applyTOFUAndStorePeerLocked(node) {
-			pinnedChanged = true
+		removals = d.retainPendingAndRemoveAbsentPeersLocked(tx, next, keepPending)
+		tx.ReplacePeers(next)
+		if pinnedChanged {
+			pinnedSnap = copyStringMap(d.knownPeerKeys)
 		}
-		statusChanged = statusChanged || !known || conflict != d.peerKeyConflict[node.ID] || !reflect.DeepEqual(previous, d.peers[node.ID])
-	}
-	removals := d.removeAbsentPeersLocked(present, keepPending)
-	if pinnedChanged {
-		pinnedSnap = copyStringMap(d.knownPeerKeys)
-	}
-	prewarmList := make([]proto.NodeInfo, 0, len(d.peers))
-	for id, peer := range d.peers {
-		if !d.peerKeyConflict[id] {
-			prewarmList = append(prewarmList, peer)
+		prewarmList = make([]proto.NodeInfo, 0, len(d.peers))
+		for id, peer := range d.peers {
+			if !d.peerKeyConflict[id] {
+				prewarmList = append(prewarmList, peer)
+			}
 		}
-	}
-	d.stateMu.Unlock()
+	})
 	d.applyPeerRemovals(removals)
-	if statusChanged || len(removals) != 0 {
-		d.publishDaemonStatusChange()
-	}
 	if len(removals) > 0 && !keepPending {
 		d.ticketRefreshMu.Lock()
 		for _, removal := range removals {
