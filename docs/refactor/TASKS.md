@@ -37,9 +37,9 @@
 | P1-06 | Codex（用户 2026-12-12 改派；含 Go 部分） | P1-05 | ✅ | 统一路由（Q52：Go 对外只出 RouteInfo）+ 路由徽标。阶段一（Go 契约、徽标原型）、阶段二（接线，删除 MobileChannelTransport、FleetNodeConnectionTier、workbenchTier）及阶段二返工均已审查通过并提交。推迟项：`WorkbenchNodeTier`、`WorkspaceNodeTier` 交 P4-00；重连等待计时归零交 P1-07 观察。[卡](cards/P1-06.md) · [派发](dispatch/P1-06-codex.md) · [结果](cards/P1-06.result.md) |
 | P1-07a | Codex | P1-06 | ✅ | 查清 `TestOpenSSHInternalDialNativeProxy` 偶发失败的根因并修复：测试的 5 秒期限覆盖了新编译 helper 首次运行的 macOS 安全评估；改为就绪后计时，只改测试 [派发](dispatch/P1-07a-codex.md) · [结果](cards/P1-07a.result.md) |
 | P1-07b | Codex | P1-06 | ✅ | netd 仅调试用的「只走中继」开关 `AIRTTY_DEBUG_RELAY_ONLY=1`，只在 magicsock 一处切断直连（含一轮返工），供 P1-07 场景 ④ 使用（用户 2026-12-12 裁定） [派发](dispatch/P1-07b-codex.md) · [返工](dispatch/P1-07b-r-codex.md) · [结果](cards/P1-07b.result.md) |
-| P1-07 | Claude + 用户 | P1-03, P1-05, P1-06, P1-07a, P1-07b | 🔄 | 阶段 1 端到端验收 [卡](cards/P1-07.md) |
+| P1-07 | Claude + 用户 | P1-03, P1-05, P1-06, P1-07a, P1-07b | ⏸ | 阶段 1 端到端验收：**推迟，整体并入 P2-08**（用户 2026-12-12 裁定：当前页面多为旧壳，录屏证据日后要重录）。场景清单保留在 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |
-| P2-00 | Claude | P1-07 | ⬜ | 终端层接口契约 |
+| P2-00 | Claude | P1-06 | ⬜ | 终端层接口契约 |
 | P2-01 | agy | P2-00 | ⬜ | netd 本机 PTY 托管完善 + 会话列表/重附着 + PTY 测试迁入 Go |
 | P2-02 | agy | P2-00 | ⬜ | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） |
 | P2-03 | agy | P2-00 | ⬜ | SwiftTerm：解析移出主线程 + 已提交视口快照 |
@@ -47,7 +47,7 @@
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
 | P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换 MTKView + 共享分屏/活动状态 + 删除旧实现 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
-| P2-08 | Claude + agy | P2-07 | ⬜ | 性能复测对比 P0 基线 + 端到端验收 |
+| P2-08 | Claude + agy | P2-07 | ⬜ | 性能复测对比 P0 基线 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
 | **阶段 3 · Agent CLI** | | | | |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约 |
 | P3-01 | agy | P3-00 | ⬜ | Catalog + 5 个 Adapter（发现/启动/解析/审批参数/配额） |
@@ -131,7 +131,8 @@
 ### P2-08 · 阶段 2 验收（Claude + agy）
 - agy 在桌面会话复跑 `scripts/bench/terminal-bench.sh`（尽量物理 ProMotion 屏 + 真实 SSH 主机），输出对比表到 `phase-2-evidence/`。
 - 端到端：vim/htop/tmux/claude 交互、中文输入法、粘贴确认、Kitty 键盘协议；App 强退后重启，本机与远端会话全部可重附着且输出连续；iPhone 实机滚动录屏。
-- Claude 写 `phase-2-report.md`。
+- **并入 P1-07（用户 2026-12-12 裁定）**：阶段 1 的 12 个连接场景（[P1-07 卡](cards/P1-07.md)）在新终端页面上一起验收，脚本判定与录屏都在此完成。
+- Claude 写 `phase-2-report.md`，同时覆盖阶段 1 的连接层结论（不再单独写 `phase-1-report.md`）。
 
 ---
 
