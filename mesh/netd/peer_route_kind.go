@@ -23,7 +23,7 @@ func classifyPeerRoute(link peerLinkType, endpoints []proto.CandidateEndpoint, r
 		return proto.RouteMeshRelay
 	case linkDirect:
 		if remote, ok := parseCanonicalAddrPort(remoteAddr); ok {
-			if remote.Addr().IsPrivate() {
+			if ip := remote.Addr(); ip.IsPrivate() || ip.IsLinkLocalUnicast() {
 				return proto.RouteLAN
 			}
 			for _, ep := range endpoints {
