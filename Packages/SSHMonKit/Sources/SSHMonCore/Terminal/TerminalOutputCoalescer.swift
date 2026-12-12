@@ -24,6 +24,9 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
     private var readOffset = 0
     private var drainScheduled = false
     private var invalidated = false
+    private var deliveringBytes = 0
+    private var generation: UInt64 = 0
+    private var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
     public init(
         maxBatchBytes: Int = defaultMaxBatchBytes,
@@ -51,6 +54,83 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
         return max(0, pendingBytes.count - readOffset)
     }
 
+    /// Also counts the batch currently being parsed, until its handler returns.
+    public var inFlightByteCount: Int {
+        condition.withLock { inFlightBytes }
+    }
+
+    private var inFlightBytes: Int { pendingBytes.count - readOffset + deliveringBytes }
+    private var hasCapacity: Bool { highWaterBytes == 0 || inFlightBytes < highWaterBytes }
+
+    /// Call before requesting the next transport event to stop pulling at the limit.
+    public func waitForCapacity() async throws {
+        try await waitForCapacity(onSuspend: nil)
+    }
+
+    func waitForCapacity(onSuspend: (@Sendable () -> Void)?) async throws {
+        let epoch = condition.withLock { generation }
+        try await waitForCapacity(epoch: epoch, onSuspend: onSuspend)
+    }
+
+    /// The serial transport reader uses this instead of synchronous enqueue.
+    /// A large frame is admitted in order, only up to the remaining budget.
+    public func enqueueWithBackpressure(_ data: Data) async throws {
+        try await enqueueWithBackpressure(data, onSuspend: nil)
+    }
+
+    // The internal observer lets tests synchronize on suspension without timers.
+    func enqueueWithBackpressure(_ data: Data, onSuspend: (@Sendable () -> Void)?) async throws {
+        let epoch = condition.withLock { generation }
+        var offset = data.startIndex
+        while offset < data.endIndex {
+            let (accepted, schedule) = try condition.withLock {
+                try checkActive(epoch)
+                let remaining = data.endIndex - offset
+                let count = highWaterBytes == 0 ? remaining : min(remaining, highWaterBytes - inFlightBytes)
+                guard count > 0 else { return (0, false) }
+                return (count, appendLocked(data[offset..<(offset + count)]))
+            }
+            offset += accepted
+            if schedule { scheduleDrain() }
+            if offset < data.endIndex {
+                try await waitForCapacity(epoch: epoch, onSuspend: onSuspend)
+            }
+        }
+    }
+
+    private func checkActive(_ epoch: UInt64) throws {
+        guard !invalidated, generation == epoch, !Task.isCancelled else { throw CancellationError() }
+    }
+
+    private func waitForCapacity(epoch: UInt64, onSuspend: (@Sendable () -> Void)?) async throws {
+        let ready = try condition.withLock {
+            try checkActive(epoch)
+            return hasCapacity
+        }
+        guard !ready else { return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                do {
+                    let parked = try condition.withLock {
+                        // Recheck under the same lock as cancellation and drain to avoid a missed wakeup.
+                        try checkActive(epoch)
+                        guard !hasCapacity else { return false }
+                        waiters[id] = continuation
+                        return true
+                    }
+                    if parked { onSuspend?() } else { continuation.resume() }
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        } onCancel: {
+            let waiter = self.condition.withLock { self.waiters.removeValue(forKey: id) }
+            waiter?.resume(throwing: CancellationError())
+        }
+        try condition.withLock { try checkActive(epoch) }
+    }
+
     /// Appends raw PTY/SSH output bytes from a reader thread and schedules a coalesced drain.
     public func enqueue(_ bytes: [UInt8]) {
         guard !bytes.isEmpty else { return }
@@ -64,6 +144,13 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
             condition.unlock()
             return
         }
+        let shouldSchedule = appendLocked(bytes)
+        condition.unlock()
+
+        if shouldSchedule { scheduleDrain() }
+    }
+
+    private func appendLocked(_ bytes: some Collection<UInt8>) -> Bool {
         if readOffset > 0 && readOffset >= pendingBytes.count {
             pendingBytes.removeAll(keepingCapacity: true)
             readOffset = 0
@@ -72,15 +159,9 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
             readOffset = 0
         }
         pendingBytes.append(contentsOf: bytes)
-        let shouldSchedule = !drainScheduled
-        if shouldSchedule {
-            drainScheduled = true
-        }
-        condition.unlock()
-
-        if shouldSchedule {
-            scheduleDrain()
-        }
+        guard !drainScheduled else { return false }
+        drainScheduled = true
+        return true
     }
 
     public func enqueue(_ data: Data) {
@@ -96,26 +177,28 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
 
     /// Drops buffered bytes and re-arms the coalescer for reuse (e.g. on session reconnect).
     public func reset() {
-        condition.lock()
-        pendingBytes.removeAll(keepingCapacity: false)
-        readOffset = 0
-        drainScheduled = false
-        invalidated = false
-        condition.broadcast()
-        condition.unlock()
+        clear(invalidating: false)
     }
 
     /// Permanently tears down the coalescer, releases its batch handler, and unblocks any
     /// backpressured reader thread immediately.
     public func invalidate() {
+        clear(invalidating: true)
+    }
+
+    private func clear(invalidating: Bool) {
         condition.lock()
-        invalidated = true
+        invalidated = invalidating
+        generation &+= 1
+        let cancelled = waiters.values
+        waiters.removeAll()
         pendingBytes.removeAll(keepingCapacity: false)
         readOffset = 0
         drainScheduled = false
-        batchHandler = nil
+        if invalidating { batchHandler = nil }
         condition.broadcast()
         condition.unlock()
+        for waiter in cancelled { waiter.resume(throwing: CancellationError()) }
     }
 
     private func scheduleDrain() {
@@ -149,6 +232,7 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
 
             let take = min(available, maxBatchBytes)
             let batch = Array(pendingBytes[readOffset..<(readOffset + take)])
+            deliveringBytes += take
             readOffset += take
             if readOffset >= pendingBytes.count {
                 pendingBytes.removeAll(keepingCapacity: true)
@@ -162,6 +246,17 @@ public final class TerminalOutputCoalescer: @unchecked Sendable {
             condition.unlock()
 
             handler?(batch)
+
+            condition.lock()
+            deliveringBytes -= take
+            if hasCapacity && !waiters.isEmpty {
+                let ready = waiters.values
+                waiters.removeAll()
+                condition.unlock()
+                for waiter in ready { waiter.resume() }
+            } else {
+                condition.unlock()
+            }
 
             if respectTimeSlice && timeSliceNanoseconds > 0 {
                 let elapsed = DispatchTime.now().uptimeNanoseconds &- startNs

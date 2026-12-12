@@ -53,7 +53,7 @@ TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的
    - **视口标量**（`yDisp`、`userScrolling`、选择、搜索高亮）：主线程也会写，任何线程读写都要持锁。
    - 持锁上限：解析一片 ≤ 2 ms；渲染拷贝 ≤ 0.5 ms（只拷贝脏行）；主线程滚动或选择 ≤ 0.5 ms。
    - 重操作（搜索、大范围取文本、存档序列化）在解析线程两片之间执行，只在读取视口标量时短暂持锁，内容部分不持锁读取，因此不阻塞渲染；以异步结果返回。代价是执行期间暂停解析（10 万行序列化 ≤ 50 ms）。
-3. 从 transport 到解析器的在途字节上限 2 MiB（coalescer 高水位）。超过时停止从 `events` 取数据，背压经 `PTYHandle.output`（有界 256 块，P1 Q17）传到 socket，**不丢数据**。
+3. 从 transport 到解析器的在途字节上限 2 MiB（coalescer 高水位）。超过时停止从 `events` 取数据，背压经 `PTYHandle.output`（有界 256 块，P1 Q17）传到 socket，**不丢数据**。前提是 `AirTTYTerminalAttachment` 按需交付输出：现有 `events` 是无界 `AsyncStream`，`forwardOutput` 不等消费方就继续读 `PTYHandle.output`，停止取 `events` 挡不住上游。2b 把 attachment 的输出改为消费方取一个、它才从 handle 读一个（审查 P2-02a 后补，2026-12-12）。
 4. 渲染线程不碰 SwiftUI 或 UIKit/AppKit 视图树；与主线程只交换不可变值（尺寸、外观版本、子行像素偏移）。
 
 ---
@@ -143,7 +143,7 @@ public struct TerminalSessionState: Sendable, Equatable {
 ```
 
 约束：
-- 重连期间的输入排队（上限 64 KiB），以及「续上同一会话才补发，否则丢弃并提示」的规则（P1 Q40），只在这里实现一次。
+- 重连期间的输入排队（上限 64 KiB），以及「续上同一会话才补发，否则丢弃并提示」的规则（P1 Q40），只实现一次，位置是传输层的 `AirTTYPTYActivity`（P1 已实现，`shellReplaced` 丢弃由 P2-01 补上）。`TerminalSessionCore` 不再排队，只把 `AirTTYPTYInputEvent` 映射到 `pendingInputBytes` 与一次性提示（审查 P2-02a 后更正，2026-12-12）。
 - 不含外观、菜单、焦点。迁移后，`SSHTerminalSession`、`LocalPTYSession`、`MobileTerminalSessionController` 只是平台外壳，各持有一个 `TerminalSessionCore`。
 
 ---

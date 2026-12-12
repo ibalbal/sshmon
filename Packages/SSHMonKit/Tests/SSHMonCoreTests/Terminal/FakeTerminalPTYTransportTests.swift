@@ -1,0 +1,90 @@
+#if DEBUG
+import Foundation
+import XCTest
+@testable import SSHMonCore
+
+final class FakeTerminalPTYTransportTests: XCTestCase {
+    func testImmediateWriteRequiresTheCurrentAttachment() async throws {
+        let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 8, observedAt: Date())
+        let info = AirTTYTerminalAttachedInfo(
+            sessionID: "current", ptySessionID: "pty", route: route, resumed: true,
+            replayFrom: 42, replacedSession: false
+        )
+        let transport: any TerminalPTYTransport = FakeTerminalPTYTransport(script: [
+            .attached(info), .shellReplaced, .daemonRestarting
+        ])
+        await transport.start()
+        var events = transport.events.makeAsyncIterator()
+        let data = Data([42])
+        let attached = await events.next()
+        XCTAssertEqual(attached, .attached(info))
+        let stale = try await transport.writeImmediately(data, forSessionID: "previous")
+        XCTAssertFalse(stale)
+        let sent = try await transport.writeImmediately(data, forSessionID: "current")
+        XCTAssertTrue(sent)
+        let replacement = await events.next()
+        XCTAssertEqual(replacement, .shellReplaced)
+        let restarting = await events.next()
+        XCTAssertEqual(restarting, .daemonRestarting)
+        let disconnected = try await transport.writeImmediately(data, forSessionID: "current")
+        XCTAssertFalse(disconnected)
+        await transport.close()
+    }
+
+    func testScriptAdvancesOnlyOnDemandAndEndsOnce() async {
+        let script: [AirTTYTerminalEvent] = [.output(Data([1])), .daemonRestarting, .input(.discarded(bytes: 2))]
+        let fake = FakeTerminalPTYTransport(script: script)
+        let transport: any TerminalPTYTransport = fake
+        await transport.start()
+        var events = transport.events.makeAsyncIterator()
+        for (index, expected) in script.enumerated() {
+            let remaining = await fake.remainingEventCount
+            XCTAssertEqual(remaining, script.count - index)
+            let event = await events.next()
+            XCTAssertEqual(event, expected)
+        }
+        await fake.inject(.ended(exitCode: 7, error: nil))
+        let ended = await events.next()
+        let eof = await events.next()
+        XCTAssertEqual(ended, .ended(exitCode: 7, error: nil))
+        XCTAssertNil(eof)
+    }
+
+    func testRecordsCallsAndRejectsImmediateWritesWithoutAnAttachment() async throws {
+        let fake = FakeTerminalPTYTransport()
+        let transport: any TerminalPTYTransport = fake
+        let size = TerminalSize(cols: 120, rows: 24)
+        let data = Data([2])
+        await transport.start()
+        await transport.write(data)
+        let sent = try await transport.writeImmediately(data, forSessionID: "stale")
+        XCTAssertFalse(sent)
+        await transport.resize(size)
+        await transport.reconnectNow()
+        await transport.detach()
+        await transport.close()
+        let calls = await fake.calls
+        XCTAssertEqual(calls, [
+            .start, .write(data), .writeImmediately(data, forSessionID: "stale"), .resize(size),
+            .reconnectNow, .detach, .close
+        ])
+    }
+
+    func testCancellingConsumerDoesNotRequireAnotherEvent() async {
+        let pending = expectation(description: "consumer waiting for event")
+        let fake = FakeTerminalPTYTransport(onDemand: { pending.fulfill() })
+        await fake.start()
+        let task = Task {
+            var events = fake.events.makeAsyncIterator()
+            return await events.next()
+        }
+        await fulfillment(of: [pending], timeout: 5)
+        task.cancel()
+        let result = await task.value
+        XCTAssertNil(result)
+        await fake.inject(.output(Data([0])))
+        let remaining = await fake.remainingEventCount
+        XCTAssertEqual(remaining, 0)
+    }
+}
+#endif

@@ -1,0 +1,173 @@
+// Layout and focus rules from macOS TerminalSplitNode.swift and TerminalSplitContainer.swift.
+// The tree owns only session IDs. Platform views supply dimensions and any narrower pane limit.
+import Foundation
+
+public struct TerminalSplitTree: Sendable, Equatable, Codable {
+    public indirect enum Node: Sendable, Equatable, Codable {
+        case leaf(UUID)
+        case split(id: UUID, axis: Axis, first: Node, second: Node, ratio: Double)
+    }
+
+    /// Horizontal is left/right. Vertical is top/bottom.
+    public enum Axis: String, Sendable, Codable { case horizontal, vertical }
+    public enum Direction: Sendable { case left, right, up, down }
+    public static let maxLeaves = 8
+
+    public private(set) var root: Node?
+    public private(set) var focused: UUID?
+    public var leaves: [UUID] { root?.leaves ?? [] }
+
+    public init(leaf: UUID) {
+        root = .leaf(leaf)
+        focused = leaf
+    }
+
+    public mutating func split(_ leaf: UUID, axis: Axis, inserting new: UUID, before: Bool = false) {
+        let ids = leaves
+        guard ids.count < Self.maxLeaves, ids.contains(leaf), !ids.contains(new) else { return }
+        root = root?.mapLeaves { id in
+            guard id == leaf else { return .leaf(id) }
+            return .split(
+                id: UUID(), axis: axis,
+                first: .leaf(before ? new : leaf), second: .leaf(before ? leaf : new), ratio: 0.5
+            )
+        }
+        focused = new
+    }
+
+    public mutating func remove(_ leaf: UUID) {
+        guard let root, leaves.contains(leaf) else { return }
+        let result = root.removing(leaf)
+        self.root = result.remaining
+        focused = result.focus
+    }
+
+    public mutating func setRatio(_ ratio: Double, split: UUID) {
+        let clamped = ratio.isFinite ? min(0.9, max(0.1, ratio)) : 0.5
+        root = root?.mapRatios { id, current in id == split ? clamped : current }
+    }
+
+    /// Restore the midpoint of every divider, including nested dividers.
+    public mutating func equalize() {
+        root = root?.mapRatios { _, _ in 0.5 }
+    }
+
+    public mutating func focus(_ leaf: UUID) {
+        if leaves.contains(leaf) { focused = leaf }
+    }
+
+    public func neighbor(of leaf: UUID, _ direction: Direction) -> UUID? {
+        var panes: [(id: UUID, rect: PaneRect)] = []
+        root?.layout(in: PaneRect(), into: &panes)
+        guard let source = panes.first(where: { $0.id == leaf })?.rect else { return nil }
+        var best: (id: UUID, overlap: Double, distance: Double)?
+        for pane in panes where pane.id != leaf {
+            let (overlap, distance) = source.measure(to: pane.rect, direction: direction)
+            guard distance >= 0, overlap > 0 else { continue }
+            // Keep the first pane in reading order if both measures tie.
+            if let best {
+                let difference = overlap - best.overlap
+                if difference < -1e-12 || (abs(difference) <= 1e-12 && distance >= best.distance) {
+                    continue
+                }
+            }
+            best = (pane.id, overlap, distance)
+        }
+        return best?.id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        root = try container.decodeIfPresent(Node.self, forKey: .root)
+        focused = try container.decodeIfPresent(UUID.self, forKey: .focused)
+        let ids = leaves
+        var splitIDs = Set<UUID>()
+        guard ids.count <= Self.maxLeaves, Set(ids).count == ids.count,
+              root?.isValid(splitIDs: &splitIDs) ?? true,
+              focused.map(ids.contains) ?? ids.isEmpty else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .root, in: container, debugDescription: "Invalid terminal layout or focus"
+            )
+        }
+    }
+}
+
+private extension TerminalSplitTree.Node {
+    var leaves: [UUID] {
+        switch self {
+        case .leaf(let id): [id]
+        case .split(_, _, let first, let second, _): first.leaves + second.leaves
+        }
+    }
+
+    func isValid(splitIDs: inout Set<UUID>) -> Bool {
+        guard case .split(let id, _, let first, let second, let ratio) = self else { return true }
+        return (0.1...0.9).contains(ratio) && splitIDs.insert(id).inserted
+            && first.isValid(splitIDs: &splitIDs) && second.isValid(splitIDs: &splitIDs)
+    }
+
+    func mapLeaves(_ transform: (UUID) -> Self) -> Self {
+        switch self {
+        case .leaf(let id): transform(id)
+        case let .split(id, axis, first, second, ratio):
+            .split(id: id, axis: axis, first: first.mapLeaves(transform), second: second.mapLeaves(transform), ratio: ratio)
+        }
+    }
+
+    func mapRatios(_ transform: (UUID, Double) -> Double) -> Self {
+        guard case let .split(id, axis, first, second, ratio) = self else { return self }
+        return .split(
+            id: id, axis: axis, first: first.mapRatios(transform), second: second.mapRatios(transform),
+            ratio: transform(id, ratio)
+        )
+    }
+
+    /// Focus the adjacent end of the surviving sibling subtree.
+    func removing(_ target: UUID) -> (remaining: Self?, focus: UUID?) {
+        switch self {
+        case .leaf(let id): return (id == target ? nil : self, nil)
+        case let .split(id, axis, first, second, ratio):
+            let left = first.removing(target)
+            guard let lhs = left.remaining else { return (second, second.leaves.first) }
+            let right = second.removing(target)
+            guard let rhs = right.remaining else { return (first, first.leaves.last) }
+            return (.split(id: id, axis: axis, first: lhs, second: rhs, ratio: ratio), left.focus ?? right.focus)
+        }
+    }
+
+    func layout(in rect: PaneRect, into panes: inout [(id: UUID, rect: PaneRect)]) {
+        switch self {
+        case .leaf(let id):
+            panes.append((id, rect))
+        case let .split(_, axis, first, second, ratio):
+            var leading = rect
+            var trailing = rect
+            switch axis {
+            case .horizontal:
+                leading.right = rect.left + (rect.right - rect.left) * ratio
+                trailing.left = leading.right
+            case .vertical:
+                leading.bottom = rect.top + (rect.bottom - rect.top) * ratio
+                trailing.top = leading.bottom
+            }
+            first.layout(in: leading, into: &panes)
+            second.layout(in: trailing, into: &panes)
+        }
+    }
+}
+
+/// Normalized edges share the exact same split coordinate on both sides of a divider.
+private struct PaneRect {
+    var left = 0.0, top = 0.0, right = 1.0, bottom = 1.0
+
+    func measure(to other: Self, direction: TerminalSplitTree.Direction) -> (overlap: Double, distance: Double) {
+        let width = min(right, other.right) - max(left, other.left)
+        let height = min(bottom, other.bottom) - max(top, other.top)
+        switch direction {
+        case .left: return (height, left - other.right)
+        case .right: return (height, other.left - right)
+        case .up: return (width, top - other.bottom)
+        case .down: return (width, other.top - bottom)
+        }
+    }
+}
