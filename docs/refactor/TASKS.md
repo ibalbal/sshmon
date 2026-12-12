@@ -52,7 +52,7 @@
 | P2-09 | Codex | P2-11, P2-02b-1a | ⬜ | 连接计划与凭据拆分（全项目审阅 H4）：`ConnectionTarget` / `DialCredentials` / `RoutePlan` 三类型，响应字段白名单，认证后释放一次性材料，特征字符串扫描全部响应、错误、事件、诊断输出（阶段 2 内做；契约见 [P2-11-interface B 部分](cards/P2-11-interface.md)；与 2b-1b 并行）[卡](cards/P2-09.md) |
 | P2-10 | Claude 子代理（Codex 无额度，用户 2026-12-12） | P2-01 | ✅ 6253499（[审查](cards/P2-10.review.md)） | 按 Codex 卡片审阅修订。门禁升级（全项目审阅 M8）：`test-all.sh` 纳入完整 Go vet/test、关键包 `-race`、SwiftTerm 测试，从源码构建 netd 夹具，记录提交哈希、工作区差异、跳过项 [卡（草案）](cards/P2-10.md) |
 | P2-08 | Claude + agy | P2-07, P2-09, P2-10, P2-11 | ⬜ | 两道验收门（托管与恢复、渲染与性能）+ 性能复测对比 P0 基线（同设备、同构建模式、同数据集）+ 故障矩阵中阶段 2 相关的行 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
-| P2-11 | Codex | P2-01 | ⬜ | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
+| P2-11 | Codex | P2-01 | 🔄 [派发](dispatch/P2-11-codex.md) | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
 | PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收 |
