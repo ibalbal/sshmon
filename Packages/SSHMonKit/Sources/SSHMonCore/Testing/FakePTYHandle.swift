@@ -1,7 +1,7 @@
 #if DEBUG
 import Foundation
 
-public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
+public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     private enum InputState {
         case active
         case awaitingReplacement
@@ -14,6 +14,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
     public let ptySessionID: String?
     public let clientInstanceID = UUID().uuidString
     public let resumed: Bool
+    public let shellGeneration: UInt64
     public let output: AsyncStream<Data>
     public let inputEvents: AsyncStream<AirTTYPTYInputEvent>
 
@@ -48,6 +49,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
         sessionID: String,
         ptySessionID: String? = nil,
         resumed: Bool = false,
+        shellGeneration: UInt64 = 1,
         route: AirTTYRoute,
         initialOutputs: [Data] = [],
         detachOffset: UInt64 = 0,
@@ -55,6 +57,7 @@ public final class FakePTYHandle: PTYHandle, @unchecked Sendable {
         finishAfterInitial: Bool = false
     ) {
         self.sessionID = sessionID; self.ptySessionID = ptySessionID; self.resumed = resumed
+        self.shellGeneration = shellGeneration
         self._route = route; self._exitCode = exitCode
         self.emittedOffset = detachOffset + initialOutputs.reduce(UInt64(0)) { $0 + UInt64($1.count) }
         let (stream, cont) = AsyncStream.makeStream(of: Data.self)

@@ -15,6 +15,8 @@ actor AirTTYPTYActivity {
     private let events: ConnectionEventStore
     private let canResume: Bool
     private let notices: AsyncStream<AirTTYPTYInputEvent>.Continuation
+    private var shellGeneration: UInt64
+    private var pendingGeneration: UInt64?
     private var pending = Data()
     private var recoveryBytes = 0
     private var phase: AirTTYSessionPhase?
@@ -22,7 +24,7 @@ actor AirTTYPTYActivity {
     private var failure: AirTTYConnError?
     private var writingInput = false
     private var inputWaiters: [CheckedContinuation<Void, Never>] = []
-    private var writeTail: Task<Void, any Error>?
+    private var writeTail: Task<Bool, any Error>?
     private var writeID = 0
     private var inputState = InputState.open
     var stopped: Bool { inputState != .open }
@@ -34,6 +36,7 @@ actor AirTTYPTYActivity {
         events: ConnectionEventStore,
         canResume: Bool,
         offset: UInt64,
+        shellGeneration: UInt64,
         notices: AsyncStream<AirTTYPTYInputEvent>.Continuation
     ) {
         self.wire = wire
@@ -41,6 +44,7 @@ actor AirTTYPTYActivity {
         self.events = events
         self.canResume = canResume
         self.offset = offset
+        self.shellGeneration = shellGeneration
         self.notices = notices
     }
 
@@ -67,16 +71,23 @@ actor AirTTYPTYActivity {
 
     private var isQueueing: Bool { phase == .connecting || phase == .reconnecting }
 
-    func write(_ data: Data, canQueue: Bool = true) async throws -> Bool {
+    func write(_ data: Data, canQueue: Bool = true, forGeneration: UInt64? = nil) async throws -> Bool {
         guard !data.isEmpty else { return false }
+        let generation = forGeneration ?? shellGeneration
         await beginInput()
         defer { endInput() }
         try Task.checkCancellation()
         sessionChanged(await events.observation(sessionID))
+        // A shellReplaced frame may have arrived while waiting for the input lane or SSE.
+        guard generation == shellGeneration else {
+            notices.yield(.discarded(bytes: data.count))
+            return false
+        }
         if inputState == .awaitingReplacement || (inputState == .open && isQueueing) {
             guard canQueue else { return false }
             let available = Self.inputLimit - pending.count
             if available > 0 {
+                if pending.isEmpty { pendingGeneration = generation }
                 pending.append(data.prefix(available))
                 notices.yield(.queued(totalBytes: pending.count))
             }
@@ -86,8 +97,9 @@ actor AirTTYPTYActivity {
             return false
         }
         try ensureWritable()
-        try await sendData(data)
-        return true
+        let sent = try await sendData(data, generation: generation)
+        if !sent { notices.yield(.discarded(bytes: data.count)) }
+        return sent
     }
 
     private func beginInput() async {
@@ -106,28 +118,21 @@ actor AirTTYPTYActivity {
         }
     }
 
-    func replay(_ data: Data) async throws {
-        guard !data.isEmpty else { return }
-        try ensureWritable()
-        try await sendData(data)
-    }
-
-    func relinquish(toSameSession: Bool) -> Data {
+    func relinquish(resuming generation: UInt64?) -> Data? {
         inputState = .closed
-        guard toSameSession else {
+        guard let generation, generation > 0, pendingGeneration == generation else {
             discardPending()
             notices.finish()
-            return Data()
+            return nil
         }
         let bytes = pending
         pending = Data()
+        pendingGeneration = nil
         return bytes
     }
 
-    func finishTransfer(bytes: Int, sent: Bool) {
-        if bytes > 0 {
-            notices.yield(sent ? .flushed(bytes: bytes) : .discarded(bytes: bytes))
-        }
+    func finishTransfer(_ notice: AirTTYPTYInputEvent?) {
+        if let notice { notices.yield(notice) }
         notices.finish()
     }
 
@@ -159,6 +164,7 @@ actor AirTTYPTYActivity {
         guard !pending.isEmpty else { return }
         notices.yield(.discarded(bytes: pending.count))
         pending.removeAll(keepingCapacity: true)
+        pendingGeneration = nil
     }
 
     func count(_ bytes: Int) throws -> Bool {
@@ -175,6 +181,15 @@ actor AirTTYPTYActivity {
         switch message {
         case .session:
             throw AirTTYConnectionHTTP.protocolError("Duplicate PTY session metadata")
+        case .managed(let message) where message.type == .shellReplaced:
+            // The SSE connection may still be catching up with the PTY stream.
+            discardPending()
+            shellGeneration = message.shellGeneration ?? 0
+        case .managed(let message) where message.type == .inputDropped:
+            guard let bytes = message.bytes, bytes > 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Missing or invalid dropped input byte count")
+            }
+            notices.yield(.discarded(bytes: bytes))
         case .managed(let message) where message.type == .overflowReset:
             offset = max(offset, message.baseOffset ?? 0)
             recoveryBytes = max(0, message.recoveryBytes ?? 0)
@@ -190,28 +205,32 @@ actor AirTTYPTYActivity {
         try await send(AirTTYStreamFrame.encode(type, payload))
     }
 
-    private func sendData(_ bytes: Data) async throws {
+    private func sendData(_ bytes: Data, generation: UInt64) async throws -> Bool {
         var framed = Data()
         for start in stride(from: bytes.startIndex, to: bytes.endIndex, by: Self.writeChunk) {
             let end = min(start + Self.writeChunk, bytes.endIndex)
             framed.append(AirTTYStreamFrame.encode(AirTTYPTYFrame.data, bytes[start..<end]))
         }
-        try await send(framed)
+        return try await send(framed, generation: generation)
     }
 
-    private func send(_ bytes: Data) async throws {
+    @discardableResult
+    private func send(_ bytes: Data, generation: UInt64? = nil) async throws -> Bool {
         let previous = writeTail
         writeID &+= 1
         let id = writeID
         let task = Task { [wire] in
-            try await previous?.value
+            _ = try await previous?.value
             try Task.checkCancellation()
+            // A control frame may have held the wire across another shell change.
+            if let generation, generation != shellGeneration { return false }
             try await wire.write(bytes)
+            return true
         }
         writeTail = task
         defer { if id == writeID { writeTail = nil } }
         do {
-            try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+            return try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         } catch {
             throw AirTTYConnectionHTTP.connectionError(error)
         }

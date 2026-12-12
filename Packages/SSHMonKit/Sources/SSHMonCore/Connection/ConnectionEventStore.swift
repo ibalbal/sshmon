@@ -23,11 +23,13 @@ public struct ConnectionEventState: Sendable, Equatable {
     /// Latest daemon status invalidation revision in the current event view.
     public var daemonStatusRevision: UInt64?
     public var prompts: [String: AirTTYPrompt]
+    public var ptySessions: [String: AirTTYPTYSessionInfo]
     public var sessions: [String: AirTTYSessionSnapshot]
     var promptRequests: [String: AirTTYPromptRequest]
 
     public init(
         prompts: [String: AirTTYPrompt] = [:],
+        ptySessions: [String: AirTTYPTYSessionInfo] = [:],
         sessions: [String: AirTTYSessionSnapshot] = [:],
         link: AirTTYDaemonLink = .down,
         promptRequests: [String: AirTTYPromptRequest] = [:],
@@ -36,6 +38,7 @@ public struct ConnectionEventState: Sendable, Equatable {
         self.link = link
         self.daemonStatusRevision = daemonStatusRevision
         self.prompts = prompts
+        self.ptySessions = ptySessions
         self.sessions = sessions
         self.promptRequests = promptRequests
     }
@@ -65,6 +68,10 @@ public struct ConnectionEventState: Sendable, Equatable {
             session.state = state
             session.reconnectingSince = phase == .reconnecting ? (session.reconnectingSince ?? .now) : nil
             sessions[event.sessionID] = session
+        case .ptySession(let info):
+            ptySessions[info.ptySessionID] = info
+        case .ptySessionRemoved(let removed):
+            ptySessions.removeValue(forKey: removed.ptySessionID)
         case .daemonStatus(let event):
             daemonStatusRevision = event.revision
         case .snapshot, .snapshotEnd:

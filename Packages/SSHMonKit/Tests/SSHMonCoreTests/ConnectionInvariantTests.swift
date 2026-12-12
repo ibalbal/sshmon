@@ -313,7 +313,7 @@ final class ConnectionInvariantTests: XCTestCase {
         )
         XCTAssertEqual(
             AirTTYSSEEventType.allCases,
-            [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd, .daemonStatus]
+            [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd, .daemonStatus, .ptySession, .ptySessionRemoved]
         )
         XCTAssertEqual(AirTTYPromptClosedReason.allCases, [.answered, .timedOut, .cancelled])
     }

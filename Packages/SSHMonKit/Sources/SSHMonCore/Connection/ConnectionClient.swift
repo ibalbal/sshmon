@@ -15,6 +15,7 @@ public final class ConnectionClient: ConnectionService, Sendable {
         Task { await events.start() }
     }
 
+    public var ptySessions: any PTYSessionService { AirTTYClientPTYSessions(http: http) }
     public var trust: any TrustService { self }
     public var preferences: any ConnectionPreferencesService { self }
     public var maintenance: any ConnectionMaintenanceService { self }
@@ -27,11 +28,15 @@ public final class ConnectionClient: ConnectionService, Sendable {
         _ target: AirTTYTarget,
         size: TerminalSize,
         term: String,
+        name: String?,
+        labels: [String: String],
         resume: AirTTYPTYResume?,
         interactive: Bool,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
-        let options = AirTTYPTYTicketOptions(cols: size.cols, rows: size.rows, term: term, resume: resume)
+        let options = AirTTYPTYTicketOptions(
+            cols: size.cols, rows: size.rows, term: term, name: name, labels: labels, resume: resume
+        )
         let request = AirTTYTicketRequest(
             target: target, kind: .pty, pty: options, interactive: interactive
         )

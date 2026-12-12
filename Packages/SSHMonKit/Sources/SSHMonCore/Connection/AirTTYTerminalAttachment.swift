@@ -1,16 +1,25 @@
 import Foundation
 
+/// Immutable identity from the opening handshake, before any in-stream replacements.
+protocol AirTTYPTYHandshake: PTYHandle {
+    var shellGeneration: UInt64 { get }
+}
+
 public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
     public let sessionID: String
     public let ptySessionID: String?
     public let route: AirTTYRoute
     public let resumed: Bool
+    public let replayFrom: UInt64
+    /// Zero indicates an unverified generation from an older host.
+    public internal(set) var shellGeneration: UInt64 = 0
     public let replacedSession: Bool
 }
 
 public enum AirTTYTerminalEvent: Sendable, Equatable {
     case attached(AirTTYTerminalAttachedInfo)
     case output(Data)
+    case shellReplaced
     case input(AirTTYPTYInputEvent)
     case daemonRestarting
     case reconnectFailed(AirTTYConnError)
@@ -46,6 +55,8 @@ public actor AirTTYTerminalAttachment {
     private let service: any ConnectionService
     private let target: AirTTYTarget
     private let term: String
+    private let name: String?
+    private let labels: [String: String]
     private let initialResume: AirTTYPTYResume?
     private let requestContext: AirTTYConnectionRequestContext
     private var size: TerminalSize
@@ -59,6 +70,8 @@ public actor AirTTYTerminalAttachment {
         target: AirTTYTarget,
         size: TerminalSize,
         term: String,
+        name: String? = nil,
+        labels: [String: String] = [:],
         resume: AirTTYPTYResume? = nil,
         requestContext: AirTTYConnectionRequestContext
     ) {
@@ -66,6 +79,8 @@ public actor AirTTYTerminalAttachment {
         self.target = target
         self.size = size
         self.term = term
+        self.name = name
+        self.labels = labels
         self.initialResume = resume
         self.requestContext = requestContext
         (events, publish) = AsyncStream.makeStream()
@@ -219,6 +234,8 @@ public actor AirTTYTerminalAttachment {
         publish.yield(.attached(.init(
             sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
             resumed: opened.resumed,
+            replayFrom: (opened as? AirTTYClientPTY)?.replayFrom ?? (resumedSameSession ? attemptedResume?.resumeOffset ?? 0 : 0),
+            shellGeneration: (opened as? any AirTTYPTYHandshake)?.shellGeneration ?? 0,
             replacedSession: (previous != nil || attemptedResume != nil) && !resumedSameSession
         )))
         inputForwarder = Task { [publish] in
@@ -227,9 +244,16 @@ public actor AirTTYTerminalAttachment {
     }
 
     private func forwardOutput(from handle: any PTYHandle) async throws -> Int32? {
-        for await bytes in handle.output {
-            guard case .attached = phase, !Task.isCancelled else { return nil }
-            publish.yield(.output(bytes))
+        if let client = handle as? AirTTYClientPTY {
+            for await event in client.terminalOutput {
+                guard case .attached = phase, !Task.isCancelled else { return nil }
+                publish.yield(event)
+            }
+        } else {
+            for await bytes in handle.output {
+                guard case .attached = phase, !Task.isCancelled else { return nil }
+                publish.yield(.output(bytes))
+            }
         }
         guard case .attached = phase, !Task.isCancelled else { return nil }
         return try await handle.waitExit()
@@ -242,14 +266,16 @@ public actor AirTTYTerminalAttachment {
         let requestedSize = size
         do {
             let opened = try await service.openPTY(
-                target, size: requestedSize, term: term, resume: resume, requestContext: context
+                target, size: requestedSize, term: term, name: name, labels: labels, resume: resume, requestContext: context
             )
             return (opened, requestedSize)
         } catch let error as AirTTYConnError where error.code == .sessionNotFound && resume != nil {
             try Task.checkCancellation()
             resume = nil
             let requestedSize = size
-            let opened = try await service.openPTY(target, size: requestedSize, term: term, requestContext: context)
+            let opened = try await service.openPTY(
+                target, size: requestedSize, term: term, name: name, labels: labels, requestContext: context
+            )
             return (opened, requestedSize)
         }
     }

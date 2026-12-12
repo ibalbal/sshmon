@@ -84,6 +84,31 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         await expect(nil, in: &events)
     }
 
+    func testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment() async throws {
+        let service = FakeConnectionService()
+        service.scriptPTYMetadata([
+            .init(ptySessionID: "ssh", shellGeneration: 1),
+            .init(ptySessionID: "ssh", resumed: true, shellGeneration: 2)
+        ])
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        let (old, first) = try await start(attachment, service, events: &events)
+        XCTAssertEqual(first.shellGeneration, 1)
+        old.interruptTransport(unavailable)
+        await expect(.daemonRestarting, in: &events)
+        await attachment.write(Data("queued".utf8))
+        await expect(.input(.queued(totalBytes: 6)), in: &events)
+        await attachment.reconnectNow()
+        await expect(.input(.discarded(bytes: 6)), in: &events)
+        let resumed = try await nextAttachment(in: &events)
+        XCTAssertEqual(resumed.ptySessionID, first.ptySessionID)
+        XCTAssertEqual(resumed.shellGeneration, 2)
+        XCTAssertEqual(service.ptyHandles[resumed.sessionID]?.writtenData, [])
+        let sessions = try await service.ptySessions.list()
+        XCTAssertEqual(sessions.first?.shellGeneration, 2)
+        await attachment.close()
+    }
+
     func testMissingManagedSessionDiscardsInputAndOpensFreshShell() async throws {
         let service = FakeConnectionService()
         await service.emitLink(.up(epoch: "before"))

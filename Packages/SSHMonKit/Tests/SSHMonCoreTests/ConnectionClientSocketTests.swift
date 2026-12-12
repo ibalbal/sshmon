@@ -282,10 +282,19 @@ final class ConnectionClientSocketTests: XCTestCase {
     }
 
     func testPTYOverflowRecoveryUsesMaximumOffsetAndDeductsAcrossFrames() async throws {
-        for (offset, expected) in [(UInt64(20), UInt64(4100)), (8192, 8199)] {
+        let cases: [(UInt64, UInt64?, UInt64)] = [
+            (20, 20, 4100), (8192, 8192, 8199), (20, 8192, 8199), (8192, nil, 8199)
+        ]
+        for (offset, replayFrom, expected) in cases {
             let server = ConnectionSocketScript()
             await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
-            let initial = streamFrame(8, try wireFixture("pty-session-control.json"))
+            let session: Data
+            if let replayFrom {
+                session = try fixtureJSON("pty-session-control.json", replacing: ["replayFrom": replayFrom])
+            } else {
+                session = Data(#"{"type":"session","ptySessionId":"pty-session-example","resumed":true}"#.utf8)
+            }
+            let initial = streamFrame(8, session)
                 + streamFrame(8, try wireFixture("stream.pty.route.json"))
             let replay = streamFrame(1, Data("pre".utf8))
                 + streamFrame(8, try wireFixture("p1-03g/pty-overflow-reset.json"))

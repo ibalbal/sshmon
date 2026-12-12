@@ -9,6 +9,8 @@ public protocol ConnectionService: Sendable {
         _ target: AirTTYTarget,
         size: TerminalSize,
         term: String,
+        name: String?,
+        labels: [String: String],
         resume: AirTTYPTYResume?,
         interactive: Bool,
         requestContext: AirTTYConnectionRequestContext
@@ -40,6 +42,7 @@ public protocol ConnectionService: Sendable {
     ) async throws -> [AirTTYForwardStatus]
     /// 查询 SSH 端口转发实时状态（`serverID == nil` 查询全部主机，P1-00 §8 Q4）。
     func forwardStatuses(serverID: String?) async throws -> [AirTTYForwardStatus]
+    var ptySessions: any PTYSessionService { get }
     var trust: any TrustService { get }
     var events: ConnectionEventStore { get }
     func respond(promptID: String, _ answer: AirTTYPromptAnswer) async throws
@@ -59,20 +62,16 @@ public extension ConnectionService {
         _ target: AirTTYTarget,
         size: TerminalSize,
         term: String,
+        name: String? = nil,
+        labels: [String: String] = [:],
         resume: AirTTYPTYResume? = nil,
+        interactive: Bool = true,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
-        try await openPTY(target, size: size, term: term, resume: resume, interactive: true, requestContext: requestContext)
-    }
-
-    func openPTY(
-        _ target: AirTTYTarget,
-        size: TerminalSize,
-        term: String,
-        interactive: Bool,
-        requestContext: AirTTYConnectionRequestContext
-    ) async throws -> any PTYHandle {
-        try await openPTY(target, size: size, term: term, resume: nil, interactive: interactive, requestContext: requestContext)
+        try await openPTY(
+            target, size: size, term: term, name: name, labels: labels, resume: resume,
+            interactive: interactive, requestContext: requestContext
+        )
     }
 
     func openExec(

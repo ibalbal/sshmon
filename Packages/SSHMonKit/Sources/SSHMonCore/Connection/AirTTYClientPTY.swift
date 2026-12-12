@@ -11,7 +11,7 @@ enum AirTTYPTYFrame {
     static let detach = AirTTYConnectionWireConstants.ptyFrameDetach
 }
 
-final class AirTTYClientPTY: PTYHandle, Sendable {
+final class AirTTYClientPTY: AirTTYPTYHandshake {
     private struct Exit: Decodable { let exitCode: Int32 }
     private static let closeWriteDeadline: Duration = .milliseconds(250)
 
@@ -19,11 +19,16 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
     let clientInstanceID = UUID().uuidString
     let ptySessionID: String?
     let resumed: Bool
+    let replayFrom: UInt64
+    let shellGeneration: UInt64
     let route: AirTTYRoute
+    // Two single-consumer views of the same bounded queue. The attachment
+    // consumes the ordered view so a replacement cannot overtake old output.
+    var terminalOutput: AsyncStream<AirTTYTerminalEvent> { buffer.stream() }
     let output: AsyncStream<Data>
     let inputEvents: AsyncStream<AirTTYPTYInputEvent>
     private let wire: AirTTYHTTPResponse
-    private let buffer: AirTTYStreamBuffer<Data>
+    private let buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
     let activity: AirTTYPTYActivity
     private let outputTask: Task<Int32?, any Error>
     private let stateTask: Task<Void, Never>
@@ -41,16 +46,28 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
         self.sessionID = sessionID
         ptySessionID = session.ptySessionId
         resumed = session.resumed
+        shellGeneration = session.shellGeneration ?? 0
+        // Only a P1 daemon omits replayFrom. Its exact-offset handshake
+        // guarantees the requested cursor on a successful same-ID resume.
+        if let actual = session.replayFrom {
+            replayFrom = actual
+        } else if let resume, resumed, resume.ptySessionID == ptySessionID {
+            replayFrom = resume.resumeOffset
+        } else {
+            replayFrom = 0
+        }
         self.route = route
-        let buffer = AirTTYStreamBuffer<Data>(capacity: AirTTYConnectionWireConstants.ptyOutputBufferChunks)
+        let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(capacity: AirTTYConnectionWireConstants.ptyOutputBufferChunks)
         self.buffer = buffer
-        output = buffer.stream()
+        output = buffer.stream { event in
+            guard case .output(let data) = event else { return nil }
+            return data
+        }
         let (inputEvents, notices) = AsyncStream<AirTTYPTYInputEvent>.makeStream()
         self.inputEvents = inputEvents
-        let offset = session.resumed && session.ptySessionId == resume?.ptySessionID ? resume?.resumeOffset ?? 0 : 0
         let activity = AirTTYPTYActivity(
             wire: wire, sessionID: sessionID, events: events, canResume: session.ptySessionId != nil,
-            offset: offset, notices: notices
+            offset: replayFrom, shellGeneration: shellGeneration, notices: notices
         )
         self.activity = activity
         let stateTask = Task {
@@ -105,7 +122,7 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
     private static func readOutput(
         wire: AirTTYHTTPResponse,
         activity: AirTTYPTYActivity,
-        buffer: AirTTYStreamBuffer<Data>
+        buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
     ) async -> Result<Int32?, any Error> {
         do {
             while await buffer.waitForCapacity(), !Task.isCancelled {
@@ -113,7 +130,7 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
                 switch frame.type {
                 case AirTTYPTYFrame.data:
                     if try await activity.count(frame.payload.count) {
-                        await buffer.append(frame.payload)
+                        await buffer.append(.output(frame.payload))
                     }
                 case AirTTYPTYFrame.exit:
                     let exit = try frame.decode(Exit.self)
@@ -124,7 +141,11 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
                 case AirTTYPTYFrame.pong:
                     continue
                 case AirTTYPTYFrame.control:
-                    try await activity.control(frame.decode(AirTTYPTYControlMessage.self))
+                    let message = try frame.decode(AirTTYPTYControlMessage.self)
+                    try await activity.control(message)
+                    if case .managed(let payload) = message, payload.type == .shellReplaced {
+                        await buffer.append(.shellReplaced)
+                    }
                 default:
                     throw AirTTYConnectionHTTP.protocolError("Unknown PTY frame")
                 }
@@ -184,10 +205,6 @@ final class AirTTYClientPTY: PTYHandle, Sendable {
         // delivering that frame before finishing the buffer or exposing the offset.
         _ = await outputTask.result
     }
-
-    func replay(_ data: Data) async throws {
-        try await activity.replay(data)
-    }
 }
 
 actor AirTTYPTYAttachments {
@@ -215,22 +232,24 @@ actor AirTTYPTYAttachments {
             bySession[id] = Attachment(handle: handle, activity: handle.activity)
         }
         guard let previous else { return }
-        let same = handle.resumed && handle.ptySessionID == requestedID
-        let pending = await previous.activity.relinquish(toSameSession: same)
-        guard same else { return }
+        let sameID = handle.resumed && handle.ptySessionID == requestedID
+        let generation = sameID ? handle.shellGeneration : nil
+        guard let pending = await previous.activity.relinquish(resuming: generation) else { return }
         do {
-            try await handle.replay(pending)
-            await previous.activity.finishTransfer(bytes: pending.count, sent: true)
+            // A hosted SSH session can resume while the shell is still reconnecting.
+            // In that case the new activity owns the queue and its notices.
+            let sent = try await handle.activity.write(pending, forGeneration: generation)
+            await previous.activity.finishTransfer(sent ? .flushed(bytes: pending.count) : nil)
         } catch {
             // The socket may have written a prefix. Replaying that prefix again is unsafe.
-            await previous.activity.finishTransfer(bytes: pending.count, sent: false)
+            await previous.activity.finishTransfer(.discarded(bytes: pending.count))
             throw error
         }
     }
 
     func sessionLost(_ id: String) async {
         if let previous = bySession.removeValue(forKey: id) {
-            _ = await previous.activity.relinquish(toSameSession: false)
+            _ = await previous.activity.relinquish(resuming: nil)
         }
     }
 }

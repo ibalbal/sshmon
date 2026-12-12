@@ -89,7 +89,8 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await verifyConnectedRoutes()
         let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
         let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
-        XCTAssertNil(ssh.connectionDriver.attached?.ptySessionID)
+        XCTAssertFalse(try XCTUnwrap(ssh.connectionDriver.attached?.ptySessionID).isEmpty)
+        XCTAssertEqual(ssh.connectionDriver.attached?.shellGeneration, 1)
         try await waitForLocalShell(in: local, daemonPID: oldPID)
         try await printLocalMarker("local-before-kill", in: local)
         try await sendSSHMarker("ssh-before", in: ssh)
@@ -102,10 +103,13 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await waitForAirTTYTerminalState("both real sessions detected channel EOF", timeout: airTTYRealProcessTestHangLimit) {
             local.status == .daemonRestarting && ssh.status == .daemonRestarting
         }
-        XCTAssertFalse(ssh.terminal.acceptsShellInput)
+        XCTAssertTrue(ssh.terminal.acceptsShellInput)
         XCTAssertNil(local.connectionRoute)
         XCTAssertNil(ssh.connectionRoute)
         ssh.terminal.sendSessionBytes(Array("not-sent\r".utf8))
+        try await waitForAirTTYTerminalState("SSH PTY queued keystrokes during the daemon outage", timeout: airTTYRealProcessTestHangLimit) {
+            ssh.queuedInputBytes == "not-sent\r".utf8.count
+        }
 
         let staleInput = Array("printf '%s%s\\n' 'stale-' 'local-input'\r".utf8)
         local.terminal.sendSessionBytes(staleInput)
@@ -132,6 +136,9 @@ final class AirTTYNetdKillTests: XCTestCase {
         XCTAssertEqual(local.lastDiscardedInput, .discarded(bytes: staleInput.count))
         XCTAssertEqual(local.discardedInputNotice, .inputDiscarded)
         XCTAssertEqual(local.queuedInputBytes, 0)
+        XCTAssertEqual(ssh.lastDiscardedInput, .discarded(bytes: "not-sent\r".utf8.count))
+        XCTAssertEqual(ssh.discardedInputNotice, .inputDiscarded)
+        XCTAssertEqual(ssh.queuedInputBytes, 0)
 
         try await waitForLocalShell(in: local, daemonPID: newPID)
         try await printLocalMarker("local-after-kill", in: local)

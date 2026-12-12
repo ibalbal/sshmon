@@ -63,7 +63,8 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
 
         let pty = try await withAirTTYTestDeadline("netd openPTY handshake", timeout: airTTYRealProcessTestHangLimit) {
             try await client.openPTY(
-                target, size: TerminalSize(cols: 100, rows: 30), term: "xterm", interactive: false,
+                target, size: TerminalSize(cols: 100, rows: 30), term: "xterm",
+                name: "loopback", labels: ["airtty.workspaceId": "swift-fixture"], interactive: false,
                 requestContext: .init(source: .background)
             )
         }
@@ -97,6 +98,22 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             return data
         }
         XCTAssertNotNil(output.range(of: reply), "netd PTY output: \(String(decoding: output, as: UTF8.self))")
+        let id = try XCTUnwrap(pty.ptySessionID)
+        let sessions = try await client.ptySessions.list()
+        let hosted = try XCTUnwrap(sessions.first(where: { $0.ptySessionID == id }))
+        XCTAssertEqual(hosted.name, "loopback")
+        XCTAssertTrue(hosted.nameIsDefault)
+        XCTAssertEqual(hosted.labels, ["airtty.workspaceId": "swift-fixture"])
+        XCTAssertEqual(hosted.route.engine, .sshcore)
+        XCTAssertEqual(hosted.currentOffset, UInt64(output.count))
+        XCTAssertEqual(hosted.attachments.map(\.isController), [true])
+        let renamed = try await client.ptySessions.rename(ptySessionID: id, name: "Swift SSH")
+        XCTAssertFalse(renamed.nameIsDefault)
+        XCTAssertEqual(renamed.name, "Swift SSH")
+        try await nextAirTTYTestEvent(
+            await client.events.updates(), "netd hosted PTY rename", timeout: airTTYRealProcessTestHangLimit,
+            where: { $0.ptySessions[id]?.name == renamed.name }
+        )
         trace("pty.close started")
         await pty.close()
         trace("pty.close returned")
@@ -105,6 +122,10 @@ final class ConnectionNetdIntegrationTests: XCTestCase {
             where: { $0?.state.phase == .closed }
         )
 
+        try await nextAirTTYTestEvent(
+            await client.events.updates(), "netd hosted PTY removed", timeout: airTTYRealProcessTestHangLimit,
+            where: { $0.ptySessions[id] == nil }
+        )
         trace("closed SSE observed; openExec started")
         let exec = try await withAirTTYTestDeadline("netd openExec handshake", timeout: airTTYRealProcessTestHangLimit) {
             try await client.openExec(

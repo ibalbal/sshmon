@@ -112,6 +112,8 @@ final class TerminalConnectionDriver {
             session.receiveAttachedOutput(bytes, generation: generation)
         case .input(let notice):
             session.applyInputNotice(notice)
+        case .shellReplaced:
+            break // Input notices already report discarded keystrokes. Keep the terminal history.
         case .daemonRestarting:
             stateTask?.cancel()
             stateTask = nil

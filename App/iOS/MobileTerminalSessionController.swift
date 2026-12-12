@@ -307,7 +307,7 @@ public final class MobileTerminalSessionController: Identifiable {
             } else {
                 setPhase(.exited(exitCode.map(Int.init)))
             }
-        case .output:
+        case .output, .shellReplaced:
             break
         }
     }

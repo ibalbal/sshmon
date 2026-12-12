@@ -24,11 +24,14 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         public let target: AirTTYTarget
         public let size: TerminalSize
         public let term: String
+        public let name: String?
+        public let labels: [String: String]
         public let resume: AirTTYPTYResume?
         public let interactive: Bool
 
-        public init(sessionID: String, target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume? = nil, interactive: Bool = true) {
+        public init(sessionID: String, target: AirTTYTarget, size: TerminalSize, term: String, name: String? = nil, labels: [String: String] = [:], resume: AirTTYPTYResume? = nil, interactive: Bool = true) {
             self.sessionID = sessionID; self.target = target; self.size = size
+            self.name = name; self.labels = labels
             self.term = term; self.resume = resume; self.interactive = interactive
         }
     }
@@ -92,10 +95,15 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public struct ScriptedPTYMetadata: Equatable, Sendable {
         public let ptySessionID: String?
         public let resumed: Bool
+        public let shellGeneration: UInt64
         public let detachOffset: UInt64
         public let exitCode: Int32?
 
-        public init(ptySessionID: String? = nil, resumed: Bool = false, detachOffset: UInt64 = 0, exitCode: Int32? = 0) {
+        public init(
+            ptySessionID: String? = nil, resumed: Bool = false, shellGeneration: UInt64 = 1,
+            detachOffset: UInt64 = 0, exitCode: Int32? = 0
+        ) {
+            self.shellGeneration = shellGeneration
             self.ptySessionID = ptySessionID; self.resumed = resumed
             self.detachOffset = detachOffset; self.exitCode = exitCode
         }
@@ -157,6 +165,9 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     public var events: ConnectionEventStore { lock.airttySync { eventStore } }
+    public var ptySessions: any PTYSessionService { fakePTYSessions }
+    public var fakePTYSessions: FakePTYSessionService { lock.airttySync { ptySessionStore } }
+    private var ptySessionStore: FakePTYSessionService
     public let ptyOpenAttempts: AsyncStream<OpenedPTYRequest>
     public let openedPTYHandles: AsyncStream<FakePTYHandle>
     public let openedMonitorHandles: AsyncStream<FakeMonitorHandle>
@@ -181,6 +192,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         preferences: FakeConnectionPreferencesService = FakeConnectionPreferencesService(),
         maintenance: FakeConnectionMaintenanceService = FakeConnectionMaintenanceService()
     ) {
+        ptySessionStore = FakePTYSessionService(events: eventStore)
         (ptyOpenAttempts, ptyAttemptContinuation) = AsyncStream.makeStream(
             of: OpenedPTYRequest.self, bufferingPolicy: .bufferingNewest(32)
         )
@@ -293,6 +305,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         let previous = lock.airttySync {
             let previous = eventStore
             eventStore = ConnectionEventStore()
+            ptySessionStore = FakePTYSessionService(events: eventStore)
             state = State()
             return previous
         }
@@ -311,7 +324,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
     }
 
-    public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any PTYHandle {
+    public func openPTY(_ target: AirTTYTarget, size: TerminalSize, term: String, name: String?, labels: [String: String], resume: AirTTYPTYResume?, interactive: Bool, requestContext: AirTTYConnectionRequestContext) async throws -> any PTYHandle {
         let previous = lock.airttySync { resume.flatMap { state.ptyAttachments[$0.ptySessionID] } }
         if let previous, !previous.isDetached {
             _ = await previous.detach()
@@ -319,7 +332,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
 
         let handle: FakePTYHandle
         do {
-            handle = try makePTY(target, size: size, term: term, resume: resume, interactive: interactive)
+            handle = try makePTY(target, size: size, term: term, name: name, labels: labels, resume: resume, interactive: interactive)
         } catch {
             if let resume, (error as? AirTTYConnError)?.code == .sessionNotFound {
                 let lost = lock.airttySync { state.ptyAttachments.removeValue(forKey: resume.ptySessionID) }
@@ -329,6 +342,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
         if let previous {
             let same = handle.resumed && handle.ptySessionID == resume?.ptySessionID
+                && handle.shellGeneration > 0 && handle.shellGeneration == previous.shellGeneration
             let pending = previous.relinquishInput(toSameSession: same)
             if same {
                 do {
@@ -340,17 +354,18 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
                 }
             }
         }
+        await fakePTYSessions.opened(handle, target: target, size: size, name: name, labels: labels)
         ptyOpenContinuation.yield(handle)
         return handle
     }
 
     private func makePTY(
-        _ target: AirTTYTarget, size: TerminalSize, term: String, resume: AirTTYPTYResume?, interactive: Bool
+        _ target: AirTTYTarget, size: TerminalSize, term: String, name: String?, labels: [String: String], resume: AirTTYPTYResume?, interactive: Bool
     ) throws -> FakePTYHandle {
         try lock.airttySync {
             let id = state.nextSessionID()
             let attempt = OpenedPTYRequest(
-                sessionID: id, target: target, size: size, term: term, resume: resume, interactive: interactive
+                sessionID: id, target: target, size: size, term: term, name: name, labels: labels, resume: resume, interactive: interactive
             )
             state.openedPTYRequests.append(attempt)
             ptyAttemptContinuation.yield(attempt)
@@ -358,12 +373,13 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
             let meta = airttyPopFirst(&state.scriptedPTYMetadata) ?? ScriptedPTYMetadata(
                 ptySessionID: resume?.ptySessionID ?? "fake-pty-\(id)",
                 resumed: resume != nil,
+                shellGeneration: resume.flatMap { state.ptyAttachments[$0.ptySessionID]?.shellGeneration } ?? 1,
                 detachOffset: resume?.resumeOffset ?? 0,
                 exitCode: 0
             )
             let handle = FakePTYHandle(
                 sessionID: id, ptySessionID: meta.ptySessionID, resumed: meta.resumed,
-                route: airttyPopFirst(&state.scriptedRoutes) ?? defaultRoute,
+                shellGeneration: meta.shellGeneration, route: airttyPopFirst(&state.scriptedRoutes) ?? defaultRoute,
                 initialOutputs: airttyPopFirst(&state.scriptedPTYOutputs) ?? [],
                 detachOffset: meta.detachOffset, exitCode: meta.exitCode
             )

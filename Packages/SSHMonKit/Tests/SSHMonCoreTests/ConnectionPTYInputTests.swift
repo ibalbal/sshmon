@@ -124,6 +124,127 @@ final class ConnectionPTYInputTests: XCTestCase {
         await fixture.server.stop()
     }
 
+    func testHostedShellReplacementDiscardsQueuedInputBeforeSSERecovery() async throws {
+        let fixture = try await makeSession(managed: true)
+        let pending = Data("stale".utf8)
+        try await fixture.pty.write(pending)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"))
+        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
+        let notice = try await nextAirTTYTestEvent(fixture.pty.inputEvents, "Shell replacement discarded stale input") {
+            $0 == .discarded(bytes: pending.count)
+        }
+        XCTAssertEqual(notice, .discarded(bytes: pending.count))
+        await fixture.pty.close()
+        await fixture.server.stop()
+    }
+
+    func testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement() async throws {
+        let fixture = try await makeSession(managed: true)
+        let stale = Data("old shell".utf8)
+        try await fixture.pty.write(stale)
+        var oldNotices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&oldNotices, .queued(totalBytes: stale.count))
+
+        let id = "returning"
+        let state = try fixtureJSON("events.state.reconnecting.json", replacing: ["sessionId": id])
+        try await fixture.sse.sendSSE("state", "queue-epoch:3", state)
+        try await nextAirTTYTestEvent(await fixture.client.events.session(id), "SSH reconnect in progress") {
+            $0?.state.phase == .reconnecting
+        }
+        try await enqueuePTY(fixture.server, sessionID: id, managed: true, resumed: true)
+        let replacement = try await fixture.client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm",
+            resume: .init(ptySessionID: "pty-session-example", resumeOffset: 0),
+            requestContext: .init(source: .background)
+        )
+        await assertNext(&oldNotices, nil)
+        let queued = try await nextAirTTYTestEvent(replacement.inputEvents, "Transferred queue on resumed stream")
+        XCTAssertEqual(queued, .queued(totalBytes: stale.count))
+        let peer = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
+        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
+        let discarded = try await nextAirTTYTestEvent(replacement.inputEvents, "Queue discarded on shell replacement")
+        XCTAssertEqual(discarded, .discarded(bytes: stale.count))
+        await replacement.close()
+        let first = try await Self.readFrame(from: peer, label: "No input sent to reconnecting SSH")
+        XCTAssertEqual(first.0, AirTTYPTYFrame.close)
+        await fixture.server.stop()
+    }
+
+    func testSameIDResumeDiscardsInputWhenShellChangedDuringDetach() async throws {
+        try await checkDetachedInput(generation: 2)
+    }
+
+    func testSameIDResumeCannotReplayInputWithoutGeneration() async throws {
+        try await checkDetachedInput(generation: nil)
+    }
+
+    private func checkDetachedInput(generation: UInt64?) async throws {
+        let fixture = try await makeSession(managed: true, phase: .connected)
+        let id = try XCTUnwrap(fixture.pty.ptySessionID)
+        let offset = await fixture.pty.detach()
+        let stale = Data("old shell".utf8)
+        try await fixture.pty.write(stale)
+        var notices = fixture.pty.inputEvents.makeAsyncIterator()
+        await assertNext(&notices, .queued(totalBytes: stale.count))
+
+        try await enqueuePTY(
+            fixture.server, sessionID: "after-detach", managed: true, resumed: true, ptyID: id, generation: generation
+        )
+        let resumed = try await fixture.client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm",
+            resume: .init(ptySessionID: id, resumeOffset: offset), requestContext: .init(source: .background)
+        )
+        XCTAssertTrue(resumed.resumed)
+        XCTAssertEqual(resumed.ptySessionID, id)
+        await assertNext(&notices, .discarded(bytes: stale.count))
+        await assertNext(&notices, nil)
+        let fresh = Data("fresh".utf8)
+        try await resumed.write(fresh)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
+        let first = try await Self.readFrame(from: peer, label: "No stale input on new shell")
+        XCTAssertEqual(first.0, AirTTYPTYFrame.data)
+        XCTAssertEqual(first.1, fresh)
+        await resumed.close()
+        await fixture.server.stop()
+    }
+
+    func testInputQueuedAfterLiveShellReplacementUsesNewGeneration() async throws {
+        let fixture = try await makeSession(managed: true)
+        let id = try XCTUnwrap(fixture.pty.ptySessionID)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"))
+        let client = try XCTUnwrap(fixture.pty as? AirTTYClientPTY)
+        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
+        let change = try await nextAirTTYTestEvent(client.terminalOutput, "Live shell replacement")
+        XCTAssertEqual(change, .shellReplaced)
+        let offset = await client.detach()
+        let pending = Data("new shell".utf8)
+        try await client.write(pending)
+        try await enqueuePTY(fixture.server, sessionID: "resumed", managed: true, resumed: true, generation: 2)
+        let resumed = try await fixture.client.openPTY(
+            connectionTestTarget, size: connectionTestSize, term: "xterm",
+            resume: .init(ptySessionID: id, resumeOffset: offset), requestContext: .init(source: .background)
+        )
+        let next = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
+        let frame = try await Self.readFrame(from: next, label: "Input from the same shell generation")
+        XCTAssertEqual(frame.1, pending)
+        await resumed.close()
+        await fixture.server.stop()
+    }
+
+    func testInputDroppedBeforeSSHReconnectStateReportsDiscardedBytes() async throws {
+        let fixture = try await makeSession(managed: true, phase: .connected)
+        let input = Data("unsent!".utf8)
+        try await fixture.pty.write(input)
+        let peer = try await fixture.server.request(scriptUpgrade("pty"))
+        let frame = try await Self.readFrame(from: peer, label: "Input before reconnecting SSE")
+        XCTAssertEqual(frame.1, input)
+        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.inputDropped.json")))
+        let notice = try await nextAirTTYTestEvent(fixture.pty.inputEvents, "Host reported undelivered input")
+        XCTAssertEqual(notice, .discarded(bytes: input.count))
+        await fixture.pty.close()
+        await fixture.server.stop()
+    }
+
     func testReplacementWithoutResumeDiscardsQueuedInput() async throws {
         let fixture = try await makeSession(managed: true)
         try await fixture.pty.write(Data("old shell".utf8))
@@ -316,14 +437,14 @@ final class ConnectionPTYInputTests: XCTestCase {
 
     private func enqueuePTY(
         _ server: ConnectionSocketScript, sessionID: String, managed: Bool, resumed: Bool,
-        ptyID: String = "pty-session-example"
+        ptyID: String = "pty-session-example", generation: UInt64? = 1
     ) async throws {
         await server.enqueue(
             scriptTicket, .response(body: try fixtureJSON("ticket.response.json", replacing: ["sessionId": sessionID]))
         )
-        let session: [String: Any] = managed
-            ? ["type": "session", "ptySessionId": ptyID, "resumed": resumed]
-            : ["type": "session", "resumed": resumed]
+        var session: [String: Any] = ["type": "session", "resumed": resumed, "replayFrom": 0]
+        if managed { session["ptySessionId"] = ptyID }
+        if let generation { session["shellGeneration"] = generation }
         let payload = streamFrame(8, try JSONSerialization.data(withJSONObject: session))
             + streamFrame(8, try wireFixture("stream.pty.route.json"))
         await server.enqueue(scriptUpgrade("pty"), .upgrade(payload))
