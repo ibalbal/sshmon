@@ -53,7 +53,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
             host: "127.0.0.1", username: "fixture", usesSSHConfig: false, useSavedCredentials: false
         )
         let (samples, snapshotSink) = AsyncStream<LinuxMetricsSnapshot>.makeStream()
-        let (routes, routeSink) = AsyncStream<AirTTYRoute>.makeStream()
+        let (routes, routeSink) = AsyncStream<AirTTYSessionSnapshot?>.makeStream()
         var handles = service.openedMonitorHandles.makeAsyncIterator()
         var snapshots = samples.makeAsyncIterator()
         var observedRoutes = routes.makeAsyncIterator()
@@ -63,7 +63,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
                 requestContext: .init(source: .background),
                 onOpen: { _ in },
                 onSessionState: { _ in },
-                onRoute: { route in routeSink.yield(route) },
+                onSessionSnapshot: { routeSink.yield($0) },
                 onSnapshot: { snapshot in snapshotSink.yield(snapshot) }
             )
         }
@@ -76,8 +76,11 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         XCTAssertNotNil(request.options.basicScript)
         XCTAssertNotNil(request.options.slowScript)
 
+        let waiting = await observedRoutes.next()
+        XCTAssertNil(try XCTUnwrap(waiting), "Opening a monitor does not publish a session route")
+        await service.emitRouteUpdate(initialRoute, forSession: handle.sessionID)
         let initial = await observedRoutes.next()
-        XCTAssertEqual(initial, initialRoute)
+        XCTAssertEqual(try XCTUnwrap(initial)?.route, initialRoute)
         handle.emitLine(Self.sample(sequence: 0, uptime: 10, cpuPercent: 12, receivedBytes: 1_000))
         let first = await snapshots.next()
         XCTAssertEqual(first?.sequence, 0)
@@ -89,7 +92,7 @@ final class AirTTYSSHCoordinatorTests: XCTestCase {
         let nextRoute = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 11, observedAt: Date())
         await service.emitRouteUpdate(nextRoute, forSession: handle.sessionID)
         let changed = await observedRoutes.next()
-        XCTAssertEqual(changed, nextRoute)
+        XCTAssertEqual(try XCTUnwrap(changed)?.route, nextRoute)
 
         handle.emitLine("SM2\t" + #"{"kind":"volumes","sequence":1,"uptime":10.5,"bootID":"fixture","state":"available","volumeLines":["/dev/disk3s1s1 104857600 52428800 52428800 50% /"]}"#)
         let volumes = await snapshots.next()

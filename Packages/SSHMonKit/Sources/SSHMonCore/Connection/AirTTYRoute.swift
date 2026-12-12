@@ -3,19 +3,22 @@ import SSHMonShared
 
 // MARK: - Localization Helper
 
-private enum AirTTYRouteL10n {
-    static func isChinese(_ languageCode: String?) -> Bool {
-        let code = (languageCode ?? L10n.resolvedLanguageCode).lowercased()
-        return code.hasPrefix("zh")
+/// Route labels use the same language in app views, summaries and accessibility output.
+public enum AirTTYRouteL10n {
+    public static func text(zhHans: String, en: String, languageCode: String? = nil) -> String {
+        (languageCode ?? L10n.resolvedLanguageCode).lowercased().hasPrefix("zh") ? zhHans : en
     }
 
-    static func text(zhHans: String, en: String, languageCode: String? = nil) -> String {
-        let code = languageCode ?? L10n.resolvedLanguageCode
-        if code.lowercased().hasPrefix("zh") {
-            return L10n.tr(zhHans, languageCode: code)
-        }
-        let catalog = L10n.tr(zhHans, languageCode: code)
-        return catalog != zhHans ? catalog : en
+    public static func waitingForRoute(languageCode: String) -> String {
+        text(zhHans: "等待路由", en: "Waiting for route", languageCode: languageCode)
+    }
+
+    public static func disconnected(languageCode: String) -> String {
+        text(zhHans: "已断开", en: "Disconnected", languageCode: languageCode)
+    }
+
+    public static func reconnecting(languageCode: String) -> String {
+        text(zhHans: "正在重新连接…", en: "Reconnecting…", languageCode: languageCode)
     }
 }
 
@@ -318,13 +321,14 @@ public struct AirTTYRoute: Codable, Hashable, Sendable, Equatable {
 
     /// 指定语言代码下的无障碍朗读文案。
     public func accessibilityLabel(languageCode: String? = nil) -> String {
-        let isZh = AirTTYRouteL10n.isChinese(languageCode)
         let routeLabel = kind.displayName(languageCode: languageCode)
         let latencyLabel: String
         if rttMs >= 0 {
-            latencyLabel = isZh ? "延迟 \(rttMs) 毫秒" : "latency \(rttMs) ms"
+            latencyLabel = AirTTYRouteL10n.text(
+                zhHans: "延迟 \(rttMs) 毫秒", en: "latency \(rttMs) ms", languageCode: languageCode
+            )
         } else {
-            latencyLabel = isZh ? "延迟未知" : "latency unknown"
+            latencyLabel = AirTTYRouteL10n.text(zhHans: "延迟未知", en: "latency unknown", languageCode: languageCode)
         }
         let bypassLabel: String
         if bypassTUN {
@@ -340,7 +344,7 @@ public struct AirTTYRoute: Codable, Hashable, Sendable, Equatable {
                 languageCode: languageCode
             )
         }
-        let separator = isZh ? "，" : ", "
+        let separator = AirTTYRouteL10n.text(zhHans: "，", en: ", ", languageCode: languageCode)
         return [routeLabel, latencyLabel, bypassLabel].joined(separator: separator)
     }
 

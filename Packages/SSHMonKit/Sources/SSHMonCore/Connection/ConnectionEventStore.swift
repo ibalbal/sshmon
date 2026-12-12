@@ -3,6 +3,9 @@ import Foundation
 public struct AirTTYSessionSnapshot: Sendable, Equatable {
     public var route: AirTTYRoute?
     public var state: AirTTYSessionState
+    /// Local order in this event stream, independent of remote clocks and state changes.
+    public fileprivate(set) var routeSequence: UInt64 = 0
+    public fileprivate(set) var reconnectingSince: Date?
 
     public init(route: AirTTYRoute? = nil, state: AirTTYSessionState) {
         self.route = route
@@ -37,7 +40,7 @@ public struct ConnectionEventState: Sendable, Equatable {
         self.promptRequests = promptRequests
     }
 
-    fileprivate mutating func apply(_ payload: AirTTYSSEEventPayload) {
+    fileprivate mutating func apply(_ payload: AirTTYSSEEventPayload, routeSequence: inout UInt64) {
         switch payload {
         case .prompt(let prompt):
             removePromptNotices(for: prompt.sessionID)
@@ -45,7 +48,9 @@ public struct ConnectionEventState: Sendable, Equatable {
         case .promptClosed(let closed):
             prompts.removeValue(forKey: closed.promptID)
         case .route(let event):
+            routeSequence += 1
             sessions[event.sessionID, default: .init(state: .connecting)].route = event.route
+            sessions[event.sessionID]?.routeSequence = routeSequence
         case .state(let event):
             let phase = event.state
             if phase == .connected || phase == .failed || phase == .closed {
@@ -56,7 +61,10 @@ public struct ConnectionEventState: Sendable, Equatable {
                let previous = sessions[event.sessionID]?.state, previous.phase == .failed || previous.phase == .closed {
                 state.error = previous.error
             }
-            sessions[event.sessionID, default: .init(state: .connecting)].state = state
+            var session = sessions[event.sessionID] ?? .init(state: .connecting)
+            session.state = state
+            session.reconnectingSince = phase == .reconnecting ? (session.reconnectingSince ?? .now) : nil
+            sessions[event.sessionID] = session
         case .daemonStatus(let event):
             daemonStatusRevision = event.revision
         case .snapshot, .snapshotEnd:
@@ -105,6 +113,7 @@ public actor ConnectionEventStore {
     private var sessionsMissingFromSnapshot: Set<String> = []
     private var sftpWaiters: [UUID: SFTPWaiter] = [:]
     private var revision: UInt64 = 0
+    private var routeSequence: UInt64 = 0
     private let http: AirTTYConnectionHTTP?
     private let sleep: @Sendable (Duration) async throws -> Void
     private var retryDelay = initialRetryDelay
@@ -274,7 +283,7 @@ public actor ConnectionEventStore {
                 guard incoming.epoch == epoch, incoming.sequence == 0 else {
                     throw AirTTYConnectionHTTP.protocolError("Invalid SSE snapshot entry")
                 }
-                pending?.state.apply(event.payload)
+                pending?.state.apply(event.payload, routeSequence: &routeSequence)
                 return
             }
             guard let cursor, cursor.epoch == incoming.epoch else {
@@ -306,7 +315,7 @@ public actor ConnectionEventStore {
         if case .state(let event) = payload {
             sessionsMissingFromSnapshot.remove(event.sessionID)
         }
-        state.apply(payload)
+        state.apply(payload, routeSequence: &routeSequence)
         replace(with: state)
     }
 

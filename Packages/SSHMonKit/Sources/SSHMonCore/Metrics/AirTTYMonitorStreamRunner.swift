@@ -29,7 +29,7 @@ public actor AirTTYMonitorStreamRunner {
         requestContext: AirTTYConnectionRequestContext,
         onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
         onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
-        onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
+        onSessionSnapshot: @escaping @Sendable (AirTTYSessionSnapshot?) async -> Void,
         onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) async -> Void
     ) async throws {
         guard case .idle = state else { throw SSHError.alreadyRunning }
@@ -52,13 +52,12 @@ public actor AirTTYMonitorStreamRunner {
                     try await handle.setDetailActive(detailActive)
                 }
                 await onOpen(target)
-                await onRoute(handle.route)
                 try await withThrowingTaskGroup(of: Void.self) { group in
                     let routes = await service.events.session(handle.sessionID)
                     group.addTask {
                         var previous: AirTTYSessionSnapshot?
                         for await session in routes {
-                            if let route = session?.route, route != previous?.route { await onRoute(route) }
+                            await onSessionSnapshot(session)
                             if let state = session?.state, state != previous?.state { await onSessionState(state) }
                             previous = session
                         }

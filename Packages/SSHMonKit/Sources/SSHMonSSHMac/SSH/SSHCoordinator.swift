@@ -35,13 +35,13 @@ public actor SSHCoordinator {
         requestContext: AirTTYConnectionRequestContext,
         onOpen: @escaping @Sendable (AirTTYTarget) async -> Void,
         onSessionState: @escaping @Sendable (AirTTYSessionState) async -> Void,
-        onRoute: @escaping @Sendable (AirTTYRoute) async -> Void,
+        onSessionSnapshot: @escaping @Sendable (AirTTYSessionSnapshot?) async -> Void,
         onSnapshot: @escaping @Sendable (LinuxMetricsSnapshot) async -> Void
     ) async throws {
         let target = try configuration.connectionTarget(peerNodeID: peerNodeID)
         try await monitorRunner.run(
             target: target, interactive: interactive, requestContext: requestContext, onOpen: onOpen, onSessionState: onSessionState,
-            onRoute: onRoute, onSnapshot: onSnapshot
+            onSessionSnapshot: onSessionSnapshot, onSnapshot: onSnapshot
         )
     }
 
