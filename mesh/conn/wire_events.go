@@ -14,12 +14,13 @@ const (
 	SSEEventPromptClosed SSEEventType = "promptClosed"
 	SSEEventSnapshot     SSEEventType = "snapshot"
 	SSEEventSnapshotEnd  SSEEventType = "snapshotEnd"
+	SSEEventDaemonStatus SSEEventType = "daemonStatus"
 )
 
 // Valid reports whether t is a connection SSE event type.
 func (t SSEEventType) Valid() bool {
 	switch t {
-	case SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd:
+	case SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd, SSEEventDaemonStatus:
 		return true
 	default:
 		return false
@@ -43,6 +44,11 @@ func (t *SSEEventType) UnmarshalJSON(data []byte) error {
 // SnapshotBoundary is the shared SSE payload for snapshot and snapshotEnd.
 type SnapshotBoundary struct {
 	Epoch string `json:"epoch"`
+}
+
+// DaemonStatusEvent invalidates /v1/status. The revision is scoped to the event epoch.
+type DaemonStatusEvent struct {
+	Revision uint64 `json:"revision"`
 }
 
 // SessionState identifies the lifecycle state emitted in SSE `state` events.

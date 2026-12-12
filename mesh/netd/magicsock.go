@@ -275,14 +275,15 @@ type discoWorkItem struct {
 }
 
 type peerDirectState struct {
-	bestAddr   *net.UDPAddr
-	bestTier   int
-	lastPong   time.Time
-	rttNano    int64
-	pinnedAux  *auxSocket
-	waiters    []chan *net.UDPAddr
-	sentNonces map[[12]byte]int64 // nonce -> sent unix nano
-	nonceOrder [][12]byte         // insertion order for age/oldest pruning
+	bestAddr     *net.UDPAddr
+	bestTier     int
+	lastPong     time.Time
+	rttNano      int64
+	pinnedAux    *auxSocket
+	waiters      []chan *net.UDPAddr
+	sentNonces   map[[12]byte]int64 // nonce -> sent unix nano
+	statusExpiry *time.Timer
+	nonceOrder   [][12]byte // insertion order for age/oldest pruning
 }
 
 type wssRelaySession struct {
@@ -327,14 +328,16 @@ type DirectReadyHook func(nodeID string, addr *net.UDPAddr, rtt time.Duration)
 // MagicSock multiplexes RFC 5389 STUN, signed SMDC Disco hole-punching (including Birthday-Paradox aux sockets),
 // direct QUIC UDP packets, and encrypted WebSocket Relay datagrams onto a single net.PacketConn for quic.Transport.
 type MagicSock struct {
-	udpConn   *net.UDPConn
-	udp6Conn  *net.UDPConn
-	selfIDMu  sync.RWMutex
-	selfID    string
-	pubKey    ed25519.PublicKey
-	privKey   ed25519.PrivateKey
-	lookupKey PeerKeyLookup
-	onDirect  DirectReadyHook
+	udpConn         *net.UDPConn
+	udp6Conn        *net.UDPConn
+	selfIDMu        sync.RWMutex
+	selfID          string
+	pubKey          ed25519.PublicKey
+	privKey         ed25519.PrivateKey
+	lookupKey       PeerKeyLookup
+	onDirect        DirectReadyHook
+	statusChanged   func()
+	relayStatusWake chan struct{}
 
 	incomingCh chan rxPacket
 	discoCh    chan discoWorkItem
@@ -403,86 +406,6 @@ type MagicSock struct {
 	bypassGuard6     bypass.UDPGuard
 	closedCh         chan struct{}
 	closeOnce        sync.Once
-}
-
-func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook) (*MagicSock, error) {
-	// Bind native AF_INET (udp4) first so IPv4 LAN/STUN packets never traverse IPv4-mapped AF_INET6 [::]
-	// routes (which can fail with EHOSTUNREACH on macOS when FakeIP/TUN proxies manipulate IPv6 routing).
-	var udpConn, udp6Conn *net.UDPConn
-	var dualStackFallback bool
-	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: udpPort})
-	if err == nil {
-		boundPort := udpPort
-		if ua, ok := udpConn.LocalAddr().(*net.UDPAddr); ok && ua.Port > 0 {
-			boundPort = ua.Port
-		}
-		if c6, err6 := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: boundPort}); err6 == nil {
-			udp6Conn = c6
-		} else if udpPort == 0 {
-			if c6, err6 := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: 0}); err6 == nil {
-				udp6Conn = c6
-			}
-		}
-	} else {
-		udpConn, err = net.ListenUDP("udp", &net.UDPAddr{Port: udpPort})
-		if err != nil {
-			return nil, fmt.Errorf("listen udp port %d: %w", udpPort, err)
-		}
-		dualStackFallback = true
-	}
-	sockopt.ApplyInteractiveUDP(udpConn)
-	sockopt.ApplyInteractiveUDP(udp6Conn)
-	_ = udpConn.SetReadBuffer(4 * 1024 * 1024)
-	_ = udpConn.SetWriteBuffer(4 * 1024 * 1024)
-	if udp6Conn != nil {
-		_ = udp6Conn.SetReadBuffer(4 * 1024 * 1024)
-		_ = udp6Conn.SetWriteBuffer(4 * 1024 * 1024)
-	}
-
-	m := &MagicSock{
-		udpConn:          udpConn,
-		udp6Conn:         udp6Conn,
-		udpConnDualStack: dualStackFallback,
-		udpConnIPv4Only:  !dualStackFallback,
-		selfID:           selfNodeID,
-		pubKey:           pub,
-		privKey:          priv,
-		lookupKey:        lookup,
-		onDirect:         onDirect,
-		incomingCh:       make(chan rxPacket, 2048),
-		discoCh:          make(chan discoWorkItem, discoQueueSize),
-		pendingSTUN:      make(map[[12]byte]chan netip.AddrPort),
-		peers:            make(map[string]*peerDirectState),
-		liveAuxConns:     make(map[*auxSocket]int),
-		relayWakeCh:      make(chan struct{}, 1),
-		relayTxCh:        make(chan []byte, relayTxQueueSize),
-		deadlineWake:     make(chan struct{}, 1),
-		keepalivePeriod:  defaultKeepalivePeriod,
-		closedCh:         make(chan struct{}),
-	}
-	m.boundIfIdx4.Store(-1)
-	m.boundIfIdx6.Store(-1)
-	m.relayDialer = &websocket.Dialer{
-		HandshakeTimeout: 8 * time.Second,
-		ReadBufferSize:   32 * 1024,
-		WriteBufferSize:  32 * 1024,
-		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: m.bypassTUN.Load()})
-			return c, err
-		},
-	}
-
-	for i := 0; i < discoWorkerCount; i++ {
-		go m.discoWorkerLoop()
-	}
-	go m.readUDPLoop(udpConn, nil)
-	if udp6Conn != nil {
-		go m.readUDPLoop(udp6Conn, nil)
-	}
-	go m.keepaliveLoop()
-	go m.relayMaintainLoop()
-	go m.bypassRefreshLoop()
-	return m, nil
 }
 
 func (m *MagicSock) SetRelayAuthProvider(fn RelayAuthProvider) {
@@ -559,6 +482,7 @@ func (m *MagicSock) RefreshBypassTUNBinding() {
 		}
 	}
 
+	changed := false
 	m.bypassBindMu.Lock()
 	if !m.bypassTUN.Load() {
 		ifIdx4, ifIdx6 = 0, 0
@@ -577,16 +501,21 @@ func (m *MagicSock) RefreshBypassTUNBinding() {
 	if !m.udpConnDualStack {
 		if prev := m.boundIfIdx4.Swap(int64(ifIdx4)); prev != int64(ifIdx4) {
 			bypass.SetUDPConnBoundInterface(m.udpConn, false, ifIdx4)
+			changed = max(prev, 0) != int64(ifIdx4)
 		}
 	}
 	if m.udp6Conn != nil {
 		if prev := m.boundIfIdx6.Swap(int64(ifIdx6)); prev != int64(ifIdx6) {
 			bypass.SetUDPConnBoundInterface(m.udp6Conn, true, ifIdx6)
+			changed = changed || max(prev, 0) != int64(ifIdx6)
 		}
 	}
 	m.bypassGuard4.OnBindStateChanged(ifIdx4 > 0)
 	m.bypassGuard6.OnBindStateChanged(ifIdx6 > 0)
 	m.bypassBindMu.Unlock()
+	if changed {
+		m.notifyStatusChange()
+	}
 }
 
 func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
@@ -607,6 +536,7 @@ func (m *MagicSock) tripBypassGuard(isV6 bool, reason string) {
 		}
 	}
 	m.bypassBindMu.Unlock()
+	m.notifyStatusChange()
 	// Trigger an immediate UDP relay re-register over normal OS routing so UDP 3480 recovers promptly.
 	go m.sendUDPRelayRegister()
 }
@@ -751,6 +681,9 @@ func (m *MagicSock) Close() error {
 		var auxToClose []*auxSocket
 		m.peerMu.Lock()
 		for _, ps := range m.peers {
+			if ps.statusExpiry != nil {
+				ps.statusExpiry.Stop()
+			}
 			if ps.pinnedAux != nil {
 				auxToClose = append(auxToClose, ps.pinnedAux)
 				ps.pinnedAux = nil
@@ -1843,7 +1776,7 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 	var notifyWaiters []chan *net.UDPAddr
 	var chosenAddr *net.UDPAddr
 	var chosenRTT time.Duration
-	var bestUpdated bool
+	var bestUpdated, unverifiedAddrChanged bool
 	var rtt time.Duration
 	var releasedAux *auxSocket
 
@@ -1894,6 +1827,7 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 	} else {
 		if ps.bestAddr == nil || ps.lastPong.IsZero() || now.Sub(ps.lastPong) > 10*time.Second {
 			if aux == nil || ps.pinnedAux == nil {
+				unverifiedAddrChanged = !ps.lastPong.IsZero() && now.Sub(ps.lastPong) <= directPathFreshDuration && !udpAddrEqual(ps.bestAddr, addr)
 				ps.bestAddr = addr
 				ps.bestTier = newTier
 			}
@@ -1902,8 +1836,14 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			needReversePing = true
 		}
 	}
+	if bestUpdated {
+		m.armDirectStatusExpiry(ps)
+	}
 	m.peerMu.Unlock()
 
+	if unverifiedAddrChanged {
+		m.notifyStatusChange()
+	}
 	if releasedAux != nil {
 		releasedAux.release()
 	}
@@ -1916,8 +1856,12 @@ func (m *MagicSock) recordLearnedAddr(peerID string, addr *net.UDPAddr, aux *aux
 			}
 			close(w)
 		}
-		if bestUpdated && m.onDirect != nil {
-			go m.onDirect(peerID, chosenAddr, chosenRTT)
+		if bestUpdated {
+			if m.onDirect != nil {
+				go m.onDirect(peerID, chosenAddr, chosenRTT)
+			} else {
+				m.notifyStatusChange()
+			}
 		}
 	}
 	return needReversePing
@@ -2022,8 +1966,14 @@ func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.U
 // InvalidatePeerDirect clears a peer's cached direct UDP address when a direct QUIC dial fails.
 func (m *MagicSock) InvalidatePeerDirect(peerID string) {
 	var releasedAux *auxSocket
+	var statusChanged bool
 	m.peerMu.Lock()
 	if ps, ok := m.peers[peerID]; ok {
+		statusChanged = ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) <= directPathFreshDuration
+		if ps.statusExpiry != nil {
+			ps.statusExpiry.Stop()
+			ps.statusExpiry = nil
+		}
 		if ps.pinnedAux != nil {
 			releasedAux = ps.pinnedAux
 			ps.pinnedAux = nil
@@ -2034,6 +1984,9 @@ func (m *MagicSock) InvalidatePeerDirect(peerID string) {
 	m.peerMu.Unlock()
 	if releasedAux != nil {
 		releasedAux.release()
+	}
+	if statusChanged {
+		m.notifyStatusChange()
 	}
 }
 
@@ -2518,27 +2471,7 @@ func (m *MagicSock) clearUDPRelay() {
 	m.clearUDPRelayLocked()
 	m.udpRelayMu.Unlock()
 	m.regionCfgMu.Unlock()
-}
-
-// IsUDPRelayActive reports whether stateless UDP relay is configured and acknowledged a PONG recently.
-func (m *MagicSock) IsUDPRelayActive() bool {
-	nowNs := time.Now().UnixNano()
-	cutoff := nowNs - int64(udpRelayFreshWindow)
-
-	m.udpRelayMu.RLock()
-	for _, r := range m.udpRelayRegions {
-		if r.hasToken && r.udpAddr != nil && atomic.LoadInt64(&r.lastPongNs) >= cutoff {
-			m.udpRelayMu.RUnlock()
-			return true
-		}
-	}
-	configured := m.udpRelayAddr != nil && m.udpRelayHasToken
-	m.udpRelayMu.RUnlock()
-	if !configured {
-		return false
-	}
-	last := m.lastUDPRelayPongNs.Load()
-	return last >= cutoff
+	m.signalRelayStatus()
 }
 
 func (m *MagicSock) sendUDPRelayRegister() {
@@ -2688,6 +2621,7 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 		}
 		if prev := m.lastUDPRelayPongNs.Load(); prev == 0 || nowNs-prev >= livenessCoalesceNs || nowNs < prev {
 			m.lastUDPRelayPongNs.Store(nowNs)
+			m.signalRelayStatus()
 		}
 		if m.relayConnected.Load() {
 			lastChk := m.lastIdleWSSCheckNs.Load()
@@ -2797,6 +2731,7 @@ func (m *MagicSock) handleUDPRelayPacket(src *net.UDPAddr, pkt []byte) {
 			return
 		}
 		m.lastUDPRelayPongNs.Store(nowNs)
+		m.signalRelayStatus()
 		if len(confirms) > 0 {
 			selfID := m.getSelfNodeID()
 			for _, c := range confirms {

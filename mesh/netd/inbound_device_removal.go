@@ -2,6 +2,7 @@ package netd
 
 import (
 	"crypto/ed25519"
+	"reflect"
 
 	"sshmon/mesh/proto"
 )
@@ -116,15 +117,18 @@ func (d *Daemon) applyDirectoryPeers(nodes []proto.NodeInfo, keepPending bool) {
 	var pinnedSnap map[string]string
 	d.stateMu.Lock()
 	present := make(map[string]bool, len(nodes))
-	pinnedChanged := false
+	pinnedChanged, statusChanged := false, false
 	for _, node := range nodes {
 		if node.ID == "" || node.ID == selfID {
 			continue
 		}
 		present[node.ID] = true
+		previous, known := d.peers[node.ID]
+		conflict := d.peerKeyConflict[node.ID]
 		if d.applyTOFUAndStorePeerLocked(node) {
 			pinnedChanged = true
 		}
+		statusChanged = statusChanged || !known || conflict != d.peerKeyConflict[node.ID] || !reflect.DeepEqual(previous, d.peers[node.ID])
 	}
 	removals := d.removeAbsentPeersLocked(present, keepPending)
 	if pinnedChanged {
@@ -138,6 +142,9 @@ func (d *Daemon) applyDirectoryPeers(nodes []proto.NodeInfo, keepPending bool) {
 	}
 	d.stateMu.Unlock()
 	d.applyPeerRemovals(removals)
+	if statusChanged || len(removals) != 0 {
+		d.publishDaemonStatusChange()
+	}
 	if len(removals) > 0 && !keepPending {
 		d.ticketRefreshMu.Lock()
 		for _, removal := range removals {
@@ -152,12 +159,7 @@ func (d *Daemon) applyDirectoryPeers(nodes []proto.NodeInfo, keepPending bool) {
 }
 
 func (d *Daemon) applySignalPeerSnapshot(env proto.SignalEnvelope) {
-	d.stateMu.Lock()
-	srvURL := d.session.ServerURL
-	if len(env.RelayRegions) > 0 {
-		d.relayRegions = append([]proto.RelayRegion(nil), env.RelayRegions...)
-	}
-	d.stateMu.Unlock()
+	srvURL, _ := d.updateStatusRelayRegions(env.RelayRegions)
 	if d.magicsock != nil && ((env.UDPRelayPort > 0 && env.UDPRelayToken != "") || len(env.RelayRegions) > 0) {
 		d.magicsock.ConfigureRelayRegionsAsync(srvURL, env.UDPRelayPort, env.UDPRelayToken, env.RelayRegions)
 	}

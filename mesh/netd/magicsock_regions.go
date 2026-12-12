@@ -203,20 +203,6 @@ func (m *MagicSock) resolveDualStackUDPRelayAddrCtx(ctx context.Context, host st
 	return canonicalizeUDPAddr(ua), nil
 }
 
-// SetHomeRelayCallback registers an async listener notified whenever latency probing selects a new lowest-RTT HomeRelayID.
-func (m *MagicSock) SetHomeRelayCallback(fn func(regionID string, rtt time.Duration)) {
-	m.udpRelayMu.Lock()
-	m.onHomeRelayChanged = fn
-	m.udpRelayMu.Unlock()
-}
-
-// HomeRelayID returns the node's currently selected lowest-RTT relay region identifier.
-func (m *MagicSock) HomeRelayID() string {
-	m.udpRelayMu.RLock()
-	defer m.udpRelayMu.RUnlock()
-	return m.homeRelayID
-}
-
 // SetPeerHomeRelay records a peer's advertised HomeRelayID for peer-assisted SMUR relay routing.
 func (m *MagicSock) SetPeerHomeRelay(peerID, regionID string) {
 	peerID = strings.TrimSpace(peerID)
@@ -434,6 +420,7 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 		}
 		m.udpRelayMu.Unlock()
 		m.regionCfgMu.Unlock()
+		m.signalRelayStatus()
 		return
 	}
 
@@ -511,6 +498,7 @@ func (m *MagicSock) configureRelayRegionsWithContext(ctx context.Context, seq ui
 	}
 	m.udpRelayMu.Unlock()
 	m.regionCfgMu.Unlock()
+	m.signalRelayStatus()
 
 	m.sendUDPRelayRegister()
 }

@@ -68,6 +68,9 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 		return nil, err
 	}
 	resumed := opts.Resume != nil
+	if !resumed && s.hooks.LocalPTYCreated != nil {
+		s.hooks.LocalPTYCreated()
+	}
 	if err := st.ctx.Err(); err != nil {
 		if !resumed {
 			host.TerminateIfMatch(session.ID(), session)

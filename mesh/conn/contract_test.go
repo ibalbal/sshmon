@@ -234,6 +234,18 @@ func TestAirTTYContractGoldens(t *testing.T) {
 	}
 }
 
+func TestAirTTYDaemonStatusContract(t *testing.T) {
+	const fixture = "q51/daemon-status-event.json"
+	golden := airttyDecodeGolden[conn.DaemonStatusEvent](t, fixture)
+	wire, err := json.Marshal(golden)
+	airttyMustf(t, err == nil, "marshal daemon status event: %v", err)
+	airttyMustf(t, reflect.DeepEqual(airttySemanticJSON(t, wire), airttySemanticJSON(t, airttyReadGolden(t, fixture))), "daemon status fixture differs: %s", wire)
+	airttyExpectUnknownField(t, []byte(`{"revision":42,"status":{}}`), new(conn.DaemonStatusEvent))
+	var kind conn.SSEEventType
+	err = json.Unmarshal([]byte(`"daemonStatus"`), &kind)
+	airttyMustf(t, err == nil && kind == conn.SSEEventDaemonStatus, "decode daemon status event type: %s, %v", kind, err)
+}
+
 func TestAirTTYRejectsInvalidBypassOverride(t *testing.T) {
 	for _, tok := range []string{`"always"`, `"true"`, `"auto"`, `"ON"`, `"invalid"`, `true`, `123`, `null`, `{}`} {
 		airttyExpectErr(t, `{"bypassOverride":`+tok+`}`, new(conn.Target))

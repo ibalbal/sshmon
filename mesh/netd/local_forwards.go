@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -66,9 +65,12 @@ func (f *managedLocalForward) status(d *Daemon) proto.LocalForwardStatus {
 
 	var route *proto.RouteInfo
 	if d != nil {
-		route = d.PeerRouteInfo(f.peerNodeID, lt)
+		route = d.localForwardRoute(f.peerNodeID, lt, f.createdAt)
 	} else {
 		route = minimalPeerRouteInfo(f.peerNodeID, lt)
+		if route != nil {
+			route.ObservedAt = f.createdAt
+		}
 	}
 
 	return proto.LocalForwardStatus{
@@ -118,6 +120,9 @@ func (m *MeshForwardManager) CloseAll() {
 	for _, f := range list {
 		f.stop()
 	}
+	if len(list) != 0 {
+		m.daemon.publishDaemonStatusChange()
+	}
 }
 
 func (m *MeshForwardManager) CloseByPeer(peerNodeID string) {
@@ -135,6 +140,9 @@ func (m *MeshForwardManager) CloseByPeer(peerNodeID string) {
 	m.mu.Unlock()
 	for _, f := range list {
 		f.stop()
+	}
+	if len(list) != 0 {
+		m.daemon.publishDaemonStatusChange()
 	}
 }
 
@@ -237,6 +245,7 @@ func (m *MeshForwardManager) start(ctx context.Context, peerNodeID string, remot
 		conns:      make(map[uint64]io.Closer),
 	}
 	m.forwards[fid] = fwd
+	m.daemon.publishDaemonStatusChange()
 
 	go m.acceptLoop(fwd)
 	return fwd.status(m.daemon), nil
@@ -271,6 +280,7 @@ func (m *MeshForwardManager) Stop(id string, localPort int) error {
 		return errors.New("local forward not found")
 	}
 	target.stop()
+	m.daemon.publishDaemonStatusChange()
 	return nil
 }
 
@@ -289,7 +299,13 @@ func (m *MeshForwardManager) acceptLoop(fwd *managedLocalForward) {
 
 func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localConn *net.TCPConn) {
 	fwd.activeConns.Add(1)
-	defer fwd.activeConns.Add(-1)
+	m.daemon.publishDaemonStatusChange()
+	defer func() {
+		fwd.activeConns.Add(-1)
+		if fwd.ctx.Err() == nil {
+			m.daemon.publishDaemonStatusChange()
+		}
+	}()
 
 	fwd.connsMu.Lock()
 	if fwd.ctx.Err() != nil {
@@ -315,8 +331,12 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 	})
 	if err != nil {
 		fwd.metaMu.Lock()
+		changed := fwd.lastError != err.Error()
 		fwd.lastError = err.Error()
 		fwd.metaMu.Unlock()
+		if changed && fwd.ctx.Err() == nil {
+			m.daemon.publishDaemonStatusChange()
+		}
 		return
 	}
 	defer qstream.Close()
@@ -327,9 +347,13 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 	defer stopStream()
 
 	fwd.metaMu.Lock()
+	changed := fwd.lastLinkType != resp.LinkType || fwd.lastError != ""
 	fwd.lastLinkType = resp.LinkType
 	fwd.lastError = ""
 	fwd.metaMu.Unlock()
+	if changed && fwd.ctx.Err() == nil {
+		m.daemon.publishDaemonStatusChange()
+	}
 
 	done := make(chan struct{}, 2)
 	go func() {
@@ -345,6 +369,7 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 					return
 				}
 				fwd.bytesTX.Add(int64(n))
+				m.daemon.publishDaemonStatusChange()
 			}
 			if rerr != nil {
 				_ = qstream.CloseWrite()
@@ -366,6 +391,7 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 					return
 				}
 				fwd.bytesRX.Add(int64(n))
+				m.daemon.publishDaemonStatusChange()
 			}
 			if rerr != nil {
 				_ = localConn.CloseWrite()
@@ -405,75 +431,4 @@ func (d *Daemon) ListLocalForwards(peerNodeID string) []proto.LocalForwardStatus
 		return []proto.LocalForwardStatus{}
 	}
 	return d.forwardManager.List(peerNodeID)
-}
-
-func (d *Daemon) handleControlForwards(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
-		return
-	}
-	peerID := strings.TrimSpace(r.URL.Query().Get("peer"))
-	writeControlJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"forwards": d.ListLocalForwards(peerID),
-	})
-}
-
-func (d *Daemon) handleControlForwardStart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
-		return
-	}
-	var req struct {
-		PeerNodeID string `json:"peerNodeId"`
-		PeerID     string `json:"peerId"`
-		RemotePort int    `json:"remotePort"`
-		LocalPort  int    `json:"localPort"`
-	}
-	if err := decodeControlBody(r, &req); err != nil {
-		writeControlError(w, http.StatusBadRequest, err)
-		return
-	}
-	peerID := strings.TrimSpace(req.PeerNodeID)
-	if peerID == "" {
-		peerID = strings.TrimSpace(req.PeerID)
-	}
-	fwd, err := d.StartLocalForward(peerID, req.RemotePort, req.LocalPort)
-	if err != nil {
-		writeControlError(w, http.StatusBadRequest, err)
-		return
-	}
-	writeControlJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"forward":  fwd,
-		"forwards": d.ListLocalForwards(""),
-	})
-}
-
-func (d *Daemon) handleControlForwardStop(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeControlError(w, http.StatusMethodNotAllowed, errors.New("method not allowed"))
-		return
-	}
-	var req struct {
-		ID        string `json:"id"`
-		ForwardID string `json:"forwardId"`
-		LocalPort int    `json:"localPort"`
-	}
-	if err := decodeControlBody(r, &req); err != nil {
-		writeControlError(w, http.StatusBadRequest, err)
-		return
-	}
-	fid := strings.TrimSpace(req.ID)
-	if fid == "" {
-		fid = strings.TrimSpace(req.ForwardID)
-	}
-	if err := d.StopLocalForward(fid, req.LocalPort); err != nil {
-		writeControlError(w, http.StatusNotFound, err)
-		return
-	}
-	writeControlJSON(w, http.StatusOK, map[string]any{
-		"ok":       true,
-		"forwards": d.ListLocalForwards(""),
-	})
 }

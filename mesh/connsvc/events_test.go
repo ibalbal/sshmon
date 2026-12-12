@@ -75,6 +75,39 @@ func TestSSEReplaysAfterLastEventID(t *testing.T) {
 	}
 }
 
+func TestSSEDaemonStatusGoldenAndReplay(t *testing.T) {
+	const fixture = "q51/daemon-status-event.json"
+	svc, server := newEventTestServer(t)
+	first := openEventTestStream(t, server)
+	svc.PublishDaemonStatus()
+	var status conn.DaemonStatusEvent
+	got := first.next(t)
+	decodeEvent(t, got.data, &status)
+	if got.kind != conn.SSEEventDaemonStatus || status.Revision != 1 {
+		t.Fatalf("first daemon status invalidation = %+v, revision %d", got, status.Revision)
+	}
+	lastID := first.cursor
+	first.close()
+
+	var golden conn.DaemonStatusEvent
+	decodeEvent(t, eventGolden(t, fixture), &golden)
+	for revision := status.Revision + 1; revision <= golden.Revision; revision++ {
+		svc.PublishDaemonStatus()
+	}
+	resumed := openEventStreamWithCursor(t, server, lastID)
+	for revision := status.Revision + 1; revision <= golden.Revision; revision++ {
+		next := resumed.next(t)
+		var replay conn.DaemonStatusEvent
+		decodeEvent(t, next.data, &replay)
+		if next.kind != conn.SSEEventDaemonStatus || replay.Revision != revision || next.id != lastID.seq+revision-status.Revision {
+			t.Fatalf("daemon status replay = %+v, revision %d, want %d", next, replay.Revision, revision)
+		}
+		if revision == golden.Revision {
+			assertSSEGolden(t, next, conn.SSEEventDaemonStatus, fixture, new(conn.DaemonStatusEvent))
+		}
+	}
+}
+
 func TestSSESameEpochResponseHeaderWithoutReplay(t *testing.T) {
 	svc, server := newEventTestServer(t)
 	first := openEventTestStream(t, server)

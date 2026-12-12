@@ -437,6 +437,7 @@ func (d *Daemon) onVerifiedLANBeacon(peerID string, quicAddr *net.UDPAddr) {
 		d.stateMu.Unlock()
 		return
 	}
+	wasOnline := peer.Online
 	hasEP := false
 	for _, ep := range peer.Endpoints {
 		if ep.Addr == epStr {
@@ -452,6 +453,9 @@ func (d *Daemon) onVerifiedLANBeacon(peerID string, quicAddr *net.UDPAddr) {
 	}
 	d.peers[peerID] = peer
 	d.stateMu.Unlock()
+	if !hasEP || !wasOnline {
+		d.publishDaemonStatusChange()
+	}
 
 	// Fire an immediate signed SMDC Disco PING directly to the verified LAN address so
 	// VerifiedUDPAddr resolves in <5ms (1x LAN RTT) even with sshmon-server completely offline!

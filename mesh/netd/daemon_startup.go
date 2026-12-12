@@ -160,7 +160,7 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 		signalMetricsWakeCh: make(chan struct{}, 1),
 	}
 	if d.agentHookAllowed() {
-		d.ptyManager = ptyhost.NewHost()
+		d.ptyManager = ptyhost.NewHost(ptyhost.WithStarter(d.startStatusObservedPTY))
 	}
 	d.forwardManager = newMeshForwardManager(d)
 	d.httpTransport = &http.Transport{
@@ -189,7 +189,7 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 }
 
 func (d *Daemon) startMeshTransport() error {
-	ms, err := NewMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady)
+	ms, err := newMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange)
 	if err != nil {
 		return err
 	}
@@ -197,6 +197,7 @@ func (d *Daemon) startMeshTransport() error {
 	ms.SetHomeRelayCallback(d.onHomeRelayChanged)
 	d.magicsock = ms
 	d.portMapper = NewPortMapper(ms.UDPPort(), d.netPrefs.EnablePortMap)
+	d.portMapper.statusChanged = d.publishDaemonStatusChange
 
 	// Discover initial local interface candidates and LAN subnets immediately (with accurate dual IPv4/IPv6 ports)
 	cands, subnets, hasIPv6 := DiscoverLocalInterfacesDualPort(ms.UDPPort(), ms.UDP6Port())
@@ -235,7 +236,7 @@ func (d *Daemon) startConnectionService() error {
 	executable, _ := os.Executable()
 	hooks := ConnServiceHooks(func() (*Daemon, error) { return d, nil }, connsvc.Hooks{
 		StateDir: d.cfg.StateDir, Caps: platformCaps(), PTYHost: d.ptyManager,
-		LocalPTYCaller: d.connLocalPTYCaller, Executable: executable, ControlSocket: d.cfg.ControlSocket,
+		LocalPTYCaller: d.connLocalPTYCaller, LocalPTYCreated: d.noteActivePTYCount, Executable: executable, ControlSocket: d.cfg.ControlSocket,
 		RefreshMeshNetwork: d.RefreshMeshNetwork,
 	})
 	svc, err := connsvc.New(hooks)

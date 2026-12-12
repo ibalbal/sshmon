@@ -36,7 +36,7 @@ func (d *Daemon) IsWSSRelayConnected() bool {
 // Hibernate suspends background /ws/signal, WSS /relay, SMUR registration, LAN multicast, UPnP port-mapping,
 // and idle QUIC keepalives while keeping persisted credentials, TOFU peer keys, and remote 12h PTY sessions intact.
 func (d *Daemon) Hibernate() proto.DaemonStatus {
-	d.hibernated.Store(true)
+	changed := !d.hibernated.Swap(true)
 	d.stopSignalLoop()
 
 	if d.lanDiscoverer != nil {
@@ -57,6 +57,9 @@ func (d *Daemon) Hibernate() proto.DaemonStatus {
 		entry.closeGracefully()
 	}
 
+	if changed || len(closingConns) != 0 {
+		d.publishDaemonStatusChange()
+	}
 	return d.BuildStatus()
 }
 
@@ -94,6 +97,7 @@ func (d *Daemon) WakeOnDemand(ctx context.Context) proto.DaemonStatus {
 			d.refreshNATProbeAndBroadcast(wCtx)
 		}()
 	}
+	d.publishDaemonStatusChange()
 	return d.BuildStatus()
 }
 

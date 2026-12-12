@@ -31,17 +31,18 @@ type eventSubscriber struct {
 }
 
 type eventHub struct {
-	mu          sync.Mutex
-	closed      bool
-	epoch       string
-	boundary    []byte
-	lastID      uint64
-	replay      [conn.SSEReplayCapacity]serviceEvent
-	prompts     map[string]serviceEvent
-	sessions    map[string]sessionEvents
-	subscribers map[*eventSubscriber]struct{}
-	stopPrompt  func()
-	stopSession func()
+	mu                   sync.Mutex
+	closed               bool
+	epoch                string
+	boundary             []byte
+	lastID               uint64
+	daemonStatusRevision uint64
+	replay               [conn.SSEReplayCapacity]serviceEvent
+	prompts              map[string]serviceEvent
+	sessions             map[string]sessionEvents
+	subscribers          map[*eventSubscriber]struct{}
+	stopPrompt           func()
+	stopSession          func()
 }
 
 func newEventHub(broker *conn.Broker, lifecycle *conn.SessionLifecycle) *eventHub {
@@ -96,6 +97,23 @@ func (h *eventHub) publish(kind conn.SSEEventType, promptID, sessionID string, p
 	if h.closed {
 		return
 	}
+	h.publishLocked(kind, data, promptID, sessionID, sessionClosed)
+}
+
+// PublishDaemonStatus records a host status invalidation on the shared SSE stream.
+func (s *Service) PublishDaemonStatus() {
+	h := s.events
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	h.daemonStatusRevision++
+	data, _ := json.Marshal(conn.DaemonStatusEvent{Revision: h.daemonStatusRevision})
+	h.publishLocked(conn.SSEEventDaemonStatus, data, "", "", false)
+}
+
+func (h *eventHub) publishLocked(kind conn.SSEEventType, data []byte, promptID, sessionID string, sessionClosed bool) {
 	h.lastID++
 	ev := serviceEvent{id: h.lastID, kind: kind, data: data}
 	h.replay[h.ringIndex(ev.id)] = ev

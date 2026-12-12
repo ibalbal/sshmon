@@ -20,7 +20,7 @@
 | 1 | `POST /v1/conn/plan` | — | `Target` → `RoutePlan` | `200` | `400` / `405` | `plan.request.json`, `plan.response.json` |
 | 2 | `POST /v1/conn/ticket` | — | `TicketRequest`（`kind`: `pty\|exec\|monitor\|sftp`）→ `TicketResponse` | `200` | `400` / `405` | `ticket.{pty,exec,monitor,sftp}.request.json`, `ticket.response.json` |
 | 3 | `GET /v1/conn/stream/{kind}` | path: `kind`；query: `ticket` | 无请求体 → 升级双向流 | `101` | `400` / `405` / `502` | `stream.request.json`, `stream.{exec,pty,monitor}.route.json` |
-| 4 | `GET /v1/conn/events` | header: `Last-Event-ID`（可选） | 无请求体 → SSE 事件流 | `200` | `405` | `events.request.json`, `events.{prompt,route,state}.json`、`q38/events.{snapshot,snapshotEnd}.json` |
+| 4 | `GET /v1/conn/events` | header: `Last-Event-ID`（可选） | 无请求体 → SSE 事件流 | `200` | `405` | `events.request.json`, `events.{prompt,route,state}.json`、`q38/events.{snapshot,snapshotEnd}.json`、`q51/daemon-status-event.json` |
 | 5 | `POST /v1/conn/prompts/{id}` | path: `id`（权威） | `PromptRespondRequest` → 空响应体 | `204` | `400` / `405` / `409` | `prompts.request.json`, `prompts.response.json` |
 | 6a | `GET /v1/conn/trust` | — | 无请求体 → `[]TrustEntry` | `200` | `405` | `trust.get.request.json`, `trust.get.response.json` |
 | 6b | `POST /v1/conn/trust` | — | `TrustAcceptRequest` → 空响应体 | `204` | `400` / `405` / `409` | `trust.post.request.json`, `trust.post.response.json` |
@@ -187,7 +187,7 @@ SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），�
 
 ---
 
-## 4. SSE 事件流格式（裁定 9、11、13，§10 Q38）
+## 4. SSE 事件流格式（裁定 9、11、13，§10 Q38、Q51）
 
 - **端点**：`GET /v1/conn/events`
 - **响应头**：`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache`
@@ -195,7 +195,7 @@ SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），�
 
 ```text
 id: <epoch>:<seq>
-event: snapshot|prompt|promptClosed|route|state|snapshotEnd
+event: snapshot|prompt|promptClosed|route|state|snapshotEnd|daemonStatus
 data: <单行 UTF-8 JSON>
 
 ```
@@ -211,6 +211,8 @@ data: <单行 UTF-8 JSON>
 2. **`promptClosed`**（`PromptClosedEvent`）：`{"promptId":"...","sessionId":"...","reason":"answered|timedOut|cancelled"}`（§8 Q3）。
 3. **`route`**（`RouteEvent`）：`{"sessionId":"...","route":<RouteInfo>}`。链路切换时立即推送，并每 **10 s**（`RouteRTTRefreshInterval`）刷新推送一次 `rttMs`（取代已删除的 `/v1/ssh/rtt`）。
 4. **`state`**（`StateEvent`）：`{"sessionId":"...","state":"connecting|connected|reconnecting|failed|closed","error"?:<APIError>,"attempt"?:int,"retryInSeconds"?:int,"exitCode"?:int}`。
+
+5. **`daemonStatus`**（`DaemonStatusEvent`，Q51）：`{"revision":42}`。同一个 epoch 内，`revision` 是单调递增的 uint64。事件带有普通事件 ID，支持按游标补发。客户端收到事件或连接进入 `.up` 后读取一次守护进程状态。事件数据只含版本号。
 
 PTY、exec 和 monitor 只用流内终态解释结束原因。SSE `state` 继续供会话观察者使用。SFTP 按 §3.6 从 SSE 获取终态。
 

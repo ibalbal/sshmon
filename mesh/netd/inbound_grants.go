@@ -3,6 +3,7 @@ package netd
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"time"
 
@@ -209,13 +210,18 @@ func (d *Daemon) revokeGrantOrShareAt(grantID, shareID string, revokedAt, expire
 	)
 	if grantID != "" {
 		d.stateMu.Lock()
+		changed := false
 		for id, peer := range d.peers {
 			if peer.IsSharedWithMe && peer.GrantID == grantID {
 				delete(d.peers, id)
+				changed = true
 				d.removePeerKeyIndexLocked(id)
 			}
 		}
 		d.stateMu.Unlock()
+		if changed {
+			d.publishDaemonStatusChange()
+		}
 	}
 	return count
 }
@@ -331,9 +337,13 @@ func (d *Daemon) refreshSharesDirectory(ctx context.Context) error {
 		d.stateMu.Unlock()
 		return nil
 	}
+	changed := !reflect.DeepEqual(d.myShares, snapshot.Created) || !reflect.DeepEqual(d.receivedGrants, snapshot.GrantsReceived)
 	d.myShares = snapshot.Created
 	d.receivedGrants = snapshot.GrantsReceived
 	d.stateMu.Unlock()
+	if changed {
+		d.publishDaemonStatusChange()
+	}
 	// Report a revocation before scheduling timers for records that also have
 	// an elapsed expiry.
 	d.reconcileShareRevocations(selfID, snapshot.GrantsGiven, snapshot.Created)

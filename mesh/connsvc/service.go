@@ -42,6 +42,7 @@ type Hooks struct {
 	StopLocalForward       func(id string, localPort int) error
 	ListLocalForwards      func(peerID string) []proto.LocalForwardStatus
 	LocalPTYCaller         func() (ptyhost.Caller, error)
+	LocalPTYCreated        func()
 	PTYHost                *ptyhost.Host
 	Executable             string
 	ControlSocket          string

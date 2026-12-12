@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -169,6 +170,25 @@ func (d *Daemon) peerRouteInfo(pid string, fallbackLink proto.LinkType, snap pee
 	return info
 }
 
+// localForwardRoute gives the status endpoint a stable observation timestamp.
+// Repeated reads of an unchanged route must return the same status.
+func (d *Daemon) localForwardRoute(peerID string, fallbackLink proto.LinkType, createdAt time.Time) *proto.RouteInfo {
+	snap := d.snapshotPeerRoute(peerID)
+	route := d.peerRouteInfo(peerID, fallbackLink, snap)
+	if route == nil {
+		return nil
+	}
+	at := createdAt
+	if snap.metaRTTUpdatedAt.After(at) {
+		at = snap.metaRTTUpdatedAt
+	}
+	if snap.verifiedPongAt.After(at) {
+		at = snap.verifiedPongAt
+	}
+	route.ObservedAt = at.UTC()
+	return route
+}
+
 func selectDirectRTTMillis(snap peerRouteSnapshot, remoteUDP *net.UDPAddr, remoteStr string) int64 {
 	rttMs := snap.metaRTT
 	if !snap.hasVerifiedUDP || snap.verifiedRTT <= 0 {
@@ -241,6 +261,7 @@ func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferen
 		return d.BuildStatus(), err
 	}
 	d.stateMu.Lock()
+	changed := !reflect.DeepEqual(d.netPrefs, prefs)
 	d.netPrefs = prefs
 	serverURL := d.session.ServerURL
 	d.stateMu.Unlock()
@@ -257,6 +278,9 @@ func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferen
 		} else {
 			go d.refreshNATProbeAndBroadcast(d.ctx)
 		}
+	}
+	if changed {
+		d.publishDaemonStatusChange()
 	}
 	return d.BuildStatus(), nil
 }
