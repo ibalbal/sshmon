@@ -1,0 +1,51 @@
+--- fixed/http_internal_darwin_test.go
++++ timed/http_internal_darwin_test.go
+@@ -57,6 +57,7 @@
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
++	launch := time.Now()
+ 	if err := cmd.Start(); err != nil {
+ 		t.Fatal(err)
+ 	}
+@@ -65,10 +66,12 @@
+ 	// stdio. Only the half-close exchange should consume the five seconds.
+ 	// Early exit also closes stderr, so always reap and check the helper.
+ 	diagnostics, readErr := io.ReadAll(stderr)
++	ready := time.Since(launch)
+ 	doneProcess := make(chan struct{})
+ 	watchdog := time.AfterFunc(5*time.Second, cancel)
+ 	err = cmd.Wait()
+ 	watchdog.Stop()
++	t.Logf("launch to stderr EOF=%v, then Wait=%v, stdout bytes=%d", ready, time.Since(launch)-ready, stdout.Len())
+ 	close(doneProcess)
+ 	if readErr != nil || err != nil || stdout.String() != "after half-close through "+addr+": payload" {
+ 		t.Fatalf("helper response = %q, error = %v, context = %v, stderr = %q (read error = %v)",
+--- timed/http_internal_darwin_test.go
++++ no-eof/http_internal_darwin_test.go
+@@ -7,7 +7,6 @@
+ 	"os"
+ 	"os/exec"
+ 	"strconv"
+-	"strings"
+ 	"testing"
+ 	"time"
+ 
+@@ -50,7 +49,16 @@
+ 	cmd := exec.CommandContext(ctx, s.hooks.Executable, "direct-dial", "ignored", "22")
+ 	cmd.Env = append(os.Environ(), "AIRTTY_HELPER_TOKEN="+token, "AIRTTY_CONTROL_SOCKET="+s.hooks.ControlSocket,
+ 		"AIRTTY_CONTROL_PID="+strconv.Itoa(os.Getpid()))
+-	cmd.Stdin = strings.NewReader("payload")
++	r, w, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer r.Close()
++	defer w.Close()
++	if _, err := w.WriteString("payload"); err != nil {
++		t.Fatal(err)
++	}
++	cmd.Stdin = r
+ 	var stdout bytes.Buffer
+ 	cmd.Stdout = &stdout
+ 	stderr, err := cmd.StderrPipe()

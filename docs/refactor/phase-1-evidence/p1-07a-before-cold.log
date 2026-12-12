@@ -1,0 +1,60 @@
+case-1
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.60s)
+FAIL
+case-10
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.62s)
+FAIL
+case-11
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.88s)
+FAIL
+case-12
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.93s)
+FAIL
+case-2
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.90s)
+FAIL
+case-3
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.47s)
+FAIL
+case-4
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.75s)
+FAIL
+case-5
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.83s)
+FAIL
+case-6
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.67s)
+FAIL
+case-7
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.93s)
+FAIL
+case-8
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.70s)
+FAIL
+case-9
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (9.87s)
+FAIL

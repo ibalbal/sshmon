@@ -1,0 +1,48 @@
+case-1
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (12.24s)
+PASS
+case-10
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (11.76s)
+PASS
+case-11
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (10.03s)
+PASS
+case-12
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (11.52s)
+PASS
+case-2
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (9.63s)
+PASS
+case-3
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (9.39s)
+PASS
+case-4
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (11.28s)
+PASS
+case-5
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (10.67s)
+PASS
+case-6
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (12.00s)
+PASS
+case-7
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (10.41s)
+PASS
+case-8
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (11.01s)
+PASS
+case-9
+=== RUN   TestOpenSSHInternalDialNativeProxy
+--- PASS: TestOpenSSHInternalDialNativeProxy (12.48s)
+PASS

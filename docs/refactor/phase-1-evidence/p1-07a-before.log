@@ -1,0 +1,5 @@
++ go test -run TestOpenSSHInternalDialNativeProxy -count=200 ./connsvc/
+Sat Dec 12 05:19:05 UTC 2026
+ok  	sshmon/mesh/connsvc	6.924s
+exit=0
+Sat Dec 12 05:19:13 UTC 2026

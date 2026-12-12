@@ -1,0 +1,60 @@
+case-1
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=9.686600209s, then Wait=9.529ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (15.29s)
+PASS
+case-10
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=10.980658084s, then Wait=10.36325ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (16.76s)
+PASS
+case-11
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=12.039694792s, then Wait=9.935416ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (17.96s)
+PASS
+case-12
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=10.2809875s, then Wait=11.299917ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (16.02s)
+PASS
+case-2
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=14.569109667s, then Wait=9.481416ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (20.58s)
+PASS
+case-3
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=13.821090791s, then Wait=9.893792ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (19.77s)
+PASS
+case-4
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=10.636504625s, then Wait=10.373ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (16.39s)
+PASS
+case-5
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=11.751361083s, then Wait=8.787042ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (17.64s)
+PASS
+case-6
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=12.376416875s, then Wait=10.22375ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (18.31s)
+PASS
+case-7
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=12.764459958s, then Wait=10.124625ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (18.70s)
+PASS
+case-8
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=14.219005875s, then Wait=10.308875ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (20.21s)
+PASS
+case-9
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:74: launch to stderr EOF=13.221300667s, then Wait=9.047667ms, stdout bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (19.16s)
+PASS

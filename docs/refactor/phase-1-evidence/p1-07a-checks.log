@@ -1,0 +1,7 @@
++ ./scripts/check-unwired-hooks.sh
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+exit=0
++ gofmt -l mesh/connsvc/http_internal_darwin_test.go
+exit=0
++ git diff --check
+exit=0

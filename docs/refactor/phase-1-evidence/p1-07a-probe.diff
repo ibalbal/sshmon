@@ -1,0 +1,102 @@
+--- a/mesh/connsvc/http_internal_darwin_test.go
++++ b/mesh/connsvc/http_internal_darwin_test.go
+@@ -1,11 +1,14 @@
+ package connsvc
+ 
+ import (
++	"bytes"
+ 	"context"
++	"fmt"
+ 	"os"
+ 	"os/exec"
+ 	"strconv"
+ 	"strings"
++	"sync"
+ 	"testing"
+ 	"time"
+ 
+@@ -37,6 +40,7 @@
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
++	start := time.Now()
+ 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+ 	defer cancel()
+ 	inv, grant, err := s.prepareOpenSSH(ctx, active.session, openssh.Script, "")
+@@ -49,7 +53,26 @@
+ 	cmd.Env = append(os.Environ(), "AIRTTY_HELPER_TOKEN="+token, "AIRTTY_CONTROL_SOCKET="+s.hooks.ControlSocket,
+ 		"AIRTTY_CONTROL_PID="+strconv.Itoa(os.Getpid()))
+ 	cmd.Stdin = strings.NewReader("payload")
+-	stdout, err := cmd.Output()
++	cmd.Env = append(cmd.Env, "GODEBUG=inittrace=1")
++	diag := &initLog{start: start}
++	cmd.Stderr = diag
++	var output bytes.Buffer
++	cmd.Stdout = &output
++	kill := cmd.Cancel
++	cmd.Cancel = func() error {
++		at := time.Since(start)
++		e := kill()
++		fmt.Printf("Cancel at %v: %v, Kill=%v\n", at, ctx.Err(), e)
++		return e
++	}
++	launch := time.Since(start)
++	if err := cmd.Start(); err != nil {
++		t.Fatal(err)
++	}
++	started := time.Since(start)
++	err = cmd.Wait()
++	stdout := output.Bytes()
++	fmt.Printf("launch=%v Start_returned=%v first_stderr=%v Wait=%v ctx=%v bytes=%d\n", launch, started, diag.first, time.Since(start), ctx.Err(), len(stdout))
+ 	if err != nil || string(stdout) != "after half-close through "+addr+": payload" {
+ 		t.Fatalf("helper response = %q, error = %v", stdout, err)
+ 	}
+@@ -67,3 +90,14 @@
+ 	s.closeSession(ticket.SessionID)
+ 	assertHelperHTTPRejected(t, s, token)
+ }
++
++type initLog struct {
++	start time.Time
++	once  sync.Once
++	first time.Duration
++}
++
++func (w *initLog) Write(p []byte) (int, error) {
++	w.once.Do(func() { w.first = time.Since(w.start) })
++	return len(p), nil
++}
+--- a/mesh/connsvc/openssh_integration_test.go
++++ b/mesh/connsvc/openssh_integration_test.go
+@@ -3,7 +3,9 @@
+ package connsvc
+ 
+ import (
++	"fmt"
+ 	"net"
++	"net/http"
+ 	"net/http/httptest"
+ 	"os"
+ 	"os/exec"
+@@ -11,6 +13,7 @@
+ 	"strconv"
+ 	"sync"
+ 	"testing"
++	"time"
+ 
+ 	"golang.org/x/crypto/ssh"
+ 
+@@ -75,7 +78,12 @@
+ 		_ = listener.Close()
+ 		t.Fatal(err)
+ 	}
+-	server := httptest.NewUnstartedServer(s.Handler())
++	start := time.Now()
++	h := s.Handler()
++	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		fmt.Printf("request=%s since_server_start=%v\n", r.URL.Path, time.Since(start))
++		h.ServeHTTP(w, r)
++	}))
+ 	_ = server.Listener.Close()
+ 	server.Listener = listener
+ 	server.Start()

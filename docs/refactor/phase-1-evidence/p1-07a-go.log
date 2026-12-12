@@ -1,0 +1,40 @@
++ cd mesh && go vet ./... && go test ./...
+Sat Dec 12 05:24:38 UTC 2026
+ok  	sshmon/mesh	5.341s
+ok  	sshmon/mesh/agent	10.269s
+ok  	sshmon/mesh/agent/adapters	1.510s
+ok  	sshmon/mesh/agent/adapters/agy	4.301s
+ok  	sshmon/mesh/agent/adapters/claude	1.779s
+ok  	sshmon/mesh/agent/adapters/codex	3.923s
+ok  	sshmon/mesh/agent/adapters/gemini	4.677s
+ok  	sshmon/mesh/agent/adapters/opencode	4.182s
+ok  	sshmon/mesh/agent/transport	1.377s
+ok  	sshmon/mesh/aiops	2.359s
+ok  	sshmon/mesh/autopilot	2.956s
+ok  	sshmon/mesh/cmd/airtty	3.594s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	4.448s
+ok  	sshmon/mesh/conn	8.296s
+ok  	sshmon/mesh/conn/bypass	4.763s
+ok  	sshmon/mesh/conn/sockopt	4.229s
+ok  	sshmon/mesh/connectors	3.852s
+ok  	sshmon/mesh/connsvc	17.900s
+ok  	sshmon/mesh/connsvc/openssh	3.758s
+ok  	sshmon/mesh/diff	4.764s
+ok  	sshmon/mesh/dispatch	4.295s
+ok  	sshmon/mesh/frame	3.764s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	3.325s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	4.945s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	54.550s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.406s
+ok  	sshmon/mesh/proto	3.839s
+ok  	sshmon/mesh/ptyhost	4.317s
+ok  	sshmon/mesh/sandbox	3.047s
+ok  	sshmon/mesh/server	6.842s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	4.876s
+ok  	sshmon/mesh/worktree	5.145s
+exit=0
+Sat Dec 12 05:25:43 UTC 2026

@@ -1,0 +1,49 @@
+case-1
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=4.222002s
+launch=289.167µs Start_returned=1.726ms first_stderr=4.211431292s Wait=4.233084459s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (7.14s)
+PASS
+case-2
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=4.760525875s
+launch=394.416µs Start_returned=1.759416ms first_stderr=4.748555291s Wait=4.770941458s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (7.73s)
+PASS
+case-3
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=3.771367s
+launch=3.889667ms Start_returned=5.176167ms first_stderr=3.7625945s Wait=3.78644875s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (6.69s)
+PASS
+case-4
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=3.990919416s
+launch=3.725708ms Start_returned=5.337125ms first_stderr=3.979483292s Wait=4.005405125s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (6.91s)
+PASS
+case-5
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=3.511180792s
+launch=543.791µs Start_returned=2.745416ms first_stderr=3.504844083s Wait=3.523572s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (6.41s)
+PASS
+case-6
+=== RUN   TestOpenSSHInternalDialNativeProxy
+Cancel at 5.002056958s: context deadline exceeded, Kill=<nil>
+launch=292.917µs Start_returned=1.408792ms first_stderr=0s Wait=5.002268958s ctx=context deadline exceeded bytes=0
+    http_internal_darwin_test.go:77: helper response = "", error = signal: killed
+--- FAIL: TestOpenSSHInternalDialNativeProxy (8.02s)
+FAIL
+case-7
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=4.565706708s
+launch=286.084µs Start_returned=1.494125ms first_stderr=4.552168542s Wait=4.579697875s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (7.50s)
+PASS
+case-8
+=== RUN   TestOpenSSHInternalDialNativeProxy
+request=/v1/conn/internal/dial since_server_start=4.94935225s
+launch=314.375µs Start_returned=1.48225ms first_stderr=4.942995958s Wait=4.96017825s ctx=<nil> bytes=49
+--- PASS: TestOpenSSHInternalDialNativeProxy (7.95s)
+PASS

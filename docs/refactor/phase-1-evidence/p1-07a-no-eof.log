@@ -1,0 +1,9 @@
++ /Users/y/data/ios/sshmon/mesh/../.build/p1-07a-diag/no-eof.test -test.v -test.run ^TestOpenSSHInternalDialNativeProxy$
+Sat Dec 12 05:23:21 UTC 2026
+=== RUN   TestOpenSSHInternalDialNativeProxy
+    http_internal_darwin_test.go:82: launch to stderr EOF=354.929583ms, then Wait=5.002784458s, stdout bytes=0
+    http_internal_darwin_test.go:85: helper response = "", error = signal: killed, context = context canceled, stderr = "" (read error = <nil>)
+--- FAIL: TestOpenSSHInternalDialNativeProxy (7.29s)
+FAIL
+exit=1
+Sat Dec 12 05:23:29 UTC 2026

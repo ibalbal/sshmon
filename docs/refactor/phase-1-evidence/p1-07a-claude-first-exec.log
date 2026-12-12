@@ -1,0 +1,6 @@
+# Claude 2026-12-12: first exec of a freshly built netd binary on an idle machine (macOS 26, Darwin 25.6.0)
+# go build -o netd1 ./netd/cmd/sshmon-netd   (19,915,570 bytes); cp netd1 fresh1; cp netd1 fresh2
+# /usr/bin/time -p <bin> --help
+real 0.62  fresh1   (first exec of a new file)
+real 0.00  fresh1   (second exec, same file)
+real 0.47  fresh2   (first exec of another new copy)
