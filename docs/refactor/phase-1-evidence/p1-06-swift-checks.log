@@ -1,0 +1,31 @@
+Swift 6 strict concurrency, separate from linking and running the hosted tests.
+Working directory: repository root. Shell: zsh.
+Build products: SSHMonCore + SSHMonShared, SwiftTerm, SSHMonPersistence in .build/p1-06-verify/core-{mac,ios}. Additional macOS modules from swift test in .build/p1-06-verify/spm-sshmonkit.
+export P106="$PWD/.build/p1-06-verify" EVIDENCE="$PWD/docs/refactor/phase-1-evidence/p1-06"
+export PATH="$P106/bin:$PATH" GOCACHE="$P106/go-cache" GOTMPDIR="$P106/tmp"
+xcrun swiftc -swift-version 6 -strict-concurrency=complete -disable-sandbox -parse-as-library -D DEBUG -target arm64-apple-ios17.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" -module-cache-path "$P106/swift-ios-cache" -I Config/CBridge/SSHMonMobileCore -I "$P106/core-ios/Build/Products/Debug-iphonesimulator" -module-name SSHMonIOS -typecheck App/iOS/**/*.swift App/Shared/**/*.swift
+iOS compiler exit 0
+
+export P106="$PWD/.build/p1-06-verify" EVIDENCE="$PWD/docs/refactor/phase-1-evidence/p1-06"
+export PATH="$P106/bin:$PATH" GOCACHE="$P106/go-cache" GOTMPDIR="$P106/tmp"
+typeset -a opts
+opts=(-swift-version 6 -strict-concurrency=complete -disable-sandbox -parse-as-library -enable-testing -D DEBUG -target arm64-apple-macosx15.0 -sdk "$(xcrun --sdk macosx --show-sdk-path)" -module-cache-path "$P106/swift-mac-cache" -I Config/CBridge/SSHMonMobileCore -I "$P106/spm-sshmonkit/arm64-apple-macosx/debug/Modules" -I "$P106/core-mac/Build/Products/Debug" -I "$P106")
+xcrun swiftc "${opts[@]}" -module-name SSHMonApp -emit-module -emit-module-path "$P106/SSHMonApp.swiftmodule" App/macOS/**/*.swift App/Shared/{ConnectionPrompts,InProcess}/**/*.swift > "$P106/mac-source.log" 2>&1 && xcrun swiftc "${opts[@]}" -module-name SSHMonAppTests -typecheck App/Tests/SSHMonAppTests/**/*.swift > "$P106/mac-test-source.log" 2>&1
+macOS App module exit 0. First standalone test invocation could not find XCTest. Added the Xcode platform framework path:
+dev="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
+xcrun swiftc "${opts[@]}" -F "$dev/Library/Frameworks" -I "$dev/usr/lib" -module-name SSHMonAppTests -typecheck App/Tests/SSHMonAppTests/**/*.swift > "$P106/mac-test-source.log" 2>&1
+macOS tests compiler exit 0
+App/macOS/MonitorPanels/Panels/MultiHostStripController.swift:47:99: warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 45 |                 if let global { NSEvent.removeMonitor(global) }
+ 46 |             }
+ 47 |             if Thread.isMainThread { removeMainItems() } else { DispatchQueue.main.async(execute: removeMainItems) }
+    |                                                                                                   `- warning: converting non-Sendable function value to '@MainActor @Sendable @convention(block) () -> Void' may introduce data races
+ 48 |         }
+ 49 |     }
+App/Tests/SSHMonAppTests/TerminalPerformanceBaselineBench+Metrics.swift:121:13: warning: '@preconcurrency' on conformance to 'MTKViewDelegate' has no effect
+119 |
+120 | @MainActor
+121 | final class MetalDrawCounterProxy: NSObject, @preconcurrency MTKViewDelegate {
+    |             `- warning: '@preconcurrency' on conformance to 'MTKViewDelegate' has no effect
+122 |     weak var target: MTKViewDelegate?
+123 |     private(set) var drawTimestamps: [CFTimeInterval] = []

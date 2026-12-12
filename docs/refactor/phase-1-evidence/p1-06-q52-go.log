@@ -1,0 +1,56 @@
+=== RUN   TestEvaluateCompat
+--- PASS: TestEvaluateCompat (0.00s)
+=== RUN   TestEvaluateHandshake
+--- PASS: TestEvaluateHandshake (0.00s)
+=== RUN   TestCanonicalEventKindsAndEnums
+--- PASS: TestCanonicalEventKindsAndEnums (0.00s)
+=== RUN   TestAgentEventAndApprovalValidation
+--- PASS: TestAgentEventAndApprovalValidation (0.00s)
+=== RUN   TestApprovalDecisionValidation
+--- PASS: TestApprovalDecisionValidation (0.00s)
+=== RUN   TestRedactPreview
+=== RUN   TestRedactPreview/bearer_and_basic_headers
+=== RUN   TestRedactPreview/api_key_prefixes
+=== RUN   TestRedactPreview/password_and_secret_key-value
+=== RUN   TestRedactPreview/prefixed_env_secret_keys
+=== RUN   TestRedactPreview/url_userinfo_credentials_and_token-only_url
+=== RUN   TestRedactPreview/slash-bearing_aws_secret_access_key
+=== RUN   TestRedactPreview/jwt_and_pem_block
+=== RUN   TestRedactPreview/long_high-entropy_secret_scrubbed
+=== RUN   TestRedactPreview/ordinary_path_and_git_sha_preserved
+=== RUN   TestRedactPreview/control_chars_and_ansi_escapes_stripped
+--- PASS: TestRedactPreview (0.00s)
+    --- PASS: TestRedactPreview/bearer_and_basic_headers (0.00s)
+    --- PASS: TestRedactPreview/api_key_prefixes (0.00s)
+    --- PASS: TestRedactPreview/password_and_secret_key-value (0.00s)
+    --- PASS: TestRedactPreview/prefixed_env_secret_keys (0.00s)
+    --- PASS: TestRedactPreview/url_userinfo_credentials_and_token-only_url (0.00s)
+    --- PASS: TestRedactPreview/slash-bearing_aws_secret_access_key (0.00s)
+    --- PASS: TestRedactPreview/jwt_and_pem_block (0.00s)
+    --- PASS: TestRedactPreview/long_high-entropy_secret_scrubbed (0.00s)
+    --- PASS: TestRedactPreview/ordinary_path_and_git_sha_preserved (0.00s)
+    --- PASS: TestRedactPreview/control_chars_and_ansi_escapes_stripped (0.00s)
+=== RUN   TestTwoLayerIsolationNoVendorFields
+--- PASS: TestTwoLayerIsolationNoVendorFields (0.00s)
+=== RUN   TestBrandConstantsInvariants
+--- PASS: TestBrandConstantsInvariants (0.00s)
+=== RUN   TestHashMachineID_DomainSeparationAndNormalization
+--- PASS: TestHashMachineID_DomainSeparationAndNormalization (0.00s)
+=== RUN   TestNormalizeMachineIDHashAndDeterministicNodeID
+--- PASS: TestNormalizeMachineIDHashAndDeterministicNodeID (0.00s)
+=== RUN   TestGrantTicketSignAndVerify
+--- PASS: TestGrantTicketSignAndVerify (0.01s)
+=== RUN   TestSubnetPolicy
+--- PASS: TestSubnetPolicy (0.00s)
+=== RUN   TestEpochMillisAndSignalMetricsCompact
+--- PASS: TestEpochMillisAndSignalMetricsCompact (0.00s)
+=== RUN   TestHostSSHPolicySigningBackwardCompatAndAntiTamper
+--- PASS: TestHostSSHPolicySigningBackwardCompatAndAntiTamper (0.00s)
+=== RUN   TestLocalForwardPolicySigningAndDualACL
+--- PASS: TestLocalForwardPolicySigningAndDualACL (0.00s)
+=== RUN   TestNodeSelfPolicyAllowReadOnlyTriageAgentDefaultAndSignature
+--- PASS: TestNodeSelfPolicyAllowReadOnlyTriageAgentDefaultAndSignature (0.00s)
+=== RUN   TestQ52DaemonStatusGolden
+--- PASS: TestQ52DaemonStatusGolden (0.00s)
+PASS
+ok  	sshmon/mesh/proto	0.482s

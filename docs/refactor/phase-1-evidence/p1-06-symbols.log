@@ -1,0 +1,13 @@
+$ git grep -n 'proto.LinkType\|proto.Link\(Direct\|Relay\|Disconnected\)' mesh
+0 matches (exit 1)
+$ git grep -w MeshLinkType -- '*.swift'
+0 matches (exit 1)
+$ git grep -w MeshLinkType -- '*.go'
+0 matches (exit 1)
+$ rg -n -w MeshLinkType App Packages/SSHMonKit mesh -g '*.swift' -g '*.go'
+0 matches (exit 1)
+$ rg -n 'proto.LinkType|proto.Link(Direct|Relay|Disconnected)' mesh -g '*.go'
+0 matches (exit 1)
+$ git grep -w MeshLinkType | cut -d/ -f1 | sort | uniq -c
+8 docs
+24 windows

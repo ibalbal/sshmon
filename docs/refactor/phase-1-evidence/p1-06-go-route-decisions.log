@@ -1,0 +1,94 @@
+=== RUN   TestPeerRouteStateClassificationAndCapabilities
+--- PASS: TestPeerRouteStateClassificationAndCapabilities (0.00s)
+=== RUN   TestPeerRouteInfoValidationAndDisconnectedNil
+--- PASS: TestPeerRouteInfoValidationAndDisconnectedNil (0.00s)
+=== RUN   TestPeerRouteKindDecisionTable
+=== RUN   TestPeerRouteKindDecisionTable/disconnected
+=== RUN   TestPeerRouteKindDecisionTable/no_connection
+=== RUN   TestPeerRouteKindDecisionTable/relay_with_private_address
+=== RUN   TestPeerRouteKindDecisionTable/direct_matching_LAN_endpoint
+=== RUN   TestPeerRouteKindDecisionTable/direct_different_port
+=== RUN   TestPeerRouteKindDecisionTable/direct_matching_STUN_endpoint
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_mapped_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/direct_public_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_global_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/direct_without_address
+--- PASS: TestPeerRouteKindDecisionTable (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/disconnected (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/no_connection (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/relay_with_private_address (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_matching_LAN_endpoint (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_different_port (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_matching_STUN_endpoint (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_mapped_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_public_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_global_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_without_address (0.00s)
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_sessionId
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_clientInstanceId
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess/whitespace_clientInstanceId
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_attachMode
+=== RUN   TestPeerPTYExistingAttachmentDoesNotCreateProcess/create_with_resume_offset
+--- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess (0.00s)
+    --- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_sessionId (0.00s)
+    --- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_clientInstanceId (0.00s)
+    --- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess/whitespace_clientInstanceId (0.00s)
+    --- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess/missing_attachMode (0.00s)
+    --- PASS: TestPeerPTYExistingAttachmentDoesNotCreateProcess/create_with_resume_offset (0.00s)
+=== RUN   TestDaemonStatusStateTransactions
+=== RUN   TestDaemonStatusStateTransactions/self_policy
+=== RUN   TestDaemonStatusStateTransactions/self_node_ID
+=== RUN   TestDaemonStatusStateTransactions/session
+=== RUN   TestDaemonStatusStateTransactions/session_user
+=== RUN   TestDaemonStatusStateTransactions/NAT
+=== RUN   TestDaemonStatusStateTransactions/home_relay
+=== RUN   TestDaemonStatusStateTransactions/relay_regions
+=== RUN   TestDaemonStatusStateTransactions/preferences
+=== RUN   TestDaemonStatusStateTransactions/peer_table
+=== RUN   TestDaemonStatusStateTransactions/peer
+=== RUN   TestDaemonStatusStateTransactions/key_conflict
+=== RUN   TestDaemonStatusStateTransactions/link_and_address
+=== RUN   TestDaemonStatusStateTransactions/RTT_and_observation_time
+=== RUN   TestDaemonStatusStateTransactions/peer_error
+=== RUN   TestDaemonStatusStateTransactions/created_shares
+=== RUN   TestDaemonStatusStateTransactions/received_grants
+=== RUN   TestDaemonStatusStateTransactions/peer_diagnostics_deletion
+=== RUN   TestDaemonStatusStateTransactions/peer_deletion
+=== RUN   TestDaemonStatusStateTransactions/one_event_for_several_changes
+=== RUN   TestDaemonStatusStateTransactions/private_state
+=== RUN   TestDaemonStatusStateTransactions/same_RTT_at_a_new_observed_time
+=== RUN   TestDaemonStatusStateTransactions/older_sample_cannot_overwrite_newer_measurement
+--- PASS: TestDaemonStatusStateTransactions (0.01s)
+    --- PASS: TestDaemonStatusStateTransactions/self_policy (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/self_node_ID (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/session (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/session_user (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/NAT (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/home_relay (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/relay_regions (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/preferences (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/peer_table (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/peer (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/key_conflict (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/link_and_address (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/RTT_and_observation_time (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/peer_error (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/created_shares (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/received_grants (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/peer_diagnostics_deletion (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/peer_deletion (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/one_event_for_several_changes (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/private_state (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/same_RTT_at_a_new_observed_time (0.00s)
+    --- PASS: TestDaemonStatusStateTransactions/older_sample_cannot_overwrite_newer_measurement (0.00s)
+=== RUN   TestDaemonStatusActiveConnection
+--- PASS: TestDaemonStatusActiveConnection (0.01s)
+=== RUN   TestDaemonStatusIncomingRouteLifetime
+--- PASS: TestDaemonStatusIncomingRouteLifetime (0.01s)
+PASS
+ok  	sshmon/mesh/netd	5.353s

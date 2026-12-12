@@ -1,0 +1,36 @@
+ok  	sshmon/mesh	8.171s
+ok  	sshmon/mesh/agent	14.917s
+ok  	sshmon/mesh/agent/adapters	2.122s
+ok  	sshmon/mesh/agent/adapters/agy	5.353s
+ok  	sshmon/mesh/agent/adapters/claude	1.680s
+ok  	sshmon/mesh/agent/adapters/codex	3.120s
+ok  	sshmon/mesh/agent/adapters/gemini	4.839s
+ok  	sshmon/mesh/agent/adapters/opencode	2.616s
+ok  	sshmon/mesh/agent/transport	5.881s
+ok  	sshmon/mesh/aiops	3.646s
+ok  	sshmon/mesh/autopilot	5.299s
+ok  	sshmon/mesh/cmd/airtty	6.655s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.207s
+ok  	sshmon/mesh/conn	12.200s
+ok  	sshmon/mesh/conn/bypass	6.628s
+ok  	sshmon/mesh/conn/sockopt	6.352s
+ok  	sshmon/mesh/connectors	6.314s
+ok  	sshmon/mesh/connsvc	18.621s
+ok  	sshmon/mesh/connsvc/openssh	5.520s
+ok  	sshmon/mesh/diff	7.035s
+ok  	sshmon/mesh/dispatch	6.459s
+ok  	sshmon/mesh/frame	5.743s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	5.237s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	7.173s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	54.188s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.975s
+ok  	sshmon/mesh/proto	4.785s
+ok  	sshmon/mesh/ptyhost	5.158s
+ok  	sshmon/mesh/sandbox	5.243s
+ok  	sshmon/mesh/server	8.734s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	6.612s
+ok  	sshmon/mesh/worktree	6.778s

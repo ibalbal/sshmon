@@ -1,0 +1,4 @@
+=== RUN   TestQ52DaemonStatusGolden
+--- PASS: TestQ52DaemonStatusGolden (0.00s)
+PASS
+ok  	sshmon/mesh/proto	0.916s

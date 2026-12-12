@@ -1,0 +1,32 @@
+Test Suite 'All tests' started at 2026-12-12 10:01:31.679.
+Test Suite 'ConnectionNetdIntegrationTests' started at 2026-12-12 10:02:01.329.
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' started.
+Real netd +3.75e-06 seconds: building loopback SSH fixture
+Real netd +0.402246625 seconds: loopback SSH fixture built; building netd
+Real netd +2.139610416 seconds: netd built; starting loopback SSH fixture
+Real netd +2.667376958 seconds: loopback SSH fixture ready; starting netd
+Real netd +3.04190075 seconds: netd ready
+Real netd +3.041970625 seconds: trust.accept started
+Real netd +3.043908625 seconds: trust.accept completed; plan started
+Real netd +3.044899958 seconds: plan completed; openPTY started
+Real netd +3.050934708 seconds: openPTY completed; awaiting first frame
+Real netd +3.051000083 seconds: first PTY frame
+Real netd +3.051456458 seconds: starting pty.write, SSE phase=Optional(SSHMonCore.AirTTYSessionPhase.connected), route present=true
+Real netd +3.051557666 seconds: pty.write returned
+Real netd +3.051732416 seconds: PTY reply
+Real netd +3.051872083 seconds: pty.close started
+Real netd +3.052049875 seconds: pty.close returned
+Real netd +3.05274275 seconds: closed SSE observed; openExec started
+Real netd +3.053908875 seconds: openExec completed
+Real netd +3.054073791 seconds: stdout finished; waitExit started
+Real netd +3.054148125 seconds: waitExit completed
+Real netd +3.054191625 seconds: invalid credentials openPTY started
+Real netd +3.05722125 seconds: invalid credentials openPTY threw authFailed
+Test Case '-[SSHMonCoreTests.ConnectionNetdIntegrationTests testPlanPTYRoundTripAndExecAgainstRealNetd]' passed (3.091 seconds).
+Test Suite 'ConnectionNetdIntegrationTests' passed at 2026-12-12 10:02:04.420.
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testQ52DaemonStatusAndLocalForwardGolden]' started.
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testQ52DaemonStatusAndLocalForwardGolden]' passed (0.003 seconds).
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+	 Executed 464 tests, with 1 test skipped and 0 failures (0 unexpected) in 73.166 (73.249) seconds
+Test Suite 'All tests' passed at 2026-12-12 10:02:44.929.
+	 Executed 464 tests, with 1 test skipped and 0 failures (0 unexpected) in 73.166 (73.250) seconds

@@ -1,0 +1,156 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'sshmonkit': failed storing manifest for 'sshmonkit' in cache: attempt to write a readonly database
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[105 / 230] SSHMonKit_SSHMonCore
+[108 / 230]
+[114 / 236] SSHMonTestSupport
+[122 / 236] SSHMonShared
+[136 / 279]
+[141 / 279]
+[144 / 279]
+[145 / 279] SSHMonTestSupportTests-product
+[149 / 315]
+[155 / 315]
+[158 / 315]
+[161 / 315]
+[167 / 315]
+[172 / 315]
+[173 / 315]
+[192 / 315]
+[195 / 315] SSHMonShared
+[205 / 317]
+[207 / 317]
+[210 / 331]
+[211 / 331] SSHMonCore
+[213 / 345]
+[216 / 345] SSHMonPersistence
+[222 / 345] SSHMonPersistence
+[232 / 345] SSHMonShared
+[238 / 345] SSHMonCore
+[245 / 345] SSHMonTestSupportTests-product
+[247 / 345] SSHMonPersistence
+[255 / 345] SSHMonTestSupportTests-product
+[261 / 345] SSHMonCore
+[266 / 345] SSHMonCore
+[271 / 346]
+[272 / 346] SSHMonShared
+[280 / 347]
+[284 / 348] SSHMonPersistenceTests-product
+[288 / 361] SSHMonSSHMac
+[289 / 368] SSHMonSharedTests-product
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[290 / 375] SSHMonCore
+[295 / 375] SSHMonSharedTests-product
+[309 / 375] SSHMonSharedTests-product
+[312 / 375] SSHMonSSHMac
+[321 / 375] SSHMonSharedTests-product
+[322 / 375] SSHMonSSHMac
+[325 / 375] SSHMonPersistenceTests-product
+[328 / 375] SSHMonPersistenceTests-product
+[331 / 375] SSHMonSharedTests-product
+[335 / 375] SSHMonSSHMac
+[335 / 375] SSHMonPersistenceTests-product
+[335 / 375] SSHMonCore
+[342 / 376] SSHMonCore-product
+[342 / 376] SSHMonSSHMac
+[349 / 377] SSHMonPersistenceTests-product
+[361 / 390] SSHMonSSHMacTests-product
+[364 / 403] SSHMonSSHMacTests-product
+[366 / 403] SSHMonCoreTests-product
+[368 / 403] SSHMonSSHMacTests-product
+[375 / 403] SSHMonSSHMacTests-product
+[377 / 403] SSHMonSSHMacTests-product
+[379 / 403] SSHMonSSHMacTests-product
+[380 / 403] SSHMonPersistenceTests-product
+[384 / 403] SSHMonSSHMacTests-product
+[386 / 403] SSHMonSSHMacTests-product
+[386 / 403] SSHMonCoreTests-product
+[388 / 403] SSHMonCoreTests-product
+[392 / 403] SSHMonSSHMacTests-product
+[397 / 403] SSHMonSSHMacTests-product
+[399 / 403] SSHMonSSHMacTests-product
+Build complete! (17.18秒)
+Test Suite 'Selected tests' started at 2026-12-12 09:33:21.603.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-12 09:33:21.604.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-12 09:33:21.604.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 09:33:21.604.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-12 09:33:21.671.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-12 09:33:21.672.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-12 09:33:21.672.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 09:33:21.672.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-12 09:33:21.725.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-12 09:33:21.726.
+Test Suite 'MeshCoreTests' started at 2026-12-12 09:33:21.726.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshDaemonStatusAndGoNullSlicesDecodeCleanly]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshDaemonStatusAndGoNullSlicesDecodeCleanly]' passed (0.006 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientOverUnixSocketSupportsJSONChunkedAndErrors]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientOverUnixSocketSupportsJSONChunkedAndErrors]' passed (0.003 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientReportSnapshotsAndCreateWatchTokenOverUnixSocket]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientReportSnapshotsAndCreateWatchTokenOverUnixSocket]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshShareLinkParserHandlesRawCodesAndDeepLinksSecurely]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshShareLinkParserHandlesRawCodesAndDeepLinksSecurely]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testOrphanSweeperPreservesMeshSocketDirectory]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testOrphanSweeperPreservesMeshSocketDirectory]' passed (0.002 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testServerDefinitionBackwardCompatibilityAndMeshValidationRules]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testServerDefinitionBackwardCompatibilityAndMeshValidationRules]' passed (0.001 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testSnapshotReportWireContractEncodingAndMetricSanitization]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testSnapshotReportWireContractEncodingAndMetricSanitization]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testSubnetRuleParsingPreservesPortListsAndSplitsCommaOrNewline]' started.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testSubnetRuleParsingPreservesPortListsAndSplitsCommaOrNewline]' passed (0.000 seconds).
+Test Suite 'MeshCoreTests' passed at 2026-12-12 09:33:21.742.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.015 (0.016) seconds
+Test Suite 'MeshNodeManagementIPCTests' started at 2026-12-12 09:33:21.742.
+Test Case '-[SSHMonSSHMacTests.MeshNodeManagementIPCTests testDeleteAndApproveNodeRequestJSONEncoding]' started.
+Test Case '-[SSHMonSSHMacTests.MeshNodeManagementIPCTests testDeleteAndApproveNodeRequestJSONEncoding]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshNodeManagementIPCTests testMeshIPCClientDeletePeerNodeAndApproveNodeDispatchOverSocket]' started.
+Test Case '-[SSHMonSSHMacTests.MeshNodeManagementIPCTests testMeshIPCClientDeletePeerNodeAndApproveNodeDispatchOverSocket]' passed (0.003 seconds).
+Test Suite 'MeshNodeManagementIPCTests' passed at 2026-12-12 09:33:21.745.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'MeshPeerStatusWireTests' started at 2026-12-12 09:33:21.745.
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testPingRequestWithOptionalCacheHints]' started.
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testPingRequestWithOptionalCacheHints]' passed (0.000 seconds).
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testQ52DaemonStatusAndLocalForwardGolden]' started.
+Test Case '-[SSHMonSSHMacTests.MeshPeerStatusWireTests testQ52DaemonStatusAndLocalForwardGolden]' passed (0.003 seconds).
+Test Suite 'MeshPeerStatusWireTests' passed at 2026-12-12 09:33:21.748.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.003 (0.003) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-12 09:33:21.748.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.021 (0.022) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 09:33:21.748.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 0.021 (0.023) seconds
+Test Suite 'Selected tests' started at 2026-12-12 09:33:21.814.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-12 09:33:21.815.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-12 09:33:21.815.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 09:33:21.815.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-12 09:33:21.884.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-12 09:33:21.885.
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-12 09:33:21.885.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 09:33:21.885.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
