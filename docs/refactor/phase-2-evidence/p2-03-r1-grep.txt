@@ -1,0 +1,13 @@
+$ git grep -n as? TerminalEventCollector Packages/SwiftTerm
+exit=1
+$ git grep -n try? Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint
+exit=1
+$ git grep -n --untracked as? TerminalEventCollector Packages/SwiftTerm
+exit=1
+$ git grep -n --untracked try? Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint
+exit=1
+$ git grep -n --untracked -F return Data() Packages/SwiftTerm/Sources/SwiftTerm/Checkpoint
+exit=1
+$ git grep -n --untracked emitSemanticMark Packages/SwiftTerm
+exit=1
+git diff --check -- Packages/SwiftTerm passed

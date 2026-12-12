@@ -64,6 +64,27 @@ final class TerminalSemanticAndModeTests: XCTestCase {
         }
     }
 
+    func testOSC133DispatchesToCustomDelegateOrLegacyFallbackOnce() {
+        final class MarkDelegate: TerminalDelegate {
+            var marks: [TerminalSemanticMark] = []
+            func send(source: Terminal, data: ArraySlice<UInt8>) {}
+            func semanticMark(source: Terminal, _ mark: TerminalSemanticMark) {
+                marks.append(mark)
+            }
+            func semanticCommandStateChanged(source: Terminal) {
+                XCTFail("The legacy callback is only a fallback")
+            }
+        }
+
+        let completion = "\u{1b}]133;D;7\u{07}"
+        let custom = MarkDelegate()
+        Terminal(delegate: custom).feed(text: completion)
+        XCTAssertEqual(custom.marks, [.commandFinished(exitCode: 7)])
+        let legacy = SpyTerminalDelegate()
+        Terminal(delegate: legacy).feed(text: completion)
+        XCTAssertEqual(legacy.semanticEvents, 1)
+    }
+
     func testOSC133SemanticBlocksLifecycleOutputExtractionAndNavigation() {
         let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 200))
         let spy = SpyViewDelegate()

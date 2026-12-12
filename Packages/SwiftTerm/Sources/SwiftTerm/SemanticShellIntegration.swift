@@ -9,10 +9,10 @@ import Foundation
 
 /// Value-type semantic shell state attached to each `Buffer` (normal & snapshot).
 struct BufferSemanticTracker {
-    private(set) var nextBlockID: UInt64 = 1
-    private(set) var activeBlockID: UInt64?
-    private(set) var metadataByID: [UInt64: SemanticBlockMetadata] = [:]
-    private(set) var revision: UInt64 = 0
+    var nextBlockID: UInt64 = 1
+    var activeBlockID: UInt64?
+    var metadataByID: [UInt64: SemanticBlockMetadata] = [:]
+    var revision: UInt64 = 0
 
     private struct CacheKey: Equatable {
         let revision: UInt64

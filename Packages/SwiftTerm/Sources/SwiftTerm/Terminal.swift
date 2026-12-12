@@ -219,6 +219,10 @@ public protocol TerminalDelegate: AnyObject {
      */
     func semanticCommandStateChanged(source: Terminal)
 
+    /// Each OSC 133 marker, including a completion after stream resumption.
+    /// Defaults to the legacy semantic state change callback.
+    func semanticMark(source: Terminal, _ mark: TerminalSemanticMark)
+
     /**
      * Invoked when the client application issues OSC 9;4 to report progress.
      *
@@ -315,10 +319,10 @@ open class Terminal {
     let MINIMUM_ROWS = 1
     
     /// The current terminal columns (counting from 1)
-    public private(set) var cols: Int = 80
+    public internal(set) var cols: Int = 80
     
     /// The current terminal rows (counting from 1)
-    public private(set) var rows: Int = 25
+    public internal(set) var rows: Int = 25
     var tabStopWidth : Int = 8
     
     /// Terminal configuration options.
@@ -326,19 +330,29 @@ open class Terminal {
     public var options: TerminalOptions
     
     // The current buffers
-    var normalBuffer, altBuffer: Buffer
+    var normalBuffer: Buffer { didSet { normalBuffer.stateOwner = stateOwner } }
+    var altBuffer: Buffer { didSet { altBuffer.stateOwner = stateOwner } }
     /**
      * Returns the active buffer (either the normal buffer or the alternative buffer)
      */
-    public private(set) var buffer: Buffer
+    public internal(set) var buffer: Buffer
 
-    private let synchronizedOutputTimeoutSeconds: TimeInterval = 1.0
+    private(set) var synchronizedWindow: TerminalSyncWindow?
+    public var synchronizedOutputDeadline: ContinuousClock.Instant? { synchronizedWindow?.deadline }
+    private(set) var synchronizedOutputRevision: UInt64 = 0
+    weak var stateOwner: TerminalStateGuard? {
+        didSet {
+            normalBuffer.stateOwner = stateOwner
+            altBuffer.stateOwner = stateOwner
+        }
+    }
+    var guardedParser: Bool { stateOwner != nil }
+    var reverseVideo = false
     private var synchronizedOutputActive: Bool = false
     private var synchronizedOutputCursorHidden: Bool = false
     private var synchronizedOutputBuffer: Buffer?
     private var synchronizedOutputBufferIsAlternate: Bool = false
     private var synchronizedOutputDidScroll: Bool = false
-    private var synchronizedOutputTimeoutItem: DispatchWorkItem?
     private var pendingDestructiveErase: Bool = false
     private var activeParseSlice: ArraySlice<UInt8>?
     private var parseStartedInGroundState: Bool = true
@@ -350,7 +364,9 @@ open class Terminal {
     }
 
     public var isSynchronizedOutputActive: Bool {
-        synchronizedOutputActive
+        // Legacy synchronous clients may observe the deadline without a view timer.
+        if !guardedParser && synchronizedOutputActive { expireSynchronizedOutput() }
+        return synchronizedOutputActive
     }
 
     /// True when DECSET 2027 (`CSI ? 2027 h`) Unicode Grapheme Cluster width mode is active.
@@ -394,15 +410,15 @@ open class Terminal {
     // Whether the terminal is operating in application cursor mode
     public var applicationCursor : Bool = false
 
-    private struct KeyboardModeState {
+    struct KeyboardModeState {
         var flags: KittyKeyboardFlags = []
         var stack: [KittyKeyboardFlags] = []
         var modifyOtherKeys: Int = 0
     }
 
     private static let keyboardModeStackLimit = 16
-    private var keyboardModeNormal = KeyboardModeState()
-    private var keyboardModeAlt = KeyboardModeState()
+    var keyboardModeNormal = KeyboardModeState()
+    var keyboardModeAlt = KeyboardModeState()
 
     public var keyboardEnhancementFlags: KittyKeyboardFlags {
         let mode = isCurrentBufferAlternate ? keyboardModeAlt : keyboardModeNormal
@@ -421,8 +437,6 @@ open class Terminal {
         }
     }
     
-    // You can ignore most of the defaults set here, the function
-    // reset() will do that again
     var sendFocus: Bool = false
     var cursorHidden : Bool = false
     
@@ -456,17 +470,17 @@ open class Terminal {
 
     /// Indicates that the application has toggled bracketed paste mode, which means that when content is pasted into
     /// the terminal, the content will be wrapped in "ESC [ 200 ~" to start, and "ESC [ 201 ~" to end.
-    public private(set) var bracketedPasteMode: Bool = false
+    public internal(set) var bracketedPasteMode: Bool = false
     
-    private var charset: [UInt8:String]? = nil
-    private var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
+    var charset: [UInt8:String]? = nil
+    var gCharsets: [[UInt8:String]?] = [CharSets.defaultCharset, nil, nil, nil]
     var gcharset: Int = 0
     var reverseWraparound: Bool = false
     weak var tdel: TerminalDelegate?
-    private var curAttr: Attribute = CharData.defaultAttr
-    private var charToIndexMap: [Character:Int32] = [:]
-    private var indexToCharMap: [Int32: Character] = [:]
-    private var lastCharIndex: Int32 = Int32(CharData.maxRune + 1)
+    var curAttr: Attribute = CharData.defaultAttr
+    var charToIndexMap: [Character:Int32] = [:]
+    var indexToCharMap: [Int32: Character] = [:]
+    var lastCharIndex: Int32 = Int32(CharData.maxRune + 1)
     var gLevel: UInt8 = 0
     var cursorBlink: Bool = false
     
@@ -480,7 +494,20 @@ open class Terminal {
     var refreshEnd = -1
     var scrollInvariantRefreshStart = Int.max
     var scrollInvariantRefreshEnd = -1
-    var userScrolling = false
+    private var storedViewport = TerminalViewport()
+    var viewport: TerminalViewport {
+        _read { stateOwner?.requireLock(); yield storedViewport }
+        _modify { stateOwner?.requireLock(); yield &storedViewport }
+    }
+    private var scrolling = false
+    var userScrolling: Bool {
+        get { stateOwner?.requireLock(); return scrolling }
+        set {
+            stateOwner?.requireLock()
+            scrolling = newValue
+            if !scrolling { storedViewport.unseenLinesBelow = 0 }
+        }
+    }
     var lineFeedMode = false
     
     // We do not implement smooth scrolling here, dubious value, but
@@ -502,21 +529,21 @@ open class Terminal {
     /// contents are entirely under the control of the remote application, and require the terminal to be trusted
     /// (see the `isProcessTrusted` method in the `TerminalDelegate`).  When this is set the
     /// `hostCurrentDirectoryUpdated` method on the delegate is invoked.
-    public private(set) var hostCurrentDirectory: String? = nil
+    public internal(set) var hostCurrentDirectory: String? = nil
     
     /// This variable if set, contains an URI representing the host and current document of the process
     /// running in the terminal.   It might be nil, or might not be correct, the
     /// contents are entirely under the control of the remote application, and require the terminal to be trusted
     /// (see the `isProcessTrusted` method in the `TerminalDelegate`).  When this is set the
     /// `hostCurrentDocumentUpdated` method on the delegate is invoked.
-    public private(set) var hostCurrentDocument: String? = nil
+    public internal(set) var hostCurrentDocument: String? = nil
     
     /// The current attribute used by the terminal by default
     public var currentAttribute: Attribute {
         get { return curAttr }
     }
     // The requested conformance from DECSCL command
-    enum TerminalConformance {
+    enum TerminalConformance: UInt8 {
         case vt100
         case vt200
         case vt300
@@ -527,7 +554,7 @@ open class Terminal {
     // The mouse coordinates can be encoded in a number of ways, and obey to historical
     // upgrades to the protocol, but also attempts at fixing limitations of the different
     // encodings.
-    enum MouseProtocolEncoding {
+    enum MouseProtocolEncoding: UInt8 {
         // The default x10 mode is limited to coordinates up to 223.
         // (255-32).   The other modes solve this limitaion
         case x10
@@ -548,7 +575,7 @@ open class Terminal {
     }
     
     // The protocol encoding for the terminal
-    private var mouseProtocol: MouseProtocolEncoding = .x10
+    var mouseProtocol: MouseProtocolEncoding = .x10
 
     // This is used to track if we are setting the colors, to prevent a
     // recursive invocation (nativeForegroundColor sets the terminal
@@ -676,7 +703,7 @@ open class Terminal {
         }
     }
     
-    public private(set) var mouseMode: MouseMode = .off {
+    public internal(set) var mouseMode: MouseMode = .off {
         didSet {
             tdel?.mouseModeChanged (source: self)
         }
@@ -802,7 +829,7 @@ open class Terminal {
         guard absRow >= 0, absRow < buffer.lines.count else {
             return nil
         }
-        return buffer.lines [absRow]
+        return guardedParser ? buffer.lines.existingLine(at: absRow) : buffer.lines[absRow]
     }
 
     /// Returns the contents of a line as a BufferLine counting from the begging of the scroll buffer.
@@ -814,7 +841,8 @@ open class Terminal {
         if row < buffer.linesTop || row >= buffer.lines.count + buffer.linesTop {
             return nil
         }
-        return buffer.lines [row-buffer.linesTop]
+        let index = row - buffer.linesTop
+        return guardedParser ? buffer.lines.existingLine(at: index) : buffer.lines[index]
     }
 
     /// Returns the character at the specified column and row, these are zero-based
@@ -832,7 +860,8 @@ open class Terminal {
     
     public func resetNormalBuffer() {
         normalBuffer = Buffer(cols: cols, rows: rows, tabStopWidth: tabStopWidth, scrollback: options.scrollback)
-        normalBuffer.scroll = scroll(isWrapped:)
+        viewport = TerminalViewport()
+        normalBuffer.scroll = { [weak self] wrapped in self?.scroll(isWrapped: wrapped) }
 
         normalBuffer.fillViewportRows()
         normalBuffer.setupTabStops(tabStopWidth: tabStopWidth)
@@ -872,8 +901,10 @@ open class Terminal {
         // Since the alt buffer is always cleared when the normal buffer is
         // activated, we want to fill it when switching to it.
         
+        if guardedParser { altBuffer.changeHistorySize(nil) }
         altBuffer.fillViewportRows(attribute: fillAttr)
         buffer = altBuffer
+        viewport.alternate = .init()
         clearKittyImages(in: altBuffer, isAlternateBuffer: true)
     }
     
@@ -890,6 +921,7 @@ open class Terminal {
         normalBuffer.savedY = max(0, min(normalBuffer.y + dy, newRows - 1))
         
         altBuffer.resize (newCols: newColumns, newRows: newRows)
+        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
 
     }
     public func setup (isReset: Bool = false)
@@ -911,6 +943,7 @@ open class Terminal {
         // modes
         applicationKeypad = false
         applicationCursor = false
+        reverseVideo = false
         originMode = false
         
         setMarginMode(false)
@@ -1082,7 +1115,7 @@ open class Terminal {
             default:
                 ok = 0 // this means the request is not valid, report that to the host.
                 // invalid: DCS 0 $ r Pt ST (xterm)
-                terminal.log ("Unknown DCS + \(newData!)")
+                terminal.log ("Unknown DCS request")
                 // Do not report 'newData', because it can be exploited
                 // see https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=510030
                 result = ""
@@ -1166,7 +1199,7 @@ open class Terminal {
     // Additionally, the terminal parser needs to reset the parser state on demand, and
     // that is surfaced via reset
     //
-    private struct ReadingBuffer {
+    struct ReadingBuffer {
         var putbackBuffer: [UInt8] = []
         var rest:ArraySlice<UInt8> = [][...]
         var idx = 0
@@ -1231,25 +1264,22 @@ open class Terminal {
         }
     }
     
-    private var readingBuffer = ReadingBuffer ()
+    var readingBuffer = ReadingBuffer ()
     
     func printStateReset ()
     {
         readingBuffer.reset ()
     }
     
-    // TODO: was this unused
-    var lastBufferCol: Int = 0
-    
     func handlePrint (_ data: ArraySlice<UInt8>)
     {
         let buffer = self.buffer
 
         // Fast path: all-ASCII, no charset remapping, no pending partial UTF-8
-        if charset == nil && readingBuffer.putbackBuffer.isEmpty {
+        if charset == nil && readingBuffer.putbackBuffer.isEmpty && wraparound {
             var allAscii = true
             for byte in data {
-                if byte >= 0x80 { allAscii = false; break }
+                if byte >= 0x7f { allAscii = false; break }
             }
             if allAscii {
                 updateRange(borrowing: buffer, buffer.y)
@@ -1812,7 +1842,7 @@ open class Terminal {
             // We only had the terminator, so we can close ";"
             if let hlt = hyperLinkTracking {
                 let str = hlt.payload
-                if let urlToken = TinyAtom.lookup (value: str) {
+                if let urlToken = allocatePayload(str) {
                     let endRow = buffer.y + buffer.yBase
                     // Between the time the flag was set, and now `y` might have changed negatively,
                     // in that case, we do not flag any sequence as a hyperlink
@@ -1934,10 +1964,10 @@ open class Terminal {
         switch marker {
         case "A":
             buffer.semanticTracker.recordPromptStart(in: buffer, row: row, col: col)
-            tdel?.semanticCommandStateChanged(source: self)
+            tdel?.semanticMark(source: self, .promptStart)
         case "B":
             buffer.semanticTracker.recordCommandStart(in: buffer, row: row, col: col)
-            tdel?.semanticCommandStateChanged(source: self)
+            tdel?.semanticMark(source: self, .commandStart)
         case "C":
             buffer.semanticTracker.recordCommandExecuted(
                 in: buffer,
@@ -1945,7 +1975,7 @@ open class Terminal {
                 col: col,
                 characterProvider: { self.getCharacter(for: $0) }
             )
-            tdel?.semanticCommandStateChanged(source: self)
+            tdel?.semanticMark(source: self, .commandExecuted)
         case "D":
             var exitCode: Int?
             if parts.count >= 2 {
@@ -1955,7 +1985,7 @@ open class Terminal {
                 }
             }
             buffer.semanticTracker.recordCommandFinished(in: buffer, row: row, col: col, exitCode: exitCode)
-            tdel?.semanticCommandStateChanged(source: self)
+            tdel?.semanticMark(source: self, .commandFinished(exitCode: exitCode))
         default:
             break
         }
@@ -2571,6 +2601,7 @@ open class Terminal {
             if scrollBackSize > 0 {
                 buffer.lines.trimStart (count: scrollBackSize)
                 buffer.linesTop = 0
+                if !isCurrentBufferAlternate { viewport = TerminalViewport() }
                 buffer.yBase = max (buffer.yBase - scrollBackSize, 0)
                 buffer.yDisp = max (buffer.yDisp - scrollBackSize, 0)
                 buffer.lastBufferStorage = (0, 0, 0, 0)
@@ -4282,14 +4313,14 @@ open class Terminal {
                 if allow80To132 {
                     // DECCOLM
                     resize (cols: 80, rows: rows)
-                    tdel?.sizeChanged(source: self)
+                    if !guardedParser { tdel?.sizeChanged(source: self) }
                     resetToInitialState()
                 }
             case 4: // DECSCLM - Jump scroll mode
                 smoothScroll = false
                 break
             case 5:
-                // Reset default color
+                reverseVideo = false
                 curAttr = CharData.defaultAttr
             case 6:
                 // DECOM Reset
@@ -4512,13 +4543,13 @@ open class Terminal {
                 if allow80To132 {
                     resize (cols: 132, rows: rows)
                     resetToInitialState()
-                    tdel?.sizeChanged(source: self)
+                    if !guardedParser { tdel?.sizeChanged(source: self) }
                 }
             case 4: // Smooth scroll mode
                 smoothScroll = true
                 break
             case 5:
-                // Inverted colors
+                reverseVideo = true
                 curAttr = CharData.invertedAttr
             case 6:
                 // DECOM Set
@@ -5157,6 +5188,7 @@ open class Terminal {
      */
     public func parse (buffer: ArraySlice<UInt8>)
     {
+        stateOwner?.requireLock()
         let previousSlice = activeParseSlice
         let previousStartedInGround = parseStartedInGroundState
         activeParseSlice = buffer
@@ -5164,9 +5196,6 @@ open class Terminal {
         defer {
             activeParseSlice = previousSlice
             parseStartedInGroundState = previousStartedInGround
-            if previousSlice == nil && synchronizedOutputActive && synchronizedOutputTimeoutItem == nil {
-                scheduleSynchronizedOutputTimeout()
-            }
         }
         parser.parse(data: buffer)
     }
@@ -5184,7 +5213,7 @@ open class Terminal {
     func updateRange (_ y: Int, scrolling: Bool = false)
     {        
         if !scrolling {
-            let effectiveY = buffer._yDisp + y
+            let effectiveY = buffer.yDisp + y
             if effectiveY >= 0 {
                 if effectiveY < scrollInvariantRefreshStart {
                     scrollInvariantRefreshStart = effectiveY
@@ -5208,7 +5237,7 @@ open class Terminal {
     func updateRange (borrowing buffer: borrowing Buffer, _ y: Int, scrolling: Bool = false)
     {
         if !scrolling {
-            let effectiveY = buffer._yDisp + y
+            let effectiveY = buffer.yDisp + y
             if effectiveY >= 0 {
                 if effectiveY < scrollInvariantRefreshStart {
                     scrollInvariantRefreshStart = effectiveY
@@ -5269,40 +5298,15 @@ open class Terminal {
      * available by scrolling.
      */
     public func garbageCollectPayload() {
-        // stop right away if there is nothing to collect
-        if TinyAtom.lastCollected == TinyAtom.lastUsed {
-            return
-        }
-        
-        // check all atoms used in both buffers
-        var used = Set<UInt16>()
-        for buffer in [normalBuffer, altBuffer] {
-            // TODO use a better system than this ugly nest
-            for line in buffer.lines.getArray() {
-                if let array = line?.getData() {
-                    for data in array {
-                        let code = data.payload.code
-                        if code > 0 {
-                            used.insert(code)
-                        }
-                    }
-                }
-            }
-        }
-        
-        // since we create atoms in order we expect them to run out of use
-        // in order as well and stop with first atom that is still in use
-        for code in UInt16(TinyAtom.lastCollected + 1)...UInt16(TinyAtom.lastUsed) {
-            if used.contains(code) {
-                // code still in use
-                break
-            }
-            
-            TinyAtom.lastCollected = Int(code)
-            TinyAtom.release(code: code)
-        }
+        collectOwnedPayloads()
     }
-    
+
+    var ownedPayloads = Set<UInt16>()
+
+    deinit {
+        for code in ownedPayloads { TinyAtom.release(code: code) }
+    }
+
     /**
      * Returns the starting and ending lines that need to be redrawn, or nil
      * if no part of the screen needs to be updated.
@@ -5353,10 +5357,12 @@ open class Terminal {
     public func resetToInitialState ()
     {
         let wasCursorHidden = cursorHidden
+        let wasAlternate = isCurrentBufferAlternate
         endSynchronizedOutput ()
         options.rows = rows
         options.cols = cols
         setup (isReset: true)
+        if wasAlternate && guardedParser { tdel?.bufferActivated(source: self) }
         clearAllKittyImages()
         cursorHidden = false
         userScrolling = false
@@ -5515,6 +5521,7 @@ open class Terminal {
             }
 
             // Only adjust ybase and ydisp when the buffer is not trimmed
+            if hasScrollback && userScrolling { viewport.unseenLinesBelow &+= 1 }
             if !willBufferBeTrimmed {
                 buffer.yBase += 1
                 // Only scroll the ydisp with ybase if the user has not scrolled up
@@ -5522,7 +5529,7 @@ open class Terminal {
                     buffer.yDisp += 1
                 }
             } else {
-                if hasScrollback {
+                if hasScrollback || guardedParser {
                     buffer.linesTop += 1
                 }
 
@@ -5674,6 +5681,7 @@ open class Terminal {
     
     public func resize (cols: Int, rows: Int)
     {
+        stateOwner?.requireLock()
         let newCols = max (cols, MINIMUM_COLS)
         let newRows = max (rows, MINIMUM_ROWS)
         if newCols == self.cols && newRows == self.rows {
@@ -5692,6 +5700,7 @@ open class Terminal {
         normalBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         altBuffer.setupTabStops (index: oldCols, tabStopWidth: tabStopWidth)
         refresh (startRow: 0, endRow: self.rows - 1)
+        if guardedParser { tdel?.sizeChanged(source: self) }
         if hadSyncOutput {
             tdel?.synchronizedOutputChanged(source: self, active: false)
         }
@@ -5707,6 +5716,7 @@ open class Terminal {
     {
         // Only the normal buffer has scrollback, the alt buffer should never have scrollback.
         normalBuffer.changeHistorySize(newScrollback)
+        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase { userScrolling = false }
 
         // Update the options to reflect the new scrollback size.
         options.scrollback = newScrollback ?? 0
@@ -5888,14 +5898,14 @@ open class Terminal {
         return !inOscString && !inOtherString && sawBegin && sawEnd && !syncActive
     }
 
-    private func beginSynchronizedOutput ()
+    func beginSynchronizedOutput ()
     {
         let wasActive = synchronizedOutputActive
         if !wasActive {
             synchronizedOutputCursorHidden = cursorHidden
             synchronizedOutputDidScroll = false
         }
-        let skipSnapshotForSameFeed = !wasActive
+        let skipSnapshotForSameFeed = guardedParser || !wasActive
             && synchronizedOutputBuffer == nil
             && parseStartedInGroundState
             && activeParseSlice.map(Self.hasSelfContainedSyncEnd(in:)) == true
@@ -5912,15 +5922,13 @@ open class Terminal {
         }
         // Monotonic hard timeout from initial `?2026h` entry: repeated `?2026h` frames must never
         // extend the deadline indefinitely if a closing `?2026l` was lost.
-        if !skipSnapshotForSameFeed && synchronizedOutputTimeoutItem == nil {
-            scheduleSynchronizedOutputTimeout()
-        }
         if !wasActive {
+            synchronizedWindow = TerminalSyncWindow(guarded: guardedParser)
             tdel?.synchronizedOutputChanged(source: self, active: true)
         }
     }
 
-    private func endSynchronizedOutput (notifyDelegate: Bool = true)
+    func endSynchronizedOutput (notifyDelegate: Bool = true)
     {
         guard synchronizedOutputActive else {
             return
@@ -5933,8 +5941,8 @@ open class Terminal {
         synchronizedOutputBufferIsAlternate = false
         synchronizedOutputDidScroll = false
         pendingDestructiveErase = false
-        synchronizedOutputTimeoutItem?.cancel()
-        synchronizedOutputTimeoutItem = nil
+        synchronizedWindow = nil
+        synchronizedOutputRevision &+= 1
         if hadSnapshot || didScrollOrSwitch || getUpdateRange() == nil {
             refresh (startRow: 0, endRow: rows - 1)
         }
@@ -5944,19 +5952,6 @@ open class Terminal {
             }
             tdel?.synchronizedOutputChanged(source: self, active: false)
         }
-    }
-
-    private func scheduleSynchronizedOutputTimeout ()
-    {
-        synchronizedOutputTimeoutItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self, self.synchronizedOutputActive else {
-                return
-            }
-            self.endSynchronizedOutput()
-        }
-        synchronizedOutputTimeoutItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + synchronizedOutputTimeoutSeconds, execute: workItem)
     }
 
     private func snapshotBuffer (_ source: Buffer) -> Buffer
@@ -6017,6 +6012,7 @@ open class Terminal {
         setInsertMode(false)
         setWraparound(true)
         reverseWraparound = false
+        reverseVideo = false
         applicationCursor = false
         applicationKeypad = false
         bracketedPasteMode = false
@@ -6202,7 +6198,6 @@ open class Terminal {
         sendEvent(buttonFlags: buttonFlags+32, x: x, y: y, pixelX: pixelX, pixelY: pixelY)
     }
     
-    static var matchColorCache : [Int:Int] = [:]
     func matchColor (_ r1: Int, _ g1: Int, _ b1: Int) -> Int32
     {
         // TODO
@@ -7349,6 +7344,10 @@ public extension TerminalDelegate {
     }
 
     func semanticCommandStateChanged(source: Terminal) {
+    }
+
+    func semanticMark(source: Terminal, _ mark: TerminalSemanticMark) {
+        semanticCommandStateChanged(source: source)
     }
 
     func progressReport(source: Terminal, report: Terminal.ProgressReport) {

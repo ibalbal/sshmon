@@ -18,7 +18,9 @@ import Foundation
  */
 public final class Buffer {
     private var _lines: CircularBufferLineList
-    var xDisp, _yDisp, xBase: Int
+    weak var stateOwner: TerminalStateGuard?
+    var xDisp, xBase: Int
+    private var _yDisp: Int
     private var _x, _y, _yBase: Int
     private var _linesWithImagesCount: Int = 0
     var semanticTracker = BufferSemanticTracker()
@@ -33,22 +35,14 @@ public final class Buffer {
     /// has access to are `lines [yBase..(yBase+rows)]`
     public internal(set) var yBase: Int {
         get { _yBase }
-        set {
-            if newValue > _lines.count {
-//                #if DEBUG
-//                abort ()
-//                #else
-//                return
-//                #endif
-            }
-            _yBase = newValue
-        }
+        set { _yBase = newValue }
     }
     /// This property tracks the first row in the `lines` array that will be displayed as the top row
     /// when scrolling takes place, this variable is updated to move the window of visible content
     public var yDisp: Int {
-        get { return _yDisp }
+        get { stateOwner?.requireLock(); return _yDisp }
         set {
+            stateOwner?.requireLock()
             _yDisp = max(0, newValue)
         }
     }
@@ -297,7 +291,7 @@ public final class Buffer {
     /// identities remain valid and scrolling deep into history never triggers O(N) deep cloning.
     init (snapshotOf source: Buffer, tabStopWidth: Int) {
         self.hasScrollback = source.hasScrollback
-        self._yDisp = source._yDisp
+        self._yDisp = source.yDisp
         self.xDisp = source.xDisp
         self._yBase = source._yBase
         self.tabStops = source.tabStops
@@ -374,7 +368,7 @@ public final class Buffer {
      */
     public func getChar (at: Position) -> CharData
     {
-        let bufferRow = lines [at.row+_yDisp]
+        let bufferRow = lines [at.row+yDisp]
         let col = at.col
         if col >= bufferRow.count || col < 0 {
             return CharData.Null
@@ -470,7 +464,7 @@ public final class Buffer {
             marginLeft = marginRight
         }
 
-        let wasAtBottom = (_yDisp >= _yBase)
+        let wasAtBottom = (yDisp >= _yBase)
         let newMaxLength = getCorrectBufferLength(newRows)
         if newMaxLength > lines.maxLength {
             lines.maxLength = newMaxLength
@@ -527,7 +521,7 @@ public final class Buffer {
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
                     lines.trimStart(count: amountToTrim)
-                    if hasScrollback {
+                    if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
                     }
                     yBase = max (yBase - amountToTrim, 0)
@@ -605,7 +599,7 @@ public final class Buffer {
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
                     lines.trimStart(count: amountToTrim)
-                    if hasScrollback {
+                    if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
                     }
                     yBase = max(yBase - amountToTrim, 0)
@@ -1399,7 +1393,6 @@ public final class Buffer {
         semanticTracker.invalidateCache()
     }
     
-    static var n = 0
     
     func dump ()
     {
@@ -1419,14 +1412,13 @@ public final class Buffer {
             let cstr = String (format: "%03d", _lines.debugGetCyclicIndex(i))
             str += "[\(istr):\(cstr)]\(flag)\(txt)\n"
         }
-        let file = "/Users/miguel/Downloads/Logs/dump-\(Buffer.n)"
+        let file = "/Users/miguel/Downloads/Logs/dump-\(UUID().uuidString)"
         do {
             try str.write(to: URL.init (fileURLWithPath: file), atomically: false, encoding: .utf8)
 
         } catch {
             print ("Could not log the dump() contents to \(file)")
         }
-        Buffer.n += 1
     }
     
     // This variable holds the last location that we poked a Character on.   This is required
@@ -1464,8 +1456,11 @@ public final class Buffer {
             if runEnd > 0 && runEnd < _cols && row[runEnd].width == 0 && row[runEnd - 1].width == 2 {
                 row[runEnd] = CharData(attribute: row[runEnd].attribute)
             }
-            for i in 0..<runLen {
-                row[_x + i] = CharData(attribute: attribute, code: Int32(bytes[idx + i]), size: 1)
+            // One generation per contiguous edit, including long log lines.
+            row.loadCells { cells in
+                for i in 0..<runLen {
+                    cells[_x + i] = CharData(attribute: attribute, code: Int32(bytes[idx + i]), size: 1)
+                }
             }
             _x += runLen
             hasPendingWrap = (_x > right)

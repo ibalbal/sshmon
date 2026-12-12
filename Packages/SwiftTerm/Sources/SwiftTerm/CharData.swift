@@ -10,7 +10,7 @@ import Foundation
 
 /// This option set describes the character style for a cell, this includes
 /// information about the font to use as well as decorations on the text
-public struct CharacterStyle : OptionSet, Hashable {
+public struct CharacterStyle : OptionSet, Hashable, Sendable {
     public let rawValue: UInt8
     
     /**
@@ -50,7 +50,7 @@ public struct CharacterStyle : OptionSet, Hashable {
     public static let crossedOut = CharacterStyle (rawValue: 128)
 }
 
-public enum UnderlineStyle: UInt8 {
+public enum UnderlineStyle: UInt8, Sendable {
     case none = 0
     case single = 1
     case double = 2
@@ -64,9 +64,9 @@ public enum UnderlineStyle: UInt8 {
 /// cells, as well as the character style of the cell (bold, underline, inverse) that the character
 /// should be drawn as.
 ///
-public struct Attribute: Equatable, Hashable {
+public struct Attribute: Equatable, Hashable, Sendable {
     /// The various ways in which the color was expressed
-    public enum Color: Equatable, Hashable {
+    public enum Color: Equatable, Hashable, Sendable {
         /// This means that the foreground color stores 8 bits of information
         /// for the color (the original ANSI colors, plus a crop of colors
         /// and greys - those defined in Color.setupDefaultAnsiColors and additionally
@@ -188,41 +188,39 @@ public struct Attribute: Equatable, Hashable {
 ///
 /// This is kept to 16 bits for now, so that we keep the CharData to less than 15 bytes
 /// it could in theory be changed to be 24 bits without much trouble
-public struct TinyAtom {
+public struct TinyAtom: Sendable {
     var code: UInt16
-    static var map: [UInt16:Any] = [:]
-    static var lastUsed: Int = 0
-    static var lastCollected: Int = 0
-    static let empty = TinyAtom (code: 0)
-   
-    private init(code: UInt16)
-    {
-        self.code = code
+    static let empty = TinyAtom(code: 0)
+
+    // All sessions share the compact ID namespace. The table owns references,
+    // never invokes client code under lock and protects every dictionary access.
+    private final class Table: @unchecked Sendable {
+        let lock = NSLock()
+        var map: [UInt16: Any] = [:]
+        var next: UInt16 = 0
     }
-    
-    /// Returns the TinyAtom associated with the specified url, or nil if we ran out of space
-    public static func lookup (value: Any) -> TinyAtom? {
-        let next = lastUsed + 1
-        if next < UInt16.max {
-            map [UInt16 (next)] = value
-            lastUsed = next
-            return TinyAtom (code: UInt16 (next))
+    private static let table = Table()
+    private init(code: UInt16) { self.code = code }
+
+    public static func lookup(value: Any) -> TinyAtom? {
+        table.lock.withLock {
+            guard table.map.count < Int(UInt16.max) else { return nil }
+            repeat {
+                table.next = table.next == .max ? 1 : table.next + 1
+            } while table.map[table.next] != nil
+            table.map[table.next] = value
+            return TinyAtom(code: table.next)
         }
-        return nil
     }
-    
+
     public static func release(code: UInt16) {
-        map.removeValue(forKey: code)
+        _ = table.lock.withLock { table.map.removeValue(forKey: code) }
     }
-    
+
     /// Returns the target for the TinyAtom
     public var target: Any? {
-        get {
-            if code == 0 {
-                return nil
-            }
-            return TinyAtom.map [code]
-        }
+        guard code != 0 else { return nil }
+        return Self.table.lock.withLock { Self.table.map[code] }
     }
 }
 
@@ -237,7 +235,7 @@ public struct TinyAtom {
  *
  * It is possible to change the value of the stored character by calling the `setValue` method.
  */
-public struct CharData: CustomDebugStringConvertible {
+public struct CharData: CustomDebugStringConvertible, Sendable {
     public var debugDescription: String {
         let ch: Character
         if let scalar = UnicodeScalar(Int(code)) {
@@ -316,7 +314,7 @@ public struct CharData: CustomDebugStringConvertible {
     }
     
     /// The `Null` character can be used when filling up parts of the screeb
-    public static var Null : CharData = CharData (attribute: defaultAttr)
+    public static let Null : CharData = CharData (attribute: defaultAttr)
     
     /// Updates the contents of this CharData with a new code.
     /// - Parameter code: the new character code that will be stored

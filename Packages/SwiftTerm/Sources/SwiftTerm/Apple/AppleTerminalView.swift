@@ -476,9 +476,7 @@ extension TerminalView {
     #if !os(macOS)
     public func synchronizedOutputChanged (source: Terminal, active: Bool)
     {
-        guard !active else {
-            return
-        }
+        guard !active else { TerminalViewDeadline.arm(source); return }
         updateScroller()
         updateDisplay(notifyAccessibility: true)
     }

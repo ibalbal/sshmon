@@ -1,0 +1,61 @@
+Building for debugging...
+[Using on-disk description]
+[5 / 32] SwiftTerm_SwiftTerm
+[6 / 33] SwiftTerm
+[13 / 30] SwiftTerm
+[17 / 28] SwiftTermTests-product
+[19 / 30] SwiftTermTests-product
+[24 / 30] SwiftTermTests-product
+[26 / 30] SwiftTermTests-product
+Build complete! (2.47秒)
+Test Suite 'Selected tests' started at 2026-12-12 19:45:36.059.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-12 19:45:36.061.
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-12 19:45:36.061.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' passed (0.741 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' passed (3.523 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' passed (0.009 seconds).
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-12 19:45:40.373.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 4.311 (4.312) seconds
+Test Suite 'TerminalRenderFrameTests' started at 2026-12-12 19:45:40.373.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testConcurrentRenderFrameAt120HzSeesOnlyWholeSlices]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testConcurrentRenderFrameAt120HzSeesOnlyWholeSlices]' passed (2.433 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationCoversCellMetadataAndRecycledRows]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationCoversCellMetadataAndRecycledRows]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationRangesRemainDisjointAcrossHeavyEditsAndReflow]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationRangesRemainDisjointAcrossHeavyEditsAndReflow]' passed (0.040 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testMovingViewportReusesOverlapAndIncludesBothMargins]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testMovingViewportReusesOverlapAndIncludesBothMargins]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testOnlyChangedRowsAreCopiedAndFramesAreIndependent]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testOnlyChangedRowsAreCopiedAndFramesAreIndependent]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testSynchronizedOutputGatesUntilEndOrDeadline]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testSynchronizedOutputGatesUntilEndOrDeadline]' passed (0.008 seconds).
+Test Suite 'TerminalRenderFrameTests' passed at 2026-12-12 19:45:42.876.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 2.501 (2.502) seconds
+Test Suite 'TerminalSliceTests' started at 2026-12-12 19:45:42.876.
+Test Case '-[SwiftTermTests.TerminalSliceTests testBudgetAndMonotonicDeadline]' started.
+Test Case '-[SwiftTermTests.TerminalSliceTests testBudgetAndMonotonicDeadline]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSliceTests testDelegateEventOrderAndReplies]' started.
+Test Case '-[SwiftTermTests.TerminalSliceTests testDelegateEventOrderAndReplies]' passed (0.044 seconds).
+Test Case '-[SwiftTermTests.TerminalSliceTests testResumedOSC133WithoutActiveBlock]' started.
+Test Case '-[SwiftTermTests.TerminalSliceTests testResumedOSC133WithoutActiveBlock]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalSliceTests testStringTerminatorsAndCancelledRequestsAtEveryCut]' started.
+Test Case '-[SwiftTermTests.TerminalSliceTests testStringTerminatorsAndCancelledRequestsAtEveryCut]' passed (0.180 seconds).
+Test Case '-[SwiftTermTests.TerminalSliceTests testWholeBytewiseAndSeededSlicesMatch]' started.
+Test Case '-[SwiftTermTests.TerminalSliceTests testWholeBytewiseAndSeededSlicesMatch]' passed (0.655 seconds).
+Test Suite 'TerminalSliceTests' passed at 2026-12-12 19:45:43.773.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.896 (0.898) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-12 19:45:43.773.
+	 Executed 18 tests, with 0 failures (0 unexpected) in 7.708 (7.712) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 19:45:43.773.
+	 Executed 18 tests, with 0 failures (0 unexpected) in 7.708 (7.714) seconds

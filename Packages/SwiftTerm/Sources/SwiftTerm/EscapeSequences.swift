@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import os
 
 struct ControlCodes  {
     static let NUL : UInt8 = 0x00
@@ -129,11 +130,19 @@ public struct EscapeSequences {
     
     /// Beginning of pasted text when bracketed-paste is enabled (mode 2004)
     /// The sequence is `ESC [ 200 ~`
-    public static var bracketedPasteStart: [UInt8] = [0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e]
+    public static var bracketedPasteStart: [UInt8] {
+        get { pasteStart.withLock { $0 } }
+        set { pasteStart.withLock { $0 = newValue } }
+    }
+    private static let pasteStart = OSAllocatedUnfairLock(initialState: [0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e] as [UInt8])
     
     /// End of pasted text when bracketed-paste is enabled (mode 2004)
     /// /// The sequence is `ESC [ 201 ~`
-    public static var bracketedPasteEnd: [UInt8] = [0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e]
+    public static var bracketedPasteEnd: [UInt8] {
+        get { pasteEnd.withLock { $0 } }
+        set { pasteEnd.withLock { $0 = newValue } }
+    }
+    private static let pasteEnd = OSAllocatedUnfairLock(initialState: [0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e] as [UInt8])
     
     /// Contains an array of 12 values, for the sequence that should be sent in response to an F key being
     /// pressed.   Where F1 should send `cmdF [0]`, F2 should send `cmdF [1]` and so on.

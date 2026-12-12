@@ -169,7 +169,7 @@ public class EscapeSequenceParser {
         
         // printables
         let printables = r (low: 0x20, high: 0x7f)
-        let executables = r (low: 0x00, high: 0x19) + r (low: 0x1c, high: 0x20)
+        let executables = r (low: 0x00, high: 0x18) + r (low: 0x1c, high: 0x20)
         table.add (codes: printables, state: .ground, action: .print, next: .ground)
         
         // global anywhere rules
@@ -529,7 +529,9 @@ public class EscapeSequenceParser {
         case 8:    terminal.oscHyperlink(data)
         case 9:
             if !terminal.oscProgressReport(data) {
-                oscHandlerFallback(code, data)
+                if terminal.guardedParser {
+                    terminal.tdel?.notify(source: terminal, title: "", body: String(decoding: data, as: UTF8.self))
+                } else { oscHandlerFallback(code, data) }
             }
         case 10:   terminal.oscSetColors(data, startAt: 0)
         case 11:   terminal.oscSetColors(data, startAt: 1)
@@ -634,30 +636,21 @@ public class EscapeSequenceParser {
         var currentState = self.currentState
         var print = -1
         var dcs = -1
-        var osc = self._osc
-        var apc = self._apc
+        var osc: cstring = [], apc: cstring = []
+        swap(&osc, &_osc)
+        swap(&apc, &_apc)
         var collect = self._collect
         var pars = self._pars
         var parsTxt = self._parsTxt
         let tableData = table.table
         var dcsHandler = activeDcsHandler
         
-        //dump (data)
-            
         // process input string
         var i = data.startIndex
-        // let len = data.count
         let end = data.endIndex
         while i < end {
             code = data [i]
-            
-            // 1f..80 are printable ascii characters
-            // c2..f3 are valid utf8 beginning of sequence elements, and most importantly,
-            // does not cover 0x90 which is the DCS initiator in 8 bit mode.
-            
-            // The nice code is commented out, because this ends up consuming valid utf8 code when
-            // we are in the middle of things (force a small reading buffer to see more easily)
-            if currentState == .ground && code > 0x1f  { // }(code > 0x1f && code < 0x80 || (code > 0xc2 && code < 0xf3)) {
+            if currentState == .ground && code > 0x1f {
                 print = (~print != 0) ? print : i
                 repeat {
                     i += 1
@@ -677,7 +670,17 @@ public class EscapeSequenceParser {
             }
             
             // Normal transition and action loop
-            transition = tableData [(Int(currentState.rawValue) << 8) | Int (UInt8 ((code < 0xa0 ? code : EscapeSequenceParser.NonAsciiPrintable)))]
+            // C1 bytes within a UTF-8 scalar are data, even when a slice starts
+            // on a continuation byte. Standalone ST still terminates a string.
+            var lookup = min(code, Self.NonAsciiPrintable)
+            if code >= 0x80 && code < 0xa0 && (currentState == .oscString || currentState == .apcString) {
+                let bytes = currentState == .oscString ? osc : apc
+                for (offset, byte) in bytes.suffix(3).reversed().enumerated() where byte & 0xc0 != 0x80 {
+                    if UnicodeUtil.expectedSizeFromFirstByte(byte) > offset + 1 { lookup = Self.NonAsciiPrintable }
+                    break
+                }
+            }
+            transition = tableData[(Int(currentState.rawValue) << 8) | Int(lookup)]
             let action = ParserAction (rawValue: transition >> 4)!
             switch action {
             case .print:
@@ -777,9 +780,9 @@ public class EscapeSequenceParser {
                 if let d = dcsHandler {
                     if ~dcs != 0 {
                         d.put (data: data[dcs..<i])
-                        d.unhook ()
-                        dcsHandler = nil
                     }
+                    // The last payload byte may have been in the preceding slice.
+                    d.unhook ()
                 }
                 if code == 0x1b {
                     transition |= ParserState.escape.rawValue
@@ -789,7 +792,6 @@ public class EscapeSequenceParser {
                 pars = [0]
                 parsTxt = []
                 collect = []
-                dcs = -1
                 printStateReset()
             case .oscStart:
                 if ~print != 0 {
@@ -803,21 +805,8 @@ public class EscapeSequenceParser {
                     osc = []
                 }
             case .oscPut:
-                var j = i
-                while j < end {
-                    let c = data [j]
-                    if c == ControlCodes.BEL || c == ControlCodes.CAN || c == ControlCodes.ESC {
-                        break
-                    } else if c >= 0x20 {
-                        if currentState == .apcString {
-                            apc.append (c)
-                        } else {
-                            osc.append (c)
-                        }
-                    }
-                    j += 1
-                }
-                i = j - 1
+                if currentState == .apcString { apc.append(code) }
+                else { osc.append(code) }
             case .oscEnd:
                 if currentState == .apcString {
                     if apc.count != 0 && code != ControlCodes.CAN && code != ControlCodes.SUB {
@@ -852,7 +841,14 @@ public class EscapeSequenceParser {
                 dcs = -1
                 printStateReset()
             }
-            currentState = ParserState (rawValue: transition & 15)!
+            let next = ParserState(rawValue: transition & 15)!
+            // CAN, SUB or another C1 introducer can cancel a DCS without ST.
+            // Discard the handler without emitting a response on cancellation.
+            if currentState == .dcsPassthrough && next != .dcsPassthrough {
+                dcsHandler = nil
+                dcs = -1
+            }
+            currentState = next
             i += 1
         }
         // push leftover pushable buffers to terminal

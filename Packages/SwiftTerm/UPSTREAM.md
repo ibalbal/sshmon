@@ -196,3 +196,77 @@ SSHMon terminal engine upgrades (0.7.0):
     both CoreGraphics and Metal while preserving independent user text selections.
   - Add a live `"3 / 42"` / `"0 / 0"` match readout in `TerminalFindBarView` and
     proportional right-edge match position tick marks via `TerminalSearchTickBarView`.
+
+AirTTY P2-03 (parser ownership, frame copies and checkpoints)
+
+- `Concurrency/TerminalStateGuard.swift` transfers exclusive ownership of an
+  idle engine to a serial parser. Its unfair lock covers writes and viewport
+  scalars. The parser gives pending viewport requests a turn between slices
+  and can read stable content outside the lock. `TerminalParseBudget` caps
+  each slice at 64 KiB or 2 ms, with a clock check every 256 bytes.
+- `Terminal.swift` exposes the DEC 2026 deadline. Guarded engines use 150 ms
+  and skip display snapshots. `Apple/TerminalViewDeadline.swift` and the
+  macOS, shared Apple and mobile delegates retain the old one-second timeout
+  on the main queue. Existing view feed, committed viewport and drawing paths
+  remain in use.
+- `Concurrency/TerminalEventCollector.swift` collects ordered delegate events,
+  including byte-exact PTY replies, OSC 7/9/52/133/777, screen and mode changes.
+  `TerminalDelegate.semanticMark(source:_:)` carries each OSC 133 marker and
+  defaults to `semanticCommandStateChanged(source:)` for existing views.
+- `EscapeSequenceParser.swift` preserves split UTF-8 in OSC/APC, honors C1 ST,
+  completes DCS when its terminator arrives separately and discards cancelled
+  handlers. `Terminal.handlePrint` keeps DEL and disabled autowrap off the
+  bulk path. `Buffer.insertAsciiRun` updates a contiguous span in one edit.
+- `BufferLine.contentGeneration` reserves disjoint monotonic ranges for
+  content and metadata changes. `CircularBufferLineList.existingLine` reads
+  without creating rows. `Concurrency/TerminalRenderSource.swift` reuses
+  overlapping rows by generation, copies resolved graphemes and OSC 8 links,
+  includes one available row on either side and gates copies during DEC 2026.
+- `Concurrency/TerminalViewport.swift` adds bounded scrolling, unseen-line
+  counts, selection and indexed highlights. Recycled rows advance the history
+  origin. Guarded alternate screens keep the primary viewport intact.
+- `Checkpoint/` implements a versioned, little-endian envelope containing
+  LZFSE blocks, run-encoded attributes, a compact ASCII run, both buffers,
+  palette, modes, parser continuation and semantic shell metadata. The 32 MiB
+  cap evicts the oldest history first. Both `serializeState()` entry points
+  throw `TerminalCheckpointError.encodingFailed` on invalid rows, metadata or
+  compression failures, or when the live screens cannot fit. Image data is
+  omitted. Restore validates detached buffers before installing them. The guard
+  resets the collector's screen baseline on restore. `SemanticShellIntegration.swift`
+  exposes tracker fields inside the module for this purpose.
+- `CharData.swift` synchronizes the shared atom table. Terminals release
+  their own payloads. Color defaults are per-instance, lookup constants are
+  immutable, the two customizable bracketed-paste sequences are locked and
+  value types used across queues conform to Sendable. Removed the shared dump
+  counter and unused color cache.
+- Tests cover byte boundaries, response order, 120 Hz concurrent copies,
+  checkpoint continuation, full history and view overlays. Release benchmarks
+  are opt-in via `AIRTTY_CHECKPOINT_BENCH=1` and `AIRTTY_P203_BENCH=1`.
+
+The tmux/htop excerpt in `TerminalSliceTests.swift` comes from
+[Alacritty's terminal reference recording](https://github.com/alacritty/alacritty/blob/3eb15387addf2861e07fbc02c3aa628725199333/alacritty_terminal/tests/ref/tmux_htop/alacritty.recording)
+(bytes 1667 through 2795, Alacritty contributors, MIT license).
+
+    Permission is hereby granted, free of charge, to any
+    person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the
+    Software without restriction, including without
+    limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software
+    is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice
+    shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.

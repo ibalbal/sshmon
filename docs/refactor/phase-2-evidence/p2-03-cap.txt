@@ -1,0 +1,42 @@
+cat > .build/p2-03-cap.swift <<'SWIFT'
+import Foundation
+@testable import SwiftTerm
+
+let width = 200, height = 16, history = 20_000
+let delegate = TerminalEventCollector()
+let source = Terminal(delegate: delegate, options: .init(cols: width, rows: height, scrollback: history))
+source.feed(text: String(repeating: "\r\n", count: history + height - 1))
+precondition(source.buffer.yBase == history)
+var seed: UInt64 = 79
+func byte() -> UInt8 {
+    seed = seed &* 6364136223846793005 &+ 1
+    return UInt8(truncatingIfNeeded: seed >> 48)
+}
+func color() -> Attribute.Color { .trueColor(red: byte(), green: byte(), blue: byte()) }
+for y in 0..<source.buffer.lines.count {
+    source.buffer.lines[y].loadCells { cells in
+        for x in cells.indices {
+            let a = Attribute(fg: color(), bg: color(), style: .underline, underlineStyle: .single, underlineColor: color())
+            cells[x] = CharData(attribute: a, code: Int32(32 + byte() % 95))
+        }
+    }
+}
+let image = source.serializeState()
+let dropped = try Terminal.truncatedScrollbackLines(in: image)
+precondition(dropped > 0 && image.count <= 32 * 1024 * 1024)
+let dest = Terminal(delegate: delegate)
+try dest.restoreState(image)
+precondition(dest.buffer.linesTop == dropped && dest.buffer.lines.count == history + height - dropped)
+for y in 0..<dest.buffer.lines.count {
+    let a = source.buffer.lines[y + dropped]
+    let b = dest.buffer.lines[y]
+    for x in 0..<width {
+        precondition(a[x].code == b[x].code && a[x].attribute == b[x].attribute && a[x].width == b[x].width)
+    }
+}
+print("PASS bytes=\(image.count) limit=33554432 droppedOldest=\(dropped) verifiedCells=\(width * dest.buffer.lines.count)")
+SWIFT
+build=.build/p2-03-native/arm64-apple-macosx/release
+swiftc -O -module-cache-path .build/p2-03-native-cache -I $build/Modules .build/p2-03-cap.swift $build/SwiftTerm.build/*.o -o .build/p2-03-cap && .build/p2-03-cap
+
+PASS bytes=33552320 limit=33554432 droppedOldest=7291 verifiedCells=2545000

@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct KittyKeyboardFlags: OptionSet {
+public struct KittyKeyboardFlags: OptionSet, Sendable {
     public let rawValue: Int
 
     public init(rawValue: Int) {
@@ -35,7 +35,7 @@ public enum KittyKeyboardEventType: Int {
     case release = 3
 }
 
-public struct KittyKeyboardModifiers: OptionSet {
+public struct KittyKeyboardModifiers: OptionSet, Sendable {
     public let rawValue: Int
 
     public init(rawValue: Int) {

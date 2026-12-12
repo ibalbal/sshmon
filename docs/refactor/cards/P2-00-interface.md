@@ -268,7 +268,7 @@ public struct TerminalCheckpoint: Sendable {
 }
 ```
 - 第 1 版存档**不含图片**（Sixel、Kitty 图形）：恢复后图片位置为空白，其余文字、颜色、超链接（OSC 8）完整保留。
-- 序列化格式由 SwiftTerm 分叉提供：`Terminal.serializeState() -> Data` 与 `Terminal.restoreState(_:) throws`。行内属性按游程编码，整体用 LZFSE 压缩。单个会话不超过 32 MiB，超出时从最旧的 scrollback 开始截掉。
+- 序列化格式由 SwiftTerm 分叉提供：`Terminal.serializeState() throws -> Data` 与 `Terminal.restoreState(_:) throws`（经 `TerminalStateGuard` 调用）。编码失败必须抛错，不得以空 `Data` 表示失败（审查 P2-03 后更正，2026-12-12）。行内属性按游程编码，整体用 LZFSE 压缩。单个会话不超过 32 MiB，超出时从最旧的 scrollback 开始截掉。
 - 序列化必须在解析线程两片之间完成，保证存档与 `streamOffset` 一致。压缩和写盘在后台队列进行。
 
 ### 6.2 `TerminalCheckpointStore`（SSHMonCore/Terminal）

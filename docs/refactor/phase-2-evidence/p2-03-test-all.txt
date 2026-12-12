@@ -1,0 +1,133 @@
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 15 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: Go file size limits (346 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+error: input file '/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalPluginTests.swift' was modified during the build
+error: input file '/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalPluginTests.swift' was modified during the build
+exit=1
+
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 15 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: Go file size limits (346 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+Test Suite 'AirTTYTerminalAttachmentTests' passed at 2026-12-12 19:41:40.543.
+Test Suite 'FakeTerminalPTYTransportTests' passed at 2026-12-12 19:42:52.172.
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.002 seconds).
+Test Suite 'TerminalAppearanceStoreTests' passed at 2026-12-12 19:42:54.942.
+Test Suite 'TerminalCheckpointStoreTests' passed at 2026-12-12 19:42:54.990.
+Test Suite 'TerminalIOPerformancePrimitivesTests' passed at 2026-12-12 19:42:55.229.
+Test Suite 'TerminalOutputBackpressureTests' passed at 2026-12-12 19:42:55.239.
+Test Suite 'TerminalPluginTests' passed at 2026-12-12 19:42:55.247.
+Test Suite 'TerminalReconnectInputQueueTests' passed at 2026-12-12 19:42:55.248.
+Test Suite 'TerminalScreenActivityProbeTests' passed at 2026-12-12 19:42:55.254.
+Test Suite 'TerminalScrollAccumulatorTests' passed at 2026-12-12 19:42:55.254.
+Test Suite 'TerminalSnippetStoreTests' passed at 2026-12-12 19:42:55.261.
+Test Suite 'TerminalSplitTreeTests' passed at 2026-12-12 19:42:55.264.
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-12 19:42:56.494.
+	 Executed 524 tests, with 1 test skipped and 0 failures (0 unexpected) in 87.226 (87.312) seconds
+Test Suite 'All tests' passed at 2026-12-12 19:42:56.494.
+	 Executed 524 tests, with 1 test skipped and 0 failures (0 unexpected) in 87.226 (87.314) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:58: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : failed: caught error: "Timed out waiting for both sessions connected with routes after 30.049587459 seconds"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (31.229 seconds).
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Sources/SSHMonTestSupport/AirTTYTestWait.swift:37: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce] : failed: caught error: "CancellationError()"
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' failed (0.975 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (1.030 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (1.024 seconds).
+Test Suite 'AirTTYTerminalConnectionTests' passed at 2026-12-12 19:44:46.489.
+Test Suite 'AirTTYTerminalDirectoryTests' passed at 2026-12-12 19:44:46.494.
+Test Suite 'MacTerminalFluidReflowTests' passed at 2026-12-12 19:45:08.683.
+Test Suite 'SSHTerminalConversationAndStatusBarTests' passed at 2026-12-12 19:45:19.769.
+Test Suite 'TerminalAIActivityStateTests' passed at 2026-12-12 19:45:34.776.
+Test Suite 'TerminalAICLIProtocolTests' passed at 2026-12-12 19:45:36.306.
+Test Suite 'TerminalArchitectureUpgradeTests' passed at 2026-12-12 19:45:37.161.
+Test Suite 'TerminalCopyAndWorkspaceTests' passed at 2026-12-12 19:45:37.643.
+Test Suite 'TerminalCoreEmulationTests' passed at 2026-12-12 19:45:37.933.
+Test Suite 'TerminalCursorAndRenderLifecycleTests' passed at 2026-12-12 19:45:38.073.
+Test Suite 'TerminalInputLatencyAndCoalescingTests' passed at 2026-12-12 19:45:38.092.
+Test Suite 'TerminalKeyboardAndTypingTests' passed at 2026-12-12 19:45:38.138.
+Test Suite 'TerminalPerformanceBaselineBench' passed at 2026-12-12 19:45:38.140.
+Test Suite 'TerminalRowCacheIdentityTests' passed at 2026-12-12 19:45:38.247.
+Test Suite 'TerminalSplitAndPasteSanitizationTests' passed at 2026-12-12 19:45:38.764.
+Test Suite 'TerminalSplitPolishTests' passed at 2026-12-12 19:45:38.888.
+Test Suite 'TerminalSubagentAndReflowTests' passed at 2026-12-12 19:45:38.937.
+Test Suite 'TerminalTabsAndInputMethodTests' passed at 2026-12-12 19:45:39.520.
+Test Suite 'TerminalTrailingProbeTests' passed at 2026-12-12 19:45:40.098.
+Test Suite 'TerminalWorkspacePresentationTests' passed at 2026-12-12 19:45:42.365.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' skipped (0.001 seconds).
+Test Suite 'WorkbenchBrokerAndLocalPTYTests' passed at 2026-12-12 19:45:42.726.
+Test Suite 'SSHMonAppTests.xctest' failed at 2026-12-12 19:45:46.050.
+	 Executed 371 tests, with 1 test skipped and 2 failures (2 unexpected) in 94.310 (94.467) seconds
+Test Suite 'All tests' failed at 2026-12-12 19:45:46.051.
+	 Executed 371 tests, with 1 test skipped and 2 failures (2 unexpected) in 94.310 (94.468) seconds
+** TEST FAILED **
+exit=65
+
+TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p2-03-fixtures ./scripts/test-all.sh
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 15 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: Go file size limits (346 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+[2/4] Write swift-version--58304C5D6DBC2206.txt
+Test Suite 'AirTTYTerminalAttachmentTests' passed at 2026-12-12 19:45:42.044.
+Test Suite 'FakeTerminalPTYTransportTests' passed at 2026-12-12 19:46:38.906.
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.001 seconds).
+Test Suite 'TerminalAppearanceStoreTests' passed at 2026-12-12 19:46:41.354.
+Test Suite 'TerminalCheckpointStoreTests' passed at 2026-12-12 19:46:41.366.
+Test Suite 'TerminalIOPerformancePrimitivesTests' passed at 2026-12-12 19:46:41.574.
+Test Suite 'TerminalOutputBackpressureTests' passed at 2026-12-12 19:46:41.589.
+Test Suite 'TerminalPluginTests' passed at 2026-12-12 19:46:41.593.
+Test Suite 'TerminalReconnectInputQueueTests' passed at 2026-12-12 19:46:41.596.
+Test Suite 'TerminalScreenActivityProbeTests' passed at 2026-12-12 19:46:41.607.
+Test Suite 'TerminalScrollAccumulatorTests' passed at 2026-12-12 19:46:41.608.
+Test Suite 'TerminalSnippetStoreTests' passed at 2026-12-12 19:46:41.616.
+Test Suite 'TerminalSplitTreeTests' passed at 2026-12-12 19:46:41.619.
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-12 19:46:41.797.
+	 Executed 524 tests, with 1 test skipped and 0 failures (0 unexpected) in 62.842 (62.927) seconds
+Test Suite 'All tests' passed at 2026-12-12 19:46:41.797.
+	 Executed 524 tests, with 1 test skipped and 0 failures (0 unexpected) in 62.842 (62.928) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:92: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : XCTAssertNil failed: "mpty-<id>"
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift:105: error: -[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested] : XCTAssertFalse failed
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' failed (2.490 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.868 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.863 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.883 seconds).
+Test Suite 'AirTTYTerminalConnectionTests' passed at 2026-12-12 19:47:12.041.
+Test Suite 'AirTTYTerminalDirectoryTests' passed at 2026-12-12 19:47:12.046.
+Test Suite 'MacTerminalFluidReflowTests' passed at 2026-12-12 19:47:33.233.
+Test Suite 'SSHTerminalConversationAndStatusBarTests' passed at 2026-12-12 19:47:44.107.
+Test Suite 'TerminalAIActivityStateTests' passed at 2026-12-12 19:47:59.797.
+Test Suite 'TerminalAICLIProtocolTests' passed at 2026-12-12 19:48:01.277.
+Test Suite 'TerminalArchitectureUpgradeTests' passed at 2026-12-12 19:48:02.236.
+Test Suite 'TerminalCopyAndWorkspaceTests' passed at 2026-12-12 19:48:02.740.
+Test Suite 'TerminalCoreEmulationTests' passed at 2026-12-12 19:48:03.037.
+Test Suite 'TerminalCursorAndRenderLifecycleTests' passed at 2026-12-12 19:48:03.178.
+Test Suite 'TerminalInputLatencyAndCoalescingTests' passed at 2026-12-12 19:48:03.198.
+Test Suite 'TerminalKeyboardAndTypingTests' passed at 2026-12-12 19:48:03.245.
+Test Suite 'TerminalPerformanceBaselineBench' passed at 2026-12-12 19:48:03.247.
+Test Suite 'TerminalRowCacheIdentityTests' passed at 2026-12-12 19:48:03.356.
+Test Suite 'TerminalSplitAndPasteSanitizationTests' passed at 2026-12-12 19:48:03.873.
+Test Suite 'TerminalSplitPolishTests' passed at 2026-12-12 19:48:03.989.
+Test Suite 'TerminalSubagentAndReflowTests' passed at 2026-12-12 19:48:04.038.
+Test Suite 'TerminalTabsAndInputMethodTests' passed at 2026-12-12 19:48:04.626.
+Test Suite 'TerminalTrailingProbeTests' passed at 2026-12-12 19:48:05.198.
+Test Suite 'TerminalWorkspacePresentationTests' passed at 2026-12-12 19:48:08.114.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' skipped (0.001 seconds).
+Test Suite 'WorkbenchBrokerAndLocalPTYTests' passed at 2026-12-12 19:48:08.476.
+Test Suite 'SSHMonAppTests.xctest' failed at 2026-12-12 19:48:13.558.
+	 Executed 371 tests, with 1 test skipped and 2 failures (0 unexpected) in 67.497 (67.643) seconds
+Test Suite 'All tests' failed at 2026-12-12 19:48:13.558.
+	 Executed 371 tests, with 1 test skipped and 2 failures (0 unexpected) in 67.497 (67.644) seconds
+** TEST FAILED **
+exit=65
+
+bash scripts/build-ios.sh
+** BUILD SUCCEEDED **
+iOS product: /Users/y/data/ios/sshmon/.build/IOSDerivedData/Build/Products
+exit=0

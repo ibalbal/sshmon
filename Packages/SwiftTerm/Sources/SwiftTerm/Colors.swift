@@ -28,8 +28,8 @@ public class Color: Hashable {
     /// Blue component 0..65535
     public var blue: UInt16
         
-    static var defaultForeground = Color (red: 35389, green: 35389, blue: 35389)
-    static var defaultBackground = Color (red: 0, green: 0, blue: 0)
+    static var defaultForeground: Color { Color (red: 35389, green: 35389, blue: 35389) }
+    static var defaultBackground: Color { Color (red: 0, green: 0, blue: 0) }
     
     public static func == (lhs: Color, rhs: Color) -> Bool {
         lhs.red == rhs.red && lhs.blue == rhs.blue && lhs.green == rhs.green
@@ -41,7 +41,7 @@ public class Color: Hashable {
         hasher.combine(blue)
     }
     
-    static let paleColors: [Color] = [
+    static var paleColors: [Color] { [
         // dark colors
         Color (red8: 0x2e, green8: 0x34, blue8: 0x36),
         Color (red8: 0xcc, green8: 0x00, blue8: 0x00),
@@ -61,9 +61,9 @@ public class Color: Hashable {
         Color (red8: 0xad, green8: 0x7f, blue8: 0xa8),
         Color (red8: 0x34, green8: 0xe2, blue8: 0xe2),
         Color (red8: 0xee, green8: 0xee, blue8: 0xec)
-    ]
+    ] }
     
-    static let vgaColors: [Color] = [
+    static var vgaColors: [Color] { [
         // dark colors
         Color (red8: 0, green8: 0, blue8: 0),
         Color (red8: 170, green8: 0, blue8: 0),
@@ -81,9 +81,9 @@ public class Color: Hashable {
         Color (red8: 255, green8: 85, blue8: 255),
         Color (red8: 85, green8: 255, blue8: 255),
         Color (red8: 255, green8: 255, blue8: 255),
-    ]
+    ] }
     
-    static let terminalAppColors: [Color] = [
+    static var terminalAppColors: [Color] { [
         Color (red8: 0, green8: 0, blue8: 0),
         Color (red8: 194, green8: 54, blue8: 33),
         Color (red8: 37, green8: 188, blue8: 36),
@@ -100,9 +100,9 @@ public class Color: Hashable {
         Color (red8: 249, green8: 53, blue8: 248),
         Color (red8: 20, green8: 240, blue8: 240),
         Color (red8: 233, green8: 235, blue8: 235),
-    ]
+    ] }
     
-    static let xtermColors: [Color] = [
+    static var xtermColors: [Color] { [
         Color (red8: 0, green8: 0, blue8: 0),
         Color (red8: 205, green8: 0, blue8: 0),
         Color (red8: 0, green8: 205, blue8: 0),
@@ -119,9 +119,9 @@ public class Color: Hashable {
         Color (red8: 255, green8: 0, blue8: 255),
         Color (red8: 0, green8: 255, blue8: 255),
         Color (red8: 255, green8: 255, blue8: 255),
-    ]
+    ] }
     
-    static let defaultInstalledColors: [Color] = [
+    static var defaultInstalledColors: [Color] { [
         Color (red8: 0, green8: 0, blue8: 0),
         Color (red8: 153, green8: 0, blue8: 1),
         Color (red8: 0, green8: 166, blue8: 3),
@@ -138,7 +138,7 @@ public class Color: Hashable {
         Color (red8: 229, green8: 0, blue8: 229),
         Color (red8: 0, green8: 229, blue8: 229),
         Color (red8: 229, green8: 229, blue8: 229),
-    ]
+    ] }
     
     static func setupDefaultAnsiColors(initialColors: [Color],
                                        strategy: Ansi256PaletteStrategy = .xterm,

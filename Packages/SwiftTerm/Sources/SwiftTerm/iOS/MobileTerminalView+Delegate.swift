@@ -7,7 +7,6 @@ extension MobileTerminalView {
     public func send(source: Terminal, data: ArraySlice<UInt8>) {
         mobileDelegate?.mobileTerminalSend(source: self, data: Data(data))
     }
-
     public func synchronizedOutputChanged(source: Terminal, active: Bool) {
         if !active {
             let commitBlock = { [weak self] in
@@ -19,10 +18,10 @@ extension MobileTerminalView {
             }
             if Thread.isMainThread { commitBlock() } else { DispatchQueue.main.async(execute: commitBlock) }
         } else {
+            TerminalViewDeadline.arm(source)
             pendingSynchronizedFrameCommit = true
         }
     }
-
     public func showCursor(source: Terminal) {
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.terminal.isSynchronizedOutputActive else { return }

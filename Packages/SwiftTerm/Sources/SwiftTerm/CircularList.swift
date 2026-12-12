@@ -278,9 +278,7 @@ internal class CircularBufferLineList {
     private var array: [BufferLine?]
     private var startIndex: Int
     var count: Int {
-        get {
-            return _count
-        }
+        get { _count }
         set {
             let clamped = max(0, min(newValue, maxLength))
             if clamped > array.count {
@@ -303,12 +301,13 @@ internal class CircularBufferLineList {
     }
 
     public var isEmpty: Bool { count == 0 }
-    public func getArray() -> [BufferLine?] {
-        array
-    }
+    public func getArray() -> [BufferLine?] { array }
+    public func getStartIndex() -> Int { startIndex }
 
-    public func getStartIndex() -> Int {
-        startIndex
+    /// Read without materializing an empty slot during render or checkpoint capture.
+    func existingLine(at index: Int) -> BufferLine? {
+        guard index >= 0, index < _count else { return nil }
+        return array[getCyclicIndex(index)]
     }
 
     private var _count: Int
@@ -390,9 +389,7 @@ internal class CircularBufferLineList {
             }
         }
         set (newValue){
-            guard !array.isEmpty, index >= 0, index < array.count else {
-                return
-            }
+            guard index >= 0, index < array.count else { return }
             array [getCyclicIndex(index)] = newValue
         }
     }

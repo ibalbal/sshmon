@@ -42,8 +42,8 @@
 | P2-00 | Claude | P1-06 | 🔄 | 终端层接口契约：核心选择已裁定（三线程、netd 托管全部 PTY、终端存档瞬间恢复、只用 Metal；用户 2026-12-12），待执行方疑问后冻结 [卡](cards/P2-00-interface.md) |
 | P2-01 | Codex（用户 2026-12-12 改派） | P2-00 | 🔄 | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go [派发](dispatch/P2-01-codex.md) |
 | P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 待 P2-03 合入后派发 [2a 派发](dispatch/P2-02a-codex.md) |
-| P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | 🔄 | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) |
-| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用 |
+| P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) [审查](cards/P2-03.review.md) |
+| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用；删除旧视图主线程 feed 路径后，引擎只剩 guard 模式，`Terminal.guardedParser` 及其全部分支删除（P2-03 审查） |
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
 | P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |

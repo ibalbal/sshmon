@@ -1,0 +1,31 @@
+cd Packages/SwiftTerm/Sources/SwiftTerm; grep -E '^(import AppKit|public typealias TTImage = NSImage)' Apple/AppleTerminalView.swift > ../../../../.build/p2-03-platform.swift; swiftc ../../../../.build/p2-03-platform.swift -swift-version 6 -strict-concurrency=complete -module-cache-path ../../../../.build/p2-03-strict-cache -module-name SwiftTerm -enable-testing -emit-module -emit-module-path ../../../../.build/p2-03-strict-cache/SwiftTerm.swiftmodule $(ls *.swift | grep -Ev '^(TerminalViewSearch|LocalProcess|HeadlessTerminal|Pty)\.swift$') Checkpoint/*.swift Concurrency/*.swift Apple/TerminalViewDeadline.swift && swiftc -swift-version 6 -strict-concurrency=complete -module-cache-path ../../../../.build/p2-03-strict-cache -I ../../../../.build/p2-03-strict-cache -F "$(xcrun --show-sdk-platform-path)/Developer/Library/Frameworks" -I "$(xcrun --show-sdk-platform-path)/Developer/usr/lib" -typecheck ../../Tests/SwiftTermTests/Terminal{Slice,Checkpoint,FeedBenchmark,GuardScroll,RenderFrame}Tests.swift
+Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+Target: arm64-apple-macosx26.0
+ExtensionsTerminal.swift:28:16: warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+26 |         var nullTerminated = [UInt8](self[from..<to])
+27 |         nullTerminated.append(0)
+28 |         return String(cString: nullTerminated)
+   |                `- warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+29 |     }
+30 | 
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+KittyGraphics.swift:848:20: warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+ 846 |                 return nil
+ 847 |             }
+ 848 |             return String(cString: buffer)
+     |                    `- warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+ 849 |         }
+ 850 |     }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+Terminal.swift:4772:58: warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+4770 |             var safe = collect
+4771 |             safe.append(0)
+4772 |             log ("SendDeviceAttributes got \(pars) and \(String(cString: safe))")
+     |                                                          `- warning: 'init(cString:)' is deprecated: Use String(decoding: array, as: UTF8.self) instead, after truncating the null termination. [#DeprecatedDeclaration]
+4773 |             return
+4774 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+exit=0

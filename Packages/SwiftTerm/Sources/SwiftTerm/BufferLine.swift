@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import os
 
 /// BufferLines represents a single line of text displayed on the terminal
 
@@ -21,29 +22,33 @@ public final class BufferLine: CustomDebugStringConvertible {
         /// Renders the bottom of a character, using two cells
         case doubledDown
     }
-    private static let identityLock = NSLock()
-    private static var nextIdentityValue: UInt64 = 0
+    // Reserve disjoint ranges so a line's generation is also a stable global
+    // row-cache key. Most character writes never touch the shared allocator.
+    private static let strideSize: UInt64 = 4096
+    private static let identitySequence = OSAllocatedUnfairLock(initialState: UInt64(0))
     private static func allocateCacheIdentity() -> UInt64 {
-        identityLock.lock()
-        defer { identityLock.unlock() }
-        nextIdentityValue &+= 1
-        return nextIdentityValue
+        identitySequence.withLock { $0 += strideSize; return $0 }
+    }
+
+    private func advanceGeneration() {
+        let next = contentGeneration + 1
+        contentGeneration = next % Self.strideSize == 0 ? Self.allocateCacheIdentity() : next
     }
 
     var isWrapped: Bool {
         didSet {
-            if isWrapped != oldValue {
-                renderVersion &+= 1
-            }
+            if isWrapped != oldValue { renderVersion &+= 1 }
         }
     }
     public private(set) var cacheIdentity: UInt64
-    public internal(set) var renderVersion: UInt64 = 0
+    /// Parser-owned. Unlike the legacy renderVersion this never resets on recycle.
+    public private(set) var contentGeneration: UInt64 = 0
+    public internal(set) var renderVersion: UInt64 = 0 {
+        didSet { advanceGeneration() }
+    }
     var renderMode: RenderLineMode = .single {
         didSet {
-            if renderMode != oldValue {
-                renderVersion &+= 1
-            }
+            if renderMode != oldValue { renderVersion &+= 1 }
         }
     }
     private var data: UnsafeMutableBufferPointer<CharData>
@@ -53,13 +58,13 @@ public final class BufferLine: CustomDebugStringConvertible {
 
     var images: [TerminalImage]? = nil {
         didSet {
-            if images != nil || oldValue != nil {
-                renderVersion &+= 1
-            }
+            if images != nil || oldValue != nil { renderVersion &+= 1 }
         }
     }
 
-    var semanticMarkers: [BufferLineSemanticMarker]? = nil
+    var semanticMarkers: [BufferLineSemanticMarker]? = nil {
+        didSet { if semanticMarkers != oldValue { advanceGeneration() } }
+    }
 
     public init (cols: Int, fillData: CharData? = nil, isWrapped: Bool = false)
     {
@@ -70,6 +75,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         dataSize = cols
         self.isWrapped = isWrapped
         self.cacheIdentity = Self.allocateCacheIdentity()
+        self.contentGeneration = cacheIdentity
     }
 
     public init (from other: BufferLine)
@@ -92,6 +98,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         data = buf
         dataSize = otherSize
         self.cacheIdentity = Self.allocateCacheIdentity()
+        self.contentGeneration = cacheIdentity
         self.renderVersion = 0
     }
 
@@ -116,6 +123,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         dataSize = otherSize
         self.cacheIdentity = other.cacheIdentity
         self.renderVersion = other.renderVersion
+        self.contentGeneration = Self.allocateCacheIdentity()
     }
 
     deinit {
@@ -124,10 +132,16 @@ public final class BufferLine: CustomDebugStringConvertible {
     }
 
     /// Returns the number of CharData cells in this row
-    public var count: Int {
-        get {
-            return dataSize
-        }
+    public var count: Int { dataSize }
+
+    // Synchronous bulk access only. Neither pointer may escape its closure.
+    func withCells<R>(_ body: (UnsafeBufferPointer<CharData>) throws -> R) rethrows -> R {
+        try body(UnsafeBufferPointer(start: data.baseAddress, count: dataSize))
+    }
+
+    func loadCells(_ body: (UnsafeMutableBufferPointer<CharData>) throws -> Void) rethrows {
+        defer { renderVersion &+= 1 }
+        try body(UnsafeMutableBufferPointer(start: data.baseAddress, count: dataSize))
     }
 
     public func getData() -> [CharData] {
@@ -139,42 +153,22 @@ public final class BufferLine: CustomDebugStringConvertible {
         get {
             // The x value in a buffer can point beyond the column, due to the way that we allow
             // buffer.x to grow (this is to support some wrapmodes and write on the edge)
-            let dataSize = self.dataSize
-            guard dataSize > 0 else {
-                return fillCharacter
-            }
-            if index < 0 {
-                return data [0]
-            }
-            if index >= dataSize {
-                /* print ("Warning: the method \(callingMethod) has not been audited to clamp buffer.x to cols-1; fixing") */
-                return data [dataSize-1]
-            }
-            return data [index]
+            guard dataSize > 0 else { return fillCharacter }
+            return data[min(max(0, index), dataSize - 1)]
         }
         set(value) {
-            guard dataSize > 0 else {
-                return
-            }
-            if index < 0 {
-                data[0] = value
-            } else if index >= dataSize {
-                // All bugs I was aware of have been handled, but keep this message here to
-                // help future refactorings.
+            guard dataSize > 0 else { return }
+            if index >= dataSize {
                 print("BufferLine: You passed an index out of range, adjusting to prevent crash, but you should debug")
-                data[dataSize-1] = value
-            } else {
-                data[index] = value
             }
+            data[min(max(0, index), dataSize - 1)] = value
             renderVersion &+= 1
         }
     }
 
     /// Returns the number of character cells the element at this position occupies.
     public func getWidth (index: Int) -> Int {
-        guard index >= 0 && index < dataSize else {
-            return 1
-        }
+        guard index >= 0 && index < dataSize else { return 1 }
         return Int (data [index].width)
     }
 
@@ -186,6 +180,7 @@ public final class BufferLine: CustomDebugStringConvertible {
         images = nil
         semanticMarkers = nil
         cacheIdentity = Self.allocateCacheIdentity()
+        contentGeneration = cacheIdentity
         renderVersion = 0
     }
     /// Test whether contains any chars.
@@ -360,12 +355,9 @@ public final class BufferLine: CustomDebugStringConvertible {
     {
         let start = max(0, atCol)
         let end = min(dataSize, atCol + max(0, len))
-        if start < end {
-            sanitizeWideBoundariesBeforeMutation(start: start, end: end)
-            for col in start..<end {
-                data [col] = with
-            }
-        }
+        guard start < end else { return }
+        sanitizeWideBoundariesBeforeMutation(start: start, end: end)
+        for col in start..<end { data[col] = with }
         renderVersion &+= 1
     }
 

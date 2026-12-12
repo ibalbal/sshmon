@@ -1,0 +1,47 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/Caches/org.swift.swiftpm is not accessible or not writable, disabling user-level cache features.
+warning: 'swiftterm': failed storing manifest for 'swiftterm' in cache: attempt to write a readonly database
+Building for production...
+[0/9] /Users/y/data/ios/sshmon/.build/p2-03-r1-release/arm64-apple-macosx/release/SwiftTermPackageTests.derived/runner.swift
+[1/9] Copying LICENSE
+[1/9] Write sources
+[1/9] Copying Shaders.metal.txt
+[4/9] Write sources
+[6/9] Write swift-version--58304C5D6DBC2206.txt
+[8/10] Compiling SwiftTerm AppleTerminalView.swift
+[9/11] Compiling SwiftTermTests TerminalCheckpointTests.swift
+[10/12] Compiling SwiftTermPackageTests runner.swift
+[10/12] Write Objects.LinkFileList
+[11/12] Linking SwiftTermPackageTests
+Build complete! (51.00s)
+Test Suite 'Selected tests' started at 2026-12-12 20:17:08.976.
+Test Suite 'SwiftTermPackageTests.xctest' started at 2026-12-12 20:17:08.977.
+Test Suite 'TerminalCheckpointTests' started at 2026-12-12 20:17:08.977.
+Test Case '-[SwiftTermTests.TerminalCheckpointTests testBenchmark]' started.
+Checkpoint 10000 scrollback rows, 80x24 numbered log: serialize+LZFSE 0.004867833 seconds, restore 0.003801958 seconds, 20944 bytes, dropped 0
+Checkpoint 100000 scrollback rows, 80x24 numbered log: serialize+LZFSE 0.038064917 seconds, restore 0.029769584 seconds, 165066 bytes, dropped 0
+Test Case '-[SwiftTermTests.TerminalCheckpointTests testBenchmark]' passed (0.345 seconds).
+Test Suite 'TerminalCheckpointTests' passed at 2026-12-12 20:17:09.322.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.345 (0.345) seconds
+Test Suite 'TerminalFeedBenchmarkTests' started at 2026-12-12 20:17:09.322.
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' started.
+P2-03 log=p1-06-test-all.log corpusBytes=118465 bytes=52428800 cols=120 rows=40 history=100000
+P2-03 elapsed_s=1.107618584 throughput_MiB_s=45.14189335775898 slices=800
+P2-03 hold_max_ms=1.666417 hold_p99_ms=1.590125 holds_over_2ms=0
+P2-03 copy_locked_p99_ms=0.06425 copy_locked_max_ms=0.072083
+P2-03 ticks=133 copy_including_wait_p99_ms=1.5895
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' passed (1.141 seconds).
+Test Suite 'TerminalFeedBenchmarkTests' passed at 2026-12-12 20:17:10.463.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.141 (1.141) seconds
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-12 20:17:10.463.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' started.
+P2-03 viewport 1000 operations each, max scroll=1.042e-06 seconds, max select=1.041e-06 seconds
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' passed (0.147 seconds).
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-12 20:17:10.610.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.147 (0.147) seconds
+Test Suite 'SwiftTermPackageTests.xctest' passed at 2026-12-12 20:17:10.610.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.632 (1.633) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 20:17:10.610.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 1.632 (1.634) seconds
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.

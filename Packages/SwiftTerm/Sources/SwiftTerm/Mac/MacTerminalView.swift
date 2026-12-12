@@ -1026,9 +1026,7 @@ open class TerminalView: NSView, NSTextInputClient, NSUserInterfaceValidations, 
 
     open func synchronizedOutputChanged(source: Terminal, active: Bool) {
         displayScheduler.onSynchronizedOutputChanged(active: active)
-        if active {
-            return
-        }
+        if active { TerminalViewDeadline.arm(source); return }
         updateScroller()
         if !isFeeding {
             queuePendingDisplay()
