@@ -59,3 +59,4 @@
 | 2026-12-12 | Claude（P1-05 5f 阶段二审查） | `MeshDaemonController` 对 `daemonStatus` 的响应 | 每个对端每次 keepalive 回 pong 都会发出一次事件，App 每收到一次就整份读取一次状态，没有合并。改为同一时间最多一次读取，期间收到的新 revision 只记一个「需再读」标记，读完补读一次；不用定时器。 | P1-05 5f-r（用户 2026-12-12 裁定） |
 | 2026-12-12 | Claude（P1-05 5f 阶段二审查） | netd 状态变化的发布点（约 45 处调用 `publishDaemonStatusChange`） | 每个变化点都要手动调用发布函数，新增变化点容易漏掉。应把 netd 的可见状态收拢到统一的 setter 里，由 setter 负责发布。 | P1-05 5f-r（用户 2026-12-12 裁定） |
 | 2026-12-12 | Claude（P1-05 5f-r 审查） | `mesh/netd` `TestOpenSSHInternalDialNativeProxy` | Go 全量测试首轮出现 `signal: killed`（helper 无响应），复跑通过。偶发失败，需查清原因，不得靠加长超时来掩盖。 | P1-07 |
+| 2026-12-12 | Claude（P1-06 设计，用户裁定） | `WorkbenchNodeTier`（Autopilot、Worktree 中的字段）、`WorkspaceNodeTier` 及其 SQLite 列 | 按主机名猜的层级标签。所在的半成品模块会在 P4-00 整体删除，或在 P4 重新设计，因此 P1-06 不再改接真实路由，随所在模块一起删除。工作台节点行的 `.local` 后缀判断仍在 P1-06 删除。 | P4-00 |

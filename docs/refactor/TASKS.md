@@ -34,7 +34,7 @@
 | P1-02 | agy | P1-01b | ✅ | Go 连接内核 + 迁移拨号 [卡](cards/P1-02.md) · [交接](cards/P1-02.progress.md) · [结果](cards/P1-02.result.md) · [审查](cards/P1-02.review.md)。复审通过（M1–M4 已核验） |
 | P1-03 | Codex（3a–3g 已通过 Claude 审查；Go 侧完成，待与 P1-05 一起合并） | P1-02 | ✅ | netd `/v1/conn/*`、事件流、OpenSSH 托管、cbridge 与 E2E 脚本。[卡](cards/P1-03.md) · [结果](cards/P1-03.result.md) · [进度交接](cards/P1-03.progress.md) |
 | P1-05 | Codex（agy 额度未恢复，用户 2026-12-10 改派） | P1-03, P1-04b | ✅ | 5a–5f 全部审查通过并提交（含 5c-t、5e-r、5f-r、5f-r2 返工）。推迟项：MAS 本机终端随「App Store 版 Mac 发布」推迟（用户 2026-12-12 裁定）；跨设备冒烟录屏交 P1-07。[卡](cards/P1-05.md) · [进度](cards/P1-05.progress.md) · [结果](cards/P1-05.result.md) |
-| P1-06 | agy | P1-05 | ⬜ | 统一链路枚举 + 路由徽标（SwiftUI 原型先审）[卡](cards/P1-06.md) |
+| P1-06 | Codex（用户 2026-12-12 改派；含 Go 部分） | P1-05 | 🔄 | 统一路由（Q52：Go 对外只出 RouteInfo）+ 路由徽标。分两阶段：阶段一为 Go 契约与徽标原型，阶段二待原型审批后接线并删除旧枚举 [卡](cards/P1-06.md) · [派发](dispatch/P1-06-codex.md) |
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06 | ⬜ | 阶段 1 端到端验收 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |
 | P2-00 | Claude | P1-07 | ⬜ | 终端层接口契约 |
@@ -179,6 +179,7 @@ CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15
 ### P4-00 · 删除半成品（Claude 与 agy 各一份，可并行）
 - Claude：`mesh/autopilot`、`mesh/dispatch`、`mesh/aiops`、`mesh/connectors`、`mesh/sandbox`（若 P3 未用）、`netd/orchestration_control.go`、`netd/m5_control.go`、`netd/workspace_control.go` 的 autopilot 部分、`cmd/airtty` 的 autopilot/orchestration/ecosystem 子命令、服务端与 Web 的 M5（团队治理、审计链、多区域中继、协作共享、HA 运维包）。保留 `mesh/worktree`、`mesh/diff`。
 - agy：`App/macOS/Workbench/{Autopilot,Orchestration,Ecosystem,Worktree}/`、`WorkbenchM3Wiring.swift` 对应 store、`App/iOS/Cockpit` 编排/AIOps 部分、`SSHMonCore` M4/M5 模型、`MeshIPCClient+M4Orchestration/+M5Ecosystem` 与对应模型、`WorkbenchBotPersistence`。保留 Diff、SourceControl。清空 `scripts/unwired-allowlist.txt` 中已删功能条目。
+- 另需删除（P1-06 转来，用户 2026-12-12 裁定）：`WorkbenchNodeTier`、`WorkspaceNodeTier` 及其 SQLite 列，与所在模块一并删除。
 - DoD：全部测试绿；被删目录 `git grep` 无引用。
 
 ### P4-01 · 领域模型契约（Claude）
