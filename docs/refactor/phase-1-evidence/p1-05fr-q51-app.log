@@ -1,0 +1,35 @@
+Signed MAS command and raw test excerpts
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05fr-mas -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05fr-mas/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05fr-mas/PackageCache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=YES ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO "-only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonCoalescesFiftyRevisionsDuringBootstrapRead" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonLifecycleProbeWaitsForActiveStatusRead" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonRefreshesOncePerLinkUpAndStatusRevision" test
+
+$ codesign -d --entitlements :- <signed MAS app>
+com.apple.security.app-sandbox = true
+
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' started.
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.058 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' started.
+Q51 status coalescing: 50 revisions during bootstrap, 2 reads total, final active PTY count 50.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeWaitsForActiveStatusRead]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeWaitsForActiveStatusRead]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.002 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.067 (0.069) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.067 (0.069) seconds
+** TEST SUCCEEDED **
+
+Direct Unix socket and status read regressions from the final test-all run
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' started.
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' passed (0.170 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' started.
+Q51 status coalescing: 50 revisions during bootstrap, 2 reads total, final active PTY count 50.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeWaitsForActiveStatusRead]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeWaitsForActiveStatusRead]' passed (0.105 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.014 seconds).
+	 Executed 364 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.852 (60.025) seconds
+	 Executed 364 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.852 (60.025) seconds
+** TEST SUCCEEDED **

@@ -1,0 +1,40 @@
+ok  	sshmon/mesh	8.557s
+ok  	sshmon/mesh/agent	14.727s
+ok  	sshmon/mesh/agent/adapters	1.183s
+ok  	sshmon/mesh/agent/adapters/agy	4.289s
+ok  	sshmon/mesh/agent/adapters/claude	3.853s
+ok  	sshmon/mesh/agent/adapters/codex	5.282s
+ok  	sshmon/mesh/agent/adapters/gemini	4.352s
+ok  	sshmon/mesh/agent/adapters/opencode	0.515s
+ok  	sshmon/mesh/agent/transport	2.967s
+ok  	sshmon/mesh/aiops	5.711s
+ok  	sshmon/mesh/autopilot	4.957s
+ok  	sshmon/mesh/cmd/airtty	6.344s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.360s
+ok  	sshmon/mesh/conn	10.888s
+ok  	sshmon/mesh/conn/bypass	5.285s
+ok  	sshmon/mesh/conn/sockopt	4.994s
+ok  	sshmon/mesh/connectors	4.889s
+--- FAIL: TestOpenSSHInternalDialNativeProxy (6.94s)
+    http_internal_darwin_test.go:54: helper response = "", error = signal: killed
+FAIL
+FAIL	sshmon/mesh/connsvc	22.159s
+ok  	sshmon/mesh/connsvc/openssh	5.145s
+ok  	sshmon/mesh/diff	6.543s
+ok  	sshmon/mesh/dispatch	6.003s
+ok  	sshmon/mesh/frame	5.095s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	5.099s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	8.807s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	56.453s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	6.110s
+ok  	sshmon/mesh/proto	5.444s
+ok  	sshmon/mesh/ptyhost	5.814s
+ok  	sshmon/mesh/sandbox	6.876s
+ok  	sshmon/mesh/server	10.453s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	8.817s
+ok  	sshmon/mesh/worktree	7.835s
+FAIL

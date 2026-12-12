@@ -1,0 +1,35 @@
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+Invoked by bash .build/p1-05fr/verify.sh to keep SwiftPM and Xcode build outputs under .build/p1-05fr/.
+Final exit: 0. Raw output: .build/p1-05fr/test-all-final.log.
+
+$ cd mesh && go build -trimpath -o ../.build/p1-05fr/fixtures/sshmon-netd ./netd/cmd/sshmon-netd
+$ readlink .build/p1-05ctr2/fixtures/sshmon-netd
+../../p1-05fr/fixtures/sshmon-netd
+
+Final command output excerpts
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 673 files).
+PASS: Go file size limits (340 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+	 Executed 463 tests, with 1 test skipped and 0 failures (0 unexpected) in 48.953 (49.038) seconds
+	 Executed 463 tests, with 1 test skipped and 0 failures (0 unexpected) in 48.953 (49.039) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.199 seconds).
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+	 Executed 364 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.852 (60.025) seconds
+	 Executed 364 tests, with 1 test skipped and 0 failures (0 unexpected) in 59.852 (60.025) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+
+iOS App: .build/p1-05fr/ios/Build/Products/Debug-iphonesimulator/SSHMonIOS.app
+iOS Widget: .build/p1-05fr/ios/Build/Products/Debug-iphonesimulator/SSHMonIOSWidget.appex/Info.plist
+
+Removed the result bundles from the full and signed MAS runs:
+removed .build/p1-05fr/direct/Logs/Test/Test-SSHMon-2026.12.12_08-49-44-+0800.xcresult
+removed .build/p1-05fr/direct/Logs/Test/Test-SSHMon-2026.12.12_08-54-00-+0800.xcresult
+removed .build/p1-05fr-mas/Logs/Test/Test-SSHMon-2026.12.12_08-52-08-+0800.xcresult
+Remaining .xcresult bundles in the task build directories: 0

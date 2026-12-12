@@ -1,0 +1,10 @@
+=== RUN   TestDaemonStatusEventsFollowBackgroundPeerChanges
+--- PASS: TestDaemonStatusEventsFollowBackgroundPeerChanges (0.05s)
+=== RUN   TestDaemonStatusEventsFollowPTYDetachExpiry
+--- PASS: TestDaemonStatusEventsFollowPTYDetachExpiry (1.03s)
+PASS
+ok  	sshmon/mesh/netd	2.740s
+=== RUN   TestSSEDaemonStatusGoldenAndReplay
+--- PASS: TestSSEDaemonStatusGoldenAndReplay (0.01s)
+PASS
+ok  	sshmon/mesh/connsvc	2.182s

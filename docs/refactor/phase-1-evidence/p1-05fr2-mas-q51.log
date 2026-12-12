@@ -1,0 +1,21 @@
+签名 MAS 定向验证，退出码 0。
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05fr2/mas -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05fr2/mas/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05fr2/mas/PackageCache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 -parallel-testing-enabled NO "-only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonCoalescesFiftyRevisionsDuringBootstrapRead" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonRefreshesOncePerLinkUpAndStatusRevision" test
+
+签名宿主的 com.apple.security.app-sandbox
+com.apple.security.app-sandbox = true
+
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' started.
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.037 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' started.
+Q51 status coalescing: 50 revisions during bootstrap, 2 reads total, final active PTY count 50.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' started.
+Daemon lifecycle probe passed a 1.2 s deadline and returned the simulated IPC timeout while the revision-triggered 3 s read was held.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.003 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.048 (0.050) seconds
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.048 (0.051) seconds
+** TEST SUCCEEDED **

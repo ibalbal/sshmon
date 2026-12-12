@@ -1,0 +1,14 @@
+$ git grep -n "publishDaemonStatusChange" mesh/netd
+mesh/netd/daemon.go:1364:		d.publishDaemonStatusChange()
+mesh/netd/daemon.go:1980:		d.publishDaemonStatusChange()
+mesh/netd/daemon_startup.go:155:		d.ptyManager = ptyhost.NewHost(ptyhost.WithSessionCountChanged(d.publishDaemonStatusChange))
+mesh/netd/daemon_startup.go:184:	ms, err := newMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange)
+mesh/netd/daemon_startup.go:192:	d.portMapper.statusChanged = d.publishDaemonStatusChange
+mesh/netd/daemon_status.go:14:// publishDaemonStatusChange notifies clients that the shared control status has
+mesh/netd/daemon_status.go:16:func (d *Daemon) publishDaemonStatusChange() {
+mesh/netd/daemon_status.go:213:		d.publishDaemonStatusChange()
+mesh/netd/hibernation.go:24:	d.publishDaemonStatusChange()
+mesh/netd/local_forwards.go:106:		statusChanged: d.publishDaemonStatusChange,
+
+$ git grep --untracked -n "publishDaemonStatusChange" -- mesh/netd/state_tx.go
+mesh/netd/state_tx.go:30:		d.publishDaemonStatusChange()

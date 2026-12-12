@@ -33,7 +33,7 @@
 | P1-04b | agy | P1-04, P1-02 契约增量 | ✅ | Swift 契约同步 P1-00 §8（Q1–Q20 裁定）[卡](cards/P1-04b.md) · [结果](cards/P1-04b.result.md) · [审查](cards/P1-04b.review.md) |
 | P1-02 | agy | P1-01b | ✅ | Go 连接内核 + 迁移拨号 [卡](cards/P1-02.md) · [交接](cards/P1-02.progress.md) · [结果](cards/P1-02.result.md) · [审查](cards/P1-02.review.md)。复审通过（M1–M4 已核验） |
 | P1-03 | Codex（3a–3g 已通过 Claude 审查；Go 侧完成，待与 P1-05 一起合并） | P1-02 | ✅ | netd `/v1/conn/*`、事件流、OpenSSH 托管、cbridge 与 E2E 脚本。[卡](cards/P1-03.md) · [结果](cards/P1-03.result.md) · [进度交接](cards/P1-03.progress.md) |
-| P1-05 | Codex（agy 额度未恢复，用户 2026-12-10 改派） | P1-03, P1-04b | 🔄 | 分步执行。已审查并提交：5a、5b、5c 系列（含配套 Go 卡 P1-03h、3i、3j）、5c-t 系列（守护进程生命周期改为事件驱动）、5d（iOS 与 MAS 改用同一个 ConnectionClient）、5e（认证界面三端接线 + 5e-r 返工）、5f 阶段一（删除旧 SSH 实现 25 个文件、BACKLOG 结清、MAS 本机终端根因）。**进行中**：5f 阶段二（设置页状态事件 Q51、删除作废原型、结果文件），完成后 P1-05 收尾。MAS 本机终端随「App Store 版 Mac 发布」推迟（用户 2026-12-12 裁定）。[卡](cards/P1-05.md) · [进度](cards/P1-05.progress.md) |
+| P1-05 | Codex（agy 额度未恢复，用户 2026-12-10 改派） | P1-03, P1-04b | ✅ | 5a–5f 全部审查通过并提交（含 5c-t、5e-r、5f-r、5f-r2 返工）。推迟项：MAS 本机终端随「App Store 版 Mac 发布」推迟（用户 2026-12-12 裁定）；跨设备冒烟录屏交 P1-07。[卡](cards/P1-05.md) · [进度](cards/P1-05.progress.md) · [结果](cards/P1-05.result.md) |
 | P1-06 | agy | P1-05 | ⬜ | 统一链路枚举 + 路由徽标（SwiftUI 原型先审）[卡](cards/P1-06.md) |
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06 | ⬜ | 阶段 1 端到端验收 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |

@@ -1,0 +1,35 @@
+Deleted names in mesh, App, Packages and scripts (including untracked new source):
+$ git grep --untracked -nw statusObservedPTY -- mesh App Packages scripts
+0 matches
+$ git grep --untracked -nw LocalPTYCreated -- mesh App Packages scripts
+0 matches
+$ git grep --untracked -nw noteActivePTYCount -- mesh App Packages scripts
+0 matches
+$ git grep --untracked -nw lastActivePTYCount -- mesh App Packages scripts
+0 matches
+$ git grep --untracked -nw ptyStatusMu -- mesh App Packages scripts
+0 matches
+
+$ git diff --check
+
+$ ./scripts/check-go-file-size.sh
+PASS: Go file size limits (340 non-test files scanned, 71 legacy exceptions).
+
+$ git diff --numstat -- scripts/go-file-size-allowlist.txt
+diff --git a/scripts/go-file-size-allowlist.txt b/scripts/go-file-size-allowlist.txt
+index 5cfa48a..c79775d 100644
+--- a/scripts/go-file-size-allowlist.txt
++++ b/scripts/go-file-size-allowlist.txt
+@@ -33,8 +33,8 @@ mesh/diff/diff.go 996
+ mesh/dispatch/dag.go 1818
+ mesh/netd/agent_broker_control.go 888
+ mesh/netd/control.go 651
+-mesh/netd/daemon.go 3713
+-mesh/netd/magicsock.go 3508
++mesh/netd/daemon.go 3647
++mesh/netd/magicsock.go 3480
+ mesh/netd/magicsock_regions.go 604
+ mesh/netd/metrics.go 2210
+ mesh/netd/metrics_darwin.go 1106
+
+HEAD=a116cf7

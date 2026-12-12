@@ -1,0 +1,5 @@
+ok  	sshmon/mesh/netd	62.047s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.747s
+ok  	sshmon/mesh/connsvc	(cached)
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
