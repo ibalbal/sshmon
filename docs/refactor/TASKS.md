@@ -13,7 +13,9 @@
 > **用户流程**：在 agy 中让它读本文件做下一个任务 → 完成后在 agy 里启动 `claude` 审查（见 REVIEW.md）→ Claude 把状态改为 ✅ 或写出退回项 → 再开启下一个。进度看板：`python3 scripts/refactor-board.py --open`。
 > 标注「可并行」的任务彼此文件不重叠，可同时开两个 AI。
 
-状态：✅ 通过　🔍 待审查　🔄 进行中　⬜ 未开始　⛔ 被退回（见对应 review 文件）
+状态：✅ 审查通过且已提交（说明列写提交哈希）　🔍 已实现、待审查　🔄 已派发、执行中　⬜ 未开始　⛔ 被退回（见对应 review 文件）　⏸ 推迟
+
+规则补充（2026-12-12 全项目审阅后）：每卡最多返工一轮，第二轮仍不过则重新拆卡或修订契约；跨模块大卡统一写 progress 文件（格式见 PLAN §1 第 10 条）；阶段 2 分「托管与恢复」「渲染与性能」两道验收门（PLAN 阶段 2「验收门」）。
 
 ---
 
@@ -41,33 +43,37 @@
 | **阶段 2 · 终端** | | | | |
 | P2-00 | Claude | P1-06 | 🔄 | 终端层接口契约：核心选择已裁定（三线程、netd 托管全部 PTY、终端存档瞬间恢复、只用 Metal；用户 2026-12-12），待执行方疑问后冻结 [卡](cards/P2-00-interface.md) |
 | P2-01 | Codex（用户 2026-12-12 改派） | P2-00 | 🔄 | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go [派发](dispatch/P2-01-codex.md) |
-| P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 待 P2-03 合入后派发 [2a 派发](dispatch/P2-02a-codex.md) |
+| P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 拆为 2b-1（Core 本体、背压与偏移事件、存档接线，P2-01 合入后派发，[卡](dispatch/P2-02b1-codex.md)）与 2b-2（按键编码、进度、控制权，2b-1 合入后派发，[卡](dispatch/P2-02b2-codex.md)）（用户 2026-12-12）；2b 卡补全项目审阅 H6（存档偏移与回放缺口：输出带真实偏移、缺口时重置半截解析状态、回放期间限制副作用）与 H7（存档保留规则：离开 / 关标签保留会话 / 结束会话 / 忘记会话四种动作分开，账号与授权归属校验） [2a 派发](dispatch/P2-02a-codex.md) |
 | P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) [审查](cards/P2-03.review.md) |
 | P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用；删除旧视图主线程 feed 路径后，引擎只剩 guard 模式，`Terminal.guardedParser` 及其全部分支删除（P2-03 审查） |
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
 | P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
-| P2-08 | Claude + agy | P2-07 | ⬜ | 性能复测对比 P0 基线 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
+| P2-09 | Codex | P2-01 | ⬜ | 连接计划与凭据拆分（全项目审阅 H4）：`ConnectionTarget` / `DialCredentials` / `RoutePlan` 三类型，响应字段白名单，认证后释放一次性材料，特征字符串扫描全部响应、错误、事件、诊断输出（阶段 2 内做，与 P2-02b-1 并行，用户 2026-12-12）[卡（草案）](cards/P2-09.md) |
+| P2-10 | Codex | P2-01（含返工） | ⬜ | **P2-01 提交后立即派发（用户 2026-12-12）**。门禁升级（全项目审阅 M8）：`test-all.sh` 纳入完整 Go vet/test、关键包 `-race`、SwiftTerm 测试，从源码构建 netd 夹具，记录提交哈希、工作区差异、跳过项 [卡（草案）](cards/P2-10.md) |
+| P2-08 | Claude + agy | P2-07, P2-09, P2-10 | ⬜ | 两道验收门（托管与恢复、渲染与性能）+ 性能复测对比 P0 基线（同设备、同构建模式、同数据集）+ 故障矩阵中阶段 2 相关的行 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
+| PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
-| P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约 |
-| P3-01 | agy | P3-00 | ⬜ | Catalog + 5 个 Adapter（发现/启动/解析/审批参数/配额） |
+| P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收 |
+| P3-01 | agy | P3-00 | ⬜ | Catalog + **首个引擎** Adapter（发现/启动/解析/审批参数/配额），用于纵向闭环；首个引擎为 **Claude Code**（用户 2026-12-12） |
 | P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
 | P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel）+ 远端会话托管程序（P2-00 U4） |
 | P3-04 | agy | P3-02 | ⬜ | 唯一审批链到手机（netd→服务端→APNs→决定回流）（可与 P3-03 并行） |
 | P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启（可与 P3-03/04 并行） |
 | P3-06 | agy | P3-02 | ⬜ | Swift 改为消费 netd：删除 BotCLI*/PATH/配额解析；启动 Agent UI |
 | P3-07 | agy | P3-04, P3-06 | ⬜ | 审批卡（招牌组件）Mac/iPhone/Watch（SwiftUI 原型先审） |
-| P3-08 | agy | P3-03..07 | ⬜ | `scripts/agent-smoke.sh` 5 引擎冒烟 + 端到端验收 |
+| P3-01b | agy | P3-03, P3-04 | ⬜ | 首个引擎纵向闭环（本机交互 + headless → 真实审批 + 手机决定 + 断线恢复 → 远端两种模式）验收通过后，扩展其余 4 个引擎 Adapter |
+| P3-08 | agy | P3-01b, P3-05..07 | ⬜ | `scripts/agent-smoke.sh` 5 引擎冒烟 + 端到端验收 + 故障矩阵中阶段 3 相关的行 |
 | **阶段 4 · Bots/编排 + 操作页面** | | | | |
-| P4-00 | Claude + agy | P3-08 | ⬜ | 删除半成品（Go 与 Swift 各一份，可并行） |
-| P4-01 | Claude | P4-00 | ⬜ | 领域模型接口契约（Location/Project/Workspace/Session/Bot/Automation/Run/Task） |
-| P4-02 | agy | P4-01 | ⬜ | 领域模型 + SQLite + 订阅 API |
-| P4-03 | agy | P4-02 | ⬜ | Workspace/worktree 全功能 |
-| P4-04 | agy | P4-02 | ⬜ | Bots + Automation（cron/webhook/CI/告警）（可与 P4-03 并行） |
-| P4-05 | agy | P4-03 | ⬜ | 编排 Run/Task + `airtty` CLI + `--on` 跨机 + 竞赛配方 |
+| P4-01 | Claude | P3-08 | ⬜ | 领域模型接口契约（Location/Project/Workspace/Session/Bot/Automation/Run/Task/TaskAttempt），附能力清单、需保留的测试、数据迁移方案；按三个里程碑组织 |
+| P4-00 | Claude + agy | P4-01 | ⬜ | 删除半成品（Go 与 Swift 各一份，可并行）：**在替代契约之后**执行 |
+| P4-02 | agy | P4-00 | ⬜ | 里程碑 1：领域模型 + SQLite + 订阅 API |
+| P4-03 | agy | P4-02 | ⬜ | 里程碑 1：Workspace/worktree 全功能 |
+| P4-04 | agy | P4-07 | ⬜ | 里程碑 2：Bots + Automation（cron/webhook/CI/告警），在里程碑 1 主链路验收后开工 |
+| P4-05 | agy | P4-04 | ⬜ | 里程碑 3：编排 Run/Task/TaskAttempt + `airtty` CLI + `--on` 跨机 + 竞赛配方 |
 | P4-06 | agy | P4-01 | ⬜ | 页面信息架构 SwiftUI 原型（全部页面，先审） |
-| P4-07 | agy | P4-03, P4-06 | ⬜ | macOS：项目/Workspace + 审查交付（diff 批注→Session、PR、Checks） |
-| P4-08 | agy | P4-04, P4-05, P4-06 | ⬜ | macOS：Bots、编排 Run 视图、收件箱 |
+| P4-07 | agy | P4-03, P4-06 | ⬜ | 里程碑 1：macOS 项目/Workspace + 审查交付（diff 批注→Session、PR、Checks），完成即验收主链路 |
+| P4-08 | agy | P4-04, P4-05, P4-06 | ⬜ | 里程碑 2、3：macOS Bots、收件箱、编排 Run 视图 |
 | P4-09 | agy | P4-07, P4-08 | ⬜ | iOS/iPad：收件箱、Workspace、只读 diff、决策门 |
 | P4-10 | Claude + 用户 | P4-09 | ⬜ | 阶段 4 端到端验收 |
 | **阶段 5 · 整体页面** | | | | |
@@ -128,7 +134,14 @@
 - 先做 SwiftUI 原型：新输出提示 + 「回到最新」按钮（macOS/iPhone × 浅/深 × 默认/大字号），快照 PNG 到 `docs/refactor/design/jump-to-latest/`，apple-design-skill 审查 Critical/High=0，**停下等审批**，再接线。
 - 阅读历史时不被拉回底部只依赖引擎 `userScrolling` 与满缓冲平移；三端一致；满缓冲滚动不漂移单测（含 iOS）。
 
+### P2-09 · 连接计划与凭据拆分（Codex，草案见 [卡](cards/P2-09.md)）
+- 全项目审阅 H4：`Target` 带密码、私钥 PEM、口令，`RoutePlan` 保留完整 Target，plan/ticket 响应直接返回，托管 SSHCore 长期持有。拆成 `ConnectionTarget`（连接描述与身份引用）、`DialCredentials`（仅当次认证）、`RoutePlan`（可安全返回与记录）。
+
+### P2-10 · 门禁升级（Codex，草案见 [卡](cards/P2-10.md)）
+- 全项目审阅 M8：`test-all.sh` 成为真正的全项目门禁；真实 netd 测试始终用当前源码构建的二进制。
+
 ### P2-08 · 阶段 2 验收（Claude + agy）
+- 按两道验收门分别验收（PLAN 阶段 2「验收门」）；性能对比固定同设备、同构建模式、同数据集（全项目审阅 M7）；执行故障矩阵（PLAN「故障验收矩阵」）中杀 App、杀 netd、shell 被替换、缓冲溢出后强退、两台设备同时附着、共享到期/撤销/离线、切换账号七行。
 - agy 在桌面会话复跑 `scripts/bench/terminal-bench.sh`（尽量物理 ProMotion 屏 + 真实 SSH 主机），输出对比表到 `phase-2-evidence/`。
 - 端到端：vim/htop/tmux/claude 交互、中文输入法、粘贴确认、Kitty 键盘协议；App 强退后重启，本机与远端会话全部可重附着且输出连续；iPhone 实机滚动录屏。
 - **并入 P1-07（用户 2026-12-12 裁定）**：阶段 1 的 12 个连接场景（[P1-07 卡](cards/P1-07.md)）在新终端页面上一起验收，脚本判定与录屏都在此完成。
@@ -141,7 +154,7 @@
 CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15、claude 2.1.337、codex 0.169.0、gemini 0.68.0）。
 
 ### P3-00 · Agent 层接口契约（Claude）
-产出 `cards/P3-00-interface.md`：`Adapter` 接口、`AgentEvent` 统一事件、`SessionManager` API（create/list/attach/stop/resume，交互式与 headless）、EventBus SSE schema、审批事件与决定的 wire 格式（含服务端 inbox）、配额事件、golden 文件规则（沿用阶段 1 做法）。
+**前置四项（PLAN §3.0）**：最小领域模型（Workspace/Session/Run 身份）、五引擎能力矩阵、审批状态机、远端三种运行模式。之后产出 `cards/P3-00-interface.md`：`Adapter` 接口、`AgentEvent` 统一事件、`SessionManager` API（create/list/attach/stop/resume，交互式与 headless）、EventBus SSE schema、审批事件与决定的 wire 格式（含服务端 inbox）、配额事件、golden 文件规则（沿用阶段 1 做法）。
 
 ### P3-01 · Catalog + 5 Adapter（Claude）
 - 范围：`mesh/agent/**`。唯一 Catalog；每引擎 Adapter：Discover（路径/版本/登录状态，PATH 只用 `path_resolver`）、LaunchInteractive（临时 hooks 配置，不改用户全局/仓库配置）、LaunchHeadless（claude `-p --output-format stream-json`、codex `exec --json`、gemini `--output-format stream-json`、agy `-p --output-format stream-json`、opencode `run --format json`）、ParseStream（复用 `transport` 解析器）、ApprovalModeArgs、ReadQuota；能力探测（`--help` 关键参数），不满足时降级为纯终端会话。
@@ -180,14 +193,15 @@ CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15
 
 ## 阶段 4 · Bots/编排 + 操作页面（规格：PLAN.md 阶段 4，对标 Orca）
 
-### P4-00 · 删除半成品（Claude 与 agy 各一份，可并行）
+### P4-00 · 删除半成品（Claude 与 agy 各一份，可并行；在 P4-01 契约之后）
+- 前提：P4-01 已给出替代契约、能力清单、需保留的测试与数据迁移方案。
 - Claude：`mesh/autopilot`、`mesh/dispatch`、`mesh/aiops`、`mesh/connectors`、`mesh/sandbox`（若 P3 未用）、`netd/orchestration_control.go`、`netd/m5_control.go`、`netd/workspace_control.go` 的 autopilot 部分、`cmd/airtty` 的 autopilot/orchestration/ecosystem 子命令、服务端与 Web 的 M5（团队治理、审计链、多区域中继、协作共享、HA 运维包）。保留 `mesh/worktree`、`mesh/diff`。
 - agy：`App/macOS/Workbench/{Autopilot,Orchestration,Ecosystem,Worktree}/`、`WorkbenchM3Wiring.swift` 对应 store、`App/iOS/Cockpit` 编排/AIOps 部分、`SSHMonCore` M4/M5 模型、`MeshIPCClient+M4Orchestration/+M5Ecosystem` 与对应模型、`WorkbenchBotPersistence`。保留 Diff、SourceControl。清空 `scripts/unwired-allowlist.txt` 中已删功能条目。
 - 另需删除（P1-06 转来，用户 2026-12-12 裁定）：`WorkbenchNodeTier`、`WorkspaceNodeTier` 及其 SQLite 列，与所在模块一并删除。
 - DoD：全部测试绿；被删目录 `git grep` 无引用。
 
 ### P4-01 · 领域模型契约（Claude）
-产出 `cards/P4-01-interface.md`：PLAN §4.1 九个实体的字段、状态机、SQLite schema、netd 路由与订阅流、`airtty` CLI 命令面；「发给 Agent」统一以 Session ID 为目标。
+按三个里程碑组织（PLAN §4.00）。产出 `cards/P4-01-interface.md`：PLAN §4.1 十个实体（含 TaskAttempt）的字段、状态机、SQLite schema、netd 路由与订阅流、`airtty` CLI 命令面；「发给 Agent」统一以 Session ID 为目标。
 
 ### P4-02 · 领域模型实现（Claude）
 - netd 持有，SQLite；CRUD + 订阅流；迁移 `SSHMonPersistence` 中闲置的 `WorkspaceProjectRecord` 等（对齐或删除，与 agy 协调由 Claude 派需求卡）。

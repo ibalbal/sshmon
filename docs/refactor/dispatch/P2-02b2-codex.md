@@ -1,0 +1,43 @@
+你是 Codex，执行 AirTTY 重构任务 **P2-02b-2：按键编码、OSC 9;4 进度、控制权与输入提示**（P2-02b 拆分的第二张）。P2-02b-1（`TerminalSessionCore` 本体、背压与偏移事件、存档接线）已提交。
+
+**执行方说明**
+- HEAD 为本卡的派发提交。不要 commit。
+- 允许修改：`Packages/SSHMonKit/Sources/SSHMonCore/Terminal/**`、`Packages/SwiftTerm/**`（只限本卡第 1、2 项）、`Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/**`、SwiftTerm 对应测试、`docs/refactor/cards/P2-02.progress.md`、`P2-02.result.md` 的「2b-2」一节。
+- **不得修改** `App/**`、`Connection/**`、契约。构建目录用 `.build/p2-02b2*`。
+
+## 先读
+1. 契约 §3（控制权、回放与缺口约束）、§3.1、§4。
+2. `P2-02.result.md` 的「2b-1」与其交接。
+
+## 1 · 按键编码（契约 §3.1）
+- 公开、平台无关的 `TerminalKeyEvent` 与 `Terminal.encode(_:) -> [UInt8]`：由现有 `KittyKeyboardEncoder` 与 `MacTerminalView.keyDown` 中按模式编码的逻辑（应用光标键、Home/End、功能键、修饰键）**搬出**组成。旧视图本卡不改，P2-04 改为调用它后删除旧路径——在结果中列出旧路径的位置，交给 P2-04。
+- Core：`send(.key(_))` 在解析队列上调用 `Terminal.encode` 后写入 transport。
+
+## 2 · OSC 9;4 进度
+- `TerminalParseEvent` 增加 `.progress(Terminal.ProgressReport)`（OSC 9;4，事件收集器实现 `progressReport`）。Core 映射为 `TerminalSignal.progress(state:percent:)`；2a 中 `ActivityDetector` 保留的进度处理接上此信号，无法到达的代码删除。
+- 测试：编码结果与 `MacTerminalView` 现有行为逐项一致（普通/应用光标、Kitty 各标志、修饰键组合）；`.progress` 往返。
+
+## 3 · 控制权与输入提示（契约 §3）
+- `controlChanged` → `state.controlRole`；`control_denied`、`inputDropped`、Q40 丢弃 → 一次性 `state.inputNotice`。
+- 旁观时 `send`、`paste` 不写入，只给 `.denied` 提示。
+- 补齐回放期间副作用屏蔽的完整测试（2b-1 已实现屏蔽逻辑；本卡补控制权与提示相关组合）。
+
+## 4 · 测试与验收
+- 编码与 `MacTerminalView` 现有行为逐项一致；`.progress` 往返并驱动 `ActivityDetector`。
+- 旁观时输入被拒且有提示；`inputDropped` 与 Q40 丢弃各产生一次提示；控制权切换后可再次写入。
+- 命令：
+  - `swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-02b2-spm`
+  - `swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-swiftterm`
+  - `./scripts/check-unwired-hooks.sh`
+  - `./scripts/test-all.sh`
+
+## 硬性要求
+- Swift 6 严格并发；每个 Swift 文件不超过 500 行，按职责拆分，禁止 `+Part2` 式机械拆分。
+- 不得轮询，不得用 `sleep` 等待，不得用 `try?` 吞掉决定结局的错误。不新增依赖，不 commit。
+- 不在 Core 里新增第二份输入排队、第二个重连循环或第二条字节路径。
+
+## 结果（写进 `P2-02.result.md` 的「2b-2」）
+1. 新增与修改的类型，各注明契约小节。
+2. 测试命令与输出摘要。
+3. 交给 P2-04/P2-05/P2-06：旧视图按键编码位置（P2-04 改为调用 `Terminal.encode` 后删除）、`controlRole` 与 `inputNotice` 的界面呈现。
+4. 质询与未完成项。

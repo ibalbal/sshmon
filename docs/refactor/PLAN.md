@@ -43,6 +43,10 @@
 6. **提交粒度**：按「接口 / 实现 / 迁移 / 删除」分提交，提交信息说明删除的符号；不再使用「feat + fix review findings」成对模式掩盖未接通问题。
 7. **文件行数门禁**：保留 500 行上限，但拆分必须按职责（类型/协议边界），禁止 `+Part2` 式机械拆分；`check-apple-standards.sh` 增加对 `+Execution/+Resume` 类按行切分命名的人工审查提示（非阻断）。
 8. **品牌**：代码新符号一律用 `AirTTY`/`airtty` 前缀；旧 `SSHMon` 名在第 5 阶段统一处理，之前不做零散改名。
+9. **返工上限**（2026-12-12 全项目审阅后补）：每张卡最多返工一轮；第二轮仍不通过时不再返工，改为重新拆卡或修订契约。
+10. **进度文件**：跨模块的大卡统一写 `cards/<卡>.progress.md`，随时可从中断处续跑。至少包含：源码版本与已改文件、已完成的行为及对应测试、尚未闭合的调用链、已裁定的契约问题、下一条可直接执行的验证命令、失败日志与待处理问题。
+11. **高风险接口先审状态机**：涉及身份、权限、续接、审批、存档的接口，先审状态机与失败场景（含竞态与中断），通过后再投入大规模编码。
+12. **状态分明**：任务状态区分「已派发 / 已实现待审 / 审查通过且已提交」，通过状态须对应到提交哈希与验收证据。
 
 ---
 
@@ -221,6 +225,23 @@ SwiftTerm 分叉
 - 「阅读历史时不被拉回底部」只依赖引擎 `userScrolling` 与满缓冲平移；删除 iOS `MobileTerminalView.feed` 保存/恢复 `yDisp` 的做法（`MobileTerminalView.swift:296-304`，满缓冲时导致漂移）。
 - 新输出提示、「回到最新」按钮三端一致。
 
+### 2.4 「断线无感」= 用户不用猜（P2-07 与第 5 阶段落实）
+终端附近以轻量、持续的方式显示当前状态；路由、RTT、传输引擎等放在展开详情里。
+
+| 状态 | 表达 |
+| --- | --- |
+| 原进程仍在 | 已恢复会话 |
+| 网络暂时中断 | 正在重新连接 |
+| 只能显示存档 | 上次画面 · 会话已结束 |
+| shell 已替换 | 已建立新终端 |
+| 其他设备持有控制权 | 正在旁观 |
+| 部分历史丢失 | 部分输出未能恢复 |
+
+### 验收门（2026-12-12 全项目审阅后拆分）
+阶段 2 分两道门，各自独立验收、互不等待：
+- **门 1 · 托管与恢复**：P2-01（netd 托管、会话列表与续接）、P2-02b（会话核心与存档）、P2-05 中的会话部分。证明：App 被杀、netd 存活时原进程与输出连续；shell 被替换时旧输入不进新进程；缓冲溢出后再强退偏移正确并提示缺口；共享到期与撤销按时结束。
+- **门 2 · 渲染与性能**：P2-03、P2-04、P2-06、P2-07。证明下文基准与跟手指标。
+
 ### 验证
 - 单测：coalescer 背压、解析队列与快照一致性、满缓冲滚动不漂移（含 iOS）、分屏树操作、本机 PTY（Go 侧）信号与回收。
 - 基准（对比阶段 0）：50MB `cat` 吞吐 ≥ 基线且主线程占用下降；10 万行 scrollback 滚动 macOS ≥ 120fps（ProMotion）/ iPhone ≥ 60fps；5 会话并行内存不高于基线。
@@ -250,6 +271,15 @@ mesh/agent
   EventBus（新）：会话事件、审批、配额 → 订阅流（SSE/WS），替代 Swift 轮询
 ```
 
+### 3.0 契约前置与执行顺序（2026-12-12 全项目审阅后补）
+P3-00 契约必须先定下面四项，再开始实现：
+1. **最小领域模型**：Workspace、Session、Run 的身份与归属（从 P4-01 提前），阶段 3 的会话从一开始就挂在这些身份上，避免阶段 4 再迁移。
+2. **五引擎能力矩阵**：每个引擎支持哪些能力（交互、headless、hooks、结构化事件、权限接口、配额来源）。SessionManager 同时支持两种执行方式：交互 PTY，以及结构化进程 / RPC（如 app-server、JSON 流）。
+3. **审批状态机**：`Pending → DecisionSubmitted → Applied | Rejected | Expired | SessionEnded`。每项审批有唯一的 `brokerNodeID`（与 Agent 执行位置分开），绑定会话、运行尝试、动作内容与截止时间；服务端持久化决定并可靠重投，最终状态以实际 Broker 的处理结果为准；事件支持重同步，缓冲溢出不得造成永久遗漏；APNs 只做提醒，通知不带敏感命令。
+4. **远端运行模式**：有 netd 的远端、零安装（仅 sshd）、远端托管程序三种模式分开定义、分开验收（断线、Mac 睡眠、审批等待、重新接管各自的保证）。
+
+执行顺序：先用**一个引擎**做完整纵向闭环——本机交互 + headless → 真实审批 + 手机决定 + 断线恢复 → 远端两种模式——闭环验收通过后，再扩展到其余四个引擎，最后做配额与续跑。
+
 ### 3.1 启动路径收敛为两种，且都经过 SessionManager
 - **交互式**：`SessionManager.Create{location, workspacePath, engine, mode:interactive}` → netd PTY（本机或远端），Adapter 注入 hooks 临时配置与 `AIRTTY_HOOK_*` 环境变量。用户在普通终端里手动敲 `claude` 不受管（可在终端提示「转为受管会话」）。
 - **无界面（Headless）**：同一 `Create{mode:headless}`，输出经 Go `transport` 解析为 `AgentEvent`；供 Bot/编排使用。
@@ -278,7 +308,15 @@ mesh/agent
 
 ## 阶段 4 · Bots 与编排 + 操作页面（对标 Orca，约 5–6 周）
 
-### 4.0 先删除（本阶段第一个提交）
+### 4.00 里程碑与顺序（2026-12-12 全项目审阅后调整）
+阶段 4 拆成三个里程碑，前一个验收通过再开下一个：
+1. **Workspace 主链路**：创建 Workspace → 启动 Agent → 查看 Diff → 批注 → 修复 → 提交 → PR。
+2. **长期 Bot**：Bot、Automation、收件箱。
+3. **跨机编排**：Run / Task / TaskAttempt、`airtty` CLI、`--on` 跨机、同题竞赛。
+
+删除顺序：**先**定替代契约（P4-01）、列出能力清单与需要保留的测试、写数据迁移方案，**再**执行 4.0 的删除。生产代码仍只有一份实现，迁移期允许测试夹具与行为对照存在。
+
+### 4.0 删除半成品（在 P4-01 契约之后）
 Swift：`App/macOS/Workbench/{Autopilot,Orchestration,Ecosystem,Worktree}/`、`WorkbenchM3Wiring.swift` 中对应 store、`App/iOS/Cockpit` 的编排/AIOps 部分、`SSHMonCore` 中 M4/M5 编排与生态模型。Go：`mesh/autopilot`、`mesh/dispatch`、`mesh/aiops`、`mesh/connectors`、`mesh/sandbox`（若第 3 阶段未采用）、`netd/orchestration_control.go`、`netd/m5_control.go`、`netd/workspace_control.go` 中 autopilot 部分、`cmd/airtty` 的 autopilot/orchestration/ecosystem 子命令。服务端与 Web：M5 团队治理、审计链、多区域中继、协作共享、HA 运维包（`mesh/server` 与 `mesh/web` 对应模块）。保留：Diff（已接通）、SourceControl（已接通）、`mesh/worktree`（实现可复用，接口按 4.1 重定）。清空 `scripts/unwired-allowlist.txt`。
 
 ### 4.1 核心领域模型（Go netd 持有，SQLite；先过接口审查）
@@ -291,7 +329,8 @@ Event / Approval（第 3 阶段 EventBus）
 Bot（名字、所在 Location、默认引擎、记忆目录、技能、权限策略、自动化）
 Automation（触发器：cron/RRULE、GitHub webhook、CI 失败、监控告警、手动 → 产生 Run）
 Run（一次编排：Task 图、消息、决策门）
-Task（Run 内节点：pending/ready/dispatched/completed/failed/blocked，绑定一个 Workspace+Session）
+Task（Run 内节点：pending/ready/dispatched/completed/failed/blocked）
+TaskAttempt（Task 的一次执行尝试：独立的 Workspace、Session、执行位置与结果；重试、超时、迟到结果、跨机失联、取消都按尝试归属；同题竞赛 = 一个 Task 的 N 个尝试）
 ```
 - 所有「发给 Agent」的动作（diff 批注、CI 修复、编排消息）都以 **Session ID** 为目标；删除 `sendTextToActiveWorkbenchTerminal` 及其调用。
 - `SSHMonPersistence` 中闲置的 `WorkspaceProjectRecord` 等与本模型对齐或删除；Swift 端不再自持久化 Bot JSON（`WorkbenchBotPersistence` 删除），一切以 netd 为准。
@@ -318,6 +357,7 @@ Task（Run 内节点：pending/ready/dispatched/completed/failed/blocked，绑�
 ## 阶段 5 · 整体页面调整（约 2–3 周）
 
 - 按第 5.4 节信息架构对全 App 做一致性打磨；全量页面过 apple-design-skill 审查（Critical/High = 0）与第 5.2 节「灵魂」逐条核对。
+- 连接与会话状态按 2.4 节「断线无感」的状态表达表统一（终端附近持续显示，详情可展开）。
 - 设计系统：统一 `AirTTYPalette`、字号、间距、状态色（同时有图标/文字，不只靠颜色）；对比度 WCAG AA。
 - 快捷键表重定（解决 ⌘K 冲突），写入 `docs/refactor/shortcuts.md` 并同步测试。
 - 像素精灵（PixelSpriteKit）：评估保留为可选装饰或移除，不得占用主信息位。
@@ -339,3 +379,22 @@ Task（Run 内节点：pending/ready/dispatched/completed/failed/blocked，绑�
 ## 端到端总验收（第 5 阶段后）
 
 一台 Mac + 一部 iPhone + 一台公网 Linux + 一台 NAT 后 Linux（仅 sshd）：开启 TUN 代理 → 连接四类路由均成功且系统路由未变 → 在本机与 NAT 主机各建 Workspace 并启动不同引擎 → 手机锁屏审批 → App 强退重启后会话全部恢复 → diff 批注 → 开 PR → Bot 定时任务与告警触发各跑一次 → 编排跨机派发一次。全部测试与门禁脚本通过。
+
+## 故障验收矩阵（跨阶段持续回归，2026-12-12 全项目审阅后补）
+
+总验收覆盖主路径；以下故障场景单独验收，作为持续回归套件，每个阶段继承前一阶段的保证（各阶段验收卡列出本阶段相关的行）。
+
+| 故障 | 必须证明 |
+| --- | --- |
+| 杀 App，netd 存活 | 原进程身份保持，输出正确续接 |
+| 杀 netd | 明确哪些进程仍存活，不误报恢复成功 |
+| 远端 shell 被替换 | 旧输入绝不进入新进程 |
+| 回放缓冲溢出后再强退 | 偏移正确，明确提示缺口 |
+| 两台设备同时附着 | 控制权明确，拒绝操作有反馈 |
+| 共享到期、撤销、离线 | 在规定时限内停止访问和托管 |
+| 切换账号 | 不展示上一账号的存档和审批 |
+| 手机与 Mac 同时审批 | 最终只有一个有效决定 |
+| Agent 启动成功后调度器崩溃 | 重启不重复启动 |
+| worktree 创建、删除中断 | 重启可恢复，不丢未提交内容 |
+| netd 升级时有长期任务 | 不无提示终止任务 |
+| Windows 与不同版本 netd | 明确兼容或给出可操作错误 |
