@@ -43,16 +43,16 @@
 | **阶段 2 · 终端** | | | | |
 | P2-00 | Claude | P1-06 | 🔄 | 终端层接口契约：核心选择已裁定（三线程、netd 托管全部 PTY、终端存档瞬间恢复、只用 Metal；用户 2026-12-12），待执行方疑问后冻结 [卡](cards/P2-00-interface.md) |
 | P2-01 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ a22fe89…6d8c2d7 | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go [派发](dispatch/P2-01-codex.md)（返工 1 通过，[审查](cards/P2-01.review.md)） |
-| P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 拆为 2b-1（Core 本体、背压与偏移事件、存档接线，P2-01 合入后派发，[卡](dispatch/P2-02b1-codex.md)）与 2b-2（按键编码、进度、控制权，2b-1 合入后派发，[卡](dispatch/P2-02b2-codex.md)）（用户 2026-12-12）；2b 卡补全项目审阅 H6（存档偏移与回放缺口：输出带真实偏移、缺口时重置半截解析状态、回放期间限制副作用）与 H7（存档保留规则：离开 / 关标签保留会话 / 结束会话 / 忘记会话四种动作分开，账号与授权归属校验） [2a 派发](dispatch/P2-02a-codex.md) |
+| P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 按 Codex 卡片审阅（[审阅](dispatch/cards-review-p2-next-codex.last.md)）与契约增量重排为 2b-1a（连接层有序事件、回放边界 `replayUntil`、分层背压，P2-11 之后，[卡](dispatch/P2-02b1a-codex.md)）→ 2b-1b（Core 本体、存档与冷恢复，不改 Connection，可与 P2-09 并行，[卡](dispatch/P2-02b1b-codex.md)）→ 2b-2（按键、进度、控制权，[卡](dispatch/P2-02b2-codex.md)）（用户 2026-12-12）；2b 卡补全项目审阅 H6（存档偏移与回放缺口：输出带真实偏移、缺口时重置半截解析状态、回放期间限制副作用）与 H7（存档保留规则：离开 / 关标签保留会话 / 结束会话 / 忘记会话四种动作分开，账号与授权归属校验） [2a 派发](dispatch/P2-02a-codex.md) |
 | P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) [审查](cards/P2-03.review.md) |
 | P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用；删除旧视图主线程 feed 路径后，引擎只剩 guard 模式，`Terminal.guardedParser` 及其全部分支删除（P2-03 审查） |
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
 | P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
-| P2-09 | Codex | P2-01, P2-11 | ⬜ | 连接计划与凭据拆分（全项目审阅 H4）：`ConnectionTarget` / `DialCredentials` / `RoutePlan` 三类型，响应字段白名单，认证后释放一次性材料，特征字符串扫描全部响应、错误、事件、诊断输出（阶段 2 内做，用户 2026-12-12；排在 P2-11 之后，两卡都改 connsvc 与 Swift 连接层）[卡（草案）](cards/P2-09.md) |
-| P2-10 | Codex | P2-01（含返工） | ⬜ | **P2-01 提交后立即派发（用户 2026-12-12）**。门禁升级（全项目审阅 M8）：`test-all.sh` 纳入完整 Go vet/test、关键包 `-race`、SwiftTerm 测试，从源码构建 netd 夹具，记录提交哈希、工作区差异、跳过项 [卡（草案）](cards/P2-10.md) |
+| P2-09 | Codex | P2-11, P2-02b-1a | ⬜ | 连接计划与凭据拆分（全项目审阅 H4）：`ConnectionTarget` / `DialCredentials` / `RoutePlan` 三类型，响应字段白名单，认证后释放一次性材料，特征字符串扫描全部响应、错误、事件、诊断输出（阶段 2 内做；契约见 [P2-11-interface B 部分](cards/P2-11-interface.md)；与 2b-1b 并行）[卡](cards/P2-09.md) |
+| P2-10 | Claude 子代理（Codex 无额度，用户 2026-12-12） | P2-01 | ✅ 6253499（[审查](cards/P2-10.review.md)） | 按 Codex 卡片审阅修订。门禁升级（全项目审阅 M8）：`test-all.sh` 纳入完整 Go vet/test、关键包 `-race`、SwiftTerm 测试，从源码构建 netd 夹具，记录提交哈希、工作区差异、跳过项 [卡（草案）](cards/P2-10.md) |
 | P2-08 | Claude + agy | P2-07, P2-09, P2-10, P2-11 | ⬜ | 两道验收门（托管与恢复、渲染与性能）+ 性能复测对比 P0 基线（同设备、同构建模式、同数据集）+ 故障矩阵中阶段 2 相关的行 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
-| P2-11 | Codex | P2-01 | ⬜ | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。与 P2-02b-1 并行，先于 P2-09 [卡（草案）](cards/P2-11.md) |
+| P2-11 | Codex | P2-01 | ⬜ | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
 | PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收 |

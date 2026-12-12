@@ -53,9 +53,20 @@ TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的
    - **视口标量**（`yDisp`、`userScrolling`、选择、搜索高亮）：主线程也会写，任何线程读写都要持锁。
    - 持锁上限：解析一片 ≤ 2 ms；渲染拷贝 ≤ 0.5 ms（只拷贝脏行）；主线程滚动或选择 ≤ 0.5 ms。
    - 重操作（搜索、大范围取文本、存档序列化）在解析线程两片之间执行，只在读取视口标量时短暂持锁，内容部分不持锁读取，因此不阻塞渲染；以异步结果返回。代价是执行期间暂停解析（10 万行序列化 ≤ 50 ms）。
-3. 从 transport 到解析器的在途字节上限 2 MiB（coalescer 高水位）。超过时停止从 `events` 取数据，背压经 `PTYHandle.output`（有界 256 块，P1 Q17）传到 socket，**不丢数据**。前提是 `AirTTYTerminalAttachment` 按需交付输出：现有 `events` 是无界 `AsyncStream`，`forwardOutput` 不等消费方就继续读 `PTYHandle.output`，停止取 `events` 挡不住上游。2b 把 attachment 的输出改为消费方取一个、它才从 handle 读一个（审查 P2-02a 后补，2026-12-12）。
+3. **背压与分层预算**（卡片审阅后补，2026-12-12；取代原先「2 MiB + 16 块」的写法）：解析器跟不上时逐层停止取数，最终停止读 socket，**不丢数据**。客户端每层都有上限，任一层满就不再从上一层取：
+
+   | 层 | 实现（唯一） | 上限 |
+   | --- | --- | --- |
+   | L1 socket → `AirTTYClientPTY` 有序队列 | `AirTTYStreamBuffer`，增加按字节计费 | 256 个事件，且已缓冲字节 ≤ 1 MiB；未满时允许再收一帧（单帧 ≤ 1 MiB） |
+   | L2 attachment → Core（`events`） | 同一个 `AirTTYStreamBuffer`（`AsyncStream(unfolding:)` 按需交付，不另写通道类型） | 16 个事件，且 ≤ 256 KiB；未满时允许再收一个事件 |
+   | L3 coalescer（含正在解析的批次） | 现有唯一 `TerminalOutputCoalescer` | 2 MiB 高水位；未满时允许再收一段；单批 ≤ 256 KiB |
+
+   客户端在途总量最坏 ≤ 6.25 MiB（三层各超出一帧），常见 32 KiB 块下约 3.4 MiB。`attachment` 只有在 L2 有空位时才从 L1 取下一项；coalescer 在**该批解析完成后**才释放这批字节的预算（`enqueueWithBackpressure` 返回只表示「已接纳」，不表示「已解析」）。
+   - 旧写法中 `AirTTYTerminalEventChannel`（容量 16）不再新建：L2 复用 `AirTTYStreamBuffer`，避免两套等待、取消、唤醒代码。
 4. 渲染线程不碰 SwiftUI 或 UIKit/AppKit 视图树；与主线程只交换不可变值（尺寸、外观版本、子行像素偏移）。
 5. **偏移随字节走**（审阅 H6/H7 后补，2026-12-12）：每段输出都带真实流偏移范围；缺口、`overflow_reset`、回放结束是与字节同序的事件，不得越过之前已到达的字节。Core 在解析队列上按到达顺序处理：先把之前的字节解析完，再处理事件。存档与续接只使用「已完成解析」的偏移，从不使用「已接收」的偏移。
+   - **解析屏障**（卡片审阅后补，2026-12-12）：`streamGap`、`replayEnded`、`shellReplaced`、`ended`、最终存档都是有序屏障：屏障之前进入 coalescer 的字节全部解析完，屏障才生效。`parsedOffset` 按 `feed(_:budget:)` **实际消费的字节数**推进，只计真实输出（`live`、`replay`），合成字节不推进。
+   - **唯一的线上偏移修正**（卡片审阅后补，2026-12-12）：`replayFrom`、`replayUntil`、`overflow_reset` 的 `baseOffset` 与 `recoveryBytes` 只在 `AirTTYPTYActivity` 里换算一次（与 Go 的 `frame.OutputCursor` 同规则）；attachment 与 Core 只消费已带偏移和类别的输出，不重新累计。
 
 ---
 
@@ -65,8 +76,8 @@ PLAN 里的「PTYTransport」**不再写新实现**，这里只定义 `TerminalS
 
 ```swift
 public protocol TerminalPTYTransport: AnyObject, Sendable {
-    var events: AsyncStream<AirTTYTerminalEvent> { get }   // attached / output / input / daemonRestarting / reconnectFailed / ended
-    func start() async
+    var events: AsyncStream<AirTTYTerminalEvent> { get }   // 有界、按需交付（§1 规则 3 的 L2）；事件见下文
+    func start(_ intent: AirTTYTerminalOpenIntent) async   // （卡片审阅后补，2026-12-12）
     func write(_ data: Data) async
     func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool
     func resize(_ size: TerminalSize) async
@@ -77,28 +88,61 @@ public protocol TerminalPTYTransport: AnyObject, Sendable {
 extension AirTTYTerminalAttachment: TerminalPTYTransport {}
 ```
 
-`AirTTYTerminalAttachment` 的构造参数增加两项，都透传到 ticket（§8.1）：
-- `labels: [String: String]`：App 重启后据此把托管会话对回标签页和分屏位置。
-- `resume: AirTTYPTYResume?`：从存档续接（§6）。
+`AirTTYTerminalAttachment` 的构造参数增加 `labels: [String: String]`，透传到 ticket（§8.1），App 重启后据此把托管会话对回标签页和分屏位置。续接信息不再走构造参数，改由 `start(.restore(_:))` 传入（卡片审阅后补，2026-12-12）。
 
 `AirTTYTerminalAttachedInfo` 增加 `replayFrom: UInt64`，即 netd 实际开始回放的偏移（§8.1）。`AirTTYTerminalEvent` 增加 `case shellReplaced`，对应 §8.3 的控制帧。
 
-**输出事件携带偏移与回放标记**（审阅 H6/H7 后补，2026-12-12）：
+**输出事件、首次打开意图与连接状态**（卡片审阅后补，2026-12-12；取代审阅 H6/H7 时写的 `isReplay`、`replayEnded` 无参、`inputDropped` 事件三处）：
 ```swift
-public struct AirTTYTerminalOutput: Sendable {
+public struct AirTTYTerminalOutput: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable {
+        case live          // 附着之后产生的实时输出
+        case replay        // [replayFrom, replayUntil) 内的回放：附着前已产生
+        case synthetic     // overflow_reset 后 netd 合成的终端恢复序列：不是会话输出
+    }
     public let bytes: Data
-    public let offsets: Range<UInt64>      // 真实流偏移（P1 Q21 口径），bytes.count == offsets.count
-    public let isReplay: Bool              // 属于续接时的回放（附着前已产生的输出）
+    public let kind: Kind
+    public let offsets: Range<UInt64>      // live/replay：真实流偏移（P1 Q21 口径），bytes.count == offsets.count
+                                           // synthetic：空区间，上下界都等于其后真实输出的起点；不推进任何偏移
+    public let shellGeneration: UInt64     // 产生这段输出的 shell 代次（§8.3）；存档取已解析末段的代次
 }
-// AirTTYTerminalEvent 中：
-case output(AirTTYTerminalOutput)        // 取代原来只带 Data 的 output
-case streamGap(resumeAt: UInt64)          // replayFrom 大于请求偏移，或流中 overflow_reset：之后的字节从 resumeAt 起
-case replayEnded                          // 回放部分结束，之后都是实时输出
-case controlChanged(TerminalControlRole, deniedReason: String?)   // control_denied / 控制权变化（P1 3g）
-case inputDropped(bytes: Int)             // §8.3 宿主写入失败
+
+public enum AirTTYTerminalEvent: Sendable, Equatable {
+    case attached(AirTTYTerminalAttachedInfo)       // 增加 replayUntil
+    case output(AirTTYTerminalOutput)               // 取代原来只带 Data 的 output
+    case streamGap(resumeAt: UInt64)                // 续接时 replayFrom 大于请求偏移，或流中 overflow_reset 的 baseOffset 大于当前偏移
+    case replayEnded(at: UInt64)                    // 每次附着恰好一次；空回放也发（at == replayFrom == replayUntil）
+    case shellReplaced(generation: UInt64)          // §8.3
+    case routeChanged(AirTTYRoute)                  // 流内 route 控制帧（链路切换）
+    case controlChanged(AirTTYPTYControlState)      // presence_update 等：本附着的角色、写入模式、控制方设备名
+    case controlDenied(reason: String)              // control_denied
+    case reconnecting(attempt: Int, retryInSeconds: Double?)   // 由 ConnectionEventStore 派生，见下
+    case input(AirTTYPTYInputEvent)                 // 现有：queued / flushed / discarded / queueFull
+    case daemonRestarting
+    case reconnectFailed(AirTTYConnError)
+    case ended(exitCode: Int32?, error: AirTTYConnError?)
+}
+public struct AirTTYPTYControlState: Sendable, Equatable {
+    public enum Role: Sendable, Equatable { case controller, observer }
+    public let role: Role
+    public let writeMode: String             // P1 3g：exclusive / shared
+    public let controllerDeviceName: String?
+}
+
+public enum AirTTYTerminalOpenIntent: Sendable, Equatable {
+    case new                                 // 新建会话
+    case restore(AirTTYPTYResume)            // 存档冷恢复或从会话列表打开指定会话：会话不存在时 .ended(sessionNotFound)，不新开
+}
+// TerminalPTYTransport 中：start() 改为
+func start(_ intent: AirTTYTerminalOpenIntent) async
 ```
-- `overflow_reset` 携带的恢复字节不计入正常偏移：attachment 先发 `streamGap(resumeAt: 新 baseOffset)`，再把恢复字节作为 `isReplay == true`、偏移从新 baseOffset 起的输出交付。
-- 事件顺序与线上帧顺序一致，经 §3.1 的有界通道交付。
+- **首次打开与运行中重连分开**：`AirTTYTerminalAttachment` 的构造参数**不再接收 `resume`**；首次打开的方式由 Core 在恢复画面之后经 `start(_:)` 传入（§6.3）。附着成功以后的断线续接仍是 P1 Q44/Q46 的唯一循环：续接时会话不存在就新开（`attached.replacedSession == true`），不论首次是 `.new` 还是 `.restore`。
+- **运行中续接的偏移**：attachment 续接时使用「已交付到 L2 的真实输出末尾偏移」（不是 L1 已接收的偏移）。旧 handle 中已计数但未交付的字节不得丢弃：要么先交付完，要么不计入续接偏移。交付到 L2 的事件 Core 一律按序消费，不丢弃（`forget`、`close` 除外），因此续接不会越过「已接收未解析」的字节，不需要 Core 向 attachment 回报解析进度。
+- **回放与合成字节的切分**：`AirTTYPTYActivity` 读每个 data 帧时，按 `replayUntil` 与剩余 `recoveryBytes` 把帧切成至多三段（合成 / 回放 / 实时），依次交付；跨越回放终点时，在两段之间插入 `replayEnded(at:)`。不得用列表查询、时间间隔、数据块个数或输出内容猜测边界。
+- **`overflow_reset` 的顺序**：先交付此前的字节 → `streamGap(resumeAt: baseOffset)`（仅当 `baseOffset` 大于当前偏移）→ `recoveryBytes` 个合成字节（`kind == .synthetic`，可能跨多帧，也可能与其后真实输出在同一帧）→ 真实输出从修正后的偏移继续。`overflow_reset` 不改变当前是否处于回放；若 `baseOffset ≥ replayUntil`，回放就此结束，在缺口之后立即发 `replayEnded`。
+- **宿主丢弃输入**：`inputDropped` 控制帧由 `AirTTYPTYActivity` 映射为 `.input(.discarded(bytes:))`（P2-01 已实现），**不再另发事件**；每次宿主丢弃面向用户只产生一次提示。
+- **连接状态**：`reconnecting` 由 attachment 从现有 `ConnectionEventStore.session(sessionID)` 派生，只取当前附着的 `sessionID`，相同状态不重复发；不新建第二条 SSE，也不新增重连循环。
+- 事件顺序与线上帧顺序一致，经 §1 规则 3 的 L2 交付。
 
 ---
 
@@ -113,7 +157,9 @@ public final class TerminalSessionCore: Identifiable {
         transport: any TerminalPTYTransport,
         appearance: TerminalAppearanceStore,
         checkpoints: TerminalCheckpointStore,
-        restoring checkpoint: TerminalCheckpoint? = nil,  // §6：先恢复画面，再启动 transport
+        checkpointing: TerminalCheckpointContext?,        // nil 表示本会话不存档（§6.2「上下文」）（卡片审阅后补，2026-12-12）
+        restoring checkpoint: TerminalCheckpoint? = nil,  // §6：先恢复画面，再 transport.start(.restore)
+        opening intent: AirTTYTerminalOpenIntent = .new,  // 无存档时的首次打开方式（例如会话列表打开指定会话）（卡片审阅后补，2026-12-12）
         plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
         initialSize: TerminalSize
     )
@@ -166,8 +212,9 @@ public enum TerminalControlRole: Sendable, Equatable { case controller, observer
 
 约束：
 - 重连期间的输入排队（上限 64 KiB），以及「续上同一会话才补发，否则丢弃并提示」的规则（P1 Q40），只实现一次，位置是传输层的 `AirTTYPTYActivity`（P1 已实现，`shellReplaced` 丢弃由 P2-01 补上）。`TerminalSessionCore` 不再排队，只把 `AirTTYPTYInputEvent` 映射到 `pendingInputBytes` 与一次性提示（审查 P2-02a 后更正，2026-12-12）。
-- **控制权**（审阅 H6/H7 后补，2026-12-12）：`controlChanged` 映射为 `controlRole`；`control_denied`、`inputDropped`、Q40 的丢弃都映射为一次性 `inputNotice`。旁观（`.observer`）时 `send`、`paste` 不写入 transport，只产生 `.denied` 提示；是否提供「申请控制」由平台 UI 决定。
-- **回放与缺口**（审阅 H6/H7 后补，2026-12-12）：`isReplay == true` 的输出照常解析上屏，但不触发外部副作用：不把 `.send` 应答写回 transport、不处理 OSC 52 剪贴板、不发通知、不累加 `bellCount`、插件不据此发出审批或配额提示。收到 `streamGap` 时，先把之前的字节解析完，再调用 SwiftTerm `resetParserState()` 丢弃半截 UTF-8、CSI、OSC、DCS、APC，保留画面，`restoreGap = true`。
+- **控制权**（审阅 H6/H7 后补，2026-12-12；卡片审阅后按新事件名更正）：`controlChanged` 映射为 `controlRole`；`controlDenied` 与 `.input(.discarded)`（含宿主 `inputDropped` 与 Q40 丢弃）映射为一次性 `inputNotice`。旁观（`.observer`）时 `send`、`paste` 不写入 transport，只产生 `.denied` 提示；是否提供「申请控制」由平台 UI 决定。**由 2b-2 实现**；2b-1 的 Core 在 2b-2 合入前不得接入生产平台。
+- **回放与缺口**（审阅 H6/H7 后补，2026-12-12；卡片审阅后按 `kind` 更正）：`kind == .replay` 与 `.synthetic` 的输出照常解析上屏，但不触发外部副作用：不把 `.send` 应答写回 transport、不处理 OSC 52 剪贴板、不发通知、不累加 `bellCount`、插件不据此发出审批或配额提示；回放结束后到期的迟滞 `probeTick` 也不得为回放期间的画面补发提示。收到 `streamGap` 时，先把之前的字节解析完，再调用 SwiftTerm `resetParserState()` 丢弃未完成的解析状态，保留画面，`restoreGap = true`。
+- **连接状态**（卡片审阅后补，2026-12-12）：`link` 只由 transport 事件驱动（`attached`、`reconnecting`、`daemonRestarting`、`reconnectFailed`、`ended`）；Core 不订阅 `ConnectionEventStore`，不自建重连。
 - 不含外观、菜单、焦点。迁移后，`SSHTerminalSession`、`LocalPTYSession`、`MobileTerminalSessionController` 只是平台外壳，各持有一个 `TerminalSessionCore`。
 
 ### 3.1 补充类型（写 P2-02b 前补定，2026-12-12）
@@ -201,11 +248,16 @@ public typealias TerminalTextRange = TerminalSelectionRange
 public struct TerminalKeyEvent: Sendable, Equatable { /* 按键、修饰键、按下/重复/抬起 */ }
 extension Terminal { public func encode(_ key: TerminalKeyEvent) -> [UInt8] }   // 按当前模式
 extension TerminalStateGuard { public func resetParserState() }   // 丢弃未完成的转义序列与半截 UTF-8，不动画面（§3 回放与缺口）（审阅 H6/H7 后补，2026-12-12）
+extension TerminalStateGuard { public func selectionSnapshot() -> TerminalSelectionRange? }   // 短锁读视口选区（卡片审阅后补，2026-12-12）
 ```
+
+- **`resetParserState()` 的范围**（卡片审阅后补，2026-12-12）：覆盖 `CheckpointMetadata.ParserContinuation` 保存的全部未完成解析状态——解析器状态回到 ground，清空 `_pars`、`_parsTxt`、`_collect`、`_osc`、`_apc`，结束活动的 DCS handler，清空 `readingBuffer.putbackBuffer`（半截 UTF-8）。不动已提交的画面与终端模式。现有 `EscapeSequenceParser.reset()` 不清 `_parsTxt`，不能直接拿来用。
+- **选区**（卡片审阅后补，2026-12-12）：选区只由 SwiftTerm 视口持有，Core 不另存一份。`.clear`、`.range`、`.all` 在主线程短锁直接设置；`.word`、`.line` 需要读内容，在解析队列两片之间用 `readContent` 算出范围后再短锁设置（异步，下一帧生效）。`selectedText()` 先用 `selectionSnapshot()` 取稳定选区，再在两片之间读内容。SwiftTerm 只允许为此新增上述两个接口。
 
 - `TerminalSessionCore` 另加 `public func saveCheckpoint() async`：供平台在 App 进入后台、退出时调用（§6.2 的尽力写入）。
 - 按键编码从视图下沉到 SwiftTerm 的 `Terminal.encode(_:)`，由 Core 在解析队列上调用。旧视图里的同类编码由 P2-04 改为调用它后删除。
-- **背压（§1 规则 3 的前提）**：`TerminalPTYTransport.events` 改为有界的单消费者序列 `AirTTYTerminalEventChannel`（容量 16 个事件）。消费方不取时，生产方挂起，不丢事件，输出与控制事件保持原顺序。
+- **背压（§1 规则 3 的前提）**：`TerminalPTYTransport.events` 有界、按需交付。消费方不取时，生产方挂起，不丢事件，输出与控制事件保持原顺序。（卡片审阅后更正，2026-12-12：不新建 `AirTTYTerminalEventChannel`，L2 复用 `AirTTYStreamBuffer`，`events` 仍是 `AsyncStream`，App 现有 `for await` 写法不变。）
+- **coalescer 保留段属性**（卡片审阅后补，2026-12-12）：扩展现有唯一的 `TerminalOutputCoalescer`，异步路径按段保留 `kind`、真实偏移区间、`shellGeneration`；只合并属性相同且偏移连续的段（合成段只与合成段合并）。批处理器收到的是带属性的段序列，解析完一批才释放该批预算。屏障（§1 规则 5）以同序标记进入 coalescer，不越过之前的段。旧的同步 `[UInt8]` 接口只留给尚未迁移的 App，按 P2-05/P2-06 删除；不新增旁路合并器或无界任务队列。
 - **OSC 9;4 进度**：SwiftTerm `TerminalParseEvent` 增加 `.progress(Terminal.ProgressReport)`，Core 映射为 `TerminalSignal.progress(state:percent:)`，由 `ActivityDetector` 消费。
 
 ---
@@ -319,7 +371,7 @@ public struct TerminalScrollState: Sendable, Equatable {
 ### 6.1 存档内容与格式
 ```swift
 public struct TerminalCheckpoint: Sendable {
-    public static let formatVersion: UInt16 = 1  // 版本不符直接丢弃，不做迁移（尚无正式用户）
+    public static let formatVersion: UInt16 = 2  // 版本不符直接丢弃，不做迁移（尚无正式用户）。2：增加代次、账号、宿主（卡片审阅后补，2026-12-12）
     public let sessionID: UUID                   // TerminalSessionCore.id
     public let ptySessionID: String?             // 托管会话才有
     public let streamOffset: UInt64              // 已完成解析的 PTY 输出偏移（P1 Q21 的 resumeOffset 口径），不是已接收偏移（审阅 H6/H7 后补，2026-12-12）
@@ -336,6 +388,8 @@ public struct TerminalCheckpoint: Sendable {
 - 第 1 版存档**不含图片**（Sixel、Kitty 图形）：恢复后图片位置为空白，其余文字、颜色、超链接（OSC 8）完整保留。
 - 序列化格式由 SwiftTerm 分叉提供：`Terminal.serializeState() throws -> Data` 与 `Terminal.restoreState(_:) throws`（经 `TerminalStateGuard` 调用）。编码失败必须抛错，不得以空 `Data` 表示失败（审查 P2-03 后更正，2026-12-12）。行内属性按游程编码，整体用 LZFSE 压缩。单个会话不超过 32 MiB，超出时从最旧的 scrollback 开始截掉。
 - 序列化必须在解析线程两片之间完成，保证存档与 `streamOffset` 一致。压缩和写盘在后台队列进行。
+- （卡片审阅后更正，2026-12-12）`serializeState()` 返回前已完成游程编码、裁剪与 LZFSE 压缩（P2-03）。Core 在两片之间调用一次，同时取已解析偏移、该段 `shellGeneration` 与元数据；后台只做外层封装与原子写盘，**不再压缩一次**，也不把活的 `Terminal` 交给后台。编码失败保留上一份有效存档。
+- 外层 `TerminalCheckpoint.formatVersion` 与 SwiftTerm 不透明状态的编码版本各自独立：外层元数据变化只升外层版本。
 
 ### 6.2 `TerminalCheckpointStore`（SSHMonCore/Terminal）
 ```swift
@@ -346,8 +400,24 @@ public actor TerminalCheckpointStore {
     public func all() async -> [TerminalCheckpoint]
     public func remove(sessionID: UUID) async
     public func removeAll(accountID: String) async    // 退出账号时调用（审阅 H6/H7 后补，2026-12-12）
+    // （卡片审阅后补，2026-12-12）
+    public func setDisplayed(_ sessionID: UUID, _ displayed: Bool) async   // 平台登记正在显示的会话，容量淘汰时受保护
+}
+
+// 存档上下文（卡片审阅后补，2026-12-12）：由连接层与平台提供，Core 不自行判定共享权限
+public struct TerminalCheckpointContext: Sendable, Equatable {
+    public let accountID: String           // 已验证的当前账号
+    public let hostNodeID: String          // PTY 所在宿主节点
+    public let policy: Policy
+    public enum Policy: Sendable, Equatable {
+        case persist
+        case doNotPersist(Reason)          // 不写盘；已有存档在恢复时照常校验
+        public enum Reason: Sendable, Equatable { case unverifiedAccount, guestOfShare, sensitive }
+    }
 }
 ```
+- **上下文**（卡片审阅后补，2026-12-12）：客户端会话身份就是 `TerminalSessionCore.id`；托管会话身份（`ptySessionID`、`shellGeneration`）取自 transport 的 `attached` 与输出段。`checkpointing == nil` 或 `.doNotPersist` 时不写盘。访客判定（本端经共享附着到别人的机器）由连接层按打开方式给出，主人看访客会话不经过本路径（主人不能附着，§8.2）。
+- **迟到写入失效**（卡片审阅后补，2026-12-12）：`remove(sessionID:)`、`removeAll(accountID:)`、`forget` 之后，此前已排队或正在执行的保存一律作废，不得把已删除的存档写回来。实现方式由执行方定（例如每个会话、每个账号的写入代次，保存时校验），测试必须覆盖「删除与写盘并发」。
 - **写入时机**：输出停止 2 s 后；持续有输出时每 30 s 一次；detach、App 进入后台、App 退出时各一次（尽力而为）。
 - **四种动作**（审阅 H6/H7 后补，2026-12-12）（取代原先「标签页关闭即删除」的写法）：
 
@@ -358,21 +428,24 @@ public actor TerminalCheckpointStore {
   | 结束会话（`close()`，或程序自己退出） | 结束 | 对应标签页还在时保留，用来显示最后画面；用户关闭该标签页时删除。没有对应标签页（例如在会话列表里结束）时立即删除 |
   | 忘记会话（`forget(terminating:)`） | 按用户选择 | 立即删除 |
 
+  （卡片审阅后补，2026-12-12）会话已结束、用户再关闭它的标签页时，平台调用 `forget(terminating: false)` 删除存档，不另设接口。
+
 - **不存档的会话**（审阅 H6/H7 后补，2026-12-12）：通过共享附着到别人机器的会话（本端是访客）默认不存档；敏感会话由平台标记后不存档。
 - **归属**（审阅 H6/H7 后补，2026-12-12）：恢复前校验 `accountID` 等于当前账号，不等的不显示、不恢复；退出账号时 `removeAll(accountID:)`。
-- **容量**（审阅 H6/H7 后补，2026-12-12）：总量上限 256 MiB，超出时按最久未写入淘汰（不淘汰正在显示的会话）。
+- **容量**（审阅 H6/H7 后补，2026-12-12）：总量上限 256 MiB，超出时按最久未写入淘汰（不淘汰正在显示的会话）。（卡片审阅后补，2026-12-12）剩下的都受显示保护、仍放不下时：本次写入放弃，保留该会话上一份有效存档，记错误码 `capacityExceeded`，不影响会话。
 - **安全**：存档可能含敏感输出。iOS 使用 `NSFileProtectionCompleteUntilFirstUserAuthentication`，两端都设置 `isExcludedFromBackup`。压缩不提供保密性。
 
 ### 6.3 重开 App 的流程（P2-05 / P2-06 实现）
-1. 读取全部存档，丢掉 `accountID` 不是当前账号的（不显示），并调用 `ptySessions.list()`（§8.2）。（审阅 H6/H7 后补，2026-12-12）
-2. 对每份存档，先用 `restoring:` 建立 `TerminalSessionCore`。画面和 scrollback **立即显示**，状态为 `.restored`。
+1. 读取全部存档，丢掉 `accountID` 不是当前账号的（不显示），并调用 `ptySessions.list()`（§8.2）。（审阅 H6/H7 后补，2026-12-12）（卡片审阅后补）`hostNodeID`、`accountID` 先校验再显示，不得先显示后校验。
+2. 对每份存档，先用 `restoring:` 建立 `TerminalSessionCore`：Core 先 `restoreState`，**成功后**才调用 `transport.start(.restore(resume))`。画面和 scrollback **立即显示**，状态为 `.restored`。
+   - （卡片审阅后补，2026-12-12）`restoreState` 抛错（版本不符、损坏）：丢弃该存档；若元数据里有 `ptySessionID`，按 `.restore({ptySessionId, resumeOffset: 0})` 从 netd 缓冲起点附着，**不新开第二个 shell**；没有则按无存档处理。
 3. 托管会话仍在：`resume = {ptySessionId, resumeOffset: streamOffset}` 续接。
    - `replayFrom == streamOffset`：无缝续上。
    - `replayFrom > streamOffset`（中间有一段超出了 netd 缓冲）：保留已恢复的画面，先 `resetParserState()`，再从 `replayFrom` 接着输出，`restoreGap = true`，UI 提示一次「部分输出已超出缓冲」。
    - 宿主的 `shellGeneration` 与存档不同：画面属于旧 shell，保留画面，提示一次「已建立新终端」（审阅 H6/H7 后补，2026-12-12）。
    - 回放部分（直到 `replayEnded`）不触发外部副作用（§3「回放与缺口」）。
-4. 托管会话已不存在，或者是非托管会话（例如 iOS 直连）：保留画面，状态为 `.ended`，提供「重新连接」（新开会话，不是补发）。
-5. netd 有托管会话但没有对应存档：按 `labels` 建立标签页，从 `baseOffset` 回放兜底。
+4. 托管会话已不存在，或者是非托管会话（例如 iOS 直连）：保留画面，状态为 `.ended`，提供「重新连接」（新开会话，不是补发）。（卡片审阅后补，2026-12-12）`.restore` 收到 `sessionNotFound` 时**不自动新开**；这与运行中断线续接（P1 Q44/Q46，会话不存在就新开）是两条不同规则，后者不变。
+5. netd 有托管会话但没有对应存档：按 `labels` 建立标签页，以 `opening: .restore({ptySessionId, resumeOffset: 0})` 从缓冲起点回放兜底。
 6. 续接完成后，netd 会让全屏程序重画（§8.1）。
 
 ---
@@ -437,6 +510,10 @@ public final class TerminalAppearanceStore {
 ```
 - `labels` 只在新建会话时生效，限制沿用 `ptyhost` 现值：最多 32 个，键 ≤ 64 字节，值 ≤ 256 字节；超出返回 `invalidRequest`。netd 原样保存，不解释含义。
 - `resumeOffset` 小于缓冲起点时，从缓冲起点回放。`session` 控制帧（P1 Q21）增加 `replayFrom`，即实际回放起点。客户端据此判断有没有缺口（§6.3），并从这里累计 offset。
+- **回放终点**（卡片审阅后补，2026-12-12）：`session` 控制帧再增加 `replayUntil`（uint64），即 ptyhost 在附着锁内取得的 `CurrentOffset`（`replayCursorLocked` 已与回放起点一起原子算出）。回放区间为 `[replayFrom, replayUntil)`，保证 `replayFrom ≤ replayUntil`；之后的字节都是实时输出。
+  - Go：`conn.PTYSessionControlMessage` 增加 `ReplayUntil uint64 \`json:"replayUntil"\``；`writePTYStart` 增加该参数。本机、OpenSSH、SSHCore 都经 `stream_pty_hosted.go` 从 `StreamOpenResponse.CurrentOffset` 取值；对端初次打开（`stream_pty_peer.go`）取对端响应的 `CurrentOffset`，并取 `max(replayUntil, replayFrom)`。
+  - **对端流内重新附着**（`stream_pty_peer.go` 中 `resumePeerPTY` 之后）：本端在转发对端新回放之前，发托管控制帧 `{"type":"replayBoundary","currentOffset":U}`（`PTYControlPayload` 复用已有的 `currentOffset` 字段），表示从客户端当前偏移到 `U` 是回放；有缺口时先发现有的 `overflow_reset`，再发它。Swift 对它的处理与 `session` 帧的 `replayUntil` 相同（再产生一次 `replayEnded`）。
+  - Swift：`AirTTYPTYSessionControlMessage.replayUntil: UInt64`、`AirTTYPTYControlType.replayBoundary`。是否支持由 P2-11 的能力表登记为 `pty.replayUntil`；对方不具备该能力时，按 P2-11 对「影响偏移正确性的能力」的规定处理（返回升级错误），**不猜边界**。
 - 续接完成后，netd 让全屏程序重画：本机与 OpenSSH 向前台进程组发一次 SIGWINCH，SSHCore 发一次 window-change。
 
 ### 8.2 会话列表、命名、结束（用户 2026-12-12 裁定）
@@ -514,7 +591,7 @@ type PTYSessionOpener struct {
 ### 8.3 托管范围（T2）与为远端托管预留的位置（U4）
 - `ptyhost.Handle` 增加 SSHCore 实现，负责 channel 读写、window-change、退出码。SSHCore 断线后的流内重连在 Handle 内部完成。换成新 shell 时，ptyhost 向所有附着方发控制帧 `{"type":"shellReplaced"}`，客户端按 P1 Q40 丢弃排队的输入并提示用户；终端画面保留，不清屏。
 - **shell 代次**（审查 P2-01 后补，2026-12-12）：`ptyhost.Session` 持有 `shellGeneration`（新建为 1，每次换 shell 加 1），出现在 `session` 控制帧、`shellReplaced` 控制帧与 `PTYSessionInfo` 中。客户端排队输入时记下代次，续接后 ID 与代次都相同才补发，否则按 Q40 丢弃并提示。存档同时记录代次。
-- **输入未送达**：宿主写入 PTY 失败（例如 SSHCore 正在重连）时，向该附着方发控制帧 `{"type":"inputDropped","bytes":N}`，客户端按 Q40 的丢弃提示处理。不得静默吞掉。
+- **输入未送达**：宿主写入 PTY 失败（例如 SSHCore 正在重连）时，向该附着方发控制帧 `{"type":"inputDropped","bytes":N}`，客户端按 Q40 的丢弃提示处理。不得静默吞掉。（卡片审阅后补，2026-12-12）客户端只经 `.input(.discarded(bytes:))` 一条路径呈现，每次宿主丢弃一次提示，不另发 `inputDropped` 事件。
 - 删除 `connsvc/stream_pty.go` 的 `sshPTYBridge`，以及 detach 等同 close 的分支。`streamHandler` 的 PTY 分支统一为 `streamHostedPTY`；对端 `Engine=netd` 的会话本来就由对端托管，不在此列。
 - **为 U4 预留**：`ptyhost.Handle` 不得依赖具体引擎，环形缓冲与偏移计数只在 `ptyhost` 里实现。P3-03 的远端托管程序作为另一种 Handle 接入：它在远端托管 shell，经 SSH exec 通道使用本卡同一套 PTY 帧协议。阶段 2 不实现它。
 - `/v1/agent/local-pty` 的 POST（带 command、env 的 Agent 启动）去留由阶段 3 的 SessionManager 决定。阶段 2 只删除 GET 与 DELETE，调用方迁到 §8.2。
@@ -529,6 +606,7 @@ type PTYSessionOpener struct {
 - `events.ptySession.json`、`events.ptySessionRemoved.json`
 - `pty.control.session.replay.json`
 - `pty.control.shellReplaced.json`
+- （卡片审阅后补，2026-12-12，P2-02b-1a 增加）`pty.control.session.replay.json` 补 `replayUntil`；新增 `pty.control.session.emptyReplay.json`（`replayFrom == replayUntil`）、`pty.control.replayBoundary.json`。Go 的文件集断言与 Swift 的总数、分类断言同步更新，不得删除既有断言。
 
 Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.md 补上对应章节。
 
@@ -557,6 +635,9 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 | --- | --- | --- |
 | P2-01（Go + SSHMonCore/Connection） | §8 全部、T2 | 范围比 TASKS 原写法大：增加 SSHCore 托管；会话列表、命名、结束，以及可见性与寿命规则；`replayFrom`；续接后让全屏程序重画；`airtty term list` 迁到新路由 |
 | P2-02 | §2、§3、§4、§6.2、§7 | 只建新实现与单测，不迁移调用方。分两步：**2a**（与 P2-01、P2-03 并行）做不依赖 SwiftTerm 新接口的部分；**2b**（P2-03 合入后）做 `TerminalSessionCore` 本体与包依赖 |
+| P2-02b-1a（卡片审阅后补，2026-12-12） | §1 规则 3/5（L1、L2）、§2 全部、§8.1 回放终点、§8.4 新 golden | 连接层有序事件、偏移与回放切分、首次打开意图、连接状态派生；Go 传 `replayUntil` 与 `replayBoundary`。合入后冻结 Connection 接口 |
+| P2-02b-1b（卡片审阅后补，2026-12-12） | §1 规则 5（L3、屏障）、§3（控制权除外）、§3.1 coalescer 与 SwiftTerm 两个接口、§4、§6 | Core 本体、存档与冷恢复；不改 Connection |
+| P2-02b-2（卡片审阅后补，2026-12-12） | §3 控制权、§3.1 按键编码与 OSC 9;4 | 只消费 2b-1a 已冻结的事件 |
 | P2-03 | §5.1、§5.3、§6.1、T1 | `TerminalStateGuard`、分片解析、渲染拷贝、DEC 2026 门控、状态序列化与恢复 |
 | P2-04 | §5.2、§9.2、T4 | 渲染线程、`CAMetalLayer` + `CAMetalDisplayLink`、RowModel |
 | P2-05 / P2-06 | §6.3 恢复流程，迁移调用方，执行 §10 删除清单；在现有工作台中加入「这台 Mac 上的会话」列表（会话名为主行，副行显示开启者、连接状态、共享到期时间；提供重命名、结束、撤销共享，均接通后端）；标签页显示会话名，可重命名 | 不做新页面；正式的页面设计在阶段 4 |
@@ -566,3 +647,6 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 
 ## 12. 冻结条件
 执行 P2-01、P2-02、P2-03 的代理各自在 result 中提出疑问，Claude 回复并写入本卡「执行方疑问裁定」一节后，状态改为「已冻结」。
+
+
+> 卡片审阅后补的终端增量已由用户 2026-12-12 确认冻结，含：对端流内重新附着补发的输出按回放处理，不回写终端应答；P2-11 先于 P2-02b-1a。

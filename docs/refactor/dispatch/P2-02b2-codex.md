@@ -1,4 +1,4 @@
-你是 Codex，执行 AirTTY 重构任务 **P2-02b-2：按键编码、OSC 9;4 进度、控制权与输入提示**（P2-02b 拆分的第二张）。P2-02b-1（`TerminalSessionCore` 本体、背压与偏移事件、存档接线）已提交。
+你是 Codex，执行 AirTTY 重构任务 **P2-02b-2：按键编码、OSC 9;4 进度、控制权与输入提示**（P2-02b 拆分的最后一张）。P2-02b-1a（连接层有序事件，已冻结 Connection 接口）与 P2-02b-1b（`TerminalSessionCore` 本体、存档与冷恢复）已提交。本卡只消费 2b-1a 冻结的事件，不改连接层。（卡片审阅后更正，2026-12-12）
 
 **执行方说明**
 - HEAD 为本卡的派发提交。不要 commit。
@@ -6,8 +6,8 @@
 - **不得修改** `App/**`、`Connection/**`、契约。构建目录用 `.build/p2-02b2*`。
 
 ## 先读
-1. 契约 §3（控制权、回放与缺口约束）、§3.1、§4。
-2. `P2-02.result.md` 的「2b-1」与其交接。
+1. 契约 §2（事件表：`controlChanged(AirTTYPTYControlState)`、`controlDenied(reason:)`、`.input(.discarded/.queueFull)`）、§3（控制权、回放与缺口约束）、§3.1、§4。
+2. `P2-02.result.md` 的「2b-1a」「2b-1b」与其交接。
 
 ## 1 · 按键编码（契约 §3.1）
 - 公开、平台无关的 `TerminalKeyEvent` 与 `Terminal.encode(_:) -> [UInt8]`：由现有 `KittyKeyboardEncoder` 与 `MacTerminalView.keyDown` 中按模式编码的逻辑（应用光标键、Home/End、功能键、修饰键）**搬出**组成。旧视图本卡不改，P2-04 改为调用它后删除旧路径——在结果中列出旧路径的位置，交给 P2-04。
@@ -18,13 +18,14 @@
 - 测试：编码结果与 `MacTerminalView` 现有行为逐项一致（普通/应用光标、Kitty 各标志、修饰键组合）；`.progress` 往返。
 
 ## 3 · 控制权与输入提示（契约 §3）
-- `controlChanged` → `state.controlRole`；`control_denied`、`inputDropped`、Q40 丢弃 → 一次性 `state.inputNotice`。
+- `controlChanged` → `state.controlRole`；`controlDenied(reason:)` → `.denied(reason:)`；`.input(.discarded(bytes:))`（宿主 `inputDropped` 与 Q40 丢弃都走这一条，2b-1a 保证每次丢弃只来一次）→ `.discarded(bytes:)`；`.input(.queueFull)` → `.queueFull(bytes:)`。都是一次性 `state.inputNotice`。
 - 旁观时 `send`、`paste` 不写入，只给 `.denied` 提示。
-- 补齐回放期间副作用屏蔽的完整测试（2b-1 已实现屏蔽逻辑；本卡补控制权与提示相关组合）。
+- 补齐控制权与回放组合的测试：回放期间收到 `controlChanged` 与 `controlDenied` 仍正常更新角色与提示（它们不是终端输出的副作用）；回放期间的终端应答不写回（2b-1b 已实现，此处回归）。
+- 2b-1 的 Core 在本卡合入之前不得接入生产平台；本卡合入后，结果中写明「可接入」。
 
 ## 4 · 测试与验收
 - 编码与 `MacTerminalView` 现有行为逐项一致；`.progress` 往返并驱动 `ActivityDetector`。
-- 旁观时输入被拒且有提示；`inputDropped` 与 Q40 丢弃各产生一次提示；控制权切换后可再次写入。
+- 旁观时输入被拒且有提示；宿主 `inputDropped` 与 Q40 丢弃各产生恰好一次提示（不重复）；控制权切换后可再次写入。
 - 命令：
   - `swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-02b2-spm`
   - `swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-swiftterm`
