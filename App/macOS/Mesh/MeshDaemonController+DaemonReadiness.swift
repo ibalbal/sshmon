@@ -74,7 +74,6 @@ extension MeshDaemonController {
         until deadline: ContinuousClock.Instant
     ) async throws -> MeshDaemonStatus {
         let path = controlSocketPath
-        let ipc = client
         let clock = ContinuousClock()
         let result = await withTaskGroup(of: Result<MeshDaemonStatus, any Error>.self) { group in
             group.addTask {
@@ -95,7 +94,7 @@ extension MeshDaemonController {
                 let timeout = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
                 // netd publishes the socket only after it is listening and secured.
                 do {
-                    return .success(try await ipc.status(timeout: timeout))
+                    return .success(try await self.client.status(timeout: timeout))
                 } catch {
                     if let exit = handle?.exitIfAvailable() {
                         return .failure(AirTTYDaemonStartupError.exited(exit, statusError: error))

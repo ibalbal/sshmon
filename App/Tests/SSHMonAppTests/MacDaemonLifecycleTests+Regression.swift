@@ -100,7 +100,9 @@ extension MacDaemonLifecycleTests {
 
     @MainActor
     func testDaemonRefreshesOncePerLinkUpAndStatusRevision() async throws {
-        let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
+        let ipc = SequencedUpgradeIPCClient(statuses: (1...7).map {
+            MeshDaemonStatus(running: true, pid: $0)
+        })
         let suiteName = "com.airtty.tests.daemon-link.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -112,16 +114,25 @@ extension MacDaemonLifecycleTests {
 
         let first = AirTTYDaemonLink.up(epoch: "first")
         let second = AirTTYDaemonLink.up(epoch: "second")
-        let updates: [(AirTTYDaemonLink, UInt64?)] = [
-            (.down, nil), (.down, nil), (first, nil), (first, nil),
-            (first, 2), (first, 2), (.down, 2), (.down, 2), (first, 2),
-            (second, 1), (second, 1), (second, 2), (second, 2)
-        ]
-        for (link, revision) in updates {
-            continuation.yield(ConnectionEventState(link: link, daemonStatusRevision: revision))
+        func sendRepeated(_ link: AirTTYDaemonLink, revision: UInt64? = nil) {
+            let state = ConnectionEventState(link: link, daemonStatusRevision: revision)
+            continuation.yield(state)
+            continuation.yield(state)
         }
+        sendRepeated(.down)
+        sendRepeated(first)
+        try await waitForAirTTYTerminalState("first link-up status") { controller.status.pid == 2 }
+        sendRepeated(first, revision: 2)
+        try await waitForAirTTYTerminalState("first revision status") { controller.status.pid == 3 }
+        sendRepeated(.down, revision: 2)
+        sendRepeated(first, revision: 2)
+        try await waitForAirTTYTerminalState("same-epoch reconnect status") { controller.status.pid == 5 }
+        sendRepeated(second, revision: 1)
+        try await waitForAirTTYTerminalState("new-epoch link-up status") { controller.status.pid == 6 }
+        sendRepeated(second, revision: 2)
         continuation.finish()
         await observer.value
+        try await waitForAirTTYTerminalState("new-epoch revision status") { controller.status.pid == 7 }
 
         // 1.2 seconds identifies an ensure probe, and 3 seconds identifies a status refresh.
         XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 3, 1.2, 3, 3, 3])
@@ -172,6 +183,9 @@ extension MacDaemonLifecycleTests {
         XCTAssertEqual(controller.bannerSource, .daemonLifecycle)
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
+        try await waitForAirTTYTerminalState("successful restart status refresh") {
+            controller.status == restarted && !controller.bannerIsError
+        }
         continuation.yield(ConnectionEventState(link: .down))
         continuation.finish()
         await observer.value
@@ -186,7 +200,9 @@ extension MacDaemonLifecycleTests {
 
     @MainActor
     func testDaemonLinkPreservesAnOperationErrorAcrossEpochs() async throws {
-        let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
+        let ipc = SequencedUpgradeIPCClient(statuses: (1...3).map {
+            MeshDaemonStatus(running: true, pid: $0)
+        })
         let suiteName = "com.airtty.tests.daemon-link-operation-error.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -199,10 +215,12 @@ extension MacDaemonLifecycleTests {
         let observer = try XCTUnwrap(controller.daemonLinkTask)
 
         continuation.yield(ConnectionEventState(link: .up(epoch: "initial")))
+        try await waitForAirTTYTerminalState("initial daemon status") { controller.status.pid == 1 }
         continuation.yield(ConnectionEventState(link: .down))
         continuation.yield(ConnectionEventState(link: .up(epoch: "restarted")))
         continuation.finish()
         await observer.value
+        try await waitForAirTTYTerminalState("restarted daemon status") { controller.status.pid == 3 }
 
         XCTAssertEqual(ipc.recordedStatusTimeouts, [3, 1.2, 3])
         XCTAssertEqual(controller.bannerMessage, message)

@@ -59,6 +59,11 @@ final class MeshDaemonController {
         case operation
     }
 
+    private struct StatusRefresh {
+        var afterLinkUp = false
+        var bootstrap = false
+    }
+
     static let defaultServerURL = "https://api.sshmon.com"
     private static let legacyDefaultServerURL = "https://mesh.sshmon.app"
     static let localDevServerURL = "http://127.0.0.1:8090"
@@ -160,6 +165,8 @@ final class MeshDaemonController {
     @ObservationIgnored var upgradeCompletionGeneration: Int = 0
     @ObservationIgnored var lastUpgradeSucceeded: Bool = false
     @ObservationIgnored private(set) var daemonLinkTask: Task<Void, Never>?
+    @ObservationIgnored private var statusRefreshTask: Task<Bool, Never>?
+    @ObservationIgnored private var pendingStatusRefresh: StatusRefresh?
     @ObservationIgnored var snapshotSyncTask: Task<Void, Never>?
     @ObservationIgnored var syncSleepTask: Task<Void, Never>?
     @ObservationIgnored var snapshotDebounceTask: Task<Void, Never>?
@@ -264,7 +271,10 @@ final class MeshDaemonController {
         if resolvedInProcess { self.launchAgentController.recordLaunchMode(.inProcess) }
     }
 
-    deinit { daemonLinkTask?.cancel() }
+    deinit {
+        daemonLinkTask?.cancel()
+        statusRefreshTask?.cancel()
+    }
 
     func presentAccountSheet(registerMode: Bool = false) {
         accountSheetRegisterMode = registerMode
@@ -327,9 +337,9 @@ final class MeshDaemonController {
                 case .up(let epoch) where linkChanged:
                     let bootstrap = epoch != bootstrappedEpoch
                     bootstrappedEpoch = epoch
-                    await self.refreshAfterDaemonLink(bootstrap: bootstrap)
+                    self.requestStatusRefresh(afterLinkUp: true, bootstrap: bootstrap)
                 case .up where statusChanged:
-                    await self.refreshStatusSilently()
+                    self.requestStatusRefresh()
                 default:
                     break
                 }
@@ -340,11 +350,11 @@ final class MeshDaemonController {
     func stopObservingDaemonLink() {
         daemonLinkTask?.cancel()
         daemonLinkTask = nil
+        pendingStatusRefresh = nil
+        statusRefreshTask?.cancel()
     }
 
-    private func refreshAfterDaemonLink(bootstrap: Bool) async {
-        let refreshedStatus = await refreshStatusSilently()
-        guard !isShuttingDown, !Task.isCancelled else { return }
+    private func finishLinkRefresh(refreshedStatus: Bool, bootstrap: Bool) async {
         if refreshedStatus, bannerIsError, bannerSource == .daemonLifecycle { clearBanner() }
         if bootstrap && status.loggedIn {
             triggerLocalNetworkAuthorizationIfNeeded()
@@ -377,6 +387,38 @@ final class MeshDaemonController {
     @discardableResult
     func refreshStatusSilently() async -> Bool {
         guard !isDemo, !isShuttingDown, !Task.isCancelled else { return false }
+        return await requestStatusRefresh().value
+    }
+
+    @discardableResult
+    private func requestStatusRefresh(afterLinkUp: Bool = false, bootstrap: Bool = false) -> Task<Bool, Never> {
+        var pending = pendingStatusRefresh ?? StatusRefresh()
+        pending.afterLinkUp = pending.afterLinkUp || afterLinkUp
+        pending.bootstrap = pending.bootstrap || bootstrap
+        pendingStatusRefresh = pending
+
+        let previous = statusRefreshTask
+        if let previous, !previous.isCancelled { return previous }
+        let task = Task { [weak self] in
+            // A stopped observer can leave a cancelled IPC read winding down.
+            _ = await previous?.value
+            defer { if !Task.isCancelled { self?.statusRefreshTask = nil } }
+            var refreshed = false
+            while let self, !self.isShuttingDown, !Task.isCancelled, let pending = self.pendingStatusRefresh {
+                self.pendingStatusRefresh = nil
+                refreshed = await self.readDaemonStatus()
+                guard !self.isShuttingDown, !Task.isCancelled else { break }
+                if pending.afterLinkUp {
+                    await self.finishLinkRefresh(refreshedStatus: refreshed, bootstrap: pending.bootstrap)
+                }
+            }
+            return refreshed
+        }
+        statusRefreshTask = task
+        return task
+    }
+
+    private func readDaemonStatus() async -> Bool {
         do {
             let latest = try await client.status(timeout: 3)
             guard !isShuttingDown, !Task.isCancelled else { return false }
