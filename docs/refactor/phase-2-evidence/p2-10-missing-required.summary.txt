@@ -1,0 +1,100 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-missing-required/.build/test-all/20261212-214450-34847
+命令: ./scripts/test-all.sh --only swift-sshmonkit,app
+开始: 2026-12-12 21:44:50    结束: 2026-12-12 21:48:39    总耗时: 3m49s
+选择: 分步 --only swift-sshmonkit,app
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: FAIL
+标记: PARTIAL
+失败步骤: required-tests
+退出码: 1
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[开始] git status --short（源码范围）6 项，sha256 ec188a7b2be59ecf8feeb373caf80468c660399a1c51ff865f2b2076479638bb
+[开始]    M App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift
+[开始]    M scripts/build-netd-fixture.sh
+[开始]    M scripts/test-all.sh
+[开始]   ?? scripts/lib/test-all-runner.sh
+[开始]   ?? scripts/lib/test_all_report.py
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 2c41d6a61b598886eada8e21e31e2c1d29e69ae0e29a571c270cc7e9238d940b
+[开始] 未跟踪源码 2 个，内容 sha256 d741273736b596bcad80183655d45448024498c739cc0e8b77345082cca0edb3
+[开始] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+[结束] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[结束] git status --short（源码范围）6 项，sha256 ec188a7b2be59ecf8feeb373caf80468c660399a1c51ff865f2b2076479638bb
+[结束]    M App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionNetdIntegrationTests.swift
+[结束]    M scripts/build-netd-fixture.sh
+[结束]    M scripts/test-all.sh
+[结束]   ?? scripts/lib/test-all-runner.sh
+[结束]   ?? scripts/lib/test_all_report.py
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 2c41d6a61b598886eada8e21e31e2c1d29e69ae0e29a571c270cc7e9238d940b
+[结束] 未跟踪源码 2 个，内容 sha256 d741273736b596bcad80183655d45448024498c739cc0e8b77345082cca0edb3
+[结束] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-missing-required/.build/test-all/20261212-214450-34847/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/p2-10-wt-missing-required/.build/test-all/20261212-214450-34847/netd-fixture
+sshmon-netd: 本次构建 sha256 7064e6c197b014f3200e9fe8524812fbd79fe3bc31c98ed7986d8037892a199d
+sshmon-netd: 传给测试 sha256 7064e6c197b014f3200e9fe8524812fbd79fe3bc31c98ed7986d8037892a199d  （与本次构建相同）
+connection-ssh: 本次构建 sha256 c3ad5e14ffeff62ea77273ca8cdcf688b365a57f3511ab315a9dbfc7ac5ec2d6
+connection-ssh: 传给测试 sha256 c3ad5e14ffeff62ea77273ca8cdcf688b365a57f3511ab315a9dbfc7ac5ec2d6  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   DESELECTED   -      -                    -        Apple 标准检查
+unwired-hooks     DESELECTED   -      -                    -        未接线钩子检查
+go-file-size      DESELECTED   -      -                    -        Go 文件行数检查
+go-vet            DESELECTED   -      -                    -        go vet ./...
+go-test           DESELECTED   -      -                    -        go test -count=1 -json ./...
+go-race           DESELECTED   -      -                    -        go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-12 21:44:50  1m12s    swift test SSHMonKit
+swift-swiftterm   DESELECTED   -      -                    -        swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-12 21:46:02  0m07s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-12 21:46:09  2m30s    macOS App 测试（xcodebuild test）
+ios-build         DESELECTED   -      -                    -        iOS 与 Widget 构建
+required-tests    FAIL         1      2026-12-12 21:48:39  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+macos-app: 通过 369，失败 0，跳过 1
+swift-sshmonkit: 通过 525，失败 0，跳过 2
+
+## 必跑真实进程用例（direct 轨道）
+SKIPPED       swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd — P2-10 injected skip: required real-netd test must not pass silently
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+MISSING       macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent — 测试输出中未发现该用例
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（0）
+### 环境跳过（1）
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（0）
+### 其他跳过（测试内无条件跳过，需人工确认）（2）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+- [swift-sshmonkit] SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd — P2-10 injected skip: required real-netd test must not pass silently
+### 未选择的步骤（8）
+- apple-standards
+- unwired-hooks
+- go-file-size
+- go-vet
+- go-test
+- go-race
+- swift-swiftterm
+- ios-build
+
+## 失败用例（0）

@@ -1,0 +1,96 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-215212-49374
+命令: ./scripts/test-all.sh
+开始: 2026-12-12 21:52:12    结束: 2026-12-12 21:56:52    总耗时: 4m40s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[开始] git status --short（源码范围）4 项，sha256 87a8939ca4f911b0b8fdf1df73c623fbe96ade9e73a14553c5577506fe250ae8
+[开始]    M scripts/build-netd-fixture.sh
+[开始]    M scripts/test-all.sh
+[开始]   ?? scripts/lib/test-all-runner.sh
+[开始]   ?? scripts/lib/test_all_report.py
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[开始] 未跟踪源码 2 个，内容 sha256 d39ebb0b0eafade546facb749a8154506d8a18aeab9f38c1ee61e349663fb6f8
+[开始] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+[结束] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[结束] git status --short（源码范围）4 项，sha256 87a8939ca4f911b0b8fdf1df73c623fbe96ade9e73a14553c5577506fe250ae8
+[结束]    M scripts/build-netd-fixture.sh
+[结束]    M scripts/test-all.sh
+[结束]   ?? scripts/lib/test-all-runner.sh
+[结束]   ?? scripts/lib/test_all_report.py
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[结束] 未跟踪源码 2 个，内容 sha256 d39ebb0b0eafade546facb749a8154506d8a18aeab9f38c1ee61e349663fb6f8
+[结束] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-215212-49374/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/test-all/20261212-215212-49374/netd-fixture
+sshmon-netd: 本次构建 sha256 f02402f2a966e07ea6425c8568b095d71f92ae4011e9e702345ec21f76eff416
+sshmon-netd: 传给测试 sha256 f02402f2a966e07ea6425c8568b095d71f92ae4011e9e702345ec21f76eff416  （与本次构建相同）
+connection-ssh: 本次构建 sha256 88e6876752da0a5515ec491278e46c554d83d9a6ef05fdcba34820da77ca4f11
+connection-ssh: 传给测试 sha256 88e6876752da0a5515ec491278e46c554d83d9a6ef05fdcba34820da77ca4f11  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-12 21:52:12  0m06s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-12 21:52:18  0m00s    未接线钩子检查
+go-file-size      PASS         0      2026-12-12 21:52:18  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-12 21:52:18  0m01s    go vet ./...
+go-test           PASS         0      2026-12-12 21:52:19  1m08s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-12 21:53:27  0m59s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-12 21:54:26  0m52s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-12 21:55:18  0m06s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-12 21:55:24  0m02s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-12 21:55:26  1m19s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-12 21:56:45  0m07s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-12 21:56:52  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 843，失败 0，跳过 0
+go-test: 通过 1735，失败 0，跳过 1，无测试包 4
+macos-app: 通过 370，失败 0，跳过 1
+swift-sshmonkit: 通过 526，失败 0，跳过 1
+swift-swiftterm: 通过 67，失败 0，跳过 2
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（2）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（0）

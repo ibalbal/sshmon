@@ -1,0 +1,92 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-fail-go/.build/test-all/20261212-213643-21533
+命令: ./scripts/test-all.sh --only go
+开始: 2026-12-12 21:36:43    结束: 2026-12-12 21:39:08    总耗时: 2m25s
+选择: 分步 --only go
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: FAIL
+标记: PARTIAL
+失败步骤: go-test
+退出码: 1
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[开始] git status --short（源码范围）5 项，sha256 b21a53a47837fe472870804f7e474291e643b2cbdd91f6bc68191dc01fb7f324
+[开始]    M scripts/build-netd-fixture.sh
+[开始]    M scripts/test-all.sh
+[开始]   ?? mesh/diff/p2_10_injected_test.go
+[开始]   ?? scripts/lib/test-all-runner.sh
+[开始]   ?? scripts/lib/test_all_report.py
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[开始] 未跟踪源码 3 个，内容 sha256 c58277e4607c5558298af81d39a17d0db7235434c489fe4ebecfbe2349144fcd
+[开始] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+[结束] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[结束] git status --short（源码范围）5 项，sha256 b21a53a47837fe472870804f7e474291e643b2cbdd91f6bc68191dc01fb7f324
+[结束]    M scripts/build-netd-fixture.sh
+[结束]    M scripts/test-all.sh
+[结束]   ?? mesh/diff/p2_10_injected_test.go
+[结束]   ?? scripts/lib/test-all-runner.sh
+[结束]   ?? scripts/lib/test_all_report.py
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[结束] 未跟踪源码 3 个，内容 sha256 c58277e4607c5558298af81d39a17d0db7235434c489fe4ebecfbe2349144fcd
+[结束] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-fail-go/.build/test-all/20261212-213643-21533/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): (App 测试未运行)
+App 测试未运行，夹具未传给任何测试。
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   DESELECTED   -      -                    -        Apple 标准检查
+unwired-hooks     DESELECTED   -      -                    -        未接线钩子检查
+go-file-size      DESELECTED   -      -                    -        Go 文件行数检查
+go-vet            PASS         0      2026-12-12 21:36:44  0m07s    go vet ./...
+go-test           FAIL         1      2026-12-12 21:36:51  1m11s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-12 21:38:02  1m06s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   DESELECTED   -      -                    -        swift test SSHMonKit
+swift-swiftterm   DESELECTED   -      -                    -        swift test SwiftTerm
+netd-fixture      DESELECTED   -      -                    -        从当前源码构建 netd 夹具
+macos-app         DESELECTED   -      -                    -        macOS App 测试（xcodebuild test）
+ios-build         DESELECTED   -      -                    -        iOS 与 Widget 构建
+required-tests    DESELECTED   -      -                    -        必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 843，失败 0，跳过 0
+go-test: 通过 1735，失败 1，跳过 1，无测试包 4
+
+## 必跑真实进程用例
+未评估（required-tests 步骤未执行）
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（1）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+### 默认关闭的基准（0）
+### 其他跳过（测试内无条件跳过，需人工确认）（0）
+### 未选择的步骤（9）
+- apple-standards
+- unwired-hooks
+- go-file-size
+- swift-sshmonkit
+- swift-swiftterm
+- netd-fixture
+- macos-app
+- ios-build
+- required-tests
+
+## 失败用例（1）
+- [go-test] sshmon/mesh/diff/TestP210InjectedFailure — p2_10_injected_test.go:6: P2-10 injected failure: gate must report the Go step

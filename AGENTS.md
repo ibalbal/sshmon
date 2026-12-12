@@ -25,13 +25,15 @@
 ## 测试命令
 
 ```sh
-# Go
-cd mesh && go vet ./... && go test ./...
-# Swift 包
-swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/spm-sshmonkit
-# 全量（门禁 + Swift 包 + macOS App + iOS 构建）
-./scripts/test-all.sh
+# 全量门禁（验收以此为准）：标准检查、Go vet/test/-race、SSHMonKit 与 SwiftTerm、
+# 从源码构建 netd 夹具、macOS App 测试、iOS 构建、必跑真实进程用例
+./scripts/test-all.sh                 # 默认 --track direct；--track mas 另跑
+./scripts/test-all.sh --only go       # 开发中分步运行（结论为 PARTIAL，不算验收）
 ```
+
+- 每次运行写 `.build/test-all/<时间戳>/summary.txt`；只有结论 **PASS** 才算通过。结果文件引用 summary 路径与结论。
+- 不要设置 `TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR` 做验收：外部夹具会被标为 NOT-ACCEPTANCE。
+- 各卡特有的 TSan、release 基准、故障注入、真机证据仍按卡片单独执行。
 
 ## 页面与交互设计（agy 必读，Codex 涉及 CLI 输出文案时也适用）
 

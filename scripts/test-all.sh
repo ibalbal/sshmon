@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Unified Apple-standard verification pipeline for SSHMon:
-# 1. Static architecture, line limits, dual-track and unwired hooks gates
-# 2. Modular SwiftPM package unit tests (Packages/SSHMonKit)
-# 3. Hosted macOS app unit tests (SSHMonAppTests via BUNDLE_LOADER)
-# 4. iOS app + WidgetKit Simulator build (build-ios.sh)
+# Whole-project gate for AirTTY: one command covers the standards checks, Go (vet, tests, race),
+# both Swift packages, the macOS App tests against a netd fixture built from the current source,
+# and the iOS + Widget build.
+#
+# Every run (pass, fail, interrupted) writes .build/test-all/<timestamp>-<pid>/summary.txt with the
+# source state at start and end, fixture provenance, per-step timing and exit codes, parsed test
+# results, skipped tests by category, the required real-process tests and the verdict:
+#   PASS            full run, every step passed, required tests ran and passed, source unchanged,
+#                   fixture built by this run
+#   PARTIAL         --only was used and everything selected passed
+#   NOT-ACCEPTANCE  an external netd fixture was supplied (exit code unchanged)
+#   FAIL            a step failed or was interrupted, or the source changed during the run (STALE)
 
 set -euo pipefail
+set -m
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -13,8 +21,34 @@ cd "$ROOT"
 SSHMON_ROOT="$ROOT"
 # shellcheck source=lib/dual-track.sh
 source "$ROOT/scripts/lib/dual-track.sh"
+# shellcheck source=lib/test-all-runner.sh
+source "$ROOT/scripts/lib/test-all-runner.sh"
 
+usage() {
+  cat <<'EOF'
+Usage: ./scripts/test-all.sh [--track direct|mas] [--only <steps>]
+
+Defaults to Official Website Direct Developer ID (SSHMON_MAS_BUILD=NO) unless overridden via
+--track, SSHMON_TRACK, or SSHMON_MAS_BUILD so personal Config/Local.xcconfig overrides do not
+silently drift CI/verification runs.
+
+--only takes a comma-separated list of steps or groups and marks the run PARTIAL:
+  standards  apple-standards, unwired-hooks, go-file-size
+  go         go-vet, go-test, go-race
+  swift      swift-sshmonkit, swift-swiftterm
+  app        netd-fixture, macos-app
+  ios        ios-build
+  required-tests runs automatically after swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
+
+The netd fixture is always built from the current source into the run directory and passed to the
+App tests. Setting TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR (or AIRTTY_NETD_KILL_FIXTURE_DIR) passes
+that directory instead; the run is then recorded as NOT-ACCEPTANCE.
+EOF
+}
+
+command_line="./scripts/test-all.sh${*:+ $*}"
 cli_track=""
+only=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --track)
@@ -26,14 +60,17 @@ while [[ $# -gt 0 ]]; do
       cli_track="${1#*=}"
       shift
       ;;
+    --only)
+      [[ $# -ge 2 ]] || { echo "error: --only requires a step list." >&2; exit 1; }
+      only="$2"
+      shift 2
+      ;;
+    --only=*)
+      only="${1#*=}"
+      shift
+      ;;
     -h|--help)
-      cat <<'EOF'
-Usage: ./scripts/test-all.sh [--track direct|mas]
-
-Defaults to Official Website Direct Developer ID (SSHMON_MAS_BUILD=NO) unless overridden via
---track, SSHMON_TRACK, or SSHMON_MAS_BUILD so personal Config/Local.xcconfig overrides do not
-silently drift CI/verification runs.
-EOF
+      usage
       exit 0
       ;;
     *)
@@ -46,54 +83,183 @@ done
 # Default to Direct track unless explicitly overridden on CLI/env (ignores Local.xcconfig track override).
 sshmon_resolve_track "$cli_track" "direct"
 
-echo "=================================================================="
-echo "[1/4] Running Apple development standards, unwired hooks and Go file size gates (${SSHMON_TRACK_LABEL})..."
-echo "=================================================================="
-SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" bash scripts/check-apple-standards.sh
-bash scripts/check-unwired-hooks.sh
-bash scripts/check-go-file-size.sh
+GO_RACE_PACKAGES=(./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...)
+XCODE_CONFIGURATION="Debug"
 
-echo "=================================================================="
-echo "[2/4] Running SSHMonKit SwiftPM unit tests..."
-echo "=================================================================="
-mkdir -p "$ROOT/.build/spm-module-cache"
-CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
-SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache" \
-swift test --disable-sandbox --build-system native \
-  --package-path "$ROOT/Packages/SSHMonKit" \
-  --scratch-path "$ROOT/.build/spm-sshmonkit"
+go_env() {
+  export GOPATH="$ROOT/.build/gopath"
+  export GOMODCACHE="$GOPATH/pkg/mod" GOCACHE="$ROOT/.build/gocache"
+  export GOFLAGS="-mod=readonly" GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
+}
 
-echo "=================================================================="
-echo "[3/4] Running macOS SSHMonAppTests via xcodebuild (${SSHMON_TRACK_LABEL})..."
-echo "=================================================================="
-bash scripts/build-netd-fixture.sh
-export TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="${TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR:-$ROOT/.build/netd-fixture}"
-python3 scripts/sync-signing-config.py
-export CLANG_MODULE_CACHE_PATH="$ROOT/.build/xcode-module-cache"
-export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/xcode-module-cache"
-export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
-export SSHMON_SKIP_PREACTION_SYNC=1
-mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
-xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
-  -configuration Debug \
-  -destination 'platform=macOS' \
-  -derivedDataPath "$ROOT/.build/XcodeDerivedData" \
-  -clonedSourcePackagesDirPath "$ROOT/.build/XcodeSourcePackages" \
-  -packageCachePath "$ROOT/.build/xcode-package-cache" \
-  -disableAutomaticPackageResolution \
-  -IDEPackageSupportDisableManifestSandbox=YES \
-  CODE_SIGNING_ALLOWED=NO \
-  ONLY_ACTIVE_ARCH=YES \
-  "SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD" \
-  "SSHMON_SKIP_PREACTION_SYNC=1" \
-  "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH" \
-  test
+step_apple_standards() {
+  SSHMON_TRACK="$SSHMON_TRACK" SSHMON_MAS_BUILD="$SSHMON_MAS_BUILD" bash scripts/check-apple-standards.sh
+}
 
-echo "=================================================================="
-echo "[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)..."
-echo "=================================================================="
-bash scripts/build-ios.sh
+step_unwired_hooks() {
+  bash scripts/check-unwired-hooks.sh
+}
 
-echo "=================================================================="
-echo "ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED."
-echo "=================================================================="
+step_go_file_size() {
+  bash scripts/check-go-file-size.sh
+}
+
+step_go_vet() {
+  go_env
+  cd "$ROOT/mesh"
+  go vet ./...
+}
+
+# go_json_tests <source> <go test args...> — raw JSON kept in the run directory, then parsed.
+go_json_tests() {
+  local source="$1" rc=0 parse_rc=0
+  shift
+  go_env
+  (cd "$ROOT/mesh" && go test -count=1 -json "$@") >"$RUN_DIR/$source.json" || rc=$?
+  "${TA_REPORT[@]}" go "$RUN_DIR/$source.json" "$RUN_DIR/results/$source.tsv" "$source" || parse_rc=$?
+  ta_combine_rc "$rc" "$parse_rc"
+}
+
+step_go_test() {
+  go_json_tests go-test ./...
+}
+
+step_go_race() {
+  go_json_tests go-race -race "${GO_RACE_PACKAGES[@]}"
+}
+
+# swift_package_tests <source> <package dir> <scratch dir> [extra swift test args...]
+swift_package_tests() {
+  local source="$1" package="$2" scratch="$3" rc=0 parse_rc=0
+  shift 3
+  mkdir -p "$ROOT/.build/spm-module-cache"
+  CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
+  SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache" \
+  swift test --disable-sandbox "$@" --package-path "$package" --scratch-path "$scratch" 2>&1 \
+    | tee "$RUN_DIR/$source.out" || rc=$?
+  "${TA_REPORT[@]}" swift "$RUN_DIR/$source.out" "$RUN_DIR/results/$source.tsv" "$source" || parse_rc=$?
+  ta_combine_rc "$rc" "$parse_rc"
+}
+
+step_swift_sshmonkit() {
+  swift_package_tests swift-sshmonkit "$ROOT/Packages/SSHMonKit" "$ROOT/.build/spm-sshmonkit" --build-system native
+}
+
+step_swift_swiftterm() {
+  swift_package_tests swift-swiftterm "$ROOT/Packages/SwiftTerm" "$ROOT/.build/spm-swiftterm"
+}
+
+step_netd_fixture() {
+  bash "$ROOT/scripts/build-netd-fixture.sh" "$FIXTURE_BUILT_DIR"
+}
+
+step_macos_app() {
+  local bundle="$RUN_DIR/macos-app.xcresult" rc=0 parse_rc=0
+  echo "netd fixture passed to the App tests: $TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR"
+  python3 scripts/sync-signing-config.py
+  export CLANG_MODULE_CACHE_PATH="$ROOT/.build/xcode-module-cache"
+  export SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/xcode-module-cache"
+  export CFFIXED_USER_HOME="$ROOT/.build/xcode-user"
+  export SSHMON_SKIP_PREACTION_SYNC=1
+  mkdir -p "$CLANG_MODULE_CACHE_PATH" "$CFFIXED_USER_HOME"
+  xcodebuild -project SSHMon.xcodeproj -scheme SSHMon \
+    -configuration "$XCODE_CONFIGURATION" \
+    -destination 'platform=macOS' \
+    -derivedDataPath "$ROOT/.build/XcodeDerivedData" \
+    -clonedSourcePackagesDirPath "$ROOT/.build/XcodeSourcePackages" \
+    -packageCachePath "$ROOT/.build/xcode-package-cache" \
+    -resultBundlePath "$bundle" \
+    -disableAutomaticPackageResolution \
+    -IDEPackageSupportDisableManifestSandbox=YES \
+    CODE_SIGNING_ALLOWED=NO \
+    ONLY_ACTIVE_ARCH=YES \
+    "SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD" \
+    "SSHMON_SKIP_PREACTION_SYNC=1" \
+    "CLANG_MODULE_CACHE_PATH=$CLANG_MODULE_CACHE_PATH" \
+    test || rc=$?
+  "${TA_REPORT[@]}" xcresult "$bundle" "$RUN_DIR/results/macos-app.tsv" macos-app || parse_rc=$?
+  ta_combine_rc "$rc" "$parse_rc"
+}
+
+step_ios_build() {
+  bash scripts/build-ios.sh
+}
+
+step_required_tests() {
+  "${TA_REPORT[@]}" required "$SSHMON_TRACK" "$RUN_DIR" "$(ta_finished_steps)"
+}
+
+ta_plan_step apple-standards step_apple_standards
+ta_plan_step unwired-hooks step_unwired_hooks
+ta_plan_step go-file-size step_go_file_size
+ta_plan_step go-vet step_go_vet
+ta_plan_step go-test step_go_test
+ta_plan_step go-race step_go_race
+ta_plan_step swift-sshmonkit step_swift_sshmonkit
+ta_plan_step swift-swiftterm step_swift_swiftterm
+ta_plan_step netd-fixture step_netd_fixture
+ta_plan_step macos-app step_macos_app
+ta_plan_step ios-build step_ios_build
+ta_plan_step required-tests step_required_tests
+
+# Resolve the selection before anything is recorded so that a bad --only fails fast.
+if [[ -z "$only" ]]; then
+  for step in "${TA_NAMES[@]}"; do ta_select "$step"; done
+else
+  for item in $(printf '%s' "$only" | tr ',' ' '); do
+    case "$item" in
+      standards) ta_select apple-standards; ta_select unwired-hooks; ta_select go-file-size ;;
+      go) ta_select go-vet; ta_select go-test; ta_select go-race ;;
+      swift) ta_select swift-sshmonkit; ta_select swift-swiftterm ;;
+      app) ta_select netd-fixture; ta_select macos-app ;;
+      ios) ta_select ios-build ;;
+      *) ta_select "$item" ;;
+    esac
+  done
+  if ta_is_selected macos-app; then ta_select netd-fixture; fi
+  if ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
+fi
+selected_count=0
+for flag in "${TA_SELECTED[@]}"; do selected_count=$((selected_count + flag)); done
+
+ta_init_run
+FIXTURE_BUILT_DIR="$RUN_DIR/netd-fixture"
+fixture_env=""
+fixture_used="$FIXTURE_BUILT_DIR"
+if [[ -n "${TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR:-}" ]]; then
+  fixture_env="TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR"
+  fixture_used="$TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR"
+elif [[ -n "${AIRTTY_NETD_KILL_FIXTURE_DIR:-}" ]]; then
+  fixture_env="AIRTTY_NETD_KILL_FIXTURE_DIR"
+  fixture_used="$AIRTTY_NETD_KILL_FIXTURE_DIR"
+fi
+unset AIRTTY_NETD_KILL_FIXTURE_DIR
+export TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR="$fixture_used"
+
+ta_meta command "$command_line"
+ta_meta track "$SSHMON_TRACK"
+ta_meta track_label "$SSHMON_TRACK_LABEL"
+if [[ "$selected_count" -eq "${#TA_NAMES[@]}" ]]; then
+  ta_meta selection full
+else
+  ta_meta selection partial
+  ta_meta only "$only"
+fi
+ta_meta build_config "macOS: $XCODE_CONFIGURATION, SSHMON_MAS_BUILD=$SSHMON_MAS_BUILD, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: ${CONFIGURATION:-Debug}, ${IOS_DESTINATION:-generic/platform=iOS Simulator}; Go: GOFLAGS=-mod=readonly, race packages ${GO_RACE_PACKAGES[*]}"
+ta_meta toolchain "$(go version); $(xcodebuild -version | tr '\n' ' '); $(swift --version 2>&1 | head -n 1)"
+ta_meta fixture_built_dir "$FIXTURE_BUILT_DIR"
+if ! ta_is_selected macos-app; then
+  ta_meta fixture_source unused
+  ta_meta fixture_used_dir "(App 测试未运行)"
+elif [[ -n "$fixture_env" ]]; then
+  ta_meta fixture_source external
+  ta_meta fixture_env "$fixture_env"
+  ta_meta fixture_used_dir "$fixture_used"
+  echo "warning: $fixture_env supplies an external netd fixture; this run is NOT-ACCEPTANCE." >&2
+else
+  ta_meta fixture_source built
+  ta_meta fixture_used_dir "$fixture_used"
+fi
+"${TA_REPORT[@]}" snapshot "$ROOT" >"$RUN_DIR/source-start.txt"
+
+ta_run_plan

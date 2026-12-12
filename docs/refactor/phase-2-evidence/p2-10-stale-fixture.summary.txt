@@ -1,0 +1,95 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-stale-fixture/.build/test-all/20261212-213933-29771
+命令: ./scripts/test-all.sh --only app
+开始: 2026-12-12 21:39:33    结束: 2026-12-12 21:42:43    总耗时: 3m10s
+选择: 分步 --only app
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: FAIL
+标记: NOT-ACCEPTANCE PARTIAL
+失败步骤: macos-app required-tests
+退出码: 65（NOT-ACCEPTANCE 不改变退出码）
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[开始] git status --short（源码范围）4 项，sha256 87a8939ca4f911b0b8fdf1df73c623fbe96ade9e73a14553c5577506fe250ae8
+[开始]    M scripts/build-netd-fixture.sh
+[开始]    M scripts/test-all.sh
+[开始]   ?? scripts/lib/test-all-runner.sh
+[开始]   ?? scripts/lib/test_all_report.py
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[开始] 未跟踪源码 2 个，内容 sha256 d741273736b596bcad80183655d45448024498c739cc0e8b77345082cca0edb3
+[开始] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+[结束] HEAD c70fb3d4c8c21119d53235cdc387b7de29ae63e0
+[结束] git status --short（源码范围）4 项，sha256 87a8939ca4f911b0b8fdf1df73c623fbe96ade9e73a14553c5577506fe250ae8
+[结束]    M scripts/build-netd-fixture.sh
+[结束]    M scripts/test-all.sh
+[结束]   ?? scripts/lib/test-all-runner.sh
+[结束]   ?? scripts/lib/test_all_report.py
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 d145d59cd34d6d47495640c4c40df44091a9909419d6a0ad7b0a13be52234241
+[结束] 未跟踪源码 2 个，内容 sha256 d741273736b596bcad80183655d45448024498c739cc0e8b77345082cca0edb3
+[结束] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+源码一致性: 一致
+
+## netd 夹具
+来源: 外部指定（TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR）— NOT-ACCEPTANCE，退出码不受影响
+构建目录: /Users/y/data/ios/sshmon/.build/p2-10-wt-stale-fixture/.build/test-all/20261212-213933-29771/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/p2-10-old-fixture
+sshmon-netd: 本次构建 sha256 4202bfd4bf8c6103482a0b8b25e43cb78b5c260379dcb95ef90f718f5e2ea4fc
+sshmon-netd: 传给测试 sha256 0bf861f3aa0a9411b2e7de91cdad6afd3cb920d58fa3bc1fdcf99be043e78c23  （与本次构建不同）
+connection-ssh: 本次构建 sha256 b70ae2b68faa3b9cdc31e5ba2544725c9fb76ac35772659cd9ad68e2d5f6fc07
+connection-ssh: 传给测试 sha256 9bb9001b111c474ca958526f7908f50955877a000e513cf6fa4018cf9951e130  （与本次构建不同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   DESELECTED   -      -                    -        Apple 标准检查
+unwired-hooks     DESELECTED   -      -                    -        未接线钩子检查
+go-file-size      DESELECTED   -      -                    -        Go 文件行数检查
+go-vet            DESELECTED   -      -                    -        go vet ./...
+go-test           DESELECTED   -      -                    -        go test -count=1 -json ./...
+go-race           DESELECTED   -      -                    -        go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   DESELECTED   -      -                    -        swift test SSHMonKit
+swift-swiftterm   DESELECTED   -      -                    -        swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-12 21:39:34  0m06s    从当前源码构建 netd 夹具
+macos-app         FAIL         65     2026-12-12 21:39:40  3m02s    macOS App 测试（xcodebuild test）
+ios-build         DESELECTED   -      -                    -        iOS 与 Widget 构建
+required-tests    FAIL         1      2026-12-12 21:42:42  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+macos-app: 通过 369，失败 1，跳过 1
+
+## 必跑真实进程用例（direct 轨道）
+NOT-EVALUATED swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd — 步骤未执行
+FAILED        macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested — Failed: XCTUnwrap failed: expected non-nil value of type "String" | XCTAssertFalse failed: threw error "UnwrappingOptional(errorCode: 105, errorUserInfo: ["XCTestErrorUserInfoKeyShouldIgnore": true])" | XCTAssertEqual failed: ("Optional(0)") is not equal to ("Optional(1)") | XCTAssertTrue failed | failed: caught error: "Timed out waiting for SSH PTY queued keystrokes during the daemon outage after 30.079098625 seconds"
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（0）
+### 环境跳过（0）
+### 默认关闭的基准（0）
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（9）
+- apple-standards
+- unwired-hooks
+- go-file-size
+- go-vet
+- go-test
+- go-race
+- swift-sshmonkit
+- swift-swiftterm
+- ios-build
+
+## 失败用例（1）
+- [macos-app] SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested — Failed: XCTUnwrap failed: expected non-nil value of type "String" | XCTAssertFalse failed: threw error "UnwrappingOptional(errorCode: 105, errorUserInfo: ["XCTestErrorUserInfoKeyShouldIgnore": true])" | XCTAssertEqual failed: ("Optional(0)") is not equal to ("Optional(1)") | XCTAssertTrue failed | f
