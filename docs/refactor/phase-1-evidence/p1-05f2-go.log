@@ -1,0 +1,38 @@
+$ cd mesh && go vet ./... && go test ./...
+ok  	sshmon/mesh	1.842s
+ok  	sshmon/mesh/agent	(cached)
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	(cached)
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	(cached)
+ok  	sshmon/mesh/conn/bypass	0.672s
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	(cached)
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	(cached)
+ok  	sshmon/mesh/dispatch	(cached)
+ok  	sshmon/mesh/frame	(cached)
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	0.233s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	2.091s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	50.778s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	0.562s
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	(cached)
+Exit 0. go vet emitted no diagnostics.

@@ -1,0 +1,97 @@
+HEAD 677b5eb
+
+$ git grep -nE "pollTask|Timer\.|asyncAfter|Task\.sleep" App/macOS/Mesh
+App/macOS/Mesh/LocalNetworkPermissionService.swift:85:            try? await Task.sleep(for: .milliseconds(2_500))
+App/macOS/Mesh/MeshDaemonController+PeersAndShares.swift:143:                try await Task.sleep(for: .milliseconds(180))
+App/macOS/Mesh/MeshDaemonController+PeersAndShares.swift:180:                try await Task.sleep(for: .milliseconds(220))
+App/macOS/Mesh/MeshDaemonController+SnapshotSync.swift:27:                    try await Task.sleep(for: .milliseconds(3_200))
+App/macOS/Mesh/MeshDaemonController+SnapshotSync.swift:123:                try await Task.sleep(for: delay)
+App/macOS/Mesh/MeshDaemonController+SnapshotSync.swift:227:                    try await Task.sleep(for: .seconds(clamped))
+App/macOS/Mesh/Views/MeshNetworkView+HostSSH.swift:104:                try? await Task.sleep(for: .milliseconds(400) - elapsed)
+App/macOS/Mesh/Views/MeshNetworkView+HostSSH.swift:108:                try? await Task.sleep(for: .milliseconds(2_200))
+App/macOS/Mesh/Views/MeshNetworkView+HostSSH.swift:114:                try? await Task.sleep(for: .milliseconds(4_500))
+App/macOS/Mesh/Views/MeshNetworkView.swift:183:            try? await Task.sleep(for: .seconds(2))
+
+$ git grep -n "LocalFolderAuthorization" -- App/ Packages/ SSHMon.xcodeproj/project.pbxproj
+exit=1 (1 = zero matches)
+
+$ git diff --name-status --diff-filter=D -- <prototype paths>
+D	App/Tests/Prototypes/AirTTYLocalFolderAuthorizationSnapshotHost.swift
+D	App/macOS/Prototypes/AirTTYLocalFolderAuthorizationPrototype.swift
+D	docs/refactor/design/mas-local-terminal/DESIGN-REVIEW.md
+D	docs/refactor/design/mas-local-terminal/README.md
+D	docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-dark-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-dark-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-light-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-light-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-dark-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-dark-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-light-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-light-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-dark-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-dark-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-light-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-light-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-dark-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-dark-large.png
+D	docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-light-default.png
+D	docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-light-large.png
+
+$ git grep -nF "mas-local-terminal" -- App/ Packages/ SSHMon.xcodeproj/project.pbxproj
+exit=1 (1 = zero matches)
+
+$ plutil -lint SSHMon.xcodeproj/project.pbxproj
+SSHMon.xcodeproj/project.pbxproj: OK
+
+$ bash .build/p1-05f-a/scan.sh
+HEAD 677b5eb
+
+$ git grep -n -w <each symbol> -- App Packages
+SSHEngineMode exit=1
+resolvesToBypass exit=1
+bootstrapDirectClientSSHIfNeeded exit=1
+ReconnectPolicy exit=1
+probeSSHLiveness exit=1
+resetHostTrust exit=1
+sshBypassTUNProvider exit=1
+preferredSSHBypassTUNEnabled exit=1
+sshBypassTUNEnabled exit=1
+SSHInProcessCoreBackend exit=1
+SSHArguments exit=1
+SSHJumpTransport exit=1
+SSHInteractiveConnection exit=1
+SSHUserConfigProxyProbe exit=1
+SSHMonitorRunner exit=1
+MeshPeerMonitorRunner exit=1
+SSHKnownHostsStore exit=1
+SSHAuthenticationBroker exit=1
+SSHEphemeralAgentServer exit=1
+SSHHandshakeLimiter exit=1
+onPendingDaemonUpgrade exit=1
+onUpgradePeerDirect exit=1
+SSHCredentialReference exit=1
+SSHConnectionProbeReport exit=1
+SSHConnectionProbeStage exit=1
+SSHPortForwardStatus exit=1
+SSHPortForwardState exit=1
+NativeSSHForwardsSyncResponse exit=1
+
+$ git grep -n -F <each string> -- App Packages
+attach-pty exit=1
+attach-sftp exit=1
+dial-tcp exit=1
+direct-dial exit=1
+stream-metrics --peer exit=1
+/v1/ssh/ exit=1
+/v1/bridge/ exit=1
+
+$ git grep -n -E <wildcard symbol forms> -- App Packages
+wildcard forms exit=1
+
+$ rg --files App Packages | rg <obsolete directory/file patterns>
+paths exit=1
+
+$ bash scripts/check-unwired-hooks.sh
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 673 files).
+
+$ git diff --check

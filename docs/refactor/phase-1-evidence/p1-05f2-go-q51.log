@@ -1,0 +1,16 @@
+$ go test -race -count=1 -run 'Test(AirTTYDaemonStatusContract|SSEDaemonStatusGoldenAndReplay|DaemonStatusEventsFollow.*)$' -v ./conn ./connsvc ./netd
+=== RUN   TestAirTTYDaemonStatusContract
+--- PASS: TestAirTTYDaemonStatusContract (0.00s)
+PASS
+ok  	sshmon/mesh/conn	1.837s
+=== RUN   TestSSEDaemonStatusGoldenAndReplay
+--- PASS: TestSSEDaemonStatusGoldenAndReplay (0.00s)
+PASS
+ok  	sshmon/mesh/connsvc	1.699s
+=== RUN   TestDaemonStatusEventsFollowBackgroundPeerChanges
+--- PASS: TestDaemonStatusEventsFollowBackgroundPeerChanges (0.03s)
+=== RUN   TestDaemonStatusEventsFollowPTYDetachExpiry
+--- PASS: TestDaemonStatusEventsFollowPTYDetachExpiry (1.03s)
+PASS
+ok  	sshmon/mesh/netd	2.751s
+Exit 0. Four tests passed under the race detector.

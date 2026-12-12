@@ -1,0 +1,70 @@
+
+A · Go
+M mesh/conn/WIRE.md
+M mesh/conn/contract_test.go
+A mesh/conn/testdata/contract/q51/daemon-status-event.json
+M mesh/conn/wire_events.go
+M mesh/connsvc/events.go
+M mesh/connsvc/events_test.go
+M mesh/connsvc/service.go
+M mesh/connsvc/stream_pty_hosted.go
+M mesh/netd/agent_broker_control.go
+A mesh/netd/agent_local_pty_control.go
+M mesh/netd/conn_runtime.go
+M mesh/netd/connsvc_local_pty.go
+M mesh/netd/daemon.go
+M mesh/netd/daemon_startup.go
+A mesh/netd/daemon_status.go
+A mesh/netd/daemon_status_test.go
+M mesh/netd/hibernation.go
+M mesh/netd/inbound_device_removal.go
+M mesh/netd/inbound_grants.go
+M mesh/netd/lan_discovery.go
+A mesh/netd/local_forward_control.go
+M mesh/netd/local_forwards.go
+M mesh/netd/magicsock.go
+M mesh/netd/magicsock_regions.go
+A mesh/netd/magicsock_startup.go
+A mesh/netd/magicsock_status.go
+M mesh/netd/portmapper.go
+A mesh/netd/portmapper_status.go
+M mesh/netd/pty_inbound.go
+M scripts/go-file-size-allowlist.txt
+
+A · Swift
+M App/macOS/Mesh/MeshDaemonController.swift (448 lines)
+M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift (408 lines)
+M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventWireTypes.swift (57 lines)
+M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift (425 lines)
+M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractTestHelpers.swift (457 lines)
+M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionEventSocketTests.swift (257 lines)
+M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift (435 lines)
+M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift (476 lines)
+M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift (268 lines)
+
+A · App 宿主回归
+A App/Tests/SSHMonAppTests/AirTTYDaemonStatusTests.swift (126 lines)
+M App/Tests/SSHMonAppTests/MacAppStoreSandboxComplianceTests.swift (492 lines)
+M App/Tests/SSHMonAppTests/MacDaemonLifecycleTests+Regression.swift (414 lines)
+
+B · 作废原型删除
+D App/Tests/Prototypes/AirTTYLocalFolderAuthorizationSnapshotHost.swift
+D App/macOS/Prototypes/AirTTYLocalFolderAuthorizationPrototype.swift
+D docs/refactor/design/mas-local-terminal/DESIGN-REVIEW.md
+D docs/refactor/design/mas-local-terminal/README.md
+D docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-dark-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-dark-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-light-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/app-store-settings/macos-light-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-dark-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-dark-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-light-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/blocked-path/macos-light-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-dark-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-dark-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-light-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/direct-settings/macos-light-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-dark-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-dark-large.png
+D docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-light-default.png
+D docs/refactor/design/mas-local-terminal/snapshots/first-open/macos-light-large.png

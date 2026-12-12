@@ -1,0 +1,34 @@
+$ swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path "$PWD/.build/p1-05f2/swift-package" --filter "Connection(GoldenRoundTrip|Invariant|UnknownField|EventSocket)Tests"
+	 Executed 27 tests, with 0 failures (0 unexpected) in 2.238 (2.242) seconds
+	 Executed 27 tests, with 0 failures (0 unexpected) in 2.238 (2.243) seconds
+
+direct-q51
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05f2/direct -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05f2/direct/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05f2/direct/PackageCache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 -parallel-testing-enabled NO "-only-testing:SSHMonAppTests/AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent" "-only-testing:SSHMonAppTests/MacDaemonLifecycleTests/testDaemonRefreshesOncePerLinkUpAndStatusRevision" test-without-building CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon/.build/p1-05f2/direct/clang
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' passed (0.480 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.480 (0.481) seconds
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.013 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.013 (0.014) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.493 (0.496) seconds
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.493 (0.497) seconds
+** TEST EXECUTE SUCCEEDED **
+
+mas-q51-signed
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-05f2/mas -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p1-05f2/mas/SourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p1-05f2/mas/PackageCache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES SSHMON_SKIP_PREACTION_SYNC=1 CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO "-only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent" test CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon/.build/p1-05f2/mas/clang
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.036 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.036 (0.037) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.036 (0.038) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.036 (0.038) seconds
+** TEST SUCCEEDED **
+
+$ codesign -d --entitlements :- <MAS test host>
+com.apple.security.app-sandbox = true
+
+Final signed MAS rerun after the PTY and network mutation audit
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testRealCBridgeRefreshesSettingsFromDaemonStatusEvent]' passed (0.035 seconds).
+** TEST SUCCEEDED **
+com.apple.security.app-sandbox = true

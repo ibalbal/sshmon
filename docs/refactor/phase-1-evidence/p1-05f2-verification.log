@@ -1,0 +1,39 @@
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+Exit 0. bash .build/p1-05f2/verify.sh invokes this command and sets Swift and Xcode build paths under .build/p1-05f2/.
+The prescribed fixture symlink now targets .build/p1-05f2/fixtures/sshmon-netd. The prior .build/p1-05f/fixtures/sshmon-netd remains available.
+$ cd mesh && go build -trimpath -o ../.build/p1-05f2/fixtures/sshmon-netd ./netd/cmd/sshmon-netd
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 13 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 673 files).
+PASS: Go file size limits (339 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.001 seconds).
+	 Executed 463 tests, with 1 test skipped and 0 failures (0 unexpected) in 29.612 (29.680) seconds
+	 Executed 463 tests, with 1 test skipped and 0 failures (0 unexpected) in 29.612 (29.681) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+P1-05 real netd: password probe, Ed25519 generation/deployment and key-only login, forwarding byte match and cleanup, global preference true → false, trust reset and removal by ID.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' skipped (0.001 seconds).
+	 Executed 362 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.499 (60.662) seconds
+	 Executed 362 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.499 (60.663) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+
+$ bash .build/p1-05f2/verify.sh mas CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -only-testing:SSHMonAppTests/MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent test
+Exit 0. MAS App and test host compiled with SSHMON_MAS_BUILD=YES. App Sandbox entitlement verified.
+Q51 daemonStatus revision 1: 1 initial status read, 0 additional reads while holding the event, 1 read after delivery with settings updated in the same epoch.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.035 (0.036) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.035 (0.036) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.035 (0.036) seconds
+** TEST SUCCEEDED **
+
+Full local logs: .build/p1-05f2/test-all-final.log, .build/p1-05f2/mas-q51-signed-final.log.
+
+Completed xcresult bundles removed:
+.build/p1-05f2/direct/Logs/Test/Test-SSHMon-2026.12.12_08-09-37-+0800.xcresult
+.build/p1-05f2/direct/Logs/Test/Test-SSHMon-2026.12.12_08-11-13-+0800.xcresult
+.build/p1-05f2/direct/Logs/Test/Test-SSHMon-2026.12.12_08-14-49-+0800.xcresult
+.build/p1-05f2/mas/Logs/Test/Test-SSHMon-2026.12.12_08-09-03-+0800.xcresult
+.build/p1-05f2/mas/Logs/Test/Test-SSHMon-2026.12.12_08-14-30-+0800.xcresult

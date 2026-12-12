@@ -56,3 +56,5 @@
 | 2026-12-11 | Claude（P1-05 5e-r 审查） | `sshcore.DeployPublicKeyWithPool` 与 `DeployPublicKey` | 5e-r 改为 `PreparePublicKeyDeployment` 加 `DeployOnClient` 之后，正式代码已不再调用这两个函数，只有 sshcore 测试还在用。删除这两个函数，测试改为测试新入口。 | ✅ P1-05 5f |
 
 | 2026-12-12 | Claude（P1-05 5f 阶段一审查） | 跨设备冒烟录屏 | 真实公网主机、同主机 iOS 前后台恢复、MAS 本机终端、Mesh 对端主动撤权，需要真机或第二台设备，由用户和 Claude 一起录。 | P1-07 |
+| 2026-12-12 | Claude（P1-05 5f 阶段二审查） | `MeshDaemonController` 对 `daemonStatus` 的响应 | 每个对端每次 keepalive 回 pong 都会发出一次事件，App 每收到一次就整份读取一次状态，没有合并。改为同一时间最多一次读取，期间收到的新 revision 只记一个「需再读」标记，读完补读一次；不用定时器。 | P1-05 5f-r（用户 2026-12-12 裁定） |
+| 2026-12-12 | Claude（P1-05 5f 阶段二审查） | netd 状态变化的发布点（约 45 处调用 `publishDaemonStatusChange`） | 每个变化点都要手动调用发布函数，新增变化点容易漏掉。应把 netd 的可见状态收拢到统一的 setter 里，由 setter 负责发布。 | P1-05 5f-r（用户 2026-12-12 裁定） |
