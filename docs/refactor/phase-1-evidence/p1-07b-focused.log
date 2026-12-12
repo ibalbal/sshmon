@@ -1,0 +1,37 @@
+$ go test -v -count=1 -run '^Test(RelayOnly.*|DirectOnlyBlocksRelayFallback|DirectHeadStartAvoidsPinningFirstStreamToRelay|RelayFallbackAndSeamlessDirectUpgrade|NATTranslatedInboundPingTriggersReversePingAndDirectDial)$' ./netd
+=== RUN   TestRelayFallbackAndSeamlessDirectUpgrade
+--- PASS: TestRelayFallbackAndSeamlessDirectUpgrade (0.17s)
+=== RUN   TestDirectHeadStartAvoidsPinningFirstStreamToRelay
+--- PASS: TestDirectHeadStartAvoidsPinningFirstStreamToRelay (0.12s)
+=== RUN   TestNATTranslatedInboundPingTriggersReversePingAndDirectDial
+--- PASS: TestNATTranslatedInboundPingTriggersReversePingAndDirectDial (0.83s)
+=== RUN   TestDirectOnlyBlocksRelayFallback
+--- PASS: TestDirectOnlyBlocksRelayFallback (2.03s)
+=== RUN   TestRelayOnlyTwoPeersWithReachableLAN
+2026/12/12 14:03:20 [netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=true)
+    relay_only_integration_test.go:82: A to B route.kind=meshRelay forwarded=13
+    relay_only_integration_test.go:83: B to A route.kind=meshRelay forwarded=15
+    relay_only_integration_test.go:85: A to B after upgrade attempt route.kind=meshRelay forwarded=3
+--- PASS: TestRelayOnlyTwoPeersWithReachableLAN (0.42s)
+=== RUN   TestRelayOnlyDialWithoutRelay
+2026/12/12 14:03:21 [netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=false)
+--- PASS: TestRelayOnlyDialWithoutRelay (0.02s)
+=== RUN   TestRelayOnlySignedDisco
+=== RUN   TestRelayOnlySignedDisco/env=1
+2026/12/12 14:03:21 [netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=false)
+=== RUN   TestRelayOnlySignedDisco/env=0
+=== RUN   TestRelayOnlySignedDisco/env=true
+=== RUN   TestRelayOnlySignedDisco/env=
+--- PASS: TestRelayOnlySignedDisco (0.11s)
+    --- PASS: TestRelayOnlySignedDisco/env=1 (0.03s)
+    --- PASS: TestRelayOnlySignedDisco/env=0 (0.03s)
+    --- PASS: TestRelayOnlySignedDisco/env=true (0.03s)
+    --- PASS: TestRelayOnlySignedDisco/env= (0.03s)
+=== RUN   TestRelayOnlyRejectsUpgradeAndPeerPunch
+2026/12/12 14:03:21 [netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=false)
+--- PASS: TestRelayOnlyRejectsUpgradeAndPeerPunch (0.02s)
+=== RUN   TestRelayOnlyUDPReceivesRelayFramesOnly
+--- PASS: TestRelayOnlyUDPReceivesRelayFramesOnly (0.00s)
+PASS
+ok  	sshmon/mesh/netd	4.475s
+exit=0

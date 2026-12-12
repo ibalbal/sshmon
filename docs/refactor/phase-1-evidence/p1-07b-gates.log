@@ -1,0 +1,13 @@
+go version go1.24.3 darwin/arm64
+PASS: Go file size limits (341 non-test files scanned, 71 legacy exceptions).
+    3628 mesh/netd/daemon.go
+    3480 mesh/netd/magicsock.go
+    7108 total
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: gofmt (mesh/netd/*.go)
+PASS: git diff --check
+PASS: bash -n (both scripts)
+PASS: comments only in scripts/e2e/conn-mesh-relay.sh
+PASS: comments only in scripts/e2e/lib/conn.sh
+PASS: README append only, shell snippet syntax
+mesh/netd/daemon_startup.go:186:	relayOnly := os.Getenv("AIRTTY_DEBUG_RELAY_ONLY") == "1"

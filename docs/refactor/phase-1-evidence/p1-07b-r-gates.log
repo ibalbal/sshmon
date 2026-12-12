@@ -1,0 +1,31 @@
+a23e8fb
+mesh/netd/conn_runtime.go:35:func (d *Daemon) relayOnly() bool {
+mesh/netd/conn_runtime.go:51:	return prefs.DirectOnly && !d.relayOnly()
+mesh/netd/conn_runtime.go:169:	if d.relayOnly() && prefs.DirectOnly && !d.GetNetPreferences().DirectOnly {
+mesh/netd/daemon.go:1597:	if d.relayOnly() { // Step 3 also dials directory endpoints without a verified MagicSock path.
+mesh/netd/daemon.go:2377:	if d.relayOnly() {
+mesh/netd/conn_runtime.go:50:func (d *Daemon) effectiveDirectOnly(prefs proto.NetPreferences) bool {
+mesh/netd/conn_runtime.go:74:	snap.directOnly, daemonHomeRelay = d.effectiveDirectOnly(d.netPrefs), d.homeRelayID
+mesh/netd/daemon.go:1501:	directOnly := d.effectiveDirectOnly(d.GetNetPreferences())
+mesh/netd/daemon.go:3406:	if !d.effectiveDirectOnly(d.GetNetPreferences()) {
+mesh/netd/daemon_startup.go:186:	relayOnly := os.Getenv("AIRTTY_DEBUG_RELAY_ONLY") == "1"
+HEAD identical: daemon_status.go
+HEAD identical: lan_discovery.go
+HEAD identical: triggerHolePunch
+HEAD identical: triggerHolePunchForUpgrade
+HEAD identical: prewarmPeerDirectPaths
+HEAD identical: resolveAcquiredConn
+HEAD identical: dialQUIC
+HEAD identical: tryUpgradeToDirect
+HEAD identical: subscribeConnUpgrade
+HEAD identical: runRelayRecoveryLoop
+HEAD identical: GetNetPreferences (moved to conn_runtime.go)
+HEAD identical after excluding preference override and pre-step-3 return: getOrDialPeer
+HEAD identical after excluding two relay-only guards: readUDPLoop
+HEAD identical after excluding early return: VerifiedUDPPath (moved to magicsock_status.go), VerifiedUDPAddr unchanged
+    3628 mesh/netd/daemon.go
+    3480 mesh/netd/magicsock.go
+    7108 total
+PASS: Go file size limits (341 non-test files scanned, 71 legacy exceptions).
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS git diff --check HEAD, gofmt and bash -n
