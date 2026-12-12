@@ -88,7 +88,7 @@ public struct MeshLocalForwardStatus: Identifiable, Codable, Equatable, Sendable
     public var activeConnections: Int
     public var bytesTx: Int64
     public var bytesRx: Int64
-    public var linkType: MeshLinkType
+    public var route: AirTTYRoute?
     public var lastError: String
     public var createdAt: Date
 
@@ -102,7 +102,7 @@ public struct MeshLocalForwardStatus: Identifiable, Codable, Equatable, Sendable
         activeConnections: Int = 0,
         bytesTx: Int64 = 0,
         bytesRx: Int64 = 0,
-        linkType: MeshLinkType = .disconnected,
+        route: AirTTYRoute? = nil,
         lastError: String = "",
         createdAt: Date = Date()
     ) {
@@ -115,14 +115,14 @@ public struct MeshLocalForwardStatus: Identifiable, Codable, Equatable, Sendable
         self.activeConnections = activeConnections
         self.bytesTx = bytesTx
         self.bytesRx = bytesRx
-        self.linkType = linkType
+        self.route = route
         self.lastError = lastError
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
         case id, peerNodeId, localPort, remotePort, bindAddr, localUrl
-        case activeConnections, bytesTx, bytesRx, linkType, lastError, createdAt
+        case activeConnections, bytesTx, bytesRx, route, lastError, createdAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -138,7 +138,7 @@ public struct MeshLocalForwardStatus: Identifiable, Codable, Equatable, Sendable
         activeConnections = try c.decodeIfPresent(Int.self, forKey: .activeConnections) ?? 0
         bytesTx = try c.decodeIfPresent(Int64.self, forKey: .bytesTx) ?? 0
         bytesRx = try c.decodeIfPresent(Int64.self, forKey: .bytesRx) ?? 0
-        linkType = try c.decodeIfPresent(MeshLinkType.self, forKey: .linkType) ?? .disconnected
+        route = try c.decodeIfPresent(AirTTYRoute.self, forKey: .route)
         lastError = try c.decodeIfPresent(String.self, forKey: .lastError) ?? ""
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date(timeIntervalSince1970: 0)
     }

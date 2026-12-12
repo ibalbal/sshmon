@@ -102,14 +102,3 @@ public enum MeshSubnetMode: String, Codable, CaseIterable, Equatable, Sendable {
         }
     }
 }
-
-public enum MeshLinkType: String, Codable, CaseIterable, Equatable, Sendable {
-    case disconnected = "disconnected"
-    case direct = "direct"
-    case relay = "relay"
-
-    public init(from decoder: Decoder) throws {
-        let raw = (try? decoder.singleValueContainer().decode(String.self)) ?? ""
-        self = Self(rawValue: raw) ?? .disconnected
-    }
-}

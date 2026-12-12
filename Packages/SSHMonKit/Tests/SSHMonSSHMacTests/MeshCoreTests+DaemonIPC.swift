@@ -18,8 +18,7 @@ extension MeshCoreTests {
                     peers: [
                         MeshPeerRuntimeStatus(
                             node: MeshNodeInfo(id: "node-remote", name: "Chunked Peer", online: true),
-                            linkType: .direct,
-                            rttMillis: 8
+                            route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 8, peerService: .peer, observedAt: .now)
                         )
                     ]
                 )
@@ -30,8 +29,7 @@ extension MeshCoreTests {
                 let req = try! JSONDecoder().decode(MeshPingPeerRequest.self, from: body)
                 let peer = MeshPeerRuntimeStatus(
                     node: MeshNodeInfo(id: req.nodeId, name: "Pinged Node", online: true),
-                    linkType: .relay,
-                    rttMillis: 24
+                    route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 24, peerService: .peer, observedAt: .now)
                 )
                 return .json(statusCode: 200, body: try! MeshJSON.makeEncoder().encode(peer))
             }
@@ -46,11 +44,11 @@ extension MeshCoreTests {
         XCTAssertTrue(status.loggedIn)
         XCTAssertEqual(status.selfNatType, .publicOrIPv6)
         XCTAssertEqual(status.peers.first?.node.name, "Chunked Peer")
-        XCTAssertEqual(status.peers.first?.rttMillis, 8)
+        XCTAssertEqual(status.peers.first?.route?.rttMs, 8)
 
         let pinged = try await client.pingPeer(nodeID: "node-remote")
-        XCTAssertEqual(pinged.linkType, .relay)
-        XCTAssertEqual(pinged.rttMillis, 24)
+        XCTAssertEqual(pinged.route?.kind, .meshRelay)
+        XCTAssertEqual(pinged.route?.rttMs, 24)
 
         do {
             _ = try await client.redeemShare(serverURL: "https://mesh.sshmon.app", code: "AT-8K2P-9X4A")

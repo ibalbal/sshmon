@@ -61,8 +61,10 @@ final class MeshCoreTests: XCTestCase {
                 "lastSeenAt": "2026-11-18T11:40:14Z",
                 "createdAt": "2026-11-01T08:00:00.123Z"
               },
-              "linkType": "direct",
-              "rttMillis": 6,
+              "route": {
+                "kind": "meshDirect", "engine": "netd", "peerService": "peer",
+                "rttMs": 6, "bypassTUN": false, "observedAt": "2026-12-12T02:07:00Z"
+              },
               "remoteAddr": "203.0.113.10:51820"
             }
           ],
@@ -79,8 +81,8 @@ final class MeshCoreTests: XCTestCase {
         XCTAssertEqual(decoded.selfPolicy.subnetPolicy.mode, .customList)
         XCTAssertEqual(decoded.selfPolicy.subnetPolicy.allowedRules, ["192.168.1.0/24", "10.0.0.50:22"])
         XCTAssertEqual(decoded.peers.count, 1)
-        XCTAssertEqual(decoded.peers[0].linkType, .direct)
-        XCTAssertEqual(decoded.peers[0].rttMillis, 6)
+        XCTAssertEqual(decoded.peers[0].route?.kind, .meshDirect)
+        XCTAssertEqual(decoded.peers[0].route?.rttMs, 6)
         XCTAssertTrue(decoded.peers[0].node.isSharedWithMe)
         XCTAssertTrue(decoded.peers[0].node.canActAsSubnetEntry)
         XCTAssertEqual(decoded.peers[0].node.endpoints, [])

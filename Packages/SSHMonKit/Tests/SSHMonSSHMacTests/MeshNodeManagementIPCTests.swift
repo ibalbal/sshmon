@@ -25,12 +25,10 @@ final class MeshNodeManagementIPCTests: XCTestCase {
             private let lock = NSLock()
             var peers: [MeshPeerRuntimeStatus] = [
                 MeshPeerRuntimeStatus(
-                    node: MeshNodeInfo(id: "node-pending-1", name: "New Mac", pendingApproval: true, online: true),
-                    linkType: .disconnected
+                    node: MeshNodeInfo(id: "node-pending-1", name: "New Mac", pendingApproval: true, online: true)
                 ),
                 MeshPeerRuntimeStatus(
-                    node: MeshNodeInfo(id: "node-dup-1", name: "Old Duplicate Mac", pendingApproval: false, online: false),
-                    linkType: .disconnected
+                    node: MeshNodeInfo(id: "node-dup-1", name: "Old Duplicate Mac", pendingApproval: false, online: false)
                 ),
             ]
             var calls: [(method: String, path: String)] = []
