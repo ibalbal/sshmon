@@ -1,0 +1,105 @@
+P2-01 R1 | 2026-12-12 | /Users/y/data/ios/sshmon
+git HEAD at fixture build 4e207a4, at log collection eafa4151e88a531be6cf51ac35a44f78926e890e (working tree with uncommitted implementation)
+
+$ cd mesh && go vet ./... && go test ./...
+ok  	sshmon/mesh	3.323s
+ok  	sshmon/mesh/agent	(cached)
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	(cached)
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	2.877s
+ok  	sshmon/mesh/conn/bypass	1.411s
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	15.722s
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	(cached)
+ok  	sshmon/mesh/dispatch	(cached)
+ok  	sshmon/mesh/frame	1.644s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	2.258s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	4.651s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	58.826s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.384s
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	1.723s
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	(cached)
+exit 0
+
+$ cd mesh && go test -race -count=1 ./ptyhost/... ./connsvc/... ./netd/...  # outside sandbox
+ok  	sshmon/mesh/ptyhost	3.292s
+ok  	sshmon/mesh/connsvc	14.553s
+ok  	sshmon/mesh/connsvc/openssh	3.259s
+ok  	sshmon/mesh/netd	62.387s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.687s
+exit 0
+
+$ swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-01-r1-spm
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-12 20:46:57.900.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-12 20:46:58.416.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.013 (0.016) seconds
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-12 20:47:08.824.
+	 Executed 76 tests, with 1 test skipped and 0 failures (0 unexpected) in 9.730 (9.741) seconds
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-12 20:47:10.145.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.711 (0.718) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-12 20:48:11.443.
+	 Executed 387 tests, with 0 failures (0 unexpected) in 60.487 (60.542) seconds
+exit 0
+
+# No source copy, no overlay. Only SwiftPM / Xcode build paths redirected by local PATH wrappers.
+$ unset TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR AIRTTY_NETD_KILL_FIXTURE_DIR
+$ export PATH="$PWD/.build/p2-01-r1:$PATH"
+$ ./scripts/test-all.sh
+[1/4] Running Apple development standards, unwired hooks and Go file size gates (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+PASS: All Apple development standard checks passed (with 15 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: Go file size limits (346 non-test files scanned, 71 legacy exceptions).
+[2/4] Running SSHMonKit SwiftPM unit tests...
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-12 20:48:55.252.
+	 Executed 527 tests, with 1 test skipped and 0 failures (0 unexpected) in 67.942 (68.026) seconds
+[3/4] Running macOS SSHMonAppTests via xcodebuild (Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO))...
+Built sshmon-netd and connection-ssh in /Users/y/data/ios/sshmon/.build/netd-fixture
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath /Users/y/data/ios/sshmon/.build/p2-01-r1/XcodeDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p2-01-r1/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p2-01-r1/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon/.build/p2-01-r1/xcode-module-cache test
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.954 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.896 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.996 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.900 seconds).
+Test Suite 'AirTTYNetdKillTests' passed at 2026-12-12 20:50:25.487.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 5.746 (5.749) seconds
+/Users/y/data/ios/sshmon/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-12 20:51:27.498.
+	 Executed 371 tests, with 1 test skipped and 0 failures (0 unexpected) in 68.530 (68.698) seconds
+** TEST SUCCEEDED **
+[4/4] Building SSHMonIOS + SSHMonIOSWidget (iOS Simulator)...
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMonIOS -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath /Users/y/data/ios/sshmon/.build/p2-01-r1/IOSDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon/.build/p2-01-r1/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon/.build/p2-01-r1/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon/.build/p2-01-r1/ios-module-cache SSHMON_SKIP_PREACTION_SYNC=1 "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox" build
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+exit 0
+
+$ go version -m .build/netd-fixture/sshmon-netd  # selected fields
+.build/netd-fixture/sshmon-netd: go1.24.3
+	path	sshmon/mesh/netd/cmd/sshmon-netd
+	mod	sshmon/mesh	v0.0.0-20261212122240-4e207a4c6c38+dirty
+	build	vcs.revision=4e207a4c6c38ab88527a1ac7b90ccab2717a7c84
+	build	vcs.time=2026-12-12T12:22:40Z
+	build	vcs.modified=true
+$ shasum -a 256 .build/netd-fixture/{sshmon-netd,connection-ssh}
+b2b172aa6b5e4411b9d32eba3999b75794dcd164fb5a7507dcb067b3f7569ea9  .build/netd-fixture/sshmon-netd
+88e6876752da0a5515ec491278e46c554d83d9a6ef05fdcba34820da77ca4f11  .build/netd-fixture/connection-ssh

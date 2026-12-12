@@ -1,0 +1,111 @@
+Original workspace
+$ cd mesh && go vet ./... && go test ./...
+# sshmon/mesh/netd
+# [sshmon/mesh/netd]
+vet: netd/agent_broker_control_test.go:609:13: undefined: agentLocalPTYListResponse
+exit 1 (vet)
+
+$ cd mesh && go test -race ./ptyhost/... ./connsvc/... ./netd/...
+# sshmon/mesh/netd [sshmon/mesh/netd.test]
+netd/agent_broker_control_test.go:609:13: undefined: agentLocalPTYListResponse
+netd/daemon_status_test.go:48:15: d.ptyManager.SetDetachedTTLForTest undefined (type *ptyhost.Host has no field or method SetDetachedTTLForTest)
+ok  	sshmon/mesh/ptyhost	1.524s
+ok  	sshmon/mesh/connsvc	13.485s
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+FAIL	sshmon/mesh/netd [build failed]
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	(cached)
+FAIL
+exit 1
+
+Isolated native build in .build/p2-01-native with scripts/ and mesh/, no overlay.
+Source changes relative to workspace for this run only (p2-01-netd-tests.patch):
+  mesh/netd/agent_broker_control_test.go
+  mesh/netd/daemon_status_test.go
+$ cd mesh && go vet ./... && go test ./...
+ok  	sshmon/mesh	(cached)
+ok  	sshmon/mesh/agent	(cached)
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	(cached)
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	(cached)
+ok  	sshmon/mesh/conn/bypass	0.703s
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	(cached)
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	(cached)
+ok  	sshmon/mesh/dispatch	(cached)
+ok  	sshmon/mesh/frame	(cached)
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	(cached)
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	(cached)
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	(cached)
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	(cached)
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	(cached)
+exit 0
+
+$ cd mesh && go test -race ./ptyhost/... ./connsvc/... ./netd/...
+ok  	sshmon/mesh/ptyhost	7.648s
+ok  	sshmon/mesh/connsvc	21.176s
+ok  	sshmon/mesh/connsvc/openssh	5.923s
+ok  	sshmon/mesh/netd	64.170s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	9.258s
+exit 0
+
+Original workspace
+$ swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-01-spm
+Test Suite 'All tests' passed at 2026-12-12 20:18:47.135.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.016 (0.018) seconds
+Test Suite 'All tests' passed at 2026-12-12 20:18:47.227.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.013 (0.018) seconds
+Test Suite 'All tests' passed at 2026-12-12 20:18:57.892.
+	 Executed 76 tests, with 1 test skipped and 0 failures (0 unexpected) in 10.565 (10.580) seconds
+Test Suite 'All tests' passed at 2026-12-12 20:18:58.581.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.603 (0.612) seconds
+Test Suite 'All tests' passed at 2026-12-12 20:19:43.964.
+	 Executed 382 tests, with 0 failures (0 unexpected) in 45.221 (45.289) seconds
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement]' passed (0.003 seconds).
+exit 0
+
+Isolated Apple build in .build/p2-01-check, original scripts, no Go test patch.
+The original P1 SSH fixture is copied into this tree. The daemon is built from the working sources:
+$ cd mesh && go build -o ../.build/p2-01-check/.build/p1-05ctr2/fixtures/sshmon-netd ./netd/cmd/sshmon-netd
+$ cd .build/p2-01-check
+$ TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR=$PWD/.build/p1-05ctr2/fixtures ./scripts/test-all.sh
+PASS: All Apple development standard checks passed (with 15 advisory warning(s))!
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+PASS: Go file size limits (346 non-test files scanned, 71 legacy exceptions).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement]' passed (0.003 seconds).
+/Users/y/data/ios/sshmon/.build/p2-01-check/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.381 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (0.935 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.995 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.881 seconds).
+/Users/y/data/ios/sshmon/.build/p2-01-check/App/Tests/SSHMonAppTests/WorkbenchBrokerAndLocalPTYTests.swift:307: -[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie] : Test skipped - P2: local PTY moves to netd
+** TEST SUCCEEDED **
+** BUILD SUCCEEDED **
+ALL SSHMON GATES, TESTS, AND MULTIPLATFORM BUILDS PASSED.
+Test Suite 'All tests' passed at 2026-12-12 20:22:23.310.
+	 Executed 525 tests, with 1 test skipped and 0 failures (0 unexpected) in 60.553 (60.650) seconds
+Test Suite 'AirTTYNetdKillTests' passed at 2026-12-12 20:22:40.124.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 5.192 (5.195) seconds
+Test Suite 'All tests' passed at 2026-12-12 20:23:42.430.
+	 Executed 371 tests, with 1 test skipped and 0 failures (0 unexpected) in 67.542 (67.704) seconds
+exit 0

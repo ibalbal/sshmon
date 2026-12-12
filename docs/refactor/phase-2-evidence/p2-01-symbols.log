@@ -1,0 +1,82 @@
+git grep --untracked -nw sshPTYBridge -- mesh/connsvc
+0 hits
+git grep --untracked -nw newSSHPTYBridge -- mesh/connsvc
+0 hits
+git grep --untracked -nw errPTYClientDone -- mesh/connsvc
+0 hits
+git grep --untracked -nw ptyFrameOutput -- mesh/connsvc
+0 hits
+git grep --untracked -nw streamSSHPTY -- mesh/connsvc
+0 hits
+git grep --untracked -nw readInput -- mesh/connsvc | grep -E "func [(][^)]*(sshPTYBridge|ptyFrameOutput)"
+0 hits
+git grep --untracked -nw stop -- mesh/connsvc | grep -E "func [(][^)]*(sshPTYBridge|ptyFrameOutput)"
+0 hits
+git grep --untracked -nw runLeg -- mesh/connsvc | grep -E "func [(][^)]*(sshPTYBridge|ptyFrameOutput)"
+0 hits
+git grep --untracked -nw result -- mesh/connsvc | grep -E "func [(][^)]*(sshPTYBridge|ptyFrameOutput)"
+0 hits
+git grep --untracked -nw Write -- mesh/connsvc | grep -E "func [(][^)]*(sshPTYBridge|ptyFrameOutput)"
+0 hits
+git grep --untracked -nw defaultPTYDetachedTTL -- mesh/ptyhost
+0 hits
+git grep --untracked -nw detachedTTL -- mesh/ptyhost
+0 hits
+git grep --untracked -nw getDetachedTTL -- mesh/ptyhost
+0 hits
+git grep --untracked -nw SetDetachedTTLForTest -- mesh/ptyhost
+0 hits
+git grep --untracked -nw StartDetachedTTL -- mesh/ptyhost
+0 hits
+git grep --untracked -nw armDetachTimerLocked -- mesh/ptyhost
+0 hits
+git grep --untracked -nw detachTimer -- mesh/ptyhost
+0 hits
+git grep --untracked -nw localOwner -- mesh/ptyhost
+0 hits
+git grep --untracked -nw ownerPub -- mesh/ptyhost
+0 hits
+git grep --untracked -nw localOnly -- mesh/ptyhost
+0 hits
+git grep --untracked -nw LocalOnly -- mesh/ptyhost
+0 hits
+git grep --untracked -nw canCallerTerminateViaCtrl -- mesh/ptyhost
+0 hits
+git grep --untracked -nw exitDelivered -- mesh/ptyhost
+0 hits
+git grep --untracked -nw sanitizePTYLabels -- mesh/ptyhost
+0 hits
+git grep --untracked -nw TestPTYFrameDetachVsCloseAndLastAttachmentTimer -- mesh/ptyhost
+0 hits
+git grep --untracked -nw TestManagedPTYDetachTimerTOCTOUAndCreateSessionImmediateTTL -- mesh/ptyhost
+0 hits
+git grep --untracked -nw alreadyExited -- mesh/ptyhost
+mesh/ptyhost/attach.go:209:	alreadyExited := s.exited
+mesh/ptyhost/attach.go:227:	if resumed && !alreadyExited && role == proto.PTYRoleController {
+git grep --untracked -nw agentLocalPTYListResponse -- mesh/netd
+mesh/netd/agent_broker_control_test.go:609:	var listed agentLocalPTYListResponse
+git grep --untracked -nw handleControlAgentLocalPTYByID -- mesh/netd
+0 hits
+git grep --untracked -nw SetDetachedTTLForTest -- mesh/netd
+mesh/netd/daemon_status_test.go:48:	d.ptyManager.SetDetachedTTLForTest(time.Second)
+mesh/netd/resumable_manager.go:139:func (m *resumableSessionManager) SetDetachedTTLForTest(d time.Duration) {
+git grep --untracked -nw replay -- Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYClientPTY.swift
+0 hits
+git grep --untracked -nw replay -- Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYActivity.swift
+0 hits
+git grep --untracked -nw finishTransfer -- Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYActivity.swift
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYActivity.swift:121:    func finishTransfer(_ notice: AirTTYPTYInputEvent?) {
+git grep --untracked -nw openPTY -- Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:8:    func openPTY(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:61:    func openPTY(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:71:        try await openPTY(
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift:234:    /// 本次 `openPTY` 是否成功续连既有托管会话。
+git grep -w sshPTYBridge -- mesh App Packages
+0 hits
+git grep --untracked -w sshPTYBridge -- mesh App Packages
+0 hits
+git grep -nw sshPTYBridge | cut -d: -f1-2
+docs/refactor/TASKS.md:96
+docs/refactor/cards/P2-00-interface.md:433
+docs/refactor/cards/P2-00-interface.md:467
+docs/refactor/dispatch/P2-01-codex.md:38

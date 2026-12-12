@@ -1,0 +1,137 @@
+Original workspace, no overlay
+$ cd mesh && go test -race -count=1 -v -run '^(TestPTYSessionContract|TestPTYAccessByOpenerAndCaller|TestPTYNumberingRenameAndLabelValidation|TestPTYShare.*|TestPTYDetachLifetimeAndShareExpiry|TestPTYExitHistoryAndLateShareExpiry|TestPTYShellReplacementBroadcastAndOffsets|TestHostedPTYControllingTTYCtrlCSIGINTAndReap|TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged|TestSSHCore(HostedReplayRefreshAndClose|ExitWhileDetachedReplaysFinalBytesAndStatus|ReconnectWhileDetached|HostKeyPromptMovesToNextAttachment)|TestSSHPTY.*|TestHTTPPTYSessions.*|TestHostedPTYAdvertisesActualReplayAfterGap|TestPeerPTYClampsReplayFrom|TestPTYSessionChangesReplayAndSnapshot|TestPTYTicketLabelLimits)$' ./conn ./ptyhost ./connsvc
+
+=== RUN   TestPTYSessionContract
+=== RUN   TestPTYSessionContract/ticket.pty.labels.request.json
+=== RUN   TestPTYSessionContract/pty-sessions.list.response.json
+=== RUN   TestPTYSessionContract/pty-sessions.list.peer.response.json
+=== RUN   TestPTYSessionContract/pty-sessions.patch.request.json
+=== RUN   TestPTYSessionContract/pty-sessions.patch.response.json
+=== RUN   TestPTYSessionContract/events.ptySessionRemoved.json
+=== RUN   TestPTYSessionContract/pty.control.shellReplaced.json
+=== RUN   TestPTYSessionContract/pty-sessions.delete.error.json
+=== RUN   TestPTYSessionContract/events.ptySession.json
+=== RUN   TestPTYSessionContract/pty.control.session.replay.json
+--- PASS: TestPTYSessionContract (0.01s)
+    --- PASS: TestPTYSessionContract/ticket.pty.labels.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.peer.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/events.ptySessionRemoved.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.shellReplaced.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.delete.error.json (0.00s)
+    --- PASS: TestPTYSessionContract/events.ptySession.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.session.replay.json (0.00s)
+PASS
+ok  	sshmon/mesh/conn	2.069s
+=== RUN   TestPTYDetachLifetimeAndShareExpiry
+--- PASS: TestPTYDetachLifetimeAndShareExpiry (0.00s)
+=== RUN   TestPTYExitHistoryAndLateShareExpiry
+--- PASS: TestPTYExitHistoryAndLateShareExpiry (0.00s)
+=== RUN   TestPTYAccessByOpenerAndCaller
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/local
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/own
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/same
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/other
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/local
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/own
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/same
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/other
+=== RUN   TestPTYAccessByOpenerAndCaller/share/local
+=== RUN   TestPTYAccessByOpenerAndCaller/share/own
+=== RUN   TestPTYAccessByOpenerAndCaller/share/same
+=== RUN   TestPTYAccessByOpenerAndCaller/share/other
+--- PASS: TestPTYAccessByOpenerAndCaller (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/same (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/other (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/same (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/other (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/same (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/other (0.00s)
+=== RUN   TestPTYNumberingRenameAndLabelValidation
+--- PASS: TestPTYNumberingRenameAndLabelValidation (0.00s)
+=== RUN   TestPTYShareAndHostSessionLimits
+--- PASS: TestPTYShareAndHostSessionLimits (0.01s)
+=== RUN   TestPTYShareRevokedDuringLaunch
+--- PASS: TestPTYShareRevokedDuringLaunch (0.00s)
+=== RUN   TestHostedPTYControllingTTYCtrlCSIGINTAndReap
+--- PASS: TestHostedPTYControllingTTYCtrlCSIGINTAndReap (0.01s)
+=== RUN   TestPTYShellReplacementBroadcastAndOffsets
+--- PASS: TestPTYShellReplacementBroadcastAndOffsets (0.00s)
+=== RUN   TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged
+--- PASS: TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged (0.01s)
+PASS
+ok  	sshmon/mesh/ptyhost	1.533s
+=== RUN   TestHTTPPTYSessionsLocalLifecycle
+--- PASS: TestHTTPPTYSessionsLocalLifecycle (0.02s)
+=== RUN   TestHTTPPTYSessionsWithoutLocalHosting
+--- PASS: TestHTTPPTYSessionsWithoutLocalHosting (0.01s)
+=== RUN   TestSSHPTYUsesResizeReceivedDuringHandshake
+--- PASS: TestSSHPTYUsesResizeReceivedDuringHandshake (0.03s)
+=== RUN   TestSSHCoreHostedReplayRefreshAndClose
+--- PASS: TestSSHCoreHostedReplayRefreshAndClose (0.02s)
+=== RUN   TestSSHCoreExitWhileDetachedReplaysFinalBytesAndStatus
+--- PASS: TestSSHCoreExitWhileDetachedReplaysFinalBytesAndStatus (0.02s)
+=== RUN   TestSSHCoreReconnectWhileDetached
+=== RUN   TestSSHCoreReconnectWhileDetached/automatic
+=== RUN   TestSSHCoreReconnectWhileDetached/await_password
+=== RUN   TestSSHCoreReconnectWhileDetached/cancel_password
+--- PASS: TestSSHCoreReconnectWhileDetached (0.10s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/automatic (0.03s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/await_password (0.04s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/cancel_password (0.03s)
+=== RUN   TestPTYTicketLabelLimits
+--- PASS: TestPTYTicketLabelLimits (0.00s)
+=== RUN   TestPeerPTYClampsReplayFrom
+--- PASS: TestPeerPTYClampsReplayFrom (0.01s)
+=== RUN   TestHostedPTYAdvertisesActualReplayAfterGap
+--- PASS: TestHostedPTYAdvertisesActualReplayAfterGap (0.01s)
+=== RUN   TestPTYSessionChangesReplayAndSnapshot
+--- PASS: TestPTYSessionChangesReplayAndSnapshot (0.01s)
+=== RUN   TestSSHCoreHostKeyPromptMovesToNextAttachment
+--- PASS: TestSSHCoreHostKeyPromptMovesToNextAttachment (0.04s)
+=== RUN   TestSSHPTYReconnectAndAdminClose
+--- PASS: TestSSHPTYReconnectAndAdminClose (0.03s)
+=== RUN   TestSSHPTYExitStatusClosesSession
+=== RUN   TestSSHPTYExitStatusClosesSession/0
+=== RUN   TestSSHPTYExitStatusClosesSession/7
+--- PASS: TestSSHPTYExitStatusClosesSession (0.03s)
+    --- PASS: TestSSHPTYExitStatusClosesSession/0 (0.02s)
+    --- PASS: TestSSHPTYExitStatusClosesSession/7 (0.02s)
+=== RUN   TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors
+=== RUN   TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors/auth
+=== RUN   TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors/host_identity
+--- PASS: TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors (2.09s)
+    --- PASS: TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors/auth (1.04s)
+    --- PASS: TestSSHPTYReconnectStopsOnAuthAndHostIdentityErrors/host_identity (1.05s)
+=== RUN   TestSSHPTYInitialAuthFailureOnStream
+--- PASS: TestSSHPTYInitialAuthFailureOnStream (0.02s)
+=== RUN   TestSSHPTYAnnouncesMeshMigrationWithoutReopeningShell
+--- PASS: TestSSHPTYAnnouncesMeshMigrationWithoutReopeningShell (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	4.660s
+
+Isolated copy, only p2-01-netd-tests.patch applied to the two stale test files, no overlay
+$ cd .build/p2-01-native/mesh && go test -race -count=1 -v -run '^(TestAgentBrokerLocalPTYLaunchAndOwnerManagement|TestDaemonStatusEventsFollowDetachedPTYTermination|TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth|TestPTYControlPeerRoutesAndShareIsolation|TestPTYControlRejectsInvalidPeerLabels|TestPTYDetachedBeforeShareDirectoryArrives)$' ./netd
+
+=== RUN   TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth
+--- PASS: TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth (0.03s)
+=== RUN   TestAgentBrokerLocalPTYLaunchAndOwnerManagement
+--- PASS: TestAgentBrokerLocalPTYLaunchAndOwnerManagement (0.02s)
+=== RUN   TestDaemonStatusEventsFollowDetachedPTYTermination
+--- PASS: TestDaemonStatusEventsFollowDetachedPTYTermination (0.02s)
+=== RUN   TestPTYControlPeerRoutesAndShareIsolation
+--- PASS: TestPTYControlPeerRoutesAndShareIsolation (0.84s)
+=== RUN   TestPTYControlRejectsInvalidPeerLabels
+--- PASS: TestPTYControlRejectsInvalidPeerLabels (0.00s)
+=== RUN   TestPTYDetachedBeforeShareDirectoryArrives
+--- PASS: TestPTYDetachedBeforeShareDirectoryArrives (0.00s)
+PASS
+ok  	sshmon/mesh/netd	2.534s

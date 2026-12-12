@@ -1,0 +1,129 @@
+$ cd mesh && go test -race -count=1 -v ./conn ./ptyhost ./connsvc ./netd -run '^Test(PTYAccessByOpenerAndCaller|PTYRejectsGuestWithoutShareID|PTYShareAndHostSessionLimits|PTYControlPeerRoutesAndShareIsolation|PTYSessionContract|SSHCoreInputDroppedAndDetachedShellGeneration|PTYShellReplacementBroadcastAndOffsets|SSHPTYReconnectAndAdminClose|SSHCoreReconnectWhileDetached|PTYUnknownShareEndsOnLastDetach|PTYUnknownShareRejectsDetachedCreation|PTYDetachedShareUsesEarliestDeadline|PTYDetachLifetimeAndShareExpiry|PTYExitHistoryAndLateShareExpiry|PTYDetachedBeforeShareDirectoryArrives|PTYShortWriteReportsOnlyUnsentBytesToWriter)$'
+=== RUN   TestPTYSessionContract
+=== RUN   TestPTYSessionContract/pty.control.shellReplaced.json
+=== RUN   TestPTYSessionContract/ticket.pty.labels.request.json
+=== RUN   TestPTYSessionContract/pty-sessions.list.response.json
+=== RUN   TestPTYSessionContract/pty-sessions.list.peer.response.json
+=== RUN   TestPTYSessionContract/pty-sessions.patch.response.json
+=== RUN   TestPTYSessionContract/pty-sessions.delete.error.json
+=== RUN   TestPTYSessionContract/events.ptySessionRemoved.json
+=== RUN   TestPTYSessionContract/pty.control.inputDropped.json
+=== RUN   TestPTYSessionContract/pty-sessions.patch.request.json
+=== RUN   TestPTYSessionContract/events.ptySession.json
+=== RUN   TestPTYSessionContract/pty.control.session.replay.json
+--- PASS: TestPTYSessionContract (0.01s)
+    --- PASS: TestPTYSessionContract/pty.control.shellReplaced.json (0.00s)
+    --- PASS: TestPTYSessionContract/ticket.pty.labels.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.peer.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.delete.error.json (0.00s)
+    --- PASS: TestPTYSessionContract/events.ptySessionRemoved.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.inputDropped.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/events.ptySession.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.session.replay.json (0.00s)
+PASS
+ok  	sshmon/mesh/conn	1.615s
+=== RUN   TestPTYUnknownShareEndsOnLastDetach
+--- PASS: TestPTYUnknownShareEndsOnLastDetach (0.00s)
+=== RUN   TestPTYUnknownShareRejectsDetachedCreation
+--- PASS: TestPTYUnknownShareRejectsDetachedCreation (0.00s)
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/ticketOnly
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/directoryOnly
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/ticketFirst
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/directoryFirst
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/deadlineAfterAttach
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/directoryShortensTicket
+=== RUN   TestPTYDetachedShareUsesEarliestDeadline/directoryCannotExtendTicket
+--- PASS: TestPTYDetachedShareUsesEarliestDeadline (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/ticketOnly (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/directoryOnly (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/ticketFirst (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/directoryFirst (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/deadlineAfterAttach (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/directoryShortensTicket (0.00s)
+    --- PASS: TestPTYDetachedShareUsesEarliestDeadline/directoryCannotExtendTicket (0.00s)
+=== RUN   TestPTYDetachLifetimeAndShareExpiry
+--- PASS: TestPTYDetachLifetimeAndShareExpiry (0.00s)
+=== RUN   TestPTYExitHistoryAndLateShareExpiry
+--- PASS: TestPTYExitHistoryAndLateShareExpiry (0.00s)
+=== RUN   TestPTYAccessByOpenerAndCaller
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/local
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/own
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/guest
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/sameShareOtherGuest
+=== RUN   TestPTYAccessByOpenerAndCaller/thisDevice/other
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/local
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/own
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/guest
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/sameShareOtherGuest
+=== RUN   TestPTYAccessByOpenerAndCaller/ownDevice/other
+=== RUN   TestPTYAccessByOpenerAndCaller/share/local
+=== RUN   TestPTYAccessByOpenerAndCaller/share/own
+=== RUN   TestPTYAccessByOpenerAndCaller/share/guest
+=== RUN   TestPTYAccessByOpenerAndCaller/share/sameShareOtherGuest
+=== RUN   TestPTYAccessByOpenerAndCaller/share/other
+=== RUN   TestPTYAccessByOpenerAndCaller/share/sameGrantOtherAccount
+=== RUN   TestPTYAccessByOpenerAndCaller/share/sameAccountOtherGrant
+--- PASS: TestPTYAccessByOpenerAndCaller (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/guest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/sameShareOtherGuest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/thisDevice/other (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/guest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/sameShareOtherGuest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/ownDevice/other (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/local (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/own (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/guest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/sameShareOtherGuest (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/other (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/sameGrantOtherAccount (0.00s)
+    --- PASS: TestPTYAccessByOpenerAndCaller/share/sameAccountOtherGrant (0.00s)
+=== RUN   TestPTYRejectsGuestWithoutShareID
+--- PASS: TestPTYRejectsGuestWithoutShareID (0.00s)
+=== RUN   TestPTYShareAndHostSessionLimits
+--- PASS: TestPTYShareAndHostSessionLimits (0.01s)
+=== RUN   TestPTYShortWriteReportsOnlyUnsentBytesToWriter
+--- PASS: TestPTYShortWriteReportsOnlyUnsentBytesToWriter (0.00s)
+=== RUN   TestPTYShellReplacementBroadcastAndOffsets
+--- PASS: TestPTYShellReplacementBroadcastAndOffsets (0.00s)
+PASS
+ok  	sshmon/mesh/ptyhost	1.837s
+=== RUN   TestSSHCoreInputDroppedAndDetachedShellGeneration
+--- PASS: TestSSHCoreInputDroppedAndDetachedShellGeneration (0.04s)
+=== RUN   TestSSHCoreReconnectWhileDetached
+=== RUN   TestSSHCoreReconnectWhileDetached/automatic
+=== RUN   TestSSHCoreReconnectWhileDetached/await_password
+=== RUN   TestSSHCoreReconnectWhileDetached/cancel_password
+--- PASS: TestSSHCoreReconnectWhileDetached (0.10s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/automatic (0.03s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/await_password (0.04s)
+    --- PASS: TestSSHCoreReconnectWhileDetached/cancel_password (0.03s)
+=== RUN   TestSSHPTYReconnectAndAdminClose
+--- PASS: TestSSHPTYReconnectAndAdminClose (0.03s)
+PASS
+ok  	sshmon/mesh/connsvc	2.386s
+=== RUN   TestPTYControlPeerRoutesAndShareIsolation
+--- PASS: TestPTYControlPeerRoutesAndShareIsolation (0.86s)
+=== RUN   TestPTYDetachedBeforeShareDirectoryArrives
+--- PASS: TestPTYDetachedBeforeShareDirectoryArrives (0.00s)
+PASS
+ok  	sshmon/mesh/netd	2.340s
+
+SwiftPM selected results from .build/p2-01-r1-spm.log
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip]' passed (0.026 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testPTYControlsUseTypeDiscriminator]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputDroppedBeforeSSHReconnectStateReportsDiscardedBytes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputQueuedAfterLiveShellReplacementUsesNewGeneration]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameIDResumeCannotReplayInputWithoutGeneration]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameIDResumeDiscardsInputWhenShellChangedDuringDetach]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameSessionReplacementFlushesFIFOAndReportsOverflow]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testResumeGapAndShellReplacementPreserveOutputOrder]' passed (0.001 seconds).

@@ -1,0 +1,12 @@
+$ cd mesh && go test -race -count=1 -run '^TestSSHCorePTYClientProcessRecovery$' -v ./connsvc
+=== RUN   TestSSHCorePTYClientProcessRecovery
+    stream_pty_demo_test.go:206: netd pid=60212 socket=/tmp/airtty-pty-2308686810/netd.sock test sshd=127.0.0.1:60059
+    stream_pty_demo_test.go:235: SSHCore client pid=60217 session=mpty-3dfff4bdab4df5e27f386d6d output="ssh-pty-ready\n" detach offset=14
+    stream_pty_demo_test.go:243: client pid=60217 terminated by SIGKILL
+    stream_pty_demo_test.go:254: test sshd wrote "02 detached 输出\n" while detached
+    stream_pty_demo_test.go:269: GET pty-sessions id=mpty-3dfff4bdab4df5e27f386d6d engine=sshcore attachments=0 exited=false offsets=[0,33)
+    stream_pty_demo_test.go:275: resumed=true replayFrom=14 replay="02 detached 输出\n"
+    stream_pty_demo_test.go:289: one shell, contiguous bytes [0,41) = "ssh-pty-ready\n02 detached 输出\n03 live\n"
+--- PASS: TestSSHCorePTYClientProcessRecovery (0.06s)
+PASS
+ok  	sshmon/mesh/connsvc	1.427s
