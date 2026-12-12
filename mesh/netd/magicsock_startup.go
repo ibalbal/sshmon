@@ -15,10 +15,10 @@ import (
 )
 
 func NewMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook) (*MagicSock, error) {
-	return newMagicSock(udpPort, selfNodeID, pub, priv, lookup, onDirect, nil)
+	return newMagicSock(udpPort, selfNodeID, pub, priv, lookup, onDirect, nil, false)
 }
 
-func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook, statusChanged func()) (*MagicSock, error) {
+func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed25519.PrivateKey, lookup PeerKeyLookup, onDirect DirectReadyHook, statusChanged func(), relayOnly bool) (*MagicSock, error) {
 	// Bind native AF_INET (udp4) first so IPv4 LAN/STUN packets never traverse IPv4-mapped AF_INET6 [::]
 	// routes (which can fail with EHOSTUNREACH on macOS when FakeIP/TUN proxies manipulate IPv6 routing).
 	var udpConn, udp6Conn *net.UDPConn
@@ -53,6 +53,7 @@ func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 	}
 
 	m := &MagicSock{
+		relayOnly:        relayOnly,
 		udpConn:          udpConn,
 		udp6Conn:         udp6Conn,
 		udpConnDualStack: dualStackFallback,
@@ -90,8 +91,10 @@ func newMagicSock(udpPort int, selfNodeID string, pub ed25519.PublicKey, priv ed
 	if statusChanged != nil {
 		m.relayStatusWake = make(chan struct{}, 1)
 	}
-	for i := 0; i < discoWorkerCount; i++ {
-		go m.discoWorkerLoop()
+	if !m.relayOnly {
+		for i := 0; i < discoWorkerCount; i++ {
+			go m.discoWorkerLoop()
+		}
 	}
 	go m.readUDPLoop(udpConn, nil)
 	if udp6Conn != nil {

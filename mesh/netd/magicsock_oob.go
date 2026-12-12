@@ -299,6 +299,9 @@ func (m *MagicSock) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, err
 		return len(b), len(oob), nil
 	}
 
+	if m.relayOnly {
+		return 0, 0, errDirectDisabled
+	}
 	if aux, realUDP := m.resolveAuxFromAddr(addr); aux != nil && realUDP != nil {
 		cleanOOB := filterNonPktInfoOOB(oob)
 		return writeConnMsgUDP(aux.conn, b, cleanOOB, normalizeUDPAddrForIPv4Socket(aux.ipv4Only, realUDP))

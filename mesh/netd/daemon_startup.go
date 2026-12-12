@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"runtime"
@@ -181,7 +182,12 @@ func newDaemonState(cfg Config, id *persistedIdentity, machineID string, pub ed2
 }
 
 func (d *Daemon) startMeshTransport() error {
-	ms, err := newMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange)
+	// Only the daemon knows the saved DirectOnly preference to report before MagicSock starts.
+	relayOnly := os.Getenv("AIRTTY_DEBUG_RELAY_ONLY") == "1"
+	if relayOnly {
+		log.Printf("[netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 (debug only) forces relay for all Mesh peers and overrides DirectOnly (configured=%t)", d.netPrefs.DirectOnly)
+	}
+	ms, err := newMagicSock(d.cfg.UDPPort, d.identity.NodeID, d.pubKey, d.privKey, d.lookupPeerPublicKey, d.onDirectReady, d.publishDaemonStatusChange, relayOnly)
 	if err != nil {
 		return err
 	}

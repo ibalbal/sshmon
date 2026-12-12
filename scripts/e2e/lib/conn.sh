@@ -10,6 +10,8 @@
 #   AIRTTY_E2E_PASSWORD         optional SSH password.
 #   AIRTTY_E2E_SSH_CONFIG_ALIAS optional ssh_config alias on the netd host.
 #   AIRTTY_E2E_PEER_SHELL      posix (default) or powershell for a native Mesh PTY.
+# AIRTTY_DEBUG_RELAY_ONLY=1 is read at netd startup. Setting it on the test
+# script alone cannot change an existing daemon's Mesh routes.
 # Host keys for the destination and any jumps must already be trusted by netd.
 # The scripts run noninteractively and require Python 3.
 

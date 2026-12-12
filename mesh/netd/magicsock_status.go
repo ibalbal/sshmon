@@ -54,6 +54,26 @@ func directRTTMillis(rttNano int64) int64 {
 	return max(1, time.Duration(rttNano).Milliseconds())
 }
 
+// VerifiedUDPPath returns a peer's best verified direct UDP path along with RTT, freshness timestamp, and aux usage.
+func (m *MagicSock) VerifiedUDPPath(peerID string, maxAge time.Duration) (addr *net.UDPAddr, rtt time.Duration, lastPong time.Time, usesAux bool, ok bool) {
+	if m.relayOnly {
+		return nil, 0, time.Time{}, false, false
+	}
+	if maxAge <= 0 {
+		maxAge = directPathFreshDuration
+	}
+	m.peerMu.Lock()
+	defer m.peerMu.Unlock()
+	ps, exists := m.peers[peerID]
+	if !exists || ps.bestAddr == nil || ps.lastPong.IsZero() {
+		return nil, 0, time.Time{}, false, false
+	}
+	if time.Since(ps.lastPong) > maxAge {
+		return nil, 0, time.Time{}, false, false
+	}
+	return ps.bestAddr, time.Duration(ps.rttNano), ps.lastPong, ps.pinnedAux != nil, true
+}
+
 // LastDirectRTT preserves the most recent measured RTT after a path expires or is invalidated.
 func (m *MagicSock) LastDirectRTT(peerID string) (addr *net.UDPAddr, rtt time.Duration, at time.Time) {
 	m.peerMu.Lock()

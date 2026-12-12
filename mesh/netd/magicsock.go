@@ -330,6 +330,7 @@ type DirectReadyHook func(nodeID string, addr *net.UDPAddr, rtt time.Duration)
 // MagicSock multiplexes RFC 5389 STUN, signed SMDC Disco hole-punching (including Birthday-Paradox aux sockets),
 // direct QUIC UDP packets, and encrypted WebSocket Relay datagrams onto a single net.PacketConn for quic.Transport.
 type MagicSock struct {
+	relayOnly       bool // immutable for the lifetime of the daemon
 	udpConn         *net.UDPConn
 	udp6Conn        *net.UDPConn
 	selfIDMu        sync.RWMutex
@@ -743,6 +744,9 @@ func (m *MagicSock) WriteTo(p []byte, addr net.Addr) (int, error) {
 		}
 		return len(p), nil
 	}
+	if m.relayOnly {
+		return 0, errDirectDisabled
+	}
 	if aux, realUDP := m.resolveAuxFromAddr(addr); aux != nil || isAuxAddrType(addr) {
 		if aux == nil || realUDP == nil {
 			return 0, errors.New("invalid aux udp destination")
@@ -771,6 +775,10 @@ func isAuxAddrType(addr net.Addr) bool {
 }
 
 func (m *MagicSock) writePrimaryUDP(p []byte, dst *net.UDPAddr) (int, error) {
+	// LAN discovery also sends signed probes here without calling StartPunch.
+	if m.relayOnly {
+		return 0, errDirectDisabled
+	}
 	return m.writePrimaryUDPTracked(p, dst, false)
 }
 
@@ -968,6 +976,9 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 		// 2. Signed Disco Hole-Punching Frame: magic "SMDC"
 		// Offload Ed25519 Verify/Sign to bounded worker pool so hole-punching bursts NEVER block QUIC RX.
 		if n >= 4 && buf[0] == 'S' && buf[1] == 'M' && buf[2] == 'D' && buf[3] == 'C' {
+			if m.relayOnly {
+				continue
+			}
 			if n >= discoFixedPrefix+1+ed25519.SignatureSize && n <= 512 {
 				pkt := make([]byte, n)
 				copy(pkt, buf[:n])
@@ -986,6 +997,9 @@ func (m *MagicSock) readUDPLoop(conn *net.UDPConn, aux *auxSocket) {
 			continue
 		}
 
+		if m.relayOnly {
+			continue
+		}
 		// 4. QUIC packet -> forward to incomingCh using pooled buffer to minimize GC allocations
 		var pkt []byte
 		var poolBuf *[]byte
@@ -1670,7 +1684,7 @@ func parseDiscoPacket(pkt []byte) (msgType byte, nonce [12]byte, tsNano int64, s
 
 func (m *MagicSock) handleDiscoPacket(rxConn *net.UDPConn, aux *auxSocket, src *net.UDPAddr, pkt []byte) {
 	msgType, nonce, tsNano, senderPub, senderID, bodyLen, err := parseDiscoHeader(pkt)
-	if err != nil || senderID == "" || senderID == m.getSelfNodeID() {
+	if m.relayOnly || err != nil || senderID == "" || senderID == m.getSelfNodeID() {
 		return
 	}
 	// Freshness window: reject replayed frames older than 5 minutes before spending CPU on Ed25519.
@@ -1951,23 +1965,6 @@ func pruneSentNoncesLocked(ps *peerDirectState, nowNano int64) {
 	}
 }
 
-// VerifiedUDPPath returns a peer's best verified direct UDP path along with RTT, freshness timestamp, and aux usage.
-func (m *MagicSock) VerifiedUDPPath(peerID string, maxAge time.Duration) (addr *net.UDPAddr, rtt time.Duration, lastPong time.Time, usesAux bool, ok bool) {
-	if maxAge <= 0 {
-		maxAge = directPathFreshDuration
-	}
-	m.peerMu.Lock()
-	defer m.peerMu.Unlock()
-	ps, exists := m.peers[peerID]
-	if !exists || ps.bestAddr == nil || ps.lastPong.IsZero() {
-		return nil, 0, time.Time{}, false, false
-	}
-	if time.Since(ps.lastPong) > maxAge {
-		return nil, 0, time.Time{}, false, false
-	}
-	return ps.bestAddr, time.Duration(ps.rttNano), ps.lastPong, ps.pinnedAux != nil, true
-}
-
 // VerifiedUDPAddr returns a peer's direct UDP address if a verified SMDC PONG was received within maxAge.
 func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.UDPAddr, time.Duration, bool) {
 	addr, rtt, _, _, ok := m.VerifiedUDPPath(peerID, maxAge)
@@ -1976,6 +1973,9 @@ func (m *MagicSock) VerifiedUDPAddr(peerID string, maxAge time.Duration) (*net.U
 
 // WaitDirectAddr waits until a verified SMDC PONG arrives for peerID or ctx expires.
 func (m *MagicSock) WaitDirectAddr(ctx context.Context, peerID string) (*net.UDPAddr, error) {
+	if m.relayOnly {
+		return nil, errDirectDisabled
+	}
 	if addr, _, ok := m.VerifiedUDPAddr(peerID, directPathFreshDuration); ok {
 		return addr, nil
 	}
@@ -2010,7 +2010,7 @@ func isConeLikeNAT(nat proto.NATType) bool {
 // StartPunch sends signed SMDC PING bursts to peer's LAN, IPv6, UPnP, and STUN endpoints (including expanded Stride predictions),
 // and launches paced Birthday-Paradox probes concurrently without blocking fast static candidates.
 func (m *MagicSock) StartPunch(ctx context.Context, selfNAT proto.NATType, peer proto.NodeInfo) {
-	if peer.ID == "" || peer.ID == m.getSelfNodeID() {
+	if m.relayOnly || peer.ID == "" || peer.ID == m.getSelfNodeID() {
 		return
 	}
 	staticTargets, stunTargets := expandPunchTargets(peer.Endpoints, peer.NATType)
@@ -2400,7 +2400,7 @@ func (m *MagicSock) sendKeepalives() {
 	var list []target
 	m.peerMu.Lock()
 	for pid, ps := range m.peers {
-		if ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 5*time.Minute {
+		if !m.relayOnly && ps.bestAddr != nil && !ps.lastPong.IsZero() && time.Since(ps.lastPong) < 5*time.Minute {
 			var aux *auxSocket
 			if ps.pinnedAux != nil && ps.pinnedAux.retain() {
 				aux = ps.pinnedAux
@@ -2802,7 +2802,7 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 		copy(frame[6+relayHeaderSize:6+relayHeaderSize*2], destNodeID)
 		copy(frame[6+relayHeaderSize*2:hdrLen], tok[:])
 		copy(frame[hdrLen:], payload)
-		_, err := m.writePrimaryUDP(frame, addr)
+		_, err := m.writePrimaryUDPTracked(frame, addr, false)
 		if err == nil {
 			return true
 		}
@@ -2844,7 +2844,7 @@ func (m *MagicSock) writeUDPRelayPacket(destNodeID string, payload []byte) bool 
 		frame[tokEnd+2] = byte(idx)
 		frame[tokEnd+3] = byte(fragCnt)
 		copy(frame[fragHdrLen:], slice)
-		if _, err := m.writePrimaryUDP(frame, addr); err != nil {
+		if _, err := m.writePrimaryUDPTracked(frame, addr, false); err != nil {
 			return false
 		}
 		offset = end

@@ -3,6 +3,8 @@ package netd
 import (
 	"cmp"
 	"context"
+	"errors"
+	"log"
 	"net"
 	"runtime"
 	"strings"
@@ -28,6 +30,27 @@ func isPeerConnLive(e *peerConnEntry) bool {
 	return e != nil && !e.draining.Load() && (e.conn == nil || e.conn.Context().Err() == nil)
 }
 
+var errDirectDisabled = errors.New("direct Mesh paths disabled by AIRTTY_DEBUG_RELAY_ONLY=1")
+
+func (d *Daemon) relayOnly() bool {
+	return d.magicsock != nil && d.magicsock.relayOnly
+}
+
+func (d *Daemon) GetNetPreferences() proto.NetPreferences {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	out := d.netPrefs
+	if len(d.netPrefs.PublicSTUNServers) > 0 {
+		out.PublicSTUNServers = append([]string(nil), d.netPrefs.PublicSTUNServers...)
+	}
+	return out
+}
+
+// MagicSock cannot override the daemon preference that prevents relay selection and wakeup.
+func (d *Daemon) effectiveDirectOnly(prefs proto.NetPreferences) bool {
+	return prefs.DirectOnly && !d.relayOnly()
+}
+
 func (d *Daemon) snapshotPeerRoute(peerID string) peerRouteSnapshot {
 	var snap peerRouteSnapshot
 	d.connMu.Lock()
@@ -48,7 +71,7 @@ func (d *Daemon) snapshotPeerRoute(peerID string) peerRouteSnapshot {
 	d.stateMu.RLock()
 	snap.peer, snap.found = d.peers[peerID]
 	snap.keyConflict = d.peerKeyConflict[peerID]
-	snap.directOnly, daemonHomeRelay = d.netPrefs.DirectOnly, d.homeRelayID
+	snap.directOnly, daemonHomeRelay = d.effectiveDirectOnly(d.netPrefs), d.homeRelayID
 	if meta := d.peerMeta[peerID]; meta != nil {
 		snap.meta = *meta
 	}
@@ -141,6 +164,10 @@ func (d *Daemon) UpdateNetPreferences(_ context.Context, prefs proto.NetPreferen
 	defer d.netPrefsUpdateMu.Unlock()
 	if err := saveNetPreferences(d.cfg.StateDir, prefs); err != nil {
 		return d.BuildStatus(), err
+	}
+	// Only the daemon sees a new preference conflict after startup.
+	if d.relayOnly() && prefs.DirectOnly && !d.GetNetPreferences().DirectOnly {
+		log.Print("[netd] WARNING: AIRTTY_DEBUG_RELAY_ONLY=1 overrides the new DirectOnly preference until restart")
 	}
 	var serverURL string
 	d.updateState(func(tx *stateTx) {

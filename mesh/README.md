@@ -58,3 +58,21 @@ npm --prefix mesh/web run build
 open "build/SSH Mon.app"
 ```
 构建脚本会自动编译 `sshmon-netd` 并签名打入 `SSH Mon.app/Contents/Helpers/sshmon-netd`。打开设置窗口 → **「网络与拓扑 → 组网与设备中心」** 即可登录账号、开启本机直连监控/终端授信、配置内网通道白名单及生成/兑换 `SM-XXXX-XXXX` 共享码。
+
+## 3. 调试开关：Mesh 只走中继
+
+`AIRTTY_DEBUG_RELAY_ONLY=1` 仅用于调试，禁止用于生产配置。netd 只在启动时读取一次，启用时会记录警告。本端与所有 Mesh 对端都只走中继，即使设置了 `DirectOnly` 也一样。中继不可用时连接失败。
+
+在 macOS 直装版上，普通退出（⌘Q）会保留 netd。**停止 netd 会结束托管的终端会话，请先保存工作。**
+
+1. **开启**　在 App 菜单选择「退出并停止后台会话」（⌥⌘Q）。在当前登录用户的终端执行 `launchctl setenv AIRTTY_DEBUG_RELAY_ONLY 1`，再从访达重新打开 App。
+2. **验证**　连接允许终端访问的 Mesh 节点，确认徽标显示中继。也可在仓库根目录运行以下脚本，校验 `route.kind == meshRelay` 和中继路径。请替换对端和中继区域 ID，若控制套接字路径与示例不同，也请替换为实际路径。
+
+   ```sh
+   AIRTTY_E2E_CONTROL_SOCKET="$HOME/Library/Application Support/AirTTY/run/c.sock" \
+   AIRTTY_E2E_PEER_NODE_ID="<对端节点 ID>" \
+   AIRTTY_E2E_RELAY_VIA="<中继区域 ID>" \
+     ./scripts/e2e/conn-mesh-relay.sh
+   ```
+
+3. **关闭**　再次按 ⌥⌘Q，执行 `launchctl unsetenv AIRTTY_DEBUG_RELAY_ONLY`，再从访达打开 App。新启动的 netd 恢复正常选路。

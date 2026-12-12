@@ -1498,7 +1498,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 	d.triggerHolePunch(peer)
 
 	// Step 1.5: Policy-driven adaptive P2P Direct Head-Start!
-	directOnly := d.GetNetPreferences().DirectOnly
+	directOnly := d.effectiveDirectOnly(d.GetNetPreferences())
 	relayAllowed := !directOnly && d.magicsock.HasRelay()
 
 	var headStartElapsed time.Duration
@@ -1594,6 +1594,12 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 		}
 	}
 
+	if d.relayOnly() { // Step 3 also dials directory endpoints without a verified MagicSock path.
+		if lastRelayErr != nil {
+			return nil, fmt.Errorf("dial relay quic to %s: %w", peer.ID, lastRelayErr)
+		}
+		return nil, fmt.Errorf("relay required for peer %s but unavailable: %w", peer.ID, errDirectDisabled)
+	}
 	// Step 3: Direct P2P wait (when DirectOnly, no relay is configured, or relay temporarily failed)
 	waitDur := 6 * time.Second
 	if directOnly {
@@ -2350,16 +2356,6 @@ func isLoopbackServerURL(serverURL string) bool {
 	return false
 }
 
-func (d *Daemon) GetNetPreferences() proto.NetPreferences {
-	d.stateMu.RLock()
-	defer d.stateMu.RUnlock()
-	out := d.netPrefs
-	if len(d.netPrefs.PublicSTUNServers) > 0 {
-		out.PublicSTUNServers = append([]string(nil), d.netPrefs.PublicSTUNServers...)
-	}
-	return out
-}
-
 func (d *Daemon) dialServerContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	c, _, err := bypass.Dial(ctx, network, addr, bypass.DialOptions{Bypass: d.isBypassTUNEnabled()})
 	return c, err
@@ -2376,6 +2372,10 @@ func (d *Daemon) UpgradePeerToDirect(ctx context.Context, peerID string) (proto.
 	d.stateMu.RUnlock()
 	if !ok {
 		return d.GetPeerStatus(peerID), fmt.Errorf("unknown peer %q", peerID)
+	}
+	// This API otherwise signals the peer and reports success even if the 2.5s wait fails.
+	if d.relayOnly() {
+		return d.GetPeerStatus(peerID), errDirectDisabled
 	}
 	d.triggerHolePunchForUpgrade(peer)
 	waitCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
@@ -3403,7 +3403,7 @@ func (d *Daemon) processSignalEnvelopeWithFields(env proto.SignalEnvelope, prese
 }
 
 func (d *Daemon) applySignalPunchStart(selfID string, env proto.SignalEnvelope) {
-	if !d.GetNetPreferences().DirectOnly {
+	if !d.effectiveDirectOnly(d.GetNetPreferences()) {
 		d.magicsock.WakeRelay()
 	}
 	d.magicsock.sendUDPRelayRegister()
