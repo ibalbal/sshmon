@@ -40,7 +40,7 @@ public extension CockpitOrchestrationStore {
         let totalDisk = nominalDiskBytes
         let freeDisk = Int64((Double(totalDisk) * freeDiskRatio).rounded())
         let rttMs: Double = {
-            if let peer, peer.rttMillis > 0 { return Double(peer.rttMillis) }
+            if let rttMs = peer?.route?.rttMs, rttMs > 0 { return Double(rttMs) }
             if isDemoGPU { return 18 }
             if isDemoMode { return lowerName.contains("edge") ? 142 : 26 }
             return isOnline ? 32 : 500

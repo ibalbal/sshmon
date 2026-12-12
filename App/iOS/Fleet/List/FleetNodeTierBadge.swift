@@ -42,8 +42,9 @@ enum FleetNodeTierResolver {
         let isMac = isMacNode(osType: matchedPeer?.node.osType ?? "", name: host.name)
 
         if let peer = matchedPeer {
-            let rtt: String? = peer.rttMillis > 0 ? "\(peer.rttMillis)ms" : nil
-            if peer.linkType == .direct, isLANRemoteAddress(peer.remoteAddr) {
+            let rttMs = peer.route?.rttMs ?? 0
+            let rtt: String? = rttMs > 0 ? "\(rttMs)ms" : nil
+            if peer.route?.kind == .lan {
                 return (.t2SMLD, isMac, rtt)
             }
             return (.t3Mesh, isMac, rtt)

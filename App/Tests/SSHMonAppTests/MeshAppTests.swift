@@ -21,8 +21,8 @@ final class MeshAppTests: XCTestCase {
         XCTAssertTrue(mesh.status.signalConnected)
         XCTAssertEqual(mesh.status.peers.count, 2)
 
-        let directPeer = try XCTUnwrap(mesh.status.peers.first { $0.linkType == .direct })
-        let relayPeer = try XCTUnwrap(mesh.status.peers.first { $0.linkType == .relay })
+        let directPeer = try XCTUnwrap(mesh.status.peers.first { $0.route?.kind == .meshDirect || $0.route?.kind == .lan })
+        let relayPeer = try XCTUnwrap(mesh.status.peers.first { $0.route?.kind == .meshRelay })
 
         XCTAssertEqual(MeshDaemonController.linkBadgeText(for: directPeer), "已直连 · 5 ms")
         XCTAssertEqual(MeshDaemonController.linkBadgeText(for: relayPeer), "中继连通 · 29 ms")

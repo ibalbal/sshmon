@@ -24,5 +24,5 @@ final class TerminalTabState {
     var oscProgressBusy = false
     var activityState: SSHTerminalSession.TabActivityState = .unstarted
     var latencyMilliseconds: Int?
-    var meshLinkType: MeshLinkType = .disconnected
+    var meshRouteKind: AirTTYRouteKind?
 }

@@ -207,9 +207,9 @@ extension AppModel {
             let isOnline = (hostState?.isMonitoring == true)
                 || (peer?.node.online == true)
                 || (isDemo && !hasAlert)
-            let isRelay = peer?.linkType == .relay
+            let isRelay = peer?.route?.kind == .meshRelay
             let cpu = hostState?.snapshot?.cpu?.overallPercent
-            let rtt: Int? = hostState?.liveRTTMillis ?? peer.flatMap { $0.rttMillis > 0 ? Int($0.rttMillis) : nil }
+            let rtt: Int? = hostState?.liveRTTMillis ?? peer?.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
             let linkedUser = identity(for: server.identityID)?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let ownUser = server.username.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedUser = ownUser.isEmpty ? linkedUser : ownUser

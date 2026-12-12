@@ -40,7 +40,7 @@ final class TerminalInputLatencyAndCoalescingTests: XCTestCase {
         let pty = try await openAirTTYTestTerminal(session, using: service, route: relay)
         await service.emitRouteUpdate(direct, forSession: "other-attachment")
         XCTAssertEqual(session.connectionRoute, relay)
-        XCTAssertEqual(session.meshLinkType, .relay)
+        XCTAssertEqual(session.meshRouteKind, .meshRelay)
         XCTAssertEqual(session.latencyMilliseconds, 11)
         XCTAssertTrue(service.plannedTargets.isEmpty, "The terminal reads the active route without planning or probing")
 

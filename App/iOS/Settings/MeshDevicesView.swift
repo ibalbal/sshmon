@@ -275,10 +275,10 @@ struct MeshDevicesSubpage: View {
         if peer.keyConflict { return String(localized: "公钥变更已阻断") }
         if peer.node.pendingApproval { return String(localized: "待审批隔离") }
         guard peer.node.online else { return String(localized: "离线") }
-        switch peer.linkType {
-        case .direct: return String(localized: "已直连")
-        case .relay: return String(localized: "中继连通")
-        case .disconnected: return String(localized: "在线")
+        switch peer.route?.kind {
+        case .lan, .meshDirect: return String(localized: "已直连")
+        case .meshRelay: return String(localized: "中继连通")
+        default: return String(localized: "在线")
         }
     }
 

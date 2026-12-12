@@ -424,9 +424,9 @@ extension AppModel {
             return SSHTopologyModelBuilder.MeshPeerTopologySummary(
                 displayName: peer.node.displayName,
                 online: peer.node.online,
-                isDirect: peer.linkType == .direct,
-                isRelay: peer.linkType == .relay,
-                rttMillis: peer.rttMillis > 0 ? Int(peer.rttMillis) : nil
+                isDirect: peer.route?.kind == .lan || peer.route?.kind == .meshDirect,
+                isRelay: peer.route?.kind == .meshRelay,
+                rttMillis: peer.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
             )
         }
         return SSHTopologyModelBuilder.buildServerTopology(

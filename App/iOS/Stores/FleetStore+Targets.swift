@@ -32,7 +32,7 @@ extension FleetStore {
             return nil
         case .meshPeer:
             let target = AirTTYTarget(serverID: hostID.uuidString, peerNodeID: node.id, peerService: .peer)
-            return (title, "组网节点 · \(peer.linkType.rawValue.uppercased())", .meshPeer, target)
+            return (title, "组网节点 · \(meshPeerLinkLabel(peer.route?.kind))", .meshPeer, target)
         case .meshHostSSH:
             if let saved = savedHostSSHServer(forPeerNodeID: node.id) {
                 return buildTarget(from: saved, daemonStatus: daemonStatus, purpose: purpose)
@@ -153,7 +153,7 @@ extension FleetStore {
                     serverID: server.id.uuidString, timeoutSeconds: server.connectionTimeoutSeconds,
                     peerNodeID: peerID, peerService: .peer
                 )
-                let subtitle = livePeer.map { "组网节点 · \($0.linkType.rawValue.uppercased())" }
+                let subtitle = livePeer.map { "组网节点 · \(meshPeerLinkLabel($0.route?.kind))" }
                     ?? "直连（免 SSHD）· \(peerID.prefix(8))"
                 return (server.displayName, subtitle, .meshPeer, target)
             }
@@ -250,5 +250,13 @@ extension FleetStore {
                 temperatureCelsius: 54, volumePercent: 58
             )
         }
+    }
+}
+
+private func meshPeerLinkLabel(_ kind: AirTTYRouteKind?) -> String {
+    switch kind {
+    case .lan, .meshDirect: "DIRECT"
+    case .meshRelay: "RELAY"
+    default: "DISCONNECTED"
     }
 }

@@ -193,13 +193,12 @@ extension SSHTerminalSession {
         guard route != connectionRoute else { return }
         connectionRoute = route
         latencyMilliseconds = route.hasKnownRTT ? route.rttMs : nil
-        let previousLink = meshLinkType
-        meshLinkType = switch route.kind {
-        case .meshRelay: .relay
-        case .lan, .meshDirect: .direct
-        default: .disconnected
+        let previousLink = meshRouteKind
+        meshRouteKind = switch route.kind {
+        case .lan, .meshDirect, .meshRelay: route.kind
+        default: nil
         }
-        if status == .connected, previousLink != meshLinkType {
+        if status == .connected, previousLink != meshRouteKind {
             terminal.syncPtyWindowSizeIfNeeded(force: true)
             terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
         }
@@ -325,7 +324,7 @@ extension SSHTerminalSession {
         terminal.inProcessCallbacks = nil
         terminal.cancelPendingResizeWork()
         terminal.resetSyncedPtyDimensions()
-        meshLinkType = .disconnected
+        meshRouteKind = nil
         if !isDemo {
             latencyMilliseconds = nil
             connectionError = error.map { error in
@@ -352,8 +351,8 @@ extension SSHTerminalSession {
         guard isDemo, !previewShown else { return }
         previewShown = true
         hasStarted = true; status = .preview
-        if server.peerNodeID != nil && meshLinkType == .disconnected {
-            meshLinkType = .direct
+        if server.peerNodeID != nil && meshRouteKind == nil {
+            meshRouteKind = .meshDirect
         }
         latencyMilliseconds = isPeerDirect ? 5 : (server.peerNodeID != nil ? 12 : 18)
         if directoryTracker.oscPromptDirectory.isEmpty {

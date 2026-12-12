@@ -398,10 +398,10 @@ extension AppModel {
         let outcome = await meshController.performDirectUpgrade(nodeID: nodeID)
         let updatedPeer = meshController.peer(for: nodeID)
         let resolvedRTT: Int? = outcome.rttMillis ?? {
-            guard let ms = updatedPeer?.rttMillis, ms > 0 else { return nil }
+            guard let ms = updatedPeer?.route?.rttMs, ms > 0 else { return nil }
             return Int(ms)
         }()
-        if outcome.isDirect || updatedPeer?.linkType == .direct {
+        if outcome.isDirect || updatedPeer?.route?.kind == .lan || updatedPeer?.route?.kind == .meshDirect {
             return (true, resolvedRTT, nil)
         }
         let reason = outcome.message.map { AppLanguageStore.shared.tr($0) }

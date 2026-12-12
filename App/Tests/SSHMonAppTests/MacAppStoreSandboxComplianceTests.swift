@@ -249,7 +249,7 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
                 hostname: "prod-eu-01.internal", osType: "linux", version: "0.7.9",
                 online: true, allowHostMetrics: true, allowHostPTY: true
             ),
-            linkType: .direct, rttMillis: 12, remoteAddr: "203.0.113.10:41641"
+            route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 12, peerService: .peer, observedAt: .now), remoteAddr: "203.0.113.10:41641"
         )
         let expectedStatus = MeshDaemonStatus(
             running: true, version: "0.7.9", pid: 0, loggedIn: true,
@@ -274,8 +274,8 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
         XCTAssertEqual(decoded.user?.username, "alice")
         let decodedPeer = try XCTUnwrap(decoded.peers.first)
         XCTAssertEqual(decodedPeer.node.id, "peer-linux-01")
-        XCTAssertEqual(decodedPeer.linkType, .direct)
-        XCTAssertEqual(decodedPeer.rttMillis, 12)
+        XCTAssertEqual(decodedPeer.route?.kind, .meshDirect)
+        XCTAssertEqual(decodedPeer.route?.rttMs, 12)
         XCTAssertEqual(mock.recordedCalls, [RecordedMeshControlCall(action: "meshControl", method: "GET", path: "/v1/status")])
 
         try await client.shutdown(timeout: 2)

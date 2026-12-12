@@ -149,18 +149,14 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
             peers: [
                 MeshPeerRuntimeStatus(
                     node: MeshNodeInfo(id: "node-this-mac", name: localName, osType: "darwin", publicKey: "ed25519-self-pub", online: true, allowHostMetrics: true, allowHostPTY: true),
-                    linkType: .direct,
-                    rttMillis: 1
+                    route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 1, peerService: .peer, observedAt: .now)
                 ),
                 MeshPeerRuntimeStatus(
-                    node: MeshNodeInfo(id: "node-old-local-ghost", name: localName, osType: "darwin", publicKey: "ed25519-old-pub", online: false, allowHostMetrics: true),
-                    linkType: .disconnected,
-                    rttMillis: 0
+                    node: MeshNodeInfo(id: "node-old-local-ghost", name: localName, osType: "darwin", publicKey: "ed25519-old-pub", online: false, allowHostMetrics: true)
                 ),
                 MeshPeerRuntimeStatus(
                     node: MeshNodeInfo(id: "node-tokyo-linux", name: "Tokyo Prod", osType: "linux", publicKey: "ed25519-tokyo-pub", online: true, allowHostMetrics: true, allowHostPTY: true),
-                    linkType: .relay,
-                    rttMillis: 38
+                    route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 38, peerService: .peer, observedAt: .now)
                 )
             ]
         )
@@ -192,7 +188,7 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
     func testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade() async throws {
         _ = NSApplication.shared
         let model = AppModel(isDemo: true)
-        let relayPeer = try XCTUnwrap(model.meshController.status.peers.first { $0.linkType == .relay })
+        let relayPeer = try XCTUnwrap(model.meshController.status.peers.first { $0.route?.kind == .meshRelay })
         model.addOrSelectPeerSelfServer(relayPeer.node)
         try await waitForAirTTYTerminalState("demo peer server added") {
             model.servers.contains { $0.peerNodeID == relayPeer.node.id }
@@ -221,20 +217,20 @@ final class BilingualAndMeshIntegrationTests: XCTestCase {
         XCTAssertTrue(outcome.isDirect)
         XCTAssertEqual(outcome.rttMillis, 6)
         XCTAssertNil(outcome.fallbackReason)
-        XCTAssertEqual(session.meshLinkType, .relay)
-        XCTAssertEqual(companion.meshLinkType, .relay)
+        XCTAssertEqual(session.meshRouteKind, .meshRelay)
+        XCTAssertEqual(companion.meshRouteKind, .meshRelay)
 
         await service.emitRouteUpdate(direct, forSession: first.sessionID)
         try await waitForAirTTYTerminalState("first PTY switched to direct") {
-            session.meshLinkType == .direct
+            session.meshRouteKind == .meshDirect
         }
         XCTAssertEqual(session.latencyMilliseconds, 6)
-        XCTAssertEqual(companion.meshLinkType, .relay)
+        XCTAssertEqual(companion.meshRouteKind, .meshRelay)
         XCTAssertEqual(companion.latencyMilliseconds, 31)
 
         await service.emitRouteUpdate(direct, forSession: second.sessionID)
         try await waitForAirTTYTerminalState("second PTY switched to direct") {
-            companion.meshLinkType == .direct
+            companion.meshRouteKind == .meshDirect
         }
         XCTAssertEqual(companion.latencyMilliseconds, 6)
 

@@ -33,7 +33,7 @@ extension MeshDaemonController {
                 bindAddr: "127.0.0.1:\(assignedLocal)",
                 localUrl: "http://127.0.0.1:\(assignedLocal)",
                 activeConnections: 0,
-                linkType: .direct
+                route: AirTTYRoute(kind: .meshDirect, engine: .netd, peerService: .peer, observedAt: .now)
             )
             status.localForwards.removeAll { $0.localPort == assignedLocal }
             status.localForwards.append(demo)

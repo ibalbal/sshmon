@@ -317,7 +317,7 @@ public final class FleetStore {
             if !peer.node.allowHostPTY && peer.node.canUseHostSSH {
                 return (String(localized: "本机 SSH（经组网）"), String(localized: "本机 SSH"))
             }
-            return ("\(peer.linkType == .direct ? "直连" : "中转")（免 SSHD）", "组网")
+            return ("\(peer.route?.kind == .lan || peer.route?.kind == .meshDirect ? "直连" : "中转")（免 SSHD）", "组网")
         }
         if isHostOffline(host) { return ("信号中断 · \(MobileFormat.relativeAge(host.sampledAt))", "离线") }
         if let rx = host.receiveBytesPerSecond {

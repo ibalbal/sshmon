@@ -1,0 +1,215 @@
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
+
+@MainActor
+private enum AirTTYRouteBadgeSnapshots {
+    enum Failure: Error {
+        case invalidImage(String)
+        case identicalVariants(String)
+        case noWindow
+        case missingDetailFixture
+    }
+
+    private struct Variant {
+        let name: String
+        let colors: ColorScheme
+        let size: DynamicTypeSize
+    }
+
+    #if os(iOS)
+    private static let platform = "iphone"
+    private static let largeSize: DynamicTypeSize = .accessibility1
+    #else
+    private static let platform = "macos"
+    private static let largeSize: DynamicTypeSize = .accessibility2
+    #endif
+
+    static func export(to output: URL) async throws {
+        try AirTTYRouteBadgePrototype.validateFixtures()
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let variants = [
+            Variant(name: "light-default", colors: .light, size: .large),
+            Variant(name: "dark-default", colors: .dark, size: .large),
+            Variant(name: "light-large", colors: .light, size: largeSize),
+            Variant(name: "dark-large", colors: .dark, size: largeSize),
+        ]
+        for scene in AirTTYRouteBadgePrototypeScene.platformScenes {
+            var renders: Set<Data> = []
+            for variant in scene.hasMatrix ? variants : Array(variants.prefix(1)) {
+                let name = "\(platform)-\(scene.rawValue)\(scene.hasMatrix ? "-\(variant.name)" : "").png"
+                let image = try await capture(scene, variant: variant)
+                let png = try encode(image, name: name)
+                guard renders.insert(png).inserted else { throw Failure.identicalVariants(name) }
+                try write(png, image: image, name: name, to: output)
+                #if os(iOS)
+                if scene == .states && variant.size.isAccessibilitySize {
+                    let scrolledName = "\(platform)-states-scroll-\(variant.name).png"
+                    let scrolledImage = try await capture(scene, variant: variant, startsAtEnd: true)
+                    let scrolledPNG = try encode(scrolledImage, name: scrolledName)
+                    guard scrolledPNG != png else { throw Failure.identicalVariants(scrolledName) }
+                    try write(scrolledPNG, image: scrolledImage, name: scrolledName, to: output)
+                }
+                #endif
+            }
+        }
+    }
+
+    private static func write(_ png: Data, image: CGImage, name: String, to output: URL) throws {
+        try png.write(to: output.appendingPathComponent(name), options: .atomic)
+        print("\(name) \(image.width)×\(image.height) · \(png.count) bytes")
+    }
+
+    private static func fixture(
+        _ scene: AirTTYRouteBadgePrototypeScene, variant: Variant, startsAtEnd: Bool = false
+    ) -> some View {
+        AirTTYRouteBadgePrototype(scene: scene, rendersDetailContent: scene == .details, startsAtEnd: startsAtEnd)
+            .environment(\.colorScheme, variant.colors)
+            .environment(\.dynamicTypeSize, variant.size)
+            .environment(\.locale, Locale(identifier: "en_US"))
+    }
+
+    private static func capture(
+        _ scene: AirTTYRouteBadgePrototypeScene, variant: Variant, startsAtEnd: Bool = false
+    ) async throws -> CGImage {
+        #if os(iOS)
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            throw Failure.noWindow
+        }
+        let snapshotWindow = UIWindow(windowScene: window)
+        let bounds = window.coordinateSpace.bounds
+        snapshotWindow.frame = bounds
+        snapshotWindow.overrideUserInterfaceStyle = variant.colors == .dark ? .dark : .light
+        let host = UIHostingController(rootView: fixture(scene == .details ? .session : scene, variant: variant, startsAtEnd: startsAtEnd))
+        host.view.backgroundColor = .systemGroupedBackground
+        snapshotWindow.rootViewController = host
+        snapshotWindow.makeKeyAndVisible()
+        defer { snapshotWindow.isHidden = true }
+        snapshotWindow.layoutIfNeeded()
+        await AirTTYRouteBadgeDisplayCommit.wait()
+        if scene == .details {
+            let (route, context) = AirTTYRouteBadgePrototype.detailFixture()
+            guard let route else { throw Failure.missingDetailFixture }
+            let details = UIHostingController(rootView: AirTTYRouteBadgeDetailView(route: route, context: context)
+                .environment(\.colorScheme, variant.colors)
+                .environment(\.dynamicTypeSize, variant.size)
+                .environment(\.locale, Locale(identifier: "en_US")))
+            details.view.backgroundColor = .systemGroupedBackground
+            details.modalPresentationStyle = .pageSheet
+            details.sheetPresentationController?.detents = [.medium(), .large()]
+            details.sheetPresentationController?.selectedDetentIdentifier = .large
+            details.sheetPresentationController?.prefersGrabberVisible = true
+            await withCheckedContinuation { completion in
+                host.present(details, animated: false) { completion.resume() }
+            }
+            await AirTTYRouteBadgeDisplayCommit.wait()
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        let captured = UIGraphicsImageRenderer(size: bounds.size, format: format).image { _ in
+            snapshotWindow.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        guard let image = captured.cgImage,
+              image.width == Int(bounds.width * format.scale), image.height == Int(bounds.height * format.scale) else {
+            throw Failure.invalidImage(scene.rawValue)
+        }
+        return image
+        #else
+        _ = NSApplication.shared
+        let size = switch scene {
+        case .details: CGSize(width: 420, height: variant.size.isAccessibilitySize ? 520 : 410)
+        case .states: CGSize(width: 680, height: 670)
+        default: CGSize(width: 820, height: 470)
+        }
+        let bounds = CGRect(origin: .zero, size: size)
+        let content = fixture(scene, variant: variant)
+            .frame(width: size.width, height: size.height)
+            .environment(\.controlActiveState, .key)
+        let host = NSHostingView(rootView: content)
+        host.appearance = NSAppearance(named: variant.colors == .dark ? .darkAqua : .aqua)
+        host.frame = bounds
+        host.layoutSubtreeIfNeeded()
+        guard let bitmap = host.bitmapImageRepForCachingDisplay(in: bounds) else {
+            throw Failure.invalidImage(scene.rawValue)
+        }
+        host.cacheDisplay(in: bounds, to: bitmap)
+        guard let image = bitmap.cgImage,
+              image.width == Int(size.width), image.height == Int(size.height) else {
+            throw Failure.invalidImage(scene.rawValue)
+        }
+        return image
+        #endif
+    }
+
+    private static func encode(_ image: CGImage, name: String) throws -> Data {
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else {
+            throw Failure.invalidImage(name)
+        }
+        CGImageDestinationAddImage(writer, image, nil)
+        guard CGImageDestinationFinalize(writer), data.length > 3_072 else { throw Failure.invalidImage(name) }
+        return data as Data
+    }
+}
+
+#if os(iOS)
+@MainActor
+private final class AirTTYRouteBadgeDisplayCommit {
+    private let completion: CheckedContinuation<Void, Never>
+    private var previousFrame: CFTimeInterval?
+
+    private init(_ completion: CheckedContinuation<Void, Never>) {
+        self.completion = completion
+    }
+
+    static func wait() async {
+        await withCheckedContinuation { completion in
+            let target = AirTTYRouteBadgeDisplayCommit(completion)
+            let display = CADisplayLink(target: target, selector: #selector(frame(_:)))
+            display.add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func frame(_ display: CADisplayLink) {
+        guard let previousFrame, previousFrame != display.timestamp else {
+            previousFrame = display.timestamp
+            return
+        }
+        display.invalidate()
+        completion.resume()
+    }
+}
+
+@main
+private struct AirTTYRouteBadgeSnapshotApp: App {
+    var body: some Scene {
+        WindowGroup {
+            Color.clear.task {
+                let output = URL.documentsDirectory.appendingPathComponent("route-badge")
+                do {
+                    try await AirTTYRouteBadgeSnapshots.export(to: output)
+                    try Data().write(to: output.appendingPathComponent("complete"), options: .atomic)
+                    exit(EXIT_SUCCESS)
+                } catch {
+                    let message = "iPhone route badge snapshot failed: \(error)\n"
+                    FileHandle.standardError.write(Data(message.utf8))
+                    exit(EXIT_FAILURE)
+                }
+            }
+        }
+    }
+}
+#else
+@main
+private enum AirTTYRouteBadgeSnapshotCLI {
+    static func main() async throws {
+        guard let path = CommandLine.arguments.dropFirst().first else { throw CocoaError(.fileNoSuchFile) }
+        try await AirTTYRouteBadgeSnapshots.export(to: URL(fileURLWithPath: path, isDirectory: true))
+    }
+}
+#endif

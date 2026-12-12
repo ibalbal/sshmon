@@ -145,7 +145,11 @@ extension MeshDaemonController {
                 return
             }
             if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
-                status.peers[index].rttMillis = status.peers[index].linkType == .direct ? 4 : 26
+                if var route = status.peers[index].route {
+                    route.rttMs = route.kind == .meshRelay ? 26 : 4
+                    route.observedAt = .now
+                    status.peers[index].route = route
+                }
             }
             return
         }
@@ -168,8 +172,9 @@ extension MeshDaemonController {
         guard !trimmedID.isEmpty else { return (false, nil, nil) }
         if upgradingNodeIDs.contains(trimmedID) {
             let existing = peer(for: trimmedID)
-            let existingRTT = existing.flatMap { $0.rttMillis > 0 ? Int($0.rttMillis) : nil }
-            return (existing?.linkType == .direct, existingRTT, nil)
+            let existingKind = existing?.route?.kind
+            let existingRTT = existing?.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
+            return (existingKind == .lan || existingKind == .meshDirect, existingRTT, nil)
         }
 
         upgradingNodeIDs.insert(trimmedID)
@@ -182,8 +187,9 @@ extension MeshDaemonController {
                 return (false, nil, nil)
             }
             if let index = status.peers.firstIndex(where: { $0.node.id == trimmedID }) {
-                status.peers[index].linkType = .direct
-                status.peers[index].rttMillis = 6
+                status.peers[index].route = AirTTYRoute(
+                    kind: .meshDirect, engine: .netd, rttMs: 6, peerService: .peer, observedAt: .now
+                )
             }
             let message = "演示模式：已切换至点对点直连 · 6 ms"
             setBanner(message, isError: false, source: .operation)
@@ -197,8 +203,8 @@ extension MeshDaemonController {
             } else {
                 await refreshStatusSilently()
             }
-            let rtt = updatedPeer.rttMillis > 0 ? Int(updatedPeer.rttMillis) : nil
-            if updatedPeer.linkType == .direct {
+            let rtt = updatedPeer.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
+            if updatedPeer.route?.kind == .lan || updatedPeer.route?.kind == .meshDirect {
                 let rttSuffix = rtt.map { " · \($0) ms" } ?? ""
                 let message = "已切换至点对点直连\(rttSuffix)"
                 setBanner(message, isError: false, source: .operation)

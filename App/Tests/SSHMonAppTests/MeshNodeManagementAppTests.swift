@@ -58,8 +58,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
                             online: true,
                             allowHostMetrics: true,
                             allowHostPTY: true
-                        ),
-                        linkType: .disconnected
+                        )
                     ),
                     MeshPeerRuntimeStatus(
                         node: MeshNodeInfo(
@@ -70,8 +69,7 @@ final class MeshNodeManagementAppTests: XCTestCase {
                             pendingApproval: false,
                             online: false,
                             allowHostMetrics: true
-                        ),
-                        linkType: .disconnected
+                        )
                     ),
                 ]
             )
@@ -175,8 +173,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
                 signalConnected: true,
                 selfNodeId: "node-this-mac",
                 peers: [
-                    MeshPeerRuntimeStatus(node: peerDirect, linkType: .direct, rttMillis: 6),
-                    MeshPeerRuntimeStatus(node: peerHostSSH, linkType: .relay, rttMillis: 19),
+                    MeshPeerRuntimeStatus(node: peerDirect, route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 6, peerService: .peer, observedAt: .now)),
+                    MeshPeerRuntimeStatus(node: peerHostSSH, route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 19, peerService: .peer, observedAt: .now)),
                 ]
             )
         )
@@ -224,8 +222,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
             signalConnected: true,
             selfNodeId: "node-this-mac",
             peers: [
-                MeshPeerRuntimeStatus(node: peerDirect, linkType: .direct, rttMillis: 6),
-                MeshPeerRuntimeStatus(node: peerHostSSH, linkType: .relay, rttMillis: 19),
+                MeshPeerRuntimeStatus(node: peerDirect, route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 6, peerService: .peer, observedAt: .now)),
+                MeshPeerRuntimeStatus(node: peerHostSSH, route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 19, peerService: .peer, observedAt: .now)),
             ]
         ))
         await mesh.refreshStatusSilently()
@@ -385,7 +383,7 @@ private final class NodeMgmtStubMeshIPCClient: MeshIPCClientProtocol, @unchecked
         MeshShareGrantInfo(id: "g", code: code, nodeId: "n")
     }
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), linkType: .direct, rttMillis: 5)
+        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 5, peerService: .peer, observedAt: .now))
     }
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func approveNode(nodeID: String, approved: Bool, timeout: TimeInterval) async throws -> MeshDaemonStatus {

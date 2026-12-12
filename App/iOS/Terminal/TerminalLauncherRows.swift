@@ -129,7 +129,7 @@ struct TerminalMeshPeerRow: View {
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    let linkName = peer.linkType == .direct ? "P2P 直连" : "加密中转"
+                    let linkName = peer.route?.kind == .lan || peer.route?.kind == .meshDirect ? "P2P 直连" : "加密中转"
                     HStack(spacing: 6) {
                         Text("\(peer.node.osType) · \(linkName)")
                             .font(MobileType.caption)

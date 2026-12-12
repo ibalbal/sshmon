@@ -211,7 +211,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         fontFamily = initialFontFamily
         tabState.status = .idle
         if isDemo, server.peerNodeID != nil {
-            tabState.meshLinkType = .direct
+            tabState.meshRouteKind = .meshDirect
             tabState.latencyMilliseconds = server.isPeerSelfHost ? 5 : 12
         }
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))

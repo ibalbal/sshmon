@@ -218,8 +218,7 @@ final class MeshHostSSHAppTests: XCTestCase {
                         hostSSHPort: 2222,
                         hostSSHUser: "alice"
                     ),
-                    linkType: .direct,
-                    rttMillis: 4
+                    route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 4, peerService: .peer, observedAt: .now)
                 ),
                 MeshPeerRuntimeStatus(
                     node: MeshNodeInfo(
@@ -233,8 +232,7 @@ final class MeshHostSSHAppTests: XCTestCase {
                         hostSSHPort: 22,
                         hostSSHUser: "-oProxyCommand=evil"
                     ),
-                    linkType: .relay,
-                    rttMillis: 25
+                    route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 25, peerService: .peer, observedAt: .now)
                 ),
                 MeshPeerRuntimeStatus(
                     node: MeshNodeInfo(
@@ -248,8 +246,7 @@ final class MeshHostSSHAppTests: XCTestCase {
                         hostSSHPort: 22,
                         hostSSHUser: "bob"
                     ),
-                    linkType: .direct,
-                    rttMillis: 5
+                    route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 5, peerService: .peer, observedAt: .now)
                 ),
             ]
         )
@@ -442,7 +439,7 @@ private final class HostSSHStubMeshIPCClient: MeshIPCClientProtocol, @unchecked 
         MeshShareGrantInfo(id: "g-1", code: code, nodeId: "node-g")
     }
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), linkType: .direct, rttMillis: 5)
+        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 5, peerService: .peer, observedAt: .now))
     }
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { statusToReturn } }
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {

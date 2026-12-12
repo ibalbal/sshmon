@@ -21,7 +21,7 @@ struct FleetServerRowView: View {
     private var boundMeshPeer: MeshPeerRuntimeStatus? { server.peerNodeID.flatMap { model.meshController.peer(for: $0) } }
     private var canOfferDirectUpgrade: Bool {
         guard !model.isUpdatingServers, !model.isShuttingDown, let peer = boundMeshPeer else { return false }
-        return peer.node.online && peer.linkType == .relay
+        return peer.node.online && peer.route?.kind == .meshRelay
     }
     private var starred: Bool { model.dockPreferences.favorites.contains(server.id) }
     private var demoProfile: DemoServerProfile? {
@@ -69,11 +69,12 @@ struct FleetServerRowView: View {
         let base: String
         if isPeerSelf {
             if let peer = boundMeshPeer, peer.node.online {
-                let rttPart = peer.rttMillis > 0 ? " · \(peer.rttMillis) ms" : ""
-                switch peer.linkType {
-                case .direct: base = lang.tr("组网直连 · 免 SSHD") + rttPart
-                case .relay: base = lang.tr("组网中继 · 免 SSHD") + rttPart
-                case .disconnected: base = lang.tr("组网节点 · 免 SSHD")
+                let rttMs = peer.route?.rttMs ?? 0
+                let rttPart = rttMs > 0 ? " · \(rttMs) ms" : ""
+                switch peer.route?.kind {
+                case .lan, .meshDirect: base = lang.tr("组网直连 · 免 SSHD") + rttPart
+                case .meshRelay: base = lang.tr("组网中继 · 免 SSHD") + rttPart
+                default: base = lang.tr("组网节点 · 免 SSHD")
                 }
             } else {
                 base = lang.tr("组网节点 · 免 SSHD")
@@ -83,9 +84,10 @@ struct FleetServerRowView: View {
             let portSuffix = server.port == 22 ? "" : ":\(String(server.port))"
             let baseHostSSH = "\(userPrefix)\(lang.tr("本机 SSH 隧道"))\(portSuffix)"
             guard let peer = boundMeshPeer, peer.node.online else { return baseHostSSH }
-            let rttPart = peer.rttMillis > 0 ? " · \(peer.rttMillis) ms" : ""
-            if peer.linkType == .direct { return "\(baseHostSSH) · \(lang.tr("已直连"))\(rttPart)" }
-            if peer.linkType == .relay { return "\(baseHostSSH) · \(lang.tr("中继"))\(rttPart)" }
+            let rttMs = peer.route?.rttMs ?? 0
+            let rttPart = rttMs > 0 ? " · \(rttMs) ms" : ""
+            if peer.route?.kind == .lan || peer.route?.kind == .meshDirect { return "\(baseHostSSH) · \(lang.tr("已直连"))\(rttPart)" }
+            if peer.route?.kind == .meshRelay { return "\(baseHostSSH) · \(lang.tr("中继"))\(rttPart)" }
             return baseHostSSH
         } else if let demo = demoProfile {
             base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
@@ -104,10 +106,10 @@ struct FleetServerRowView: View {
             let peer = boundMeshPeer
             let peerName = cleanLabel(peer?.node.displayName ?? peerID)
             if let peer, peer.node.online {
-                switch peer.linkType {
-                case .direct: return "\(base) · " + lang.trFormat("经%@（已直连）", peerName)
-                case .relay: return "\(base) · " + lang.trFormat("经%@（中继）", peerName)
-                case .disconnected: return "\(base) · " + lang.trFormat("经%@", peerName)
+                switch peer.route?.kind {
+                case .lan, .meshDirect: return "\(base) · " + lang.trFormat("经%@（已直连）", peerName)
+                case .meshRelay: return "\(base) · " + lang.trFormat("经%@（中继）", peerName)
+                default: return "\(base) · " + lang.trFormat("经%@", peerName)
                 }
             }
             return "\(base) · " + lang.trFormat("经%@", peerName)
@@ -177,8 +179,8 @@ struct FleetServerRowView: View {
         .background(hovered ? SettingsPalette.hover : .clear)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .onChange(of: boundMeshPeer?.linkType) { _, nextLink in
-            if nextLink == .direct, case .fallback = upgradePhase { resetRowUpgradeState() }
+        .onChange(of: boundMeshPeer?.route?.kind) { _, nextLink in
+            if nextLink == .lan || nextLink == .meshDirect, case .fallback = upgradePhase { resetRowUpgradeState() }
         }
         .onDisappear { upgradeToken = UUID(); upgradeTask?.cancel(); upgradeTask = nil }
         .contextMenu { rowContextMenu }

@@ -272,8 +272,7 @@ extension MeshDaemonController {
                 lastSeenAt: now,
                 createdAt: now.addingTimeInterval(-86_400 * 14)
             ),
-            linkType: .direct,
-            rttMillis: 5,
+            route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 5, peerService: .peer, observedAt: .now),
             remoteAddr: "192.168.10.8:51820"
         )
         let relayPeer = MeshPeerRuntimeStatus(
@@ -298,8 +297,7 @@ extension MeshDaemonController {
                 lastSeenAt: now,
                 createdAt: now.addingTimeInterval(-86_400 * 5)
             ),
-            linkType: .relay,
-            rttMillis: 29,
+            route: AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: 29, peerService: .peer, observedAt: .now),
             remoteAddr: "wss://api.sshmon.com/relay"
         )
         let demoShare = MeshShareCodeInfo(

@@ -113,7 +113,11 @@ extension MeshNetworkView {
 
     private func localForwardRow(_ fwd: MeshLocalForwardStatus) -> some View {
         let peerName = mesh.peer(for: fwd.peerNodeId).map { cleanLabel($0.node.displayName) } ?? shortNodeID(fwd.peerNodeId)
-        let linkTitle = fwd.linkType == .direct ? "直连" : (fwd.linkType == .relay ? "中继" : "就绪")
+        let linkTitle = switch fwd.route?.kind {
+        case .lan, .meshDirect: "直连"
+        case .meshRelay: "中继"
+        default: "就绪"
+        }
         return HStack(spacing: 12) {
             Circle()
                 .fill(fwd.lastError.isEmpty ? MonitorColor.mint : MonitorColor.copper)

@@ -386,7 +386,7 @@ extension SSHTerminalSession {
             }
         }
         if server.peerNodeID != nil {
-            return meshLinkType == .relay ? .meshRelay : .meshDirect
+            return meshRouteKind == .meshRelay ? .meshRelay : .meshDirect
         }
         if server.jumpChannelID != nil || storedJumpHost != nil {
             return .jumpSSH

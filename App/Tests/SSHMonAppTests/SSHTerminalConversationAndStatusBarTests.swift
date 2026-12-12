@@ -174,18 +174,18 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
             isPeerSelfHost: true
         )
         let meshSession = SSHTerminalSession(server: meshServer, isDemo: true)
-        XCTAssertEqual(meshSession.meshLinkType, .direct)
+        XCTAssertEqual(meshSession.meshRouteKind, .meshDirect)
         XCTAssertEqual(meshSession.connectionModeLabel, "加密直连")
         XCTAssertFalse(meshSession.isRelayFallback)
         XCTAssertEqual(meshSession.latencyMilliseconds, 5)
 
-        meshSession.setSimulatedMeshLinkTypeForTesting(.relay)
-        XCTAssertEqual(meshSession.meshLinkType, .relay)
+        meshSession.setSimulatedMeshRouteKindForTesting(.meshRelay)
+        XCTAssertEqual(meshSession.meshRouteKind, .meshRelay)
         XCTAssertEqual(meshSession.connectionModeLabel, "加密中继")
         XCTAssertTrue(meshSession.isRelayFallback)
 
         meshSession.stop()
-        XCTAssertEqual(meshSession.meshLinkType, .disconnected)
+        XCTAssertEqual(meshSession.meshRouteKind, nil)
         XCTAssertEqual(meshSession.connectionModeLabel, "加密直连")
         XCTAssertFalse(meshSession.isRelayFallback)
 

@@ -212,7 +212,7 @@ extension MeshNetworkView {
                     } else {
                         Text(cleanLinkText)
                             .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(peer.keyConflict ? MonitorColor.coral : ((peer.linkType == .relay || node.pendingApproval) ? MonitorColor.copper : MonitorColor.secondary))
+                            .foregroundStyle(peer.keyConflict ? MonitorColor.coral : ((peer.route?.kind == .meshRelay || node.pendingApproval) ? MonitorColor.copper : MonitorColor.secondary))
                             .fixedSize()
                     }
                 }
@@ -256,7 +256,7 @@ extension MeshNetworkView {
                             .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     }
                     peerLocalForwardMenu(node)
-                    if node.online && (peer.linkType == .relay || upgrading) {
+                    if node.online && (peer.route?.kind == .meshRelay || upgrading) {
                         Button { triggerPeerDirectUpgrade(nodeID: node.id) } label: {
                             HStack(spacing: 4) {
                                 if upgrading { ProgressView().controlSize(.mini).scaleEffect(0.7) }

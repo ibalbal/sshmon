@@ -218,7 +218,7 @@ extension MeshHostSSHAppTests {
                 serverUrl: "https://api.sshmon.com",
                 signalConnected: true,
                 selfNodeId: "node-this-mac",
-                peers: [MeshPeerRuntimeStatus(node: masNode, linkType: .direct, rttMillis: 4)]
+                peers: [MeshPeerRuntimeStatus(node: masNode, route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 4, peerService: .peer, observedAt: .now))]
             )
         )
         let mesh = MeshDaemonController(
@@ -267,7 +267,7 @@ extension MeshHostSSHAppTests {
         // 2. Peer upgrades to Direct Developer ID (`allowHostPTY == true`) -> migrates in-place cleanly!
         var directNode = masNode
         directNode.allowHostPTY = true
-        stub.setPeers([MeshPeerRuntimeStatus(node: directNode, linkType: .direct, rttMillis: 3)])
+        stub.setPeers([MeshPeerRuntimeStatus(node: directNode, route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 3, peerService: .peer, observedAt: .now))])
         await mesh.refreshStatusSilently()
         model.reconcileMeshPeerServers()
 
@@ -373,7 +373,7 @@ private final class UpgradeSyncStubMeshIPCClient: MeshIPCClientProtocol, @unchec
         MeshShareGrantInfo(id: "g1", code: code, nodeId: "node-g")
     }
     func pingPeer(nodeID: String, timeout: TimeInterval) async throws -> MeshPeerRuntimeStatus {
-        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), linkType: .direct, rttMillis: 3)
+        MeshPeerRuntimeStatus(node: MeshNodeInfo(id: nodeID, name: "Peer", online: true), route: AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 3, peerService: .peer, observedAt: .now))
     }
     func refreshPeers(timeout: TimeInterval) async throws -> MeshDaemonStatus { lock.withLock { currentStatus } }
     func reportSnapshots(_ request: MeshSnapshotReportRequest, timeout: TimeInterval) async throws -> MeshSnapshotReportResponse {

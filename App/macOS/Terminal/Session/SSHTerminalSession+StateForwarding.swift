@@ -147,11 +147,11 @@ extension SSHTerminalSession {
         set { if tabState.latencyMilliseconds != newValue { tabState.latencyMilliseconds = newValue } }
     }
 
-    var meshLinkType: MeshLinkType {
-        get { tabState.meshLinkType }
+    var meshRouteKind: AirTTYRouteKind? {
+        get { tabState.meshRouteKind }
         set {
-            if tabState.meshLinkType != newValue {
-                tabState.meshLinkType = newValue
+            if tabState.meshRouteKind != newValue {
+                tabState.meshRouteKind = newValue
             }
         }
     }
@@ -174,7 +174,7 @@ extension SSHTerminalSession {
     var connectionModeLabel: String {
         if let connectionRoute { return connectionRoute.displayName(languageCode: AppLanguageStore.shared.resolvedLanguageCode) }
         if server.peerNodeID != nil {
-            return meshLinkType == .relay ? "加密中继" : "加密直连"
+            return meshRouteKind == .meshRelay ? "加密中继" : "加密直连"
         }
         if server.jumpChannelID != nil || storedJumpHost != nil {
             return "跳板 SSH"
@@ -182,7 +182,7 @@ extension SSHTerminalSession {
         return "SSH 直连"
     }
 
-    var isRelayFallback: Bool { server.peerNodeID != nil && meshLinkType == .relay }
+    var isRelayFallback: Bool { server.peerNodeID != nil && meshRouteKind == .meshRelay }
 
     var statusText: String {
         switch status {
@@ -205,5 +205,5 @@ extension SSHTerminalSession {
     var tabActivityState: TabActivityState { tabState.activityState }
 
     func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
-    func setSimulatedMeshLinkTypeForTesting(_ linkType: MeshLinkType) { meshLinkType = linkType }
+    func setSimulatedMeshRouteKindForTesting(_ kind: AirTTYRouteKind?) { meshRouteKind = kind }
 }
