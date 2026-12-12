@@ -39,20 +39,20 @@
 | P1-07b | Codex | P1-06 | ✅ | netd 仅调试用的「只走中继」开关 `AIRTTY_DEBUG_RELAY_ONLY=1`，只在 magicsock 一处切断直连（含一轮返工），供 P1-07 场景 ④ 使用（用户 2026-12-12 裁定） [派发](dispatch/P1-07b-codex.md) · [返工](dispatch/P1-07b-r-codex.md) · [结果](cards/P1-07b.result.md) |
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06, P1-07a, P1-07b | ⏸ | 阶段 1 端到端验收：**推迟，整体并入 P2-08**（用户 2026-12-12 裁定：当前页面多为旧壳，录屏证据日后要重录）。场景清单保留在 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |
-| P2-00 | Claude | P1-06 | ⬜ | 终端层接口契约 |
-| P2-01 | agy | P2-00 | ⬜ | netd 本机 PTY 托管完善 + 会话列表/重附着 + PTY 测试迁入 Go |
+| P2-00 | Claude | P1-06 | 🔄 | 终端层接口契约：核心选择已裁定（三线程、netd 托管全部 PTY、终端存档瞬间恢复、只用 Metal；用户 2026-12-12），待执行方疑问后冻结 [卡](cards/P2-00-interface.md) |
+| P2-01 | agy | P2-00 | ⬜ | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go |
 | P2-02 | agy | P2-00 | ⬜ | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） |
-| P2-03 | agy | P2-00 | ⬜ | SwiftTerm：解析移出主线程 + 已提交视口快照 |
-| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + Metal 渲染器 macOS/iOS 共用 |
+| P2-03 | agy | P2-00 | ⬜ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 |
+| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用 |
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
-| P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换 MTKView + 共享分屏/活动状态 + 删除旧实现 |
+| P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
 | P2-08 | Claude + agy | P2-07 | ⬜ | 性能复测对比 P0 基线 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
 | **阶段 3 · Agent CLI** | | | | |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约 |
 | P3-01 | agy | P3-00 | ⬜ | Catalog + 5 个 Adapter（发现/启动/解析/审批参数/配额） |
 | P3-02 | agy | P3-01 | ⬜ | SessionManager + EventBus（SSE） |
-| P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel） |
+| P3-03 | agy | P3-02 | ⬜ | 远端 Agent：有 netd 远端 + 零安装（ReverseHookTunnel）+ 远端会话托管程序（P2-00 U4） |
 | P3-04 | agy | P3-02 | ⬜ | 唯一审批链到手机（netd→服务端→APNs→决定回流）（可与 P3-03 并行） |
 | P3-05 | agy | P3-02 | ⬜ | 配额统一 + 续跑真正重启（可与 P3-03/04 并行） |
 | P3-06 | agy | P3-02 | ⬜ | Swift 改为消费 netd：删除 BotCLI*/PATH/配额解析；启动 Agent UI |
@@ -87,13 +87,13 @@
 
 ## 阶段 2 · 终端（规格：PLAN.md 阶段 2）
 
-**阶段硬指标（来自 P0 基线，见 `phase-0-evidence/terminal-baseline.md`）**：本机 `cat` 50 MiB 最大主线程阻塞 ≤ 100 ms（基线 13,241 ms）；吞吐 ≥ 基线；10 万行滚动无漂移；5 会话内存 ≤ 基线；App 强退重启后会话全部可重附着。
+**阶段硬指标（来自 P0 基线，见 `phase-0-evidence/terminal-baseline.md`）**：本机 `cat` 50 MiB 最大主线程阻塞 ≤ 100 ms（基线 13,241 ms）；吞吐 ≥ 基线；10 万行滚动无漂移；5 会话内存 ≤ 基线；App 强退重启后会话全部可重附着。**P2-00 增补（§9）**：按键到上屏本机 P95 ≤ 1 帧（`cat` 进行中同样）；冷启动 ≤ 300 ms 显示上次画面与 scrollback；空闲时暂停刷新。各卡以 [P2-00 契约](cards/P2-00-interface.md) 为准，与下文冲突时以契约为准。
 
 ### P2-00 · 终端层接口契约（Claude）
 产出 `cards/P2-00-interface.md`：`PTYTransport`（基于 `ConnectionService.openPTY`/`PTYHandle`）、`TerminalSessionCore` 公共 API 与插件协议（ActivityDetector/TitleResolver/DirectoryTracker/ApprovalHint/QuotaHint）、`TerminalSplitTree`、`TerminalAppearanceStore`、视口快照类型、netd 本机 PTY 列表/重附着路由。
 
-### P2-01 · netd 本机 PTY（Claude）
-- 范围：`mesh/netd/pty_sessions.go` 及相关。
+### P2-01 · netd 托管 PTY（agy）
+- 范围：`mesh/ptyhost/**`、`mesh/connsvc/**`、`mesh/netd/` 中 PTY 相关。按 P2-00 §8：**SSHCore 远端 PTY 也由 `ptyhost` 托管**（删除 `sshPTYBridge`），新增 `GET/DELETE /v1/conn/pty-sessions`（删除 `/v1/agent/local-pty` 的 GET/DELETE），ticket `labels`，`session` 控制帧 `replayFrom`，续接后让全屏程序重画，`shellReplaced` 控制帧。
 - 本机 shell/命令经 `/v1/conn/ticket kind=pty target=local` 打开（与阶段 1 统一），支持多端附着、仲裁、`detach`、按 sessionId 列表与重附着、回放缓冲（续连偏移）。
 - App 退出不影响会话；netd 重启时会话结束并发出 `closed` 事件。
 - 将 `testForkPTY…` 的语义迁为 Go 测试：控制终端、Ctrl-C→SIGINT→退出码 130、无僵尸、子进程回收。
@@ -101,26 +101,26 @@
 
 ### P2-02 · TerminalSessionCore（agy）
 - 范围：`Packages/SSHMonKit/Sources/SSHMonCore/Terminal/**`。
-- 管线：`PTYHandle.output` → 唯一 `TerminalOutputCoalescer`（带背压）→ 解析队列接口 → 视口快照 → 视图；插件化活动/标题/目录/审批提示/配额提示。
+- 管线：`TerminalPTYTransport`（即 `AirTTYTerminalAttachment`）→ 唯一 `TerminalOutputCoalescer`（带背压）→ 解析线程 → `TerminalStateGuard`；插件化活动/标题/目录/审批提示/配额提示；`TerminalCheckpointStore`（P2-00 §6.2）。
 - `TerminalActivityStateMachine` 下沉此处；`TerminalAppearanceStore`（字体/主题/scrollback 默认 10,000 上限 100,000）；`TerminalSplitTree` 跨平台模型。
 - 只建新实现 + 单测（coalescer 背压、分屏树、活动迟滞），本任务不迁移调用方。
 
 ### P2-03 · 解析移出主线程（agy，SwiftTerm 分叉）
-- 范围：`Packages/SwiftTerm/**`。每会话串行解析队列执行 `Terminal.feed`；把已有 committed-viewport 扩展为跨线程不可变快照；主线程只做输入/选择/绘制提交；语义行号槽与屏幕探测在解析队列节流运行。
-- 单测：并发 feed 与快照一致性、DEC 2026 同步输出门控。更新 `Packages/SwiftTerm/UPSTREAM.md` 记录分叉改动。
+- 范围：`Packages/SwiftTerm/**`。按 P2-00 §5.1、§5.3、§6.1：每会话解析线程分片执行 `Terminal.feed`（每片 ≤ 2 ms 或 64 KiB）；`TerminalStateGuard` 短锁；`TerminalRenderSource.copyFrame` 只拷贝脏行（`BufferLine.contentGeneration`）；DEC 2026 门控在拷贝端；`Terminal.serializeState/restoreState`；删除 committed-viewport 机制。
+- 单测：并发 feed 与渲染拷贝一致性、持锁时长上限、DEC 2026 门控、存档往返（主屏/备用屏/模式/scrollback）。更新 `Packages/SwiftTerm/UPSTREAM.md` 记录分叉改动。
 
 ### P2-04 · 共享行模型 + Metal（agy）
-- 从 `MacTerminalView`/`AppleTerminalView`/`MetalTerminalRenderer` 抽出平台无关 `TerminalRowModel`（行缓存 LRU、连字、程序化 Box/Block 字形、搜索高亮、选择）与 `MetalTerminalRenderer`（iOS 可用 MTKView）；`TerminalDisplayScheduler` 跨平台（CADisplayLink）。
+- 从 `MacTerminalView`/`AppleTerminalView`/`MetalTerminalRenderer` 抽出平台无关 `TerminalRowModel`（行缓存 LRU、连字、程序化 Box/Block 字形、搜索高亮、选择）与 `MetalTerminalRenderer`；每窗口一个渲染线程，`CAMetalLayer` + `CAMetalDisplayLink`，不再用 MTKView；自适应刷新率（P2-00 §9.2）；删除 macOS CoreGraphics 路径与 Metal 开关。
 - macOS 视图改用共享实现，行为不变（现有终端测试全过）。
 
 ### P2-05 · macOS 会话迁移（agy）
 - `SSHTerminalSession`、`LocalPTYSession` 改建在 `TerminalSessionCore` 上；本机会话经 netd（P2-01）。
 - 删除：`LocalPTYProcessTransport.swift`、`LocalPTYMasterIO.swift`、`LocalPTYSession` 中 fork/exec/读写、SwiftTerm `LocalProcess` 在 App 中的使用、`SSHTerminalSession+Appearance.swift` 与 `LocalPTYSession.swift:148-275` 的重复外观逻辑、上述被删测试（已迁 Go）。
-- App 启动时列出 netd 存活会话并可重附着（UI 入口在现有工作台，无新页面）。
+- App 启动时按 P2-00 §6.3 恢复：先显示存档画面，再列出 netd 存活会话按偏移续接（UI 入口在现有工作台，无新页面）。
 - DoD：`git grep -w` 为 0：`LocalPTYMasterIO`、`LocalPTYProcessTransport`；`test-all.sh` 全绿。
 
 ### P2-06 · iOS 终端（agy）
-- 新 `MobileTerminalView` 基于 MTKView + 共享 RowModel；`MobileTerminalSessionController` 建在 `TerminalSessionCore` 上；分屏用 `TerminalSplitTree`；活动状态用共享状态机。
+- 新 `MobileTerminalView` 基于共享渲染线程 + RowModel；重开 App 按 P2-00 §6.3 恢复；`MobileTerminalSessionController` 建在 `TerminalSessionCore` 上；分屏用 `TerminalSplitTree`；活动状态用共享状态机。
 - 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、CoreGraphics `draw(_:)` 路径、`TerminalSplitWorkspaceView` 独立模型、`+BridgeAndPreview.swift:243-350` 重复迟滞、`PersistentPTYSessionStore`、`MobileTerminalView.feed` 的 `yDisp` 保存/恢复、硬编码 5,000 scrollback。
 - 保留并接入：`MobileTerminalView+ScrollPhysics.swift` 手势物理。
 
@@ -151,6 +151,7 @@ CLI 实测参数见 `phase-0-evidence/cli-help/`（agy 1.5.26、opencode 1.18.15
 - 会话 = 在某 Location 的 PTY（阶段 1/2 的 `/v1/conn` 与 netd PTY）中按 Adapter 启动；headless 输出经 Adapter 解析为 AgentEvent。EventBus 以 SSE 推送会话事件、审批、配额（替代轮询）。`PrepareSession`/`SelectTier` 实际被调用，否则删除。
 
 ### P3-03 · 远端 Agent（Claude）
+- **远端会话托管程序（P2-00 U4，用户 2026-12-12 裁定并入本卡）**：远端 shell 挂在远端托管程序上，SSH 断线、Mac 睡眠、iPhone App 被杀都不丢会话；作为 `ptyhost.Handle` 的一种接入（P2-00 §8.3），按主机可关闭。
 - 有 netd 的远端：经 Mesh 调远端 SessionManager。零安装远端：sshcore 远端 PTY 启动 + `ReverseHookTunnel`（`-R`）把 hooks 回到本机 Broker。端到端测试（Docker sshd 即可）。
 
 ### P3-04 · 唯一审批链到手机（Claude）

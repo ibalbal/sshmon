@@ -61,3 +61,4 @@
 | 2026-12-12 | Claude（P1-06 阶段二审查） | `ConnectionEventStore` `reconnectingSince` | 客户端在收到 `reconnecting` 时盖时间戳；SSE 快照重放会重置为当前时间，徽标的重连等待秒数归零。Go 状态事件不含时间戳，只影响显示。冒烟时观察是否明显。 | P2-08（原 P1-07，随验收推迟） |
 | 2026-12-12 | Claude（P1-06 设计，用户裁定） | `WorkbenchNodeTier`（Autopilot、Worktree 中的字段）、`WorkspaceNodeTier` 及其 SQLite 列 | 按主机名猜的层级标签。所在的半成品模块会在 P4-00 整体删除，或在 P4 重新设计，因此 P1-06 不再改接真实路由，随所在模块一起删除。工作台节点行的 `.local` 后缀判断仍在 P1-06 删除。 | P4-00 |
 | 2026-12-12 | Claude（P1-06 阶段一审查） | Windows 客户端中的 `MeshLinkType`（24 处） | Q52 之后，netd 的对端状态和端口转发状态改为输出 `route`，Windows 客户端仍在解码旧的 `linkType`。不在阶段 1（macOS 和 iOS）范围内。 | 做 Windows 客户端时 |
+| 2026-12-12 | Claude（P2-00 设计，用户裁定） | 终端输入（SSHCore/Mesh 远端会话） | 高延迟（蜂窝网络、跨国）时打字要等一个 RTT 才上屏。做 mosh 风格的本地预测回显：先画出预测字符，服务器确认后校正；密码输入（回显关闭）与全屏程序中自动关闭。独立功能，单独立卡。 | 阶段 3 之后单独立卡 |

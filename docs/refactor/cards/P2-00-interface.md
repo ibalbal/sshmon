@@ -1,0 +1,434 @@
+# P2-00 · 终端层接口契约（作者：Claude；状态：**核心选择已裁定（用户 2026-12-12），待执行方疑问后冻结**）
+
+本卡是阶段 2 的**唯一契约**。P2-01～P2-08 只依赖本卡与 P1-00（连接层，已冻结）。字段、路由、协议语义的变更只能由 Claude 修改本卡。本卡与 PLAN.md 阶段 2 冲突时以本卡为准（主要是 MTKView 改为 CAMetalLayer、视口快照改为渲染线程短锁拷贝）。
+
+依据：PLAN.md 阶段 2；TASKS.md 阶段 2 硬指标（本机 `cat` 50 MiB 主线程最大阻塞 ≤ 100 ms，基线 13,241 ms；吞吐 ≥ 基线 3.42 MiB/s；10 万行滚动无漂移；5 会话内存 ≤ 基线；App 强退重启后会话全部可重附着），以及本卡 §9 新增的跟手指标。
+
+---
+
+## 0. 裁定（用户 2026-12-12，全部按 Claude 建议）
+
+| # | 问题 | 裁定 | 理由 |
+| --- | --- | --- | --- |
+| T1/U2 | 线程模型 | **三线程**：每会话一个**解析线程**分片写终端状态（每片 ≤ 2 ms 或 64 KiB）；每个窗口一个**渲染线程**（`CAMetalLayer` + `CAMetalDisplayLink`），每帧在短锁内拷贝可见行，锁外绘制；**主线程**只处理输入与界面。 | 输出再多，滚动和界面动画也不卡；滚动不经解析线程往返；SwiftUI 忙时终端不掉帧。 |
+| T2 | netd 托管远端 SSHCore PTY | **是**。`ptyhost` 托管所有引擎的 PTY（本机、OpenSSH、SSHCore），App 退出等于 detach。 | 默认引擎 SSHCore 现在 detach 即关闭，达不到「强退后全部可重附着」。P2-01 范围相应扩大。 |
+| T3 | 包结构 | `SSHMonCore` 依赖本地 `Packages/SwiftTerm`。 | 只有一个目标，iOS 与 macOS 共用。 |
+| T4 | macOS CoreGraphics 路径 | **删除**，连同「Metal 渲染」开关；两端只用 Metal。 | 不留新旧并存。 |
+| T5 | iOS 被杀后的重附着 | 阶段 2 只承诺对端 Mac 托管的会话（`Engine=netd`）；直连 SSH 会话在 U4 完成前随 App 结束，但借助 U1 仍会显示上次画面，并提供「重新连接」。 | iOS 进程内的 Go 随 App 结束。 |
+| U1 | 重开 App 时的恢复 | **客户端终端存档 + 按偏移续接**（§6）：重开时先瞬间显示上次的画面与全部 scrollback，再从存档偏移续接 netd 缓冲。回放缓冲只作兜底。 | 不闪、不乱码，备用屏幕等模式不丢；不需要在 Go 里另写解析器。 |
+| U3 | 跟手指标 | P2-08 新增按键到上屏延迟与自适应刷新率（§9）。 | 用户最直接的感受原来没有指标。 |
+| U4 | 断网、睡眠、iPhone 被杀后远端会话不丢 | 远端会话托管程序**并入 P3-03**（与远端 netd 是同一个组件）。阶段 2 只要求 `ptyhost.Handle` 与引擎无关，给它留好位置（§8.3）。 | 不新增卡。 |
+| U5 | 高延迟预测回显（mosh 风格） | 记入 BACKLOG，阶段 3 之后单独立卡。 | 独立功能，涉及密码输入与全屏程序的例外，不放进阶段 2。 |
+
+> 命名：沿用 PLAN 与 TASKS 已写明的类型名（`TerminalSessionCore`、`TerminalSplitTree` 等），不加 `AirTTY` 前缀，与现有 `SSHMonCore/Terminal` 一致。
+
+---
+
+## 1. 分层与线程
+
+```
+ConnectionService.openPTY ──► AirTTYTerminalAttachment（P1 Q46，唯一的重连/续接循环）
+                                   │ conforms to TerminalPTYTransport（§2）
+                                   ▼
+TerminalSessionCore（§3，SSHMonCore/Terminal）
+   ├─ TerminalOutputCoalescer（唯一，有界，背压）
+   ├─ 解析线程（每会话一个串行队列）
+   │     ├─ 持 TerminalStateGuard 锁，分片执行 Terminal.feed
+   │     ├─ 插件（§4）在两片之间运行
+   │     └─ 存档写出（§6）在两片之间序列化
+   └─ TerminalSessionState（主线程可观察，节流到每帧最多一次）
+
+TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的 Terminal
+   ▲ 短锁拷贝可见行                     ▲ 短锁：滚动、选择（主线程）
+   │
+渲染线程（每窗口一个，CAMetalDisplayLink）
+   TerminalRowModel ─► MetalTerminalRenderer ─► 每个窗格一个 CAMetalLayer
+平台视图（Mac 视图后继 / MobileTerminalView）：只负责输入、手势、焦点、无障碍
+```
+
+规则：
+1. 字节只有一条路：transport → coalescer → 解析线程。任何视图不得直接调用 `Terminal.feed`。
+2. **只有** `TerminalStateGuard` 能访问 `Terminal`、`Buffer`、`BufferLine`。每次持锁的上限：解析一片 ≤ 2 ms；渲染拷贝 ≤ 0.5 ms（只拷贝脏行）；主线程的滚动或选择 ≤ 0.5 ms。超过上限的操作（搜索、大范围取文本、存档序列化）一律在解析线程两片之间执行，以异步结果返回。
+3. 从 transport 到解析器的在途字节上限 2 MiB（coalescer 高水位）。超过时停止从 `events` 取数据，背压经 `PTYHandle.output`（有界 256 块，P1 Q17）传到 socket，**不丢数据**。
+4. 渲染线程不碰 SwiftUI 或 UIKit/AppKit 视图树；与主线程只交换不可变值（尺寸、外观版本、子行像素偏移）。
+
+---
+
+## 2. `TerminalPTYTransport`（SSHMonCore/Terminal）
+
+PLAN 里的「PTYTransport」**不再写新实现**，这里只定义 `TerminalSessionCore` 需要的最小协议。生产实现只有已存在的 `AirTTYTerminalAttachment`，测试替身 `FakeTerminalPTYTransport` 放在 SSHMonTestSupport。
+
+```swift
+public protocol TerminalPTYTransport: AnyObject, Sendable {
+    var events: AsyncStream<AirTTYTerminalEvent> { get }   // attached / output / input / daemonRestarting / reconnectFailed / ended
+    func start() async
+    func write(_ data: Data) async
+    func writeImmediately(_ data: Data, forSessionID sessionID: String) async throws -> Bool
+    func resize(_ size: TerminalSize) async
+    func reconnectNow() async
+    func detach() async        // 会话保留在托管方
+    func close() async         // 结束会话
+}
+extension AirTTYTerminalAttachment: TerminalPTYTransport {}
+```
+
+`AirTTYTerminalAttachment` 的构造参数增加两项，都透传到 ticket（§8.1）：
+- `labels: [String: String]`：App 重启后据此把托管会话对回标签页和分屏位置。
+- `resume: AirTTYPTYResume?`：从存档续接（§6）。
+
+`AirTTYTerminalAttachedInfo` 增加 `replayFrom: UInt64`，即 netd 实际开始回放的偏移（§8.1）。
+
+---
+
+## 3. `TerminalSessionCore` 公共 API（SSHMonCore/Terminal）
+
+```swift
+@MainActor @Observable
+public final class TerminalSessionCore: Identifiable {
+    public nonisolated let id: UUID                       // 客户端会话 ID：分屏叶子、标签页、存档文件都用它
+    public init(
+        id: UUID = UUID(),
+        transport: any TerminalPTYTransport,
+        appearance: TerminalAppearanceStore,
+        checkpoints: TerminalCheckpointStore,
+        restoring checkpoint: TerminalCheckpoint? = nil,  // §6：先恢复画面，再启动 transport
+        plugins: [any TerminalSessionPlugin] = TerminalSessionPlugins.standard,
+        initialSize: TerminalSize
+    )
+
+    // 生命周期
+    public func start()
+    public func reconnectNow()
+    public func detach() async                            // 关闭标签页但保留会话；写出最终存档
+    public func close() async                             // 结束会话；删除存档
+
+    // 状态（SwiftUI 观察）
+    public private(set) var state: TerminalSessionState
+
+    // 渲染线程入口（nonisolated；只供 MetalTerminalRenderer 使用）
+    public nonisolated var renderSource: TerminalRenderSource { get }
+
+    // 输入：编码（Kitty 键盘、应用光标键、bracketed paste）按当前终端模式完成
+    public func send(_ input: TerminalInput)
+    public func paste(_ text: String)                     // 是否需要确认由 UI 决定；这里只做按模式编码
+    public func resize(_ size: TerminalSize)
+
+    // 视口与选择：主线程短锁直接改，下一帧即生效
+    public func scroll(_ request: TerminalScrollRequest)  // .lines(Int) / .pages(Int) / .toBottom / .toLine(Int)
+    public func select(_ request: TerminalSelectionRequest)
+
+    // 重操作：在解析线程两片之间执行
+    public func selectedText() async -> String?
+    public func search(_ query: TerminalSearchQuery?) async -> TerminalSearchSummary   // nil 表示清除；高亮由渲染线程读取
+    public func screenText(range: TerminalTextRange) async -> String                   // 文本快照、复制、无障碍
+}
+
+public struct TerminalSessionState: Sendable, Equatable {
+    public var link: Link                      // .restored(checkpointDate:) / .connecting / .attached(AirTTYTerminalAttachedInfo)
+                                               // / .reconnecting(attempt:retryIn:) / .daemonRestarting / .ended(exitCode:error:)
+    public var restoreGap: Bool                // §6.3：存档与 netd 缓冲之间有缺口时为 true，UI 显示一次提示
+    public var title: String                   // TitleResolver
+    public var workingDirectory: String?       // DirectoryTracker
+    public var activity: TerminalActivity      // ActivityDetector（迟滞之后的结果）
+    public var approvalHint: TerminalApprovalHint?   // 屏幕识别，只在没有 hooks 时作提示
+    public var quotaHint: TerminalQuotaHint?
+    public var bellCount: UInt64
+    public var scroll: TerminalScrollState     // §5.3；「回到最新」的唯一依据
+    public var pendingInputBytes: Int          // P1 Q40：重连期间排队的输入
+}
+```
+
+约束：
+- 重连期间的输入排队（上限 64 KiB），以及「续上同一会话才补发，否则丢弃并提示」的规则（P1 Q40），只在这里实现一次。
+- 不含外观、菜单、焦点。迁移后，`SSHTerminalSession`、`LocalPTYSession`、`MobileTerminalSessionController` 只是平台外壳，各持有一个 `TerminalSessionCore`。
+
+---
+
+## 4. 插件协议
+
+插件在**解析线程**的两片之间运行，可以只读当前屏幕（此时已持锁），不得访问主线程状态。每个插件只写 `TerminalSessionState` 的一个字段，一个字段也只由一个插件写。
+
+```swift
+public protocol TerminalSessionPlugin: Sendable {
+    associatedtype Output: Sendable & Equatable
+    var stateKey: WritableKeyPath<TerminalSessionState, Output> { get }
+    mutating func handle(_ signal: TerminalSignal, screen: TerminalScreenReader, now: ContinuousClock.Instant) -> Output?
+    var screenProbeInterval: Duration? { get }   // 需要定时读屏的插件设置；统一节流，最多 4 Hz
+}
+
+public enum TerminalSignal: Sendable {
+    case outputBatch(byteCount: Int)
+    case title(String)                        // OSC 0/2
+    case workingDirectory(URL)                // OSC 7
+    case semanticMark(TerminalSemanticMark)   // OSC 133 A/B/C/D(exit)
+    case alternateScreen(Bool)
+    case synchronizedOutput(Bool)             // DEC 2026
+    case bell
+    case userInput(TerminalInputKind)         // 回车、Ctrl-C 等，用于活动判定
+    case link(AirTTYTerminalEvent)
+    case probeTick
+}
+```
+
+标准插件（`TerminalSessionPlugins.standard`），都由现有代码下沉而来：
+
+| 插件 | 来源（迁移后删除） | 写入 |
+| --- | --- | --- |
+| `ActivityDetector` | `TerminalActivityStateMachine(+Signals)`；`TerminalScreenActivityProbe`（App 与 SSHMonCore 各一份）；`TerminalActivityHysteresis`；iOS `+BridgeAndPreview.swift:243-350` | `activity` |
+| `TitleResolver` | `TerminalTitleResolver(+Conversation)` | `title` |
+| `DirectoryTracker` | `TerminalDirectoryTracker` | `workingDirectory` |
+| `ApprovalHint` | `TerminalApprovalRegistry` 中识别屏幕的部分 | `approvalHint` |
+| `QuotaHint` | 现有的屏幕配额识别 | `quotaHint` |
+
+阶段 3 的 hooks 才是 Agent 状态的权威来源。届时 `ApprovalHint` 和 `QuotaHint` 只在会话没有 hooks 时生效；阶段 2 不加 hooks 分支。
+
+---
+
+## 5. 终端状态访问、渲染与滚动（SwiftTerm 分叉）
+
+### 5.1 `TerminalStateGuard` 与渲染拷贝（`Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/`）
+
+```swift
+public final class TerminalStateGuard: Sendable {
+    public init(terminal: Terminal)
+    public func withLock<R>(_ body: (Terminal) throws -> R) rethrows -> R   // 遵守 §1 规则 2 的时长上限
+}
+
+// 渲染线程每帧调用：持锁只拷贝变化过的行，返回渲染线程私有的帧
+public struct TerminalRenderSource: Sendable {
+    public func copyFrame(into frame: inout TerminalRenderFrame) -> Bool   // 没有变化时返回 false，本帧跳过绘制
+}
+
+public struct TerminalRenderFrame {            // 渲染线程私有，跨帧复用
+    public var cols: Int
+    public var rows: Int
+    public var lines: [TerminalFrameLine]      // 可见行 + 上下各 1 行余量（像素级平滑滚动）
+    public var firstLineAbsoluteIndex: Int
+    public var cursor: TerminalFrameCursor?
+    public var modes: TerminalFrameModes       // altScreen、reverseVideo、cursorStyle、光标闪烁
+    public var scroll: TerminalScrollState
+    public var selection: TerminalSelectionRange?
+    public var searchHighlights: [TerminalHighlightRange]   // 只含与可见行相交的部分
+    public var dirtyLines: IndexSet
+}
+
+public struct TerminalFrameLine {
+    public var identity: UInt64                // 行内容一变就换新值；TerminalRowModel 行缓存 LRU 的键
+    public var cells: [CharData]
+    public var graphemes: [Int: String]        // 组合字符簇（cell 下标 → 文本）
+    public var isWrapped: Bool
+    public var semanticMark: TerminalSemanticMark?
+}
+```
+
+- `BufferLine` 增加单调递增的 `contentGeneration`，渲染拷贝只拷贝 `contentGeneration` 变化过的行。
+- **DEC 2026 门控在拷贝端**：同步输出进行时，`copyFrame` 返回 false；结束或超时（150 ms，沿用分叉现值）后再拷贝一次。
+- 删除：`AppleTerminalView` 与 `MacTerminalView` 中的 `CommittedViewportSnapshot`、`captureCommittedViewport`、`shouldHoldCommittedViewport`。
+
+### 5.2 共享渲染（P2-04）
+- `TerminalRowModel`：输入 `TerminalRenderFrame`，输出 GPU 字形实例；负责行缓存 LRU（键为 `identity` 加外观版本）、连字、程序化 Box/Block 字形、搜索高亮、选择。平台无关，运行在渲染线程。
+- `MetalTerminalRenderer`：macOS 与 iOS 共用，每个窗格一个 `CAMetalLayer`，由所在窗口的渲染线程用 `CAMetalDisplayLink`（macOS 14+、iOS 17+）驱动。**不再使用 `MTKView`**。
+- `TerminalDisplayScheduler` 改为渲染线程上的帧调度器，自适应刷新率见 §9.2。
+- 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、iOS `draw(_:)` 的 CoreGraphics 路径、macOS CoreGraphics 路径、`setMetalRendererEnabled`、`toggleMetalRenderer`、`applyMetalRendererPreference`（T4）。
+
+### 5.3 滚动（三端统一）
+```swift
+public struct TerminalScrollState: Sendable, Equatable {
+    public let topLine: Int              // yDisp
+    public let bottomLine: Int           // yBase（最新一屏的顶行）
+    public let isUserScrolling: Bool     // 引擎 userScrolling
+    public let unseenLinesBelow: Int     // 滚离底部后新增的行数；> 0 时显示「回到最新」
+    public let scrollbackLimit: Int
+}
+```
+- 视口位置**只由引擎**持有。用户滚离底部后，新输出不移动视口。缓冲区已满、旧行被裁掉时，`topLine` 同步减去裁掉的行数，视口内容不漂移。
+- 像素级子行偏移只存在于平台视图（手势物理，`MobileTerminalView+ScrollPhysics.swift` 保留），每跨过一整行才调用 `scroll(.lines(n))`；偏移值作为不可变值交给渲染线程。
+- 删除：iOS `MobileTerminalView.feed` 保存与恢复 `yDisp`（`MobileTerminalView.swift:296-304`），以及 iOS 硬编码的 5,000 行 scrollback。
+
+---
+
+## 6. 终端存档与瞬间恢复（U1）
+
+### 6.1 存档内容与格式
+```swift
+public struct TerminalCheckpoint: Sendable {
+    public static let formatVersion: UInt16 = 1  // 版本不符直接丢弃，不做迁移（尚无正式用户）
+    public let sessionID: UUID                   // TerminalSessionCore.id
+    public let ptySessionID: String?             // 托管会话才有
+    public let streamOffset: UInt64              // 该存档对应的 PTY 输出累计偏移（P1 Q21 的 resumeOffset 口径）
+    public let cols: Int, rows: Int
+    public let state: Data                       // SwiftTerm 序列化：主屏与备用屏、scrollback、光标、模式、字符集、制表位、标题栈
+    public let title: String
+    public let workingDirectory: String?
+    public let savedAt: Date
+}
+```
+- 序列化格式由 SwiftTerm 分叉提供：`Terminal.serializeState() -> Data` 与 `Terminal.restoreState(_:) throws`。行内属性按游程编码，整体用 LZFSE 压缩。单个会话不超过 32 MiB，超出时从最旧的 scrollback 开始截掉。
+- 序列化必须在解析线程两片之间完成，保证存档与 `streamOffset` 一致。压缩和写盘在后台队列进行。
+
+### 6.2 `TerminalCheckpointStore`（SSHMonCore/Terminal）
+```swift
+public actor TerminalCheckpointStore {
+    public init(directory: URL)                    // App 容器内 Application Support/AirTTY/terminal-checkpoints/
+    public func save(_ checkpoint: TerminalCheckpoint) async throws   // 原子替换写入
+    public func load(sessionID: UUID) async -> TerminalCheckpoint?
+    public func all() async -> [TerminalCheckpoint]
+    public func remove(sessionID: UUID) async
+}
+```
+- **写入时机**：输出停止 2 s 后；持续有输出时每 30 s 一次；detach、App 进入后台、App 退出时各一次（尽力而为）。
+- **安全**：存档可能含敏感输出。iOS 使用 `NSFileProtectionCompleteUntilFirstUserAuthentication`，两端都设置 `isExcludedFromBackup`。会话 `close()`、标签页关闭、托管会话被确认结束时立即删除存档。
+
+### 6.3 重开 App 的流程（P2-05 / P2-06 实现）
+1. 读取全部存档，并调用 `ptySessions.list()`（§8.2）。
+2. 对每份存档，先用 `restoring:` 建立 `TerminalSessionCore`。画面和 scrollback **立即显示**，状态为 `.restored`。
+3. 托管会话仍在：`resume = {ptySessionId, resumeOffset: streamOffset}` 续接。
+   - `replayFrom == streamOffset`：无缝续上。
+   - `replayFrom > streamOffset`（中间有一段超出了 netd 缓冲）：保留已恢复的画面，从 `replayFrom` 接着输出，`restoreGap = true`，UI 提示一次「部分输出已超出缓冲」。
+4. 托管会话已不存在，或者是非托管会话（例如 iOS 直连）：保留画面，状态为 `.ended`，提供「重新连接」（新开会话，不是补发）。
+5. netd 有托管会话但没有对应存档：按 `labels` 建立标签页，从 `baseOffset` 回放兜底。
+6. 续接完成后，netd 会让全屏程序重画（§8.1）。
+
+---
+
+## 7. `TerminalSplitTree` 与 `TerminalAppearanceStore`（SSHMonCore/Terminal）
+
+```swift
+public struct TerminalSplitTree: Sendable, Equatable, Codable {
+    public indirect enum Node: Sendable, Equatable, Codable {
+        case leaf(UUID)                                                     // TerminalSessionCore.id
+        case split(id: UUID, axis: Axis, first: Node, second: Node, ratio: Double)   // ratio 限定在 0.1…0.9
+    }
+    public enum Axis: String, Sendable, Codable { case horizontal, vertical }
+    public enum Direction: Sendable { case left, right, up, down }
+    public private(set) var root: Node?
+    public private(set) var focused: UUID?
+
+    public mutating func split(_ leaf: UUID, axis: Axis, inserting new: UUID, before: Bool = false)
+    public mutating func remove(_ leaf: UUID)                  // 焦点移到兄弟节点
+    public mutating func setRatio(_ ratio: Double, split: UUID)
+    public mutating func equalize()
+    public mutating func focus(_ leaf: UUID)
+    public func neighbor(of leaf: UUID, _ direction: Direction) -> UUID?   // 按几何位置找，不按树的顺序
+    public var leaves: [UUID] { get }                          // 阅读顺序
+    public static let maxLeaves = 8                            // iPhone 由平台层限制为 2
+}
+```
+- 取代 macOS 的 `SplitNode` / `LayoutNode`（`TerminalSplitNode.swift`）和 iOS `TerminalSplitWorkspaceView` 的独立模型。叶子只存 ID，不持有会话对象。
+- 分屏树随窗口状态保存，重开 App 时与 §6.3 的存档一起恢复布局。
+
+```swift
+@MainActor @Observable
+public final class TerminalAppearanceStore {
+    public init(defaults: UserDefaults = .standard)
+    public var fontFamily: String
+    public var fontSize: Double                  // 全局值；单个会话的临时缩放由平台层持有
+    public var lineHeightMultiplier: Double
+    public var themeIDLight: String
+    public var themeIDDark: String
+    public var ligaturesEnabled: Bool
+    public var cursorStyle: TerminalCursorStyle
+    public var visualBell: Bool
+    public var osc52Policy: TerminalOSC52Policy
+    public var scrollbackLines: Int              // 默认 10,000，限定在 1,000…100,000
+    public var version: UInt64 { get }           // 任一字段变化就递增；作为 RowModel 缓存键的一部分
+}
+```
+- 取代 `SSHTerminalSession+Appearance.swift` 与 `LocalPTYSession.swift:148-275` 中的外观逻辑。旧的 UserDefaults 键直接删除，不做迁移。
+- `PersistentSessionMode` 与 shell 集成自动注入属于连接或主机设置，不放进这里。
+
+---
+
+## 8. netd 托管 PTY：列表、续接、结束（Go，P2-01）
+
+### 8.1 ticket 扩展（`POST /v1/conn/ticket`，`kind=pty`）
+`pty` 选项增加 `labels`：
+```json
+{ "cols": 120, "rows": 40, "term": "xterm-256color",
+  "resume": { "ptySessionId": "…", "resumeOffset": 1048576 },
+  "labels": { "airtty.client": "mac", "airtty.sessionId": "<TerminalSessionCore.id>", "airtty.serverId": "…", "airtty.title": "…" } }
+```
+- `labels` 只在新建会话时生效。最多 16 个，键 ≤ 64 字节，值 ≤ 256 字节；超出返回 `invalidRequest`。netd 原样保存，不解释含义。
+- `resumeOffset` 小于缓冲起点时，从缓冲起点回放。`session` 控制帧（P1 Q21）增加 `replayFrom`，即实际回放起点。客户端据此判断有没有缺口（§6.3），并从这里累计 offset。
+- 续接完成后，netd 让全屏程序重画：本机与 OpenSSH 向前台进程组发一次 SIGWINCH，SSHCore 发一次 window-change。
+
+### 8.2 新增路由
+| 方法 路由 | 请求 | 响应 | 取代 |
+| --- | --- | --- | --- |
+| `GET /v1/conn/pty-sessions` | query：`peerNodeId`（可选；为空表示本机 netd） | `{sessions: [PTYSessionInfo]}` | `GET /v1/agent/local-pty`；iOS `PersistentPTYSessionStore` |
+| `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query：`peerNodeId`（可选） | 204；会话不存在返回 `sessionNotFound` | `DELETE /v1/agent/local-pty/{id}` |
+
+```go
+type PTYSessionInfo struct {
+    PTYSessionID    string            `json:"ptySessionId"`
+    Route           proto.RouteInfo   `json:"route"`          // local / direct / jump / …，含 engine
+    ServerID        string            `json:"serverId,omitempty"`
+    Labels          map[string]string `json:"labels,omitempty"`
+    Cols            uint16            `json:"cols"`
+    Rows            uint16            `json:"rows"`
+    BaseOffset      uint64            `json:"baseOffset"`
+    CurrentOffset   uint64            `json:"currentOffset"`
+    AttachmentCount int               `json:"attachmentCount"`
+    Exited          bool              `json:"exited"`
+    ExitCode        *int              `json:"exitCode,omitempty"`
+    CreatedAt       time.Time         `json:"createdAt"`
+    DetachedAt      *time.Time        `json:"detachedAt,omitempty"`
+}
+```
+- `peerNodeId` 非空时，netd 通过 `PEER_PTY_CTRL` 向对端查询，只返回本账号可见的会话。授权拒绝沿用 P1 Q36 的 `policyDenied` 与 `denyReason`。
+- iOS 与 MAS 经 cbridge 提供同名能力。iOS 没有本机托管 PTY，本机列表固定为空（T5）。
+- 已退出的会话保留到被列出一次之后，或者 10 分钟后回收，让 App 能显示「已结束（退出码 n）」。
+- 回放缓冲默认 4 MiB，可经 ticket 的 `ringCapacityBytes` 调到 16 MiB 上限。日常恢复依赖 §6 的存档，缓冲只需覆盖 App 离开期间的输出。
+- Swift：`ConnectionService` 增加 `var ptySessions: any PTYSessionService { get }`，提供 `list(peerNodeID: String?) async throws -> [AirTTYPTYSessionInfo]` 和 `terminate(ptySessionID: String, peerNodeID: String?) async throws`。
+
+### 8.3 托管范围（T2）与为远端托管预留的位置（U4）
+- `ptyhost.Handle` 增加 SSHCore 实现，负责 channel 读写、window-change、退出码。SSHCore 断线后的流内重连在 Handle 内部完成。换成新 shell 时，ptyhost 向所有附着方发控制帧 `{"type":"shellReplaced"}`，客户端按 P1 Q40 丢弃排队的输入并提示用户；终端画面保留，不清屏。
+- 删除 `connsvc/stream_pty.go` 的 `sshPTYBridge`，以及 detach 等同 close 的分支。`streamHandler` 的 PTY 分支统一为 `streamHostedPTY`；对端 `Engine=netd` 的会话本来就由对端托管，不在此列。
+- **为 U4 预留**：`ptyhost.Handle` 不得依赖具体引擎，环形缓冲与偏移计数只在 `ptyhost` 里实现。P3-03 的远端托管程序作为另一种 Handle 接入：它在远端托管 shell，经 SSH exec 通道使用本卡同一套 PTY 帧协议。阶段 2 不实现它。
+- `/v1/agent/local-pty` 的 POST（带 command、env 的 Agent 启动）去留由阶段 3 的 SessionManager 决定。阶段 2 只删除 GET 与 DELETE，调用方迁到 §8.2。
+
+### 8.4 Golden
+新增目录 `mesh/conn/testdata/contract/p2/`，文件如下：
+- `ticket.pty.labels.request.json`
+- `pty-sessions.list.response.json`
+- `pty-sessions.list.peer.response.json`
+- `pty-sessions.delete.error.json`
+- `pty.control.session.replay.json`
+- `pty.control.shellReplaced.json`
+
+Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.md 补上对应章节。
+
+---
+
+## 9. 验收指标增补（U3，写入 P2-08）
+
+### 9.1 跟手
+- **按键到上屏延迟**：从按键事件进入 App，到该字符所在帧被呈现（`CAMetalDisplayLink` 的 presentation 时间戳）。本机会话 P95 ≤ 1 帧（120 Hz 下约 8.3 ms），P99 ≤ 2 帧。远端会话扣除 RTT 后同一标准。**在 50 MiB `cat` 进行的同时测一遍**，指标不变。
+- **重开恢复**：App 冷启动到上次画面出现（含 scrollback）≤ 300 ms（5 个会话，各 1 万行）；续接完成前不显示空白屏。
+- **滚动**：`cat` 50 MiB 进行时滚动历史，渲染线程最差 1 秒窗口 ≥ 110 fps（macOS ProMotion）/ ≥ 55 fps（iPhone）。
+
+### 9.2 自适应刷新率
+- 有输出、在滚动、在做动画时，`preferredFrameRateRange` 请求 120 Hz；最近 500 ms 没有变化就暂停 display link，有新内容时再恢复（光标闪烁按 2 Hz 单独唤醒）。
+- 证据：Instruments 的 Display/Core Animation 轨迹截图，空闲时的帧数接近 0。
+
+---
+
+## 10. 删除清单（阶段结束时 `git grep -w` 为 0）
+
+`LocalPTYMasterIO`、`LocalPTYProcessTransport`、`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、`PersistentPTYSessionStore`、`PersistentPTYSessionRecord`、`CommittedViewportSnapshot`、`captureCommittedViewport`、`shouldHoldCommittedViewport`、`SplitNode`（App 内）、`sshPTYBridge`、`setMetalRendererEnabled`、`toggleMetalRenderer`、App 中对 SwiftTerm `LocalProcess` / `LocalProcessTerminalView` 的引用、App 内的 `TerminalScreenActivityProbe` 与 `TerminalActivityStateMachine`（下沉后删除），以及终端渲染中的 `MTKView`。
+
+## 11. 卡与本契约的对应
+
+| 卡 | 实现本契约的 | 备注 |
+| --- | --- | --- |
+| P2-01（Go） | §8 全部、T2 | 范围比 TASKS 原写法大：增加 SSHCore 托管、`pty-sessions` 路由、`replayFrom`、续接后让全屏程序重画 |
+| P2-02 | §2、§3、§4、§6.2、§7 | 只建新实现与单测，不迁移调用方 |
+| P2-03 | §5.1、§5.3、§6.1、T1 | `TerminalStateGuard`、分片解析、渲染拷贝、DEC 2026 门控、状态序列化与恢复 |
+| P2-04 | §5.2、§9.2、T4 | 渲染线程、`CAMetalLayer` + `CAMetalDisplayLink`、RowModel |
+| P2-05 / P2-06 | §6.3 恢复流程，迁移调用方，执行 §10 删除清单 | |
+| P2-07 | `TerminalScrollState.unseenLinesBelow` 驱动的「回到最新」 | 先出原型 |
+| P2-08 | 原硬指标 + §9 | 含推迟过来的 P1-07 那 12 个场景 |
+| P3-03 | §8.3 的远端托管程序（U4） | 不新增卡 |
+
+## 12. 冻结条件
+执行 P2-01、P2-02、P2-03 的代理各自在 result 中提出疑问，Claude 回复并写入本卡「执行方疑问裁定」一节后，状态改为「已冻结」。
