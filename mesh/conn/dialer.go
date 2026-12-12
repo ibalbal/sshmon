@@ -184,7 +184,7 @@ func (d *NetDialer) dialPlanStep(ctx context.Context, target Target, step RouteS
 }
 
 func meshHopRoute(c net.Conn, peerID string, service PeerService) RouteInfo {
-	info := RouteInfo{Kind: meshKindOf(c), Via: []string{peerID}}
+	info := RouteInfo{Kind: proto.RouteMeshDirect, Via: []string{peerID}}
 	if source, ok := c.(interface {
 		ObserveMeshRoute() (proto.RouteInfo, <-chan struct{})
 	}); ok {
@@ -221,14 +221,6 @@ func normalizePort(p int) int {
 		return 22
 	}
 	return p
-}
-
-// meshKindOf reads the Mesh link type a stream reports (direct UDP path or relay).
-func meshKindOf(c net.Conn) proto.RouteKind {
-	if lt, ok := c.(interface{ MeshLinkType() string }); ok && strings.EqualFold(lt.MeshLinkType(), string(proto.LinkRelay)) {
-		return proto.RouteMeshRelay
-	}
-	return proto.RouteMeshDirect
 }
 
 // refineKind keeps the planner's classification except where the dial

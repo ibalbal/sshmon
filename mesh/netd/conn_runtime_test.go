@@ -1,9 +1,9 @@
 package netd
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
-	"reflect"
 	"testing"
 	"time"
 
@@ -76,13 +76,13 @@ func TestPeerRouteStateClassificationAndCapabilities(t *testing.T) {
 		},
 	}
 	d.activeConns["peer-active-wan"] = &peerConnEntry{
-		linkType:   proto.LinkDirect,
+		linkType:   linkDirect,
 		pathTier:   2,
 		remoteUDP:  wanAddr,
 		remoteAddr: wanAddr.String(),
 	}
 	d.activeConns["peer-active-lan-tier0"] = &peerConnEntry{
-		linkType:   proto.LinkDirect,
+		linkType:   linkDirect,
 		pathTier:   0,
 		remoteUDP:  lanAddr,
 		remoteAddr: lanAddr.String(),
@@ -156,101 +156,67 @@ func TestPeerRouteStateClassificationAndCapabilities(t *testing.T) {
 }
 
 func TestPeerRouteInfoValidationAndDisconnectedNil(t *testing.T) {
-	ms := &MagicSock{
-		homeRelayID:    "fra-1",
-		peerRelayHints: map[string]string{"peer-relay": "us-west"},
-		peers:          make(map[string]*peerDirectState),
-	}
+	const peerID = "peer"
+	openedAt := time.Date(2026, 12, 12, 2, 0, 0, 0, time.UTC)
+	measuredAt := openedAt.Add(time.Second)
+	addr := &net.UDPAddr{IP: net.ParseIP("192.168.10.8"), Port: 41829}
+	ms := &MagicSock{peers: map[string]*peerDirectState{
+		peerID: {
+			lastRTTAddr: addr, lastRTTAt: measuredAt,
+			rttNano: int64(400 * time.Microsecond), // a positive sub-ms RTT rounds to 1ms
+		},
+	}}
 	ms.boundIfIdx4.Store(-1)
 	ms.boundIfIdx6.Store(-1)
-
-	wanAddr := &net.UDPAddr{IP: net.ParseIP("203.0.113.5"), Port: 41829}
-	lanAddr := &net.UDPAddr{IP: net.ParseIP("192.168.10.8"), Port: 41829}
-	ms.peers["peer-direct"] = &peerDirectState{
-		bestAddr: wanAddr,
-		lastPong: time.Now(),
-		rttNano:  int64(400 * time.Microsecond), // sub-ms positive RTT rounds to 1ms
-	}
-	ms.peers["peer-relay"] = &peerDirectState{
-		bestAddr: wanAddr,
-		lastPong: time.Now(),
-		rttNano:  int64(5 * time.Millisecond), // must not leak onto LinkRelay RouteInfo
-	}
-
 	d := &Daemon{
-		magicsock:   ms,
-		activeConns: make(map[string]*peerConnEntry),
-		peerMeta: map[string]*peerRuntimeMeta{
-			"peer-relay": {linkType: proto.LinkRelay, rttMillis: 42},
-			"peer-down":  {linkType: proto.LinkDisconnected, rttMillis: -5},
+		magicsock: ms,
+		peers:     map[string]proto.NodeInfo{peerID: {ID: peerID}},
+		activeConns: map[string]*peerConnEntry{
+			peerID: {linkType: linkDirect, remoteAddr: addr.String(), remoteUDP: addr, observedAt: openedAt},
 		},
-		peers: map[string]proto.NodeInfo{
-			"peer-lan": {
-				ID:        "peer-lan",
-				Endpoints: []proto.CandidateEndpoint{{Addr: lanAddr.String(), Kind: "lan"}},
-			},
-			"peer-direct": {ID: "peer-direct"},
-			"peer-relay":  {ID: "peer-relay"},
-			"peer-down":   {ID: "peer-down"},
-		},
+		peerMeta: map[string]*peerRuntimeMeta{peerID: {
+			linkType: linkRelay, remoteAddr: "198.51.100.20:41829", lastError: "previous error",
+		}},
 	}
-	d.activeConns["peer-lan"] = &peerConnEntry{
-		linkType:   proto.LinkDirect,
-		pathTier:   0,
-		remoteUDP:  lanAddr,
-		remoteAddr: lanAddr.String(),
+	status := d.GetPeerStatus(peerID)
+	route := status.Route
+	if route == nil || route.Validate() != nil || route.Kind != proto.RouteLAN ||
+		route.Engine != proto.EngineNetd || route.PeerService != proto.PeerServicePeer ||
+		len(route.Via) != 0 || route.RTTms != 1 || !route.ObservedAt.Equal(measuredAt) ||
+		route.BypassTUN || route.Interface != "" || status.RemoteAddr != addr.String() || status.LastError != "previous error" {
+		t.Fatalf("unexpected LAN status: %+v, route: %+v", status, route)
 	}
-	d.activeConns["peer-direct"] = &peerConnEntry{
-		linkType:   proto.LinkDirect,
-		pathTier:   2,
-		remoteUDP:  wanAddr,
-		remoteAddr: wanAddr.String(),
+	forward := (&managedLocalForward{peerNodeID: peerID}).status(d)
+	if forward.Route == nil || forward.Route.Kind != route.Kind || !forward.Route.ObservedAt.Equal(route.ObservedAt) {
+		t.Fatalf("local forward reported a different peer route: %+v", forward)
 	}
 
-	if got := d.PeerRouteInfo("peer-down", ""); got != nil {
-		t.Fatalf("expected nil RouteInfo when disconnected, got %+v", got)
-	}
-	if got := d.PeerRouteInfo("peer-down", proto.LinkDisconnected); got != nil {
-		t.Fatalf("expected nil RouteInfo for LinkDisconnected fallback, got %+v", got)
-	}
-
-	lanInfo := d.PeerRouteInfo("peer-lan", "")
-	if lanInfo == nil || lanInfo.Validate() != nil || lanInfo.Kind != proto.RouteLAN ||
-		lanInfo.Engine != proto.EngineNetd || lanInfo.PeerService != proto.PeerServicePeer ||
-		!reflect.DeepEqual(lanInfo.Via, []string{"peer-lan"}) || lanInfo.RTTms != -1 ||
-		lanInfo.BypassTUN || lanInfo.Interface != "" {
-		t.Fatalf("unexpected LAN RouteInfo: %+v", lanInfo)
+	const relayAddr = "198.51.100.20:41829"
+	d.activeConns[peerID] = &peerConnEntry{linkType: linkRelay, remoteAddr: relayAddr, observedAt: openedAt}
+	d.peerMeta[peerID].rttLink, d.peerMeta[peerID].rttAddr = linkRelay, relayAddr
+	d.peerMeta[peerID].rttMillis, d.peerMeta[peerID].rttUpdatedAt = 42, measuredAt
+	relay := d.GetPeerStatus(peerID).Route
+	if relay == nil || relay.Validate() != nil || relay.Kind != proto.RouteMeshRelay ||
+		len(relay.Via) != 0 || relay.RTTms != 42 || !relay.ObservedAt.Equal(measuredAt) {
+		t.Fatalf("unexpected relay route: %+v", relay)
 	}
 
-	directInfo := d.PeerRouteInfo("peer-direct", "")
-	if directInfo == nil || directInfo.Validate() != nil || directInfo.Kind != proto.RouteMeshDirect || directInfo.RTTms != 1 {
-		t.Fatalf("unexpected direct RouteInfo: %+v", directInfo)
+	delete(d.activeConns, peerID)
+	disconnected := d.GetPeerStatus(peerID)
+	if disconnected.Route != nil || disconnected.RemoteAddr != relayAddr || disconnected.LastError != "previous error" {
+		t.Fatalf("expected route nil and diagnostic fields retained, got %+v", disconnected)
 	}
-
-	relayInfo := d.PeerRouteInfo("peer-relay", "")
-	if relayInfo == nil || relayInfo.Validate() != nil || relayInfo.Kind != proto.RouteMeshRelay ||
-		!reflect.DeepEqual(relayInfo.Via, []string{"us-west", "peer-relay"}) || relayInfo.RTTms != 42 {
-		t.Fatalf("unexpected relay RouteInfo: %+v", relayInfo)
-	}
-
-	// nil Daemon fallback produces minimal valid RouteInfo (and nil when disconnected).
-	var nilDaemon *Daemon
-	if got := nilDaemon.PeerRouteInfo("peer-x", proto.LinkDisconnected); got != nil {
-		t.Fatalf("expected nil from nil daemon disconnected, got %+v", got)
-	}
-	minInfo := nilDaemon.PeerRouteInfo("peer-x", proto.LinkRelay)
-	if minInfo == nil || minInfo.Validate() != nil || minInfo.Kind != proto.RouteMeshRelay ||
-		minInfo.Engine != proto.EngineNetd || minInfo.PeerService != proto.PeerServicePeer || minInfo.RTTms != -1 {
-		t.Fatalf("unexpected minimal RouteInfo: %+v", minInfo)
-	}
-
-	// Truthful BypassTUN / Interface binding check using an actual local interface index.
-	if ifaces, err := net.Interfaces(); err == nil && len(ifaces) > 0 {
-		ifi := ifaces[0]
-		ms.boundIfIdx4.Store(int64(ifi.Index))
-		boundInfo := d.PeerRouteInfo("peer-direct", "")
-		if boundInfo == nil || !boundInfo.BypassTUN || boundInfo.Interface != ifi.Name {
-			t.Fatalf("expected BypassTUN=true Interface=%q, got %+v", ifi.Name, boundInfo)
+	for _, value := range []any{disconnected, (&managedLocalForward{peerNodeID: peerID}).status(d)} {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if string(fields["route"]) != "null" || fields["linkType"] != nil || fields["rttMillis"] != nil || fields["rttUpdatedAt"] != nil {
+			t.Fatalf("expected only a null route, got %s", raw)
 		}
 	}
 }

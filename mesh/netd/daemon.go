@@ -36,7 +36,8 @@ import (
 
 type peerConnEntry struct {
 	conn          quic.Connection
-	linkType      proto.LinkType
+	linkType      peerLinkType
+	observedAt    time.Time
 	remoteAddr    string
 	remoteUDP     *net.UDPAddr // canonical direct UDP target (nil for LinkRelay)
 	pathTier      int          // 0 = LAN/local, 1 = global IPv6, 2 = WAN IPv4, 3 = relay/unknown
@@ -51,7 +52,7 @@ func (e *peerConnEntry) canUpgradeToBetterDirect() bool {
 	if e == nil {
 		return false
 	}
-	return e.linkType == proto.LinkRelay || e.pathTier > 0 || e.usesAux
+	return e.linkType == linkRelay || e.pathTier > 0 || e.usesAux
 }
 
 func (e *peerConnEntry) acquire() bool {
@@ -107,20 +108,6 @@ type trackedStream struct {
 	entry     *peerConnEntry
 	peerGrant peerGrantRef
 	relOnce   sync.Once
-}
-
-// LinkType returns the exact transport LinkType of the QUIC connection carrying this stream.
-func (ts *trackedStream) LinkType() proto.LinkType {
-	if ts == nil {
-		return proto.LinkDisconnected
-	}
-	if ts.resumable != nil {
-		return ts.resumable.LinkType()
-	}
-	if ts.entry == nil {
-		return proto.LinkDisconnected
-	}
-	return ts.entry.linkType
 }
 
 // RemoteAddr returns the remote endpoint address of the QUIC connection carrying this stream.
@@ -217,9 +204,11 @@ func (ts *trackedStream) CancelWrite(code quic.StreamErrorCode) {
 }
 
 type peerRuntimeMeta struct {
-	linkType     proto.LinkType
+	linkType     peerLinkType
 	rttMillis    int64
 	rttUpdatedAt time.Time
+	rttLink      peerLinkType
+	rttAddr      string
 	remoteAddr   string
 	lastError    string
 	lastPunch    time.Time
@@ -273,6 +262,7 @@ type Daemon struct {
 
 	connMu            sync.Mutex
 	activeConns       map[string]*peerConnEntry
+	incomingConns     map[string][]*peerConnEntry
 	dialLocks         map[string]*sync.Mutex
 	upgradingPeers    map[string]*directUpgradeFlight
 	directUpgradeSubs map[string][]chan struct{}
@@ -1207,23 +1197,6 @@ func (d *Daemon) acceptQUICLoop() {
 	}
 }
 
-func (d *Daemon) serveInboundConn(conn quic.Connection) {
-	linkType := connLinkType(conn)
-	callerPub, _ := ExtractConnPeerPublicKey(conn.ConnectionState().TLS)
-	if peer, ok := d.findAnyKnownPeerByPubKey(callerPub); ok {
-		d.updatePeerLinkMeta(peer.ID, linkType, displayRemoteAddr(conn.RemoteAddr()), -1, "")
-	}
-
-	for {
-		stream, err := conn.AcceptStream(d.ctx)
-		if err != nil {
-			return
-		}
-		// A stream's authorization result cannot close the shared connection.
-		go d.handleInboundStream(stream, callerPub, linkType)
-	}
-}
-
 const (
 	syncDirectUpgradeTimeout = 2000 * time.Millisecond
 	bgDirectUpgradeTimeout   = 4 * time.Second
@@ -1382,7 +1355,7 @@ func (d *Daemon) closeActiveConns() {
 func (d *Daemon) reacquireAfterSyncUpgrade(peerID string, fallback *peerConnEntry) *peerConnEntry {
 	d.connMu.Lock()
 	defer d.connMu.Unlock()
-	if cur := d.activeConns[peerID]; cur != nil && cur != fallback && cur.linkType == proto.LinkDirect && cur.acquire() {
+	if cur := d.activeConns[peerID]; cur != nil && cur != fallback && cur.linkType == linkDirect && cur.acquire() {
 		return cur
 	}
 	if fallback != nil && fallback.acquire() {
@@ -1395,7 +1368,7 @@ func (d *Daemon) reacquireAfterSyncUpgrade(peerID string, fallback *peerConnEntr
 }
 
 func (d *Daemon) resolveAcquiredConn(ctx context.Context, peer proto.NodeInfo, cur *peerConnEntry, policy streamDialPolicy) *peerConnEntry {
-	if cur.linkType == proto.LinkDirect {
+	if cur.linkType == linkDirect {
 		// If MagicSock already verified a strictly better direct path (e.g., LAN Tier-0 over WAN Tier-2,
 		// or primary socket over Birthday aux), upgrade before non-migratable streams or in background.
 		if directAddr, _, _, usesAux, ok := d.magicsock.VerifiedUDPPath(peer.ID, directPathFreshDuration); ok && shouldUpgradeExistingConn(cur, directAddr, usesAux) {
@@ -1410,7 +1383,7 @@ func (d *Daemon) resolveAcquiredConn(ctx context.Context, peer proto.NodeInfo, c
 		}
 		return cur
 	}
-	if cur.linkType != proto.LinkRelay {
+	if cur.linkType != linkRelay {
 		return cur
 	}
 	if !policy.preferDirect {
@@ -1506,12 +1479,12 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 	}
 
 	// Step 1: If we already have a verified direct UDP address (lastPong < 35s), dial QUIC directly!
-	if directAddr, rtt, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
+	if directAddr, _, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
 		directCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		conn, retainedAux, remoteUDP, derr := d.dialQUICWithAux(directCtx, peer.ID, directAddr, expectedPub)
 		cancel()
 		if derr == nil {
-			entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, remoteUDP.String(), remoteUDP, retainedAux, rtt)
+			entry := d.installActiveConn(peer.ID, conn, linkDirect, remoteUDP.String(), remoteUDP, retainedAux)
 			if entry.acquire() {
 				return entry, nil
 			}
@@ -1541,8 +1514,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 			conn, retainedAux, remoteUDP, derr := d.dialQUICWithAux(directCtx, peer.ID, fastAddr, expectedPub)
 			cancelDirect()
 			if derr == nil {
-				_, rtt, _ := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration)
-				entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, remoteUDP.String(), remoteUDP, retainedAux, rtt)
+				entry := d.installActiveConn(peer.ID, conn, linkDirect, remoteUDP.String(), remoteUDP, retainedAux)
 				if entry.acquire() {
 					return entry, nil
 				}
@@ -1558,12 +1530,12 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 		for relayAttempt := 0; relayAttempt < 2; relayAttempt++ {
 			if relayAttempt == 1 {
 				// Before second relay attempt, check if direct UDP punch succeeded in the meantime!
-				if directAddr, rtt, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
+				if directAddr, _, ok := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration); ok {
 					directCtx, cancelDirect := context.WithTimeout(ctx, 2500*time.Millisecond)
 					conn, retainedAux, remoteUDP, derr := d.dialQUICWithAux(directCtx, peer.ID, directAddr, expectedPub)
 					cancelDirect()
 					if derr == nil {
-						entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, remoteUDP.String(), remoteUDP, retainedAux, rtt)
+						entry := d.installActiveConn(peer.ID, conn, linkDirect, remoteUDP.String(), remoteUDP, retainedAux)
 						if entry.acquire() {
 							return entry, nil
 						}
@@ -1582,7 +1554,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 			rConn, rerr := d.dialQUIC(relayCtx, peer.ID, relayDst, expectedPub)
 			cancel()
 			if rerr == nil {
-				entry := d.installActiveConn(peer.ID, rConn, proto.LinkRelay, relayDst.String(), nil, nil, -1)
+				entry := d.installActiveConn(peer.ID, rConn, linkRelay, relayDst.String(), nil, nil)
 				// Watch for direct P2P upgrade in background: if the initial punch burst races with
 				// signaling/NAT opening, fire one follow-up punch after 3.5s before relying on recovery loop.
 				go func(p proto.NodeInfo) {
@@ -1596,7 +1568,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 					if d.ctx.Err() != nil {
 						return
 					}
-					if lt, _ := d.ActivePeerLink(p.ID); lt != proto.LinkRelay {
+					if lt, _ := d.activePeerLink(p.ID); lt != linkRelay {
 						return
 					}
 					d.stateMu.RLock()
@@ -1677,8 +1649,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 		conn, retainedAux, remoteUDP, derr := d.dialQUICWithAux(dialCtx, peer.ID, cand, expectedPub)
 		cancelDial()
 		if derr == nil {
-			_, rtt, _ := d.magicsock.VerifiedUDPAddr(peer.ID, directPathFreshDuration)
-			entry := d.installActiveConn(peer.ID, conn, proto.LinkDirect, remoteUDP.String(), remoteUDP, retainedAux, rtt)
+			entry := d.installActiveConn(peer.ID, conn, linkDirect, remoteUDP.String(), remoteUDP, retainedAux)
 			if !entry.acquire() {
 				return nil, errors.New("connection closed immediately after dial")
 			}
@@ -1695,7 +1666,7 @@ func (d *Daemon) getOrDialPeer(ctx context.Context, peer proto.NodeInfo, policy 
 		rConn, rerr := d.dialQUIC(relayCtx, peer.ID, relayDst, expectedPub)
 		cancel()
 		if rerr == nil {
-			entry := d.installActiveConn(peer.ID, rConn, proto.LinkRelay, relayDst.String(), nil, nil, -1)
+			entry := d.installActiveConn(peer.ID, rConn, linkRelay, relayDst.String(), nil, nil)
 			if entry.acquire() {
 				return entry, nil
 			}
@@ -1797,10 +1768,10 @@ func shouldUpgradeExistingConn(cur *peerConnEntry, targetAddr *net.UDPAddr, targ
 	if cur == nil || targetAddr == nil || cur.conn.Context().Err() != nil || cur.draining.Load() {
 		return false
 	}
-	if cur.linkType == proto.LinkRelay {
+	if cur.linkType == linkRelay {
 		return true
 	}
-	if cur.linkType != proto.LinkDirect {
+	if cur.linkType != linkDirect {
 		return false
 	}
 	newTier := pathTierForUDPAddr(targetAddr)
@@ -1843,8 +1814,8 @@ func (d *Daemon) subscribeConnUpgrade(peerID string, currentEntry *peerConnEntry
 	d.connMu.Lock()
 	cur := d.activeConns[peerID]
 	alreadyBetter := false
-	if cur != nil && cur != currentEntry && cur.linkType == proto.LinkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load() {
-		if currentEntry == nil || currentEntry.linkType != proto.LinkDirect {
+	if cur != nil && cur != currentEntry && cur.linkType == linkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load() {
+		if currentEntry == nil || currentEntry.linkType != linkDirect {
 			alreadyBetter = true
 		} else if cur.pathTier < currentEntry.pathTier {
 			alreadyBetter = true
@@ -1863,12 +1834,12 @@ func (d *Daemon) subscribeConnUpgrade(peerID string, currentEntry *peerConnEntry
 	return ch, d.makeUnsubDirectUpgrade(peerID, ch)
 }
 
-// SubscribePeerLinkUpgrade registers a one-shot channel closed as soon as peerID upgrades to a
+// subscribePeerLinkUpgrade registers a one-shot channel closed as soon as peerID upgrades to a
 // better LinkDirect connection than (currentLink, currentRemoteAddr).
-func (d *Daemon) SubscribePeerLinkUpgrade(peerID string, currentLink proto.LinkType, currentRemoteAddr string) (<-chan struct{}, func()) {
+func (d *Daemon) subscribePeerLinkUpgrade(peerID string, currentLink peerLinkType, currentRemoteAddr string) (<-chan struct{}, func()) {
 	ch := make(chan struct{})
 	curTier := 3
-	if currentLink == proto.LinkDirect {
+	if currentLink == linkDirect {
 		if ua, err := net.ResolveUDPAddr("udp", currentRemoteAddr); err == nil && ua != nil {
 			curTier = pathTierForUDPAddr(ua)
 		} else {
@@ -1879,8 +1850,8 @@ func (d *Daemon) SubscribePeerLinkUpgrade(peerID string, currentLink proto.LinkT
 	d.connMu.Lock()
 	cur := d.activeConns[peerID]
 	alreadyBetter := false
-	if cur != nil && cur.linkType == proto.LinkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load() {
-		if currentLink != proto.LinkDirect {
+	if cur != nil && cur.linkType == linkDirect && cur.conn.Context().Err() == nil && !cur.draining.Load() {
+		if currentLink != linkDirect {
 			alreadyBetter = true
 		} else if cur.pathTier < curTier {
 			alreadyBetter = true
@@ -1899,14 +1870,14 @@ func (d *Daemon) SubscribePeerLinkUpgrade(peerID string, currentLink proto.LinkT
 	return ch, d.makeUnsubDirectUpgrade(peerID, ch)
 }
 
-func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType proto.LinkType, remoteAddr string, remoteUDP *net.UDPAddr, retainedAux *auxSocket, rtt time.Duration) *peerConnEntry {
-	if linkType == proto.LinkDirect && remoteUDP == nil && remoteAddr != "" {
+func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType peerLinkType, remoteAddr string, remoteUDP *net.UDPAddr, retainedAux *auxSocket) *peerConnEntry {
+	if linkType == linkDirect && remoteUDP == nil && remoteAddr != "" {
 		if ua, err := net.ResolveUDPAddr("udp", remoteAddr); err == nil && ua != nil {
 			remoteUDP = canonicalizeUDPAddr(ua)
 		}
 	}
 	tier := 3
-	if linkType == proto.LinkDirect {
+	if linkType == linkDirect {
 		tier = pathTierForUDPAddr(remoteUDP)
 	}
 	var onClose func()
@@ -1920,6 +1891,7 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	entry := &peerConnEntry{
 		conn:       conn,
 		linkType:   linkType,
+		observedAt: time.Now(),
 		remoteAddr: remoteAddr,
 		remoteUDP:  remoteUDP,
 		pathTier:   tier,
@@ -1933,13 +1905,13 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	old = d.activeConns[peerID]
 	oldLive := old != nil && old.conn.Context().Err() == nil && !old.draining.Load()
 	// Never downgrade an already healthy LinkDirect connection to LinkRelay or a worse direct tier!
-	if oldLive && old.linkType == proto.LinkDirect {
-		if linkType == proto.LinkRelay {
+	if oldLive && old.linkType == linkDirect {
+		if linkType == linkRelay {
 			d.connMu.Unlock()
 			entry.startDrain()
 			return old
 		}
-		if linkType == proto.LinkDirect && (old.pathTier < entry.pathTier || (old.pathTier == entry.pathTier && !old.usesAux && entry.usesAux)) {
+		if linkType == linkDirect && (old.pathTier < entry.pathTier || (old.pathTier == entry.pathTier && !old.usesAux && entry.usesAux)) {
 			d.connMu.Unlock()
 			entry.startDrain()
 			return old
@@ -1947,8 +1919,8 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	}
 
 	isUpgrade := false
-	if linkType == proto.LinkDirect {
-		if !oldLive || old.linkType != proto.LinkDirect {
+	if linkType == linkDirect {
+		if !oldLive || old.linkType != linkDirect {
 			isUpgrade = true
 		} else if entry.pathTier < old.pathTier {
 			isUpgrade = true
@@ -1959,6 +1931,9 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 
 	activeRouteChanged := !oldLive || old.linkType != linkType || old.remoteAddr != remoteAddr ||
 		old.pathTier != tier || old.usesAux != entry.usesAux
+	if !activeRouteChanged {
+		entry.observedAt = old.observedAt
+	}
 	d.activeConns[peerID] = entry
 	if isUpgrade {
 		notifySubs = d.directUpgradeSubs[peerID]
@@ -1966,10 +1941,19 @@ func (d *Daemon) installActiveConn(peerID string, conn quic.Connection, linkType
 	}
 	d.connMu.Unlock()
 
+	// Keep the timestamp and address of the actual sample together. The
+	// magicsock best path may have changed while QUIC was dialing.
+	var rtt time.Duration
+	var rttAt time.Time
+	if linkType == linkDirect && d.magicsock != nil {
+		if addr, sample, at := d.magicsock.LastDirectRTT(peerID); udpAddrEqual(addr, remoteUDP) {
+			rtt, rttAt = sample, at
+		}
+	}
 	d.updateState(func(tx *stateTx) {
 		tx.SetPeerLink(peerID, linkType, remoteAddr)
 		if rtt > 0 {
-			tx.SetPeerRTT(peerID, directRTTMillis(int64(rtt)), time.Now())
+			tx.SetPeerRTT(peerID, directRTTMillis(int64(rtt)), rttAt)
 		}
 		tx.SetPeerError(peerID, "")
 		// The transaction already invalidates both views when it changes
@@ -2106,8 +2090,7 @@ func (d *Daemon) runDirectUpgrade(peerID string, addr *net.UDPAddr, flight *dire
 		}
 		return
 	}
-	_, rtt, _ := d.magicsock.VerifiedUDPAddr(peerID, directPathFreshDuration)
-	d.installActiveConn(peerID, directConn, proto.LinkDirect, remoteUDP.String(), remoteUDP, retainedAux, rtt)
+	d.installActiveConn(peerID, directConn, linkDirect, remoteUDP.String(), remoteUDP, retainedAux)
 }
 
 func (d *Daemon) triggerHolePunchForUpgrade(peer proto.NodeInfo) {
@@ -2233,9 +2216,11 @@ func (d *Daemon) PingPeerWithOptions(ctx context.Context, peerID string, preferC
 		conflict := d.peerKeyConflict[peerID]
 		var metaRTT int64
 		var metaUpdatedAt time.Time
+		var metaRTTLink peerLinkType
+		var metaRTTAddr string
 		if meta, hasMeta := d.peerMeta[peerID]; hasMeta {
-			metaRTT = meta.rttMillis
-			metaUpdatedAt = meta.rttUpdatedAt
+			metaRTT, metaUpdatedAt = meta.rttMillis, meta.rttUpdatedAt
+			metaRTTLink, metaRTTAddr = meta.rttLink, meta.rttAddr
 		}
 		d.stateMu.RUnlock()
 		if !ok {
@@ -2251,7 +2236,7 @@ func (d *Daemon) PingPeerWithOptions(ctx context.Context, peerID string, preferC
 		d.connMu.Lock()
 		cur := d.activeConns[peerID]
 		curLive := cur != nil && cur.conn.Context().Err() == nil && !cur.draining.Load()
-		var curLink proto.LinkType
+		var curLink peerLinkType
 		var curRemoteUDP *net.UDPAddr
 		var curRemoteAddr string
 		if curLive {
@@ -2262,7 +2247,7 @@ func (d *Daemon) PingPeerWithOptions(ctx context.Context, peerID string, preferC
 		d.connMu.Unlock()
 
 		if curLive {
-			if curLink == proto.LinkDirect && d.magicsock != nil {
+			if curLink == linkDirect && d.magicsock != nil {
 				if addr, udpRTT, lastPong, _, hasUDP := d.magicsock.VerifiedUDPPath(peerID, maxAge); hasUDP && udpRTT > 0 && !lastPong.IsZero() && (curRemoteUDP == nil || udpAddrEqual(addr, curRemoteUDP)) {
 					ms := udpRTT.Milliseconds()
 					if ms == 0 {
@@ -2272,14 +2257,14 @@ func (d *Daemon) PingPeerWithOptions(ctx context.Context, peerID string, preferC
 					return d.GetPeerStatus(peerID), nil
 				}
 			}
-			if metaRTT > 0 && !metaUpdatedAt.IsZero() && time.Since(metaUpdatedAt) <= maxAge {
+			if metaRTT > 0 && metaRTTLink == curLink && metaRTTAddr == curRemoteAddr && time.Since(metaUpdatedAt) <= maxAge {
 				return d.GetPeerStatus(peerID), nil
 			}
 		}
 	}
 
 	t0 := time.Now()
-	stream, resp, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
+	stream, _, err := d.OpenPeerStream(ctx, peerID, proto.StreamOpenRequest{
 		Kind:       proto.StreamPingDiag,
 		ClientTime: t0.UnixNano(),
 	})
@@ -2292,11 +2277,7 @@ func (d *Daemon) PingPeerWithOptions(ctx context.Context, peerID string, preferC
 	if rtt == 0 {
 		rtt = 1
 	}
-	lt, ra := d.ActivePeerLink(peerID)
-	if lt == proto.LinkDisconnected && resp.LinkType != "" {
-		lt = resp.LinkType
-	}
-	d.updatePeerLinkMeta(peerID, lt, ra, rtt, "")
+	d.updatePeerLinkMeta(peerID, stream.entry.linkType, stream.entry.remoteAddr, rtt, "")
 	return d.GetPeerStatus(peerID), nil
 }
 
@@ -2545,7 +2526,7 @@ func (d *Daemon) runRelayRecoveryLoop() {
 			activeRelaySet := make(map[string]struct{})
 			d.connMu.Lock()
 			for pid, entry := range d.activeConns {
-				if entry != nil && entry.linkType == proto.LinkRelay && entry.conn.Context().Err() == nil && !entry.draining.Load() {
+				if entry != nil && entry.linkType == linkRelay && entry.conn.Context().Err() == nil && !entry.draining.Load() {
 					relayPeerIDs = append(relayPeerIDs, pid)
 					activeRelaySet[pid] = struct{}{}
 				}

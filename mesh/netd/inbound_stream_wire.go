@@ -19,18 +19,18 @@ const inboundDenialWriteTimeout = 250 * time.Millisecond
 
 type inboundPeerWire struct {
 	*BufferedStream
-	kind     proto.StreamKind
-	linkType proto.LinkType
-	mu       sync.Mutex
-	denying  atomic.Bool
-	denyOnce sync.Once
-	opened   bool
-	closed   bool
-	partial  bool
+	kind      proto.StreamKind
+	routeKind proto.RouteKind
+	mu        sync.Mutex
+	denying   atomic.Bool
+	denyOnce  sync.Once
+	opened    bool
+	closed    bool
+	partial   bool
 }
 
-func newInboundPeerStream(raw quic.Stream, kind proto.StreamKind, linkType proto.LinkType) *inboundPeerWire {
-	return &inboundPeerWire{BufferedStream: NewBufferedStream(raw), kind: kind, linkType: linkType}
+func newInboundPeerStream(raw quic.Stream, kind proto.StreamKind, routeKind proto.RouteKind) *inboundPeerWire {
+	return &inboundPeerWire{BufferedStream: NewBufferedStream(raw), kind: kind, routeKind: routeKind}
 }
 
 func (b *inboundPeerWire) Write(p []byte) (int, error) {
@@ -79,13 +79,13 @@ func (b *inboundPeerWire) respond(resp proto.StreamOpenResponse) error {
 	return err
 }
 
-func (b *inboundPeerWire) rejectOpen(err error, linkType proto.LinkType) {
+func (b *inboundPeerWire) rejectOpen(err error, routeKind proto.RouteKind) {
 	var denial proto.PeerDenial
 	if errors.As(err, &denial) {
 		b.deny(denial)
 		return
 	}
-	resp := proto.StreamOpenResponse{Error: err.Error(), LinkType: linkType}
+	resp := proto.StreamOpenResponse{Error: err.Error(), RouteKind: routeKind}
 	var protocolErr peerStreamProtocolError
 	if errors.As(err, &protocolErr) {
 		resp.ErrorCode = protocolErr.code
@@ -138,7 +138,7 @@ func (b *inboundPeerWire) SetWriteDeadline(deadline time.Time) error {
 func (b *inboundPeerWire) writeDenial(denial proto.PeerDenial) bool {
 	if !b.opened {
 		return frame.WriteJSONLine(b.Stream, proto.StreamOpenResponse{
-			LinkType: b.linkType, DenyReason: denial.DenyReason, DenyDetail: denial.DenyDetail,
+			RouteKind: b.routeKind, DenyReason: denial.DenyReason, DenyDetail: denial.DenyDetail,
 		}) == nil
 	}
 	if b.kind == proto.StreamPeerPTY {

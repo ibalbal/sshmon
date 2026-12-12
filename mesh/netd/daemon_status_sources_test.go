@@ -112,19 +112,19 @@ func TestDaemonStatusLocalForwardsPublishOnlyVisibleChanges(t *testing.T) {
 	}
 	expectStatusChanges(t, changes, 1)
 	fwd := m.forwards[started.ID]
-	m.setForwardLink(fwd, "", errors.New("peer unavailable"))
+	m.setForwardError(fwd, errors.New("peer unavailable"))
 	expectStatusChanges(t, changes, 2)
-	m.setForwardLink(fwd, "", errors.New("peer unavailable"))
+	m.setForwardError(fwd, errors.New("peer unavailable"))
 	expectStatusChanges(t, changes, 2)
-	m.setForwardLink(fwd, proto.LinkDirect, nil)
+	m.setForwardError(fwd, nil)
 	expectStatusChanges(t, changes, 3)
-	m.setForwardLink(fwd, proto.LinkDirect, nil)
+	m.setForwardError(fwd, nil)
 	expectStatusChanges(t, changes, 3)
 	if err := m.Stop(fwd.id, 0); err != nil {
 		t.Fatal(err)
 	}
 	expectStatusChanges(t, changes, 4)
-	m.setForwardLink(fwd, proto.LinkRelay, nil)
+	m.setForwardError(fwd, errors.New("forward stopped"))
 	m.CloseAll()
 	expectStatusChanges(t, changes, 4)
 }

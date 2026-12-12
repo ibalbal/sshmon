@@ -152,12 +152,12 @@ func TestPeerMonitorOffloadAndHotMigration(t *testing.T) {
 			}
 			client, server := net.Pipe()
 			_ = server.SetDeadline(time.Now().Add(5 * time.Second))
-			link := proto.LinkRelay
+			link := proto.RouteMeshRelay
 			if leg.Add(1) > 1 {
-				link = proto.LinkDirect
+				link = proto.RouteMeshDirect
 			}
 			peers <- server
-			return client, proto.StreamOpenResponse{OK: true, LinkType: link}, nil
+			return client, proto.StreamOpenResponse{OK: true, RouteKind: link}, nil
 		},
 		WatchPeerStreamUpgrade: func(string, io.ReadWriteCloser) (<-chan struct{}, func()) {
 			if leg.Load() == 1 {

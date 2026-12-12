@@ -282,11 +282,11 @@ func TestDirectHolePunchAndControlPermissions(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&pingStatus); err != nil {
 		t.Fatalf("decode ping status: %v", err)
 	}
-	if pingStatus.LinkType != proto.LinkDirect {
-		t.Fatalf("expected LinkDirect, got %s (lastError=%q)", pingStatus.LinkType, pingStatus.LastError)
+	if pingStatus.Route == nil || !isDirectMeshRoute(pingStatus.Route.Kind) {
+		t.Fatalf("expected direct Mesh path, got %+v (lastError=%q)", pingStatus.Route, pingStatus.LastError)
 	}
-	if pingStatus.RTTMillis <= 0 {
-		t.Fatalf("expected positive RTTMillis, got %d", pingStatus.RTTMillis)
+	if pingStatus.Route.RTTms <= 0 {
+		t.Fatalf("expected positive RTTMillis, got %d", pingStatus.Route.RTTms)
 	}
 
 	stResp, err := clientA.Get("http://unix/v1/status")
@@ -429,8 +429,8 @@ func TestRelayFallbackAndSeamlessDirectUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PingPeer over relay failed: %v", err)
 	}
-	if stRelay.LinkType != proto.LinkRelay {
-		t.Fatalf("expected initial LinkRelay, got %s", stRelay.LinkType)
+	if stRelay.Route == nil || stRelay.Route.Kind != proto.RouteMeshRelay {
+		t.Fatalf("expected initial Mesh relay, got %+v", stRelay.Route)
 	}
 	if relayedPackets.Load() == 0 {
 		t.Fatal("expected encrypted QUIC packets to traverse mock relay")
@@ -449,15 +449,15 @@ func TestRelayFallbackAndSeamlessDirectUpgrade(t *testing.T) {
 	deadline := time.Now().Add(4 * time.Second)
 	upgraded := false
 	for time.Now().Before(deadline) {
-		lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID())
-		if lt == proto.LinkDirect {
+		lt, _ := peerA.activePeerLink(peerB.SelfNodeID())
+		if lt == linkDirect {
 			upgraded = true
 			break
 		}
 		time.Sleep(40 * time.Millisecond)
 	}
 	if !upgraded {
-		lt, ra := peerA.ActivePeerLink(peerB.SelfNodeID())
+		lt, ra := peerA.activePeerLink(peerB.SelfNodeID())
 		t.Fatalf("expected automatic seamless upgrade from LinkRelay to LinkDirect, still %s (%s)", lt, ra)
 	}
 
@@ -465,8 +465,8 @@ func TestRelayFallbackAndSeamlessDirectUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PingPeer after direct upgrade failed: %v", err)
 	}
-	if stDirect.LinkType != proto.LinkDirect {
-		t.Fatalf("expected LinkDirect after upgrade, got %s", stDirect.LinkType)
+	if stDirect.Route == nil || !isDirectMeshRoute(stDirect.Route.Kind) {
+		t.Fatalf("expected direct Mesh path after upgrade, got %+v", stDirect.Route)
 	}
 }
 
@@ -505,7 +505,7 @@ func TestBirthdayParadoxAuxHolePunch(t *testing.T) {
 		t.Fatalf("Birthday-Paradox punch failed: %v", err)
 	}
 	st, err := peerA.PingPeer(ctx, peerB.SelfNodeID())
-	if err != nil || st.LinkType != proto.LinkDirect {
+	if err != nil || st.Route == nil || !isDirectMeshRoute(st.Route.Kind) {
 		t.Fatalf("expected LinkDirect after Birthday-Paradox punch, got st=%+v err=%v", st, err)
 	}
 }
@@ -1028,7 +1028,7 @@ func TestStreamSubnetTCPAndLoopbackProtection(t *testing.T) {
 		t.Fatalf("expected whitelisted target %s to succeed: %v", allowedTarget, err)
 	}
 	defer stream.Close()
-	assertMeshConnLinkType(t, stream, proto.LinkDirect)
+	assertMeshConnLinkType(t, stream, linkDirect)
 	payload := "hello-subnet-connector-over-quic\nsecond-line\n"
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = stream.SetDeadline(deadline)
@@ -1594,8 +1594,8 @@ func TestDirectHeadStartAvoidsPinningFirstStreamToRelay(t *testing.T) {
 	}
 	_ = stream.Close()
 
-	if resp.LinkType != proto.LinkDirect {
-		t.Fatalf("expected stream #1 to land on LinkDirect instead of Relay, got %s", resp.LinkType)
+	if !isDirectMeshRoute(resp.RouteKind) {
+		t.Fatalf("expected stream #1 to land on LinkDirect instead of Relay, got %s", resp.RouteKind)
 	}
 	if relayedPackets.Load() != 0 {
 		t.Fatalf("expected 0 relayed packets when direct LAN endpoint is reachable, got %d", relayedPackets.Load())
@@ -1660,8 +1660,8 @@ func TestNATTranslatedInboundPingTriggersReversePingAndDirectDial(t *testing.T) 
 	}
 	_ = stream.Close()
 
-	if resp.LinkType != proto.LinkDirect {
-		t.Fatalf("expected reverse-PING on NAT-translated source to land stream #1 on LinkDirect, got %s", resp.LinkType)
+	if !isDirectMeshRoute(resp.RouteKind) {
+		t.Fatalf("expected reverse-PING on NAT-translated source to land stream #1 on LinkDirect, got %s", resp.RouteKind)
 	}
 }
 
@@ -1718,8 +1718,8 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 		t.Fatalf("OpenPeerStream(PEER_METRICS) over relay failed: %v", err)
 	}
 	defer metricsStream.Close()
-	if metricsResp.LinkType != proto.LinkRelay {
-		t.Fatalf("expected initial PEER_METRICS stream on LinkRelay, got %s", metricsResp.LinkType)
+	if metricsResp.RouteKind != proto.RouteMeshRelay {
+		t.Fatalf("expected initial PEER_METRICS stream on LinkRelay, got %s", metricsResp.RouteKind)
 	}
 
 	// 2. Make a verified direct UDP path available while Peer A's activeConn to Peer B is STILL LinkRelay
@@ -1733,7 +1733,7 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	ps.rttNano = int64(time.Millisecond)
 	msA.peerMu.Unlock()
 
-	if lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID()); lt != proto.LinkRelay {
+	if lt, _ := peerA.activePeerLink(peerB.SelfNodeID()); lt != linkRelay {
 		t.Fatalf("precondition failed: expected ActivePeerLink to still be LinkRelay before PTY open, got %s", lt)
 	}
 
@@ -1753,10 +1753,10 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	}
 	defer ptyStream.Close()
 
-	if ptyResp.LinkType != proto.LinkDirect {
-		t.Fatalf("expected StreamPeerPTY to synchronously upgrade and open on LinkDirect, got %s", ptyResp.LinkType)
+	if !isDirectMeshRoute(ptyResp.RouteKind) {
+		t.Fatalf("expected StreamPeerPTY to synchronously upgrade and open on LinkDirect, got %s", ptyResp.RouteKind)
 	}
-	if lt, _ := peerA.ActivePeerLink(peerB.SelfNodeID()); lt != proto.LinkDirect {
+	if lt, _ := peerA.activePeerLink(peerB.SelfNodeID()); lt != linkDirect {
 		t.Fatalf("expected ActivePeerLink to be LinkDirect after synchronous PTY upgrade, got %s", lt)
 	}
 
@@ -1817,7 +1817,7 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	mStream2, mResp2, err := peerA2.OpenPeerStream(ctx, peerB2.SelfNodeID(), proto.StreamOpenRequest{
 		Kind: proto.StreamPeerMetrics,
 	})
-	if err != nil || mResp2.LinkType != proto.LinkRelay {
+	if err != nil || mResp2.RouteKind != proto.RouteMeshRelay {
 		t.Fatalf("expected initial LinkRelay on peerA2, got resp=%+v err=%v", mResp2, err)
 	}
 	defer mStream2.Close()
@@ -1848,8 +1848,8 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 		t.Fatalf("OpenPeerStream(PEER_PTY) punch-upgrade failed: %v", err)
 	}
 	_ = ptyStream2.Close()
-	if ptyResp2.LinkType != proto.LinkDirect {
-		t.Fatalf("expected punch-assisted StreamPeerPTY upgrade to land on LinkDirect, got %s", ptyResp2.LinkType)
+	if !isDirectMeshRoute(ptyResp2.RouteKind) {
+		t.Fatalf("expected punch-assisted StreamPeerPTY upgrade to land on LinkDirect, got %s", ptyResp2.RouteKind)
 	}
 }
 

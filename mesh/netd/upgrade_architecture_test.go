@@ -409,8 +409,8 @@ func TestResumableStreamBidirectionalStressAcrossRelayToDirectMigration(t *testi
 	if err != nil {
 		t.Fatalf("OpenPeerStream over Relay: %v", err)
 	}
-	if resp.LinkType != proto.LinkRelay {
-		t.Fatalf("expected initial LinkRelay, got %s", resp.LinkType)
+	if resp.RouteKind != proto.RouteMeshRelay {
+		t.Fatalf("expected initial LinkRelay, got %s", resp.RouteKind)
 	}
 	rcs := stream.resumable
 	if rcs == nil {

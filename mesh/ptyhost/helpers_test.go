@@ -36,7 +36,7 @@ func attachTestClient(
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		sess.AttachWithCaller(ctx, srv, caller, req, proto.LinkDirect, resumed)
+		sess.AttachWithCaller(ctx, srv, caller, req, proto.RouteMeshDirect, resumed)
 	}()
 	br := bufio.NewReader(cli)
 	var resp proto.StreamOpenResponse

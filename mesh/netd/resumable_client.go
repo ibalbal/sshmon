@@ -49,11 +49,10 @@ type ResumableClientStream struct {
 	writeWakeCh     chan struct{} // lazy broadcast channel; nil when no Write caller is blocked
 	txWakeCh        chan struct{} // cap-1 signal for single active runSingleLeg TX loop
 
-	activeLeg      *trackedStream
-	activeLinkType proto.LinkType
-	activeRemote   string
-	legStopFn      context.CancelFunc
-	routeChanged   chan struct{}
+	activeLeg    *trackedStream
+	activeRemote string
+	legStopFn    context.CancelFunc
+	routeChanged chan struct{}
 
 	closeOnce sync.Once
 	closedCh  chan struct{}
@@ -68,21 +67,17 @@ func newResumableClientStream(
 	initialResp proto.StreamOpenResponse,
 ) *ResumableClientStream {
 	cs := &ResumableClientStream{
-		daemon:         d,
-		peerID:         peerID,
-		sessionID:      req.SessionID,
-		baseReq:        req,
-		txRing:         newSlidingByteRing(resumableRingCapacity),
-		txWakeCh:       make(chan struct{}, 1),
-		activeLeg:      initialLeg,
-		activeLinkType: initialLeg.LinkType(),
-		activeRemote:   initialLeg.RemoteAddr(),
-		routeChanged:   make(chan struct{}),
-		closedCh:       make(chan struct{}),
-		doneCh:         make(chan struct{}),
-	}
-	if cs.activeLinkType == "" {
-		cs.activeLinkType = initialResp.LinkType
+		daemon:       d,
+		peerID:       peerID,
+		sessionID:    req.SessionID,
+		baseReq:      req,
+		txRing:       newSlidingByteRing(resumableRingCapacity),
+		txWakeCh:     make(chan struct{}, 1),
+		activeLeg:    initialLeg,
+		activeRemote: initialLeg.RemoteAddr(),
+		routeChanged: make(chan struct{}),
+		closedCh:     make(chan struct{}),
+		doneCh:       make(chan struct{}),
 	}
 	go cs.supervisorLoop(initialLeg, initialResp)
 	return cs
@@ -110,15 +105,6 @@ func (c *ResumableClientStream) wakeAllLocked() {
 	c.wakeReadLocked()
 	c.wakeWriteLocked()
 	c.signalTXWake()
-}
-
-func (c *ResumableClientStream) LinkType() proto.LinkType {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.localClosed {
-		return proto.LinkDisconnected
-	}
-	return c.activeLinkType
 }
 
 func (c *ResumableClientStream) RemoteAddr() string {
@@ -340,7 +326,6 @@ func (c *ResumableClientStream) supervisorLoop(initialLeg *trackedStream, initia
 			return
 		}
 		c.activeLeg = nextLeg
-		c.activeLinkType = nextLeg.LinkType()
 		c.activeRemote = nextLeg.RemoteAddr()
 		if c.routeChanged != nil {
 			close(c.routeChanged)

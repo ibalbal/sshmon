@@ -62,8 +62,8 @@ func readPeerPTYRejectedOpen(t *testing.T, d *Daemon, req proto.StreamOpenReques
 	defer client.Close()
 	defer remote.Close()
 	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
-	wire := newInboundPeerStream(&recordingCancelQUICStream{Conn: remote}, req.Kind, proto.LinkDirect)
-	go d.serveInboundPTY(context.Background(), wire, nil, req, nil, proto.LinkDirect)
+	wire := newInboundPeerStream(&recordingCancelQUICStream{Conn: remote}, req.Kind, proto.RouteMeshDirect)
+	go d.serveInboundPTY(context.Background(), wire, nil, req, nil, proto.RouteMeshDirect)
 	var resp proto.StreamOpenResponse
 	if err := frame.ReadJSONLine(bufio.NewReader(client), frame.MaxHeaderLine, &resp); err != nil {
 		t.Fatal(err)

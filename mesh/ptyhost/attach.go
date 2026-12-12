@@ -48,13 +48,13 @@ func (s *Session) Attach(
 	ctx context.Context,
 	bs io.ReadWriteCloser,
 	req proto.StreamOpenRequest,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 	resumed bool,
 ) {
 	s.AttachWithCaller(ctx, bs, Caller{
 		ClientInstanceID: strings.TrimSpace(req.ClientInstanceID),
 		DeviceName:       strings.TrimSpace(req.DeviceName),
-	}, req, linkType, resumed)
+	}, req, routeKind, resumed)
 }
 
 // AttachWithCaller serves one client attachment on bs until it detaches, the session closes, or
@@ -65,12 +65,12 @@ func (s *Session) AttachWithCaller(
 	bs io.ReadWriteCloser,
 	caller Caller,
 	req proto.StreamOpenRequest,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 	resumed bool,
 ) {
 	_, _ = s.AttachStream(ctx, bs, caller, req, resumed, AttachmentHooks{
 		Open: func(resp proto.StreamOpenResponse) error {
-			resp.LinkType = linkType
+			resp.RouteKind = routeKind
 			return frame.WriteJSONLine(bs, resp)
 		},
 	})

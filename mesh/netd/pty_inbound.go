@@ -50,11 +50,11 @@ func (d *Daemon) serveInboundPTY(
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	sessionID := ptyhost.SanitizeSessionID(req.SessionID)
 	if err := validateInboundPTYOpen(req, sessionID); err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 	caller := d.resolvePTYCallerIdentity(callerPub, req, ticketPayload)
@@ -68,7 +68,7 @@ func (d *Daemon) serveInboundPTY(
 		return
 	}
 	if err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 	if ctx.Err() != nil {
@@ -80,7 +80,7 @@ func (d *Daemon) serveInboundPTY(
 	}
 	_, _ = sess.AttachStream(ctx, bs, caller, req, resumed, ptyhost.AttachmentHooks{
 		Open: func(resp proto.StreamOpenResponse) error {
-			resp.LinkType = linkType
+			resp.RouteKind = routeKind
 			return bs.respond(resp)
 		},
 	})
@@ -143,7 +143,7 @@ func (d *Daemon) serveInboundPTYCtrl(
 	callerPub ed25519.PublicKey,
 	openReq proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	defer bs.Close()
 
@@ -155,7 +155,7 @@ func (d *Daemon) serveInboundPTYCtrl(
 		_ = bs.Close()
 		return
 	}
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 		return
 	}
 

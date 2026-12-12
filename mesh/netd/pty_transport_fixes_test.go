@@ -57,7 +57,7 @@ func TestResumableFullDuplexSmallWindowNoDeadlockAndCleanHalfClose(t *testing.T)
 
 	srvQS := newBlockingWriteQUICStream(c2sR, s2cW, 0)
 	cliQS := newBlockingWriteQUICStream(s2cR, c2sW, 0)
-	srvBS := newInboundPeerStream(srvQS, proto.StreamLocalPort, proto.LinkDirect)
+	srvBS := newInboundPeerStream(srvQS, proto.StreamLocalPort, proto.RouteMeshDirect)
 	cliBS := NewBufferedStream(cliQS)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -66,7 +66,7 @@ func TestResumableFullDuplexSmallWindowNoDeadlockAndCleanHalfClose(t *testing.T)
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		sess.serveAttachment(ctx, srvBS, 0, false, proto.LinkDirect)
+		sess.serveAttachment(ctx, srvBS, 0, false, proto.RouteMeshDirect)
 	}()
 
 	var openResp proto.StreamOpenResponse
@@ -319,7 +319,7 @@ func TestResumableSessionRXCtrlCNotBlockedByStalledTX(t *testing.T) {
 
 	// Block outbound Write once a 32 KiB ResumableFrameData frame starts writing (simulates stalled QUIC stream holding fw.mu).
 	qs := newBlockingWriteQUICStream(c2sR, s2cW, resumableMaxFrameChunk)
-	bs := newInboundPeerStream(qs, proto.StreamHostSSH, proto.LinkDirect)
+	bs := newInboundPeerStream(qs, proto.StreamHostSSH, proto.RouteMeshDirect)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -327,7 +327,7 @@ func TestResumableSessionRXCtrlCNotBlockedByStalledTX(t *testing.T) {
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		sess.serveAttachment(ctx, bs, 0, false, proto.LinkDirect)
+		sess.serveAttachment(ctx, bs, 0, false, proto.RouteMeshDirect)
 	}()
 
 	s2cBR := bufio.NewReader(s2cR)
@@ -455,14 +455,14 @@ func TestResumableSessionAckCoalescingDataPriorityAndWindowThreshold(t *testing.
 	defer s2cR.Close()
 
 	qs := newBlockingWriteQUICStream(c2sR, s2cW, 0)
-	bs := newInboundPeerStream(qs, proto.StreamHostSSH, proto.LinkDirect)
+	bs := newInboundPeerStream(qs, proto.StreamHostSSH, proto.RouteMeshDirect)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		sess.serveAttachment(ctx, bs, 0, false, proto.LinkDirect)
+		sess.serveAttachment(ctx, bs, 0, false, proto.RouteMeshDirect)
 	}()
 
 	s2cBR := bufio.NewReader(s2cR)

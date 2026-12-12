@@ -10,7 +10,7 @@ func (c *peerSubnetNetConn) ObserveMeshRoute() (proto.RouteInfo, <-chan struct{}
 	if entry == nil {
 		return proto.RouteInfo{}, changed
 	}
-	if route := c.daemon.peerRouteInfoForEntry(c.peerID, entry, entry.linkType); route != nil {
+	if route := c.daemon.peerRouteInfoForEntry(c.peerID, entry); route != nil {
 		return *route, changed
 	}
 	return proto.RouteInfo{}, changed
@@ -32,14 +32,14 @@ func (ts *trackedStream) routeTransport() (*peerConnEntry, <-chan struct{}) {
 	return c.activeLeg.entry, c.routeChanged
 }
 
-func (d *Daemon) peerRouteInfoForEntry(peerID string, entry *peerConnEntry, fallbackLink proto.LinkType) *proto.RouteInfo {
+func (d *Daemon) peerRouteInfoForEntry(peerID string, entry *peerConnEntry) *proto.RouteInfo {
 	snap := d.snapshotPeerRoute(peerID)
-	if entry != nil {
-		snap.activeLink, snap.hasActiveConn = entry.linkType, true
-		snap.activePathTier, snap.activeRemoteUDP, snap.activeRemoteAddr = entry.pathTier, entry.remoteUDP, entry.remoteAddr
-		if snap.metaLink != entry.linkType || snap.metaRemoteAddr != entry.remoteAddr {
-			snap.metaRTT = -1
+	route := d.observedPeerRoute(snap, entry)
+	if route != nil {
+		route.Via = []string{peerID}
+		if route.Kind == proto.RouteMeshRelay && snap.relayVia != "" {
+			route.Via = []string{snap.relayVia, peerID}
 		}
 	}
-	return d.peerRouteInfo(peerID, fallbackLink, snap)
+	return route
 }

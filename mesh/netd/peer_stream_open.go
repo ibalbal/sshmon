@@ -77,9 +77,8 @@ func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto
 		return nil, proto.StreamOpenResponse{}, ts.peerGrant.enrich(err)
 	}
 
-	// Always report the exact linkType of the QUIC connection carrying this stream,
-	// even if activeConns concurrently upgrades from LinkRelay to LinkDirect.
-	resp.LinkType = entry.linkType
+	// Report the exact carrying path, even if the preferred connection has upgraded.
+	resp.RouteKind = classifyPeerRoute(entry.linkType, peer.Endpoints, entry.remoteAddr)
 	if !resp.OK {
 		err := peerStreamResponseError(resp)
 		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, err.Error())
@@ -91,7 +90,7 @@ func (d *Daemon) openRawPeerStream(ctx context.Context, peerID string, req proto
 		return nil, resp, ts.peerGrant.enrich(err)
 	}
 
-	if activeLT, activeRA := d.ActivePeerLink(peerID); activeLT == proto.LinkDirect {
+	if activeLT, activeRA := d.activePeerLink(peerID); activeLT == linkDirect {
 		d.updatePeerLinkMeta(peerID, activeLT, activeRA, -1, "")
 	} else {
 		d.updatePeerLinkMeta(peerID, entry.linkType, entry.remoteAddr, -1, "")
@@ -182,7 +181,7 @@ func (d *Daemon) dialPeerStream(ctx context.Context, peerID string, peer proto.N
 	for attempt := 0; attempt < 2; attempt++ {
 		entry, err = d.getOrDialPeer(ctx, peer, policy)
 		if err != nil {
-			d.updatePeerLinkMeta(peerID, proto.LinkDisconnected, "", -1, err.Error())
+			d.updatePeerLinkMeta(peerID, linkDisconnected, "", -1, err.Error())
 			return nil, err
 		}
 		openCtx, cancelOpen := context.WithTimeout(ctx, 8*time.Second)
@@ -200,7 +199,7 @@ func (d *Daemon) dialPeerStream(ctx context.Context, peerID string, peer proto.N
 		}
 	}
 	if err != nil {
-		d.updatePeerLinkMeta(peerID, proto.LinkDisconnected, "", -1, err.Error())
+		d.updatePeerLinkMeta(peerID, linkDisconnected, "", -1, err.Error())
 		return nil, fmt.Errorf("open quic stream to %s: %w", peerID, err)
 	}
 

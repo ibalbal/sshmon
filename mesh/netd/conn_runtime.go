@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"net"
-	"net/netip"
 	"runtime"
 	"strings"
 	"time"
@@ -14,16 +13,15 @@ import (
 )
 
 type peerRouteSnapshot struct {
-	found, directOnly, hasActiveConn, hasVerifiedUDP, hasRelay bool
-	peer                                                       proto.NodeInfo
-	endpoints                                                  []proto.CandidateEndpoint
-	metaRemoteAddr, activeRemoteAddr, relayVia                 string
-	metaLink, activeLink                                       proto.LinkType
-	metaRTT                                                    int64
-	metaRTTUpdatedAt, verifiedPongAt                           time.Time
-	activePathTier                                             int
-	activeRemoteUDP, verifiedAddr                              *net.UDPAddr
-	verifiedRTT                                                time.Duration
+	found, directOnly, hasVerifiedUDP, hasRelay, keyConflict bool
+	peer                                                     proto.NodeInfo
+	active                                                   *peerConnEntry
+	meta                                                     peerRuntimeMeta
+	relayVia                                                 string
+	verifiedAddr                                             *net.UDPAddr
+	directRTTAddr                                            *net.UDPAddr
+	directRTT                                                time.Duration
+	directRTTAt                                              time.Time
 }
 
 func isPeerConnLive(e *peerConnEntry) bool {
@@ -34,27 +32,32 @@ func (d *Daemon) snapshotPeerRoute(peerID string) peerRouteSnapshot {
 	var snap peerRouteSnapshot
 	d.connMu.Lock()
 	if e := d.activeConns[peerID]; isPeerConnLive(e) {
-		snap.hasActiveConn, snap.activeLink = true, e.linkType
-		snap.activePathTier, snap.activeRemoteUDP, snap.activeRemoteAddr = e.pathTier, e.remoteUDP, e.remoteAddr
+		snap.active = e
+	} else {
+		incoming := d.incomingConns[peerID]
+		for i := len(incoming) - 1; i >= 0; i-- {
+			if e := incoming[i]; isPeerConnLive(e) {
+				snap.active = e
+				break
+			}
+		}
 	}
 	d.connMu.Unlock()
 
 	var daemonHomeRelay string
 	d.stateMu.RLock()
-	if peer, ok := d.peers[peerID]; ok {
-		snap.found, snap.peer = true, peer
-		snap.endpoints = append([]proto.CandidateEndpoint(nil), peer.Endpoints...)
-	}
+	snap.peer, snap.found = d.peers[peerID]
+	snap.keyConflict = d.peerKeyConflict[peerID]
 	snap.directOnly, daemonHomeRelay = d.netPrefs.DirectOnly, d.homeRelayID
 	if meta := d.peerMeta[peerID]; meta != nil {
-		snap.metaLink, snap.metaRemoteAddr = meta.linkType, meta.remoteAddr
-		snap.metaRTT, snap.metaRTTUpdatedAt = meta.rttMillis, meta.rttUpdatedAt
+		snap.meta = *meta
 	}
 	d.stateMu.RUnlock()
 
 	if d.magicsock != nil {
-		snap.verifiedAddr, snap.verifiedRTT, snap.verifiedPongAt, _, snap.hasVerifiedUDP =
+		snap.verifiedAddr, _, _, _, snap.hasVerifiedUDP =
 			d.magicsock.VerifiedUDPPath(peerID, directPathFreshDuration)
+		snap.directRTTAddr, snap.directRTT, snap.directRTTAt = d.magicsock.LastDirectRTT(peerID)
 		snap.hasRelay = d.magicsock.HasRelay()
 		snap.relayVia = d.magicsock.PreferredRelayRegion(peerID)
 	}
@@ -73,25 +76,28 @@ func (d *Daemon) PeerRouteState(peerID string) (conn.PeerRouteState, bool) {
 		return conn.PeerRouteState{}, false
 	}
 	var hasLAN, hasNonLAN bool
-	for _, ep := range snap.endpoints {
+	for _, ep := range snap.peer.Endpoints {
 		if strings.TrimSpace(ep.Addr) == "" {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(ep.Kind), "lan") {
+		if classifyPeerRoute(linkDirect, []proto.CandidateEndpoint{ep}, ep.Addr) == proto.RouteLAN {
 			hasLAN = true
 		} else {
 			hasNonLAN = true
 		}
 	}
-	activeDirect := snap.hasActiveConn && snap.activeLink == proto.LinkDirect
-	activeLAN := activeDirect && (snap.activePathTier == 0 || matchesLANEndpoint(snap.endpoints, snap.activeRemoteUDP, snap.activeRemoteAddr))
-	verifiedLAN := snap.hasVerifiedUDP && (matchesLANEndpoint(snap.endpoints, snap.verifiedAddr, "") ||
-		(activeLAN && udpAddrEqual(snap.verifiedAddr, snap.activeRemoteUDP)))
+	var activeKind, verifiedKind proto.RouteKind
+	if snap.active != nil {
+		activeKind = classifyPeerRoute(snap.active.linkType, snap.peer.Endpoints, snap.active.remoteAddr)
+	}
+	if snap.hasVerifiedUDP {
+		verifiedKind = classifyPeerRoute(linkDirect, snap.peer.Endpoints, snap.verifiedAddr.String())
+	}
 
 	return conn.PeerRouteState{
 		Online:              snap.peer.Online,
-		LAN:                 activeLAN || verifiedLAN || (!snap.hasActiveConn && hasLAN),
-		Direct:              (activeDirect && !activeLAN) || (snap.hasVerifiedUDP && !verifiedLAN) || hasNonLAN,
+		LAN:                 activeKind == proto.RouteLAN || verifiedKind == proto.RouteLAN || (snap.active == nil && hasLAN),
+		Direct:              activeKind == proto.RouteMeshDirect || verifiedKind == proto.RouteMeshDirect || hasNonLAN,
 		Relay:               !snap.directOnly && snap.hasRelay,
 		RelayVia:            snap.relayVia,
 		SupportsPeerMetrics: snap.peer.AllowHostMetrics,
@@ -100,155 +106,32 @@ func (d *Daemon) PeerRouteState(peerID string) (conn.PeerRouteState, bool) {
 	}, true
 }
 
-// PeerRouteInfo builds a validated observed RouteInfo for a Mesh peer link,
-// or nil when the peer is currently disconnected.
-func (d *Daemon) PeerRouteInfo(peerID string, fallbackLink proto.LinkType) *proto.RouteInfo {
-	pid := strings.TrimSpace(peerID)
-	if pid == "" {
+func (d *Daemon) observedPeerRoute(snap peerRouteSnapshot, entry *peerConnEntry) *proto.RouteInfo {
+	if entry == nil {
 		return nil
 	}
-	if d == nil {
-		return minimalPeerRouteInfo(pid, fallbackLink)
-	}
-	return d.peerRouteInfo(pid, fallbackLink, d.snapshotPeerRoute(pid))
-}
-
-func (d *Daemon) peerRouteInfo(pid string, fallbackLink proto.LinkType, snap peerRouteSnapshot) *proto.RouteInfo {
-	link := fallbackLink
-	if snap.hasActiveConn && snap.activeLink != "" && snap.activeLink != proto.LinkDisconnected {
-		link = snap.activeLink
-	} else if snap.metaLink != "" && snap.metaLink != proto.LinkDisconnected {
-		link = snap.metaLink
-	}
-	if link == "" || link == proto.LinkDisconnected {
+	route := nativePeerRoute(classifyPeerRoute(entry.linkType, snap.peer.Endpoints, entry.remoteAddr))
+	if route.Kind == "" {
 		return nil
 	}
-	info := &proto.RouteInfo{
-		Engine: proto.EngineNetd, Via: []string{pid}, RTTms: -1,
-		PeerService: proto.PeerServicePeer, ObservedAt: time.Now().UTC(),
+	route.ObservedAt = entry.observedAt.UTC().Truncate(time.Millisecond)
+	if snap.meta.rttLink == entry.linkType && snap.meta.rttAddr == entry.remoteAddr && snap.meta.rttMillis > 0 {
+		route.RTTms = int(snap.meta.rttMillis)
+		route.ObservedAt = snap.meta.rttUpdatedAt.UTC().Truncate(time.Millisecond)
 	}
-	var ifDst *net.UDPAddr
-	if link == proto.LinkRelay {
-		info.Kind = proto.RouteMeshRelay
-		if snap.relayVia != "" {
-			info.Via = []string{snap.relayVia, pid}
-		}
-		if snap.metaRTT > 0 {
-			info.RTTms = int(snap.metaRTT)
-		}
-	} else {
-		var isLAN bool
-		var remoteStr string
-		if snap.hasActiveConn && snap.activeLink == proto.LinkDirect {
-			ifDst, remoteStr = snap.activeRemoteUDP, snap.activeRemoteAddr
-			isLAN = snap.activePathTier == 0 || matchesLANEndpoint(snap.endpoints, ifDst, remoteStr)
-		} else {
-			remoteStr = snap.metaRemoteAddr
-			if ap, ok := parseCanonicalAddrPort(remoteStr); ok {
-				ifDst = net.UDPAddrFromAddrPort(ap)
-			} else if snap.hasVerifiedUDP {
-				ifDst = snap.verifiedAddr
-			}
-			isLAN = (remoteStr != "" && matchesLANEndpoint(snap.endpoints, ifDst, remoteStr)) ||
-				(snap.hasVerifiedUDP && (remoteStr == "" || sameEndpointAddr(snap.verifiedAddr, remoteStr)) &&
-					matchesLANEndpoint(snap.endpoints, snap.verifiedAddr, ""))
-		}
-		info.Kind = proto.RouteMeshDirect
-		if isLAN {
-			info.Kind = proto.RouteLAN
-		}
-		if rttMs := selectDirectRTTMillis(snap, ifDst, remoteStr); rttMs > 0 {
-			info.RTTms = int(rttMs)
-		}
+	if entry.linkType == linkDirect && udpAddrEqual(snap.directRTTAddr, entry.remoteUDP) &&
+		snap.directRTT > 0 && (route.RTTms < 0 || snap.directRTTAt.After(snap.meta.rttUpdatedAt)) {
+		route.RTTms = int(directRTTMillis(int64(snap.directRTT)))
+		route.ObservedAt = snap.directRTTAt.UTC().Truncate(time.Millisecond)
 	}
-	if d.magicsock != nil {
-		if ifName := d.magicsock.BoundInterfaceName(ifDst); ifName != "" {
-			info.BypassTUN, info.Interface = true, ifName
-		}
+	if ifName := d.magicsock.BoundInterfaceName(entry.remoteUDP); ifName != "" {
+		route.BypassTUN, route.Interface = true, ifName
 	}
-	return info
+	return &route
 }
 
-// localForwardRoute gives the status endpoint a stable observation timestamp.
-// Repeated reads of an unchanged route must return the same status.
-func (d *Daemon) localForwardRoute(peerID string, fallbackLink proto.LinkType, createdAt time.Time) *proto.RouteInfo {
-	snap := d.snapshotPeerRoute(peerID)
-	route := d.peerRouteInfo(peerID, fallbackLink, snap)
-	if route == nil {
-		return nil
-	}
-	at := createdAt
-	if snap.metaRTTUpdatedAt.After(at) {
-		at = snap.metaRTTUpdatedAt
-	}
-	if snap.verifiedPongAt.After(at) {
-		at = snap.verifiedPongAt
-	}
-	route.ObservedAt = at.UTC()
-	return route
-}
-
-func selectDirectRTTMillis(snap peerRouteSnapshot, remoteUDP *net.UDPAddr, remoteStr string) int64 {
-	rttMs := snap.metaRTT
-	if !snap.hasVerifiedUDP || snap.verifiedRTT <= 0 {
-		return rttMs
-	}
-	matches := true
-	if snap.verifiedAddr != nil {
-		if remoteUDP != nil {
-			matches = udpAddrEqual(snap.verifiedAddr, remoteUDP)
-		} else if remoteStr != "" {
-			matches = sameEndpointAddr(snap.verifiedAddr, remoteStr)
-		}
-	}
-	if matches && (rttMs <= 0 || (!snap.verifiedPongAt.IsZero() && snap.verifiedPongAt.After(snap.metaRTTUpdatedAt))) {
-		return max(int64(1), snap.verifiedRTT.Milliseconds())
-	}
-	return rttMs
-}
-
-func minimalPeerRouteInfo(peerID string, link proto.LinkType) *proto.RouteInfo {
-	pid := strings.TrimSpace(peerID)
-	if pid == "" || link == "" || link == proto.LinkDisconnected {
-		return nil
-	}
-	kind := proto.RouteMeshDirect
-	if link == proto.LinkRelay {
-		kind = proto.RouteMeshRelay
-	}
-	return &proto.RouteInfo{Kind: kind, Engine: proto.EngineNetd, Via: []string{pid}, RTTms: -1, PeerService: proto.PeerServicePeer, ObservedAt: time.Now().UTC()}
-}
-func matchesLANEndpoint(endpoints []proto.CandidateEndpoint, udp *net.UDPAddr, addrStr string) bool {
-	targetUDP, hasUDP := udpAddrToCanonicalAddrPort(udp)
-	targetStr, hasStr := parseCanonicalAddrPort(addrStr)
-	for _, ep := range endpoints {
-		if (hasUDP || hasStr) && strings.EqualFold(strings.TrimSpace(ep.Kind), "lan") {
-			if epAP, ok := parseCanonicalAddrPort(ep.Addr); ok && ((hasUDP && epAP == targetUDP) || (hasStr && epAP == targetStr)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func sameEndpointAddr(udp *net.UDPAddr, addrStr string) bool {
-	a, okA := udpAddrToCanonicalAddrPort(udp)
-	b, okB := parseCanonicalAddrPort(addrStr)
-	return okA && okB && a == b
-}
-func parseCanonicalAddrPort(raw string) (netip.AddrPort, bool) {
-	if ap, err := netip.ParseAddrPort(strings.TrimSpace(raw)); err == nil {
-		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true
-	}
-	return netip.AddrPort{}, false
-}
-func udpAddrToCanonicalAddrPort(u *net.UDPAddr) (netip.AddrPort, bool) {
-	if u != nil && len(u.IP) > 0 && u.Port > 0 && u.Port <= 65535 {
-		if ip, ok := netip.AddrFromSlice(u.IP); ok {
-			return netip.AddrPortFrom(ip.Unmap(), uint16(u.Port)), true
-		}
-	}
-	return netip.AddrPort{}, false
+func nativePeerRoute(kind proto.RouteKind) proto.RouteInfo {
+	return proto.RouteInfo{Kind: kind, Engine: proto.EngineNetd, RTTms: -1, PeerService: proto.PeerServicePeer}
 }
 
 // UpdateNetPreferences persists the Mesh settings before publishing them. netPrefsUpdateMu

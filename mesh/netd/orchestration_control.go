@@ -1,6 +1,7 @@
 package netd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,7 +11,6 @@ import (
 
 	"sshmon/mesh/aiops"
 	"sshmon/mesh/dispatch"
-	"sshmon/mesh/proto"
 	"sshmon/mesh/worktree"
 )
 
@@ -94,24 +94,22 @@ func (d *Daemon) defaultScoreCandidates() []dispatch.NodeScoreInput {
 		RTTMs:          0,
 	})
 	for _, p := range st.Peers {
-		label := strings.TrimSpace(p.Node.Name)
-		if label == "" {
-			label = p.Node.Hostname
-		}
-		if label == "" {
-			label = p.Node.ID
+		label := cmp.Or(strings.TrimSpace(p.Node.Name), p.Node.Hostname, p.Node.ID)
+		var rttMillis float64
+		if p.Route != nil && p.Route.RTTms >= 0 {
+			rttMillis = float64(p.Route.RTTms)
 		}
 		candidates = append(candidates, dispatch.NodeScoreInput{
 			NodeID:         p.Node.ID,
 			Label:          label,
 			Tier:           "mesh_netd",
-			Online:         p.Node.Online && p.LinkType != proto.LinkDisconnected,
+			Online:         p.Node.Online && p.Route != nil,
 			CPULoadRatio:   0.25,
 			FreeMemBytes:   8 * 1024 * 1024 * 1024,
 			TotalMemBytes:  16 * 1024 * 1024 * 1024,
 			FreeDiskBytes:  50 * 1024 * 1024 * 1024,
 			TotalDiskBytes: 256 * 1024 * 1024 * 1024,
-			RTTMs:          float64(p.RTTMillis),
+			RTTMs:          rttMillis,
 		})
 	}
 	return candidates

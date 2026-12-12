@@ -35,9 +35,9 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 		OpenPeerStream: func(_ context.Context, _ string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			opens <- req
 			if req.AttachMode == proto.PTYAttachCreate {
-				return first, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkRelay}, nil
+				return first, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
 			}
-			return second, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect, Resumed: true, CurrentOffset: req.ResumeOffset}, nil
+			return second, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, Resumed: true, CurrentOffset: req.ResumeOffset}, nil
 		},
 		WatchPeerStreamUpgrade: func(_ string, peer io.ReadWriteCloser) (<-chan struct{}, func()) {
 			if peer == first {
@@ -136,7 +136,7 @@ func TestPeerPTYRecoveryWindowPublishesFailed(t *testing.T) {
 		OpenPeerStream: func(ctx context.Context, _ string, _ proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			if initial {
 				initial = false
-				return first, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkRelay}, nil
+				return first, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
 			}
 			<-ctx.Done()
 			return nil, proto.StreamOpenResponse{}, ctx.Err()
@@ -199,7 +199,7 @@ func TestPeerPTYAdministrativeCloseReachesPeer(t *testing.T) {
 	peer, remote := peerPTYPipe(t)
 	s := newPeerPTYService(t, Hooks{
 		OpenPeerStream: func(_ context.Context, _ string, _ proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
-			return peer, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect, Role: proto.PTYRoleController}, nil
+			return peer, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, Role: proto.PTYRoleController}, nil
 		},
 	})
 	ticket := issuePeerPTYTicket(t, s)
@@ -262,7 +262,7 @@ func TestPeerPTYTransportDenialDoesNotResume(t *testing.T) {
 					if opens.Add(1) != 1 {
 						return nil, proto.StreamOpenResponse{}, denial
 					}
-					return stream, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkRelay}, nil
+					return stream, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
 				},
 				WatchPeerStreamUpgrade: func(string, io.ReadWriteCloser) (<-chan struct{}, func()) {
 					return upgrade, nil
@@ -336,7 +336,7 @@ func TestPeerPTYDetachWhenPeerStopsReading(t *testing.T) {
 			if opens.Add(1) != 1 {
 				return nil, proto.StreamOpenResponse{}, errors.New("detached PTY reopened")
 			}
-			return stream, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect}, nil
+			return stream, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect}, nil
 		},
 	})
 	events := subscribeStreamEvents(t, s)
@@ -391,7 +391,7 @@ func TestPeerPTYConvertsInternalDenialControl(t *testing.T) {
 	s := newPeerPTYService(t, Hooks{
 		OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			opens.Add(1)
-			return peer, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect}, nil
+			return peer, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect}, nil
 		},
 	})
 	ticket := issuePeerPTYTicket(t, s)

@@ -46,7 +46,7 @@ func (d *Daemon) serveInboundLocalPort(
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	if strings.TrimSpace(req.Target) != "" || runtime.GOOS == "ios" {
 		bs.deny(proto.PeerDenial{DenyReason: proto.DenyNotPermitted})
@@ -62,11 +62,11 @@ func (d *Daemon) serveInboundLocalPort(
 	if req.Resumable && sid != "" && d.resumableManager != nil {
 		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamLocalPort, callerPub)
 		if lerr != nil {
-			bs.rejectOpen(lerr, linkType)
+			bs.rejectOpen(lerr, routeKind)
 			return
 		}
 		if existing != nil {
-			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, linkType)
+			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, routeKind)
 			return
 		}
 	}
@@ -74,9 +74,9 @@ func (d *Daemon) serveInboundLocalPort(
 	tcpConn, err := dialLocalLoopbackPort(ctx, port, localForwardDialTimeout)
 	if err != nil {
 		_ = bs.respond(proto.StreamOpenResponse{
-			OK:       false,
-			Error:    err.Error(),
-			LinkType: linkType,
+			OK:        false,
+			Error:     err.Error(),
+			RouteKind: routeKind,
 		})
 		_ = bs.Close()
 		return
@@ -101,15 +101,15 @@ func (d *Daemon) serveInboundLocalPort(
 		}
 		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamLocalPort, port, callerPub, grantID, shareID, tcpConn, nil)
 		if rerr != nil {
-			bs.rejectOpen(rerr, linkType)
+			bs.rejectOpen(rerr, routeKind)
 			return
 		}
-		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, routeKind)
 		return
 	}
 	defer tcpConn.Close()
 
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 		_ = bs.Close()
 		return
 	}

@@ -65,8 +65,8 @@ func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) conns
 			if err != nil {
 				return proto.RouteInfo{}, connPeerStreamError(err, peerGrantRef{})
 			}
-			if route := d.PeerRouteInfo(peerID, status.LinkType); route != nil {
-				return *route, nil
+			if status.Route != nil {
+				return *status.Route, nil
 			}
 		}
 		return proto.RouteInfo{}, errMeshNotConnected
@@ -99,7 +99,7 @@ func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) conns
 		if d := current(); d != nil {
 			return d.connPeerStreamRoute(peerID, stream, resp)
 		}
-		return connPeerStreamFallback(peerID, resp.LinkType)
+		return connPeerStreamFallback(peerID, resp.RouteKind)
 	}
 	base.WatchPeerStreamUpgrade = func(peerID string, stream io.ReadWriteCloser) (<-chan struct{}, func()) {
 		if d := current(); d != nil {
@@ -228,20 +228,20 @@ func (d *Daemon) connPeerStreamRoute(peerID string, stream io.ReadWriteCloser, r
 	if peer, ok := stream.(*connPeerStream); ok {
 		entry, _ = peer.routeTransport()
 	}
-	if route := d.peerRouteInfoForEntry(peerID, entry, resp.LinkType); route != nil {
+	if route := d.peerRouteInfoForEntry(peerID, entry); route != nil {
 		return *route
 	}
-	return connPeerStreamFallback(peerID, resp.LinkType)
+	return connPeerStreamFallback(peerID, resp.RouteKind)
 }
 
-func connPeerStreamFallback(peerID string, linkType proto.LinkType) proto.RouteInfo {
-	if route := minimalPeerRouteInfo(peerID, linkType); route != nil {
-		return *route
+func connPeerStreamFallback(peerID string, kind proto.RouteKind) proto.RouteInfo {
+	if kind == "" {
+		kind = proto.RouteMeshDirect
 	}
-	return proto.RouteInfo{
-		Kind: proto.RouteMeshDirect, Engine: proto.EngineNetd, PeerService: proto.PeerServicePeer,
-		Via: []string{peerID}, RTTms: -1, ObservedAt: time.Now().UTC(),
-	}
+	route := nativePeerRoute(kind)
+	route.Via = []string{peerID}
+	route.ObservedAt = time.Now().UTC()
+	return route
 }
 
 func (d *Daemon) watchConnPeerStreamUpgrade(peerID string, stream io.ReadWriteCloser) (<-chan struct{}, func()) {

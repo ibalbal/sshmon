@@ -186,7 +186,7 @@ func TestConnPeerPTYHotMigratesFromRelayToDirectWithoutDroppingShell(t *testing.
 
 	addrB := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: daemonB.UDPPort()}
 	daemonA.tryUpgradeToDirect(ctx, peerID, addrB)
-	if lt, _ := daemonA.ActivePeerLink(peerID); lt != proto.LinkDirect {
+	if lt, _ := daemonA.activePeerLink(peerID); lt != linkDirect {
 		t.Fatalf("active Mesh link = %s after upgrade, want direct", lt)
 	}
 	upgraded := nextConnPeerPTYRoute(t, stream, peerID)

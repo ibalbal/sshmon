@@ -100,28 +100,6 @@ type dialedSSH struct {
 	hasHandshakeRTT                      bool
 }
 
-func (d *dialedSSH) meshLinkType() string {
-	if d == nil {
-		return ""
-	}
-	if p, ok := d.rawConn.(meshLinkTypeProvider); ok {
-		if lt := p.MeshLinkType(); lt != "" {
-			return lt
-		}
-	}
-	if d.jumpPooled != nil {
-		if lt := d.jumpPooled.MeshLinkType(); lt != "" {
-			return lt
-		}
-	}
-	if d.jumpStandalone != nil {
-		if lt := d.jumpStandalone.meshLinkType(); lt != "" {
-			return lt
-		}
-	}
-	return ""
-}
-
 func (d *dialedSSH) closeAll() {
 	if d == nil {
 		return
@@ -655,25 +633,12 @@ func (pc *PooledClient) HostKeyAlgorithm() string {
 	return pc.entry.dialed.hostKeyAlgorithm
 }
 
-type meshLinkTypeProvider interface {
-	MeshLinkType() string
-}
-
 // HostKeyFingerprint returns the verified SHA256 host key fingerprint.
 func (pc *PooledClient) HostKeyFingerprint() string {
 	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
 		return ""
 	}
 	return pc.entry.dialed.hostKeyFingerprint
-}
-
-// MeshLinkType returns the underlying Mesh transport link type ("direct" or "relay") when this
-// pooled SSH connection rides over a Mesh QUIC stream, or "" for direct TCP connections.
-func (pc *PooledClient) MeshLinkType() string {
-	if pc == nil || pc.entry == nil || pc.entry.dialed == nil {
-		return ""
-	}
-	return pc.entry.dialed.meshLinkType()
 }
 
 // HandshakeRTTms returns the measured TCP+SSH handshake duration in milliseconds, or -1 if unknown.

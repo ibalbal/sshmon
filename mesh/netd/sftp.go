@@ -50,11 +50,11 @@ func (d *Daemon) serveInboundSFTP(
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	sid := ptyhost.SanitizeSessionID(req.SessionID)
 	if req.Resumable && sid != "" && d.resumableManager != nil {
-		d.serveResumableSFTP(ctx, bs, callerPub, sid, req.ResumeOffset, ticketPayload, linkType)
+		d.serveResumableSFTP(ctx, bs, callerPub, sid, req.ResumeOffset, ticketPayload, routeKind)
 		return
 	}
 
@@ -71,15 +71,15 @@ func (d *Daemon) serveInboundSFTP(
 	srv, err := sftp.NewServer(drain, buildLocalSFTPServerOptions()...)
 	if err != nil {
 		_ = bs.respond(proto.StreamOpenResponse{
-			OK:       false,
-			Error:    fmt.Sprintf("init sftp server: %v", err),
-			LinkType: linkType,
+			OK:        false,
+			Error:     fmt.Sprintf("init sftp server: %v", err),
+			RouteKind: routeKind,
 		})
 		_ = bs.Close()
 		return
 	}
 
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 		_ = srv.Close()
 		_ = bs.Close()
 		return
@@ -114,7 +114,7 @@ func (d *Daemon) serveResumableSFTP(
 	sid string,
 	offset uint64,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	if d.cfg.SandboxInProcess || !d.GetSelfPolicy().AllowHostPTY {
 		bs.deny(proto.PeerDenial{DenyReason: proto.DenyNotPermitted})
@@ -126,7 +126,7 @@ func (d *Daemon) serveResumableSFTP(
 		sess, err = d.newResumableSFTP(sid, callerPub, ticketPayload)
 	}
 	if err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 
@@ -142,7 +142,7 @@ func (d *Daemon) serveResumableSFTP(
 		}
 		return
 	}
-	sess.serveAttachment(ctx, bs, offset, resumed, linkType)
+	sess.serveAttachment(ctx, bs, offset, resumed, routeKind)
 }
 
 func (d *Daemon) newResumableSFTP(sid string, callerPub ed25519.PublicKey, ticketPayload *proto.GrantTicketPayload) (*resumableSession, error) {

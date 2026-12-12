@@ -249,8 +249,8 @@ func assertE2EPeerReachable(t *testing.T, cliA *http.Client, nodeBID string) {
 	}, &pingRes); code != http.StatusOK {
 		t.Fatalf("ping macB failed: %d", code)
 	}
-	if pingRes.LinkType != proto.LinkDirect && pingRes.LinkType != proto.LinkRelay {
-		t.Fatalf("unexpected linkType: %s", pingRes.LinkType)
+	if pingRes.Route == nil || (pingRes.Route.Kind != proto.RouteLAN && pingRes.Route.Kind != proto.RouteMeshDirect && pingRes.Route.Kind != proto.RouteMeshRelay) {
+		t.Fatalf("unexpected peer route: %+v", pingRes.Route)
 	}
 }
 

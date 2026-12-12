@@ -348,7 +348,7 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 
 	// Hold an active LinkRelay connection via PEER_METRICS first.
 	mStream, mResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerMetrics})
-	if err != nil || mResp.LinkType != proto.LinkRelay {
+	if err != nil || mResp.RouteKind != proto.RouteMeshRelay {
 		t.Fatalf("expected initial LinkRelay metrics stream, got resp=%+v err=%v", mResp, err)
 	}
 	defer mStream.Close()
@@ -359,7 +359,7 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 		t.Fatalf("dial HOST_SSH over relay: %v", err)
 	}
 	defer relayHost.Close()
-	assertMeshConnLinkType(t, relayHost, proto.LinkRelay)
+	assertMeshConnLinkType(t, relayHost, linkRelay)
 
 	// Warm peerA's VerifiedUDPAddr for peerB while activeConns is still LinkRelay.
 	directUDP := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
@@ -375,15 +375,26 @@ func TestStreamHostSSHPrefersDirectAndDialPolicies(t *testing.T) {
 		t.Fatalf("dial HOST_SSH over direct link: %v", err)
 	}
 	defer hostStream.Close()
-	assertMeshConnLinkType(t, hostStream, proto.LinkDirect)
+	assertMeshConnLinkType(t, hostStream, linkDirect)
 }
 
-func assertMeshConnLinkType(t *testing.T, stream net.Conn, want proto.LinkType) {
+func assertMeshConnLinkType(t *testing.T, stream net.Conn, want peerLinkType) {
 	t.Helper()
-	link, ok := stream.(interface{ MeshLinkType() string })
-	if !ok || link.MeshLinkType() != string(want) {
-		t.Fatalf("expected %T to report Mesh link type %q, got %v", stream, want, link)
+	observed, ok := stream.(interface {
+		ObserveMeshRoute() (proto.RouteInfo, <-chan struct{})
+	})
+	if !ok {
+		t.Fatalf("Mesh route missing on %T", stream)
 	}
+	route, _ := observed.ObserveMeshRoute()
+	if want == linkDirect && !isDirectMeshRoute(route.Kind) ||
+		want == linkRelay && route.Kind != proto.RouteMeshRelay {
+		t.Fatalf("Mesh route = %q, want path %s", route.Kind, want)
+	}
+}
+
+func isDirectMeshRoute(kind proto.RouteKind) bool {
+	return kind == proto.RouteLAN || kind == proto.RouteMeshDirect
 }
 
 func TestDirectToBetterTierDirectUpgradeAndHotMigration(t *testing.T) {
@@ -396,7 +407,7 @@ func TestDirectToBetterTierDirectUpgradeAndHotMigration(t *testing.T) {
 	// 1. Open an initial direct QUIC connection, then simulate that it was established over
 	// a Tier-2 WAN hairpin endpoint so activeConns[peerB] has pathTier=2.
 	stream1, resp1, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
-	if err != nil || resp1.LinkType != proto.LinkDirect {
+	if err != nil || !isDirectMeshRoute(resp1.RouteKind) {
 		t.Fatalf("initial direct stream failed: resp=%+v err=%v", resp1, err)
 	}
 	_ = stream1.Close()
@@ -432,10 +443,10 @@ func TestDirectToBetterTierDirectUpgradeAndHotMigration(t *testing.T) {
 	}
 	cur.usesAux = false
 
-	// 2. Subscribe via both internal subscribeConnUpgrade and exported SubscribePeerLinkUpgrade.
+	// 2. Subscribe by both connection and peer path.
 	upCh1, unsub1 := peerA.subscribeConnUpgrade(peerB.SelfNodeID(), cur)
 	defer unsub1()
-	upCh2, unsub2 := peerA.SubscribePeerLinkUpgrade(peerB.SelfNodeID(), proto.LinkDirect, wanAddr.String())
+	upCh2, unsub2 := peerA.subscribePeerLinkUpgrade(peerB.SelfNodeID(), linkDirect, wanAddr.String())
 	defer unsub2()
 
 	// Simulate MagicSock verifying a fast Tier-0 LAN path and firing onDirectReady.
@@ -444,6 +455,7 @@ func TestDirectToBetterTierDirectUpgradeAndHotMigration(t *testing.T) {
 	ps.bestAddr = lanAddr
 	ps.bestTier = 0
 	ps.lastPong = time.Now()
+	ps.lastRTTAddr, ps.lastRTTAt = lanAddr, ps.lastPong
 	ps.rttNano = int64(3 * time.Millisecond)
 	peerA.MagicSock().peerMu.Unlock()
 
@@ -471,8 +483,8 @@ func TestDirectToBetterTierDirectUpgradeAndHotMigration(t *testing.T) {
 	}
 
 	st := peerA.GetPeerStatus(peerB.SelfNodeID())
-	if st.RTTMillis <= 0 || st.RTTUpdatedAt <= 0 {
-		t.Fatalf("expected fresh RTTMillis and RTTUpdatedAt after direct upgrade, got rtt=%d updatedAt=%d", st.RTTMillis, st.RTTUpdatedAt)
+	if st.Route == nil || st.Route.RTTms <= 0 || st.Route.ObservedAt.IsZero() {
+		t.Fatalf("expected fresh route observation after direct upgrade, got %+v", st.Route)
 	}
 }
 
@@ -498,7 +510,7 @@ func TestPingPeerWithOptionsPreferCachedAndPubKeyCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PingPeer failed: %v", err)
 	}
-	if st1.LinkType != proto.LinkDirect || st1.RTTMillis <= 0 || st1.RTTUpdatedAt <= 0 {
+	if st1.Route == nil || !isDirectMeshRoute(st1.Route.Kind) || st1.Route.RTTms <= 0 || st1.Route.ObservedAt.IsZero() {
 		t.Fatalf("unexpected PingPeer status: %+v", st1)
 	}
 
@@ -508,6 +520,7 @@ func TestPingPeerWithOptionsPreferCachedAndPubKeyCache(t *testing.T) {
 	ps := peerA.MagicSock().ensurePeerStateLocked(peerB.SelfNodeID())
 	ps.bestAddr = &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: peerB.UDPPort()}
 	ps.lastPong = time.Now()
+	ps.lastRTTAddr, ps.lastRTTAt = ps.bestAddr, ps.lastPong
 	ps.rttNano = int64(42 * time.Millisecond)
 	peerA.MagicSock().peerMu.Unlock()
 
@@ -515,11 +528,11 @@ func TestPingPeerWithOptionsPreferCachedAndPubKeyCache(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PingPeerWithOptions(preferCached=true) failed: %v", err)
 	}
-	if stCached.RTTMillis != 42 {
-		t.Fatalf("expected cached Disco RTT=42ms without PING_DIAG churn, got %dms", stCached.RTTMillis)
+	if stCached.Route == nil || stCached.Route.RTTms != 42 {
+		t.Fatalf("expected cached Disco RTT=42ms without PING_DIAG churn, got %+v", stCached.Route)
 	}
-	if stCached.RTTUpdatedAt <= 0 {
-		t.Fatalf("expected non-zero RTTUpdatedAt, got %d", stCached.RTTUpdatedAt)
+	if stCached.Route.ObservedAt.IsZero() {
+		t.Fatalf("expected non-zero ObservedAt, got %v", stCached.Route.ObservedAt)
 	}
 
 	// Verify RemovePeerLocal cleans up the pubkey cache indexes too.
@@ -530,7 +543,7 @@ func TestPingPeerWithOptionsPreferCachedAndPubKeyCache(t *testing.T) {
 	if _, ok := peerA.findSameAccountPeerByPubKey(peerB.SelfPublicKey()); ok {
 		t.Fatal("expected findSameAccountPeerByPubKey to return false after RemovePeerLocal")
 	}
-	_ = fmt.Sprintf("verified %d", stCached.RTTMillis)
+	_ = fmt.Sprintf("verified %d", stCached.Route.RTTms)
 }
 
 func TestRejectedWorseTierPongDoesNotPoisonActiveDirectRTT(t *testing.T) {
@@ -542,7 +555,7 @@ func TestRejectedWorseTierPongDoesNotPoisonActiveDirectRTT(t *testing.T) {
 
 	// Establish active Tier-0 LAN LinkDirect connection to peerB.
 	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
-	if err != nil || resp.LinkType != proto.LinkDirect {
+	if err != nil || !isDirectMeshRoute(resp.RouteKind) {
 		t.Fatalf("expected initial direct stream, got resp=%+v err=%v", resp, err)
 	}
 	_ = stream.Close()
@@ -557,21 +570,21 @@ func TestRejectedWorseTierPongDoesNotPoisonActiveDirectRTT(t *testing.T) {
 	ps.bestAddr = lanAddr
 	ps.bestTier = 0
 	ps.lastPong = now
+	ps.lastRTTAddr, ps.lastRTTAt = lanAddr, now
 	ps.rttNano = int64(2 * time.Millisecond)
 	var wanNonce [12]byte
 	wanNonce[0] = 0x55
 	ps.sentNonces[wanNonce] = now.Add(-350 * time.Millisecond).UnixNano()
 	msA.peerMu.Unlock()
 
-	peerA.updatePeerLinkMetaAt(peerB.SelfNodeID(), proto.LinkDirect, lanAddr.String(), 2, now, "")
+	peerA.updatePeerLinkMetaAt(peerB.SelfNodeID(), linkDirect, lanAddr.String(), 2, now, "")
 
 	// Deliver a slower rejected Tier-2 WAN PONG (350 ms): must NOT overwrite bestAddr or poison active LAN RTT!
 	msA.recordLearnedAddr(peerB.SelfNodeID(), wanAddr, nil, true, wanNonce, now)
-	time.Sleep(60 * time.Millisecond)
 
 	st := peerA.GetPeerStatus(peerB.SelfNodeID())
-	if st.RTTMillis != 2 {
-		t.Fatalf("rejected WAN Tier-2 PONG poisoned active LAN RTT: got %dms, want 2ms", st.RTTMillis)
+	if st.Route == nil || st.Route.RTTms != 2 {
+		t.Fatalf("rejected WAN Tier-2 PONG poisoned active LAN RTT: got %+v, want 2ms", st.Route)
 	}
 
 	// Verify a legitimate keepalive PONG on the active LAN addr (5 ms) still refreshes RTT cleanly.
@@ -583,15 +596,8 @@ func TestRejectedWorseTierPongDoesNotPoisonActiveDirectRTT(t *testing.T) {
 	msA.peerMu.Unlock()
 
 	msA.recordLearnedAddr(peerB.SelfNodeID(), lanAddr, nil, true, lanNonce, later)
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if peerA.GetPeerStatus(peerB.SelfNodeID()).RTTMillis == 5 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := peerA.GetPeerStatus(peerB.SelfNodeID()).RTTMillis; got != 5 {
-		t.Fatalf("expected active LAN keepalive PONG to refresh RTT to 5ms, got %dms", got)
+	if got := peerA.GetPeerStatus(peerB.SelfNodeID()).Route; got == nil || got.RTTms != 5 {
+		t.Fatalf("expected active LAN keepalive PONG to refresh RTT to 5ms, got %+v", got)
 	}
 }
 
@@ -623,7 +629,7 @@ func TestBirthdayAuxReleasedAutomaticallyOnIdleQUICClose(t *testing.T) {
 
 	// Open a stream over the Birthday-aux-backed QUIC connection and close the stream so the conn sits idle.
 	stream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
-	if err != nil || resp.LinkType != proto.LinkDirect {
+	if err != nil || !isDirectMeshRoute(resp.RouteKind) {
 		t.Fatalf("expected direct aux QUIC stream, got resp=%+v err=%v", resp, err)
 	}
 	_ = stream.Close()
@@ -690,7 +696,7 @@ func TestBirthdayAuxAndPrimaryQUICCoexistOnSameRemoteAddr(t *testing.T) {
 
 	// 1. Open a long-lived PEER_METRICS stream over the Birthday aux QUIC connection to targetUDP.
 	auxStream, resp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerMetrics})
-	if err != nil || resp.LinkType != proto.LinkDirect {
+	if err != nil || !isDirectMeshRoute(resp.RouteKind) {
 		t.Fatalf("expected direct aux PEER_METRICS stream, got resp=%+v err=%v", resp, err)
 	}
 	defer auxStream.Close()
@@ -716,7 +722,7 @@ func TestBirthdayAuxAndPrimaryQUICCoexistOnSameRemoteAddr(t *testing.T) {
 		peerA.connMu.Lock()
 		cur := peerA.activeConns[peerB.SelfNodeID()]
 		peerA.connMu.Unlock()
-		if cur != nil && cur != auxEntry && cur.linkType == proto.LinkDirect && !cur.usesAux {
+		if cur != nil && cur != auxEntry && cur.linkType == linkDirect && !cur.usesAux {
 			primaryEntry = cur
 			break
 		}
@@ -735,7 +741,7 @@ func TestBirthdayAuxAndPrimaryQUICCoexistOnSameRemoteAddr(t *testing.T) {
 
 	// 4. Verify new streams use the primary QUIC connection cleanly while aux is still open.
 	pingStream, pingResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPingDiag})
-	if err != nil || pingResp.LinkType != proto.LinkDirect {
+	if err != nil || !isDirectMeshRoute(pingResp.RouteKind) {
 		t.Fatalf("expected primary direct PING_DIAG stream, got resp=%+v err=%v", pingResp, err)
 	}
 	if pingStream.entry != primaryEntry {

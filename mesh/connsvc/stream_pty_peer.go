@@ -401,7 +401,10 @@ func (s *Service) peerRoute(peerID string, stream io.ReadWriteCloser, response p
 		Kind: proto.RouteMeshDirect, Engine: proto.EngineNetd, PeerService: proto.PeerServicePeer,
 		Via: []string{peerID}, RTTms: -1, ObservedAt: s.now().UTC(),
 	}
-	if response.LinkType == proto.LinkRelay {
+	switch response.RouteKind {
+	case proto.RouteLAN:
+		route.Kind = proto.RouteLAN
+	case proto.RouteMeshRelay:
 		route.Kind = proto.RouteMeshRelay
 		if s.hooks.PeerLookup != nil {
 			if state, ok := s.hooks.PeerLookup(peerID); ok && state.RelayVia != "" {

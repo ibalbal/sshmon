@@ -168,7 +168,7 @@ func (tx *stateTx) ResetPeerDiagnostics() {
 func (tx *stateTx) DeletePeerDiagnostics(id string) {
 	meta := tx.d.peerMeta[id]
 	if tx.d.peerKeyConflict[id] || (meta != nil && (meta.rttMillis != 0 || !meta.rttUpdatedAt.IsZero() ||
-		meta.remoteAddr != "" || meta.lastError != "" || (meta.linkType != "" && meta.linkType != proto.LinkDisconnected))) {
+		meta.remoteAddr != "" || meta.lastError != "" || (meta.linkType != "" && meta.linkType != linkDisconnected))) {
 		tx.markKnownPeerChanged(id)
 	}
 	delete(tx.d.peerMeta, id)
@@ -185,7 +185,7 @@ func (tx *stateTx) SetPeerKeyConflict(id string, conflict bool) {
 func (tx *stateTx) ensurePeerMeta(id string) *peerRuntimeMeta {
 	meta := tx.d.peerMeta[id]
 	if meta == nil {
-		meta = &peerRuntimeMeta{linkType: proto.LinkDisconnected}
+		meta = &peerRuntimeMeta{linkType: linkDisconnected}
 		tx.d.peerMeta[id] = meta
 	}
 	return meta
@@ -197,7 +197,7 @@ func (tx *stateTx) markKnownPeerChanged(id string) {
 	}
 }
 
-func (tx *stateTx) SetPeerLink(id string, link proto.LinkType, addr string) {
+func (tx *stateTx) SetPeerLink(id string, link peerLinkType, addr string) {
 	meta := tx.ensurePeerMeta(id)
 	if link != "" && meta.linkType != link {
 		meta.linkType = link
@@ -211,9 +211,15 @@ func (tx *stateTx) SetPeerLink(id string, link proto.LinkType, addr string) {
 
 func (tx *stateTx) SetPeerRTT(id string, ms int64, at time.Time) {
 	meta := tx.ensurePeerMeta(id)
-	changed := meta.rttMillis != ms
+	pathChanged := meta.rttLink != meta.linkType || meta.rttAddr != meta.remoteAddr
+	// Cached discovery replies can predate a ping on this same path.
+	if !pathChanged && !at.IsZero() && at.Before(meta.rttUpdatedAt) {
+		return
+	}
+	changed := meta.rttMillis != ms || (ms > 0 && pathChanged)
 	meta.rttMillis = ms
-	if !at.IsZero() && (meta.rttUpdatedAt.IsZero() || at.After(meta.rttUpdatedAt)) {
+	meta.rttLink, meta.rttAddr = meta.linkType, meta.remoteAddr
+	if !at.IsZero() && (pathChanged || at.After(meta.rttUpdatedAt)) {
 		changed = changed || meta.rttUpdatedAt.IsZero() || meta.rttUpdatedAt.UnixMilli() != at.UnixMilli()
 		meta.rttUpdatedAt = at
 	}

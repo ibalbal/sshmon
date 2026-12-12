@@ -33,9 +33,8 @@ type managedLocalForward struct {
 	bytesTX     atomic.Int64
 	bytesRX     atomic.Int64
 
-	metaMu       sync.RWMutex
-	lastLinkType proto.LinkType
-	lastError    string
+	metaMu    sync.RWMutex
+	lastError string
 
 	connsMu sync.Mutex
 	conns   map[uint64]io.Closer
@@ -59,18 +58,12 @@ func (f *managedLocalForward) stop() {
 
 func (f *managedLocalForward) status(d *Daemon) proto.LocalForwardStatus {
 	f.metaMu.RLock()
-	lt := f.lastLinkType
 	lastErr := f.lastError
 	f.metaMu.RUnlock()
 
 	var route *proto.RouteInfo
 	if d != nil {
-		route = d.localForwardRoute(f.peerNodeID, lt, f.createdAt)
-	} else {
-		route = minimalPeerRouteInfo(f.peerNodeID, lt)
-		if route != nil {
-			route.ObservedAt = f.createdAt
-		}
+		route = d.GetPeerStatus(f.peerNodeID).Route
 	}
 
 	return proto.LocalForwardStatus{
@@ -341,12 +334,12 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 		})
 	}()
 
-	qstream, resp, err := m.daemon.OpenPeerStream(fwd.ctx, fwd.peerNodeID, proto.StreamOpenRequest{
+	qstream, _, err := m.daemon.OpenPeerStream(fwd.ctx, fwd.peerNodeID, proto.StreamOpenRequest{
 		Kind:       proto.StreamLocalPort,
 		RemotePort: uint16(fwd.remotePort),
 	})
 	if err != nil {
-		m.setForwardLink(fwd, "", err)
+		m.setForwardError(fwd, err)
 		return
 	}
 	defer qstream.Close()
@@ -356,7 +349,7 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 	})
 	defer stopStream()
 
-	m.setForwardLink(fwd, resp.LinkType, nil)
+	m.setForwardError(fwd, nil)
 
 	done := make(chan struct{}, 2)
 	go func() {
@@ -412,18 +405,16 @@ func (m *MeshForwardManager) bridgeAcceptedConn(fwd *managedLocalForward, localC
 	<-done
 }
 
-func (m *MeshForwardManager) setForwardLink(fwd *managedLocalForward, link proto.LinkType, err error) {
+func (m *MeshForwardManager) setForwardError(fwd *managedLocalForward, err error) {
 	m.updateForward(fwd, func() bool {
 		fwd.metaMu.Lock()
 		defer fwd.metaMu.Unlock()
 		var lastError string
 		if err != nil {
 			lastError = err.Error()
-			link = fwd.lastLinkType
 		}
-		changed := fwd.lastLinkType != link || fwd.lastError != lastError
+		changed := fwd.lastError != lastError
 		fwd.lastError = lastError
-		fwd.lastLinkType = link
 		return changed
 	})
 }

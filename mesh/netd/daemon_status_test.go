@@ -31,7 +31,7 @@ func TestDaemonStatusEventsFollowBackgroundPeerChanges(t *testing.T) {
 	// A repeat directory payload is a no-op. The next invalidation must
 	// describe the link metadata update and precede the peer eviction.
 	d.UpsertPeer(peer)
-	d.updatePeerLinkMeta(peer.ID, proto.LinkDirect, "127.0.0.1:12345", 4, "")
+	d.updatePeerLinkMeta(peer.ID, linkDirect, "127.0.0.1:12345", 4, "")
 	expectDaemonStatusRevision(t, events, 2)
 	d.RemovePeerLocal(peer.ID)
 	expectDaemonStatusRevision(t, events, 3)

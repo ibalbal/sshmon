@@ -72,14 +72,14 @@ func (s *resumableSession) serveAttachment(
 	bs *inboundPeerWire,
 	resumeOffset uint64,
 	resumed bool,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	ctx, cancel := context.WithCancel(streamCtx)
 	leg := resumableAttachment{stream: bs, cancel: cancel, done: make(chan struct{})}
 	previous, gen, err := s.installAttachment(leg)
 	if err != nil {
 		cancel()
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 	defer close(leg.done)
@@ -96,10 +96,10 @@ func (s *resumableSession) serveAttachment(
 			return
 		}
 	}
-	resp, ackThreshold, err := s.attachmentResponse(ctx, gen, resumeOffset, resumed, linkType)
+	resp, ackThreshold, err := s.attachmentResponse(ctx, gen, resumeOffset, resumed, routeKind)
 	if err != nil {
 		if err != context.Canceled {
-			bs.rejectOpen(err, linkType)
+			bs.rejectOpen(err, routeKind)
 		}
 		return
 	}
@@ -138,7 +138,7 @@ func (s *resumableSession) installAttachment(leg resumableAttachment) (resumable
 }
 
 func (s *resumableSession) attachmentResponse(
-	ctx context.Context, gen, offset uint64, resumed bool, linkType proto.LinkType,
+	ctx context.Context, gen, offset uint64, resumed bool, routeKind proto.RouteKind,
 ) (proto.StreamOpenResponse, uint64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -153,7 +153,7 @@ func (s *resumableSession) attachmentResponse(
 			fmt.Errorf("resume offset %d outside server window [%d, %d]", offset, s.txRing.base, s.txRing.total)
 	}
 	return proto.StreamOpenResponse{
-		OK: true, LinkType: linkType, Resumable: true, Resumed: resumed,
+		OK: true, RouteKind: routeKind, Resumable: true, Resumed: resumed,
 		BaseOffset: s.txRing.base, CurrentOffset: s.txRing.total, ServerReadOffset: s.rxTotal,
 	}, resumableAckWindowThreshold(len(s.txRing.buf)), nil
 }

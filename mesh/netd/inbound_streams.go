@@ -46,14 +46,35 @@ func (b *BufferedStream) AbortRead(code uint64) { b.CancelRead(quic.StreamErrorC
 
 var _ ptyhost.AbortableStream = (*inboundPeerWire)(nil)
 
-func connLinkType(conn quic.Connection) proto.LinkType {
+func connLinkType(conn quic.Connection) peerLinkType {
 	if conn != nil && isRelayAddr(conn.RemoteAddr()) {
-		return proto.LinkRelay
+		return linkRelay
 	}
-	return proto.LinkDirect
+	return linkDirect
 }
 
-func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.PublicKey, linkType proto.LinkType) {
+func (d *Daemon) serveInboundConn(conn quic.Connection) {
+	link := connLinkType(conn)
+	addr := displayRemoteAddr(conn.RemoteAddr())
+	callerPub, _ := ExtractConnPeerPublicKey(conn.ConnectionState().TLS)
+	peer, known := d.findAnyKnownPeerByPubKey(callerPub)
+	routeKind := classifyPeerRoute(link, peer.Endpoints, addr)
+	if known {
+		stopObserving := d.observeIncomingConn(peer.ID, conn, link, addr)
+		defer stopObserving()
+	}
+
+	for {
+		stream, err := conn.AcceptStream(d.ctx)
+		if err != nil {
+			return
+		}
+		// A stream's authorization result cannot close the shared connection.
+		go d.handleInboundStream(stream, callerPub, routeKind)
+	}
+}
+
+func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.PublicKey, routeKind proto.RouteKind) {
 	header := NewBufferedStream(rawStream)
 
 	_ = header.SetReadDeadline(time.Now().Add(10 * time.Second))
@@ -64,7 +85,7 @@ func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.Pu
 	}
 	_ = header.SetReadDeadline(time.Time{})
 
-	bs := newInboundPeerStream(header, req.Kind, linkType)
+	bs := newInboundPeerStream(header, req.Kind, routeKind)
 	if len(callerPub) != ed25519.PublicKeySize {
 		bs.deny(proto.PeerDenial{DenyReason: proto.DenyUnidentified})
 		return
@@ -82,7 +103,7 @@ func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.Pu
 		if errors.Is(err, errGrantVerificationKeyUnavailable) {
 			bs.abort()
 		} else {
-			bs.rejectOpen(err, linkType)
+			bs.rejectOpen(err, routeKind)
 		}
 		return
 	}
@@ -91,29 +112,29 @@ func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.Pu
 	}
 	id, err := d.registerInboundPeerStream(callerPub, req, deny)
 	if err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 	defer d.unregisterInboundPeerStream(id)
-	d.serveAuthorizedStream(streamCtx, bs, cancelStream, callerPub, req, ticket, linkType)
+	d.serveAuthorizedStream(streamCtx, bs, cancelStream, callerPub, req, ticket, routeKind)
 }
 
 func (d *Daemon) serveAuthorizedStream(
 	streamCtx context.Context, bs *inboundPeerWire, cancelStream context.CancelFunc,
 	callerPub ed25519.PublicKey, req proto.StreamOpenRequest, ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	switch req.Kind {
 	case proto.StreamPingDiag:
 		_ = bs.respond(proto.StreamOpenResponse{
 			OK:         true,
-			LinkType:   linkType,
+			RouteKind:  routeKind,
 			ServerTime: time.Now().UnixNano(),
 		})
 		_ = bs.Close()
 
 	case proto.StreamPeerMetrics:
-		if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+		if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 			_ = bs.Close()
 			return
 		}
@@ -131,16 +152,16 @@ func (d *Daemon) serveAuthorizedStream(
 		_ = bs.Close()
 
 	case proto.StreamPeerPTY:
-		d.serveInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, routeKind)
 
 	case proto.StreamPeerPTYCtrl:
-		d.serveInboundPTYCtrl(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundPTYCtrl(streamCtx, bs, callerPub, req, ticketPayload, routeKind)
 
 	case proto.StreamPeerSFTP:
-		d.serveInboundSFTP(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundSFTP(streamCtx, bs, callerPub, req, ticketPayload, routeKind)
 
 	case proto.StreamHostSSH:
-		d.serveInboundHostSSH(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundHostSSH(streamCtx, bs, callerPub, req, ticketPayload, routeKind)
 
 	case proto.StreamSubnetTCP:
 		var ticketSubnet *proto.SubnetPolicy
@@ -148,16 +169,16 @@ func (d *Daemon) serveAuthorizedStream(
 			sp := ticketPayload.SubnetPolicy
 			ticketSubnet = &sp
 		}
-		d.serveInboundSubnetTCP(streamCtx, bs, callerPub, req, ticketPayload, ticketSubnet, linkType)
+		d.serveInboundSubnetTCP(streamCtx, bs, callerPub, req, ticketPayload, ticketSubnet, routeKind)
 
 	case proto.StreamLocalPort:
-		d.serveInboundLocalPort(streamCtx, bs, callerPub, req, ticketPayload, linkType)
+		d.serveInboundLocalPort(streamCtx, bs, callerPub, req, ticketPayload, routeKind)
 
 	default:
 		_ = bs.respond(proto.StreamOpenResponse{
-			OK:       false,
-			Error:    fmt.Sprintf("unsupported stream kind %q", req.Kind),
-			LinkType: linkType,
+			OK:        false,
+			Error:     fmt.Sprintf("unsupported stream kind %q", req.Kind),
+			RouteKind: routeKind,
 		})
 		_ = bs.Close()
 	}
@@ -170,17 +191,17 @@ func (d *Daemon) serveInboundSubnetTCP(
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
 	ticketSubnet *proto.SubnetPolicy,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	sid := ptyhost.SanitizeSessionID(req.SessionID)
 	if req.Resumable && sid != "" && d.resumableManager != nil {
 		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamSubnetTCP, callerPub)
 		if lerr != nil {
-			bs.rejectOpen(lerr, linkType)
+			bs.rejectOpen(lerr, routeKind)
 			return
 		}
 		if existing != nil {
-			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, linkType)
+			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, routeKind)
 			return
 		}
 	}
@@ -192,7 +213,7 @@ func (d *Daemon) serveInboundSubnetTCP(
 	validatedAddr, err := resolveAndValidateSubnetTarget(resolveCtx, req.Target, selfPolicy.SubnetPolicy, ticketSubnet, lanSubnets)
 	cancelResolve()
 	if err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 
@@ -200,7 +221,7 @@ func (d *Daemon) serveInboundSubnetTCP(
 	dialer := net.Dialer{Timeout: 10 * time.Second, Control: sockopt.SSHTransportTCPControl}
 	tcpConn, err := dialer.DialContext(ctx, "tcp", validatedAddr.String())
 	if err != nil {
-		_ = bs.respond(proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("dial target %s: %v", validatedAddr, err), LinkType: linkType})
+		_ = bs.respond(proto.StreamOpenResponse{OK: false, Error: fmt.Sprintf("dial target %s: %v", validatedAddr, err), RouteKind: routeKind})
 		_ = bs.Close()
 		return
 	}
@@ -213,15 +234,15 @@ func (d *Daemon) serveInboundSubnetTCP(
 		}
 		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamSubnetTCP, 0, callerPub, grantID, shareID, tcpConn, nil)
 		if rerr != nil {
-			bs.rejectOpen(rerr, linkType)
+			bs.rejectOpen(rerr, routeKind)
 			return
 		}
-		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, routeKind)
 		return
 	}
 	defer tcpConn.Close()
 
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 		_ = bs.Close()
 		return
 	}

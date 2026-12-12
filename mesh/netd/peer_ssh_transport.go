@@ -85,10 +85,3 @@ func (c *peerSubnetNetConn) Write(p []byte) (int, error) {
 func (c *peerSubnetNetConn) CloseWrite() error {
 	return connPeerPolicyError(c.trackedStream.CloseWrite(), c.peerGrant)
 }
-
-func (c *peerSubnetNetConn) MeshLinkType() string {
-	if c == nil || c.trackedStream == nil {
-		return ""
-	}
-	return string(c.trackedStream.LinkType())
-}

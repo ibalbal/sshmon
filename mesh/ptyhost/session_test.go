@@ -83,7 +83,7 @@ func TestManagedPTYSessionLiveBackpressureNoByteDropOrOffsetDesync(t *testing.T)
 			Cols:             100,
 			Rows:             30,
 			SessionID:        sess.id,
-		}, proto.LinkDirect, false)
+		}, proto.RouteMeshDirect, false)
 	}()
 
 	br := bufio.NewReader(clientConn)
@@ -152,7 +152,7 @@ func TestManagedPTYSessionLiveBackpressureNoByteDropOrOffsetDesync(t *testing.T)
 			Rows:             30,
 			SessionID:        sess.id,
 			ResumeOffset:     uint64(got.Len()),
-		}, proto.LinkDirect, true)
+		}, proto.RouteMeshDirect, true)
 	}()
 
 	br2 := bufio.NewReader(clientConn2)
@@ -209,7 +209,7 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 			Cols:             100,
 			Rows:             30,
 			SessionID:        sess.id,
-		}, proto.LinkDirect, false)
+		}, proto.RouteMeshDirect, false)
 	}()
 	br1 := bufio.NewReader(c1)
 	var resp1 proto.StreamOpenResponse
@@ -264,7 +264,7 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 			Rows:             30,
 			SessionID:        sess.id,
 			ResumeOffset:     received,
-		}, proto.LinkDirect, true)
+		}, proto.RouteMeshDirect, true)
 	}()
 
 	br2 := bufio.NewReader(c2)

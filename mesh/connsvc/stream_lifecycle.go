@@ -115,21 +115,9 @@ func (st *activeStream) acquireSSH(ctx context.Context) (*sshcore.PooledClient, 
 
 func observedSSHRoute(s *Service, entry *session, pc *sshcore.PooledClient, meshRoute proto.RouteInfo) proto.RouteInfo {
 	step := entry.plan.Candidates[0]
-	switch {
-	case step.Kind == proto.RouteJump:
-		// Keep the full jump chain even when the first hop uses Mesh.
-	case meshRoute.Kind != "":
+	// Preserve the full jump chain even when the first hop uses Mesh.
+	if step.Kind != proto.RouteJump && meshRoute.Kind != "" {
 		step.Kind, step.Via = meshRoute.Kind, meshRoute.Via
-	case pc.MeshLinkType() == string(proto.LinkRelay):
-		step.Kind, step.Via = proto.RouteMeshRelay, []string{entry.target.PeerNodeID}
-		for _, candidate := range entry.plan.Candidates {
-			if candidate.Kind == proto.RouteMeshRelay {
-				step.Via = candidate.Via
-				break
-			}
-		}
-	case pc.MeshLinkType() == string(proto.LinkDirect) && step.Kind == proto.RouteMeshRelay:
-		step.Kind, step.Via = proto.RouteMeshDirect, []string{entry.target.PeerNodeID}
 	}
 	name, bound := pc.BoundInterface()
 	if meshRoute.Kind != "" {

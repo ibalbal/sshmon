@@ -35,7 +35,7 @@ func TestPeerSFTPFailurePublishedBeforeDescriptorCloses(t *testing.T) {
 			return conn.PeerRouteState{Online: true, Direct: true, SupportsPeerPTY: true}, id == peerID
 		},
 		OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
-			return sftpFailurePeer{read}, proto.StreamOpenResponse{OK: true, LinkType: proto.LinkDirect}, nil
+			return sftpFailurePeer{read}, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect}, nil
 		},
 	})
 	eventsServer := httptest.NewServer(s.Handler())
@@ -209,4 +209,6 @@ func assertMeshSFTPRoute(t *testing.T, events *eventTestStream, sessionID string
 
 type sftpRelayTransport struct{ net.Conn }
 
-func (sftpRelayTransport) MeshLinkType() string { return string(proto.LinkRelay) }
+func (sftpRelayTransport) ObserveMeshRoute() (proto.RouteInfo, <-chan struct{}) {
+	return proto.RouteInfo{Kind: proto.RouteMeshRelay}, nil
+}

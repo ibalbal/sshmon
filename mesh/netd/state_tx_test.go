@@ -40,7 +40,7 @@ func TestDaemonStatusStateTransactions(t *testing.T) {
 			tx.SetPeer(updated)
 		}},
 		{"key conflict", func(tx *stateTx) { tx.SetPeerKeyConflict(peerID, true) }},
-		{"link and address", func(tx *stateTx) { tx.SetPeerLink(peerID, proto.LinkDirect, "127.0.0.1:5100") }},
+		{"link and address", func(tx *stateTx) { tx.SetPeerLink(peerID, linkDirect, "127.0.0.1:5100") }},
 		{"RTT and observation time", func(tx *stateTx) { tx.SetPeerRTT(peerID, 30, time.UnixMilli(100)) }},
 		{"peer error", func(tx *stateTx) { tx.SetPeerError(peerID, "unavailable") }},
 		{"created shares", func(tx *stateTx) { tx.SetMyShares([]proto.ShareCodeInfo{{ID: "share"}}) }},
@@ -60,7 +60,7 @@ func TestDaemonStatusStateTransactions(t *testing.T) {
 				tx.SetSelfNAT(proto.NATUnknown)
 				tx.SetHomeRelay("another-region")
 				tx.SetPeer(peer)
-				tx.SetPeerLink(peerID, proto.LinkRelay, "relay")
+				tx.SetPeerLink(peerID, linkRelay, "relay")
 				tx.SetPeerRTT(peerID, 40, time.UnixMilli(101))
 			})
 		}
@@ -81,6 +81,16 @@ func TestDaemonStatusStateTransactions(t *testing.T) {
 			d.updateState(func(tx *stateTx) { tx.SetPeerRTT(peerID, 40, time.UnixMilli(102)) })
 		})
 	})
+	t.Run("older sample cannot overwrite newer measurement", func(t *testing.T) {
+		assertStatusEvents(t, d, 0, func() {
+			d.updateState(func(tx *stateTx) { tx.SetPeerRTT(peerID, 80, time.UnixMilli(101)) })
+		})
+		d.stateMu.RLock()
+		defer d.stateMu.RUnlock()
+		if m := d.peerMeta[peerID]; m.rttMillis != 40 || m.rttUpdatedAt.UnixMilli() != 102 {
+			t.Fatalf("inconsistent RTT sample: %+v", m)
+		}
+	})
 }
 
 func TestDaemonStatusSignalConnected(t *testing.T) {
@@ -99,10 +109,10 @@ func TestDaemonStatusActiveConnection(t *testing.T) {
 
 	var first, replacement *peerConnEntry
 	assertStatusEvents(t, d, 1, func() {
-		first = d.installActiveConn(peerID, newStatusTestConn(d.ctx), proto.LinkDirect, addr, nil, nil, 0)
+		first = d.installActiveConn(peerID, newStatusTestConn(d.ctx), linkDirect, addr, nil, nil)
 	})
 	assertStatusEvents(t, d, 0, func() {
-		replacement = d.installActiveConn(peerID, newStatusTestConn(d.ctx), proto.LinkDirect, addr, nil, nil, 0)
+		replacement = d.installActiveConn(peerID, newStatusTestConn(d.ctx), linkDirect, addr, nil, nil)
 	})
 	assertStatusEvents(t, d, 0, func() { d.evictConnEntry(peerID, first) })
 	assertStatusEvents(t, d, 1, func() { d.evictConnEntry(peerID, replacement) })
@@ -110,8 +120,47 @@ func TestDaemonStatusActiveConnection(t *testing.T) {
 
 	// With unchanged diagnostics, only the active-connection source can publish.
 	assertStatusEvents(t, d, 1, func() {
-		d.installActiveConn(peerID, newStatusTestConn(d.ctx), proto.LinkDirect, addr, nil, nil, 0)
+		d.installActiveConn(peerID, newStatusTestConn(d.ctx), linkDirect, addr, nil, nil)
 	})
+}
+
+func TestDaemonStatusIncomingRouteLifetime(t *testing.T) {
+	d := newStatusMutationTestDaemon(t)
+	const id = "peer"
+	const lan = "192.168.12.8:3000"
+	d.updateState(func(tx *stateTx) { tx.SetPeer(proto.NodeInfo{ID: id}) })
+	check := func(kind proto.RouteKind, addr string) {
+		t.Helper()
+		status := d.GetPeerStatus(id)
+		if status.Route == nil || status.Route.Kind != kind || status.RemoteAddr != addr {
+			t.Fatalf("expected %s on %s, got %+v at %s", kind, addr, status.Route, status.RemoteAddr)
+		}
+	}
+	var first, second, hidden func()
+	assertStatusEvents(t, d, 1, func() {
+		first = d.observeIncomingConn(id, newStatusTestConn(d.ctx), linkDirect, lan)
+	})
+	check(proto.RouteLAN, lan)
+	assertStatusEvents(t, d, 1, func() {
+		second = d.observeIncomingConn(id, newStatusTestConn(d.ctx), linkRelay, "relay")
+	})
+	check(proto.RouteMeshRelay, "relay")
+	assertStatusEvents(t, d, 1, second)
+	check(proto.RouteLAN, lan)
+
+	const wan = "203.0.113.7:4200"
+	entry := d.installActiveConn(id, newStatusTestConn(d.ctx), linkDirect, wan, nil, nil)
+	assertStatusEvents(t, d, 0, func() {
+		hidden = d.observeIncomingConn(id, newStatusTestConn(d.ctx), linkRelay, "relay")
+	})
+	check(proto.RouteMeshDirect, wan)
+	assertStatusEvents(t, d, 0, hidden)
+	assertStatusEvents(t, d, 1, func() { d.evictConnEntry(id, entry) })
+	check(proto.RouteLAN, lan)
+	assertStatusEvents(t, d, 1, first)
+	if status := d.GetPeerStatus(id); status.Route != nil || status.RemoteAddr == "" {
+		t.Fatalf("expected no route with retained diagnostics, got %+v", status)
+	}
 }
 
 type statusTestConn struct {

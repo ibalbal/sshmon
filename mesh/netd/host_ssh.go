@@ -212,7 +212,7 @@ func (d *Daemon) serveInboundHostSSH(
 	callerPub ed25519.PublicKey,
 	req proto.StreamOpenRequest,
 	ticketPayload *proto.GrantTicketPayload,
-	linkType proto.LinkType,
+	routeKind proto.RouteKind,
 ) {
 	selfPolicy := d.GetSelfPolicy()
 	if runtime.GOOS == "ios" || !selfPolicy.AllowHostSSH {
@@ -224,11 +224,11 @@ func (d *Daemon) serveInboundHostSSH(
 	if req.Resumable && sid != "" && d.resumableManager != nil {
 		existing, lerr := d.resumableManager.lookupExisting(sid, proto.StreamHostSSH, callerPub)
 		if lerr != nil {
-			bs.rejectOpen(lerr, linkType)
+			bs.rejectOpen(lerr, routeKind)
 			return
 		}
 		if existing != nil {
-			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, linkType)
+			existing.serveAttachment(ctx, bs, req.ResumeOffset, true, routeKind)
 			return
 		}
 	}
@@ -237,7 +237,7 @@ func (d *Daemon) serveInboundHostSSH(
 
 	tcpConn, initialBannerBytes, err := dialVerifiedInboundHostSSH(ctx, port)
 	if err != nil {
-		bs.rejectOpen(err, linkType)
+		bs.rejectOpen(err, routeKind)
 		return
 	}
 
@@ -261,15 +261,15 @@ func (d *Daemon) serveInboundHostSSH(
 		}
 		sess, rerr := d.resumableManager.registerNew(sid, proto.StreamHostSSH, port, callerPub, grantID, shareID, tcpConn, initialBannerBytes)
 		if rerr != nil {
-			bs.rejectOpen(rerr, linkType)
+			bs.rejectOpen(rerr, routeKind)
 			return
 		}
-		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, linkType)
+		sess.serveAttachment(ctx, bs, req.ResumeOffset, req.ResumeOffset > 0, routeKind)
 		return
 	}
 	defer tcpConn.Close()
 
-	if err := bs.respond(proto.StreamOpenResponse{OK: true, LinkType: linkType}); err != nil {
+	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {
 		_ = bs.Close()
 		return
 	}

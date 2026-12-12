@@ -38,16 +38,16 @@ type StreamOpenResponse struct {
 	ErrorCode  StreamOpenErrorCode `json:"errorCode,omitempty"`
 	DenyReason DenyReason          `json:"denyReason,omitempty"`
 	DenyDetail
-	LinkType             LinkType `json:"linkType,omitempty"`
-	ServerTime           int64    `json:"serverTime,omitempty"`
-	Resumable            bool     `json:"resumable,omitempty"`            // true when server accepted framed ResumableStream layer
-	Resumed              bool     `json:"resumed,omitempty"`              // true when reattached to an existing live PTY/stream session
-	BaseOffset           uint64   `json:"baseOffset,omitempty"`           // earliest offset available in session replay ring
-	CurrentOffset        uint64   `json:"currentOffset,omitempty"`        // latest produced byte offset on remote session
-	ServerReadOffset     uint64   `json:"serverReadOffset,omitempty"`     // cumulative client->server bytes already committed on server
-	AttachmentID         uint64   `json:"attachmentId,omitempty"`         // server-assigned attachment generation ID for PEER_PTY
-	Role                 string   `json:"role,omitempty"`                 // controller | observer
-	WriteMode            string   `json:"writeMode,omitempty"`            // exclusive | shared
-	ControllerDeviceName string   `json:"controllerDeviceName,omitempty"` // current controller device name, if any
-	RingCapacityBytes    int      `json:"ringCapacityBytes,omitempty"`    // effective session replay ring capacity in bytes
+	RouteKind            RouteKind `json:"routeKind,omitempty"`
+	ServerTime           int64     `json:"serverTime,omitempty"`
+	Resumable            bool      `json:"resumable,omitempty"`            // true when server accepted framed ResumableStream layer
+	Resumed              bool      `json:"resumed,omitempty"`              // true when reattached to an existing live PTY/stream session
+	BaseOffset           uint64    `json:"baseOffset,omitempty"`           // earliest offset available in session replay ring
+	CurrentOffset        uint64    `json:"currentOffset,omitempty"`        // latest produced byte offset on remote session
+	ServerReadOffset     uint64    `json:"serverReadOffset,omitempty"`     // cumulative client->server bytes already committed on server
+	AttachmentID         uint64    `json:"attachmentId,omitempty"`         // server-assigned attachment generation ID for PEER_PTY
+	Role                 string    `json:"role,omitempty"`                 // controller | observer
+	WriteMode            string    `json:"writeMode,omitempty"`            // exclusive | shared
+	ControllerDeviceName string    `json:"controllerDeviceName,omitempty"` // current controller device name, if any
+	RingCapacityBytes    int       `json:"ringCapacityBytes,omitempty"`    // effective session replay ring capacity in bytes
 }

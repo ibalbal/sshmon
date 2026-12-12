@@ -1,0 +1,160 @@
+{
+  "running": true,
+  "loggedIn": true,
+  "serverUrl": "https://mesh.example.com",
+  "signalConnected": true,
+  "selfNodeId": "self",
+  "selfPublicKey": "",
+  "selfNatType": "unknown",
+  "selfPolicy": {
+    "allowHostMetrics": false,
+    "allowHostPTY": false,
+    "allowHostSSH": false,
+    "allowLocalForwards": false,
+    "actAsConnector": false,
+    "subnetPolicy": {
+      "mode": "none"
+    }
+  },
+  "netPrefs": {
+    "enablePortMap": false,
+    "enablePublicStun": false,
+    "directOnly": false
+  },
+  "peers": [
+    {
+      "node": {
+        "id": "peer-lan",
+        "ownerUserId": "",
+        "ownerUsername": "",
+        "name": "LAN peer",
+        "hostname": "",
+        "osType": "",
+        "version": "",
+        "publicKey": "",
+        "natType": "unknown",
+        "online": true,
+        "allowHostMetrics": false,
+        "allowHostPTY": false,
+        "allowHostSSH": false,
+        "allowLocalForwards": false,
+        "actAsConnector": false,
+        "subnetPolicy": {
+          "mode": "none"
+        },
+        "lastSeenAt": "0001-01-01T00:00:00Z",
+        "createdAt": "0001-01-01T00:00:00Z"
+      },
+      "route": {
+        "kind": "lan",
+        "engine": "netd",
+        "rttMs": 4,
+        "bypassTUN": true,
+        "interface": "en0",
+        "peerService": "peer",
+        "observedAt": "2026-12-12T02:07:00.125Z"
+      },
+      "remoteAddr": "192.168.1.22:41829"
+    },
+    {
+      "node": {
+        "id": "peer-relay",
+        "ownerUserId": "",
+        "ownerUsername": "",
+        "name": "Relay peer",
+        "hostname": "",
+        "osType": "",
+        "version": "",
+        "publicKey": "",
+        "natType": "unknown",
+        "online": true,
+        "allowHostMetrics": false,
+        "allowHostPTY": false,
+        "allowHostSSH": false,
+        "allowLocalForwards": false,
+        "actAsConnector": false,
+        "subnetPolicy": {
+          "mode": "none"
+        },
+        "lastSeenAt": "0001-01-01T00:00:00Z",
+        "createdAt": "0001-01-01T00:00:00Z"
+      },
+      "route": {
+        "kind": "meshRelay",
+        "engine": "netd",
+        "rttMs": -1,
+        "bypassTUN": false,
+        "peerService": "peer",
+        "observedAt": "2026-12-12T02:07:00.125Z"
+      },
+      "remoteAddr": "relay://peer-relay"
+    },
+    {
+      "node": {
+        "id": "peer-down",
+        "ownerUserId": "",
+        "ownerUsername": "",
+        "name": "Disconnected peer",
+        "hostname": "",
+        "osType": "",
+        "version": "",
+        "publicKey": "",
+        "natType": "unknown",
+        "online": false,
+        "allowHostMetrics": false,
+        "allowHostPTY": false,
+        "allowHostSSH": false,
+        "allowLocalForwards": false,
+        "actAsConnector": false,
+        "subnetPolicy": {
+          "mode": "none"
+        },
+        "lastSeenAt": "0001-01-01T00:00:00Z",
+        "createdAt": "0001-01-01T00:00:00Z"
+      },
+      "route": null,
+      "remoteAddr": "203.0.113.10:41829",
+      "lastError": "Peer key changed",
+      "keyConflict": true
+    }
+  ],
+  "myShares": [],
+  "receivedGrants": [],
+  "localForwards": [
+    {
+      "id": "forward-lan",
+      "peerNodeId": "peer-lan",
+      "localPort": 8080,
+      "remotePort": 3000,
+      "bindAddr": "127.0.0.1:8080",
+      "localUrl": "http://127.0.0.1:8080",
+      "activeConnections": 1,
+      "bytesTx": 12,
+      "bytesRx": 50,
+      "route": {
+        "kind": "lan",
+        "engine": "netd",
+        "rttMs": 4,
+        "bypassTUN": true,
+        "interface": "en0",
+        "peerService": "peer",
+        "observedAt": "2026-12-12T02:07:00.125Z"
+      },
+      "createdAt": "2026-12-12T02:07:00.125Z"
+    },
+    {
+      "id": "forward-down",
+      "peerNodeId": "peer-down",
+      "localPort": 8081,
+      "remotePort": 3000,
+      "bindAddr": "127.0.0.1:8081",
+      "localUrl": "http://127.0.0.1:8081",
+      "activeConnections": 0,
+      "bytesTx": 0,
+      "bytesRx": 0,
+      "route": null,
+      "lastError": "Peer unavailable",
+      "createdAt": "2026-12-12T02:07:00.125Z"
+    }
+  ]
+}

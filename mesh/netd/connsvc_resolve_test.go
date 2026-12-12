@@ -47,7 +47,7 @@ func TestConnServiceHooksUnavailableDaemon(t *testing.T) {
 			if stream, _, err := hooks.OpenPeerStream(ctx, "peer", req); stream != nil || !errors.Is(err, errMeshNotConnected) {
 				t.Fatalf("peer stream: stream=%v, error=%v", stream, err)
 			}
-			route := hooks.PeerStreamRoute("peer", nil, proto.StreamOpenResponse{LinkType: proto.LinkRelay})
+			route := hooks.PeerStreamRoute("peer", nil, proto.StreamOpenResponse{RouteKind: proto.RouteMeshRelay})
 			if err := route.Validate(); err != nil || route.Kind != proto.RouteMeshRelay || route.RTTms != -1 {
 				t.Fatalf("peer stream route fallback: %+v, error=%v", route, err)
 			}

@@ -117,8 +117,8 @@ func TestLANDiscoverySignedBeaconsAndZeroServerDirectConnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Zero-server LAN Direct PingPeer failed: %v", err)
 	}
-	if status.LinkType != proto.LinkDirect {
-		t.Fatalf("expected LinkDirect over zero-server LAN discovery, got %s", status.LinkType)
+	if status.Route == nil || !isDirectMeshRoute(status.Route.Kind) {
+		t.Fatalf("expected direct Mesh path over zero-server LAN discovery, got %+v", status.Route)
 	}
 
 	// 3. Verify RFC 4193 IPv6 ULA (fc00::/7) is classified as private/LAN candidate.

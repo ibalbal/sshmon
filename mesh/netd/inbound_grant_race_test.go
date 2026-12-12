@@ -124,7 +124,7 @@ func dialOrderedGrantTestConn(t *testing.T, ctx context.Context, peers sharedPol
 			return
 		}
 		callerPub, _ := ExtractConnPeerPublicKey(conn.ConnectionState().TLS)
-		peers.owner.handleInboundStream(stream, callerPub, connLinkType(conn))
+		peers.owner.handleInboundStream(stream, callerPub, classifyPeerRoute(connLinkType(conn), nil, displayRemoteAddr(conn.RemoteAddr())))
 		close(ptyHandled)
 		peers.owner.serveInboundConn(conn)
 	}()

@@ -40,15 +40,6 @@ const (
 	SubnetCustomList SubnetMode = "custom_list"
 )
 
-// LinkType indicates how two peers are currently connected.
-type LinkType string
-
-const (
-	LinkDisconnected LinkType = "disconnected"
-	LinkDirect       LinkType = "direct"
-	LinkRelay        LinkType = "relay"
-)
-
 // StreamKind identifies multiplexed QUIC streams between two sshmon-netd peers.
 type StreamKind string
 
@@ -83,7 +74,7 @@ type LocalForwardStatus struct {
 	ActiveConnections int        `json:"activeConnections"`
 	BytesTX           int64      `json:"bytesTx"`
 	BytesRX           int64      `json:"bytesRx"`
-	Route             *RouteInfo `json:"route,omitempty"`
+	Route             *RouteInfo `json:"route"`
 	LastError         string     `json:"lastError,omitempty"`
 	CreatedAt         time.Time  `json:"createdAt"`
 }
@@ -907,13 +898,11 @@ type DashboardStats struct {
 
 // Local IPC Status returned by sshmon-netd over Unix Socket to Swift App.
 type PeerRuntimeStatus struct {
-	Node         NodeInfo `json:"node"`
-	LinkType     LinkType `json:"linkType"`
-	RTTMillis    int64    `json:"rttMillis"`
-	RTTUpdatedAt int64    `json:"rttUpdatedAt,omitempty"` // Unix milliseconds of latest RTT sample
-	RemoteAddr   string   `json:"remoteAddr,omitempty"`
-	LastError    string   `json:"lastError,omitempty"`
-	KeyConflict  bool     `json:"keyConflict,omitempty"`
+	Node        NodeInfo   `json:"node"`
+	Route       *RouteInfo `json:"route"`
+	RemoteAddr  string     `json:"remoteAddr,omitempty"`
+	LastError   string     `json:"lastError,omitempty"`
+	KeyConflict bool       `json:"keyConflict,omitempty"`
 }
 
 type DaemonStatus struct {

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/quic-go/quic-go"
+
 	"sshmon/mesh/proto"
 )
 
@@ -19,7 +21,7 @@ func (d *Daemon) publishDaemonStatusChange() {
 	}
 }
 
-func (d *Daemon) updatePeerLinkMeta(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, lastErr string) {
+func (d *Daemon) updatePeerLinkMeta(peerID string, link peerLinkType, remoteAddr string, rttMillis int64, lastErr string) {
 	var updatedAt time.Time
 	if rttMillis > 0 {
 		updatedAt = time.Now()
@@ -27,7 +29,7 @@ func (d *Daemon) updatePeerLinkMeta(peerID string, link proto.LinkType, remoteAd
 	d.updatePeerLinkMetaAt(peerID, link, remoteAddr, rttMillis, updatedAt, lastErr)
 }
 
-func (d *Daemon) updatePeerLinkMetaAt(peerID string, link proto.LinkType, remoteAddr string, rttMillis int64, rttUpdatedAt time.Time, lastErr string) {
+func (d *Daemon) updatePeerLinkMetaAt(peerID string, link peerLinkType, remoteAddr string, rttMillis int64, rttUpdatedAt time.Time, lastErr string) {
 	d.updateState(func(tx *stateTx) {
 		tx.SetPeerLink(peerID, link, remoteAddr)
 		if rttMillis >= 0 {
@@ -37,71 +39,81 @@ func (d *Daemon) updatePeerLinkMetaAt(peerID string, link proto.LinkType, remote
 	})
 }
 
-// ActivePeerLink returns the active LinkType for peerID (inspecting live QUIC connections first).
-func (d *Daemon) ActivePeerLink(peerID string) (proto.LinkType, string) {
-	link, addr, _ := d.peerLink(peerID)
-	return link, addr
-}
-
-func (d *Daemon) peerLink(peerID string) (proto.LinkType, string, bool) {
+// activePeerLink prefers the outbound QUIC connection over the last transport hint.
+func (d *Daemon) activePeerLink(peerID string) (peerLinkType, string) {
 	d.connMu.Lock()
-	if entry, ok := d.activeConns[peerID]; ok && entry.conn.Context().Err() == nil && !entry.draining.Load() {
+	if entry := d.activeConns[peerID]; isPeerConnLive(entry) {
 		lt, ra := entry.linkType, entry.remoteAddr
 		d.connMu.Unlock()
-		return lt, ra, true
+		return lt, ra
 	}
 	d.connMu.Unlock()
 
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
 	if meta, ok := d.peerMeta[peerID]; ok && meta.linkType != "" {
-		return meta.linkType, meta.remoteAddr, false
+		return meta.linkType, meta.remoteAddr
 	}
-	return proto.LinkDisconnected, "", false
+	return linkDisconnected, ""
+}
+
+// observeIncomingConn keeps inbound-only peers visible while their connection is usable.
+func (d *Daemon) observeIncomingConn(peerID string, conn quic.Connection, link peerLinkType, remoteAddr string) func() {
+	entry := &peerConnEntry{
+		conn: conn, linkType: link, remoteAddr: remoteAddr, observedAt: time.Now(),
+	}
+	if ap, ok := parseCanonicalAddrPort(remoteAddr); link == linkDirect && ok {
+		entry.remoteUDP = net.UDPAddrFromAddrPort(ap)
+	}
+	d.connMu.Lock()
+	if d.incomingConns == nil {
+		d.incomingConns = make(map[string][]*peerConnEntry)
+	}
+	visible := !isPeerConnLive(d.activeConns[peerID])
+	d.incomingConns[peerID] = append(d.incomingConns[peerID], entry)
+	d.connMu.Unlock()
+	if visible {
+		d.updateState(func(tx *stateTx) {
+			tx.SetPeerLink(peerID, link, remoteAddr)
+			tx.SetPeerError(peerID, "")
+			tx.markKnownPeerChanged(peerID)
+		})
+	}
+	return func() {
+		d.connMu.Lock()
+		incoming := d.incomingConns[peerID]
+		index := slices.Index(incoming, entry)
+		visible := index >= 0 && index == len(incoming)-1 && !isPeerConnLive(d.activeConns[peerID])
+		if index >= 0 {
+			incoming = slices.Delete(incoming, index, index+1)
+		}
+		if len(incoming) == 0 {
+			delete(d.incomingConns, peerID)
+		} else {
+			d.incomingConns[peerID] = incoming
+		}
+		d.connMu.Unlock()
+		if visible {
+			d.updateState(func(tx *stateTx) { tx.markKnownPeerChanged(peerID) })
+		}
+	}
 }
 
 func (d *Daemon) GetPeerStatus(peerID string) proto.PeerRuntimeStatus {
-	lt, ra, active := d.peerLink(peerID)
-
-	d.stateMu.RLock()
-	node := d.peers[peerID]
-	conflict := d.peerKeyConflict[peerID]
-	var rtt int64
-	var rttUpdatedAt time.Time
-	var lastErr string
-	if meta, ok := d.peerMeta[peerID]; ok {
-		rtt = meta.rttMillis
-		rttUpdatedAt = meta.rttUpdatedAt
-		lastErr = meta.lastError
-		if ra == "" {
-			ra = meta.remoteAddr
-		}
+	snap := d.snapshotPeerRoute(peerID)
+	lastErr, remoteAddr := snap.meta.lastError, snap.meta.remoteAddr
+	var route *proto.RouteInfo
+	if snap.found && !snap.keyConflict && !snap.peer.PendingApproval {
+		route = d.observedPeerRoute(snap, snap.active)
 	}
-	d.stateMu.RUnlock()
-
-	if d.magicsock != nil {
-		addr, udpRTT, observedAt := d.magicsock.LastDirectRTT(peerID)
-		matchesLink := !active || (lt == proto.LinkDirect && (ra == "" || addr == nil || ra == addr.String()))
-		if udpRTT > 0 && (matchesLink || rtt == 0) && (rtt <= 0 || observedAt.After(rttUpdatedAt)) {
-			rtt = directRTTMillis(int64(udpRTT))
-			rttUpdatedAt = observedAt
-		}
+	if route != nil && snap.active.remoteAddr != "" {
+		remoteAddr = snap.active.remoteAddr
 	}
-	if conflict && lastErr == "" {
+	if snap.keyConflict && lastErr == "" {
 		lastErr = "检测到节点公钥指纹变更，已锁定阻断"
 	}
-	var rttUpdatedAtMs int64
-	if !rttUpdatedAt.IsZero() {
-		rttUpdatedAtMs = rttUpdatedAt.UnixMilli()
-	}
 	return proto.PeerRuntimeStatus{
-		Node:         node,
-		LinkType:     lt,
-		RTTMillis:    rtt,
-		RTTUpdatedAt: rttUpdatedAtMs,
-		RemoteAddr:   ra,
-		LastError:    lastErr,
-		KeyConflict:  conflict,
+		Node: snap.peer, Route: route, RemoteAddr: remoteAddr, LastError: lastErr, KeyConflict: snap.keyConflict,
 	}
 }
 

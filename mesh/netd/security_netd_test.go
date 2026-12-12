@@ -799,7 +799,7 @@ func TestResumableSFTPCancelDoesNotKillOtherSessions(t *testing.T) {
 		_, _ = clientPipe.Read(buf[:])
 	}()
 	recStream := &recordingCancelQUICStream{Conn: serverPipe}
-	bs := newInboundPeerStream(recStream, proto.StreamPeerSFTP, proto.LinkDirect)
+	bs := newInboundPeerStream(recStream, proto.StreamPeerSFTP, proto.RouteMeshDirect)
 
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -808,7 +808,7 @@ func TestResumableSFTPCancelDoesNotKillOtherSessions(t *testing.T) {
 		Kind:      proto.StreamPeerSFTP,
 		SessionID: "sftp-grantee-cancelled",
 		Resumable: true,
-	}, &proto.GrantTicketPayload{GrantID: "g-revoked", ShareCodeID: "s-1"}, proto.LinkDirect)
+	}, &proto.GrantTicketPayload{GrantID: "g-revoked", ShareCodeID: "s-1"}, proto.RouteMeshDirect)
 
 	if got := d.resumableManager.ActiveCount(); got != 1 {
 		t.Fatalf("expected owner's unrelated resumable SFTP session to stay alive (active=1), got %d", got)
@@ -1040,7 +1040,7 @@ func TestManagedPTYCleanCloseVsStructuredRevocation(t *testing.T) {
 	client, remote := net.Pipe()
 	defer client.Close()
 	recorder := &recordingCancelQUICStream{Conn: remote}
-	wire := newInboundPeerStream(recorder, proto.StreamPeerPTY, proto.LinkDirect)
+	wire := newInboundPeerStream(recorder, proto.StreamPeerPTY, proto.RouteMeshDirect)
 	handle := testkit.NewFakePTYHandle()
 	m.InjectForTest(ptyhost.InjectSpec{
 		ID: "forced-revoke", GrantID: "share-grant", Owner: ownerPub,
