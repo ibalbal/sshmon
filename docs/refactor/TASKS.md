@@ -40,9 +40,9 @@
 | P1-07 | Claude + 用户 | P1-03, P1-05, P1-06, P1-07a, P1-07b | ⏸ | 阶段 1 端到端验收：**推迟，整体并入 P2-08**（用户 2026-12-12 裁定：当前页面多为旧壳，录屏证据日后要重录）。场景清单保留在 [卡](cards/P1-07.md) |
 | **阶段 2 · 终端** | | | | |
 | P2-00 | Claude | P1-06 | 🔄 | 终端层接口契约：核心选择已裁定（三线程、netd 托管全部 PTY、终端存档瞬间恢复、只用 Metal；用户 2026-12-12），待执行方疑问后冻结 [卡](cards/P2-00-interface.md) |
-| P2-01 | agy | P2-00 | ⬜ | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go |
-| P2-02 | agy | P2-00 | ⬜ | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） |
-| P2-03 | agy | P2-00 | ⬜ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 |
+| P2-01 | Codex（用户 2026-12-12 改派） | P2-00 | 🔄 | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go [派发](dispatch/P2-01-codex.md) |
+| P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a 执行中，2b 待 P2-03 合入后派发 [2a 派发](dispatch/P2-02a-codex.md) |
+| P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | 🔄 | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) |
 | P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用 |
 | P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
 | P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
@@ -92,7 +92,7 @@
 ### P2-00 · 终端层接口契约（Claude）
 产出 `cards/P2-00-interface.md`：`PTYTransport`（基于 `ConnectionService.openPTY`/`PTYHandle`）、`TerminalSessionCore` 公共 API 与插件协议（ActivityDetector/TitleResolver/DirectoryTracker/ApprovalHint/QuotaHint）、`TerminalSplitTree`、`TerminalAppearanceStore`、视口快照类型、netd 本机 PTY 列表/重附着路由。
 
-### P2-01 · netd 托管 PTY（agy）
+### P2-01 · netd 托管 PTY（Codex）
 - 范围：`mesh/ptyhost/**`、`mesh/connsvc/**`、`mesh/netd/` 中 PTY 相关。按 P2-00 §8：**SSHCore 远端 PTY 也由 `ptyhost` 托管**（删除 `sshPTYBridge`），新增 `GET/DELETE /v1/conn/pty-sessions`（删除 `/v1/agent/local-pty` 的 GET/DELETE），ticket `labels`，`session` 控制帧 `replayFrom`，续接后让全屏程序重画，`shellReplaced` 控制帧。
 - 本机 shell/命令经 `/v1/conn/ticket kind=pty target=local` 打开（与阶段 1 统一），支持多端附着、仲裁、`detach`、按 sessionId 列表与重附着、回放缓冲（续连偏移）。
 - App 退出不影响会话；netd 重启时会话结束并发出 `closed` 事件。

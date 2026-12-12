@@ -48,7 +48,11 @@ TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的
 
 规则：
 1. 字节只有一条路：transport → coalescer → 解析线程。任何视图不得直接调用 `Terminal.feed`。
-2. **只有** `TerminalStateGuard` 能访问 `Terminal`、`Buffer`、`BufferLine`。每次持锁的上限：解析一片 ≤ 2 ms；渲染拷贝 ≤ 0.5 ms（只拷贝脏行）；主线程的滚动或选择 ≤ 0.5 ms。超过上限的操作（搜索、大范围取文本、存档序列化）一律在解析线程两片之间执行，以异步结果返回。
+2. **只有** `TerminalStateGuard` 能访问 `Terminal`、`Buffer`、`BufferLine`。分两类状态：
+   - **缓冲区内容**（行、单元格、光标、模式、字符集）：解析线程是唯一写者。解析线程写时持锁；解析线程自己读时不需要持锁。
+   - **视口标量**（`yDisp`、`userScrolling`、选择、搜索高亮）：主线程也会写，任何线程读写都要持锁。
+   - 持锁上限：解析一片 ≤ 2 ms；渲染拷贝 ≤ 0.5 ms（只拷贝脏行）；主线程滚动或选择 ≤ 0.5 ms。
+   - 重操作（搜索、大范围取文本、存档序列化）在解析线程两片之间执行，只在读取视口标量时短暂持锁，内容部分不持锁读取，因此不阻塞渲染；以异步结果返回。代价是执行期间暂停解析（10 万行序列化 ≤ 50 ms）。
 3. 从 transport 到解析器的在途字节上限 2 MiB（coalescer 高水位）。超过时停止从 `events` 取数据，背压经 `PTYHandle.output`（有界 256 块，P1 Q17）传到 socket，**不丢数据**。
 4. 渲染线程不碰 SwiftUI 或 UIKit/AppKit 视图树；与主线程只交换不可变值（尺寸、外观版本、子行像素偏移）。
 
@@ -56,7 +60,7 @@ TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的
 
 ## 2. `TerminalPTYTransport`（SSHMonCore/Terminal）
 
-PLAN 里的「PTYTransport」**不再写新实现**，这里只定义 `TerminalSessionCore` 需要的最小协议。生产实现只有已存在的 `AirTTYTerminalAttachment`，测试替身 `FakeTerminalPTYTransport` 放在 SSHMonTestSupport。
+PLAN 里的「PTYTransport」**不再写新实现**，这里只定义 `TerminalSessionCore` 需要的最小协议。生产实现只有已存在的 `AirTTYTerminalAttachment`，测试替身 `FakeTerminalPTYTransport` 放在 `SSHMonCore/Testing/`（与 `FakeConnectionService` 同处；SSHMonTestSupport 目标不依赖 SSHMonCore）。
 
 ```swift
 public protocol TerminalPTYTransport: AnyObject, Sendable {
@@ -76,7 +80,7 @@ extension AirTTYTerminalAttachment: TerminalPTYTransport {}
 - `labels: [String: String]`：App 重启后据此把托管会话对回标签页和分屏位置。
 - `resume: AirTTYPTYResume?`：从存档续接（§6）。
 
-`AirTTYTerminalAttachedInfo` 增加 `replayFrom: UInt64`，即 netd 实际开始回放的偏移（§8.1）。
+`AirTTYTerminalAttachedInfo` 增加 `replayFrom: UInt64`，即 netd 实际开始回放的偏移（§8.1）。`AirTTYTerminalEvent` 增加 `case shellReplaced`，对应 §8.3 的控制帧。
 
 ---
 
@@ -146,7 +150,7 @@ public struct TerminalSessionState: Sendable, Equatable {
 
 ## 4. 插件协议
 
-插件在**解析线程**的两片之间运行，可以只读当前屏幕（此时已持锁），不得访问主线程状态。每个插件只写 `TerminalSessionState` 的一个字段，一个字段也只由一个插件写。
+插件在**解析线程**的两片之间运行。`TerminalLinkSignal` 是插件看到的精简连接信号，由 `TerminalSessionCore` 从 `AirTTYTerminalEvent` 映射而来，使插件不依赖连接层枚举的演变。插件可以读取当前屏幕（在解析线程上，无需持锁，见 §1 规则 2），不得访问主线程状态。每个插件只写 `TerminalSessionState` 的一个字段，一个字段也只由一个插件写。
 
 ```swift
 public protocol TerminalSessionPlugin: Sendable {
@@ -165,7 +169,7 @@ public enum TerminalSignal: Sendable {
     case synchronizedOutput(Bool)             // DEC 2026
     case bell
     case userInput(TerminalInputKind)         // 回车、Ctrl-C 等，用于活动判定
-    case link(AirTTYTerminalEvent)
+    case link(TerminalLinkSignal)             // .attached(resumed:) / .reconnecting / .daemonRestarting / .shellReplaced / .ended(exitCode:)
     case probeTick
 }
 ```
@@ -263,6 +267,7 @@ public struct TerminalCheckpoint: Sendable {
     public let savedAt: Date
 }
 ```
+- 第 1 版存档**不含图片**（Sixel、Kitty 图形）：恢复后图片位置为空白，其余文字、颜色、超链接（OSC 8）完整保留。
 - 序列化格式由 SwiftTerm 分叉提供：`Terminal.serializeState() -> Data` 与 `Terminal.restoreState(_:) throws`。行内属性按游程编码，整体用 LZFSE 压缩。单个会话不超过 32 MiB，超出时从最旧的 scrollback 开始截掉。
 - 序列化必须在解析线程两片之间完成，保证存档与 `streamOffset` 一致。压缩和写盘在后台队列进行。
 
@@ -342,44 +347,86 @@ public final class TerminalAppearanceStore {
 ## 8. netd 托管 PTY：列表、续接、结束（Go，P2-01）
 
 ### 8.1 ticket 扩展（`POST /v1/conn/ticket`，`kind=pty`）
-`pty` 选项增加 `labels`：
+`pty` 选项增加 `name`（基础名，见 §8.2「命名」）与 `labels`：
 ```json
 { "cols": 120, "rows": 40, "term": "xterm-256color",
   "resume": { "ptySessionId": "…", "resumeOffset": 1048576 },
-  "labels": { "airtty.client": "mac", "airtty.sessionId": "<TerminalSessionCore.id>", "airtty.serverId": "…", "airtty.title": "…" } }
+  "name": "prod-db",
+  "labels": { "airtty.client": "mac", "airtty.sessionId": "<TerminalSessionCore.id>", "airtty.serverId": "…" } }
 ```
-- `labels` 只在新建会话时生效。最多 16 个，键 ≤ 64 字节，值 ≤ 256 字节；超出返回 `invalidRequest`。netd 原样保存，不解释含义。
+- `labels` 只在新建会话时生效，限制沿用 `ptyhost` 现值：最多 32 个，键 ≤ 64 字节，值 ≤ 256 字节；超出返回 `invalidRequest`。netd 原样保存，不解释含义。
 - `resumeOffset` 小于缓冲起点时，从缓冲起点回放。`session` 控制帧（P1 Q21）增加 `replayFrom`，即实际回放起点。客户端据此判断有没有缺口（§6.3），并从这里累计 offset。
 - 续接完成后，netd 让全屏程序重画：本机与 OpenSSH 向前台进程组发一次 SIGWINCH，SSHCore 发一次 window-change。
 
-### 8.2 新增路由
+### 8.2 会话列表、命名、结束（用户 2026-12-12 裁定）
+
+**一条规则**：会话活到有人结束它，或者它依赖的共享授权结束为止；**没有任何单独的计时器**（删除现行 detach 后 12 h 回收）。**每个会话都有名字**，列表以会话名为主标识，名字可以改。
+
 | 方法 路由 | 请求 | 响应 | 取代 |
 | --- | --- | --- | --- |
 | `GET /v1/conn/pty-sessions` | query：`peerNodeId`（可选；为空表示本机 netd） | `{sessions: [PTYSessionInfo]}` | `GET /v1/agent/local-pty`；iOS `PersistentPTYSessionStore` |
-| `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query：`peerNodeId`（可选） | 204；会话不存在返回 `sessionNotFound` | `DELETE /v1/agent/local-pty/{id}` |
+| `PATCH /v1/conn/pty-sessions/{ptySessionId}` | query：`peerNodeId`（可选）；body `{name}` | `PTYSessionInfo` | 新增（重命名） |
+| `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query：`peerNodeId`（可选） | 204；不存在返回 `sessionNotFound` | `DELETE /v1/agent/local-pty/{id}` |
 
 ```go
 type PTYSessionInfo struct {
-    PTYSessionID    string            `json:"ptySessionId"`
-    Route           proto.RouteInfo   `json:"route"`          // local / direct / jump / …，含 engine
-    ServerID        string            `json:"serverId,omitempty"`
-    Labels          map[string]string `json:"labels,omitempty"`
-    Cols            uint16            `json:"cols"`
-    Rows            uint16            `json:"rows"`
-    BaseOffset      uint64            `json:"baseOffset"`
-    CurrentOffset   uint64            `json:"currentOffset"`
-    AttachmentCount int               `json:"attachmentCount"`
-    Exited          bool              `json:"exited"`
-    ExitCode        *int              `json:"exitCode,omitempty"`
-    CreatedAt       time.Time         `json:"createdAt"`
-    DetachedAt      *time.Time        `json:"detachedAt,omitempty"`
+    PTYSessionID    string             `json:"ptySessionId"`
+    Name            string             `json:"name"`            // 会话名：主标识，见下文「命名」
+    NameIsDefault   bool               `json:"nameIsDefault"`   // true 表示仍是自动生成的名字
+    Opener          PTYSessionOpener   `json:"opener"`          // 谁开的（次要信息）
+    Route           proto.RouteInfo    `json:"route"`           // local / direct / jump / …，含 engine
+    ServerID        string             `json:"serverId,omitempty"`
+    Labels          map[string]string  `json:"labels,omitempty"`
+    Attachments     []PTYAttachedDevice `json:"attachments"`    // 当前连着的设备（设备名、是否控制方）
+    Cols            uint16             `json:"cols"`
+    Rows            uint16             `json:"rows"`
+    BaseOffset      uint64             `json:"baseOffset"`
+    CurrentOffset   uint64             `json:"currentOffset"`
+    Exited          bool               `json:"exited"`
+    ExitCode        *int               `json:"exitCode,omitempty"`
+    CreatedAt       time.Time          `json:"createdAt"`
+    LastActivityAt  time.Time          `json:"lastActivityAt"`  // 最后一次输出或输入
+    DetachedAt      *time.Time         `json:"detachedAt,omitempty"`
+}
+type PTYSessionOpener struct {
+    Kind           string     `json:"kind"`                     // thisDevice | ownDevice | share
+    DeviceName     string     `json:"deviceName"`               // 发起设备名，例如「Y 的 iPhone」
+    ShareID        string     `json:"shareId,omitempty"`        // kind=share 时：通过哪份共享
+    ShareLabel     string     `json:"shareLabel,omitempty"`     // 共享的显示名（主人创建共享时填写的）
+    ShareExpiresAt *time.Time `json:"shareExpiresAt,omitempty"` // 共享到期时间；永久共享为空
 }
 ```
-- `peerNodeId` 非空时，netd 通过 `PEER_PTY_CTRL` 向对端查询，只返回本账号可见的会话。授权拒绝沿用 P1 Q36 的 `policyDenied` 与 `denyReason`。
+
+**命名**
+- 新建时，客户端可在 ticket 的 `pty.name` 中给出基础名；省略时由 netd 决定：
+  - 远端会话：目标主机在 AirTTY 里的显示名，由客户端传入；
+  - 本机会话：这台 Mac 的设备名。
+- **默认名由 netd 统一去重**：同名的存活会话依次编号，例如「prod-db」「prod-db 2」「prod-db 3」，取最小的未用编号。所有设备看到的名字一致。
+- 重命名：`PATCH` 的 `name` 去掉首尾空白后为 1～64 个字符。传空字符串表示恢复默认名，`nameIsDefault` 回到 true。用户手动起的名字允许重复，不追加编号。
+- 能结束会话的人就能重命名（见下表）。
+- 终端标题（OSC 0/2，由 `TitleResolver` 得出）与会话名分开：标签页与列表主行显示会话名，副行显示当前标题或正在运行的程序。
+
+**谁能看、谁能结束**
+
+| 会话（按 `opener.kind`） | 谁能在列表里看到 | 谁能结束、重命名 | 自动结束 |
+| --- | --- | --- | --- |
+| `thisDevice`：这台 Mac 上开的 | 这台 Mac 的主人（本机 App 与 CLI，以及同账号的其他设备） | 主人 | 无（程序自己退出除外） |
+| `ownDevice`：同账号的其他设备（例如自己的 iPhone）经 Mesh 开的 | 同上 | 主人 | 无 |
+| `share`：别人凭共享在这台 Mac 上开的 | **主人能看到全部**；共享对象只能看到同一份共享下的会话 | 主人，以及该共享的持有者 | **共享到期或被撤销时立即结束** |
+
+- 主人对 `share` 会话：能看到列表、能重命名、能结束，也能撤销那份共享（沿用现有撤销接口）。默认**不能附着**，因为对方在里面输入的可能是他自己的口令或密钥；以后要不要提供「旁观」另行裁定。
+- 数量：一台 Mac 最多 64 个会话（现值）。每份共享另外限制最多 8 个，避免占满主人的名额。超出时新建返回 `maxSessions`。
+- 已退出的会话沿用现行 5 分钟回收；之后 App 依靠 §6 的存档显示最后画面。
+- `peerNodeId` 非空时，netd 经 `PEER_PTY_CTRL` 向对端执行同样的操作（列表、重命名、结束），可见范围按上表由对端判定。授权拒绝沿用 P1 Q36 的 `policyDenied` 与 `denyReason`。
+- **变化通知**：本机会话新建、改名、附着变化、退出、结束时，`/v1/conn/events` 发送 SSE 事件 `ptySession`（data 为完整的 `PTYSessionInfo`）与 `ptySessionRemoved`（data 为 `{ptySessionId}`），客户端据此更新列表，不轮询。对端 Mac 上的会话在打开列表时拉取一次，执行操作后再拉取一次。
 - iOS 与 MAS 经 cbridge 提供同名能力。iOS 没有本机托管 PTY，本机列表固定为空（T5）。
-- 已退出的会话保留到被列出一次之后，或者 10 分钟后回收，让 App 能显示「已结束（退出码 n）」。
-- 回放缓冲默认 4 MiB，可经 ticket 的 `ringCapacityBytes` 调到 16 MiB 上限。日常恢复依赖 §6 的存档，缓冲只需覆盖 App 离开期间的输出。
-- Swift：`ConnectionService` 增加 `var ptySessions: any PTYSessionService { get }`，提供 `list(peerNodeID: String?) async throws -> [AirTTYPTYSessionInfo]` 和 `terminate(ptySessionID: String, peerNodeID: String?) async throws`。
+- **回放缓冲**：普通 shell 默认由 256 KiB 提高到 **1 MiB**，上限 4 MiB 与全局 128 MiB 预算不变。日常恢复依赖 §6 的存档，缓冲只需覆盖 App 离开期间的输出。
+- Swift：`ConnectionService` 增加 `var ptySessions: any PTYSessionService { get }`，提供：
+  - `list(peerNodeID: String?) async throws -> [AirTTYPTYSessionInfo]`
+  - `rename(ptySessionID: String, name: String, peerNodeID: String?) async throws -> AirTTYPTYSessionInfo`
+  - `terminate(ptySessionID: String, peerNodeID: String?) async throws`
+
+  变化事件并入 `ConnectionEventState.ptySessions`（以 `ptySessionId` 为键），沿用 P1 Q39 的单一状态源。
 
 ### 8.3 托管范围（T2）与为远端托管预留的位置（U4）
 - `ptyhost.Handle` 增加 SSHCore 实现，负责 channel 读写、window-change、退出码。SSHCore 断线后的流内重连在 Handle 内部完成。换成新 shell 时，ptyhost 向所有附着方发控制帧 `{"type":"shellReplaced"}`，客户端按 P1 Q40 丢弃排队的输入并提示用户；终端画面保留，不清屏。
@@ -392,7 +439,9 @@ type PTYSessionInfo struct {
 - `ticket.pty.labels.request.json`
 - `pty-sessions.list.response.json`
 - `pty-sessions.list.peer.response.json`
+- `pty-sessions.patch.request.json`、`pty-sessions.patch.response.json`
 - `pty-sessions.delete.error.json`
+- `events.ptySession.json`、`events.ptySessionRemoved.json`
 - `pty.control.session.replay.json`
 - `pty.control.shellReplaced.json`
 
@@ -421,11 +470,11 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 
 | 卡 | 实现本契约的 | 备注 |
 | --- | --- | --- |
-| P2-01（Go） | §8 全部、T2 | 范围比 TASKS 原写法大：增加 SSHCore 托管、`pty-sessions` 路由、`replayFrom`、续接后让全屏程序重画 |
-| P2-02 | §2、§3、§4、§6.2、§7 | 只建新实现与单测，不迁移调用方 |
+| P2-01（Go + SSHMonCore/Connection） | §8 全部、T2 | 范围比 TASKS 原写法大：增加 SSHCore 托管；会话列表、命名、结束，以及可见性与寿命规则；`replayFrom`；续接后让全屏程序重画；`airtty term list` 迁到新路由 |
+| P2-02 | §2、§3、§4、§6.2、§7 | 只建新实现与单测，不迁移调用方。分两步：**2a**（与 P2-01、P2-03 并行）做不依赖 SwiftTerm 新接口的部分；**2b**（P2-03 合入后）做 `TerminalSessionCore` 本体与包依赖 |
 | P2-03 | §5.1、§5.3、§6.1、T1 | `TerminalStateGuard`、分片解析、渲染拷贝、DEC 2026 门控、状态序列化与恢复 |
 | P2-04 | §5.2、§9.2、T4 | 渲染线程、`CAMetalLayer` + `CAMetalDisplayLink`、RowModel |
-| P2-05 / P2-06 | §6.3 恢复流程，迁移调用方，执行 §10 删除清单 | |
+| P2-05 / P2-06 | §6.3 恢复流程，迁移调用方，执行 §10 删除清单；在现有工作台中加入「这台 Mac 上的会话」列表（会话名为主行，副行显示开启者、连接状态、共享到期时间；提供重命名、结束、撤销共享，均接通后端）；标签页显示会话名，可重命名 | 不做新页面；正式的页面设计在阶段 4 |
 | P2-07 | `TerminalScrollState.unseenLinesBelow` 驱动的「回到最新」 | 先出原型 |
 | P2-08 | 原硬指标 + §9 | 含推迟过来的 P1-07 那 12 个场景 |
 | P3-03 | §8.3 的远端托管程序（U4） | 不新增卡 |
