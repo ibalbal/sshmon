@@ -16,6 +16,17 @@ func (st *activeStream) watchSSHRoute(
 	initial proto.RouteInfo,
 	write func(proto.RouteInfo) error,
 ) func() {
+	return watchSSHPath(ctx, st.service, st.ticket.session, pc, initial, func(next proto.RouteInfo) error {
+		if write != nil {
+			if err := write(next); err != nil {
+				return err
+			}
+		}
+		st.updateRoute(next)
+		return nil
+	})
+}
+func watchSSHPath(ctx context.Context, s *Service, entry *session, pc *sshcore.PooledClient, initial proto.RouteInfo, write func(proto.RouteInfo) error) func() {
 	observed, changed := pc.ObserveMeshRoute()
 	if changed == nil {
 		return func() {}
@@ -30,13 +41,12 @@ func (st *activeStream) watchSSHRoute(
 				return
 			}
 			if observed.Kind != "" {
-				next := observedSSHRoute(st.service, st.ticket.session, pc, observed)
+				next := observedSSHRoute(s, entry, pc, observed)
 				if !sameSSHPath(route, next) {
 					next.RTTms = observed.RTTms
-					if write != nil && write(next) != nil {
+					if write(next) != nil {
 						return
 					}
-					st.updateRoute(next)
 					route = next
 				}
 			}

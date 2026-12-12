@@ -24,8 +24,8 @@ type InjectSpec struct {
 // other packages (netd) can exercise revoke, close and status paths. Not for production use.
 func (m *Host) InjectForTest(spec InjectSpec) *Session {
 	sess := &Session{
-		id:           spec.ID,
-		ownerPub:     spec.Owner,
+		id: spec.ID,
+
 		grantID:      spec.GrantID,
 		shareID:      spec.ShareID,
 		manager:      m,
@@ -40,13 +40,14 @@ func (m *Host) InjectForTest(spec InjectSpec) *Session {
 		sess.controllerID = 1
 		sess.attachments[1] = &ptyAttachment{
 			gen:    1,
+			pub:    spec.Owner,
 			role:   proto.PTYRoleController,
 			cancel: spec.OnCancel,
 			stream: spec.Stream,
 			wakeCh: make(chan struct{}, 1),
 		}
 	}
-	m.updateSessions(func() { m.registerSessionLocked(sess, false) })
+	m.updateSessions(func() { m.registerSessionLocked(sess) })
 	go sess.readPTYLoop()
 	return sess
 }

@@ -178,7 +178,7 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 	alice1 := Caller{Pub: alicePub1, UserID: "user-alice", NodeID: "n-a1"}
 	alice2 := Caller{Pub: alicePub2, UserID: "user-alice", NodeID: "n-a2"}
 	bob := Caller{Pub: bobPub, UserID: "user-bob", NodeID: "n-b1"}
-	guestSpoofingAlice := Caller{Pub: bobPub, UserID: "user-alice", GrantID: "grant-x", IsGuest: true}
+	guestSpoofingAlice := Caller{Pub: bobPub, UserID: "user-alice", GrantID: "grant-x", ShareID: "share-1", IsGuest: true}
 
 	// 1. Same-account session
 	if _, _, err := mgr.GetOrCreate("acct-sess", alice1, CreateOptions{}); err != nil {
@@ -222,8 +222,8 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 	// 3. Cross-account GrantTicket session
 	grantA1 := Caller{Pub: guestPub1, UserID: "user-guest", GrantID: "grant-1", ShareID: "share-1", IsGuest: true}
 	grantA2 := Caller{Pub: guestPub2, UserID: "user-guest", GrantID: "grant-1", ShareID: "share-1", IsGuest: true}
-	wrongGrant := Caller{Pub: guestPub1, UserID: "user-guest", GrantID: "grant-2", IsGuest: true}
-	wrongGrantee := Caller{Pub: guestPub2, UserID: "user-other-guest", GrantID: "grant-1", IsGuest: true}
+	wrongGrant := Caller{Pub: guestPub1, UserID: "user-guest", GrantID: "grant-2", ShareID: "share-1", IsGuest: true}
+	wrongGrantee := Caller{Pub: guestPub2, UserID: "user-other-guest", GrantID: "grant-1", ShareID: "share-1", IsGuest: true}
 	if _, _, err := mgr.GetOrCreate("grant-sess", grantA1, CreateOptions{}); err != nil {
 		t.Fatalf("create grant-sess: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestMultiAttachAuthorizationIsolation(t *testing.T) {
 	}
 
 	// A verified grant without a grantee account cannot create a session.
-	grantNoUID := Caller{Pub: guestPub1, GrantID: "grant-nouid", IsGuest: true}
+	grantNoUID := Caller{Pub: guestPub1, GrantID: "grant-nouid", ShareID: "share-1", IsGuest: true}
 	if _, _, err := mgr.GetOrCreate("grant-nouid-sess", grantNoUID, CreateOptions{}); !errors.Is(err, ErrCallerDenied) {
 		t.Fatalf("accountless grant create error = %v, want caller denied", err)
 	}
@@ -264,7 +264,7 @@ func TestMultiAttachHotMigrationEmptyNodeID(t *testing.T) {
 
 	// 1. GrantTicket peer absent from local directory cache (nodeID == "") with stable clientInstanceId.
 	guestPub := testkit.MustGenTestPubKey(t)
-	guest := Caller{Pub: guestPub, UserID: "u-guest", GrantID: "g-1", IsGuest: true, ClientInstanceID: "mcli-abc", DeviceName: "GuestPhone"}
+	guest := Caller{Pub: guestPub, UserID: "u-guest", GrantID: "g-1", ShareID: "share-1", IsGuest: true, ClientInstanceID: "mcli-abc", DeviceName: "GuestPhone"}
 	sess, _, err := mgr.GetOrCreate("grant-mig", guest, CreateOptions{Cols: 80, Rows: 24})
 	if err != nil {
 		t.Fatalf("create grant-mig: %v", err)

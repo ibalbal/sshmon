@@ -118,6 +118,7 @@ func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
 		Pub:            testkit.MustGenTestPubKey(t),
 		UserID:         "u-guest",
 		GrantID:        "grant-capped",
+		ShareID:        "share-capped",
 		MaxSessions:    2,
 		GrantExpiresAt: futureExp,
 		IsGuest:        true,
@@ -144,6 +145,7 @@ func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
 		Pub:            testkit.MustGenTestPubKey(t),
 		UserID:         "u-guest2",
 		GrantID:        "grant-ring",
+		ShareID:        "share-ring",
 		MaxSessions:    0,
 		GrantExpiresAt: futureExp,
 		IsGuest:        true,
@@ -180,6 +182,7 @@ func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
 	defer cancel()
 	expiringTicket := &proto.GrantTicketPayload{
 		GrantID:       "grant-exp",
+		ShareCodeID:   "share-exp",
 		GranteeUserID: "u-exp",
 		MaxSessions:   1,
 		ExpiresAt:     time.Now().Unix() + 2,

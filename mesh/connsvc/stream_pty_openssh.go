@@ -50,7 +50,7 @@ func (st *activeStream) startHostedOpenSSH(host *ptyhost.Host, caller ptyhost.Ca
 		return nil, err
 	}
 	metadata := &openSSHPTY{service: s, grant: grant, token: inv.Env["AIRTTY_HELPER_TOKEN"]}
-	opts.AttachmentMetadata, opts.LocalOnly = metadata, true
+	opts.AttachmentMetadata = metadata
 	opts.Spec.Command, opts.Spec.Args = inv.Executable, inv.Args
 	opts.Spec.ProcessEnv, opts.Spec.Stderr = inv.Environment(opts.Spec.Term), &metadata.stderr
 	opts.Spec.TerminateProcessOnly = true

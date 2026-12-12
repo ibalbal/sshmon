@@ -19,6 +19,7 @@ const appPTYEndWriteBudget = 250 * time.Millisecond
 // handler retains ownership of the fd and the terminal write.
 type ptyAppWire struct {
 	net.Conn
+	partial     io.Reader // bytes already read by the handshake before the pump takes over
 	writeBudget sync.Once
 	writeFailed atomic.Bool
 	readStopped atomic.Bool
@@ -27,6 +28,12 @@ type ptyAppWire struct {
 func (w *ptyAppWire) Read(p []byte) (int, error) {
 	if w.readStopped.Load() {
 		return 0, context.Canceled
+	}
+	if w.partial != nil {
+		if n, err := w.partial.Read(p); n > 0 || err != io.EOF {
+			return n, err
+		}
+		w.partial = nil
 	}
 	n, err := w.Conn.Read(p)
 	if err != nil && w.readStopped.Load() {

@@ -23,6 +23,43 @@ func (s *Session) runAttachmentPump(
 			s.mu.Unlock()
 			return nil, nil
 		}
+		// Repaint only once, after sending all bytes present at attach.
+		// Further output must not postpone refresh indefinitely.
+		if myAttach.refreshPending && cursor >= myAttach.refreshOffset {
+			myAttach.refreshPending = false
+			if s.controllerID == myAttach.gen && !s.exited {
+				cols, rows := s.cols, s.rows
+				s.mu.Unlock()
+				if err := s.pty.RefreshSize(cols, rows); err != nil {
+					// A concurrent process exit owns the terminal frame.
+					s.mu.Lock()
+					exited := s.exited
+					s.mu.Unlock()
+					if !exited {
+						return nil, err
+					}
+				}
+				continue
+			}
+		}
+		if myAttach.shellGeneration < s.shellGeneration {
+			myAttach.shellGeneration++
+			generation := myAttach.shellGeneration
+			s.mu.Unlock()
+			if err := fw.WriteControlJSON(proto.PTYControlPayload{Type: proto.PTYControlShellReplaced, ShellGeneration: generation}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if myAttach.droppedBytes > 0 {
+			dropped := myAttach.droppedBytes
+			myAttach.droppedBytes = 0
+			s.mu.Unlock()
+			if err := fw.WriteControlJSON(proto.PTYControlPayload{Type: proto.PTYControlInputDropped, Bytes: dropped}); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if myAttach.pendingPong {
 			myAttach.pendingPong = false
 			s.mu.Unlock()
@@ -89,9 +126,6 @@ func (s *Session) writeAttachmentExit(fw *frame.Writer, code int, write func(*fr
 	if err := write(fw, code); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	s.exitDelivered = true
-	s.mu.Unlock()
 	return &code, nil
 }
 

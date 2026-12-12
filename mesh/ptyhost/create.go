@@ -1,7 +1,6 @@
 package ptyhost
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"strings"
 	"time"
@@ -17,8 +16,9 @@ type CreateOptions struct {
 	WriteMode          string
 	Labels             map[string]string
 	RingCapacityBytes  int
-	StartDetachedTTL   bool
-	LocalOnly          bool
+	Name, ServerID     string
+	Route              proto.RouteInfo
+	Starter            StartFunc
 	AttachmentMetadata any // Immutable, in-process metadata for the attaching service.
 }
 
@@ -33,7 +33,7 @@ func (m *Host) GetOrCreate(
 	caller.UserID = strings.TrimSpace(caller.UserID)
 	caller.GrantID = strings.TrimSpace(caller.GrantID)
 	caller.ShareID = strings.TrimSpace(caller.ShareID)
-	if err := caller.validateIdentity(); err != nil {
+	if err := caller.validateIdentity(m.now()); err != nil {
 		return nil, false, err
 	}
 	opts, err := normalizeCreateOptions(opts)
@@ -49,7 +49,10 @@ func (m *Host) GetOrCreate(
 	if err != nil {
 		return nil, false, err
 	}
-	cleanLabels := sanitizePTYLabels(opts.Labels)
+	if err := ValidateLabels(opts.Labels); err != nil {
+		return nil, false, err
+	}
+	cleanLabels := cloneStringMap(opts.Labels)
 
 	res, live, err := m.reserveSlot(sessionID, caller, opts.RingCapacityBytes, cleanLabels)
 	if err != nil {
@@ -70,7 +73,10 @@ func (m *Host) GetOrCreate(
 		}
 	}()
 
-	starter := res.starter
+	starter := opts.Starter
+	if starter == nil {
+		starter = res.starter
+	}
 	if starter == nil {
 		starter = StartWithSpec
 	}
@@ -78,23 +84,30 @@ func (m *Host) GetOrCreate(
 	if err != nil {
 		return nil, false, fmt.Errorf("start pty: %w", err)
 	}
-	now := time.Now()
+	now := m.now()
 	sess := m.newSession(sessionID, caller, cleanSpec, cleanLabels, ptyH, res.ringCap, opts.WriteMode, opts.Cols, opts.Rows, now)
-	sess.localOnly, sess.attachmentMetadata = opts.LocalOnly, opts.AttachmentMetadata
+	sess.initInfo(caller, opts)
 
 	var raceExisting *Session
 	m.updateSessions(func() {
 		m.releasePendingLocked(res)
 		released = true
+		if res.share != nil && (res.share.revoked || caller.expired(m.now())) {
+			err = callerDeniedError("PTY share expired or revoked during launch")
+			return
+		}
 		raceExisting = m.sessions[sessionID]
 		if raceExisting == nil {
-			m.registerSessionLocked(sess, opts.StartDetachedTTL)
+			m.registerSessionLocked(sess)
 		}
 	})
-	if raceExisting != nil {
+	if err != nil || raceExisting != nil {
 		ptyH.Terminate()
 		_ = ptyH.Close()
-		_ = ptyH.Wait()
+		ptyH.Wait()
+		if err != nil {
+			return nil, false, err
+		}
 		if err := raceExisting.AuthorizeCaller(caller); err != nil {
 			return nil, false, err
 		}
@@ -124,19 +137,15 @@ func normalizeCreateOptions(opts CreateOptions) (CreateOptions, error) {
 	return opts, nil
 }
 
-// registerSessionLocked arms the initial detach timer if needed, then publishes the session.
-func (m *Host) registerSessionLocked(sess *Session, startDetachedTTL bool) {
-	if startDetachedTTL {
-		ttl := m.detachedTTL
-		if ttl <= 0 {
-			ttl = defaultPTYDetachedTTL
-		}
-		sess.mu.Lock()
-		sess.detachedAt = sess.createdAt
-		sess.armDetachTimerLocked(0, ttl)
-		sess.mu.Unlock()
-	}
+func (m *Host) registerSessionLocked(sess *Session) {
+	sess.shellGeneration = 1
+	sess.name = m.defaultNameLocked(sess)
+	sess.nameIsDefault = true
+	sess.detachedAt = sess.createdAt
+	sess.observer = m.observer
 	m.sessions[sess.id] = sess
+	sess.scheduleShareEndLocked()
+	sess.publishLocked()
 }
 
 // liveCreateResult is GetOrCreate's answer when sessionID is already live.
@@ -191,6 +200,9 @@ func (m *Host) reserveSlot(sessionID string, caller Caller, requestedRing int, l
 			return
 		}
 		res = reservation{grantID: caller.GrantID, ringCap: ringCap, starter: m.startFn}
+		if caller.IsGuest {
+			res.share = &shareLaunch{grantID: caller.GrantID, shareID: caller.ShareID}
+		}
 		m.addPendingLocked(res)
 	})
 	return res, live, err
@@ -207,8 +219,6 @@ func (m *Host) newSession(
 	cols, rows uint16,
 	now time.Time,
 ) *Session {
-	ownerCopy := make([]byte, len(caller.Pub))
-	copy(ownerCopy, caller.Pub)
 
 	shareScope := ""
 	if caller.IsGuest {
@@ -218,10 +228,8 @@ func (m *Host) newSession(
 	}
 	return &Session{
 		id:           sessionID,
-		localOwner:   caller.Local && caller.UserID == "",
 		ownerUserID:  caller.UserID,
 		shareScope:   shareScope,
-		ownerPub:     ed25519.PublicKey(ownerCopy),
 		grantID:      caller.GrantID,
 		shareID:      caller.ShareID,
 		cwd:          spec.Cwd,

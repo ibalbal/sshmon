@@ -65,7 +65,7 @@ func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
 		st: st, ctx: ctx, cancel: cancel, writer: frame.NewWriter(st.wire), peerID: peerID,
 		req: proto.StreamOpenRequest{
 			Kind: proto.StreamPeerPTY, Cols: cols, Rows: rows, Term: opts.Term,
-			SessionID: sessionID, ClientInstanceID: t.session.id,
+			Name: opts.Name, Labels: opts.Labels, SessionID: sessionID, ClientInstanceID: t.session.id,
 			Env: map[string]string{"COLORTERM": "truecolor"},
 		},
 		cursor: frame.NewOutputCursor(offset), changed: make(chan struct{}, 1),
@@ -93,7 +93,8 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 		return nil, err
 	}
 	route := s.peerRoute(b.peerID, peer, resp)
-	if err := writePTYStart(b.writer, b.req.SessionID, resp.Resumed, route); err != nil {
+	b.cursor = frame.NewOutputCursor(max(b.cursor.Offset(), resp.BaseOffset))
+	if err := writePTYStart(b.writer, b.req.SessionID, resp.Resumed, b.cursor.Offset(), resp.ShellGeneration, route); err != nil {
 		if !resp.Resumed || b.st.adminClosed() {
 			writePeerPTYClose(frame.NewWriter(peer), peer)
 		}
@@ -130,6 +131,14 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 				return nil, peerPTYContextError(b.ctx)
 			}
 			return nil, err
+		}
+		if resp.BaseOffset > b.cursor.Offset() {
+			reset := proto.PTYControlPayload{Type: proto.PTYControlOverflowReset, BaseOffset: resp.BaseOffset, CurrentOffset: resp.CurrentOffset}
+			if err := b.writer.WriteControlJSON(reset); err != nil {
+				peer.Close()
+				return nil, err
+			}
+			b.cursor = frame.NewOutputCursor(resp.BaseOffset)
 		}
 		route = s.peerRoute(b.peerID, peer, resp)
 		if err := writePTYRoute(b.writer, route); err != nil {
@@ -200,6 +209,7 @@ func (b *peerPTYBridge) openRequest(resume bool) proto.StreamOpenRequest {
 	req.AttachMode = proto.PTYAttachCreate
 	if resume {
 		req.AttachMode = proto.PTYAttachAttach
+		req.Labels, req.Name = nil, ""
 	}
 	req.ResumeOffset = b.cursor.Offset()
 	return req
@@ -210,6 +220,9 @@ func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.Stre
 		return nil, proto.StreamOpenResponse{}, conn.ErrRouteUnavailable
 	}
 	peer, resp, err := s.hooks.OpenPeerStream(ctx, peerID, req)
+	if resp.ErrorCode == proto.StreamOpenMaxSessions {
+		return nil, resp, conn.APIError{Code: conn.ErrCodeMaxSessions, Message: "peer PTY session limit reached"}
+	}
 	if err != nil {
 		return nil, resp, err
 	}
@@ -217,7 +230,7 @@ func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.Stre
 		_ = peer.Close()
 		return nil, resp, conn.APIError{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: "unexpected peer PTY attachment response"}
 	}
-	if req.ResumeOffset < resp.BaseOffset || req.ResumeOffset > resp.CurrentOffset {
+	if req.ResumeOffset > resp.CurrentOffset {
 		if !resp.Resumed {
 			writePeerPTYClose(frame.NewWriter(peer), peer)
 		}

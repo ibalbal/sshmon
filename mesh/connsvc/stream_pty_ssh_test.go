@@ -32,6 +32,8 @@ type ptySSHFixture struct {
 	colors  chan string
 	starts  chan [2]uint32
 	resizes chan [2]uint32
+	shells  chan ssh.Channel
+	closed  chan struct{}
 }
 
 func newPTYSSHFixture(t *testing.T, password string, exitCode *uint32) *ptySSHFixture {
@@ -59,7 +61,7 @@ func newPTYSSHFixture(t *testing.T, password string, exitCode *uint32) *ptySSHFi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	f := &ptySSHFixture{addr: ln.Addr().String(), key: signer.PublicKey(), colors: make(chan string, 8), starts: make(chan [2]uint32, 8), resizes: make(chan [2]uint32, 8)}
+	f := &ptySSHFixture{addr: ln.Addr().String(), key: signer.PublicKey(), colors: make(chan string, 8), starts: make(chan [2]uint32, 8), resizes: make(chan [2]uint32, 8), shells: make(chan ssh.Channel, 32), closed: make(chan struct{}, 32)}
 	go func() {
 		for {
 			raw, err := ln.Accept()
@@ -118,6 +120,8 @@ func (f *ptySSHFixture) serveChannel(ch ssh.Channel, requests <-chan *ssh.Reques
 				f.resizes <- [2]uint32{size.Cols, size.Rows}
 			}
 		case "shell":
+			f.shells <- ch
+			defer func() { f.closed <- struct{}{} }()
 			_ = req.Reply(true, nil)
 			_, _ = io.WriteString(ch, ptyGreeting)
 			if exitCode != nil {
@@ -179,8 +183,15 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 
 	breakPTYSSHTransport(t, s, ticket)
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateReconnecting)
+	if res := requestHTTP(t, s, http.MethodPost, "sessions/"+ticket.SessionID+"/reconnect", nil); res.Code != http.StatusNoContent {
+		t.Fatalf("reconnectNow: %d %s", res.Code, res.Body)
+	}
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)
+	replaced := decodeHTTPContract[proto.PTYControlPayload](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if replaced.Type != conn.PTYControlTypeShellReplaced || replaced.ShellGeneration != 2 {
+		t.Fatalf("replacement = %+v", replaced)
+	}
 	checkSSHPTYRoute(t, wire)
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 		t.Fatalf("PTY output after reconnect = %q", got)
@@ -360,7 +371,7 @@ func checkSSHPTYRoute(t *testing.T, wire io.Reader) {
 func readSSHPTYStart(t *testing.T, wire io.Reader) {
 	t.Helper()
 	got := decodeHTTPContract[conn.PTYSessionControlMessage](t, readStreamFrame(t, wire, proto.PTYFrameControl))
-	if got != (conn.PTYSessionControlMessage{Type: conn.PTYControlTypeSession}) {
+	if got.PTYSessionID == "" || got != (conn.PTYSessionControlMessage{Type: conn.PTYControlTypeSession, PTYSessionID: got.PTYSessionID, ShellGeneration: 1}) {
 		t.Fatalf("PTY session = %+v", got)
 	}
 	checkSSHPTYRoute(t, wire)

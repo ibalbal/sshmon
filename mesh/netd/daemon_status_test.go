@@ -40,14 +40,13 @@ func TestDaemonStatusEventsFollowBackgroundPeerChanges(t *testing.T) {
 	}
 }
 
-func TestDaemonStatusEventsFollowPTYDetachExpiry(t *testing.T) {
+func TestDaemonStatusEventsFollowDetachedPTYTermination(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell in the direct-install daemon")
 	}
-	ctx, d, server, events := daemonStatusTestServer(t)
-	d.ptyManager.SetDetachedTTLForTest(time.Second)
+	ctx, _, server, events := daemonStatusTestServer(t)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/agent/local-pty",
-		strings.NewReader(`{"command":"/bin/sh","args":["-c","exec cat"]}`))
+		strings.NewReader(`{"sessionId":"status-pty","command":"/bin/sh","args":["-c","exec cat"]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,11 +66,11 @@ func TestDaemonStatusEventsFollowPTYDetachExpiry(t *testing.T) {
 	if got := daemonStatusForTest(t, ctx, server); got.ActivePTYCount != 1 {
 		t.Fatalf("status after PTY insertion = %d active PTYs", got.ActivePTYCount)
 	}
-	// The existing detach deadline removes the session. This test has no
-	// other status mutations or clock-based retries that can wake the stream.
+	// Detached sessions remain live until explicitly ended.
+	connControlJSON(t, server.Config.Handler, http.MethodDelete, "pty-sessions/status-pty", nil, http.StatusNoContent, nil)
 	expectDaemonStatusRevision(t, events, 2)
 	if got := daemonStatusForTest(t, ctx, server); got.ActivePTYCount != 0 {
-		t.Fatalf("status after PTY expiry = %d active PTYs", got.ActivePTYCount)
+		t.Fatalf("status after PTY termination = %d active PTYs", got.ActivePTYCount)
 	}
 }
 

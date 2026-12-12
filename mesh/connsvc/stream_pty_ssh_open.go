@@ -1,0 +1,217 @@
+package connsvc
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"time"
+
+	"sshmon/mesh/conn"
+	"sshmon/mesh/frame"
+	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
+)
+
+func (h *sshCorePTY) InitialRoute() proto.RouteInfo { return h.current }
+
+func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Caller, opts ptyhost.CreateOptions) (*ptyhost.Session, error) {
+	s := st.service
+	ctx, cancel := context.WithCancel(s.ctx)
+	reader, writer := io.Pipe()
+	h := &sshCorePTY{service: s, plan: st.ticket.session.plan, term: opts.Spec.Term,
+		id: st.ticket.session.id, ctx: ctx, cancel: cancel, output: reader, send: writer,
+		attached: make(map[*session]bool), changed: make(chan struct{}), done: make(chan struct{}), started: make(chan struct{})}
+	h.size.Store(ptySize(int(opts.Cols), int(opts.Rows)))
+	ready := make(chan *ptyhost.Session, 1)
+	opts.AttachmentMetadata = h
+	opts.Starter = func(uint16, uint16, ptyhost.LaunchSpec) (ptyhost.Handle, error) {
+		leg, route, err := h.initialLeg(st)
+		if err != nil {
+			return nil, err
+		}
+		h.current = route
+		h.leg.Store(leg)
+		go h.run(ready)
+		return h, nil
+	}
+	pty, err := createHostedPTY(host, caller, opts)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	ready <- pty
+	select {
+	case <-h.done:
+	case <-h.started:
+	}
+	return pty, nil
+}
+
+// The HTTP client can resize or cancel while the first SSH handshake is
+// negotiating. Hand off at a frame boundary, preserving even a partial header.
+func (h *sshCorePTY) initialLeg(st *activeStream) (*sshPTYLeg, proto.RouteInfo, error) {
+	ctx, cancel := context.WithCancelCause(st.ctx)
+	defer cancel(nil)
+	var partial bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			partial.Reset()
+			kind, payload, err := frame.Read(io.TeeReader(st.wire, &partial))
+			if err != nil {
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					cancel(err)
+				}
+				return
+			}
+			switch kind {
+			case proto.PTYFrameResize:
+				var size proto.PTYResizePayload
+				if json.Unmarshal(payload, &size) == nil && size.Cols > 0 && size.Rows > 0 {
+					h.size.Store(ptySize(int(size.Cols), int(size.Rows)))
+				}
+			case proto.PTYFrameClose, proto.PTYFrameDetach:
+				cancel(context.Canceled)
+				return
+			}
+		}
+	}()
+	leg, route, err := h.open(ctx, st.ticket.session)
+	deadlineErr := st.wire.SetReadDeadline(time.Now())
+	if deadlineErr != nil {
+		st.interruptPTYIO()
+	}
+	<-done
+	resetErr := st.wire.SetReadDeadline(time.Time{})
+	if err != nil {
+		return nil, route, err
+	}
+	if err := errors.Join(deadlineErr, resetErr, context.Cause(ctx)); err != nil {
+		leg.close()
+		return nil, route, err
+	}
+	if partial.Len() > 0 {
+		wire := st.wire.(*ptyAppWire)
+		wire.partial = &partial
+	}
+	return leg, route, nil
+}
+
+func (h *sshCorePTY) open(ctx context.Context, entry *session) (*sshPTYLeg, proto.RouteInfo, error) {
+	pc, route, err := h.service.acquireSSHFor(ctx, entry)
+	if err != nil {
+		return nil, route, err
+	}
+	size := h.size.Load()
+	leg, err := openSSHPTYLeg(ctx, pc, conn.PTYTicketOptions{Cols: int(size >> 16), Rows: int(uint16(size)), Term: h.term})
+	if err != nil {
+		return nil, route, streamAPIError(entry, err)
+	}
+	return leg, route, nil
+}
+
+func (h *sshCorePTY) promptOwner() (*session, <-chan struct{}) {
+	h.service.mu.Lock()
+	defer h.service.mu.Unlock()
+	var owner *session
+	for entry := range h.attached {
+		if h.service.sessions[entry.id] == entry {
+			owner = entry
+			if entry.interactive {
+				break
+			}
+		}
+	}
+	return owner, h.changed
+}
+
+// An unattended attempt uses stored credentials only. Leave the lifecycle
+// callback pending until a new stream can own the broker prompt. This consumes
+// neither retry attempts nor the broker's answer timeout while detached.
+func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
+	life := h.service.ptyLifecycle
+	var waiting *conn.APIError
+	for {
+		// A client can return during sleep, long after Lifecycle's initial
+		// backoff completed. Do not start another handshake until wake.
+		if sleeping, _, env := life.EnvState(); sleeping {
+			select {
+			case <-ctx.Done():
+				return proto.RouteInfo{}, ctx.Err()
+			case <-env:
+				continue
+			}
+		}
+		owner, changed := h.promptOwner()
+		if waiting != nil && owner == nil {
+			select {
+			case <-ctx.Done():
+				return proto.RouteInfo{}, ctx.Err()
+			case <-changed:
+				continue
+			}
+		}
+		if waiting != nil {
+			life.PublishState(conn.StateEvent{SessionID: h.id, State: conn.SessionStateConnecting})
+		}
+		entry := &session{plan: h.plan, target: h.plan.Target}
+		if owner != nil {
+			entry.id, entry.interactive = owner.id, owner.interactive
+		}
+		// Cancel a pending handshake with its prompt owner. CancelSession
+		// alone cannot catch a prompt created *after* the stream detached.
+		attempt, cancel := context.WithCancel(ctx)
+		var stop func() bool
+		if entry.interactive {
+			stop = context.AfterFunc(owner.ctx, cancel)
+		}
+		leg, route, err := h.open(attempt, entry)
+		if stop != nil {
+			stop()
+		}
+		cancel()
+		if err != nil {
+			api := streamAPIError(entry, err)
+			if owner != nil && owner.ctx.Err() == nil {
+				return route, api
+			}
+			switch api.Code {
+			case conn.ErrCodeAuthRequired, conn.ErrCodeHostKeyUnknown, conn.ErrCodeHostKeyChanged:
+			case conn.ErrCodeCancelled:
+				if owner == nil || ctx.Err() != nil {
+					return route, api
+				}
+				if waiting == nil {
+					// The owner left before the first challenge was classified.
+					// Re-evaluate with the remaining clients or stored credentials.
+					continue
+				}
+				api = *waiting
+			default:
+				return route, api
+			}
+			waiting = &api
+			life.PublishState(conn.StateEvent{SessionID: h.id, State: conn.SessionStateReconnecting, Error: waiting})
+			continue
+		}
+		// Never expose a writable replacement while resumes still advertise
+		// the previous generation. A write during the handoff reports a drop.
+		if err := h.session.ShellReplaced(route); err != nil {
+			leg.close()
+			return route, err
+		}
+		h.leg.Store(leg)
+		if size := h.size.Load(); size != leg.size {
+			if err := leg.session.WindowChange(int(uint16(size)), int(size>>16)); err != nil {
+				h.leg.Store(nil)
+				leg.close()
+				return route, streamAPIError(entry, err)
+			}
+		}
+		return route, nil
+	}
+}

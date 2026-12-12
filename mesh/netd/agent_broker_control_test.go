@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"sshmon/mesh/agent"
+	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/ptyhost"
 )
@@ -455,7 +456,8 @@ func TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth(t *testing
 		{http.MethodPost, "/v1/agent/approvals/resolve"},
 		{http.MethodGet, "/v1/agent/events"},
 		{http.MethodGet, "/v1/agent/audit"},
-		{http.MethodGet, "/v1/agent/local-pty"},
+		{http.MethodPost, "/v1/agent/local-pty"},
+		{http.MethodGet, "/v1/conn/pty-sessions"},
 	} {
 		rec := httptest.NewRecorder()
 		protected.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
@@ -521,7 +523,7 @@ func TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth(t *testing
 	}
 }
 
-func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
+func TestAgentBrokerLocalPTYLaunchAndOwnerManagement(t *testing.T) {
 	d := newHandlerOnlyTestDaemon(t, http.NotFoundHandler())
 	d.session.User = &proto.UserInfo{ID: "owner-42", Username: "alice"}
 
@@ -534,13 +536,16 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 		return newFakeLocalPTYHandle(), nil
 	}))
 	d.ptyManager = mgr
+	if err := d.startConnectionService(); err != nil {
+		t.Fatal(err)
+	}
 	ctrl := d.ControlHandler()
 
-	// Both GET and POST blocked when SandboxInProcess=true (#115 nit).
+	// Only POST remains under the agent prefix, with sandbox enforcement.
 	blockedGet := httptest.NewRecorder()
 	ctrl.ServeHTTP(blockedGet, httptest.NewRequest(http.MethodGet, "/v1/agent/local-pty", nil))
-	if blockedGet.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 for GET local-pty in sandbox mode, got %d", blockedGet.Code)
+	if blockedGet.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for removed GET local-pty, got %d", blockedGet.Code)
 	}
 	blockedRec := httptest.NewRecorder()
 	ctrl.ServeHTTP(blockedRec, httptest.NewRequest(http.MethodPost, "/v1/agent/local-pty", strings.NewReader(`{"sessionId":"local-1"}`)))
@@ -590,44 +595,31 @@ func TestAgentBrokerLocalPTYCRUDAndOwnerIsolation(t *testing.T) {
 		t.Fatalf("expected 409 for duplicate local-pty, got %d", dupRec.Code)
 	}
 
-	// Seed a foreign guest session and verify local GET/DELETE cannot see or terminate it.
+	// The owner can now see and end sessions opened through a share.
 	guestPub, _, _ := ed25519.GenerateKey(nil)
 	if _, _, err := mgr.GetOrCreate("guest-1", ptyhost.Caller{
 		Pub:     guestPub,
 		UserID:  "guest-99",
 		GrantID: "grant-1",
+		ShareID: "share-1",
 		IsGuest: true,
 	}, ptyhost.CreateOptions{Cols: 80, Rows: 24, AttachMode: proto.PTYAttachCreate}); err != nil {
 		t.Fatalf("seed guest session: %v", err)
 	}
 
-	listRec := httptest.NewRecorder()
-	ctrl.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/v1/agent/local-pty", nil))
-	if listRec.Code != http.StatusOK {
-		t.Fatalf("GET /v1/agent/local-pty: got %d", listRec.Code)
+	var listed conn.PTYSessionList
+	connControlJSON(t, ctrl, http.MethodGet, "pty-sessions", nil, http.StatusOK, &listed)
+	if len(listed.Sessions) != 2 {
+		t.Fatalf("expected local and shared sessions, got %+v", listed.Sessions)
 	}
-	var listed agentLocalPTYListResponse
-	_ = json.Unmarshal(listRec.Body.Bytes(), &listed)
-	if len(listed.Sessions) != 1 || listed.Sessions[0].SessionID != "local-1" {
-		t.Fatalf("expected only local-1, got %+v", listed.Sessions)
+	legacy := httptest.NewRecorder()
+	ctrl.ServeHTTP(legacy, httptest.NewRequest(http.MethodDelete, "/v1/agent/local-pty/guest-1", nil))
+	if legacy.Code != http.StatusNotFound {
+		t.Fatalf("legacy DELETE still available: %d", legacy.Code)
 	}
-
-	delGuestRec := httptest.NewRecorder()
-	ctrl.ServeHTTP(delGuestRec, httptest.NewRequest(http.MethodDelete, "/v1/agent/local-pty/guest-1", nil))
-	if delGuestRec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 deleting foreign guest session, got %d", delGuestRec.Code)
-	}
-
-	// Delete local-1 -> 200, second delete -> 404.
-	delRec := httptest.NewRecorder()
-	ctrl.ServeHTTP(delRec, httptest.NewRequest(http.MethodDelete, "/v1/agent/local-pty/local-1", nil))
-	if delRec.Code != http.StatusOK {
-		t.Fatalf("DELETE /v1/agent/local-pty/local-1: got %d (%s)", delRec.Code, delRec.Body.String())
-	}
-	delAgain := httptest.NewRecorder()
-	ctrl.ServeHTTP(delAgain, httptest.NewRequest(http.MethodDelete, "/v1/agent/local-pty/local-1", nil))
-	if delAgain.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 on second delete, got %d", delAgain.Code)
+	for _, id := range []string{"guest-1", "local-1"} {
+		connControlJSON(t, ctrl, http.MethodDelete, "pty-sessions/"+id, nil, http.StatusNoContent, nil)
+		connControlJSON(t, ctrl, http.MethodDelete, "pty-sessions/"+id, nil, http.StatusNotFound, nil)
 	}
 }
 

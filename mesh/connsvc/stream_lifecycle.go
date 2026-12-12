@@ -86,8 +86,12 @@ func (st *activeStream) reconnect(ctx context.Context, err error) error {
 }
 
 func (st *activeStream) apiError(err error) conn.APIError {
-	target := st.ticket.session.target
-	if nonInteractive := interactionError(err, &target, st.ticket.session.interactive); nonInteractive != nil {
+	return streamAPIError(st.ticket.session, err)
+}
+
+func streamAPIError(entry *session, err error) conn.APIError {
+	target := entry.target
+	if nonInteractive := interactionError(err, &target, entry.interactive); nonInteractive != nil {
 		err = nonInteractive
 	}
 	var channelErr *ssh.OpenChannelError
@@ -98,16 +102,18 @@ func (st *activeStream) apiError(err error) conn.APIError {
 }
 
 func (st *activeStream) acquireSSH(ctx context.Context) (*sshcore.PooledClient, proto.RouteInfo, error) {
-	s, entry := st.service, st.ticket.session
+	return st.service.acquireSSHFor(ctx, st.ticket.session)
+}
+func (s *Service) acquireSSHFor(ctx context.Context, entry *session) (*sshcore.PooledClient, proto.RouteInfo, error) {
 	step := entry.plan.Candidates[0]
 	req := entry.plan.ConnectionRequest(step)
 	var promptID string
-	if st.ticket.session.interactive {
+	if entry.interactive {
 		promptID = entry.id
 	}
 	pc, err := s.pool.Acquire(ctx, req, s.dialOptions(req, promptID))
 	if err != nil {
-		return nil, proto.RouteInfo{}, st.apiError(err)
+		return nil, proto.RouteInfo{}, streamAPIError(entry, err)
 	}
 	observed, _ := pc.ObserveMeshRoute()
 	return pc, observedSSHRoute(s, entry, pc, observed), nil

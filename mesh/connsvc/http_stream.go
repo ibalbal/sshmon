@@ -124,7 +124,7 @@ func (s *Service) streamHandler(t *ticket) streamHandler {
 		case step.Engine == proto.EngineNetd:
 			return s.streamPeerPTY
 		default:
-			return s.streamSSHPTY
+			return func(st *activeStream) (*int, error) { return s.streamHostedPTY(st, st.startHostedSSHCore) }
 		}
 	case conn.StreamKindExec:
 		return s.streamExec

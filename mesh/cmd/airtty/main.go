@@ -983,9 +983,9 @@ func fetchControlJSON(ctx context.Context, g globalOpts, deps cliDeps, path stri
 		if err != nil {
 			return nil, true, err
 		}
-		u.Path = path
+		// term list may specify a peerNodeId query. Never inherit query data from the control URL.
+		u.Path, u.RawQuery, _ = strings.Cut(path, "?")
 		u.RawPath = ""
-		u.RawQuery = ""
 		u.ForceQuery = false
 		u.Fragment = ""
 		u.RawFragment = ""
@@ -1144,26 +1144,26 @@ func runTerm(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_node", err.Error())
 	}
 
-	raw, configured, err := fetchControlJSON(ctx, g, deps, "/v1/agent/local-pty")
+	path := "/v1/conn/pty-sessions"
+	if targetNode != "local" && targetNode != "auto" {
+		path += "?peerNodeId=" + url.QueryEscape(targetNode)
+	}
+	raw, configured, err := fetchControlJSON(ctx, g, deps, path)
 	if err != nil {
 		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
 	}
 	sessions := []map[string]any{}
-	if configured {
-		if arr, ok := raw["sessions"].([]any); ok {
-			for _, item := range arr {
-				sm, ok := item.(map[string]any)
-				if !ok {
-					continue
-				}
-				if wsID != "" {
-					if gotWS, _ := sm["workspaceId"].(string); gotWS != wsID {
-						continue
-					}
-				}
-				sessions = append(sessions, sm)
-			}
+	arr, _ := raw["sessions"].([]any)
+	for _, item := range arr {
+		sm, ok := item.(map[string]any)
+		if !ok {
+			continue
 		}
+		labels, _ := sm["labels"].(map[string]any)
+		if wsID != "" && labels["airtty.workspaceId"] != wsID {
+			continue
+		}
+		sessions = append(sessions, sm)
 	}
 	payload := map[string]any{
 		"targetNode":      targetNode,

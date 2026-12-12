@@ -570,8 +570,8 @@ func (d *Daemon) registerAgentBrokerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/agent/approvals/resolve", d.handleControlAgentApprovalsResolve)
 	mux.HandleFunc("/v1/agent/events", d.handleControlAgentEvents)
 	mux.HandleFunc("/v1/agent/audit", d.handleControlAgentAudit)
-	mux.HandleFunc("/v1/agent/local-pty", d.handleControlAgentLocalPTY)
-	mux.HandleFunc("/v1/agent/local-pty/", d.handleControlAgentLocalPTYByID)
+	// Only Agent launch remains here. Session management lives under /v1/conn/pty-sessions.
+	mux.HandleFunc("POST /v1/agent/local-pty", d.handleControlAgentLocalPTY)
 	d.registerResumeControlRoutes(mux)
 }
 

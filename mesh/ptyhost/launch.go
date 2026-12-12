@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -108,37 +107,17 @@ func validatePTYLaunchSpec(spec LaunchSpec) (LaunchSpec, []ptyEnvKV, error) {
 	return clean, envKVs, nil
 }
 
-func sanitizePTYLabels(raw map[string]string) map[string]string {
-	if len(raw) == 0 {
-		return nil
+// ValidateLabels checks byte limits without normalizing application metadata.
+func ValidateLabels(labels map[string]string) error {
+	if len(labels) > maxPTYLabels {
+		return fmt.Errorf("too many PTY labels (maximum %d)", maxPTYLabels)
 	}
-	keys := make([]string, 0, len(raw))
-	for k := range raw {
-		keys = append(keys, k)
+	for k, v := range labels {
+		if len(k) > maxPTYLabelKeyBytes || len(v) > maxPTYLabelValueBytes {
+			return fmt.Errorf("PTY label exceeds %d key bytes or %d value bytes", maxPTYLabelKeyBytes, maxPTYLabelValueBytes)
+		}
 	}
-	sort.Strings(keys)
-	out := make(map[string]string, min(len(raw), maxPTYLabels))
-	for _, k := range keys {
-		if len(out) >= maxPTYLabels {
-			break
-		}
-		ck := strings.TrimSpace(k)
-		if ck == "" || len(ck) > maxPTYLabelKeyBytes || strings.ContainsRune(ck, 0) {
-			continue
-		}
-		cv := strings.TrimSpace(raw[k])
-		if len(cv) > maxPTYLabelValueBytes {
-			cv = cv[:maxPTYLabelValueBytes]
-		}
-		if strings.ContainsRune(cv, 0) {
-			continue
-		}
-		out[ck] = cv
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return nil
 }
 
 func cloneStringMap(in map[string]string) map[string]string {

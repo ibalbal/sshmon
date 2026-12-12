@@ -153,9 +153,9 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 	alice1 := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-alice", NodeID: "n-a1", DeviceName: "Alice Mac"}
 	alice2 := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-alice", NodeID: "n-a2", DeviceName: "Alice iPhone"}
 	bob := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-bob", NodeID: "n-b1", DeviceName: "Bob Mac"}
-	guest1a := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-g1", NodeID: "n-g1a", GrantID: "grant-1", IsGuest: true}
-	guest1b := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-g1", NodeID: "n-g1b", GrantID: "grant-1", IsGuest: true}
-	guest2 := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-g2", NodeID: "n-g2", GrantID: "grant-2", IsGuest: true}
+	guest1a := Caller{Pub: testkit.MustGenTestPubKey(t), OwnerUserID: "user-alice", UserID: "user-g1", NodeID: "n-g1a", GrantID: "grant-1", ShareID: "share-1", GrantExpiresAt: time.Now().Add(time.Hour).Unix(), IsGuest: true}
+	guest1b := Caller{Pub: testkit.MustGenTestPubKey(t), OwnerUserID: "user-alice", UserID: "user-g1", NodeID: "n-g1b", GrantID: "grant-1", ShareID: "share-1", GrantExpiresAt: time.Now().Add(time.Hour).Unix(), IsGuest: true}
+	guest2 := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "user-g2", NodeID: "n-g2", GrantID: "grant-2", ShareID: "share-1", GrantExpiresAt: time.Now().Add(time.Hour).Unix(), IsGuest: true}
 
 	// Forbidden env rejected by create_session.
 	badResp := mgr.HandleCtrlRequest(alice1, proto.PTYCtrlRequest{
@@ -200,7 +200,7 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 
 	// Tenant isolation on list_sessions:
 	aliceList := mgr.HandleCtrlRequest(alice2, proto.PTYCtrlRequest{Action: proto.PTYCtrlListSessions})
-	if !aliceList.OK || len(aliceList.Sessions) != 1 || aliceList.Sessions[0].SessionID != "alice-agent" {
+	if !aliceList.OK || len(aliceList.Sessions) != 2 || aliceList.Sessions[0].SessionID != "alice-agent" {
 		t.Fatalf("alice2 list_sessions leak/mismatch: %+v", aliceList)
 	}
 	bobList := mgr.HandleCtrlRequest(bob, proto.PTYCtrlRequest{Action: proto.PTYCtrlListSessions})
@@ -227,20 +227,16 @@ func TestEnvSanitizationAndPTYCtrlTenantIsolation(t *testing.T) {
 		t.Fatal("guest2 terminated guest1 session")
 	}
 
-	// Same-grant second device cannot terminate while guest1a actively holds controller.
+	// Same-grant second device can terminate while guest1a actively holds controller.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	gSess := mgr.Lookup("guest-shell")
 	gCli := attachTestClient(t, ctx, gSess, guest1a, proto.StreamOpenRequest{ClientInstanceID: "guest-1a", Kind: proto.StreamPeerPTY, SessionID: "guest-shell"}, true)
-	if r := mgr.HandleCtrlRequest(guest1b, proto.PTYCtrlRequest{Action: proto.PTYCtrlTerminateSession, SessionID: "guest-shell"}); r.OK {
-		t.Fatal("expected non-controller guest device denied terminate while controller active")
-	}
-	_ = gCli.fw.WriteDetach()
-	<-gCli.done
-	_ = gCli.conn.Close()
 	if r := mgr.HandleCtrlRequest(guest1b, proto.PTYCtrlRequest{Action: proto.PTYCtrlTerminateSession, SessionID: "guest-shell"}); !r.OK {
-		t.Fatalf("expected same-grant terminate after controller detach, got %+v", r)
+		t.Fatalf("expected same-grant management rights, got %+v", r)
 	}
+	<-gCli.done
+	gCli.conn.Close()
 
 	// Same-account owner device 2 can inspect and terminate alice-agent.
 	if r := mgr.HandleCtrlRequest(alice2, proto.PTYCtrlRequest{Action: proto.PTYCtrlInspectSession, SessionID: "alice-agent"}); !r.OK || r.Session.SessionID != "alice-agent" {

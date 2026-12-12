@@ -37,9 +37,11 @@ type eventHub struct {
 	boundary             []byte
 	lastID               uint64
 	daemonStatusRevision uint64
+	daemonStatusChanged  chan struct{}
 	replay               [conn.SSEReplayCapacity]serviceEvent
 	prompts              map[string]serviceEvent
 	sessions             map[string]sessionEvents
+	ptys                 map[string]serviceEvent
 	subscribers          map[*eventSubscriber]struct{}
 	stopPrompt           func()
 	stopSession          func()
@@ -53,6 +55,7 @@ func newEventHub(broker *conn.Broker, lifecycle *conn.SessionLifecycle) *eventHu
 		boundary:    boundary,
 		prompts:     make(map[string]serviceEvent),
 		sessions:    make(map[string]sessionEvents),
+		ptys:        make(map[string]serviceEvent),
 		subscribers: make(map[*eventSubscriber]struct{}),
 	}
 	h.stopPrompt = broker.ObservePromptEvents(h.publishPrompt, h.publishPromptClosed)
@@ -70,6 +73,14 @@ func (h *eventHub) publishPrompt(p conn.Prompt, pending bool) {
 
 func (h *eventHub) publishPromptClosed(ev conn.PromptClosedEvent) {
 	h.publish(conn.SSEEventPromptClosed, ev.PromptID, ev.SessionID, ev, false)
+}
+
+func (h *eventHub) publishPTY(info conn.PTYSessionInfo, removed bool) {
+	if removed {
+		h.publish(conn.SSEEventPTYSessionRemoved, "", info.PTYSessionID, conn.PTYSessionRemoved{PTYSessionID: info.PTYSessionID}, false)
+		return
+	}
+	h.publish(conn.SSEEventPTYSession, "", info.PTYSessionID, info, false)
 }
 
 func (h *eventHub) publishRoute(ev conn.RouteEvent) {
@@ -100,6 +111,19 @@ func (h *eventHub) publish(kind conn.SSEEventType, promptID, sessionID string, p
 	h.publishLocked(kind, data, promptID, sessionID, sessionClosed)
 }
 
+// DaemonStatusChanged closes on the next host status invalidation. Subscribe
+// before reading the directory so a concurrent refresh cannot be missed.
+// A nil channel means the service has shut down.
+func (s *Service) DaemonStatusChanged() <-chan struct{} {
+	h := s.events
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.closed && h.daemonStatusChanged == nil {
+		h.daemonStatusChanged = make(chan struct{})
+	}
+	return h.daemonStatusChanged
+}
+
 // PublishDaemonStatus records a host status invalidation on the shared SSE stream.
 func (s *Service) PublishDaemonStatus() {
 	h := s.events
@@ -109,6 +133,10 @@ func (s *Service) PublishDaemonStatus() {
 		return
 	}
 	h.daemonStatusRevision++
+	if h.daemonStatusChanged != nil {
+		close(h.daemonStatusChanged)
+		h.daemonStatusChanged = nil
+	}
 	data, _ := json.Marshal(conn.DaemonStatusEvent{Revision: h.daemonStatusRevision})
 	h.publishLocked(conn.SSEEventDaemonStatus, data, "", "", false)
 }
@@ -129,6 +157,10 @@ func (h *eventHub) publishLocked(kind conn.SSEEventType, data []byte, promptID, 
 
 func (h *eventHub) updateSnapshotLocked(ev serviceEvent, promptID, sessionID string, sessionClosed bool) {
 	switch ev.kind {
+	case conn.SSEEventPTYSession:
+		h.ptys[sessionID] = ev
+	case conn.SSEEventPTYSessionRemoved:
+		delete(h.ptys, sessionID)
 	case conn.SSEEventPrompt:
 		if promptID != "" {
 			h.prompts[promptID] = ev
@@ -194,6 +226,9 @@ func (h *eventHub) initialEventsLocked(cursor eventCursor) []serviceEvent {
 	for _, prompt := range h.prompts {
 		out = append(out, prompt)
 	}
+	for _, info := range h.ptys {
+		out = append(out, info)
+	}
 	for _, session := range h.sessions {
 		if session.route.id != 0 {
 			out = append(out, session.route)
@@ -229,12 +264,17 @@ func (h *eventHub) Close() {
 		return
 	}
 	h.closed = true
+	if h.daemonStatusChanged != nil {
+		close(h.daemonStatusChanged)
+		h.daemonStatusChanged = nil
+	}
 	for sub := range h.subscribers {
 		h.disconnectLocked(sub)
 	}
 	clear(h.replay[:])
 	clear(h.prompts)
 	clear(h.sessions)
+	clear(h.ptys)
 	h.mu.Unlock()
 
 	// Observer callbacks acquire h.mu under their source lock.

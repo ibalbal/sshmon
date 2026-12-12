@@ -67,8 +67,18 @@ func (s *Session) inputData(a *ptyAttachment, payload []byte) bool {
 	allowed := a.role == proto.PTYRoleController || s.effectiveWriteModeLocked() == proto.PTYWriteModeShared
 	if allowed {
 		a.lastActiveAt = time.Now()
+		s.lastActivityAt = a.lastActiveAt
 		s.mu.Unlock()
-		_, _ = s.pty.Write(payload)
+		n, err := s.pty.Write(payload)
+		if err != nil || n != len(payload) {
+			// Never retry a partial write against a potentially different shell.
+			s.mu.Lock()
+			if s.attachments[a.gen] == a && n < len(payload) {
+				a.droppedBytes += len(payload) - max(0, n)
+				a.signalWake()
+			}
+			s.mu.Unlock()
+		}
 		return true
 	}
 	reason := "session write control is held by another attachment"

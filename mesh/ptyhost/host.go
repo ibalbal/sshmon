@@ -17,7 +17,10 @@ type Host struct {
 	pendingRingBytes    int64
 	pendingByGrant      map[string]int
 	pendingRingGrant    map[string]int64
-	detachedTTL         time.Duration
+	pendingShares       map[*shareLaunch]struct{}
+	observer            func(proto.PTYSessionInfo, bool)
+	now                 func() time.Time
+	afterFunc           func(time.Duration, func()) timer
 	exitedTTL           time.Duration
 	ringCap             int
 	maxTotalRingBytes   int64
@@ -65,7 +68,9 @@ func WithGrantRingBudget(n int64) Option {
 func NewHost(opts ...Option) *Host {
 	h := &Host{
 		sessions:          make(map[string]*Session),
-		detachedTTL:       defaultPTYDetachedTTL,
+		now:               time.Now,
+		afterFunc:         func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
+		pendingShares:     make(map[*shareLaunch]struct{}),
 		exitedTTL:         defaultPTYExitedTTL,
 		ringCap:           defaultPTYRingCapacity,
 		maxTotalRingBytes: maxTotalPTYRingBytes,
@@ -77,23 +82,7 @@ func NewHost(opts ...Option) *Host {
 	return h
 }
 
-func (m *Host) SetDetachedTTLForTest(d time.Duration) {
-	m.mu.Lock()
-	if d > 0 {
-		m.detachedTTL = d
-	}
-	m.mu.Unlock()
-}
-
-func (m *Host) getDetachedTTL() time.Duration {
-	m.mu.Lock()
-	d := m.detachedTTL
-	m.mu.Unlock()
-	if d <= 0 {
-		return defaultPTYDetachedTTL
-	}
-	return d
-}
+type timer interface{ Stop() bool }
 
 func (m *Host) getExitedTTL() time.Duration {
 	m.mu.Lock()
@@ -139,7 +128,7 @@ func (m *Host) List(caller Caller) []proto.ManagedPTYSessionInfo {
 
 	out := make([]proto.ManagedPTYSessionInfo, 0, len(snapshot))
 	for _, sess := range snapshot {
-		if err := sess.AuthorizeCaller(caller); err != nil {
+		if err := sess.authorizeView(caller); err != nil {
 			continue
 		}
 		info, ok := sess.SnapshotInfo()
@@ -173,11 +162,16 @@ func (m *Host) TerminateIfMatch(sessionID string, target *Session) {
 }
 
 func (m *Host) CloseSessionClean(sessionID string, target *Session) {
+	m.closeSession(sessionID, target)
+}
+
+func (m *Host) closeSession(sessionID string, target *Session) bool {
 	var sess *Session
 	m.updateSessions(func() { sess = m.removeSessionLocked(sessionID, target) })
 	if sess != nil {
 		sess.Terminate()
 	}
+	return sess != nil
 }
 
 func (m *Host) removeSessionLocked(sessionID string, target *Session) *Session {
@@ -186,12 +180,23 @@ func (m *Host) removeSessionLocked(sessionID string, target *Session) *Session {
 		return nil
 	}
 	delete(m.sessions, sessionID)
+	sess.mu.Lock()
+	if sess.observer != nil {
+		sess.observer(proto.PTYSessionInfo{PTYSessionID: sessionID}, true)
+		sess.observer = nil
+	}
+	sess.mu.Unlock()
 	return sess
 }
 
 func (m *Host) RevokeByGrantOrShare(grantID, shareID string) int {
 	var victims []*Session
 	m.updateSessions(func() {
+		for launch := range m.pendingShares {
+			if (grantID != "" && launch.grantID == grantID) || (shareID != "" && launch.shareID == shareID) {
+				launch.revoked = true
+			}
+		}
 		for id, sess := range m.sessions {
 			if (grantID != "" && sess.grantID == grantID) || (shareID != "" && sess.shareID == shareID) {
 				victims = append(victims, m.removeSessionLocked(id, sess))

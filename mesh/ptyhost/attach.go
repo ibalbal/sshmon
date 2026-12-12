@@ -18,8 +18,7 @@ var ErrClientInstanceIDRequired = errors.New("clientInstanceId is required")
 // ErrSessionClosed indicates that an attachment lost a race with session teardown.
 var ErrSessionClosed = errors.New("pty session has been closed")
 
-// ErrResumeOffsetUnavailable indicates that the requested replay offset is no
-// longer available or is beyond the end of the session output.
+// ErrResumeOffsetUnavailable indicates a requested offset beyond the output end.
 var ErrResumeOffsetUnavailable = errors.New("pty resume offset is outside available output")
 
 // AttachmentHooks connects the shared PTY pump to its transport's handshake and
@@ -119,6 +118,7 @@ func (s *Session) AttachStream(
 	resp := proto.StreamOpenResponse{
 		OK:                   true,
 		Resumed:              resumed,
+		ShellGeneration:      open.shellGeneration,
 		BaseOffset:           open.respBaseOffset,
 		CurrentOffset:        open.currentOffset,
 		AttachmentID:         myAttach.gen,
@@ -133,13 +133,6 @@ func (s *Session) AttachStream(
 			_ = stream.Close()
 			return nil, err
 		}
-	}
-
-	// On reattach/migration/takeover by the controller, force a SIGWINCH repaint to the PTY
-	// foreground process group even when (cols, rows) did not change (kernels ignore no-op TIOCSWINSZ).
-	// Observers NEVER resize or refresh the underlying PTY.
-	if resumed && !open.alreadyExited && open.role == proto.PTYRoleController {
-		_ = s.pty.RefreshSize(req.Cols, req.Rows)
 	}
 
 	return s.serveAttachment(attachCtx, cancelAttach, stream, myAttach, open.cursor, hooks)
@@ -159,16 +152,17 @@ func rejectAttach(stream io.ReadWriteCloser, handshake func(proto.StreamOpenResp
 
 // attachOpen is the state captured under s.mu when an attachment is registered.
 type attachOpen struct {
-	att            *ptyAttachment
-	prevLeg        *ptyAttachment
-	cursor         uint64
-	respBaseOffset uint64
-	currentOffset  uint64
-	alreadyExited  bool
-	role           string
-	writeMode      string
-	ctrlDevice     string
-	ringCap        int
+	att             *ptyAttachment
+	prevLeg         *ptyAttachment
+	cursor          uint64
+	respBaseOffset  uint64
+	currentOffset   uint64
+	shellGeneration uint64
+
+	role       string
+	writeMode  string
+	ctrlDevice string
+	ringCap    int
 }
 
 // openAttachment prepares the caller identity, then under s.mu replaces the previous leg,
@@ -193,13 +187,16 @@ func (s *Session) openAttachment(
 		copy(pubCopy, caller.Pub)
 	}
 
+	if resumed && caller.IsGuest {
+		s.UpdateShare(caller.ShareLabel, caller.shareDeadline())
+	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return attachOpen{}, ErrSessionClosed
 	}
-	if resumed && exactResumeOffset && (req.ResumeOffset < s.baseOffsetLocked() || req.ResumeOffset > s.totalBytes) {
+	if resumed && exactResumeOffset && req.ResumeOffset > s.totalBytes {
 		return attachOpen{}, ErrResumeOffsetUnavailable
 	}
 	if s.attachments == nil {
@@ -218,6 +215,7 @@ func (s *Session) openAttachment(
 
 	myAttach := &ptyAttachment{
 		gen:              gen,
+		shellGeneration:  s.shellGeneration,
 		pub:              pubCopy,
 		nodeID:           nodeID,
 		clientInstanceID: clientInstID,
@@ -232,23 +230,25 @@ func (s *Session) openAttachment(
 		wakeCh:           make(chan struct{}, 1),
 	}
 	s.attachments[gen] = myAttach
-	if s.detachTimer != nil {
-		s.detachTimer.Stop()
-		s.detachTimer = nil
+	if resumed && !alreadyExited && role == proto.PTYRoleController {
+		myAttach.refreshPending = true
+		myAttach.refreshOffset = currentOffset
 	}
 	s.detachedAt = time.Time{}
 
 	_, _, ctrlDevice := s.controllerSummaryLocked()
 	open := attachOpen{
 		att: myAttach, prevLeg: prevLeg,
-		cursor: cursor, respBaseOffset: respBaseOffset, currentOffset: currentOffset,
-		alreadyExited: alreadyExited,
-		role:          role,
-		writeMode:     s.effectiveWriteModeLocked(),
-		ctrlDevice:    ctrlDevice,
-		ringCap:       len(s.ring),
+		shellGeneration: s.shellGeneration,
+		cursor:          cursor, respBaseOffset: respBaseOffset, currentOffset: currentOffset,
+
+		role:       role,
+		writeMode:  s.effectiveWriteModeLocked(),
+		ctrlDevice: ctrlDevice,
+		ringCap:    len(s.ring),
 	}
 	s.finishAttachmentOpenLocked(myAttach, demotedPrev)
+	s.publishLocked()
 	return open, nil
 }
 

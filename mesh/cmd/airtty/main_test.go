@@ -255,8 +255,11 @@ func TestDaemonQueriesWithMockRoundTripperAndSkills(t *testing.T) {
 			switch r.URL.Path {
 			case "/v1/status":
 				body = `{"nodeId":"mac-1","nodeName":"Studio","state":"running","peers":[{"id":"gpu-1","tier":"tier_3_netd","online":true}]}`
-			case "/v1/agent/local-pty":
-				body = `{"sessions":[{"sessionId":"s1","workspaceId":"ws-a"},{"sessionId":"s2","workspaceId":"ws-b"}]}`
+			case "/v1/conn/pty-sessions":
+				if r.URL.Query().Get("peerNodeId") != "gpu-1" {
+					t.Fatalf("wrong term list peer URL %s", r.URL)
+				}
+				body = `{"sessions":[{"ptySessionId":"s1","labels":{"airtty.workspaceId":"ws-a"}},{"ptySessionId":"s2","labels":{"airtty.workspaceId":"ws-b"}},{"ptySessionId":"s3","workspaceId":"ws-a"}]}`
 			default:
 				return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 			}
@@ -286,14 +289,14 @@ func TestDaemonQueriesWithMockRoundTripperAndSkills(t *testing.T) {
 	// term list filtered by --ws ws-a
 	stdout.Reset()
 	code = run(context.Background(), []string{
-		"term", "list", "--ws", "ws-a", "--control-url", "http://127.0.0.1:41234", "--control-token", "tok-123", "--json",
+		"term", "list", "--on", "gpu-1", "--ws", "ws-a", "--control-url", "http://127.0.0.1:41234", "--control-token", "tok-123", "--json",
 	}, deps)
 	if code != exitOK {
 		t.Fatalf("term list failed: code=%d %s", code, stdout.String())
 	}
 	env = decodeEnvelope(t, stdout.String())
-	if env.Data.(map[string]any)["count"].(float64) != 1 {
-		t.Fatalf("expected 1 filtered session, got %+v", env.Data)
+	if sessions := env.Data.(map[string]any)["sessions"].([]any); len(sessions) != 1 || sessions[0].(map[string]any)["ptySessionId"] != "s1" {
+		t.Fatalf("expected only session s1, got %+v", env.Data)
 	}
 
 	// sftp status

@@ -28,6 +28,11 @@ type ptyAttachment struct {
 	streamCancelled bool // set under s.mu when another path owns stream cleanup
 	cursor          uint64
 	wakeCh          chan struct{}
+	refreshPending  bool
+	refreshOffset   uint64
+	// Keep generation changes and lost byte counts outside the lossy control FIFO.
+	shellGeneration uint64
+	droppedBytes    int
 	pendingPong     bool
 	pendingCtrl     [][]byte
 }
@@ -159,7 +164,8 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 			att.cols = ctrl.Cols
 			att.rows = ctrl.Rows
 		}
-		if s.controllerID != att.gen {
+		changed := s.controllerID != att.gen
+		if changed {
 			if prevCtrl, ok := s.attachments[s.controllerID]; ok {
 				prevCtrl.role = proto.PTYRoleObserver
 			}
@@ -179,6 +185,9 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 			}
 		}
 		s.notifyReaderSpaceLocked()
+		if changed {
+			s.publishLocked()
+		}
 		s.enqueuePresenceUpdateLocked()
 		s.mu.Unlock()
 
@@ -197,6 +206,7 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 		if s.controllerID == att.gen {
 			att.role = proto.PTYRoleObserver
 			s.controllerID = 0
+			s.publishLocked()
 			s.notifyReaderSpaceLocked()
 			s.enqueuePresenceUpdateLocked()
 		}

@@ -7,6 +7,7 @@ import (
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
 
 const maxScriptBytes = 256 << 10
@@ -62,6 +63,11 @@ func normalizeTicket(req *conn.TicketRequest) error {
 		return invalidRequest("ticket options must match the stream kind")
 	}
 	if req.PTY != nil {
+		if req.PTY.Resume == nil {
+			if err := ptyhost.ValidateLabels(req.PTY.Labels); err != nil {
+				return invalidRequest(err.Error())
+			}
+		}
 		if req.PTY.Cols < 0 || req.PTY.Rows < 0 || req.PTY.Cols > math.MaxUint16 || req.PTY.Rows > math.MaxUint16 {
 			return invalidRequest("PTY dimensions must fit in 16 bits")
 		}

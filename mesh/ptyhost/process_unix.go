@@ -126,6 +126,9 @@ func (h *unixPTYHandle) Wait() int {
 		err := h.cmd.Wait()
 		if h.cmd.ProcessState != nil {
 			h.exitCode = h.cmd.ProcessState.ExitCode()
+			if status, ok := h.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				h.exitCode = 128 + int(status.Signal())
+			}
 		} else if err != nil {
 			h.exitCode = 1
 		}

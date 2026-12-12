@@ -15,6 +15,9 @@ func (s *Service) managementHandler() http.Handler {
 	mux.HandleFunc("POST /v1/conn/ticket", s.handleTicket)
 	mux.HandleFunc("GET /v1/conn/stream/{kind}", s.handleStream)
 	mux.HandleFunc("GET /v1/conn/events", s.handleEvents)
+	mux.HandleFunc("GET /v1/conn/pty-sessions", s.handlePTYSessions)
+	mux.HandleFunc("PATCH /v1/conn/pty-sessions/{id}", s.handlePTYSessions)
+	mux.HandleFunc("DELETE /v1/conn/pty-sessions/{id}", s.handlePTYSessions)
 	mux.HandleFunc("POST /v1/conn/prompts/{id}", s.handlePrompt)
 	mux.HandleFunc("GET /v1/conn/trust", s.handleTrustList)
 	mux.HandleFunc("POST /v1/conn/trust", s.handleTrustAccept)
@@ -54,7 +57,7 @@ func (s *Service) managementHandler() http.Handler {
 func writeRoutingError(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
 	var allowed []string
 	probe := *r
-	for _, method := range []string{http.MethodDelete, http.MethodGet, http.MethodPost, http.MethodPut} {
+	for _, method := range []string{http.MethodDelete, http.MethodGet, http.MethodPatch, http.MethodPost, http.MethodPut} {
 		probe.Method = method
 		if _, pattern := mux.Handler(&probe); pattern != "" {
 			allowed = append(allowed, method)

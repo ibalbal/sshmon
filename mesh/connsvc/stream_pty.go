@@ -1,15 +1,9 @@
 package connsvc
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
-	"sync"
-	"sync/atomic"
 
 	"golang.org/x/crypto/ssh"
 
@@ -19,8 +13,6 @@ import (
 	"sshmon/mesh/ptyhost"
 	"sshmon/mesh/sshcore"
 )
-
-var errPTYClientDone = errors.New("PTY client disconnected")
 
 type sshPTYLeg struct {
 	pc             *sshcore.PooledClient
@@ -80,116 +72,6 @@ func (leg *sshPTYLeg) close() {
 	leg.pc.Release()
 }
 
-type sshPTYBridge struct {
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	wire   net.Conn
-	writer *frame.Writer
-	ready  atomic.Bool
-	leg    atomic.Pointer[sshPTYLeg]
-	size   atomic.Uint32
-	output func()
-	done   chan struct{}
-}
-
-func newSSHPTYBridge(ctx context.Context, wire net.Conn, opts conn.PTYTicketOptions, output func()) *sshPTYBridge {
-	ctx, cancel := context.WithCancelCause(ctx)
-	b := &sshPTYBridge{ctx: ctx, cancel: cancel, wire: wire, writer: frame.NewWriter(wire), output: output, done: make(chan struct{})}
-	b.size.Store(ptySize(opts.Cols, opts.Rows))
-	context.AfterFunc(ctx, func() { _ = wire.Close() })
-	go b.readInput()
-	return b
-}
-
-func (b *sshPTYBridge) readInput() {
-	defer close(b.done)
-	r := bufio.NewReaderSize(b.wire, frame.DataChunk)
-	scratch := make([]byte, 0, 4096)
-	for b.ctx.Err() == nil {
-		kind, payload, next, err := frame.ReadInto(r, scratch)
-		scratch = next
-		if err != nil {
-			switch {
-			case errors.Is(err, io.EOF), errors.Is(err, net.ErrClosed), errors.Is(err, io.ErrUnexpectedEOF):
-				b.cancel(errPTYClientDone)
-			default:
-				b.cancel(invalidRequest("invalid PTY input frame"))
-			}
-			return
-		}
-		switch kind {
-		case proto.PTYFrameClose, proto.PTYFrameDetach:
-			b.cancel(errPTYClientDone)
-			return
-		case proto.PTYFrameResize:
-			var resize proto.PTYResizePayload
-			if json.Unmarshal(payload, &resize) == nil && resize.Cols > 0 && resize.Rows > 0 {
-				b.size.Store(ptySize(int(resize.Cols), int(resize.Rows)))
-				if leg := b.leg.Load(); leg != nil {
-					_ = leg.session.WindowChange(int(resize.Rows), int(resize.Cols))
-				}
-			}
-		case proto.PTYFrameData:
-			if leg := b.leg.Load(); leg != nil && len(payload) > 0 {
-				_, _ = leg.input.Write(payload)
-			}
-		case proto.PTYFramePing:
-			if b.ready.Load() {
-				_ = b.writer.WritePong()
-			}
-		}
-	}
-}
-
-func (b *sshPTYBridge) stop() {
-	b.cancel(context.Canceled)
-	_ = b.wire.Close()
-	<-b.done
-}
-
-func (b *sshPTYBridge) runLeg(leg *sshPTYLeg) (int, error) {
-	b.leg.Store(leg)
-	defer b.leg.Store(nil)
-	if size := b.size.Load(); size != leg.size {
-		_ = leg.session.WindowChange(int(uint16(size)), int(size>>16))
-	}
-	stop := context.AfterFunc(b.ctx, func() {
-		_ = leg.session.Close()
-	})
-	defer stop()
-
-	var pumps sync.WaitGroup
-	for _, rd := range []io.Reader{leg.stdout, leg.stderr} {
-		pumps.Add(1)
-		go func() {
-			defer pumps.Done()
-			_, _ = io.Copy(ptyFrameOutput{bridge: b}, rd)
-		}()
-	}
-	pumps.Wait()
-	err := leg.session.Wait()
-	var exited *ssh.ExitError
-	switch {
-	case err == nil:
-		return 0, nil
-	case errors.As(err, &exited):
-		return exited.ExitStatus(), nil
-	default:
-		return 1, err
-	}
-}
-
-type ptyFrameOutput struct{ bridge *sshPTYBridge }
-
-func (w ptyFrameOutput) Write(data []byte) (int, error) {
-	w.bridge.output()
-	if err := w.bridge.writer.WriteData(data); err != nil {
-		w.bridge.cancel(errPTYClientDone)
-		return 0, err
-	}
-	return len(data), nil
-}
-
 func ptySize(cols, rows int) uint32 { return uint32(cols)<<16 | uint32(rows) }
 
 func ptyOptions(req *conn.PTYTicketOptions) conn.PTYTicketOptions {
@@ -207,9 +89,9 @@ func ptyOptions(req *conn.PTYTicketOptions) conn.PTYTicketOptions {
 	return opts
 }
 
-func writePTYStart(fw *frame.Writer, sessionID string, resumed bool, route proto.RouteInfo) error {
+func writePTYStart(fw *frame.Writer, sessionID string, resumed bool, replayFrom, shellGeneration uint64, route proto.RouteInfo) error {
 	err := fw.WriteControlJSON(conn.PTYSessionControlMessage{
-		Type: conn.PTYControlTypeSession, PTYSessionID: sessionID, Resumed: resumed,
+		Type: conn.PTYControlTypeSession, PTYSessionID: sessionID, Resumed: resumed, ReplayFrom: replayFrom, ShellGeneration: shellGeneration,
 	})
 	if err != nil {
 		return err

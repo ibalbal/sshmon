@@ -3,69 +3,91 @@
 package ptyhost
 
 import (
-	"bytes"
-	"os/exec"
-	"strings"
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
+	"sshmon/mesh/proto"
 )
 
+// Local shells and OpenSSH both use StartWithSpec. Count calls as well as
+// observing the signal because Unix may coalesce duplicate SIGWINCHs.
+type winchProbe struct {
+	Handle
+	refreshes int
+}
+
+func (p *winchProbe) RefreshSize(cols, rows uint16) error {
+	p.refreshes++
+	return p.Handle.RefreshSize(cols, rows)
+}
+
 func TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged(t *testing.T) {
-	// Use background sleep + wait so POSIX /bin/sh dispatches the WINCH trap immediately
-	// rather than deferring trap execution until a foreground sleep exits.
-	cmd := exec.Command("/bin/sh", "-c", `trap 'printf "GOT_WINCH_OK\n"' WINCH; printf "READY\n"; sleep 10 & wait $!`)
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 80, Rows: 24})
+	const child = "AIRTTY_TEST_WINCH_CHILD"
+	if os.Getenv(child) == "1" {
+		signals := make(chan os.Signal, 4)
+		signal.Notify(signals, syscall.SIGWINCH)
+		fmt.Print("ready!")
+		n := 0
+		for range signals {
+			n++
+			fmt.Printf("winch%d!", n)
+		}
+		return
+	}
+
+	bin, err := os.Executable()
 	if err != nil {
-		t.Fatalf("pty.StartWithSize: %v", err)
+		t.Fatal(err)
 	}
-	h := &unixPTYHandle{cmd: cmd, ptmx: ptmx}
-	defer func() {
-		h.Terminate()
-		_ = h.Close()
-		_ = h.Wait()
-	}()
+	host := NewHost()
+	defer host.CloseAll()
+	caller := Caller{Local: true}
+	probe := new(winchProbe)
+	session := createSession(t, host, caller, "winch", CreateOptions{
+		Cols: 80, Rows: 24,
+		Spec: LaunchSpec{
+			Command: bin, Args: []string{"-test.run=^" + t.Name() + "$"},
+			ProcessEnv: append(os.Environ(), child+"=1"),
+		},
+		Starter: func(cols, rows uint16, spec LaunchSpec) (Handle, error) {
+			h, err := StartWithSpec(cols, rows, spec)
+			if err != nil {
+				return nil, err
+			}
+			probe.Handle = h
+			return probe, nil
+		},
+	})
 
-	outCh := make(chan string, 32)
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			n, rerr := h.Read(buf)
-			if n > 0 {
-				outCh <- string(buf[:n])
-			}
-			if rerr != nil {
-				return
-			}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Replay from zero each time. Unchanged dimensions need an explicit
+	// signal, changed dimensions should get exactly the kernel resize signal.
+	for i, step := range []struct {
+		cols uint16
+		want string
+	}{
+		{80, "ready!"},
+		{80, "ready!winch1!"},
+		{100, "ready!winch1!winch2!"},
+	} {
+		req := proto.StreamOpenRequest{ClientInstanceID: "mac", Cols: step.cols, Rows: 24}
+		client := attachTestClient(t, ctx, session, caller, req, i > 0)
+		defer client.conn.Close()
+		if got := client.readDataContaining(t, step.want, 3*time.Second); got != step.want {
+			t.Fatalf("attach %d output = %q, want %q", i, got, step.want)
 		}
-	}()
-
-	var seen bytes.Buffer
-	waitSubstr := func(sub string, timeout time.Duration) bool {
-		deadline := time.After(timeout)
-		for !strings.Contains(seen.String(), sub) {
-			select {
-			case chunk := <-outCh:
-				seen.WriteString(chunk)
-			case <-deadline:
-				return false
-			}
+		if err := client.fw.WriteDetach(); err != nil {
+			t.Fatal(err)
 		}
-		return true
-	}
-
-	if !waitSubstr("READY", 3*time.Second) {
-		t.Fatalf("shell did not emit READY; got %q", seen.String())
-	}
-
-	// Same dimensions (80x24): kernel TIOCSWINSZ alone suppresses SIGWINCH,
-	// so RefreshSize MUST explicitly deliver SIGWINCH to the foreground process group.
-	if err := h.RefreshSize(80, 24); err != nil {
-		t.Fatalf("RefreshSize(80, 24): %v", err)
-	}
-
-	if !waitSubstr("GOT_WINCH_OK", 3*time.Second) {
-		t.Fatalf("expected RefreshSize with unchanged (80,24) to deliver SIGWINCH; output=%q", seen.String())
+		<-client.done // Includes the output pump, so the call count is final.
+		if probe.refreshes != i {
+			t.Fatalf("after %d resumes, got %d refreshes", i, probe.refreshes)
+		}
 	}
 }

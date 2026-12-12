@@ -2,17 +2,18 @@ package ptyhost
 
 import (
 	"crypto/ed25519"
-	"crypto/subtle"
 	"errors"
 	"strings"
 	"time"
-
-	"sshmon/mesh/proto"
 )
 
 // Caller captures the verified identity behind a local or peer PTY request.
 type Caller struct {
-	Local            bool // authenticated host-local caller
+	OwnerUserID      string // Verified host owner on a guest ticket.
+	HostDeviceName   string
+	ShareLabel       string
+	ShareExpiresAt   *time.Time // Earliest grant or shared-code deadline in the directory.
+	Local            bool       // authenticated host-local caller
 	Pub              ed25519.PublicKey
 	UserID           string // OwnerUserID for same-account peer, GranteeUserID for GrantTicket
 	NodeID           string
@@ -33,75 +34,62 @@ type callerDeniedError string
 func (e callerDeniedError) Error() string { return string(e) }
 func (e callerDeniedError) Unwrap() error { return ErrCallerDenied }
 
-func (c Caller) validateIdentity() error {
-	if c.IsGuest != (strings.TrimSpace(c.GrantID) != "") {
+func (c Caller) validateIdentity(now time.Time) error {
+	if c.IsGuest != (strings.TrimSpace(c.GrantID) != "") || c.IsGuest != (strings.TrimSpace(c.ShareID) != "") {
 		return callerDeniedError("missing or invalid PTY grant identity")
 	}
 	if strings.TrimSpace(c.UserID) == "" && (!c.Local || c.IsGuest) {
 		return callerDeniedError("PTY caller account is required")
 	}
-	if c.GrantExpiresAt > 0 && time.Now().Unix() >= c.GrantExpiresAt {
+	if c.expired(now) {
 		return callerDeniedError("grantTicket expired")
 	}
 	return nil
 }
 
-func (s *Session) AuthorizeCaller(caller Caller) error {
-	if err := caller.validateIdentity(); err != nil {
-		return err
-	}
-	if s.localOwner {
-		if !caller.Local || caller.IsGuest || caller.GrantID != "" {
-			return callerDeniedError("pty session belongs to the local host")
+func (c Caller) shareDeadline() *time.Time {
+	if c.GrantExpiresAt > 0 {
+		ticket := time.Unix(c.GrantExpiresAt, 0).UTC()
+		if c.ShareExpiresAt == nil || ticket.Before(*c.ShareExpiresAt) {
+			return &ticket
 		}
-		return nil
 	}
-	if s.localOnly && (!caller.Local || caller.IsGuest || caller.GrantID != "") {
-		return callerDeniedError("pty session belongs to the local host")
-	}
-	callerGrantID := strings.TrimSpace(caller.GrantID)
-	callerUserID := strings.TrimSpace(caller.UserID)
-
-	if callerUserID == "" || callerUserID != s.ownerUserID {
-		return callerDeniedError("pty session belongs to a different account")
-	}
-	if s.shareScope == proto.PTYShareScopeGrant {
-		if !caller.IsGuest || callerGrantID == "" || callerGrantID != s.grantID {
-			return callerDeniedError("pty session belongs to a different grant")
-		}
-	} else if caller.IsGuest || callerGrantID != "" {
-		return callerDeniedError("pty session belongs to a different account")
-	}
-	return nil
+	return c.ShareExpiresAt
 }
 
-func (s *Session) canCallerTerminateViaCtrl(caller Caller) bool {
-	if err := s.AuthorizeCaller(caller); err != nil {
-		return false
+func (c Caller) expired(now time.Time) bool {
+	deadline := c.shareDeadline()
+	return deadline != nil && !now.Before(*deadline)
+}
+
+func (s *Session) authorizeView(c Caller) error {
+	if err := c.validateIdentity(s.manager.now()); err != nil {
+		return err
 	}
-	// AuthorizeCaller already matched the local host or the owner account.
-	if s.localOwner || s.shareScope == proto.PTYShareScopeAccount {
-		return true
+	if !c.IsGuest {
+		// A non-guest remote identity is verified by netd against the
+		// local account. Where available, check that account again.
+		if c.Local || s.hostUserID == "" || strings.TrimSpace(c.UserID) == s.hostUserID {
+			return nil
+		}
+	} else if strings.TrimSpace(c.GrantID) == s.grantID &&
+		strings.TrimSpace(c.UserID) == s.ownerUserID && strings.TrimSpace(c.ShareID) == s.shareID {
+		return nil
 	}
-	// GrantTicket session: allow creator pubkey, active controller, or any authorized grant device when uncontrolled.
-	if len(s.ownerPub) > 0 && subtle.ConstantTimeCompare(s.ownerPub, caller.Pub) == 1 {
-		return true
+	return callerDeniedError("PTY session belongs to a different account or share")
+}
+
+// Management rights are independent of control of a live terminal.
+func (s *Session) authorizeManage(c Caller) error { return s.authorizeView(c) }
+
+// AuthorizeCaller checks attachment rights. The owner may manage a shared
+// session but cannot read its terminal or send it input.
+func (s *Session) AuthorizeCaller(c Caller) error {
+	if err := s.authorizeView(c); err != nil {
+		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.controllerID == 0 {
-		return true
+	if s.grantID != "" && !c.IsGuest {
+		return callerDeniedError("only the opening guest can attach")
 	}
-	ctrl := s.attachments[s.controllerID]
-	if ctrl == nil {
-		return true
-	}
-	if caller.NodeID != "" && caller.ClientInstanceID != "" &&
-		ctrl.nodeID == caller.NodeID && ctrl.clientInstanceID == caller.ClientInstanceID {
-		return true
-	}
-	if len(ctrl.pub) > 0 && subtle.ConstantTimeCompare(ctrl.pub, caller.Pub) == 1 {
-		return true
-	}
-	return false
+	return nil
 }

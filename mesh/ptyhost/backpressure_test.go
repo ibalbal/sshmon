@@ -164,25 +164,25 @@ func TestMultiAttachStalledObserverDecoupledAndOverflowRecovery(t *testing.T) {
 			overflowCtrl.BaseOffset, postRecovery.Len(), len(burst))
 	}
 
-	testkit.WaitForCondition(t, 2*time.Second, "exited session removed after all attachments exit", func() bool {
-		return mgr.ActiveCount() == 0
-	})
+	if mgr.ActiveCount() != 1 {
+		t.Fatal("exit status not retained for five minutes")
+	}
 }
 
 func TestRingBudgetDefaultsClampingAndGlobalCap(t *testing.T) {
 	defaultMgr := NewHost()
-	if defaultMgr.ringCap != 256*1024 {
-		t.Fatalf("expected default plain shell ringCap=256KiB, got %d", defaultMgr.ringCap)
+	if defaultMgr.ringCap != 1024*1024 {
+		t.Fatalf("expected default plain shell ringCap=1MiB, got %d", defaultMgr.ringCap)
 	}
 	if defaultMgr.maxTotalRingBytes != 128*1024*1024 {
 		t.Fatalf("expected global ring budget=128MiB, got %d", defaultMgr.maxTotalRingBytes)
 	}
 
-	if got := resolvePTYRingCapacity(0, nil, defaultPTYRingCapacity); got != 256*1024 {
-		t.Fatalf("plain shell default: got %d want 256KiB", got)
+	if got := resolvePTYRingCapacity(0, nil, defaultPTYRingCapacity); got != 1024*1024 {
+		t.Fatalf("plain shell default: got %d want 1MiB", got)
 	}
-	if got := resolvePTYRingCapacity(0, map[string]string{"agentKind": "none"}, defaultPTYRingCapacity); got != 256*1024 {
-		t.Fatalf("agentKind=none default: got %d want 256KiB", got)
+	if got := resolvePTYRingCapacity(0, map[string]string{"agentKind": "none"}, defaultPTYRingCapacity); got != 1024*1024 {
+		t.Fatalf("agentKind=none default: got %d want 1MiB", got)
 	}
 	if got := resolvePTYRingCapacity(0, map[string]string{"agentKind": "claude"}, defaultPTYRingCapacity); got != 2*1024*1024 {
 		t.Fatalf("agent default: got %d want 2MiB", got)

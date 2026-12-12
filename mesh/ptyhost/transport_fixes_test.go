@@ -47,6 +47,7 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 		Pub:     testkit.MustGenTestPubKey(t),
 		UserID:  "u-guest",
 		GrantID: "grant-other",
+		ShareID: "share-other",
 		IsGuest: true,
 	}
 

@@ -2,16 +2,16 @@ package ptyhost
 
 import (
 	"context"
-	"sshmon/mesh/internal/testkit"
 	"testing"
 	"time"
 
+	"sshmon/mesh/internal/testkit"
 	"sshmon/mesh/proto"
 )
 
-func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
+func TestPTYFrameDetachVsClose(t *testing.T) {
 	mgr, mu, handles, _ := newStubPTYManager(4096)
-	mgr.SetDetachedTTLForTest(120 * time.Millisecond)
+
 	defer mgr.CloseAll()
 
 	mac := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "u-1", NodeID: "mac", ClientInstanceID: "m1", DeviceName: "Mac"}
@@ -35,7 +35,7 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 	_ = iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool { return c.Type == proto.PTYControlPresenceUpdate })
 
 	// 1. Controller sends explicit PTYFrameDetach(9): disconnects ONLY Mac, keeps session alive,
-	//    does NOT auto-promote observer, and does NOT start detachTimer while iPhone remains attached.
+	//    does NOT auto-promote the remaining observer.
 	if err := macCli.fw.WriteDetach(); err != nil {
 		t.Fatalf("mac WriteDetach: %v", err)
 	}
@@ -53,9 +53,8 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 		t.Fatalf("expected observer NOT to auto-promote when controller detaches, got %q", pres.YourRole)
 	}
 
-	time.Sleep(220 * time.Millisecond) // > 120ms detachedTTL
 	if mgr.ActiveCount() != 1 {
-		t.Fatalf("detachTimer fired while observer was still attached! active=%d", mgr.ActiveCount())
+		t.Fatalf("unexpected termination while observer was still attached! active=%d", mgr.ActiveCount())
 	}
 	fake.Mu.Lock()
 	resizeCount := len(fake.ResizeCalls)
@@ -75,7 +74,7 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 		t.Fatalf("observer PTYFrameClose terminated session! active=%d", mgr.ActiveCount())
 	}
 
-	// 3. Last attachment detaches -> detachTimer now fires and reaps session.
+	// 3. The last attachment leaves and the session remains.
 	if err := iosCli.fw.WriteDetach(); err != nil {
 		t.Fatalf("ios WriteDetach: %v", err)
 	}
@@ -84,90 +83,210 @@ func TestPTYFrameDetachVsCloseAndLastAttachmentTimer(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("ios attachment did not exit after PTYFrameDetach")
 	}
-	testkit.WaitForCondition(t, 2*time.Second, "session reaped after last attachment detached", func() bool {
-		return mgr.ActiveCount() == 0
-	})
-
-	// 4. Reattach cancels detachTimer, and controller PTYFrameClose(4) closes cleanly immediately.
-	sess2, _, err := mgr.GetOrCreate("close-sess", mac, CreateOptions{Cols: 100, Rows: 30})
-	if err != nil {
-		t.Fatalf("create close-sess: %v", err)
+	if mgr.Lookup(sess.ID()) != sess {
+		t.Fatal("last detach killed the session")
 	}
-	c1 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, false)
-	_ = c1.fw.WriteDetach()
-	<-c1.done
-	_ = c1.conn.Close()
 
-	time.Sleep(40 * time.Millisecond) // before 120ms TTL expires
-	c2 := attachTestClient(t, ctx, sess2, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 100, Rows: 30}, true)
+	// 4. Reattach and explicitly close the existing session.
+	c2 := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Cols: 100, Rows: 30}, true)
 	defer c2.conn.Close()
-	obs2 := attachTestClient(t, ctx, sess2, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", Kind: proto.StreamPeerPTY, SessionID: "close-sess", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve}, true)
+	obs2 := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", AttachMode: proto.PTYAttachObserve}, true)
 	defer obs2.conn.Close()
-
-	time.Sleep(180 * time.Millisecond)
-	if mgr.ActiveCount() != 1 {
-		t.Fatalf("expected detachTimer cancelled on reattach, active=%d", mgr.ActiveCount())
-	}
-
 	if err := c2.fw.WriteClose(); err != nil {
-		t.Fatalf("controller WriteClose: %v", err)
+		t.Fatal(err)
 	}
-	testkit.WaitForCondition(t, 2*time.Second, "controller PTYFrameClose removes session", func() bool {
-		return mgr.ActiveCount() == 0
-	})
-	select {
-	case <-obs2.done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected observer stream to close when controller terminated session")
+	<-c2.done
+	<-obs2.done
+	if mgr.ActiveCount() != 0 {
+		t.Fatal("controller close retained session")
+	}
+	if err := sess.expandRing(2 * 1024 * 1024); err == nil {
+		t.Fatal("expandRing allowed on removed session")
 	}
 }
 
-func TestManagedPTYDetachTimerTOCTOUAndCreateSessionImmediateTTL(t *testing.T) {
-	mgr, _, _, _ := newStubPTYManager(4096)
-	mgr.SetDetachedTTLForTest(80 * time.Millisecond)
-	defer mgr.CloseAll()
+// The fake clock owns the same deadlines used by exit history and shares.
+// Advancing it never depends on scheduler timing or a wall-clock sleep.
+type manualClock struct {
+	now       time.Duration
+	scheduled []*manualTimer
+}
 
-	caller := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "u-ttl"}
+type manualTimer struct {
+	at   time.Duration
+	fire func()
+}
 
-	// 1. Stale session instance whose detachTimer fires after being replaced in m.sessions
-	//    by a newly recreated same-ID session MUST NOT kill the new session!
-	oldSess, _, err := mgr.GetOrCreate("reuse-id", caller, CreateOptions{StartDetachedTTL: true})
-	if err != nil {
-		t.Fatalf("create oldSess: %v", err)
-	}
-	// Replace in manager with a brand new session of the same ID while keeping oldSess's timer armed.
-	mgr.mu.Lock()
-	delete(mgr.sessions, "reuse-id")
-	mgr.mu.Unlock()
-	newSess, resumed, err := mgr.GetOrCreate("reuse-id", caller, CreateOptions{})
-	if err != nil || resumed || newSess == oldSess {
-		t.Fatalf("recreate newSess failed: err=%v resumed=%v same=%v", err, resumed, newSess == oldSess)
-	}
-	time.Sleep(160 * time.Millisecond)
-	if cur := mgr.Lookup("reuse-id"); cur != newSess {
-		t.Fatalf("stale detachTimer killed newly recreated same-ID session! cur=%v", cur)
-	}
-	oldSess.Terminate()
+func (timer *manualTimer) Stop() bool {
+	live := timer.fire != nil
+	timer.fire = nil
+	return live
+}
 
-	// 2. Rapid create_session -> attach -> detach reaps cleanly without timer gen=0 overwrite leak.
-	crResp := mgr.HandleCtrlRequest(caller, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession, SessionID: "rapid-ttl"})
-	if !crResp.OK {
-		t.Fatalf("create rapid-ttl: %+v", crResp)
+func (clock *manualClock) after(d time.Duration, f func()) timer {
+	entry := &manualTimer{clock.now + d, f}
+	clock.scheduled = append(clock.scheduled, entry)
+	return entry
+}
+
+func (clock *manualClock) advance(d time.Duration) {
+	clock.now += d
+	for _, entry := range clock.scheduled {
+		if entry.fire != nil && entry.at <= clock.now {
+			fire := entry.fire
+			entry.Stop()
+			fire()
+		}
 	}
-	rapidSess := mgr.Lookup("rapid-ttl")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	cli := attachTestClient(t, ctx, rapidSess, caller, proto.StreamOpenRequest{ClientInstanceID: "ttl-client", Kind: proto.StreamPeerPTY, SessionID: "rapid-ttl"}, true)
-	_ = cli.fw.WriteDetach()
+}
+
+func useManualClock(m *Host) *manualClock {
+	clock := new(manualClock)
+	m.afterFunc = clock.after
+	m.now = func() time.Time { return time.Unix(1800000000, 0).UTC().Add(clock.now) }
+	return clock
+}
+
+func detachClient(t *testing.T, cli *ptyTestClient) {
+	t.Helper()
+	defer cli.conn.Close()
+	if err := cli.fw.WriteDetach(); err != nil {
+		t.Fatal(err)
+	}
 	<-cli.done
-	_ = cli.conn.Close()
+}
 
-	testkit.WaitForCondition(t, 2*time.Second, "rapid attach+detach session reaped", func() bool {
-		return mgr.Lookup("rapid-ttl") == nil
-	})
+func TestPTYUnknownShareEndsOnLastDetach(t *testing.T) {
+	m, _, _, _ := newStubPTYManager(64)
+	defer m.CloseAll()
+	clock := useManualClock(m)
+	guest := Caller{IsGuest: true, UserID: "guest", GrantID: "grant", ShareID: "qa"}
+	s := createSession(t, m, guest, "id", CreateOptions{})
+	first := attachTestClient(t, t.Context(), s, guest, proto.StreamOpenRequest{ClientInstanceID: "first"}, false)
+	second := attachTestClient(t, t.Context(), s, guest, proto.StreamOpenRequest{ClientInstanceID: "second", AttachMode: proto.PTYAttachObserve}, true)
+	detachClient(t, first)
+	if m.Lookup(s.ID()) != s || s.isClosed() {
+		t.Fatal("share ended while an observer remained attached")
+	}
+	detachClient(t, second)
+	if m.ActiveCount() != 0 || !s.isClosed() || len(clock.scheduled) != 0 {
+		t.Fatal("share without deadline must end synchronously on final detach")
+	}
+	<-s.Done()
+}
 
-	// 3. expandRing rejects a session already removed from manager.
-	if err := oldSess.expandRing(2 * 1024 * 1024); err == nil {
-		t.Fatal("expected expandRing rejected on closed/removed session")
+func TestPTYUnknownShareRejectsDetachedCreation(t *testing.T) {
+	m, _, _, _ := newStubPTYManager(64)
+	defer m.CloseAll()
+	useManualClock(m)
+	guest := Caller{IsGuest: true, UserID: "guest", GrantID: "grant", ShareID: "qa"}
+	response := m.HandleCtrlRequest(guest, proto.PTYCtrlRequest{Action: proto.PTYCtrlCreateSession})
+	if response.OK || response.DenyReason != proto.DenyNotPermitted || m.ActiveCount() != 0 {
+		t.Fatalf("detached creation without deadline: %+v", response)
+	}
+}
+
+func TestPTYDetachedShareUsesEarliestDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		ticket, directory, update time.Duration
+	}{
+		{"ticketOnly", time.Hour, 0, 0},
+		{"directoryOnly", 0, time.Hour, 0},
+		{"ticketFirst", time.Hour, 2 * time.Hour, 0},
+		{"directoryFirst", 2 * time.Hour, time.Hour, 0},
+		{"deadlineAfterAttach", 0, 0, time.Hour},
+		{"directoryShortensTicket", 2 * time.Hour, 0, time.Hour},
+		{"directoryCannotExtendTicket", time.Hour, 0, 2 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _, _, _ := newStubPTYManager(64)
+			defer m.CloseAll()
+			clock := useManualClock(m)
+			guest := Caller{IsGuest: true, UserID: "guest", GrantID: "grant", ShareID: "qa"}
+			if tc.ticket != 0 {
+				guest.GrantExpiresAt = m.now().Add(tc.ticket).Unix()
+			}
+			if tc.directory != 0 {
+				at := m.now().Add(tc.directory)
+				guest.ShareExpiresAt = &at
+			}
+			s := createSession(t, m, guest, "id", CreateOptions{})
+			cli := attachTestClient(t, t.Context(), s, guest, proto.StreamOpenRequest{ClientInstanceID: "client"}, false)
+			if tc.update != 0 {
+				at := m.now().Add(tc.update)
+				s.UpdateShare("QA", &at)
+			}
+			detachClient(t, cli)
+			rows := m.listInfo(guest)
+			if len(rows) != 1 || rows[0].Opener.ShareExpiresAt == nil || !rows[0].Opener.ShareExpiresAt.Equal(m.now().Add(time.Hour)) {
+				t.Fatalf("expected retained session with earliest expiry, got %+v", rows)
+			}
+			clock.advance(time.Hour - time.Nanosecond)
+			if m.Lookup(s.ID()) != s || s.isClosed() {
+				t.Fatal("share ended before deadline")
+			}
+			clock.advance(time.Nanosecond)
+			if m.Lookup(s.ID()) != nil || !s.isClosed() {
+				t.Fatal("share survived deadline")
+			}
+		})
+	}
+}
+
+func TestPTYDetachLifetimeAndShareExpiry(t *testing.T) {
+	m, _, _, _ := newStubPTYManager(64)
+	defer m.CloseAll()
+	clock := useManualClock(m)
+	expiry := m.now().Add(48 * time.Hour)
+	guest := Caller{IsGuest: true, UserID: "guest", GrantID: "grant", ShareID: "qa", ShareExpiresAt: &expiry}
+	for id, c := range map[string]Caller{"local": {Local: true}, "own": {UserID: "owner"}, "guest": guest} {
+		s := createSession(t, m, c, id, CreateOptions{})
+		cli := attachTestClient(t, t.Context(), s, c, proto.StreamOpenRequest{ClientInstanceID: id}, false)
+		detachClient(t, cli)
+	}
+	if len(clock.scheduled) != 1 {
+		t.Fatalf("detach armed extra deadlines: %d", len(clock.scheduled))
+	}
+	clock.advance(24 * time.Hour)
+	if m.ActiveCount() != 3 {
+		t.Fatal("session expired before deadline")
+	}
+	if count := m.RevokeByGrantOrShare("", "qa"); count != 1 || m.Lookup("guest") != nil {
+		t.Fatal("share survived revocation")
+	}
+	clock.advance(365 * 24 * time.Hour)
+	if m.ActiveCount() != 2 {
+		t.Fatal("owner session expired on a timer")
+	}
+}
+
+func TestPTYExitHistoryAndLateShareExpiry(t *testing.T) {
+	m, _, _, _ := newStubPTYManager(64)
+	defer m.CloseAll()
+	clock := useManualClock(m)
+	caller := Caller{IsGuest: true, GrantID: "grant", ShareID: "qa", UserID: "guest"}
+	old := createSession(t, m, caller, "id", CreateOptions{})
+	expiry := m.now().Add(time.Hour)
+	old.UpdateShare("QA", &expiry)
+	later := expiry.Add(time.Hour)
+	old.UpdateShare("QA", &later)
+	timer := clock.scheduled[0].fire
+	m.CloseSessionClean("id", old)
+	s := createSession(t, m, caller, "id", CreateOptions{})
+	timer()
+	if m.Lookup("id") != s {
+		t.Fatal("stale timer killed a new process with the same id")
+	}
+	s.pty.(*testkit.FakePTYHandle).Finish(0)
+	<-s.Done()
+	clock.advance(5*time.Minute - time.Nanosecond)
+	rows := m.listInfo(caller)
+	if len(rows) != 1 || !rows[0].Exited || rows[0].ExitCode == nil || *rows[0].ExitCode != 0 {
+		t.Fatalf("exit history %+v", rows)
+	}
+	clock.advance(time.Nanosecond)
+	if m.ActiveCount() != 0 {
+		t.Fatal("exit record retained too long")
 	}
 }

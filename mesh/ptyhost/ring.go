@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sshmon/mesh/frame"
+	"time"
 )
 
 func (s *Session) expandRing(requestedCap int) error {
@@ -87,6 +88,7 @@ func (s *Session) appendRingLocked(data []byte) {
 	if capLen == 0 || len(data) == 0 {
 		return
 	}
+	s.lastActivityAt = time.Now()
 	s.totalBytes += uint64(len(data))
 	if len(data) >= capLen {
 		copy(s.ring, data[len(data)-capLen:])

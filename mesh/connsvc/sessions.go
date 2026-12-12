@@ -22,6 +22,7 @@ type session struct {
 	pendingTicket string
 	close         func(admin bool)
 	ssh           *sshcore.PooledClient
+	hosted        *sshCorePTY
 }
 
 func (s *Service) sessionSSH(id string) (*session, *sshcore.PooledClient) {
@@ -30,6 +31,9 @@ func (s *Service) sessionSSH(id string) (*session, *sshcore.PooledClient) {
 	entry := s.sessions[id]
 	if entry == nil {
 		return nil, nil
+	}
+	if entry.hosted != nil {
+		return entry, entry.hosted.client()
 	}
 	return entry, entry.ssh
 }
@@ -65,6 +69,15 @@ func (s *Service) closeSession(id string) bool {
 
 func (s *Service) reconnectSession(id string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sessions[id] != nil && s.lifecycle.ReconnectNow(id)
+	entry := s.sessions[id]
+	if entry == nil {
+		s.mu.Unlock()
+		return false
+	}
+	h := entry.hosted
+	s.mu.Unlock()
+	if h != nil {
+		return s.ptyLifecycle.ReconnectNow(h.id)
+	}
+	return s.lifecycle.ReconnectNow(id)
 }

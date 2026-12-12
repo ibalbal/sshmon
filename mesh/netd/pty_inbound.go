@@ -5,12 +5,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"sshmon/mesh/frame"
-	"sshmon/mesh/ptyhost"
 	"strings"
 	"time"
 
+	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
 
 func (d *Daemon) resolvePTYCallerIdentity(
@@ -20,16 +20,19 @@ func (d *Daemon) resolvePTYCallerIdentity(
 ) ptyhost.Caller {
 	id := ptyhost.Caller{
 		Pub:              callerPub,
+		HostDeviceName:   d.localPTYCallerIdentity().DeviceName,
 		ClientInstanceID: strings.TrimSpace(req.ClientInstanceID),
 		DeviceName:       strings.TrimSpace(req.DeviceName),
 	}
 	if ticketPayload != nil {
 		id.IsGuest = true
+		id.OwnerUserID = strings.TrimSpace(ticketPayload.OwnerUserID)
 		id.GrantID = strings.TrimSpace(ticketPayload.GrantID)
 		id.ShareID = strings.TrimSpace(ticketPayload.ShareCodeID)
 		id.UserID = strings.TrimSpace(ticketPayload.GranteeUserID)
 		id.MaxSessions = ticketPayload.MaxSessions
 		id.GrantExpiresAt = ticketPayload.ExpiresAt
+		id.ShareLabel, id.ShareExpiresAt, _ = d.ptyShareInfo(ticketPayload)
 		if peer, ok := d.findAnyKnownPeerByPubKey(callerPub); ok {
 			id.NodeID = peer.ID
 			id.DeviceName = cmp.Or(strings.TrimSpace(id.DeviceName), strings.TrimSpace(peer.Name), strings.TrimSpace(peer.Hostname), strings.TrimSpace(peer.ID))
@@ -42,6 +45,57 @@ func (d *Daemon) resolvePTYCallerIdentity(
 		id.DeviceName = cmp.Or(strings.TrimSpace(id.DeviceName), strings.TrimSpace(peer.Name), strings.TrimSpace(peer.Hostname), strings.TrimSpace(peer.ID))
 	}
 	return id
+}
+
+// Read the directory deadlines. The PTY host also applies the signed ticket
+// deadline, even when the directory has not arrived yet.
+func (d *Daemon) ptyShareInfo(ticket *proto.GrantTicketPayload) (string, *time.Time, bool) {
+	expiry := d.givenGrantExpiry(ticket)
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	for _, share := range d.myShares {
+		if share.ID == ticket.ShareCodeID && share.NodeID == ticket.TargetNodeID {
+			if share.ExpiresAt != nil && (expiry == nil || share.ExpiresAt.Before(*expiry)) {
+				at := share.ExpiresAt.UTC()
+				expiry = &at
+			}
+			return share.Note, expiry, true
+		}
+	}
+	return "", expiry, false
+}
+
+// A verified ticket can start a shell before the owner's share directory
+// arrives. Wait for that snapshot independently of the opening stream.
+func (d *Daemon) trackPTYShare(sess *ptyhost.Session, ticket *proto.GrantTicketPayload) {
+	if ticket == nil {
+		return
+	}
+	var changed <-chan struct{}
+	if d.Service != nil {
+		changed = d.Service.DaemonStatusChanged()
+	}
+	label, expiry, found := d.ptyShareInfo(ticket)
+	sess.UpdateShare(label, expiry)
+	if (found && expiry != nil) || changed == nil {
+		return
+	}
+	key := proto.GrantTicketPayload{GrantID: ticket.GrantID, ShareCodeID: ticket.ShareCodeID, TargetNodeID: ticket.TargetNodeID}
+	go func() {
+		for changed != nil {
+			select {
+			case <-sess.Done():
+				return
+			case <-changed:
+			}
+			changed = d.Service.DaemonStatusChanged()
+			label, expiry, found := d.ptyShareInfo(&key)
+			sess.UpdateShare(label, expiry)
+			if found && expiry != nil {
+				return
+			}
+		}
+	}()
 }
 
 func (d *Daemon) serveInboundPTY(
@@ -78,12 +132,21 @@ func (d *Daemon) serveInboundPTY(
 		_ = bs.Close()
 		return
 	}
-	_, _ = sess.AttachStream(ctx, bs, caller, req, resumed, ptyhost.AttachmentHooks{
+	if !resumed {
+		d.trackPTYShare(sess, ticketPayload)
+	}
+	opened := false
+	_, attachErr := sess.AttachStream(ctx, bs, caller, req, resumed, ptyhost.AttachmentHooks{
 		Open: func(resp proto.StreamOpenResponse) error {
 			resp.RouteKind = routeKind
-			return bs.respond(resp)
+			err := bs.respond(resp)
+			opened = err == nil && resp.OK
+			return err
 		},
 	})
+	if attachErr != nil && !resumed && !opened {
+		d.ptyManager.TerminateIfMatch(sessionID, sess)
+	}
 }
 
 func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error {
@@ -100,6 +163,9 @@ func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error
 	case proto.PTYAttachAttach, proto.PTYAttachObserve, proto.PTYAttachTakeover:
 		return nil
 	case proto.PTYAttachCreate:
+		if err := ptyhost.ValidateLabels(req.Labels); err != nil {
+			return reject(err.Error())
+		}
 		if req.ResumeOffset != 0 {
 			return reject("resumeOffset is invalid for attachMode create")
 		}
@@ -131,9 +197,14 @@ func (d *Daemon) openInboundPTY(sessionID string, caller ptyhost.Caller, req pro
 			Term:    ptyhost.SanitizeTerm(req.Term),
 		},
 		AttachMode:        proto.PTYAttachCreate,
+		Name:              req.Name,
 		Labels:            req.Labels,
 		RingCapacityBytes: req.RingCapacityBytes,
 	})
+	var limit ptyhost.SessionLimitError
+	if errors.As(err, &limit) {
+		return nil, false, peerStreamProtocolError{code: proto.StreamOpenMaxSessions, message: err.Error()}
+	}
 	return session, resumed, err
 }
 
@@ -166,11 +237,14 @@ func (d *Daemon) serveInboundPTYCtrl(
 }
 
 func (d *Daemon) ptyControlExpiry(ticket *proto.GrantTicketPayload, now time.Time) (proto.PeerDenial, bool) {
-	if ticket == nil || ticket.ExpiresAt <= 0 || now.Unix() < ticket.ExpiresAt {
+	if ticket == nil {
 		return proto.PeerDenial{}, false
 	}
-	expiry := d.givenGrantExpiry(ticket)
-	if expiry != nil && now.Before(*expiry) {
+	_, expiry, _ := d.ptyShareInfo(ticket)
+	if expiry == nil || now.Before(*expiry) {
+		if ticket.ExpiresAt <= 0 || now.Unix() < ticket.ExpiresAt {
+			return proto.PeerDenial{}, false
+		}
 		expiry = nil
 	}
 	return proto.PeerDenial{DenyReason: proto.DenyExpired, DenyDetail: proto.DenyDetail{ExpiresAt: expiry}}, true
@@ -197,6 +271,9 @@ func (d *Daemon) runInboundPTYCtrl(ctx context.Context, bs *inboundPeerWire, cal
 		}
 		_ = bs.SetReadDeadline(time.Time{})
 
+		if ticketPayload != nil {
+			caller.ShareLabel, caller.ShareExpiresAt, _ = d.ptyShareInfo(ticketPayload)
+		}
 		resp, createdSess := d.ptyManager.HandleCtrlRequestWithSession(caller, ctrlReq)
 		denial, expired := d.ptyControlExpiry(ticketPayload, time.Now())
 		if ctx.Err() != nil || expired {
@@ -207,6 +284,9 @@ func (d *Daemon) runInboundPTYCtrl(ctx context.Context, bs *inboundPeerWire, cal
 				bs.deny(denial)
 			}
 			return
+		}
+		if createdSess != nil {
+			d.trackPTYShare(createdSess, ticketPayload)
 		}
 		if err := frame.WriteJSONLine(bs, resp); err != nil {
 			return

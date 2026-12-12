@@ -3,6 +3,7 @@ package connsvc
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"sshmon/mesh/conn"
@@ -44,6 +45,9 @@ func (s *Service) hostedPTYMetadata(pty *ptyhost.Session) hostedPTY {
 
 func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*int, error) {
 	host := s.hooks.PTYHost
+	if st.ticket.session.plan.Candidates[0].Engine == proto.EngineSSHCore {
+		host = s.sshHost
+	}
 	if host == nil {
 		return nil, conn.APIError{Code: conn.ErrCodePolicyDenied, Message: "local PTY hosting is unavailable", Reason: proto.DenyNotPermitted}
 	}
@@ -60,7 +64,7 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 	}
 	opts := ptyOptions(st.ticket.request.PTY)
 	req := proto.StreamOpenRequest{
-		Cols: uint16(opts.Cols), Rows: uint16(opts.Rows), Term: opts.Term,
+		Name: opts.Name, Labels: opts.Labels, Cols: uint16(opts.Cols), Rows: uint16(opts.Rows), Term: opts.Term,
 		ClientInstanceID: st.ticket.session.id,
 	}
 	session, err := st.openHostedPTY(host, caller, opts.Resume, &req, start)
@@ -75,6 +79,14 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 		return nil, err
 	}
 	metadata := s.hostedPTYMetadata(session)
+	core, isCore := metadata.(*sshCorePTY)
+	if isCore {
+		defer core.unbind(st.ticket.session)
+		if !resumed {
+			size := core.size.Load()
+			req.Cols, req.Rows = uint16(size>>16), uint16(size)
+		}
+	}
 	var opened bool
 	var processErr error
 	fw := frame.NewWriter(st.wire)
@@ -83,7 +95,7 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 			if !resp.OK {
 				return nil // AttachStream returns the preamble failure to connsvc.
 			}
-			if resumed {
+			if resumed || isCore {
 				metadata.bind(st.ticket.session)
 			}
 			route, ready, err := metadata.route(st.ctx, session.Done())
@@ -91,9 +103,12 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 				return err
 			}
 			if ready {
+				if _, ok := metadata.(*openSSHPTY); ok {
+					session.RecordRoute(route)
+				}
 				st.connected(nil, route, conn.SessionHooks{})
 			}
-			err = writePTYStart(fw, session.ID(), resumed, route)
+			err = writePTYStart(fw, session.ID(), resumed, max(req.ResumeOffset, resp.BaseOffset), resp.ShellGeneration, route)
 			opened = err == nil
 			return err
 		},
@@ -135,11 +150,18 @@ func (st *activeStream) openHostedPTY(
 	}
 
 	opts := ptyhost.CreateOptions{
-		Cols:             req.Cols,
-		Rows:             req.Rows,
-		Spec:             ptyhost.LaunchSpec{Term: req.Term},
-		AttachMode:       proto.PTYAttachCreate,
-		StartDetachedTTL: true,
+		Cols:       req.Cols,
+		Rows:       req.Rows,
+		Spec:       ptyhost.LaunchSpec{Term: req.Term},
+		AttachMode: proto.PTYAttachCreate,
+		Name:       strings.TrimSpace(req.Name), Labels: req.Labels, ServerID: st.ticket.session.target.ServerID,
+	}
+	step := st.ticket.session.plan.Candidates[0]
+	if step.Kind != proto.RouteLocal {
+		if opts.Name == "" {
+			opts.Name = st.ticket.session.target.Host
+		}
+		opts.Route = proto.RouteInfo{Kind: step.Kind, Engine: step.Engine, Via: step.Via, PeerService: step.PeerService, RTTms: -1, ObservedAt: st.service.now().UTC()}
 	}
 	return start(host, caller, opts)
 }

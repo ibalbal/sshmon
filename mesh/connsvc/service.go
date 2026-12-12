@@ -61,6 +61,9 @@ type Service struct {
 	dialer       *conn.NetDialer
 	planner      *conn.RoutePlanner
 	lifecycle    *conn.SessionLifecycle
+	// The SSH shell lifecycle survives any number of ticketed attachments.
+	ptyLifecycle *conn.SessionLifecycle
+	sshHost      *ptyhost.Host
 	events       *eventHub
 	handler      http.Handler
 	masters      *openssh.MasterManager
@@ -128,6 +131,15 @@ func New(h Hooks) (*Service, error) {
 		PeerLookup: h.PeerLookup, Preferences: s.Preferences,
 	})
 	s.events = newEventHub(s.prompts, s.lifecycle)
+	s.ptyLifecycle = conn.NewLifecycle(conn.LifecycleConfig{})
+	s.sshHost = h.PTYHost
+	if h.PTYHost != nil {
+		h.PTYHost.SetObserver(s.events.publishPTY)
+	} else {
+		// cbridge on iOS can host direct SSH only for the life of this process.
+		// It exposes neither local shells nor a local session inventory.
+		s.sshHost = ptyhost.NewHost()
+	}
 	s.handler = s.managementHandler()
 	return s, nil
 }
@@ -149,6 +161,12 @@ func (s *Service) Close() {
 		// finish publishing their terminal events.
 		s.pool.Close()
 		s.streamWork.Wait()
+		if s.hooks.PTYHost != nil {
+			s.hooks.PTYHost.SetObserver(nil)
+		} else {
+			s.sshHost.CloseAll()
+		}
+		s.ptyLifecycle.Close()
 		s.events.Close()
 		s.sshWork.Wait()
 		s.forwardRules.closeAll()
@@ -167,6 +185,7 @@ func (s *Service) Handler() http.Handler { return s.handler }
 // NotifyEnvironment forwards host events to SSH and schedules Mesh discovery when needed.
 func (s *Service) NotifyEnvironment(event conn.EnvEvent) {
 	s.lifecycle.NotifyEnvironment(event)
+	s.ptyLifecycle.NotifyEnvironment(event)
 	if s.hooks.RefreshMeshNetwork != nil && (event == conn.EnvWake || event == conn.EnvNetworkChanged) {
 		s.hooks.RefreshMeshNetwork()
 	}

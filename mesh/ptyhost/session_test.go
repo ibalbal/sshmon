@@ -229,27 +229,11 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 
 	// 2. While detached, overflow the 96-byte ring with 1 byte + repeating 3-byte UTF-8 runes ("你" = 3 bytes)
 	// so rawBase lands on a UTF-8 continuation byte (0xBD or 0xA0)!
-	overflowPayload := "X" + strings.Repeat("你", 80) // 1 + 240 = 241 bytes; total = 245; rawBase = 149 -> (149-5)%3 = 0? Let's force offset mod 3 != 0:
-	// "INIT" (4) + "X" (1) = 5; 5 + 240 = 245; rawBase = 245 - 96 = 149; (149-5) = 144 % 3 == 0.
-	// Use "XY" (2 bytes): 4 + 2 = 6; 6 + 240 = 246; rawBase = 246 - 96 = 150 (144%3==0).
-	// Wait: ringLen=96 is divisible by 3, so totalBytes - 96 has same mod 3 as totalBytes!
-	// End with 1 extra ASCII byte after runes -> totalBytes = 4 + 240 + 1 = 245, rawBase = 149,
-	// where index 4..243 are "你" (starts at 4,7,10,...,148,151) -> byte 149 is continuation byte 0xBD!
-	overflowPayload = strings.Repeat("你", 80) + "Z"
-	if _, err := fake.OutW.Write([]byte(overflowPayload)); err != nil {
-		t.Fatalf("detached write: %v", err)
+	overflowPayload := strings.Repeat("你", 80) + "Z"
+	if !sess.bufferPTYOutput([]byte(overflowPayload)) {
+		t.Fatal("session closed during detached output")
 	}
 	wantTotal := received + uint64(len(overflowPayload))
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		sess.mu.Lock()
-		cur := sess.totalBytes
-		sess.mu.Unlock()
-		if cur >= wantTotal {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
 
 	// 3. Reattach with UNCHANGED (100, 30) and stale ResumeOffset (= 4 < rawBase = 149).
 	c2, s2 := net.Pipe()
@@ -277,7 +261,6 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 		t.Fatalf("expected aligned BaseOffset > rawBase (%d), got %d", rawBase, resp2.BaseOffset)
 	}
 
-	fake.Finish(0)
 	var replayed bytes.Buffer
 	for {
 		ft, payload, err := frame.Read(br2)
@@ -286,6 +269,13 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 		}
 		if ft == proto.PTYFrameData {
 			replayed.Write(payload)
+			if resp2.BaseOffset+uint64(replayed.Len()) == wantTotal {
+				if err := frame.NewWriter(c2).WritePing(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		} else if ft == proto.PTYFramePong {
+			fake.Finish(0)
 		} else if ft == proto.PTYFrameExit {
 			break
 		}

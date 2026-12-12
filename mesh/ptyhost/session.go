@@ -1,7 +1,6 @@
 package ptyhost
 
 import (
-	"crypto/ed25519"
 	"sync"
 	"time"
 
@@ -9,47 +8,53 @@ import (
 )
 
 type Session struct {
-	id                 string
-	localOwner         bool
-	ownerUserID        string
-	shareScope         string // account or grant; host-local sessions omit it
-	ownerPub           ed25519.PublicKey
-	grantID            string
-	shareID            string
-	cwd                string
-	command            string
-	args               []string
-	labels             map[string]string
-	createdAt          time.Time
-	localOnly          bool
-	attachmentMetadata any
-	manager            *Host
+	shellGeneration uint64
+	id              string
+	hostUserID      string
+	ownerUserID     string
+	shareScope      string // account or grant; host-local sessions omit it
+
+	grantID                  string
+	shareID                  string
+	cwd                      string
+	command                  string
+	args                     []string
+	labels                   map[string]string
+	createdAt                time.Time
+	baseName, name, serverID string
+	nameIsDefault            bool
+	opener                   proto.PTYSessionOpener
+	route                    proto.RouteInfo
+	lastActivityAt           time.Time
+	observer                 func(proto.PTYSessionInfo, bool)
+	attachmentMetadata       any
+	manager                  *Host
 
 	pty Handle
 
 	// ringCap mirrors len(ring) and is only updated while holding BOTH manager.mu and s.mu.
 	ringCap int
 
-	mu            sync.Mutex
-	ring          []byte
-	ringStart     int
-	ringLen       int
-	totalBytes    uint64
-	spaceCh       chan struct{}
-	attachments   map[uint64]*ptyAttachment
-	controllerID  uint64
-	writeMode     string // proto.PTYWriteModeExclusive | proto.PTYWriteModeShared
-	cols          uint16
-	rows          uint16
-	attachSeq     uint64
-	exited        bool
-	exitCode      int
-	exitDelivered bool
-	closed        bool
-	detachedAt    time.Time
-	detachTimer   *time.Timer
-	exitedTimer   *time.Timer
-	readLoopDone  chan struct{}
+	mu           sync.Mutex
+	ring         []byte
+	ringStart    int
+	ringLen      int
+	totalBytes   uint64
+	spaceCh      chan struct{}
+	attachments  map[uint64]*ptyAttachment
+	controllerID uint64
+	writeMode    string // proto.PTYWriteModeExclusive | proto.PTYWriteModeShared
+	cols         uint16
+	rows         uint16
+	attachSeq    uint64
+	exited       bool
+	exitCode     int
+
+	closed       bool
+	detachedAt   time.Time
+	shareTimer   timer
+	exitedTimer  timer
+	readLoopDone chan struct{}
 }
 
 func (s *Session) SnapshotInfo() (proto.ManagedPTYSessionInfo, bool) {
@@ -131,16 +136,10 @@ func (s *Session) readPTYLoop() {
 	s.mu.Lock()
 	s.exited = true
 	s.exitCode = code
-	if s.detachTimer != nil {
-		s.detachTimer.Stop()
-		s.detachTimer = nil
-	}
-	if !s.closed {
-		s.exitedTimer = time.AfterFunc(ttl, func() {
-			if s.manager != nil {
-				s.manager.Remove(s.id, s)
-			}
-			s.Terminate()
+	if !s.closed && s.manager != nil {
+		s.publishLocked()
+		s.exitedTimer = s.manager.afterFunc(ttl, func() {
+			s.manager.CloseSessionClean(s.id, s)
 		})
 	}
 	s.broadcastLocked()
@@ -203,10 +202,11 @@ func (s *Session) Terminate() {
 		s.mu.Unlock()
 		return
 	}
+	reaped := s.exited
 	s.closed = true
-	if s.detachTimer != nil {
-		s.detachTimer.Stop()
-		s.detachTimer = nil
+	if s.shareTimer != nil {
+		s.shareTimer.Stop()
+		s.shareTimer = nil
 	}
 	if s.exitedTimer != nil {
 		s.exitedTimer.Stop()
@@ -234,40 +234,13 @@ func (s *Session) Terminate() {
 			att.cancel()
 		}
 	}
-	s.pty.Terminate()
-	_ = s.pty.Close()
-	_ = s.pty.Wait()
-}
-
-func (s *Session) armDetachTimerLocked(detachedGen uint64, ttl time.Duration) {
-	if s.detachTimer != nil {
-		s.detachTimer.Stop()
-		s.detachTimer = nil
+	// A retained exit record no longer owns the process group. Its PID
+	// may have been reused by the time the history timer fires.
+	if !reaped {
+		s.pty.Terminate()
+		_ = s.pty.Close()
+		s.pty.Wait()
 	}
-	if ttl <= 0 {
-		ttl = defaultPTYDetachedTTL
-	}
-	s.detachTimer = time.AfterFunc(ttl, func() {
-		mgr := s.manager
-		if mgr == nil {
-			return
-		}
-		var stillDetached bool
-		mgr.updateSessions(func() {
-			s.mu.Lock()
-			stillDetached = mgr.sessions[s.id] == s &&
-				len(s.attachments) == 0 &&
-				s.attachSeq == detachedGen &&
-				!s.closed
-			if stillDetached {
-				mgr.removeSessionLocked(s.id, s)
-			}
-			s.mu.Unlock()
-		})
-		if stillDetached {
-			s.Terminate()
-		}
-	})
 }
 
 // ID returns the session identifier.
