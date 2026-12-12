@@ -311,7 +311,10 @@ final class ConnectionInvariantTests: XCTestCase {
             AirTTYPromptKind.allCases,
             [.hostKeyUnknown, .hostKeyChanged, .password, .passphrase, .oneTimeCode, .challenge, .externalSign]
         )
-        XCTAssertEqual(AirTTYSSEEventType.allCases, [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd])
+        XCTAssertEqual(
+            AirTTYSSEEventType.allCases,
+            [.prompt, .route, .state, .promptClosed, .snapshot, .snapshotEnd, .daemonStatus]
+        )
         XCTAssertEqual(AirTTYPromptClosedReason.allCases, [.answered, .timedOut, .cancelled])
     }
 

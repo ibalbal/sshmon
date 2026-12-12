@@ -162,7 +162,7 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 92
+    static let expectedGoldenCount = 93
     static let expectedRootGoldenCount = 76
     static let expectedNullPlaceholderCount = 14
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
@@ -222,6 +222,7 @@ enum ConnectionContractHarness {
             .object("q36/events.state.failed.json", as: AirTTYStateEvent.self),
             .object("q38/events.snapshot.json", as: AirTTYSnapshotBoundary.self),
             .object("q38/events.snapshotEnd.json", as: AirTTYSnapshotBoundary.self),
+            .object("q51/daemon-status-event.json", as: AirTTYDaemonStatusEvent.self),
             .object("prompts.request.json", as: AirTTYPromptAnswer.self),
             .object("prompts.challenge.request.json", as: AirTTYPromptAnswer.self),
             .object("prompts.cancel.request.json", as: AirTTYPromptAnswer.self),

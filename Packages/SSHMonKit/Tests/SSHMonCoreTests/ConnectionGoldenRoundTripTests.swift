@@ -57,7 +57,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 92)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 93)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 76)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
@@ -66,7 +66,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 14)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 62)
-        XCTAssertEqual(registry.count - nullCount, 78)
+        XCTAssertEqual(registry.count - nullCount, 79)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -221,6 +221,23 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         }
         for invalid in ["42", "epoch:", ":42", "epoch:-1", "epoch:+1", "epoch:18446744073709551616", "epoch\n:1"] {
             XCTAssertNil(AirTTYEventCursor(invalid))
+        }
+    }
+
+    func testQ51DaemonStatusRevisionUsesUInt64() throws {
+        let fixture = try ConnectionContractHarness.loadContractFixture(named: "q51/daemon-status-event.json")
+        XCTAssertEqual(
+            try AirTTYSSEEventPayload(type: .daemonStatus, data: fixture),
+            .daemonStatus(.init(revision: 42))
+        )
+        let largest = Data(#"{"revision":18446744073709551615}"#.utf8)
+        XCTAssertEqual(
+            try AirTTYSSEEventPayload(type: .daemonStatus, data: largest),
+            .daemonStatus(.init(revision: UInt64.max))
+        )
+        for invalid in ["-1", "18446744073709551616", #""42""#] {
+            let data = Data(#"{"revision":\#(invalid)}"#.utf8)
+            XCTAssertThrowsError(try AirTTYSSEEventPayload(type: .daemonStatus, data: data))
         }
     }
 

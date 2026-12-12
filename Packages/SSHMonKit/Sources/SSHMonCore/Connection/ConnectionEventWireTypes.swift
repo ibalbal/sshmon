@@ -24,6 +24,10 @@ public struct AirTTYSnapshotBoundary: Codable, Hashable, Sendable {
     public init(epoch: String) { self.epoch = epoch }
 }
 
+struct AirTTYDaemonStatusEvent: Codable, Equatable, Sendable {
+    let revision: UInt64
+}
+
 enum AirTTYSSEEventPayload: Equatable, Sendable {
     case snapshot(AirTTYSnapshotBoundary)
     case snapshotEnd(AirTTYSnapshotBoundary)
@@ -31,6 +35,7 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
     case promptClosed(AirTTYPromptClosedEvent)
     case route(AirTTYRouteEvent)
     case state(AirTTYStateEvent)
+    case daemonStatus(AirTTYDaemonStatusEvent)
 
     init(type: AirTTYSSEEventType, data: Data) throws {
         let decoder = AirTTYConnectionJSON.makeDecoder()
@@ -41,6 +46,7 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
         case .promptClosed: self = .promptClosed(try decoder.decode(AirTTYPromptClosedEvent.self, from: data))
         case .route: self = .route(try decoder.decode(AirTTYRouteEvent.self, from: data))
         case .state: self = .state(try decoder.decode(AirTTYStateEvent.self, from: data))
+        case .daemonStatus: self = .daemonStatus(try decoder.decode(AirTTYDaemonStatusEvent.self, from: data))
         }
     }
 }

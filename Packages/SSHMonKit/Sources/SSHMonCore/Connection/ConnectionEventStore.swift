@@ -17,6 +17,8 @@ public enum AirTTYDaemonLink: Sendable, Equatable {
 
 public struct ConnectionEventState: Sendable, Equatable {
     public var link: AirTTYDaemonLink
+    /// Latest daemon status invalidation revision in the current event view.
+    public var daemonStatusRevision: UInt64?
     public var prompts: [String: AirTTYPrompt]
     public var sessions: [String: AirTTYSessionSnapshot]
     var promptRequests: [String: AirTTYPromptRequest]
@@ -25,9 +27,11 @@ public struct ConnectionEventState: Sendable, Equatable {
         prompts: [String: AirTTYPrompt] = [:],
         sessions: [String: AirTTYSessionSnapshot] = [:],
         link: AirTTYDaemonLink = .down,
-        promptRequests: [String: AirTTYPromptRequest] = [:]
+        promptRequests: [String: AirTTYPromptRequest] = [:],
+        daemonStatusRevision: UInt64? = nil
     ) {
         self.link = link
+        self.daemonStatusRevision = daemonStatusRevision
         self.prompts = prompts
         self.sessions = sessions
         self.promptRequests = promptRequests
@@ -53,6 +57,8 @@ public struct ConnectionEventState: Sendable, Equatable {
                 state.error = previous.error
             }
             sessions[event.sessionID, default: .init(state: .connecting)].state = state
+        case .daemonStatus(let event):
+            daemonStatusRevision = event.revision
         case .snapshot, .snapshotEnd:
             break
         }

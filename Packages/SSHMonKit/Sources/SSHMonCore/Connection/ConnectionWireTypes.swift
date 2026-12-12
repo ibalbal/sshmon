@@ -235,7 +235,7 @@ struct AirTTYMonitorFailure: Codable, Sendable {
 
 // MARK: - SSE Event Wire Types (P1-00 §7 #11 & §8 Q3/Q5/Q9)
 
-/// `GET /v1/conn/events` 的 SSE `event:` 类型（Q38）。
+/// `GET /v1/conn/events` 的 SSE `event:` 类型（Q38、Q51）。
 public enum AirTTYSSEEventType: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
     case prompt
     case route
@@ -243,6 +243,7 @@ public enum AirTTYSSEEventType: String, Codable, CaseIterable, Hashable, Sendabl
     case promptClosed
     case snapshot
     case snapshotEnd
+    case daemonStatus
 }
 
 /// 会话生命周期阶段（对应 Go `conn.SessionState` 5 种冻结枚举值）。

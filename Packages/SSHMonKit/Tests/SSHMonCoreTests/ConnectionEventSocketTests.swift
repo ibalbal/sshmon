@@ -89,11 +89,15 @@ final class ConnectionEventSocketTests: XCTestCase {
         let connections = await server.requestCount(scriptEvents)
         XCTAssertEqual(connections, 1, scenario.rawValue)
         if scenario == .firstConnection {
-            try await first.sendSSE("state", "\(epoch):43", wireFixture("q36/events.state.failed.json"))
-            let changes = try await recorder.waitForCount(3, "SSE live failure state")
+            try await first.sendSSE("daemonStatus", "\(epoch):43", wireFixture("q51/daemon-status-event.json"))
+            try await first.sendSSE("state", "\(epoch):44", wireFixture("q36/events.state.failed.json"))
+            let changes = try await recorder.waitForCount(4, "SSE live invalidation and session failure")
+            var invalidated = baseline
+            invalidated.daemonStatusRevision = 42
             let live = await client.events.current
             XCTAssertEqual(live.sessions["session-example"]?.state.error?.reason, .revoked)
-            XCTAssertEqual(changes, [ConnectionEventState(), baseline, live])
+            XCTAssertEqual(live.daemonStatusRevision, 42)
+            XCTAssertEqual(changes, [ConnectionEventState(), baseline, invalidated, live])
             await server.stop()
             return
         }
@@ -116,11 +120,17 @@ final class ConnectionEventSocketTests: XCTestCase {
         case .replay:
             try await next.sendSSE("promptClosed", "\(epoch):43", wireFixture("events.promptClosed.json"))
             try await next.sendSSE("state", "\(epoch):44", wireFixture("events.state.closed.json"))
-            let changes = try await recorder.waitForCount(6, "SSE replayed prompt and session close")
+            try await next.sendSSE("daemonStatus", "\(epoch):45", wireFixture("q51/daemon-status-event.json"))
+            let changes = try await recorder.waitForCount(7, "SSE replayed prompt, session close and invalidation")
             XCTAssertEqual(changes[4].link, .up(epoch: epoch))
             XCTAssertTrue(changes[4].prompts.isEmpty)
             XCTAssertEqual(changes[4].sessions["session-example"], baseline.sessions["session-example"])
             XCTAssertEqual(changes[5].sessions["session-example"]?.state.exitCode, 0)
+            var invalidated = changes[5]
+            invalidated.daemonStatusRevision = 42
+            XCTAssertEqual(changes[6], invalidated)
+            let cursor = await client.events.lastEventID
+            XCTAssertEqual(cursor, "\(epoch):45")
         case .idleReplay:
             let current = await client.events.current
             XCTAssertEqual(current, baseline)
