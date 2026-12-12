@@ -1,0 +1,66 @@
+iPhone 17 Pro, iOS 26.4 Simulator. Temporary XCUITest project. Isolated Debug app from test-all, --demo --screen=terminal.
+Chinese screenshot capture, zh-Hans / zh_CN. The picker accessibility label includes the current value.
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project Capture.xcodeproj -scheme Capture -destination "platform=iOS Simulator,id=BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2" -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-06s2r/ui/Derived -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -resultBundlePath picker.xcresult test
+Test Case '-[Capture.Capture testMethods]' started.
+    t =     4.77s         Checking existence of `"新建终端会话" Button`
+    t =     4.83s Tap "新建终端会话" Button
+    t =     6.37s         Checking existence of `Button (First Match)`
+    t =     6.46s Tap Button (First Match)
+    t =     9.27s         Checking existence of `"内网穿透（经组网）" Button`
+    t =     9.32s Tap "内网穿透（经组网）" Button
+    t =    12.28s         Checking existence of `"IP 或域名" TextField`
+    t =    12.37s Checking existence of `"或输入节点 ID" TextField`
+    t =    12.56s Added attachment named 'subnet'
+    t =    12.57s Tap "连接方式、直连" Button
+    t =    15.30s         Checking existence of `"直连" Button`
+    t =    16.39s         Checking existence of `"跳板" Button`
+    t =    17.49s         Checking existence of `"Mesh 节点" Button`
+    t =    18.57s         Checking existence of `"Mesh 节点上的 SSH" Button`
+    t =    19.67s         Checking existence of `"内网穿透（经组网）" Button`
+    t =    19.82s Added attachment named 'methods'
+    t =    19.82s Tap "内网穿透（经组网）" Button
+    t =    21.69s Tap "连接" Button
+    t =    23.97s         Checking existence of `"请选择作为内网穿透出口的组网节点。" StaticText`
+    t =    24.15s Added attachment named 'missing-exit'
+Test Case '-[Capture.Capture testMethods]' passed (24.454 seconds).
+** TEST SUCCEEDED **
+Final rerun after @MainActor annotation on the local test helper. Badge accessibility and details: zh-Hans / zh_CN, en / en_US. Session sheet: zh-Hans / zh_CN.
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project Capture.xcodeproj -scheme Capture -destination "platform=iOS Simulator,id=BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2" -derivedDataPath /Users/y/data/ios/sshmon/.build/p1-06s2r/ui/Derived -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -resultBundlePath final.xcresult test
+Test Case '-[Capture.Capture testBadge]' started.
+    t =     3.75s         Checking existence of `"局域网，延迟 4 毫秒，已绕过代理" Button`
+    t =     3.83s Tap "局域网，延迟 4 毫秒，已绕过代理" Button
+    t =     5.72s         Checking existence of `"路由详情" StaticText`
+    t =     5.75s Checking existence of `StaticText (First Match)`
+    t =    10.55s         Checking existence of `"LAN, Latency 4 milliseconds, Proxy bypassed" Button`
+    t =    10.62s Tap "LAN, Latency 4 milliseconds, Proxy bypassed" Button
+    t =    12.48s         Checking existence of `"Route Details" StaticText`
+    t =    12.51s Checking existence of `StaticText (First Match)`
+Test Case '-[Capture.Capture testBadge]' passed (13.666 seconds).
+Test Case '-[Capture.Capture testMethods]' started.
+    t =     3.75s         Checking existence of `"新建终端会话" Button`
+    t =     3.82s Tap "新建终端会话" Button
+    t =     5.35s         Checking existence of `Button (First Match)`
+    t =     5.46s Tap Button (First Match)
+    t =     8.23s         Checking existence of `"内网穿透（经组网）" Button`
+    t =     8.26s Tap "内网穿透（经组网）" Button
+    t =    11.21s         Checking existence of `"IP 或域名" TextField`
+    t =    11.32s Checking existence of `"或输入节点 ID" TextField`
+    t =    11.49s Added attachment named 'subnet'
+    t =    11.49s Tap "连接方式、直连" Button
+    t =    14.23s         Checking existence of `"直连" Button`
+    t =    15.32s         Checking existence of `"跳板" Button`
+    t =    16.42s         Checking existence of `"Mesh 节点" Button`
+    t =    17.52s         Checking existence of `"Mesh 节点上的 SSH" Button`
+    t =    18.60s         Checking existence of `"内网穿透（经组网）" Button`
+    t =    18.75s Added attachment named 'methods'
+    t =    18.75s Tap "内网穿透（经组网）" Button
+    t =    20.61s Tap "连接" Button
+    t =    22.88s         Checking existence of `"请选择作为内网穿透出口的组网节点。" StaticText`
+    t =    23.07s Added attachment named 'missing-exit'
+Test Case '-[Capture.Capture testMethods]' passed (23.359 seconds).
+** TEST SUCCEEDED **
+Exit prompt MobilePalette #C82323 on sampled background #F5F5F9 at (1000,1225) = 5.19:1
+No peers MobilePalette #A15C00 on sampled background #FFFFFF at (1000,935) = 5.19:1
+4ae1b11fb249b89de62e47d933aea76cdac75a498441e39df2a1e79a7d29e26e  docs/refactor/phase-1-evidence/p1-06s2r-missing-exit.png
+950f2e77242fc31f331d2286d12ca18e709c259f37a58e7af4e89f48d583c72e  docs/refactor/phase-1-evidence/p1-06s2r-new-session.png
+ff50d50ec31d29273a128096f72b7a1a790f3f0bd733997152df12798f87b6a7  docs/refactor/phase-1-evidence/p1-06s2r-subnet.png

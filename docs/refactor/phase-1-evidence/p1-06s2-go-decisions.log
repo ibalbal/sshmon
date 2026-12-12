@@ -1,0 +1,42 @@
+$ cd mesh && go test -count=1 -v ./netd -run TestPeerRouteKindDecisionTable
+=== RUN   TestPeerRouteKindDecisionTable
+=== RUN   TestPeerRouteKindDecisionTable/disconnected
+=== RUN   TestPeerRouteKindDecisionTable/no_connection
+=== RUN   TestPeerRouteKindDecisionTable/relay_with_private_address
+=== RUN   TestPeerRouteKindDecisionTable/direct_matching_LAN_endpoint
+=== RUN   TestPeerRouteKindDecisionTable/direct_different_port
+=== RUN   TestPeerRouteKindDecisionTable/direct_matching_STUN_endpoint
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_mapped_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_private_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/direct_link-local_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_link-local_mapped_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_link-local_IPv6_with_zone
+=== RUN   TestPeerRouteKindDecisionTable/direct_upper_link-local_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/direct_outside_link-local_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/relay_with_link-local_address
+=== RUN   TestPeerRouteKindDecisionTable/direct_public_IPv4
+=== RUN   TestPeerRouteKindDecisionTable/direct_global_IPv6
+=== RUN   TestPeerRouteKindDecisionTable/direct_without_address
+--- PASS: TestPeerRouteKindDecisionTable (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/disconnected (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/no_connection (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/relay_with_private_address (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_matching_LAN_endpoint (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_different_port (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_matching_STUN_endpoint (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_mapped_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_private_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_link-local_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_link-local_mapped_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_link-local_IPv6_with_zone (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_upper_link-local_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_outside_link-local_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/relay_with_link-local_address (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_public_IPv4 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_global_IPv6 (0.00s)
+    --- PASS: TestPeerRouteKindDecisionTable/direct_without_address (0.00s)
+PASS
+ok  	sshmon/mesh/netd	0.615s
+Exit status: 0

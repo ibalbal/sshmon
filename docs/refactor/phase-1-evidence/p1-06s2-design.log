@@ -1,0 +1,23 @@
+Left: SwiftUI prototype, right: hosted macOS app view or iPhone 17 Pro simulator, debug data.
+macOS: TEST_RUNNER_AIRTTY_ROUTE_SCREENSHOTS=$PWD/.build/p1-06s2/renders, AirTTYRouteBadgeRenderingTests
+iOS: xcrun simctl launch <device> com.airtty.p106s2.verify --demo --screen={terminal,fleet} --appearance=light -AppleLanguages (zh-Hans) -AppleLocale zh_CN
+iOS: xcrun simctl io <device> screenshot .build/p1-06s2/renders/iphone-{session,fleet}.png
+Original renders:
+3085160236294865835049134c09ffa9f1985554eb7192c0b5c77eff793d5678  .build/p1-06s2/renders/iphone-fleet.png
+389f0a8d23295d0cc6068be208fea4844d49a5caf0bcaf7c295ffe504928192c  .build/p1-06s2/renders/iphone-session.png
+c12af6dd17565e6df6fead39c379b76a8f87cac03bfa5de372d48bf80f0540af  .build/p1-06s2/renders/macos-fleet.png
+4f629261bcbe6e20955e42386e1b25c76f5f3ad42f8d67c340a0992cdf10e92d  .build/p1-06s2/renders/macos-mesh.png
+3406c76b2d86d06acd36f884b6a4e946224db9dbdd4beec9e88769a590782d8d  .build/p1-06s2/renders/macos-session.png
+983584a00c7647e5c2ee0d5942ae3ab4f1f133a7a2256e991a1eb516bd44fb12  .build/p1-06s2/renders/macos-sidebar.png
+Comparison sheets:
+33319779cb35780f8cf6e8e67d6d91be6fdeb97434885df26aa9bce34285ec3f  docs/refactor/phase-1-evidence/p1-06s2-route-badge/iphone-fleet.png
+923daeaaa9f0bce2fea79e59bc979ed3f6e5099080af88405a72e759e2fc09d5  docs/refactor/phase-1-evidence/p1-06s2-route-badge/iphone-session.png
+b715fea4d8ab490c52b72709886aa4304f1efed1a7c99fd2b82f9207ec01cf36  docs/refactor/phase-1-evidence/p1-06s2-route-badge/macos-fleet.png
+2a96ed27ca4d6576e4353dc170a6665c4416b19d2d39effe66bd5a3648c1eba0  docs/refactor/phase-1-evidence/p1-06s2-route-badge/macos-mesh.png
+35b5be07675a821258549f0fb7f938cafb448b536ab04845eb138e6eb63d0a53  docs/refactor/phase-1-evidence/p1-06s2-route-badge/macos-session.png
+137ed9b0e99dea4fc450773385dbd70d2c68bd23dbac63ec66f4e537f8974557  docs/refactor/phase-1-evidence/p1-06s2-route-badge/macos-sidebar.png
+Bypass badge text and fill, sample x/y ranges and WCAG luminance ratio (sRGB)
+macos-states-light-default.png 545...632 336...349 sRGB #313131 #F5F5F5 11.93:1
+macos-states-dark-default.png 545...632 336...349 sRGB #E4E4E4 #2D2D2D 10.83:1
+iphone-states-light-default.png 520...711 1031...1060 sRGB #000000 #F4F4F4 19.09:1
+iphone-states-dark-default.png 520...711 1031...1060 sRGB #FFFFFF #353537 12.24:1

@@ -1,0 +1,41 @@
+$ git grep -nw MobileChannelTransport -- App/ Packages/
+0 hits
+rg including untracked sources: 0 hits
+$ git grep -nw FleetNodeConnectionTier -- App/ Packages/
+0 hits
+rg including untracked sources: 0 hits
+$ git grep -nw FleetNodeTierPill -- App/ Packages/
+0 hits
+rg including untracked sources: 0 hits
+$ git grep -nw isLANRemoteAddress -- App/ Packages/
+0 hits
+rg including untracked sources: 0 hits
+$ git grep -nw workbenchTier -- App/ Packages/
+0 hits
+rg including untracked sources: 0 hits
+$ git grep -nw WorkbenchNodeTier -- App/ Packages/
+App/macOS/Workbench/Autopilot/AutopilotPlanCardView.swift:255:    private func nodeTierBadge(label: String, tier: WorkbenchNodeTier?) -> some View {
+App/macOS/Workbench/Autopilot/AutopilotPlanCardView.swift:293:    static func tint(for tier: WorkbenchNodeTier) -> Color {
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:7:    case node(id: UUID, name: String, tier: WorkbenchNodeTier)
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:30:    var tier: WorkbenchNodeTier? {
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:113:    var targetNodeTier: WorkbenchNodeTier
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:128:        targetNodeTier: WorkbenchNodeTier = .local,
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:169:    var targetNodeTier: WorkbenchNodeTier?
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:180:        targetNodeTier: WorkbenchNodeTier? = nil,
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:383:    var nodeTier: WorkbenchNodeTier
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:390:        nodeTier: WorkbenchNodeTier = .local,
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:451:        let pool: [(UUID, String, WorkbenchNodeTier)] = nodes.isEmpty
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchModels.swift:480:    var tier: WorkbenchNodeTier {
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchStore+Planner.swift:27:        let pool = online.isEmpty ? [("This Mac", WorkbenchNodeTier.local)] : online
+App/macOS/Workbench/Autopilot/AutopilotWorkbenchStore+Planner.swift:53:    ) -> (name: String, tier: WorkbenchNodeTier) {
+App/macOS/Workbench/WorkbenchModels.swift:6:enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
+App/macOS/Workbench/Worktree/WorktreeWorkbenchModels.swift:36:    var nodeTier: WorkbenchNodeTier
+App/macOS/Workbench/Worktree/WorktreeWorkbenchModels.swift:53:        nodeTier: WorkbenchNodeTier = .local,
+App/macOS/Workbench/Worktree/WorktreeWorkbenchModels.swift:231:    var nodeTier: WorkbenchNodeTier
+$ rg -nw WorkbenchNodeTier App Packages | wc -l
+      18
+$ git diff --check
+$ scripts/check-unwired-hooks.sh
+PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+$ python3 [check changed/new Swift lengths]
+98 changed and new Swift files, maximum (500, 'App/Tests/SSHMonAppTests/MeshAppTests.swift')

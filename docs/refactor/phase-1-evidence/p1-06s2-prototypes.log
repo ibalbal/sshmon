@@ -1,0 +1,52 @@
+$ AIRTTY_ROUTE_PROTOTYPES=.build/p1-06s2/verified-prototypes bash App/Tests/Prototypes/export-route-badge-snapshots.sh <iPhone 17 Pro, iOS 26.4> .build/p1-06s2/snap-Debug .build/p1-06s2/snap-Debug-iphonesimulator
+macos-states-light-default.png 680×670 · 53806 bytes
+macos-states-dark-default.png 680×670 · 55559 bytes
+macos-states-light-large.png 680×670 · 71950 bytes
+macos-states-dark-large.png 680×670 · 72152 bytes
+macos-session.png 820×470 · 30078 bytes
+macos-sidebar.png 820×470 · 42427 bytes
+macos-fleet.png 820×470 · 31615 bytes
+macos-mesh.png 820×470 · 35012 bytes
+macos-details-light-default.png 420×410 · 28397 bytes
+macos-details-dark-default.png 420×410 · 29189 bytes
+macos-details-light-large.png 420×520 · 45017 bytes
+macos-details-dark-large.png 420×520 · 45952 bytes
+iphone-states-light-default.png 804×1748 · 367086 bytes
+iphone-states-dark-default.png 804×1748 · 525137 bytes
+iphone-states-light-large.png 804×1748 · 401404 bytes
+iphone-states-scroll-light-large.png 804×1748 · 427825 bytes
+iphone-states-dark-large.png 804×1748 · 568689 bytes
+iphone-states-scroll-dark-large.png 804×1748 · 610506 bytes
+iphone-session.png 804×1748 · 295909 bytes
+iphone-fleet.png 804×1748 · 206873 bytes
+iphone-details-light-default.png 804×1748 · 361154 bytes
+iphone-details-dark-default.png 804×1748 · 374341 bytes
+iphone-details-light-large.png 804×1748 · 585430 bytes
+iphone-details-dark-large.png 804×1748 · 585328 bytes
+Snapshot test passed: 24 platform renders verified and exported.
+Exit status: 0
+5029e2daebcf5e46dac58f548b2338117bf62fb5174af84d30cc2db38b85f67b  docs/refactor/design/route-badge/iphone-details-dark-default.png
+a7083dc19b216b30b4aac6a1af88f76cd6233d58434c568915136568eeec6b4c  docs/refactor/design/route-badge/iphone-details-dark-large.png
+fa2b56e728bb44442ec9bbc099e6194af9f09ba7887c15fceea514b2f8a7989e  docs/refactor/design/route-badge/iphone-details-light-default.png
+f3b0b6e0dcb264eb6444f1fbf21f15aadd912ba947168c6d3f609d0960ef4456  docs/refactor/design/route-badge/iphone-details-light-large.png
+9f9591a8df8db5a21ca15b1d50dd9cfac3f20a4156039174fa3f79773ae940b7  docs/refactor/design/route-badge/iphone-fleet.png
+466d2ac8681c2806d98efe13a5b080433ac25229f7d9c6aa031468280410b070  docs/refactor/design/route-badge/iphone-session.png
+94bb393d2e9921f061da9371e319c953d13c8a3695dbdf30b87b30398b23a14d  docs/refactor/design/route-badge/iphone-states-dark-default.png
+2e93dd3ae89a0426edf3a553995b2bca4344ef8520f0e43e550afa42ee680a72  docs/refactor/design/route-badge/iphone-states-dark-large.png
+51b5b187d244e0e441ec8e565aabfac8b738635a6084c479019922e2fd4f9d61  docs/refactor/design/route-badge/iphone-states-light-default.png
+f68c3e694b647614bed73ec461c9526405717741952aaa857fae58f34f548e77  docs/refactor/design/route-badge/iphone-states-light-large.png
+5dbf5d5ce3cb428b190958b40ed40e1aefc3dec007d05e9ea59d9f6ccdd146fa  docs/refactor/design/route-badge/iphone-states-scroll-dark-large.png
+59e02c80590e90d8189cde46d8abb9aeee3b02b106674c4f3b87ce0d5c94f148  docs/refactor/design/route-badge/iphone-states-scroll-light-large.png
+fe46a4b9f8f843cb448dfc422a5e734366bb4af49fb4cd139fddc8923de5dd9c  docs/refactor/design/route-badge/macos-details-dark-default.png
+e93b4daa570585c7dcb33c1c08aa3b7b9ca0e5187289566f240b212ae546fcfc  docs/refactor/design/route-badge/macos-details-dark-large.png
+989e28157d34d2e57c610543a2a0e1543780b15e94a8ef1c3907e6f0bdc3f6d4  docs/refactor/design/route-badge/macos-details-light-default.png
+46af0b20ef62f675e54f8eab8ac9eb56eaaed3cf5c1218a792c8d06d2124c99d  docs/refactor/design/route-badge/macos-details-light-large.png
+2941d61102c01d75451fef09668ac99be9894335431b6d90159a056e44267f48  docs/refactor/design/route-badge/macos-fleet.png
+60f1a5304380d1320be1956a1d36393ba01ceaf003a5a6bfa169e76eb77242c8  docs/refactor/design/route-badge/macos-mesh.png
+6d57d4d9a56952c39a79cbaa29abbdc6f7504cfbad433ff0b95a9b0b847c7cef  docs/refactor/design/route-badge/macos-session.png
+7562d93afb8d16f565831050466bbb348bb80faaf457826cb215808046b9f5eb  docs/refactor/design/route-badge/macos-sidebar.png
+d863150cde17254d6b677aedb029458570f6c2a949dbcda805e295b12717f173  docs/refactor/design/route-badge/macos-states-dark-default.png
+aa28f6e61ef18e11447f2f667bd8c191e3a391511d3ecdff5e7d562651a59e3f  docs/refactor/design/route-badge/macos-states-dark-large.png
+cf55926d09a3734f6e6bc2c8a657054c257a7311548928093e401959fdf3736c  docs/refactor/design/route-badge/macos-states-light-default.png
+b88bcebb4514ceedabb5f9606078979e5980e8ea5fe87d23591478396bc72f24  docs/refactor/design/route-badge/macos-states-light-large.png
+24/24 byte-for-byte identical to design PNGs
