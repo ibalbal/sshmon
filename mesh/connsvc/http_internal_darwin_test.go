@@ -1,7 +1,9 @@
 package connsvc
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"strconv"
@@ -37,7 +39,7 @@ func TestOpenSSHInternalDialNativeProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	inv, grant, err := s.prepareOpenSSH(ctx, active.session, openssh.Script, "")
 	if err != nil {
@@ -49,12 +51,29 @@ func TestOpenSSHInternalDialNativeProxy(t *testing.T) {
 	cmd.Env = append(os.Environ(), "AIRTTY_HELPER_TOKEN="+token, "AIRTTY_CONTROL_SOCKET="+s.hooks.ControlSocket,
 		"AIRTTY_CONTROL_PID="+strconv.Itoa(os.Getpid()))
 	cmd.Stdin = strings.NewReader("payload")
-	stdout, err := cmd.Output()
-	if err != nil || string(stdout) != "after half-close through "+addr+": payload" {
-		t.Fatalf("helper response = %q, error = %v", stdout, err)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+
+	// RunDial closes stderr after the HTTP upgrade, just before relaying
+	// stdio. Only the half-close exchange should consume the five seconds.
+	// Early exit also closes stderr, so always reap and check the helper.
+	diagnostics, readErr := io.ReadAll(stderr)
 	doneProcess := make(chan struct{})
+	watchdog := time.AfterFunc(5*time.Second, cancel)
+	err = cmd.Wait()
+	watchdog.Stop()
 	close(doneProcess)
+	if readErr != nil || err != nil || stdout.String() != "after half-close through "+addr+": payload" {
+		t.Fatalf("helper response = %q, error = %v, context = %v, stderr = %q (read error = %v)",
+			stdout.String(), err, ctx.Err(), diagnostics, readErr)
+	}
 	route, _, err := grant.master.Route(ctx, doneProcess)
 	if err != nil {
 		t.Fatal(err)
