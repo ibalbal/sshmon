@@ -7,7 +7,7 @@ import SSHMonSSHMac
 
 enum JumpChannelProbeState: Equatable {
     case untested, probing
-    case reachable(rttMs: Int, report: AirTTYProbeReport, testedAt: Date)
+    case reachable(rttMs: Int?, report: AirTTYProbeReport, testedAt: Date)
     case failed(summary: String, report: AirTTYProbeReport?, testedAt: Date)
     var isProbing: Bool { if case .probing = self { return true }; return false }
     var rttMilliseconds: Int? { if case .reachable(let ms, _, _) = self { return ms }; return nil }
@@ -346,7 +346,7 @@ extension AppModel {
             try Task.checkCancellation()
             if report.ok || report.authenticated {
                 let rtt = report.tcpConnectMs > 0 ? report.tcpConnectMs : report.totalMs
-                jumpProbeStore.states[id] = .reachable(rttMs: Int(max(1, rtt)), report: report, testedAt: Date())
+                jumpProbeStore.states[id] = .reachable(rttMs: rtt >= 0 ? Int(rtt) : nil, report: report, testedAt: Date())
             } else {
                 let summary = report.error.isEmpty ? "跳板机认证未通过" : report.error
                 jumpProbeStore.states[id] = .failed(summary: SSHOutputSanitizer.clean(summary), report: report, testedAt: Date())
@@ -419,14 +419,15 @@ extension AppModel {
     }
 
     func buildServerTopology(draft: ServerDefinition, report: AirTTYProbeReport?, isTesting: Bool, liveRTTMillis: Int? = nil) -> (nodes: [TopologyHopNode], edges: [TopologyHopEdge]) {
-        let peerSummary: SSHTopologyModelBuilder.MeshPeerTopologySummary? = draft.peerNodeID.flatMap { peerID in
-            guard let peer = meshController.peer(for: peerID) else { return nil }
+        let peerSummary = draft.peerNodeID.map { peerID in
+            let peer = meshController.peer(for: peerID)
+            let source = routeSource(peerID: peerID, peerRoute: peer?.route)
+            let language = AppLanguageStore.shared.resolvedLanguageCode
             return SSHTopologyModelBuilder.MeshPeerTopologySummary(
-                displayName: peer.node.displayName,
-                online: peer.node.online,
-                isDirect: peer.route?.kind == .lan || peer.route?.kind == .meshDirect,
-                isRelay: peer.route?.kind == .meshRelay,
-                rttMillis: peer.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
+                displayName: peer?.node.displayName ?? peerID,
+                online: peer?.node.online == true,
+                route: source.route,
+                label: source.route?.displayName(languageCode: language) ?? source.summary(languageCode: language)
             )
         }
         return SSHTopologyModelBuilder.buildServerTopology(

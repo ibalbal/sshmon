@@ -115,6 +115,19 @@ struct TerminalSessionPage: View {
                     }
                 }
 
+                switch session.phase {
+                case .daemonRestarting, .reconnecting:
+                    // The existing recovery banner includes elapsed time, the input queue and Reconnect Now.
+                    EmptyView()
+                default:
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { sessionHeading }
+                        VStack(alignment: .leading, spacing: 0) { sessionHeading }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .background(MobilePalette.surface)
+                }
                 AirTTYWaitingForAuthentication(owner: session.id)
                 if session.canReconnect { connectionFeedback }
 
@@ -249,6 +262,15 @@ struct TerminalSessionPage: View {
                 suggestedRemotePort: session.requestedPortForwardPort ?? session.detectedLocalhostPort
             )
         }
+    }
+
+    @ViewBuilder
+    private var sessionHeading: some View {
+        Text(session.title)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .truncationMode(.middle)
+        RouteBadgeView(source: session.routeSource, destination: session.title)
     }
 
     @ViewBuilder

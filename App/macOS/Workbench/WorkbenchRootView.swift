@@ -56,11 +56,9 @@ struct WorkbenchRootView: View {
                 serverID: nil,
                 name: "This Mac",
                 subtitle: "localhost",
-                tier: .local,
                 isLocal: true,
                 isOnline: true,
                 cpuPercent: nil,
-                rttMillis: 0,
                 sessions: []
             )
     }

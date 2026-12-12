@@ -77,6 +77,7 @@ public final class AuthStore {
         authBundle = savedBundle
         if let st = savedBundle.status {
             daemonStatus = st
+            clearPeerRoutes()
         }
     }
 
@@ -220,9 +221,45 @@ public final class AuthStore {
         pushCoordinator.markTokenUploaded(false)
     }
 
+    // Q51 invalidates the local daemon status. Reading it must not trigger a
+    // network peer refresh, wake a hibernating peer, or write every RTT to Keychain.
+    func observePeerRoutes(_ events: ConnectionEventStore) async {
+        var link: AirTTYDaemonLink?
+        var revision: UInt64?
+        for await state in await events.updates() {
+            guard !Task.isCancelled else { return }
+            guard link != state.link || revision != state.daemonStatusRevision else { continue }
+            link = state.link
+            revision = state.daemonStatusRevision
+            guard case .up = state.link else {
+                clearPeerRoutes()
+                continue
+            }
+            guard let account = authBundle?.user.id else { continue }
+            do {
+                let status = try await MobileBridgeClient.shared.status()
+                guard !Task.isCancelled, authBundle?.user.id == account else { continue }
+                daemonStatus = Self.sanitizeStatus(status)
+            } catch {
+                guard !Task.isCancelled, authBundle?.user.id == account else { continue }
+                clearPeerRoutes()
+                NSLog("AirTTY peer status unavailable: %@", error.localizedDescription)
+            }
+        }
+    }
+
+    private func clearPeerRoutes() {
+        for index in daemonStatus.peers.indices {
+            daemonStatus.peers[index].route = nil
+        }
+    }
+
     public func refreshMeshPeers() async {
-        if let st = try? await MobileBridgeClient.shared.refreshPeers() {
-            applyDaemonStatus(st)
+        do {
+            applyDaemonStatus(try await MobileBridgeClient.shared.refreshPeers())
+        } catch {
+            nodeManagementFeedbackIsError = true
+            nodeManagementFeedback = error.localizedDescription
         }
     }
 

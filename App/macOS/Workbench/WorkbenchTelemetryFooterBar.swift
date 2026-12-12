@@ -5,7 +5,7 @@ import SSHMonCore
 /// Single `26pt` read-only bottom status bar shared across both `This Mac` and remote SSH nodes.
 ///
 /// Design invariants (`windows.md › Desktop`):
-/// - Latency / RTT and live CPU / RAM / Disk telemetry live strictly here (never in the top bar).
+/// - Route summaries match the focused pane while CPU / RAM / Disk telemetry remains host-specific.
 /// - Local `This Mac` metrics come exclusively from `LocalMacTelemetrySnapshot` (sampled off `@MainActor`
 ///   by `LocalMacTelemetrySampler`; zero synchronous `statfs` or `FileManager` I/O inside `body`).
 /// - Hides `GPU —` and `自动批: 0` noise unconditionally.
@@ -143,39 +143,14 @@ struct WorkbenchTelemetryFooterBar: View {
         return node.hasAlert ? MonitorColor.copper : (node.isOnline ? MonitorColor.mint : AirTTYPalette.Ink.tertiary)
     }
 
-    private var resolvedRTTMillis: Int? {
-        guard !node.isLocal else { return nil }
-        if let paneRTT = focusedRemotePane?.tabState.latencyMilliseconds, paneRTT > 0 { return paneRTT }
-        if let live = hostState?.liveRTTMillis, live > 0 { return live }
-        if let fallback = node.rttMillis, fallback > 0 { return fallback }
-        return hostState?.isDemo == true ? (node.isPeerDirect ? 12 : 18) : nil
+    private var routeSource: AirTTYRouteBadgeSource {
+        focusedRemotePane?.routeSource ?? node.routeSource
     }
 
     private var linkAndRTTText: String {
-        if node.isLocal { return "本机" }
-        let label: String
-        if let pane = focusedRemotePane {
-            switch pane.tabState.status {
-            case .connecting: return "连接中…"
-            case .daemonRestarting: return AppLanguageStore.shared.tr("连接服务重启中…")
-            case .failed: return "连接失败"
-            case .ended: return "已断开"
-            case .connected, .preview, .idle:
-                switch pane.linkDisplayKind {
-                case .meshDirect: label = "直连"
-                case .meshRelay: label = "中继"
-                case .jumpSSH: label = "跳板 SSH"
-                case .directSSH: label = "SSH"
-                }
-            }
-        } else if !node.isOnline && hostState?.isDemo != true {
-            return "离线"
-        } else if node.isPeerDirect {
-            label = node.isRelayFallback ? "中继" : "直连"
-        } else {
-            label = node.isJump ? "跳板 SSH" : "SSH"
-        }
-        return resolvedRTTMillis.map { "\(label) \(min($0, 9999))ms" } ?? label
+        let lang = AppLanguageStore.shared
+        return routeSource.summary(languageCode: lang.resolvedLanguageCode)
+            ?? lang.tr(node.isOnline ? "在线" : "离线")
     }
 
     private var linkTextTint: Color {
@@ -184,7 +159,7 @@ struct WorkbenchTelemetryFooterBar: View {
             if pane.tabState.status == .failed || pane.tabState.status == .ended { return MonitorColor.coral }
             if pane.isRelayFallback || pane.tabState.status == .connecting { return MonitorColor.copper }
         }
-        return (resolvedRTTMillis ?? 0) >= 150 ? MonitorColor.copper : MonitorColor.secondary
+        return (routeSource.route?.rttMs ?? -1) >= 150 ? MonitorColor.copper : MonitorColor.secondary
     }
 
     // MARK: - Middle: Concise Telemetry (`CPU · RAM · Disk`)

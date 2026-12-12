@@ -52,9 +52,8 @@ struct TerminalAppearanceMenuButton: View {
     private func connectionSection(activeTabState: TerminalTabState) -> some View {
         if activeTabState.status == .connected || activeTabState.status == .connecting {
             let statusPrefix = AppLanguageStore.shared.tr(activeTabState.status == .connecting ? activeSession.statusText : "已连接")
-            let linkKind = activeSession.localizedLinkModeText
-            let rttSuffix = activeTabState.latencyMilliseconds.map { " (\($0) ms)" } ?? ""
-            Text("\(statusPrefix) · \(linkKind)\(rttSuffix)")
+            let route = activeSession.routeSource.summary(languageCode: AppLanguageStore.shared.resolvedLanguageCode)
+            Text(verbatim: [statusPrefix, route].compactMap { $0 }.joined(separator: " · "))
             Button {
                 openTabInCurrentDirectory(session.id)
             } label: {
@@ -63,7 +62,7 @@ struct TerminalAppearanceMenuButton: View {
             Button(role: .destructive) {
                 activeSession.stopSinglePane()
             } label: {
-                Label(activeSession.isPeerDirect ? "断开当前直连连接" : "断开当前 SSH 连接", systemImage: "bolt.slash")
+                Label("断开当前连接", systemImage: "bolt.slash")
             }
             Divider()
         } else if activeTabState.status == .preview {

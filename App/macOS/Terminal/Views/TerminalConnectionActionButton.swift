@@ -13,7 +13,7 @@ struct TerminalConnectionActionButton: View {
         case .connecting, .daemonRestarting:
             let help: LocalizedStringKey = currentStatus == .daemonRestarting
                 ? "连接服务重启中 · 点击关闭终端"
-                : "正在建立 SSH 连接 · 点击取消"
+                : "取消连接"
             Button { session.stopSinglePane() } label: {
                 if hovered {
                     Image(systemName: "nosign")
@@ -25,7 +25,7 @@ struct TerminalConnectionActionButton: View {
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
             .help(help)
-            .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消正在进行的 SSH 连接")
+            .accessibilityLabel(currentStatus == .daemonRestarting ? "关闭终端连接" : "取消连接")
 
         case .connected:
             Button { session.stopSinglePane() } label: {
@@ -34,8 +34,8 @@ struct TerminalConnectionActionButton: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
-            .help(session.isPeerDirect ? "直连终端已连接 · 点击中断连接" : "SSH 已连接 · 点击中断连接")
-            .accessibilityLabel(session.isPeerDirect ? "中断直连终端" : "中断 SSH 连接")
+            .help("断开当前连接")
+            .accessibilityLabel("断开当前连接")
 
         case .ended, .failed:
             Button {
@@ -46,8 +46,8 @@ struct TerminalConnectionActionButton: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
-            .help("SSH 连接已中断 · 点击重新连接")
-            .accessibilityLabel("重新连接 SSH")
+            .help("重新连接")
+            .accessibilityLabel("重新连接")
             .disabled(session.reconnectAction != .start)
 
         case .idle, .preview:
@@ -57,8 +57,8 @@ struct TerminalConnectionActionButton: View {
             }
             .buttonStyle(MonitorControlStyle(icon: true))
             .onHover { hovered = $0 }
-            .help("连接 SSH 终端")
-            .accessibilityLabel("连接 SSH 终端")
+            .help("启动终端")
+            .accessibilityLabel("启动终端")
             .disabled(!session.isDemo && !session.canStartConnection)
         }
     }

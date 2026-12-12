@@ -177,7 +177,7 @@ struct MeshDevicesSubpage: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
 
-                        Text(linkBadgeText(for: peer))
+                        Text(deviceStatus(for: peer))
                             .font(MobileType.monoMicro)
                             .foregroundStyle(statusColor)
                             .padding(.horizontal, 6)
@@ -214,6 +214,9 @@ struct MeshDevicesSubpage: View {
                     .accessibilityLabel("移除节点")
                 }
             }
+
+            RouteBadgeView(source: model.routeSource(for: peer), destination: node.displayName)
+                .padding(.leading, 18)
 
             if node.pendingApproval && !node.isSharedWithMe {
                 HStack(spacing: 10) {
@@ -271,15 +274,10 @@ struct MeshDevicesSubpage: View {
         await authStore.refreshMeshPeers()
     }
 
-    private func linkBadgeText(for peer: MeshPeerRuntimeStatus) -> String {
+    private func deviceStatus(for peer: MeshPeerRuntimeStatus) -> String {
         if peer.keyConflict { return String(localized: "公钥变更已阻断") }
         if peer.node.pendingApproval { return String(localized: "待审批隔离") }
-        guard peer.node.online else { return String(localized: "离线") }
-        switch peer.route?.kind {
-        case .lan, .meshDirect: return String(localized: "已直连")
-        case .meshRelay: return String(localized: "中继连通")
-        default: return String(localized: "在线")
-        }
+        return peer.node.online ? String(localized: "在线") : String(localized: "离线")
     }
 
     private func peerSubtitle(_ node: MeshNodeInfo) -> String {

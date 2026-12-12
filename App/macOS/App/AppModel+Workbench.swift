@@ -191,25 +191,24 @@ extension AppModel {
             serverID: nil,
             name: "This Mac",
             subtitle: AppModelWorkbenchStorage.cachedLocalHostSubtitle,
-            tier: .local,
             isLocal: true,
             isOnline: true,
             cpuPercent: nil,
-            rttMillis: 0,
-            sessions: localSessions
+            sessions: localSessions,
+            routeSource: .host(
+                sessions: wb.localPTYSessions.values.filter(\.isRunning).map { _ in nil },
+                isMesh: false, peerRoute: nil
+            )
         )
 
         let remoteNodes = orderedDockServers.map { server -> WorkbenchNodeItem in
             let hostState = states[server.id]
-            let tier = Self.workbenchTier(for: server)
             let peer = server.peerNodeID.flatMap { meshController.peer(for: $0) }
             let hasAlert = (hostState?.hostKeyChanged == true) || !(hostState?.alertMessage.isEmpty ?? true)
             let isOnline = (hostState?.isMonitoring == true)
                 || (peer?.node.online == true)
                 || (isDemo && !hasAlert)
-            let isRelay = peer?.route?.kind == .meshRelay
             let cpu = hostState?.snapshot?.cpu?.overallPercent
-            let rtt: Int? = hostState?.liveRTTMillis ?? peer?.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
             let linkedUser = identity(for: server.identityID)?.username.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let ownUser = server.username.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedUser = ownUser.isEmpty ? linkedUser : ownUser
@@ -251,16 +250,15 @@ extension AppModel {
                 serverID: server.id,
                 name: cleanLabel(server.displayName),
                 subtitle: server.host,
-                tier: tier,
                 isLocal: false,
                 isOnline: isOnline,
                 cpuPercent: cpu,
-                rttMillis: rtt,
                 sessions: mappedSessions,
                 username: resolvedUser,
                 isPeerDirect: server.isPeerDirect,
                 isJump: server.jumpChannelID != nil,
-                isRelayFallback: isRelay,
+                isMeshNode: server.peerNodeID != nil,
+                routeSource: routeSource(for: server),
                 hasAlert: hasAlert
             )
         }
@@ -292,15 +290,47 @@ extension AppModel {
         return combined
     }
 
-    static func workbenchTier(for server: ServerDefinition) -> WorkbenchNodeTier {
-        if server.peerNodeID != nil || server.isPeerSelfHost || server.usesPeerHostSSH {
-            return .tier3Mesh
+    func routeSource(for server: ServerDefinition) -> AirTTYRouteBadgeSource {
+        if (server.isPeerSelfHost || server.usesPeerHostSSH), let id = server.peerNodeID {
+            return routeSource(peerID: id, peerRoute: meshController.peer(for: id)?.route)
         }
-        let host = server.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if host.hasSuffix(".local") {
-            return .tier2SMLD
+        return .host(sessions: activeSessionSnapshots { $0.id == server.id }, isMesh: false, peerRoute: nil)
+    }
+
+    func routeSource(for peer: MeshPeerRuntimeStatus) -> AirTTYRouteBadgeSource {
+        routeSource(peerID: peer.node.id, peerRoute: peer.route)
+    }
+
+    func routeSource(peerID: String, peerRoute: AirTTYRoute?) -> AirTTYRouteBadgeSource {
+        .host(
+            sessions: activeSessionSnapshots { server in
+                server.peerNodeID == peerID && (server.isPeerSelfHost || server.usesPeerHostSSH)
+            },
+            isMesh: true, peerRoute: peerRoute
+        )
+    }
+
+    // The owner supplies stable IDs. Split companions can belong to different servers.
+    // Keep nil entries so opening a session suppresses an idle peer's Q52 route.
+    private func activeSessionSnapshots(
+        matching matches: (ServerDefinition) -> Bool
+    ) -> [AirTTYSessionSnapshot?] {
+        var snapshots: [AirTTYSessionSnapshot?] = []
+        for tab in terminalSessions {
+            for pane in tab.splitContainer.panes where matches(pane.server) {
+                switch pane.status {
+                case .connected, .connecting, .daemonRestarting: snapshots.append(pane.sessionSnapshot)
+                case .preview, .idle, .failed, .ended: break
+                }
+            }
         }
-        return .tier1SSH
+        for host in states.values where matches(host.server) && !host.isDemo {
+            if host.connecting || host.isMonitoring { snapshots.append(host.monitorSession) }
+        }
+        for sftp in sftpSessions.values where matches(sftp.server) {
+            if sftp.status == .connecting || sftp.status == .connected { snapshots.append(sftp.sessionSnapshot) }
+        }
+        return snapshots
     }
 
     static func inferAgentKind(from command: String) -> WorkbenchAgentKind? {

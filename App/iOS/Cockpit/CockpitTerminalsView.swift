@@ -62,8 +62,8 @@ struct CockpitTerminalsView: View {
         return authStore.remoteMeshPeers
             .filter { $0.node.online && ($0.node.allowHostPTY || $0.node.canUseHostSSH) }
             .sorted { lhs, rhs in
-                let lMac = FleetNodeTierResolver.isMacNode(osType: lhs.node.osType, name: lhs.node.displayName)
-                let rMac = FleetNodeTierResolver.isMacNode(osType: rhs.node.osType, name: rhs.node.displayName)
+                let lMac = FleetDeviceIdentity.isMacNode(osType: lhs.node.osType, name: lhs.node.displayName)
+                let rMac = FleetDeviceIdentity.isMacNode(osType: rhs.node.osType, name: rhs.node.displayName)
                 if lMac != rMac { return lMac && !rMac }
                 return lhs.node.displayName.localizedStandardCompare(rhs.node.displayName) == .orderedAscending
             }
@@ -74,8 +74,8 @@ struct CockpitTerminalsView: View {
         var resolved: [TerminalRecentTarget] = []
         for id in terminalStore.recentHostIDs.prefix(5) {
             if let srv = fleetStore.localServers.first(where: { $0.id == id }) {
-                let sub = srv.isPeerSelfHost ? "T3 Mesh 直连"
-                    : (srv.usesPeerHostSSH ? String(localized: "\(srv.username) · 本机 SSH（经组网）") : "\(srv.username)@\(srv.host):\(srv.port)")
+                let sub = srv.isPeerSelfHost ? String(localized: "Mesh 节点")
+                    : (srv.usesPeerHostSSH ? FleetStore.hostSSHSubtitle(user: srv.username, peerLabel: srv.displayName) : "\(srv.username)@\(srv.host):\(srv.port)")
                 resolved.append(TerminalRecentTarget(id: id, name: srv.displayName, subtitle: sub))
             } else if let host = fleetStore.mergedHosts.first(where: { $0.hostID == id }) {
                 resolved.append(TerminalRecentTarget(id: id, name: host.name, subtitle: "节点主机"))
@@ -346,9 +346,9 @@ struct CockpitTerminalsView: View {
     private func isThisMacSession(_ sess: MobileTerminalSessionController) -> Bool {
         if let pid = sess.peerNodeID,
            let peer = authStore.daemonStatus.peers.first(where: { $0.node.id == pid }) {
-            return FleetNodeTierResolver.isMacNode(osType: peer.node.osType, name: peer.node.displayName)
+            return FleetDeviceIdentity.isMacNode(osType: peer.node.osType, name: peer.node.displayName)
         }
-        return FleetNodeTierResolver.isMacNode(osType: "", name: sess.title)
+        return FleetDeviceIdentity.isMacNode(osType: "", name: sess.title)
     }
 
     private func openTerminalOrRepairConfiguration(_ hostID: UUID) {

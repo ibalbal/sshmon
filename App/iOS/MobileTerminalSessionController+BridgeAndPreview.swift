@@ -297,22 +297,18 @@ extension MobileTerminalSessionController {
     public static func makePreviewSession(
         title: String,
         subtitle: String = "deploy@prod-01:22",
-        transport: MobileChannelTransport = .direct,
+        target: AirTTYTarget? = nil,
+        route: AirTTYRoute? = nil,
         phase: ConnectionPhase = .connected,
         cols: Int = 120,
         rows: Int = 40,
         sampleOutput: String? = nil
     ) -> MobileTerminalSessionController {
+        let target = target ?? AirTTYTarget(serverID: UUID().uuidString, host: title, port: 22, username: "deploy")
         let ctrl = MobileTerminalSessionController(
-            title: title,
-            subtitle: subtitle,
-            transport: transport,
-            target: AirTTYTarget(
-                serverID: UUID().uuidString, host: title, port: 22, username: "deploy",
-                peerNodeID: transport == .meshPeer ? "node-preview" : nil,
-                peerService: transport == .meshPeer ? .peer : nil
-            )
+            title: title, subtitle: subtitle, serverID: UUID(uuidString: target.serverID), target: target
         )
+        if let route { ctrl.sessionSnapshot = .init(route: route, state: .connected) }
         ctrl.setPreviewDimensionsAndPhase(phase: phase, cols: cols, rows: rows)
         if let sampleOutput, !sampleOutput.isEmpty {
             ctrl.terminalView.feedText(sampleOutput)

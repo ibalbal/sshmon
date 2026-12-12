@@ -40,7 +40,7 @@ extension MobileLifecycleCoordinator {
         let state = MobileTerminalLiveActivityAttributes.ContentState(
             activeSessionCount: liveSessions.count,
             primaryHostTitle: featured.title,
-            linkBadge: featured.linkDisplayBadge ?? featured.transport.shortBadge,
+            linkBadge: featured.routeSummary ?? "",
             statusText: statusText,
             isWaitingApproval: !waitingSessions.isEmpty,
             sessionID: activeSID,

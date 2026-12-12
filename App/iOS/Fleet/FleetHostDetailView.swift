@@ -97,6 +97,8 @@ struct MobileHostDetailView: View {
                     }
                 }
 
+                RouteBadgeView(source: model.routeSource(for: hostID), destination: host.name)
+
                 HostDetailEnvironmentStrip(host: host, health: health, liveMetrics: liveMetrics)
                     .staggeredAppear(index: 0)
 
@@ -134,7 +136,7 @@ struct MobileHostDetailView: View {
                     liveMetrics: liveMetrics,
                     isLiveStreaming: isLiveStreaming,
                     liveStreamStatus: liveStreamStatus,
-                    transport: terminalTarget?.transport ?? metricsTarget?.transport,
+                    hasConnectionTarget: terminalTarget != nil || metricsTarget != nil,
                     canStreamMetrics: metricsTarget != nil,
                     configurationError: fleetStore.connectionConfigurationError(for: hostID),
                     isDemoMode: fleetStore.isDemoMode,
@@ -311,12 +313,14 @@ struct MobileHostDetailView: View {
         isLiveStreaming = true
         liveStreamError = nil
         liveStreamDenial = nil
-        liveStreamStatus = "正在建立 \(target.transport.shortBadge) 采集通道…"
+        liveStreamStatus = String(localized: "正在启动实时采集…")
         let hostName = host.name
+        let monitorID = UUID()
         liveStreamTask = Task {
             let lifecycle = MobileLifecycleCoordinator.shared
             let demand = target.connectionTarget.peerNodeID == nil ? nil : lifecycle.acquireMeshDemand()
             defer {
+                fleetStore.activeStreams.removeValue(forKey: monitorID)
                 if let demand { lifecycle.releaseMeshDemand(demand) }
                 if !Task.isCancelled {
                     isLiveStreaming = false
@@ -332,13 +336,20 @@ struct MobileHostDetailView: View {
                     target: target.connectionTarget,
                     interactive: true,
                     requestContext: context,
-                    onOpen: { _ in
+                    onOpen: { opened in
                         await MainActor.run {
-                            if !Task.isCancelled { liveStreamStatus = "已连接，正在等待采样…" }
+                            guard !Task.isCancelled else { return }
+                            fleetStore.activeStreams[monitorID] = .init(hostID: hostID, peerID: opened.destinationPeerID)
+                            liveStreamStatus = "已连接，正在等待采样…"
                         }
                     },
                     onSessionState: { _ in },
-                    onRoute: { _ in },
+                    onSessionSnapshot: { session in
+                        await MainActor.run {
+                            guard !Task.isCancelled else { return }
+                            fleetStore.activeStreams[monitorID]?.snapshot = session
+                        }
+                    },
                     onSnapshot: { sample in
                         await MainActor.run {
                             guard !Task.isCancelled else { return }

@@ -473,3 +473,12 @@ enum AutopilotRunPhase: Equatable, Sendable {
     case failed(String)
     case cancelled
 }
+
+// P4-00: Autopilot and Worktree use these configuration categories as task
+// metadata. They do not describe an observed connection or classify LANs.
+extension WorkbenchNodeItem {
+    var tier: WorkbenchNodeTier {
+        if isLocal { return .local }
+        return isMeshNode || isPeerDirect ? .tier3Mesh : .tier1SSH
+    }
+}

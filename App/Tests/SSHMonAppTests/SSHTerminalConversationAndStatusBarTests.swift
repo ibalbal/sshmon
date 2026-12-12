@@ -141,55 +141,30 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     }
 
     @MainActor
-    func testConnectionModeLabelRelayFallbackAndBottomTelemetryStripLayout() {
+    func testObservedRelayAndBottomTelemetryStripLayout() {
         _ = NSApplication.shared
 
-        // 1. Standard direct SSH -> "SSH 直连"
         let directSSHServer = ServerDefinition(name: "prod-ssh", host: "10.0.1.8", username: "ubuntu")
         let sshSession = SSHTerminalSession(server: directSSHServer, isDemo: true)
         sshSession.showPreview()
-        XCTAssertEqual(sshSession.connectionModeLabel, "SSH 直连")
-        XCTAssertFalse(sshSession.isRelayFallback)
-        XCTAssertEqual(sshSession.latencyMilliseconds, 18)
-
-        // 2. Bastion / Jump Host SSH -> "跳板 SSH"
-        let jumpID = UUID()
-        let jumpServer = ServerDefinition(
-            name: "internal-db",
-            host: "10.20.0.9",
-            username: "postgres",
-            authentication: .password,
-            usesSSHConfig: false,
-            jumpChannelID: jumpID
-        )
-        let jumpSession = SSHTerminalSession(server: jumpServer, isDemo: true)
-        XCTAssertEqual(jumpSession.connectionModeLabel, "跳板 SSH")
-        XCTAssertFalse(jumpSession.isRelayFallback)
-
-        // 3. Mesh P2P Direct vs Encrypted Relay -> "加密直连" vs "加密中继"
+        XCTAssertNil(sshSession.connectionRoute)
+        XCTAssertNil(sshSession.latencyMilliseconds)
         let meshServer = ServerDefinition(
-            name: "office-mac",
-            host: "peer.local",
-            peerNodeID: "node-office-01",
-            isPeerSelfHost: true
+            name: "office-mac", host: "peer.local", peerNodeID: "node-office-01", isPeerSelfHost: true
         )
-        let meshSession = SSHTerminalSession(server: meshServer, isDemo: true)
-        XCTAssertEqual(meshSession.meshRouteKind, .meshDirect)
-        XCTAssertEqual(meshSession.connectionModeLabel, "加密直连")
-        XCTAssertFalse(meshSession.isRelayFallback)
-        XCTAssertEqual(meshSession.latencyMilliseconds, 5)
-
-        meshSession.setSimulatedMeshRouteKindForTesting(.meshRelay)
-        XCTAssertEqual(meshSession.meshRouteKind, .meshRelay)
-        XCTAssertEqual(meshSession.connectionModeLabel, "加密中继")
+        let meshSession = SSHTerminalSession(server: meshServer, isDemo: false)
+        meshSession.status = .connecting
+        XCTAssertEqual(meshSession.routeSource.summary(languageCode: "zh"), "等待路由")
+        meshSession.applyConnectionSnapshot(.init(
+            route: .init(kind: .meshRelay, rttMs: -1, observedAt: .now), state: .connected
+        ))
         XCTAssertTrue(meshSession.isRelayFallback)
-
+        XCTAssertEqual(meshSession.routeSource.summary(languageCode: "zh"), "Mesh 中继")
         meshSession.stop()
-        XCTAssertEqual(meshSession.meshRouteKind, nil)
-        XCTAssertEqual(meshSession.connectionModeLabel, "加密直连")
+        XCTAssertNil(meshSession.connectionRoute)
         XCTAssertFalse(meshSession.isRelayFallback)
 
-        // 4. Mount SSHTerminalPane with monitorCollapsed = true to exercise bottom status bar + Sparkline gauges
+        // Mount SSHTerminalPane with monitorCollapsed = true to exercise bottom status bar + Sparkline gauges
         let hostState = HostState(server: directSSHServer, isDemo: true)
         let pane = SSHTerminalPane(
             session: sshSession,

@@ -30,7 +30,7 @@ extension MeshAppTests {
         defer { session.stop() }
 
         XCTAssertTrue(session.isPeerDirect)
-        XCTAssertEqual(session.userLabel, "组网直连")
+        XCTAssertEqual(session.userLabel, "组网节点")
         let ready = observeAirTTYTerminalOutput(session.terminal, containing: "MESH_DIRECT_PTY_READY:node-studio-99")
         let handle = try await openAirTTYTestTerminal(session, using: service, route: route)
         try await nextAirTTYTestEvent(ready, "peer PTY startup output")
@@ -40,7 +40,7 @@ extension MeshAppTests {
         XCTAssertEqual(opened.target.peerNodeID, "node-studio-99")
         XCTAssertEqual(opened.target.peerService, .peer)
         XCTAssertEqual(session.status, .connected)
-        XCTAssertEqual(session.statusText, "直连终端")
+        XCTAssertEqual(session.statusText, "已连接")
         XCTAssertFalse(session.terminal.process.running, "Managed PTY must avoid spawning a local process")
         XCTAssertTrue(terminalText(session.terminal).contains("MESH_DIRECT_PTY_READY:node-studio-99"))
 

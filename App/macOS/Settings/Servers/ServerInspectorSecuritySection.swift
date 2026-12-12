@@ -146,7 +146,7 @@ struct ServerPeerSelfInspectorCard: View {
                 icon: "network.badge.shield.half.filled",
                 tint: MonitorColor.mint
             )
-            SettingsInspectorRow("绑定节点", subtitle: peerStatus.map { MeshDaemonController.linkBadgeText(for: $0) } ?? peerID) {
+            SettingsInspectorRow("绑定节点", subtitle: model.routeSource(for: draft).summary(languageCode: AppLanguageStore.shared.resolvedLanguageCode) ?? peerID) {
                 HStack(spacing: 6) {
                     SettingsTagPill(
                         text: peerStatus?.node.online == true ? "\(cleanLabel(peerLabel)) · 在线" : cleanLabel(peerLabel),

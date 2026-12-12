@@ -218,7 +218,7 @@ struct TerminalSplitWorkspaceView: View {
             Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 26))
                 .foregroundStyle(MobilePalette.secondary)
-            Text("自定义直连会话暂无主机监控卡片")
+            Text("自定义会话暂无主机监控卡片")
                 .font(MobileType.footnoteMedium)
                 .foregroundStyle(MobilePalette.secondary)
             Button("切换为双终端分屏") {

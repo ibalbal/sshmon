@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "Mesh 节点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh Node"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh 节点"
+          }
+        }
+      }
+    },
+    "Mesh 节点上的 SSH" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH on a Mesh Node"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesh 节点上的 SSH"
+          }
+        }
+      }
+    },
     "会话已结束（退出码未知）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -48,6 +80,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在删除指纹…"
+          }
+        }
+      }
+    },
+    "正在启动实时采集…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting live metrics…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在启动实时采集…"
           }
         }
       }
@@ -375,6 +423,22 @@
         }
       }
     },
+    "直连" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direct"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直连"
+          }
+        }
+      }
+    },
     "自动（推荐）" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -596,6 +660,118 @@
         }
       }
     },
+    "自定义会话暂无主机监控卡片" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Host monitoring is unavailable for custom sessions."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自定义会话暂无主机监控卡片"
+          }
+        }
+      }
+    },
+    "请填写完整的主机地址、端口与用户名。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a host address, port, and username."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请填写完整的主机地址、端口与用户名。"
+          }
+        }
+      }
+    },
+    "请选择作为内网穿透出口的组网节点。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a Mesh node to reach the private network."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择作为内网穿透出口的组网节点。"
+          }
+        }
+      }
+    },
+    "请选择或输入 Mesh 节点 ID。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select or enter a Mesh node ID."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请选择或输入 Mesh 节点 ID。"
+          }
+        }
+      }
+    },
+    "跳板" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump Host"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳板"
+          }
+        }
+      }
+    },
+    "连接方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection Method"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接方式"
+          }
+        }
+      }
+    },
+    "连接服务重启中…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restarting the connection service…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接服务重启中…"
+          }
+        }
+      }
+    },
     "连接路径" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -798,22 +974,6 @@
         }
       }
     },
-    "%@ · 本机 SSH（经组网）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · Host SSH (via Mesh)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ · 本机 SSH（经组网）"
-          }
-        }
-      }
-    },
     "%@ 后重置" : {
       "localizations" : {
         "en" : {
@@ -842,22 +1002,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@/%2$@ · %3$lld%%"
-          }
-        }
-      }
-    },
-    "%@@%@（本机 SSH 隧道）" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@@%2$@ (Host SSH Tunnel)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@@%2$@（本机 SSH 隧道）"
           }
         }
       }
@@ -1930,22 +2074,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "T3 Mesh"
-          }
-        }
-      }
-    },
-    "T3 Mesh 直连" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 Mesh Direct"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "T3 Mesh 直连"
           }
         }
       }
@@ -11066,22 +11194,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "组网本机 SSH 节点 · %lld"
-          }
-        }
-      }
-    },
-    "组网直连" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mesh Direct"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "组网直连"
           }
         }
       }

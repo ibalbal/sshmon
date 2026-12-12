@@ -35,17 +35,10 @@ struct TerminalActiveSessionRow: View {
                                 .foregroundStyle(session.aiActivityState.isWaitingApproval ? MobilePalette.amber : MobilePalette.pulse)
                         }
                     }
-                    HStack(spacing: 6) {
-                        Text(phaseStatusText(session.phase))
-                            .font(MobileType.caption)
-                            .foregroundStyle(MobilePalette.secondary)
-                            .lineLimit(1)
-                        if let link = session.linkDisplayBadge {
-                            Text("· \(link)")
-                                .font(MobileType.monoMicro)
-                                .foregroundStyle(session.activeLinkType == "direct" ? MobilePalette.pulse : MobilePalette.amber)
-                        }
-                    }
+                    Text(sessionStatus)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 Text("\(session.currentCols)×\(session.currentRows)")
@@ -67,21 +60,22 @@ struct TerminalActiveSessionRow: View {
         }
     }
 
-    private func phaseStatusText(_ phase: MobileTerminalSessionController.ConnectionPhase) -> String {
-        switch phase {
-        case .connected: return "已连接"
-        case .connecting: return "连接中"
-        case .reconnecting: return "正在重连"
-        case .daemonRestarting: return "连接服务重启中"
+    private var sessionStatus: String {
+        switch session.phase {
+        case .connected, .connecting, .reconnecting:
+            return session.routeSummary ?? ""
+        case .daemonRestarting: return String(localized: "连接服务重启中…")
         case .exited(let code):
             return code.map { String(localized: "会话已结束（退出码 \($0)）") }
                 ?? String(localized: "会话已结束（退出码未知）")
-        case .failed: return "连接已断开"
+        case .failed: return String(localized: "连接已断开")
         }
     }
 }
 
 struct TerminalRecentTargetRow: View {
+    @Environment(MobileAppModel.self) private var model
+    @Environment(\.locale) private var locale
     let target: TerminalRecentTarget
     let onTap: () -> Void
 
@@ -97,7 +91,7 @@ struct TerminalRecentTargetRow: View {
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    Text(target.subtitle)
+                    Text(model.routeSource(for: target.id).summary(languageCode: locale.identifier) ?? target.subtitle)
                         .font(MobileType.caption)
                         .foregroundStyle(MobilePalette.secondary)
                         .lineLimit(1)
@@ -115,10 +109,19 @@ struct TerminalRecentTargetRow: View {
 }
 
 struct TerminalMeshPeerRow: View {
+    @Environment(MobileAppModel.self) private var model
     let peer: MeshPeerRuntimeStatus
     let onTap: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            peerButton
+            RouteBadgeView(source: model.routeSource(for: peer), destination: peer.node.displayName)
+                .padding(.leading, MobileMetrics.statusDotSize + 10)
+        }
+    }
+
+    private var peerButton: some View {
         Button(action: onTap) {
             HStack(spacing: 10) {
                 Circle()
@@ -129,9 +132,8 @@ struct TerminalMeshPeerRow: View {
                         .font(MobileType.bodyStrong)
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
-                    let linkName = peer.route?.kind == .lan || peer.route?.kind == .meshDirect ? "P2P 直连" : "加密中转"
                     HStack(spacing: 6) {
-                        Text("\(peer.node.osType) · \(linkName)")
+                        Text(peer.node.osType)
                             .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
@@ -153,6 +155,8 @@ struct TerminalMeshPeerRow: View {
 }
 
 struct TerminalLocalServerRow: View {
+    @Environment(MobileAppModel.self) private var model
+    @Environment(\.locale) private var locale
     let server: ServerDefinition
     let onTap: () -> Void
 
@@ -169,7 +173,7 @@ struct TerminalLocalServerRow: View {
                         .foregroundStyle(MobilePalette.text)
                         .lineLimit(1)
                     HStack(spacing: 6) {
-                        Text(subtitle)
+                        Text(model.routeSource(for: server.id).summary(languageCode: locale.identifier) ?? subtitle)
                             .font(MobileType.caption)
                             .foregroundStyle(MobilePalette.secondary)
                             .lineLimit(1)
@@ -190,7 +194,7 @@ struct TerminalLocalServerRow: View {
     }
 
     private var subtitle: String {
-        if server.isPeerSelfHost { return "组网直连 · \(server.peerNodeID ?? "")" }
+        if server.isPeerSelfHost { return server.peerNodeID ?? String(localized: "Mesh 节点") }
         if server.usesPeerHostSSH { return "\(server.username) · \(String((server.peerNodeID ?? "").prefix(8)))" }
         return "\(server.username)@\(server.host):\(server.port)"
     }

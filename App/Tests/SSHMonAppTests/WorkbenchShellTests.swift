@@ -21,15 +21,14 @@ final class WorkbenchShellTests: XCTestCase {
         XCTAssertEqual(nodes.count, 1)
         XCTAssertEqual(nodes[0].id, WorkbenchNodeItem.localMacNodeID)
         XCTAssertEqual(nodes[0].name, "This Mac")
-        XCTAssertEqual(nodes[0].tier, .local)
         XCTAssertTrue(nodes[0].isLocal)
         XCTAssertTrue(nodes[0].isOnline)
-        XCTAssertEqual(nodes[0].rttMillis, 0)
+        XCTAssertEqual(nodes[0].routeSource.state, .hidden)
         await model.shutdown()
     }
 
     @MainActor
-    func testRemoteNodeTierAnnotationsMapSSHLocalAndMesh() async {
+    func testNodeBadgesUseObservedRoutesAndIgnoreHostSuffixes() async throws {
         _ = NSApplication.shared
         let sshHost = ServerDefinition(name: "prod-jp", host: "203.0.113.10", username: "ops")
         let lanHost = ServerDefinition(name: "studio-lan", host: "mac-studio.local", username: "ops")
@@ -47,8 +46,66 @@ final class WorkbenchShellTests: XCTestCase {
         )
         let nodes = model.workbenchNodes
         XCTAssertEqual(nodes.map(\.name), ["This Mac", "prod-jp", "studio-lan", "gpu-01"])
-        XCTAssertEqual(nodes.map(\.tier), [.local, .tier1SSH, .tier2SMLD, .tier3Mesh])
+        XCTAssertEqual(nodes.map(\.routeSource.state), [.hidden, .hidden, .hidden, .disconnected])
+        let peerRoute = AirTTYRoute(kind: .meshDirect, engine: .netd, rttMs: 7, peerService: .peer, observedAt: .now)
+        let peer = MeshPeerRuntimeStatus(node: .init(id: "node-gpu-01", name: "GPU", online: true), route: peerRoute)
+        model.meshController.status.peers = [peer]
+        XCTAssertEqual(model.workbenchNodes.last?.routeSource.route, peerRoute)
+        let hostSSH = ServerDefinition(
+            name: "GPU SSH", host: "127.0.0.1", username: "gpu", peerNodeID: peer.node.id, peerRouteMode: .hostSSH
+        )
+        let subnet = ServerDefinition(
+            name: "Behind GPU", host: "10.0.0.4", username: "db", peerNodeID: peer.node.id, peerRouteMode: .subnet
+        )
+        XCTAssertEqual(model.routeSource(for: hostSSH).route, peerRoute)
+        XCTAssertEqual(model.routeSource(for: subnet).state, .hidden)
+        let session = try XCTUnwrap(model.createAdditionalTerminalSession(for: meshHost.id))
+        session.status = .connecting
+        XCTAssertEqual(model.workbenchNodes.last?.routeSource.summary(languageCode: "zh"), "等待路由")
+        let relay = AirTTYRoute(kind: .meshRelay, engine: .netd, rttMs: -1, peerService: .peer, observedAt: .now)
+        session.applyConnectionSnapshot(.init(route: relay, state: .connected))
+        XCTAssertEqual(model.workbenchNodes.last?.routeSource.route, relay)
+        XCTAssertEqual(model.routeSource(for: peer).route, relay)
+        XCTAssertEqual(model.routeSource(for: hostSSH).route, relay)
+        XCTAssertEqual(model.routeSource(for: subnet).state, .hidden)
+        session.stop()
+        XCTAssertEqual(model.routeSource(for: peer).route, peerRoute)
         await model.shutdown()
+    }
+
+    @MainActor
+    func testHostRowUsesLatestRouteAcrossTerminalAndMonitorUntilEachCloses() async throws {
+        _ = NSApplication.shared
+        let server = ServerDefinition(name: "build", host: "build.local", username: "ops")
+        let model = AppModel(isDemo: false, autoLaunchMeshDaemon: false, initialServers: [server])
+        addTeardownBlock { @MainActor in await model.shutdown() }
+        let host = try XCTUnwrap(model.states[server.id])
+        let terminal = try XCTUnwrap(model.createAdditionalTerminalSession(for: server.id))
+        let service = FakeConnectionService()
+        let direct = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 7, observedAt: .now)
+        let updated = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 0, observedAt: .distantPast)
+        host.beginMonitoring()
+        XCTAssertEqual(model.routeSource(for: server).summary(languageCode: "zh"), "等待路由")
+        await service.emitRouteUpdate(direct, forSession: "monitor")
+        host.monitorSession = await service.events.current.sessions["monitor"]
+        terminal.status = .connecting
+        XCTAssertEqual(model.routeSource(for: server).route, direct)
+        await service.emitRouteUpdate(updated, forSession: "terminal")
+        await service.emitStateUpdate(.connected, forSession: "terminal")
+        let current = await service.events.current.sessions["terminal"]
+        terminal.applyConnectionSnapshot(try XCTUnwrap(current))
+        XCTAssertEqual(model.workbenchNodes.last?.routeSource.route, updated)
+        await service.emitStateUpdate(.connected, forSession: "monitor")
+        host.monitorSession = await service.events.current.sessions["monitor"]
+        XCTAssertEqual(model.routeSource(for: server).route, updated)
+        await service.emitRouteUpdate(direct, forSession: "monitor")
+        host.monitorSession = await service.events.current.sessions["monitor"]
+        XCTAssertEqual(model.routeSource(for: server).route, direct)
+        XCTAssertEqual(terminal.routeSource.route, updated)
+        host.finishConnection()
+        XCTAssertEqual(model.routeSource(for: server).route, updated)
+        terminal.stop()
+        XCTAssertEqual(model.routeSource(for: server).state, .hidden)
     }
 
     @MainActor

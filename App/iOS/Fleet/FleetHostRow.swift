@@ -59,7 +59,7 @@ struct FleetHostRow: View {
     let health: HostHealth
     var endpointLabel: String? = nil
     var capabilityBadge: LocalizedStringKey? = nil
-    var nodeTier: FleetNodeConnectionTier? = nil
+    var routeSource: AirTTYRouteBadgeSource? = nil
     var isThisMac: Bool = false
     var dispatchScore: NodeScoreResult? = nil
     var now: Date = Date()
@@ -109,6 +109,19 @@ struct FleetHostRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            hostControls
+            if let routeSource, routeSource.state != .hidden {
+                RouteBadgeView(source: routeSource, destination: host.name)
+                    .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 0 : 46)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 58)
+    }
+
+    private var hostControls: some View {
         HStack(spacing: 10) {
             if let onOpenDetail {
                 Button(action: onOpenDetail) {
@@ -137,9 +150,6 @@ struct FleetHostRow: View {
                 .accessibilityLabel("打开 \(host.name) SSH 终端")
             }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 14)
-        .frame(minHeight: 58)
     }
 
     private var rowMainContent: some View {
@@ -155,7 +165,6 @@ struct FleetHostRow: View {
                                     .foregroundStyle(isOfflineOrEmpty ? MobilePalette.secondary : MobilePalette.text)
                                     .lineLimit(2)
                                 if isThisMac { FleetThisMacPill() }
-                                if let nodeTier { FleetNodeTierPill(tier: nodeTier) }
                                 if let capabilityBadge {
                                     TerminalCapabilityChip(title: capabilityBadge)
                                 }
@@ -189,7 +198,6 @@ struct FleetHostRow: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                             if isThisMac { FleetThisMacPill() }
-                            if let nodeTier { FleetNodeTierPill(tier: nodeTier) }
                             if let capabilityBadge {
                                 TerminalCapabilityChip(title: capabilityBadge)
                             }
@@ -343,7 +351,7 @@ private struct FleetHostRowPreviewGallery: View {
                 Divider().overlay(MobilePalette.line).padding(.leading, 60)
                 FleetHostRow(host: FleetHostRowPreviewData.normal, health: .normal, endpointLabel: "10.0.0.11", onQuickTerminal: {})
                 Divider().overlay(MobilePalette.line).padding(.leading, 60)
-                FleetHostRow(host: FleetHostRowPreviewData.mac, health: .normal, endpointLabel: "组网直连", onQuickTerminal: {})
+                FleetHostRow(host: FleetHostRowPreviewData.mac, health: .normal, endpointLabel: "Mesh 节点", onQuickTerminal: {})
                 Divider().overlay(MobilePalette.line).padding(.leading, 60)
                 FleetHostRow(host: FleetHostRowPreviewData.offline, health: .offline, endpointLabel: "10.0.0.14")
                 Divider().overlay(MobilePalette.line).padding(.leading, 60)

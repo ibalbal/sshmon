@@ -9,11 +9,6 @@ struct MeshNetworkView: View {
         case shares
     }
 
-    enum PeerUpgradeFeedback: Equatable {
-        case succeeded(rttMillis: Int?)
-        case fallback(String)
-    }
-
     var model: AppModel
     @Bindable var mesh: MeshDaemonController
 
@@ -27,7 +22,6 @@ struct MeshNetworkView: View {
     @State var hoveredPeerID: String?
     @State var showStaleLocalNodes = false
     @State var pendingDeletePeer: MeshNodeInfo?
-    @State var peerUpgradeFeedback: [String: PeerUpgradeFeedback] = [:]
     @State var selfCustomRulesText = ""
     @State var hostSSHPortText = ""
     @State var selfLocalForwardPortsText = ""

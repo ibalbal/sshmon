@@ -108,13 +108,7 @@ struct WorkbenchSidebarSessionRow: View {
     }
 }
 
-/// Calm single-line (`28pt`) infrastructure directory row inside the bottom `节点` sidebar section.
-///
-/// Design invariants:
-/// - Calm SF Symbols (`laptopcomputer`, `point.3.connected.trianglepath.dotted`, `network`, `server.rack`)
-///   + small online/offline status dot. ZERO pixel sprites!
-/// - ZERO `T1/T2/T3` pills and ZERO ticking `ms` RTT digits (latency lives in hover tooltip & bottom bar).
-/// - Single-click directly switches to latest standalone terminal OR creates & connects a pure terminal!
+/// Keep the node action and route popover as separate keyboard and VoiceOver targets.
 struct WorkbenchSidebarNodeRow: View {
     let node: WorkbenchNodeItem
     let standaloneSessionCount: Int
@@ -149,15 +143,14 @@ struct WorkbenchSidebarNodeRow: View {
         } else {
             let endpoint = node.username.isEmpty ? node.subtitle : "\(node.username)@\(node.subtitle)"
             parts.append(endpoint)
-            parts.append(node.tier.badgeLabel)
-            if let rtt = node.rttMillis, rtt > 0 {
-                parts.append("\(rtt)ms")
-            }
             if node.hasAlert {
                 parts.append("异常")
             } else if !node.isOnline {
                 parts.append("离线")
             }
+        }
+        if let summary = node.routeSource.summary(languageCode: AppLanguageStore.shared.resolvedLanguageCode) {
+            parts.append(summary)
         }
         if standaloneSessionCount > 0 {
             parts.append("\(standaloneSessionCount) 个活跃终端")
@@ -165,7 +158,7 @@ struct WorkbenchSidebarNodeRow: View {
         return parts.joined(separator: " · ")
     }
 
-    var body: some View {
+    private var nodeHeader: some View {
         HStack(spacing: 7) {
             ZStack(alignment: .bottomTrailing) {
                 Image(systemName: node.nodeSymbolName)
@@ -223,13 +216,8 @@ struct WorkbenchSidebarNodeRow: View {
                     .frame(minWidth: 16, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 7)
-        .frame(height: 28)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isSelected ? AirTTYPalette.Surface.selectedSidebar : (isHovered ? AirTTYPalette.Surface.hover : Color.clear))
-        )
-        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .frame(minHeight: 28)
+        .contentShape(Rectangle())
         .onTapGesture {
             if NSApp.currentEvent?.clickCount == 2 {
                 onInstantNewShell()
@@ -237,15 +225,32 @@ struct WorkbenchSidebarNodeRow: View {
                 onSelectNode()
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(node.name)
+        .accessibilityValue(statusAccessibilityValue)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { onSelectNode() }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            nodeHeader
+            if node.routeSource.state != .hidden {
+                RouteBadgeView(source: node.routeSource, destination: node.name)
+                    .padding(.leading, 24)
+                    .padding(.bottom, 3)
+            }
+        }
+        .padding(.horizontal, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isSelected ? AirTTYPalette.Surface.selectedSidebar : (isHovered ? AirTTYPalette.Surface.hover : Color.clear))
+        )
         .onHover { hovering in
             isHovered = hovering
             if !hovering { isAddHovered = false }
         }
         .help(tooltipSummary)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(node.name)
-        .accessibilityValue(statusAccessibilityValue)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .contextMenu {
             Button(action: onInstantNewShell) {
                 Label("新建终端  ⌘T", systemImage: "terminal")

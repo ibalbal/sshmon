@@ -92,11 +92,14 @@ extension MeshHostSSHAppTests {
         controller.connect()
         let openedHandle = await monitorHandles.next()
         let handle = try XCTUnwrap(openedHandle)
+        XCTAssertNil(hostState.liveRTTMillis)
+        await connectionService.emitRouteUpdate(hostSSHRoute, forSession: handle.sessionID)
+        try await waitForAirTTYTerminalState("monitor session route") { hostState.monitorSession?.route == hostSSHRoute }
         handle.emitLine("SM2\t" + #"{"kind":"basic","sequence":0,"uptime":120.5,"bootID":"macos-peer-boot","hostname":"studio-mas","operatingSystem":"macOS 15.7","coreCount":12,"cpuPercent":24.5,"memory":["MemTotal: 16777216 kB","MemAvailable: 8388608 kB"]}"#)
         let firstSample = await samples.next()
 
         XCTAssertTrue(hostState.isMonitoring, hostState.diagnostic)
-        XCTAssertEqual(hostState.connectionMessage, "组网直连 · 实时")
+        XCTAssertEqual(hostState.connectionMessage, "监控中")
         XCTAssertEqual(hostState.liveRTTMillis, 7)
         XCTAssertEqual(firstSample?.host?.operatingSystem, "macOS 15.7")
         XCTAssertEqual(try XCTUnwrap(firstSample?.cpu?.overallPercent), 24.5, accuracy: 0.01)

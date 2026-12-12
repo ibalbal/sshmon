@@ -90,6 +90,9 @@ public final class MobileAppModel {
 
         bindCallbacks()
         bindCockpitCallbacks()
+        #if DEBUG
+        if DebugLaunchOptions.isRouteSnapshot { return }
+        #endif
         MobileLifecycleCoordinator.shared.attach(terminalStore: terminal, authStore: auth)
         if autoBootstrap {
             isBootstrapping = true
@@ -198,6 +201,9 @@ public final class MobileAppModel {
     }
 
     public func updateFleetVisibility() {
+        #if DEBUG
+        if DebugLaunchOptions.isRouteSnapshot { return }
+        #endif
         guard !isBootstrapping else { return }
         let resolved = FleetPollingPolicy.resolveVisibility(
             isSceneActive: isSceneActive,
@@ -337,11 +343,11 @@ public final class MobileAppModel {
     }
 
     public func openCustomTerminal(
-        title: String, subtitle: String, transport: MobileChannelTransport,
+        title: String, subtitle: String, serverID: UUID? = nil,
         target: AirTTYTarget, presentImmediately: Bool = true
     ) {
         terminalStore.openCustomSession(
-            title: title, subtitle: subtitle, transport: transport,
+            title: title, subtitle: subtitle, serverID: serverID,
             target: target, presentImmediately: presentImmediately
         )
         updateFleetVisibility()

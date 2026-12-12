@@ -7,12 +7,25 @@ struct NewTerminalSessionSheet: View {
     @Environment(AuthStore.self) private var authStore
     @Environment(FleetStore.self) private var fleetStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
 
     var presentAfterDismissal: Binding<Bool>? = nil
 
     private var hostedInsideCover: Bool { presentAfterDismissal == nil }
 
-    @State private var transport: MobileChannelTransport = .direct
+    private enum ConnectionMethod {
+        case direct, jump, meshPeer, meshHostSSH, meshSubnet
+
+        var sshPeerMode: MeshPeerRouteMode? {
+            switch self {
+            case .meshSubnet: .subnet
+            case .meshHostSSH: .hostSSH
+            case .direct, .jump, .meshPeer: nil
+            }
+        }
+    }
+
+    @State private var method: ConnectionMethod = .direct
     @State private var host: String = ""
     @State private var port: String = "22"
     @State private var username: String = "root"
@@ -27,21 +40,27 @@ struct NewTerminalSessionSheet: View {
     @State private var validationError: String = ""
     @State private var lastAutoFilledUsername: String? = nil
 
+    private var needsSubnetExit: Bool {
+        method == .meshSubnet && selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("连接通道") {
-                    Picker("路径", selection: $transport) {
-                        ForEach(MobileChannelTransport.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
+                Section {
+                    Picker("连接方式", selection: $method) {
+                        Text("直连").tag(ConnectionMethod.direct)
+                        Text("跳板").tag(ConnectionMethod.jump)
+                        Text("Mesh 节点").tag(ConnectionMethod.meshPeer)
+                        Text("Mesh 节点上的 SSH").tag(ConnectionMethod.meshHostSSH)
+                        Text("内网穿透（经组网）").tag(ConnectionMethod.meshSubnet)
                     }
                 }
 
-                if transport.requiresPeerNode {
+                if method == .meshPeer || method.sshPeerMode != nil {
                     Section {
                         if selectablePeers.isEmpty {
-                            Text(transport == .meshHostSSH
+                            Text(method == .meshHostSSH
                                  ? LocalizedStringKey("暂无开放「本机 SSH」的组网节点。请在对端 Mac 的「组网」设置中开启本机 SSH。")
                                  : LocalizedStringKey("暂无在线组网节点，请先在「设置」登录组网账号。"))
                                 .font(MobileType.caption)
@@ -61,13 +80,15 @@ struct NewTerminalSessionSheet: View {
                     } header: {
                         Text("组网节点")
                     } footer: {
-                        if transport == .meshHostSSH {
+                        if needsSubnetExit && !validationError.isEmpty {
+                            Text(validationError).foregroundStyle(MobilePalette.coral)
+                        } else if method == .meshHostSSH {
                             Text("经组网加密隧道连接对端 Mac 自身的「远程登录」sshd，需使用对端 Mac 的系统账户登录。")
                         }
                     }
                 }
 
-                if transport == .jump {
+                if method == .jump {
                     Section("SSH 跳板通道") {
                         if fleetStore.jumpChannels.isEmpty {
                             Text("请先在「设置 → SSH 跳板通道」中添加跳板机。")
@@ -84,10 +105,10 @@ struct NewTerminalSessionSheet: View {
                     }
                 }
 
-                if transport != .meshPeer {
+                if method != .meshPeer {
                     Section("目标主机") {
                         TextField("显示名称（选填）", text: $aliasName)
-                        if transport == .meshHostSSH {
+                        if method == .meshHostSSH {
                             LabeledContent("远端 sshd 端口") {
                                 Text(String(selectedPeerNode?.effectiveHostSSHPort ?? 22))
                                     .monospacedDigit()
@@ -101,7 +122,7 @@ struct NewTerminalSessionSheet: View {
                             TextField("端口", text: $port)
                                 .keyboardType(.numberPad)
                         }
-                        TextField(transport == .meshHostSSH ? LocalizedStringKey("对端 Mac 登录用户名") : LocalizedStringKey("用户名"), text: $username)
+                        TextField(method == .meshHostSSH ? LocalizedStringKey("对端 Mac 登录用户名") : LocalizedStringKey("用户名"), text: $username)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                     }
@@ -139,7 +160,7 @@ struct NewTerminalSessionSheet: View {
                     }
                 }
 
-                if !validationError.isEmpty {
+                if !needsSubnetExit && !validationError.isEmpty {
                     Section {
                         Text(validationError)
                             .foregroundStyle(MobilePalette.coral)
@@ -153,22 +174,31 @@ struct NewTerminalSessionSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("连接") { connectNow() }.fontWeight(.bold) }
             }
-            .onChange(of: selectedPeerID) { _, _ in applyHostSSHPeerDefaults() }
-            .onChange(of: transport) { _, _ in applyHostSSHPeerDefaults() }
+            .onChange(of: selectedPeerID) { _, _ in
+                validationError = ""
+                applyHostSSHPeerDefaults()
+            }
+            .onChange(of: method) { _, _ in
+                validationError = ""
+                if let node = selectedPeerNode, !selectablePeers.contains(where: { $0.node.id == node.id }) {
+                    selectedPeerID = ""
+                }
+                applyHostSSHPeerDefaults()
+            }
         }
     }
 
-    /// Peers selectable for the current transport:
+    /// Peers selectable for the current method:
     /// - `.meshHostSSH`: peers advertising `HOST_SSH`.
     /// - `.meshPeer`: exclude peers that only advertise `HOST_SSH` without `PEER_PTY` (PTY would be refused).
     private var selectablePeers: [MeshPeerRuntimeStatus] {
         let peers = authStore.daemonStatus.peers
-        switch transport {
+        switch method {
         case .meshHostSSH:
             return peers.filter { $0.node.canUseHostSSH }
         case .meshPeer:
             return peers.filter { $0.node.allowHostPTY }
-        default:
+        case .meshSubnet, .direct, .jump:
             return peers
         }
     }
@@ -181,7 +211,7 @@ struct NewTerminalSessionSheet: View {
 
     /// Prefills the login name from the peer's sanitized advisory `hostSSHUser`, never over a user-typed value.
     private func applyHostSSHPeerDefaults() {
-        guard transport == .meshHostSSH, let node = selectedPeerNode,
+        guard method == .meshHostSSH, let node = selectedPeerNode,
               let suggested = node.sanitizedHostSSHUser else { return }
         let current = username.trimmingCharacters(in: .whitespacesAndNewlines)
         if current.isEmpty || current == "root" || current == lastAutoFilledUsername {
@@ -190,19 +220,40 @@ struct NewTerminalSessionSheet: View {
         }
     }
 
+    static func makeSSHServer(
+        name: String, host: String, port: Int, username: String, authentication: AuthenticationMethod,
+        jumpChannelID: UUID?, peerMode: MeshPeerRouteMode?, peerID: String
+    ) throws(MobileBridgeError) -> ServerDefinition {
+        let nodeID = peerID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if peerMode == .subnet && nodeID.isEmpty {
+            throw .message(String(localized: "请选择作为内网穿透出口的组网节点。"))
+        }
+        if peerMode != .hostSSH && (host.isEmpty || username.isEmpty || !(1...65535).contains(port)) {
+            throw .message(String(localized: "请填写完整的主机地址、端口与用户名。"))
+        }
+        let server = ServerDefinition(
+            name: name, host: host, port: port, username: username, authentication: authentication,
+            privateKeyPath: authentication == .privateKey ? "keychain://inline" : "",
+            usesSSHConfig: false, connectionTimeoutSeconds: 30, jumpChannelID: jumpChannelID,
+            peerNodeID: peerMode == nil ? nil : nodeID, isPeerSelfHost: false,
+            peerRouteMode: peerMode ?? .subnet
+        )
+        if let message = server.validationMessage { throw .message(message) }
+        return server
+    }
+
     private func connectNow() {
         validationError = ""
         let trimmedPeerID = selectedPeerID.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if transport == .meshPeer {
-            guard !trimmedPeerID.isEmpty else {
-                validationError = "请选择或输入要直连的组网节点 ID。"
+        if method == .meshPeer {
+            guard !trimmedPeerID.isEmpty, selectedPeerNode?.allowHostPTY != false else {
+                validationError = String(localized: "请选择或输入 Mesh 节点 ID。")
                 return
             }
             model.openCustomTerminal(
-                title: aliasName.isEmpty ? "节点 \(trimmedPeerID.prefix(8))" : aliasName,
-                subtitle: "直连（免 SSHD）· \(trimmedPeerID)",
-                transport: .meshPeer,
+                title: selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8)),
+                subtitle: trimmedPeerID,
                 target: AirTTYTarget(serverID: trimmedPeerID, peerNodeID: trimmedPeerID, peerService: .peer),
                 presentImmediately: hostedInsideCover
             )
@@ -210,17 +261,17 @@ struct NewTerminalSessionSheet: View {
             return
         }
 
-        let isHostSSH = transport == .meshHostSSH
+        let isHostSSH = method == .meshHostSSH
         let trimmedHost = isHostSSH
             ? ServerDefinition.hostSSHPlaceholderHost
             : host.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let portNum = isHostSSH
             ? (selectedPeerNode?.effectiveHostSSHPort ?? 22)
-            : (Int(port) ?? 22)
+            : (Int(port) ?? 0)
 
         if isHostSSH {
-            guard !trimmedPeerID.isEmpty else {
+            guard !trimmedPeerID.isEmpty, selectedPeerNode?.canUseHostSSH != false else {
                 validationError = String(localized: "请选择开放本机 SSH 的组网节点。")
                 return
             }
@@ -228,61 +279,26 @@ struct NewTerminalSessionSheet: View {
                 validationError = String(localized: "请输入对端 Mac 的登录用户名（本机 SSH 隧道）。")
                 return
             }
-        } else {
-            guard !trimmedHost.isEmpty, !trimmedUser.isEmpty, (1...65535).contains(portNum) else {
-                validationError = "请填写完整的主机地址、端口与用户名。"
-                return
-            }
         }
 
-        if transport == .meshSubnet && trimmedPeerID.isEmpty {
-            validationError = "请选择作为内网穿透出口的组网节点。"
+        if method == .jump, selectedJumpID == nil {
+            validationError = String(localized: "请选择一个已配置的跳板通道。")
             return
         }
 
-        let resolvedPeerID: String? = (transport == .meshSubnet || isHostSSH) ? trimmedPeerID : nil
         let resolvedAlias = aliasName.trimmingCharacters(in: .whitespacesAndNewlines)
         let peerLabel = selectedPeerNode?.displayName ?? String(trimmedPeerID.prefix(8))
 
-        let srv = ServerDefinition(
-            name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
-            host: trimmedHost,
-            port: portNum,
-            username: trimmedUser,
-            authentication: authKind == "privateKey" ? .privateKey : .password,
-            privateKeyPath: authKind == "privateKey" ? "keychain://inline" : "",
-            usesSSHConfig: false,
-            connectionTimeoutSeconds: 30,
-            jumpChannelID: transport == .jump ? selectedJumpID : nil,
-            peerNodeID: resolvedPeerID,
-            isPeerSelfHost: false,
-            peerRouteMode: isHostSSH ? .hostSSH : .subnet
-        )
-        if let message = srv.validationMessage {
-            validationError = message
-            return
-        }
-
-        if saveToServers {
-            do {
-                try fleetStore.upsertServer(
-                    srv, password: password.isEmpty ? nil : password, privateKeyPEM: privateKeyPEM, passphrase: passphrase
-                )
-            } catch {
-                validationError = error.localizedDescription
-                return
-            }
-            guard model.openTerminalForHost(srv.id, presentImmediately: hostedInsideCover) else {
-                validationError = fleetStore.connectionConfigurationError(for: srv.id)
-                    ?? String(localized: "主机连接通道当前不可用。")
-                return
-            }
-            finishOpening()
-            return
-        }
-
+        let srv: ServerDefinition
         let target: AirTTYTarget
         do {
+            srv = try Self.makeSSHServer(
+                name: resolvedAlias.isEmpty && isHostSSH ? peerLabel : resolvedAlias,
+                host: trimmedHost, port: portNum, username: trimmedUser,
+                authentication: authKind == "privateKey" ? .privateKey : .password,
+                jumpChannelID: method == .jump ? selectedJumpID : nil,
+                peerMode: method.sshPeerMode, peerID: selectedPeerID
+            )
             target = try fleetStore.connectionTarget(
                 for: srv,
                 credentials: AirTTYConnectionCredentials(
@@ -291,6 +307,12 @@ struct NewTerminalSessionSheet: View {
                     passphrase: passphrase.isEmpty ? nil : passphrase
                 )
             )
+            if saveToServers {
+                try fleetStore.upsertServer(
+                    srv, password: password.isEmpty ? nil : password,
+                    privateKeyPEM: privateKeyPEM, passphrase: passphrase
+                )
+            }
         } catch {
             validationError = error.localizedDescription
             return
@@ -302,7 +324,7 @@ struct NewTerminalSessionSheet: View {
         model.openCustomTerminal(
             title: title,
             subtitle: subtitle,
-            transport: transport,
+            serverID: saveToServers ? srv.id : nil,
             target: target,
             presentImmediately: hostedInsideCover
         )

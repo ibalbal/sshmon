@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SSHMonCore
 
-/// Execution-node connectivity tier used internally for tooltips, landing copy, and launch metadata.
+/// Legacy Autopilot and Worktree task metadata, removed with those modules in P4-00.
 enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
     case local
     case tier1SSH
@@ -15,15 +15,6 @@ enum WorkbenchNodeTier: String, CaseIterable, Equatable, Sendable {
         case .tier1SSH: return "SSH"
         case .tier2SMLD: return "局域网"
         case .tier3Mesh: return "直连"
-        }
-    }
-
-    var detailLabel: String {
-        switch self {
-        case .local: return "This Mac · 本机"
-        case .tier1SSH: return "SSH 远端主机"
-        case .tier2SMLD: return "局域网主机"
-        case .tier3Mesh: return "加密直连节点"
         }
     }
 
@@ -201,16 +192,15 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
     let serverID: UUID?
     let name: String
     let subtitle: String
-    let tier: WorkbenchNodeTier
     let isLocal: Bool
     let isOnline: Bool
     let cpuPercent: Double?
-    let rttMillis: Int?
     let sessions: [WorkbenchSessionItem]
     var username: String = ""
     var isPeerDirect: Bool = false
     var isJump: Bool = false
-    var isRelayFallback: Bool = false
+    var isMeshNode: Bool = false
+    var routeSource = AirTTYRouteBadgeSource.host(sessions: [], isMesh: false, peerRoute: nil)
     var hasAlert: Bool = false
 
     var pendingApprovalCount: Int {
@@ -221,28 +211,14 @@ struct WorkbenchNodeItem: Identifiable, Equatable, Sendable {
     var nodeSymbolName: String {
         if isLocal { return "laptopcomputer" }
         if isPeerDirect { return "point.3.connected.trianglepath.dotted" }
-        if isJump || tier == .tier3Mesh { return "network" }
+        if isJump || isMeshNode { return "network" }
         return "server.rack"
     }
 
-    /// Concise node endpoint subtitle (`user@host · 直连就绪` / `localhost · 本机`).
     var landingSubtitle: String {
-        if isLocal {
-            let host = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            return "\(host.isEmpty ? "localhost" : host) · 本机"
-        }
+        if isLocal { return subtitle.isEmpty ? "localhost" : subtitle }
         let endpoint = username.isEmpty ? subtitle : "\(username)@\(subtitle)"
-        let readiness: String
-        if isPeerDirect {
-            readiness = isRelayFallback ? "中继就绪" : "直连就绪"
-        } else if isJump {
-            readiness = isOnline ? "跳板在线" : "跳板就绪"
-        } else if isOnline {
-            readiness = "在线"
-        } else {
-            readiness = "SSH 就绪"
-        }
-        return "\(endpoint) · \(readiness)"
+        return [endpoint, isOnline ? "在线" : "离线"].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

@@ -135,7 +135,7 @@ extension SSHTerminalSession {
         message = ""
         connectionError = nil
         streamDenial = nil
-        connectionLifecycle = nil
+        sessionSnapshot = nil
         overlayState.reconnectStartedAt = nil
         directoryTracker.cancelProbe()
         terminal.acceptsShellInput = false
@@ -166,19 +166,25 @@ extension SSHTerminalSession {
         )
         queuedCommandAfterConnect = nil
         terminal.acceptsShellInput = true
-        applyConnectionRoute(info.route)
+        sessionSnapshot = nil
         markConnected(wasReconnecting: false)
     }
 
     func applyConnectionSnapshot(_ snapshot: AirTTYSessionSnapshot) {
         let wasReconnecting = isAutoReconnecting
-        let phaseChanged = connectionLifecycle?.phase != snapshot.state.phase
-        connectionLifecycle = snapshot.state
-        if phaseChanged { onConnectionPhaseChange?() }
-        if let route = snapshot.route { applyConnectionRoute(route) }
+        let previousPhase = connectionLifecycle?.phase
+        let previousLink = meshRouteKind
+        sessionSnapshot = snapshot
+        if previousPhase != snapshot.state.phase { onConnectionPhaseChange?() }
+        if status == .connected, previousLink != meshRouteKind {
+            terminal.syncPtyWindowSizeIfNeeded(force: true)
+            terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
+        }
         switch snapshot.state.phase {
         case .connecting:
-            if status == .connected { beginReconnectStatus() }
+            // The event store initializes an early route with .connecting. The
+            // attachment alone is not a prior .connected lifecycle event.
+            if previousPhase == .connected { beginReconnectStatus() }
         case .reconnecting:
             beginReconnectStatus()
         case .connected:
@@ -186,21 +192,6 @@ extension SSHTerminalSession {
         case .failed, .closed:
             // waitExit is authoritative for the reason, and buffered output still needs to render.
             break
-        }
-    }
-
-    private func applyConnectionRoute(_ route: AirTTYRoute) {
-        guard route != connectionRoute else { return }
-        connectionRoute = route
-        latencyMilliseconds = route.hasKnownRTT ? route.rttMs : nil
-        let previousLink = meshRouteKind
-        meshRouteKind = switch route.kind {
-        case .lan, .meshDirect, .meshRelay: route.kind
-        default: nil
-        }
-        if status == .connected, previousLink != meshRouteKind {
-            terminal.syncPtyWindowSizeIfNeeded(force: true)
-            terminal.performSurfaceActivationRefresh(forceFullRedraw: false)
         }
     }
 
@@ -230,7 +221,7 @@ extension SSHTerminalSession {
 
     func beginDaemonRestart() {
         pendingShellStartup = nil
-        connectionLifecycle = nil
+        sessionSnapshot = nil
         overlayState.reconnectStartedAt = nil
         status = .daemonRestarting
         if connectionDriver.attached?.ptySessionID == nil { terminal.acceptsShellInput = false }
@@ -318,15 +309,13 @@ extension SSHTerminalSession {
         if !tabState.oscPromptDirectory.isEmpty { tabState.oscPromptDirectory = "" }
         activeCommand = ""
         pendingMultilinePaste = nil
-        connectionRoute = nil
+        sessionSnapshot = nil
         overlayState.reconnectStartedAt = nil
         terminal.acceptsShellInput = false
         terminal.inProcessCallbacks = nil
         terminal.cancelPendingResizeWork()
         terminal.resetSyncedPtyDimensions()
-        meshRouteKind = nil
         if !isDemo {
-            latencyMilliseconds = nil
             connectionError = error.map { error in
                 if let failure = error as? AirTTYConnError { return failure }
                 return AirTTYConnError(code: .internal, message: error.localizedDescription, retryable: false)
@@ -351,10 +340,6 @@ extension SSHTerminalSession {
         guard isDemo, !previewShown else { return }
         previewShown = true
         hasStarted = true; status = .preview
-        if server.peerNodeID != nil && meshRouteKind == nil {
-            meshRouteKind = .meshDirect
-        }
-        latencyMilliseconds = isPeerDirect ? 5 : (server.peerNodeID != nil ? 12 : 18)
         if directoryTracker.oscPromptDirectory.isEmpty {
             setOSCPromptDirectory("~")
         }

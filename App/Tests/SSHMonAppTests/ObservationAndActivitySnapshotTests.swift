@@ -114,7 +114,7 @@ final class ObservationAndActivitySnapshotTests: XCTestCase {
         // Viewport scrollback, text selection, and RTT updates must NOT invalidate TerminalTabChip observers.
         session.terminal.viewportChanged?(24, true)
         session.terminal.selectionDidChange?(true)
-        session.setSimulatedLatencyForTesting(37)
+        session.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: 37, observedAt: .now), state: .connected)
         XCTAssertEqual(session.historyOffset, 24)
         XCTAssertTrue(session.hasNewOutput)
         XCTAssertTrue(session.canCopy)

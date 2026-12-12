@@ -298,18 +298,6 @@ final class MeshDaemonController {
         return status.peers.first { $0.node.id == trimmed && nodeRelation($0.node) != .exactSelf }
     }
 
-    static func linkBadgeText(for peer: MeshPeerRuntimeStatus) -> String {
-        let lang = AppLanguageStore.shared
-        if peer.keyConflict { return lang.tr("公钥变更已阻断") }
-        if peer.node.pendingApproval { return lang.tr("待审批隔离") }
-        guard peer.node.online else { return lang.tr("离线") }
-        switch peer.route?.kind {
-        case .lan, .meshDirect: return lang.trFormat("已直连 · %lld ms", max(1, peer.route?.rttMs ?? 0))
-        case .meshRelay: return lang.trFormat("中继连通 · %lld ms", max(1, peer.route?.rttMs ?? 0))
-        default: return lang.tr("未激活")
-        }
-    }
-
     // MARK: - Lifecycle
 
     func startObservingDaemonLink(

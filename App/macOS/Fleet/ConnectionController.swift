@@ -121,10 +121,10 @@ final class ConnectionController {
                         passwordStates?.continuation.yield(state)
                         await self.portForwards.refresh(service: service, for: server.id)
                     },
-                    onRoute: { [weak model] route in
+                    onSessionSnapshot: { [weak model] session in
                         await MainActor.run {
                             guard let model, model.connectionGeneration == generation else { return }
-                            model.liveRTTMillis = route.hasKnownRTT ? route.rttMs : nil
+                            model.monitorSession = session
                         }
                     },
                     onSnapshot: { [weak model] snapshot in

@@ -143,16 +143,14 @@ extension SSHTerminalSession {
     }
 
     var latencyMilliseconds: Int? {
-        get { tabState.latencyMilliseconds }
-        set { if tabState.latencyMilliseconds != newValue { tabState.latencyMilliseconds = newValue } }
+        guard let route = connectionRoute, route.hasKnownRTT else { return nil }
+        return route.rttMs
     }
 
     var meshRouteKind: AirTTYRouteKind? {
-        get { tabState.meshRouteKind }
-        set {
-            if tabState.meshRouteKind != newValue {
-                tabState.meshRouteKind = newValue
-            }
+        switch connectionRoute?.kind {
+        case .lan, .meshDirect, .meshRelay: connectionRoute?.kind
+        default: nil
         }
     }
 
@@ -171,18 +169,18 @@ extension SSHTerminalSession {
 
     var isPeerDirect: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
 
-    var connectionModeLabel: String {
-        if let connectionRoute { return connectionRoute.displayName(languageCode: AppLanguageStore.shared.resolvedLanguageCode) }
-        if server.peerNodeID != nil {
-            return meshRouteKind == .meshRelay ? "加密中继" : "加密直连"
+    var routeSource: AirTTYRouteBadgeSource {
+        switch status {
+        case .idle:
+            return .host(sessions: [], isMesh: false, peerRoute: nil)
+        case .failed, .ended:
+            return .session(.init(state: .closed()))
+        case .connecting, .connected, .daemonRestarting, .preview:
+            return .session(sessionSnapshot)
         }
-        if server.jumpChannelID != nil || storedJumpHost != nil {
-            return "跳板 SSH"
-        }
-        return "SSH 直连"
     }
 
-    var isRelayFallback: Bool { server.peerNodeID != nil && meshRouteKind == .meshRelay }
+    var isRelayFallback: Bool { connectionRoute?.kind == .meshRelay }
 
     var statusText: String {
         switch status {
@@ -190,20 +188,17 @@ extension SSHTerminalSession {
         case .preview: return "DEMO · 仅预览"
         case .connecting: return isAutoReconnecting ? "正在重新连接" : "正在连接"
         case .daemonRestarting: return "连接服务重启中…"
-        case .connected: return isPeerDirect ? "直连终端" : "SSH"
+        case .connected: return "已连接"
         case .ended: return "会话已结束"
         case .failed: return "连接失败"
         }
     }
 
     var userLabel: String {
-        if isPeerDirect { return "组网直连" }
+        if isPeerDirect { return AppLanguageStore.shared.tr("组网节点") }
         return server.username.isEmpty ? (isDemo ? "deploy" : "SSH 配置") : cleanLabel(server.username)
     }
 
     var tabServerTitle: String { cleanLabel(server.displayName) }
     var tabActivityState: TabActivityState { tabState.activityState }
-
-    func setSimulatedLatencyForTesting(_ ms: Int?) { latencyMilliseconds = ms }
-    func setSimulatedMeshRouteKindForTesting(_ kind: AirTTYRouteKind?) { meshRouteKind = kind }
 }

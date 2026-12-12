@@ -205,10 +205,11 @@ struct SSHJumpRouteVectorDiagram: View {
         let lang = AppLanguageStore.shared
         Group {
             switch probeState {
-            case .reachable(let ms, _, _):
-                let clamped = max(1, ms)
+            case .reachable(nil, _, _):
+                Text("可达").foregroundStyle(MonitorColor.mint)
+            case .reachable(let ms?, _, _):
                 HStack(spacing: 3.5) {
-                    Text(verbatim: "\(clamped) ms").foregroundStyle(Self.latencyColor(clamped))
+                    Text(verbatim: "\(ms) ms").foregroundStyle(Self.latencyColor(ms))
                     Text(verbatim: "·").foregroundStyle(SettingsPalette.tertiaryText.opacity(0.6))
                     Text(verbatim: "SSH").foregroundStyle(SettingsPalette.tertiaryText)
                 }

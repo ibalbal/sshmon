@@ -311,15 +311,15 @@ struct FleetDashboardView: View {
     private func hostRowCell(_ host: HostSnapshot) -> some View {
         let health = fleetStore.hostHealth(host)
         let existingServer = fleetStore.localServers.first(where: { $0.id == host.hostID })
-        let tierMeta = FleetNodeTierResolver.resolve(host: host, server: existingServer, peers: authStore.daemonStatus.peers)
-        let baseEndpoint = conciseEndpoint(for: host)
-        let endpoint = tierMeta.rttLabel.map { "\(baseEndpoint) · \($0)" } ?? baseEndpoint
-
+        let peer = model.fleetPeer(for: host.hostID)
+        let endpoint = conciseEndpoint(for: host)
         let scoreResult = orchestrationStore.nodeScoresByHostID[host.hostID]
         return FleetHostRow(
             host: host, health: health, endpointLabel: endpoint,
             capabilityBadge: capabilityBadge(for: host, existingServer: existingServer),
-            nodeTier: tierMeta.tier, isThisMac: tierMeta.isThisMac, dispatchScore: scoreResult,
+            routeSource: model.routeSource(for: host.hostID, peer: peer),
+            isThisMac: FleetDeviceIdentity.isMacNode(osType: peer?.node.osType ?? "", name: host.name),
+            dispatchScore: scoreResult,
             onOpenDetail: { model.dashboardPath.append(host.hostID) },
             onQuickTerminal: { openTerminalOrConfigure(host) },
             onInspectScore: scoreResult.map { res in
@@ -376,18 +376,10 @@ struct FleetDashboardView: View {
 
     private func conciseEndpoint(for host: HostSnapshot) -> String {
         if let srv = fleetStore.localServers.first(where: { $0.id == host.hostID }) {
-            if srv.isPeerSelfHost { return "组网直连" }
-            if srv.usesPeerHostSSH {
-                let livePeer = authStore.daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node
-                if livePeer?.allowHostPTY == true { return "组网直连" }
-                return String(localized: "本机 SSH（经组网）")
-            }
+            if srv.isPeerSelfHost || srv.usesPeerHostSSH { return String(localized: "Mesh 节点") }
             if !srv.host.isEmpty { return srv.host }
         }
-        if let peer = authStore.daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
-            if !peer.node.allowHostPTY && peer.node.canUseHostSSH { return String(localized: "本机 SSH（经组网）") }
-            return "组网直连"
-        }
+        if model.fleetPeer(for: host.hostID) != nil { return String(localized: "Mesh 节点") }
         if let rx = host.receiveBytesPerSecond, !fleetStore.isHostOffline(host) {
             return "↓\(MobileFormat.rate(rx, compact: true))"
         }

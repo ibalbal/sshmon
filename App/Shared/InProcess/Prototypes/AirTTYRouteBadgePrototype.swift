@@ -102,7 +102,7 @@ struct AirTTYRouteBadgePrototype: View {
             case .sidebar: sidebarScene
             case .fleet: listScene(
                 [.lan, .meshDirect, .jump, .inactive], header: "Devices and saved hosts",
-                detail: "3 routes available", icon: "server.rack"
+                detail: fleetDetail, icon: "server.rack"
             )
             case .mesh: listScene(
                 [.lan, .meshDirect, .meshRelay, .disconnected], header: "Devices on your Mesh",
@@ -114,6 +114,14 @@ struct AirTTYRouteBadgePrototype: View {
         }
         .foregroundStyle(.primary)
         .background(windowFill)
+    }
+
+    private var fleetDetail: String? {
+        #if os(macOS)
+        "3 routes available"
+        #else
+        nil
+        #endif
     }
 
     private var stateScene: some View {
@@ -227,16 +235,18 @@ struct AirTTYRouteBadgePrototype: View {
     }
 
     private func listScene(
-        _ devices: [AirTTYRouteBadgeFixture], header: String, detail: String, icon: String
+        _ devices: [AirTTYRouteBadgeFixture], header: String, detail: String?, icon: String
     ) -> some View {
         page {
             VStack(alignment: .leading, spacing: 4) {
                 Label(header, systemImage: icon)
                     .airttyConnectionPromptFont(.headline, weight: .semibold)
                     .accessibilityAddTraits(.isHeader)
-                Text(detail)
-                    .airttyConnectionPromptFont(.caption)
-                    .foregroundStyle(.secondary)
+                if let detail {
+                    Text(detail)
+                        .airttyConnectionPromptFont(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             listPanel {
                 ForEach(devices) { device in

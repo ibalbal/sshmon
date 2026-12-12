@@ -278,16 +278,22 @@ struct TerminalStageView: View {
                 Text(cleanLabel(server.displayName))
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(primaryText)
-                Text(target.isDemo
-                     ? "演示终端不会连接服务器"
-                     : (target.isPeerDirect ? "加密直连通道就绪" : (server.username.isEmpty ? server.host : "\(server.username)@\(server.host)")))
-                    .font(.system(size: 12))
-                    .foregroundStyle(secondary)
+                Group {
+                    if target.isDemo {
+                        Text("演示终端不会连接服务器")
+                    } else if target.isPeerDirect {
+                        Text("组网节点")
+                    } else {
+                        Text(verbatim: server.username.isEmpty ? server.host : "\(server.username)@\(server.host)")
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(secondary)
             }
             Button {
                 connectPane(target)
             } label: {
-                Text(target.isDemo ? "预览终端" : (target.isPeerDirect ? "打开直连终端" : "连接 SSH"))
+                Text(target.isDemo ? "预览终端" : (target.isPeerDirect ? "启动终端" : "连接 SSH"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(SettingsPalette.onAccent)
                     .padding(.horizontal, 10)

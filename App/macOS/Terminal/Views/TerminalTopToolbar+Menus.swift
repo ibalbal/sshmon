@@ -10,6 +10,11 @@ struct TerminalTopToolbarConnectionSlot: View {
     let connect: () -> Void
 
     var body: some View {
+        // The recovery banner already owns elapsed time, queued input and reconnectNow.
+        if !session.isAutoReconnecting && session.status != .daemonRestarting {
+            RouteBadgeView(source: session.routeSource, destination: session.tabServerTitle)
+                .fixedSize()
+        }
         if !session.isDemo && session.tabState.status != .connected && session.tabState.status != .preview {
             TerminalConnectionActionButton(
                 session: session,

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Floating Liquid Glass terminal session pill bar with live Direct/Relay link badges,
+/// Floating Liquid Glass terminal session pill bar with the live route summary,
 /// AI CLI approval indicators, SFTP / Port-Forward / Snapshot quick actions, and iPad 2-up Split controls.
 struct TerminalTopStrip: View {
     @Environment(TerminalStore.self) private var terminalStore
@@ -293,7 +293,7 @@ struct TerminalTopStrip: View {
             "\(activeSession.currentCols)×\(activeSession.currentRows)",
             "\(Int(activeSession.fontSize.rounded()))pt"
         ]
-        if let link = activeSession.linkDisplayBadge {
+        if let link = activeSession.routeSummary {
             parts.append(link)
         }
         if activeSession.isResumedPersistentPTY {
@@ -306,6 +306,7 @@ struct TerminalTopStrip: View {
 private struct SessionTabItem: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var session: MobileTerminalSessionController
     let isSelected: Bool
@@ -351,16 +352,10 @@ private struct SessionTabItem: View {
                         .padding(.vertical, 1.5)
                         .background(MobilePalette.amber.opacity(0.22), in: Capsule())
                         .foregroundStyle(MobilePalette.amber)
-                } else if let linkBadge = session.linkDisplayBadge, isSelected {
-                    Text(linkBadge)
-                        .font(MobileType.monoMicro)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            (session.activeLinkType == "direct" ? MobilePalette.pulse : MobilePalette.amber).opacity(0.18),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(session.activeLinkType == "direct" ? MobilePalette.pulse : MobilePalette.amber)
+                } else if isSelected, horizontalSizeClass == .regular, let route = session.routeSummary {
+                    Text(route)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.primary)
                 }
             }
             .padding(.horizontal, 12)
@@ -382,6 +377,7 @@ private struct SessionTabItem: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityValue(Text(verbatim: session.routeSummary ?? ""))
         .motionAware(MobileMotion.springSnappy, value: isSelected)
         .contextMenu {
             Button(action: onRename) {

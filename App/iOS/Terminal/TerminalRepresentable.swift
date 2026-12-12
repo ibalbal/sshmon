@@ -29,6 +29,9 @@ struct MobileTerminalRepresentable: UIViewRepresentable {
         let container = TerminalHostContainerView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         session.terminalView.applyAppearance(isDark: colorScheme == .dark)
         container.attach(session.terminalView)
+        #if DEBUG
+        if DebugLaunchOptions.isRouteSnapshot { return container }
+        #endif
         if isFocusedSession {
             let tv = session.terminalView
             DispatchQueue.main.async {

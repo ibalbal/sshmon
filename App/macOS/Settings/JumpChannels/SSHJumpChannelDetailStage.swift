@@ -249,13 +249,14 @@ struct SSHJumpChannelDetailStage: View {
     @ViewBuilder
     private var heroMetricReadout: some View {
         switch probeState {
-        case .reachable(let ms, _, _):
-            let clamped = max(1, ms)
+        case .reachable(nil, _, _):
+            Text("可达").foregroundStyle(MonitorColor.mint)
+        case .reachable(let ms?, _, _):
             HStack(alignment: .firstTextBaseline, spacing: 2.5) {
-                Text("\(clamped)")
+                Text("\(ms)")
                     .font(.system(size: 28, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(SSHJumpRouteVectorDiagram.latencyColor(clamped))
+                    .foregroundStyle(SSHJumpRouteVectorDiagram.latencyColor(ms))
                 Text("ms")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(SettingsPalette.tertiaryText)

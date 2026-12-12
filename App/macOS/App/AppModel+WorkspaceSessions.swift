@@ -398,14 +398,14 @@ extension AppModel {
         let outcome = await meshController.performDirectUpgrade(nodeID: nodeID)
         let updatedPeer = meshController.peer(for: nodeID)
         let resolvedRTT: Int? = outcome.rttMillis ?? {
-            guard let ms = updatedPeer?.route?.rttMs, ms > 0 else { return nil }
+            guard let ms = updatedPeer?.route?.rttMs, ms >= 0 else { return nil }
             return Int(ms)
         }()
         if outcome.isDirect || updatedPeer?.route?.kind == .lan || updatedPeer?.route?.kind == .meshDirect {
             return (true, resolvedRTT, nil)
         }
         let reason = outcome.message.map { AppLanguageStore.shared.tr($0) }
-            ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
+            ?? AppLanguageStore.shared.tr(updatedPeer?.route?.kind == .meshRelay ? "当前网络暂不支持直连，已保持稳定中继" : "已断开")
         return (false, resolvedRTT, reason)
     }
 }

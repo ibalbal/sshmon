@@ -21,6 +21,10 @@ final class SSHSFTPSession: Identifiable {
     @ObservationIgnored let useSavedCredentials: () -> Bool
 
     var status: Status = .idle
+    var sessionSnapshot: AirTTYSessionSnapshot?
+    @ObservationIgnored var routeObserver: Task<Void, Never>?
+
+    deinit { routeObserver?.cancel() }
     var currentPath: String = "/"
     var entries: [SFTPDirectoryEntry] = []
     var isLoadingDirectory = false

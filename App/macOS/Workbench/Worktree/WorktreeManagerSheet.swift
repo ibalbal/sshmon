@@ -25,11 +25,9 @@ struct WorktreeManagerSheet: View {
                 serverID: nil,
                 name: "This Mac",
                 subtitle: "本地节点",
-                tier: .local,
                 isLocal: true,
                 isOnline: true,
                 cpuPercent: nil,
-                rttMillis: 0,
                 sessions: []
             )
         ]

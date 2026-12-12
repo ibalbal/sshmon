@@ -46,16 +46,6 @@ struct SSHLightningStatusIndicator: View {
         }
     }
 
-    private func latencyTint(for ms: Int) -> Color {
-        if ms < 50 {
-            return mint
-        }
-        if ms <= 150 {
-            return warmAmber
-        }
-        return Color(red: 0.95, green: 0.37, blue: 0.37)
-    }
-
     private var connectedEndpointLabel: String {
         if session.isPeerDirect {
             return cleanLabel(session.server.displayName)
@@ -76,28 +66,14 @@ struct SSHLightningStatusIndicator: View {
                 .shadow(color: isAbnormal ? Color.red.opacity(shouldBlinkAlert && blinking ? 0.1 : 0.55) : .clear, radius: 2.5)
 
             if tabState.status == .connected || tabState.status == .preview {
-                let ms = tabState.latencyMilliseconds
-                Text(ms.map { "\(min($0, 9999)) ms" } ?? "-- ms")
-                    .monospacedDigit()
-                    .fontWeight(.medium)
-                    .foregroundStyle(ms.map { latencyTint(for: $0) } ?? secondary.opacity(0.75))
-                    .lineLimit(1)
-                    .frame(width: 44, alignment: .trailing)
-                    .help(ms.map { AppLanguageStore.shared.trFormat("终端实时往返延迟：%lld ms", $0) } ?? AppLanguageStore.shared.tr("不可用"))
-
-                Text("·")
-                    .foregroundStyle(secondary.opacity(0.55))
-
-                linkModeText
-                    .fontWeight(.medium)
-                    .foregroundStyle(
-                        session.isRelayFallback
-                            ? warmAmber
-                            : primaryText.opacity(0.88)
-                    )
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .help(connectedEndpointLabel)
+                if let summary = session.routeSource.summary(languageCode: AppLanguageStore.shared.resolvedLanguageCode) {
+                    Text(verbatim: summary)
+                        .monospacedDigit()
+                        .fontWeight(.medium)
+                        .foregroundStyle(session.isRelayFallback ? warmAmber : primaryText.opacity(0.88))
+                        .lineLimit(1)
+                        .help(connectedEndpointLabel)
+                }
 
                 if !tabState.remoteDirectory.isEmpty {
                     Text("·")
@@ -124,10 +100,6 @@ struct SSHLightningStatusIndicator: View {
         .onAppear { syncBlink() }
         .onChange(of: shouldBlinkAlert) { _, _ in syncBlink() }
         .onChange(of: tabState.status) { _, _ in syncBlink() }
-    }
-
-    private var linkModeText: some View {
-        Text(session.localizedLinkModeText)
     }
 
     private func syncBlink() {

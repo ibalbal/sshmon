@@ -17,9 +17,9 @@ struct MobileTerminalWorkspaceView: View {
             if let srv = fleetStore.localServers.first(where: { $0.id == id }) {
                 let sub: String
                 if srv.isPeerSelfHost {
-                    sub = "组网直连"
+                    sub = String(localized: "Mesh 节点")
                 } else if srv.usesPeerHostSSH {
-                    sub = String(localized: "\(srv.username) · 本机 SSH（经组网）")
+                    sub = FleetStore.hostSSHSubtitle(user: srv.username, peerLabel: srv.displayName)
                 } else {
                     sub = "\(srv.username)@\(srv.host):\(srv.port)"
                 }

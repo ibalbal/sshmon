@@ -161,15 +161,6 @@ struct WorkbenchLinkButtonStyle: ButtonStyle {
 // MARK: - Unified Link-Tier Palette
 
 enum WorkbenchTierPalette {
-    static func tint(for tier: WorkbenchNodeTier) -> Color {
-        switch tier {
-        case .local: return SettingsPalette.tierLocalIndigo
-        case .tier1SSH: return MonitorColor.secondary
-        case .tier2SMLD: return SettingsPalette.tier2Teal
-        case .tier3Mesh: return MonitorColor.mint
-        }
-    }
-
     static func tint(forRawTier raw: String) -> Color {
         let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if HandoffSuggestionEvaluator.isTier3Node(tier: normalized) { return MonitorColor.mint }

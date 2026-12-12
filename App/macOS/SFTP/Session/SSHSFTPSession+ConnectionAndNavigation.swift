@@ -92,7 +92,7 @@ extension SSHSFTPSession {
         streamDenial = nil
         status = .connecting
         errorMessage = ""
-        statusMessage = isPeerDirect ? "正在建立组网直连 SFTP 通道…" : "正在建立 SFTP 通道…"
+        statusMessage = "正在建立 SFTP 通道…"
 
         connectTask = Task { [weak self] in
             guard let self else { return }
@@ -124,6 +124,13 @@ extension SSHSFTPSession {
                 guard self.generation == currentGen else { connectedClient.close(); return }
                 self.client = connectedClient
                 self.observeEnd(of: connectedClient)
+                let sessionID = handle.sessionID
+                self.routeObserver = Task { [weak self] in
+                    for await snapshot in await service.events.session(sessionID) {
+                        guard !Task.isCancelled, let self, self.generation == currentGen else { return }
+                        self.sessionSnapshot = snapshot
+                    }
+                }
                 let detectedHome = try await connectedClient.realPath(".")
                 guard !Task.isCancelled, self.generation == currentGen else { return }
                 self.homeDirectory = SFTPPath.normalize(detectedHome)
@@ -235,6 +242,9 @@ extension SSHSFTPSession {
         connectTask?.cancel(); connectTask = nil
         directoryTask?.cancel(); directoryTask = nil
         endObserver?.cancel(); endObserver = nil
+        routeObserver?.cancel()
+        routeObserver = nil
+        sessionSnapshot = nil
         client?.close(); client = nil
         activeTestingExternalSyncTransport?.close(); activeTestingExternalSyncTransport = nil
         isLoadingDirectory = false

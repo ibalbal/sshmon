@@ -172,7 +172,6 @@ extension MeshNetworkView {
         let pinging = mesh.pingingNodeIDs.contains(node.id)
         let upgrading = mesh.upgradingNodeIDs.contains(node.id)
         let deleting = mesh.deletingNodeIDs.contains(node.id)
-        let upgradeFeedback = peerUpgradeFeedback[node.id]
         let alreadyAddedSelf = model.servers.contains { $0.peerNodeID == node.id && $0.isPeerSelfHost }
         let alreadyAddedHostSSH = model.servers.contains { $0.peerNodeID == node.id && $0.usesPeerHostSSH }
         // Zero-SSHD peer-self entries need monitoring or PTY; HOST_SSH-only peers get an SSH entry instead.
@@ -188,7 +187,7 @@ extension MeshNetworkView {
             node.canActAsSubnetEntry ? (!node.lanSubnets.isEmpty ? lang.trFormat("内网 %@", node.lanSubnets[0]) : lang.tr("内网入口")) : nil
         ].compactMap { $0 }.joined(separator: " · ")
 
-        let cleanLinkText = MeshDaemonController.linkBadgeText(for: peer)
+        let routeSource = model.routeSource(for: peer)
         let fpPart = node.keyFingerprint.isEmpty ? "" : " · \(node.keyFingerprint)"
 
         return HStack(spacing: 12) {
@@ -203,22 +202,14 @@ extension MeshNetworkView {
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
 
-                    if case .succeeded(let rtt) = upgradeFeedback {
-                        let rttPart = rtt.map { " · \($0) ms" } ?? ""
-                        Text("✓ 已切换直连\(rttPart)")
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(MonitorColor.mint)
-                            .fixedSize()
-                    } else {
-                        Text(cleanLinkText)
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(peer.keyConflict ? MonitorColor.coral : ((peer.route?.kind == .meshRelay || node.pendingApproval) ? MonitorColor.copper : MonitorColor.secondary))
-                            .fixedSize()
-                    }
+                    RouteBadgeView(source: routeSource, destination: cleanLabel(node.displayName))
+                        .layoutPriority(1)
                 }
 
-                if case .fallback(let notice) = upgradeFeedback {
-                    Text(notice).font(.system(size: 11)).foregroundStyle(MonitorColor.secondary).lineLimit(1)
+                if peer.keyConflict || node.pendingApproval {
+                    Text(peer.keyConflict ? "公钥变更已阻断" : "待审批隔离")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(peer.keyConflict ? MonitorColor.coral : MonitorColor.copper)
                 } else {
                     Text("\(osLabel(node.osType)) · \(ownerText)\(caps.isEmpty ? "" : " · \(caps)")\(fpPart)")
                         .font(.system(size: 11))
@@ -256,8 +247,8 @@ extension MeshNetworkView {
                             .buttonStyle(SettingsNeutralButtonStyle(compact: true))
                     }
                     peerLocalForwardMenu(node)
-                    if node.online && (peer.route?.kind == .meshRelay || upgrading) {
-                        Button { triggerPeerDirectUpgrade(nodeID: node.id) } label: {
+                    if node.online && (routeSource.route?.kind == .meshRelay || upgrading) {
+                        Button { Task { await mesh.upgradePeerDirect(nodeID: node.id) } } label: {
                             HStack(spacing: 4) {
                                 if upgrading { ProgressView().controlSize(.mini).scaleEffect(0.7) }
                                 Text(upgrading ? "正在升级协议…" : "升级直连")
@@ -291,7 +282,7 @@ extension MeshNetworkView {
             .fixedSize()
         }
         .padding(.horizontal, 14)
-        .frame(height: 60)
+        .frame(minHeight: 60)
         .background(isHovered ? SettingsPalette.hover : .clear)
         .onHover { hoveredPeerID = $0 ? node.id : (hoveredPeerID == node.id ? nil : hoveredPeerID) }
     }

@@ -23,17 +23,17 @@ final class WorkbenchWave2RedesignTests: XCTestCase {
 
         let localNode = WorkbenchNodeItem(
             id: localID, serverID: nil, name: "This Mac", subtitle: "mac.local",
-            tier: .local, isLocal: true, isOnline: true, cpuPercent: nil, rttMillis: 0,
+            isLocal: true, isOnline: true, cpuPercent: nil,
             sessions: [idleLocal, workingLocal]
         )
         let prodNode = WorkbenchNodeItem(
             id: prodID, serverID: prodID, name: "prod-web-01", subtitle: "203.0.113.10",
-            tier: .tier3Mesh, isLocal: false, isOnline: true, cpuPercent: 18, rttMillis: 12,
+            isLocal: false, isOnline: true, cpuPercent: 18,
             sessions: [completedProd, waitingProd], username: "ops", isPeerDirect: true
         )
         let dbNode = WorkbenchNodeItem(
             id: dbID, serverID: dbID, name: "mysql-01", subtitle: "203.0.113.20",
-            tier: .tier1SSH, isLocal: false, isOnline: false, cpuPercent: nil, rttMillis: nil,
+            isLocal: false, isOnline: false, cpuPercent: nil,
             sessions: [offlineDB], username: "dba"
         )
 

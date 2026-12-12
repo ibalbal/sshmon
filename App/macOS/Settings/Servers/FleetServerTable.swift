@@ -13,7 +13,7 @@ struct FleetServerTableHeader: View {
     var body: some View {
         HStack(spacing: FleetServerTable.spacing) {
             Text("主机").frame(maxWidth: .infinity, alignment: .leading)
-            Text("连接状态").frame(width: FleetServerTable.statusWidth, alignment: .leading)
+            Text("监控状态").frame(width: FleetServerTable.statusWidth, alignment: .leading)
             Text("CPU").frame(width: FleetServerTable.cpuWidth, alignment: .trailing)
             Text("内存").frame(width: FleetServerTable.memoryWidth, alignment: .trailing)
             Text("操作").frame(width: FleetServerTable.actionsWidth, alignment: .trailing)

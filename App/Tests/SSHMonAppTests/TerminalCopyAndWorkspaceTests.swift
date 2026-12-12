@@ -384,7 +384,7 @@ final class TerminalCopyAndWorkspaceTests: XCTestCase {
             server: server,
             isDemo: false
         )
-        session.setSimulatedMeshRouteKindForTesting(.meshRelay)
+        session.sessionSnapshot = .init(route: .init(kind: .meshRelay, observedAt: .now), state: .connected)
         session.onOpenSFTP = {}
         session.useInMemoryClipboardForTesting()
         session.terminal.frame = NSRect(x: 0, y: 0, width: 720, height: 360)

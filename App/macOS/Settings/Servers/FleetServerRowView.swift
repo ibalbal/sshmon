@@ -12,16 +12,18 @@ struct FleetServerRowView: View {
     let onRequestDelete: () -> Void
 
     @State private var hovered = false
-    @State private var upgradePhase: SSHTerminalSession.DirectUpgradePhase = .idle
-    @State private var upgradeToken = UUID()
-    @State private var upgradeTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isPeerSelf: Bool { server.isPeerSelfHost && server.peerNodeID != nil }
     private var boundMeshPeer: MeshPeerRuntimeStatus? { server.peerNodeID.flatMap { model.meshController.peer(for: $0) } }
+    private var routeSource: AirTTYRouteBadgeSource { model.routeSource(for: server) }
+    private var upgrading: Bool {
+        guard let id = server.peerNodeID else { return false }
+        return model.meshController.upgradingNodeIDs.contains(id)
+    }
     private var canOfferDirectUpgrade: Bool {
         guard !model.isUpdatingServers, !model.isShuttingDown, let peer = boundMeshPeer else { return false }
-        return peer.node.online && peer.route?.kind == .meshRelay
+        return peer.node.online && routeSource.route?.kind == .meshRelay
     }
     private var starred: Bool { model.dockPreferences.favorites.contains(server.id) }
     private var demoProfile: DemoServerProfile? {
@@ -42,11 +44,6 @@ struct FleetServerRowView: View {
     private var memPercent: Double? { state.snapshot?.memory?.usedPercent ?? demoProfile?.memory }
     private var cpuWarn: Bool { (cpuPercent ?? 0) >= model.services.options.cpuThreshold || state.alertMessage.contains("CPU") }
     private var memWarn: Bool { (memPercent ?? 0) >= model.services.options.memoryThreshold || state.alertMessage.contains("内存") }
-    private var isFallbackSubtitleActive: Bool {
-        if case .fallback = upgradePhase { return true }
-        return false
-    }
-
     private var statusDotColor: Color {
         if anomalyPillText != nil || state.connecting { return MonitorColor.copper }
         return online ? MonitorColor.mint.opacity(0.88) : SettingsPalette.tertiaryText.opacity(0.45)
@@ -64,31 +61,13 @@ struct FleetServerRowView: View {
     }
 
     private var secondaryMetaLine: String {
-        if case .fallback(let reason) = upgradePhase { return reason }
         let lang = AppLanguageStore.shared
         let base: String
         if isPeerSelf {
-            if let peer = boundMeshPeer, peer.node.online {
-                let rttMs = peer.route?.rttMs ?? 0
-                let rttPart = rttMs > 0 ? " · \(rttMs) ms" : ""
-                switch peer.route?.kind {
-                case .lan, .meshDirect: base = lang.tr("组网直连 · 免 SSHD") + rttPart
-                case .meshRelay: base = lang.tr("组网中继 · 免 SSHD") + rttPart
-                default: base = lang.tr("组网节点 · 免 SSHD")
-                }
-            } else {
-                base = lang.tr("组网节点 · 免 SSHD")
-            }
+            return lang.tr("组网节点 · 免 SSHD")
         } else if server.usesPeerHostSSH {
-            let userPrefix = server.username.isEmpty ? "" : "\(server.username) · "
-            let portSuffix = server.port == 22 ? "" : ":\(String(server.port))"
-            let baseHostSSH = "\(userPrefix)\(lang.tr("本机 SSH 隧道"))\(portSuffix)"
-            guard let peer = boundMeshPeer, peer.node.online else { return baseHostSSH }
-            let rttMs = peer.route?.rttMs ?? 0
-            let rttPart = rttMs > 0 ? " · \(rttMs) ms" : ""
-            if peer.route?.kind == .lan || peer.route?.kind == .meshDirect { return "\(baseHostSSH) · \(lang.tr("已直连"))\(rttPart)" }
-            if peer.route?.kind == .meshRelay { return "\(baseHostSSH) · \(lang.tr("中继"))\(rttPart)" }
-            return baseHostSSH
+            let suffix = server.port == 22 ? "" : ":\(server.port)"
+            return [server.username, lang.tr("本机 SSH") + suffix].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if let demo = demoProfile {
             base = demo.endpoint.replacingOccurrences(of: ":22", with: "")
         } else if server.username.isEmpty {
@@ -98,22 +77,10 @@ struct FleetServerRowView: View {
             base = "\(server.username)@\(server.host)\(portSuffix)"
         }
 
-        if let jump = model.jumpChannel(for: server) {
-            return "\(base) · " + lang.trFormat("经%@", cleanLabel(jump.displayName))
-        } else if server.jumpChannelID != nil {
+        if server.jumpChannelID != nil, model.jumpChannel(for: server) == nil {
             return "\(base) · " + lang.tr("跳板缺失")
-        } else if !isPeerSelf, let peerID = server.peerNodeID {
-            let peer = boundMeshPeer
-            let peerName = cleanLabel(peer?.node.displayName ?? peerID)
-            if let peer, peer.node.online {
-                switch peer.route?.kind {
-                case .lan, .meshDirect: return "\(base) · " + lang.trFormat("经%@（已直连）", peerName)
-                case .meshRelay: return "\(base) · " + lang.trFormat("经%@（中继）", peerName)
-                default: return "\(base) · " + lang.trFormat("经%@", peerName)
-                }
-            }
-            return "\(base) · " + lang.trFormat("经%@", peerName)
-        } else if server.usesSSHConfig && server.host != "demo.invalid" {
+        }
+        if server.usesSSHConfig && server.host != "demo.invalid" {
             return "\(base) · " + lang.tr("SSH 配置")
         }
         return base
@@ -121,8 +88,8 @@ struct FleetServerRowView: View {
 
     var body: some View {
         HStack(spacing: FleetServerTable.spacing) {
-            Button(action: onEdit) {
-                HStack(spacing: FleetServerTable.spacing) {
+            VStack(alignment: .leading, spacing: 2) {
+                Button(action: onEdit) {
                     HStack(spacing: 10) {
                         ZStack(alignment: .bottomTrailing) {
                             Image(systemName: nodeSymbolName)
@@ -157,21 +124,24 @@ struct FleetServerRowView: View {
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .foregroundStyle(MonitorColor.secondary)
                                 .lineLimit(1)
-                                .truncationMode(isFallbackSubtitleActive ? .tail : .middle)
+                                .truncationMode(.middle)
                                 .help(Text(verbatim: secondaryMetaLine))
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    connectionStatus
-                    metric("CPU", value: cpuPercent, warning: cpuWarn, width: FleetServerTable.cpuWidth)
-                    metric("内存", value: memPercent, warning: memWarn, width: FleetServerTable.memoryWidth)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityHint(Text("编辑服务器配置…"))
+                if routeSource.state != .hidden {
+                    RouteBadgeView(source: routeSource, destination: cleanLabel(server.displayName))
+                        .padding(.leading, 38)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityHint(Text("编辑服务器配置…"))
-
+            .padding(.vertical, 6)
+            connectionStatus
+            metric("CPU", value: cpuPercent, warning: cpuWarn, width: FleetServerTable.cpuWidth)
+            metric("内存", value: memPercent, warning: memWarn, width: FleetServerTable.memoryWidth)
             inlineActionCluster
         }
         .padding(.horizontal, FleetServerTable.sidePadding)
@@ -179,21 +149,13 @@ struct FleetServerRowView: View {
         .background(hovered ? SettingsPalette.hover : .clear)
         .onHover { hovered = $0 }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
-        .onChange(of: boundMeshPeer?.route?.kind) { _, nextLink in
-            if nextLink == .lan || nextLink == .meshDirect, case .fallback = upgradePhase { resetRowUpgradeState() }
-        }
-        .onDisappear { upgradeToken = UUID(); upgradeTask?.cancel(); upgradeTask = nil }
         .contextMenu { rowContextMenu }
     }
 
     private var connectionStatus: some View {
         let lang = AppLanguageStore.shared
-        let label: String
-        switch upgradePhase {
-        case .upgrading: label = lang.tr("正在升级协议…")
-        case .succeeded(let ms): label = ms.map { "\(lang.tr("已直连")) · \($0) ms" } ?? lang.tr("已直连")
-        default: label = anomalyPillText ?? lang.tr(state.connecting ? "连接中…" : (online ? "监控中" : "未连接"))
-        }
+        let label = upgrading ? lang.tr("正在升级协议…")
+            : anomalyPillText ?? lang.tr(state.connecting ? "连接中…" : (online ? "监控中" : "未监控"))
         return HStack(spacing: 5) {
             Circle().fill(statusDotColor).frame(width: 6, height: 6).accessibilityHidden(true)
             Text(verbatim: label)
@@ -214,40 +176,6 @@ struct FleetServerRowView: View {
             .frame(width: width, alignment: .trailing)
             .accessibilityLabel(Text(label))
             .accessibilityValue(Text(verbatim: display))
-    }
-
-    private func resetRowUpgradeState() {
-        upgradeToken = UUID(); upgradeTask?.cancel(); upgradeTask = nil
-        if upgradePhase != .idle { upgradePhase = .idle }
-    }
-
-    private func triggerRowDirectUpgrade() {
-        if case .upgrading = upgradePhase { return }
-        guard let peerID = server.peerNodeID else { return }
-        upgradeTask?.cancel()
-        let token = UUID(); upgradeToken = token
-        upgradePhase = .upgrading
-        let startedAt = ContinuousClock.now
-
-        upgradeTask = Task { @MainActor in
-            let outcome = await model.performPeerDirectUpgrade(nodeID: peerID)
-            guard !Task.isCancelled, upgradeToken == token else { return }
-            let elapsed = ContinuousClock.now - startedAt
-            if elapsed < .milliseconds(400) { try? await Task.sleep(for: .milliseconds(400) - elapsed) }
-            guard !Task.isCancelled, upgradeToken == token else { return }
-
-            if outcome.isDirect {
-                upgradePhase = .succeeded(rttMillis: outcome.rttMillis)
-                try? await Task.sleep(for: .milliseconds(2_200))
-                guard !Task.isCancelled, upgradeToken == token else { return }
-                upgradePhase = .idle
-            } else {
-                upgradePhase = .fallback(outcome.fallbackReason ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继"))
-                try? await Task.sleep(for: .milliseconds(4_500))
-                guard !Task.isCancelled, upgradeToken == token else { return }
-                upgradePhase = .idle
-            }
-        }
     }
 
     private var inlineActionCluster: some View {
@@ -289,10 +217,11 @@ struct FleetServerRowView: View {
             _ = model.openPrimaryWorkbenchWindow(selecting: server.id, focus: true)
         }.disabled(model.isUpdatingServers || model.isShuttingDown)
         Button("打开 SFTP 文件管理") { model.openSFTP(for: server.id) }.disabled(model.isUpdatingServers || model.isShuttingDown)
-        if upgradePhase == .upgrading {
-            Button("正在升级协议…") {}.disabled(true)
-        } else if canOfferDirectUpgrade {
-            Button("升级直连") { triggerRowDirectUpgrade() }
+        if (canOfferDirectUpgrade || upgrading), let peerID = server.peerNodeID {
+            Button(upgrading ? "正在升级协议…" : "升级直连") {
+                Task { _ = await model.performPeerDirectUpgrade(nodeID: peerID) }
+            }
+            .disabled(upgrading)
         }
         Button(starred ? "取消侧边栏置顶" : "置顶到侧边栏") {
             model.updateDockPreferences { if starred { $0.favorites.remove(server.id) } else { $0.favorites.insert(server.id) } }

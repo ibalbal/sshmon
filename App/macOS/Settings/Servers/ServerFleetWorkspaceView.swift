@@ -166,9 +166,9 @@ struct ServerFleetWorkspaceView: View {
 
             HStack(spacing: 12) {
                 SettingsUnderlineTab(title: "全部 \(model.servers.count)", active: fleetFilter == .all) { fleetFilter = .all }
-                SettingsUnderlineTab(title: "运行中 \(onlineCount)", active: fleetFilter == .online) { fleetFilter = .online }
+                SettingsUnderlineTab(title: "监控中 \(onlineCount)", active: fleetFilter == .online) { fleetFilter = .online }
                 SettingsUnderlineTab(title: "异常 \(attentionCount)", active: fleetFilter == .attention) { fleetFilter = .attention }
-                SettingsUnderlineTab(title: "未连接 \(offlineCount)", active: fleetFilter == .offline) { fleetFilter = .offline }
+                SettingsUnderlineTab(title: "未监控 \(offlineCount)", active: fleetFilter == .offline) { fleetFilter = .offline }
                 Spacer(minLength: 4)
             }
         }

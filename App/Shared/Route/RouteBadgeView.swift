@@ -2,7 +2,7 @@ import SSHMonCore
 import SwiftUI
 
 /// `observing` with no route is an active session awaiting its first route event.
-enum AirTTYRouteBadgeState: Equatable {
+enum AirTTYRouteBadgeState: Equatable, Sendable {
     case hidden
     case observing
     case disconnected
@@ -20,6 +20,7 @@ struct RouteBadgeView: View {
     let state: AirTTYRouteBadgeState
     var detailContext = AirTTYRouteBadgeDetailContext()
     var reconnect: (() -> Void)? = nil
+    var reconnectingSince: Date? = nil
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -38,17 +39,17 @@ struct RouteBadgeView: View {
             if let route {
                 observedBadge(route)
             } else {
-                status(copy.text("等待路由", "Waiting for route"), symbol: "questionmark.circle")
+                status(AirTTYRouteL10n.waitingForRoute(languageCode: locale.identifier), symbol: "questionmark.circle")
             }
         case .disconnected:
-            status(copy.text("已断开", "Disconnected"), symbol: "wifi.slash")
+            status(AirTTYRouteL10n.disconnected(languageCode: locale.identifier), symbol: "wifi.slash")
         case let .reconnecting(waitedSeconds):
             reconnecting(waitedSeconds)
         }
     }
 
     private func observedBadge(_ route: AirTTYRoute) -> some View {
-        let badge = Button {
+        Button {
             showsDetails = true
         } label: {
             Group {
@@ -75,19 +76,10 @@ struct RouteBadgeView: View {
         .focused($isBadgeFocused)
         .onHover { isHovering = $0 }
         .accessibilityLabel(Text(verbatim: copy.routeAccessibility(route)))
-        .accessibilityHint(Text(verbatim: copy.text("打开路由详情", "Opens route details")))
+        .accessibilityHint(Text(verbatim: AirTTYRouteL10n.text(
+            zhHans: "打开路由详情", en: "Opens route details", languageCode: locale.identifier
+        )))
         .airttyRouteBadgePresentation(isPresented: $showsDetails, route: route, context: detailContext)
-
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                badge
-                if route.bypassTUN { bypassLabel }
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                badge
-                if route.bypassTUN { bypassLabel }
-            }
-        }
     }
 
     private var stroke: Color {
@@ -115,11 +107,20 @@ struct RouteBadgeView: View {
 
     private func routeName(_ route: AirTTYRoute) -> some View {
         Label {
-            Text(verbatim: route.displayName(languageCode: locale.identifier))
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 4) {
+                Text(verbatim: route.displayName(languageCode: locale.identifier))
+                    .fixedSize(horizontal: false, vertical: true)
+                if route.bypassTUN {
+                    Image(systemName: "arrow.right.to.line.compact")
+                        .imageScale(.small)
+                        .accessibilityHidden(true)
+                }
+            }
         } icon: {
             Image(systemName: route.symbolName)
         }
+        .labelStyle(.titleAndIcon)
+        .foregroundStyle(.primary)
         .airttyConnectionPromptFont(.caption, weight: .semibold)
     }
 
@@ -132,11 +133,6 @@ struct RouteBadgeView: View {
         }
     }
 
-    private var bypassLabel: some View {
-        status(copy.text("已绕过代理", "Proxy bypassed"), symbol: "arrow.right.to.line.compact")
-            .accessibilityHidden(true)
-    }
-
     private func status(_ title: String, symbol: String) -> some View {
         Label {
             Text(verbatim: title)
@@ -144,22 +140,35 @@ struct RouteBadgeView: View {
         } icon: {
             Image(systemName: symbol)
         }
+        .labelStyle(.titleAndIcon)
+        .foregroundStyle(.primary)
         .airttyConnectionPromptFont(.caption, weight: .medium)
     }
 
     private func reconnecting(_ waitedSeconds: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
-                status(copy.text("正在重新连接…", "Reconnecting…"), symbol: "arrow.clockwise")
-                Text(verbatim: copy.waitingTime(waitedSeconds))
-                    .airttyConnectionPromptFont(.caption, design: .monospaced)
-                    .monospacedDigit()
-                    .accessibilityLabel(Text(verbatim: copy.spokenWaitingTime(waitedSeconds)))
+                status(AirTTYRouteL10n.reconnecting(languageCode: locale.identifier), symbol: "arrow.clockwise")
+                Group {
+                    if let reconnectingSince {
+                        HStack(spacing: 4) {
+                            Text(verbatim: copy.waiting)
+                            Text(reconnectingSince, style: .timer)
+                        }
+                    } else {
+                        Text(verbatim: copy.waitingTime(waitedSeconds))
+                            .accessibilityLabel(Text(verbatim: copy.spokenWaitingTime(waitedSeconds)))
+                    }
+                }
+                .airttyConnectionPromptFont(.caption, design: .monospaced)
+                .monospacedDigit()
             }
             .accessibilityElement(children: .combine)
             if let reconnect {
                 Button(action: reconnect) {
-                    Text(verbatim: copy.text("立即重连", "Reconnect Now"))
+                    Text(verbatim: AirTTYRouteL10n.text(
+                        zhHans: "立即重连", en: "Reconnect Now", languageCode: locale.identifier
+                    ))
                         .airttyConnectionPromptFont(.caption, weight: .semibold)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(minWidth: AirTTYRouteBadgeMetrics.target, minHeight: AirTTYRouteBadgeMetrics.target)
@@ -180,58 +189,68 @@ enum AirTTYRouteBadgeMetrics {
 }
 
 private struct AirTTYRouteBadgeCopy {
-    var locale: Locale
+    let locale: Locale
 
-    func text(_ zh: String, _ en: String) -> String {
-        locale.language.languageCode?.identifier == "zh" ? zh : en
+    private var speechLocale: Locale {
+        Locale(identifier: AirTTYRouteL10n.text(zhHans: "zh-Hans", en: "en", languageCode: locale.identifier))
+    }
+
+    var proxyBypassed: String {
+        AirTTYRouteL10n.text(zhHans: "已绕过代理", en: "Proxy bypassed", languageCode: locale.identifier)
     }
 
     func milliseconds(_ value: Int) -> String {
         "\(value.formatted(.number.locale(locale)))\u{00A0}ms"
     }
 
+    var waiting: String {
+        AirTTYRouteL10n.text(zhHans: "已等待", en: "Waiting", languageCode: locale.identifier)
+    }
+
     func waitingTime(_ seconds: Int) -> String {
         let duration = Duration.seconds(max(0, seconds))
         let pattern: Duration.TimeFormatStyle.Pattern = seconds >= 3_600 ? .hourMinuteSecond : .minuteSecond
         let clock = duration.formatted(.time(pattern: pattern).locale(locale))
-        return text("已等待 \(clock)", "Waiting \(clock)")
+        return "\(waiting) \(clock)"
     }
 
     func spokenWaitingTime(_ seconds: Int) -> String {
         let duration = Duration.seconds(max(0, seconds)).formatted(
-            .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(locale)
+            .units(allowed: [.hours, .minutes, .seconds], width: .wide).locale(speechLocale)
         )
-        return text("已等待 \(duration)", "Waiting \(duration)")
+        return "\(waiting) \(duration)"
     }
 
     func routeAccessibility(_ route: AirTTYRoute) -> String {
         let name = route.displayName(languageCode: locale.identifier)
         guard route.kind != .local else { return name }
         let latency = if route.hasKnownRTT {
-            text("延迟 \(route.rttMs) 毫秒", "Latency \(route.rttMs) milliseconds")
+            AirTTYRouteL10n.text(
+                zhHans: "延迟 \(route.rttMs) 毫秒", en: "Latency \(route.rttMs) milliseconds", languageCode: locale.identifier
+            )
         } else {
-            text("延迟未知", "Latency unknown")
+            AirTTYRouteL10n.text(zhHans: "延迟未知", en: "Latency unknown", languageCode: locale.identifier)
         }
         var parts = [name, latency]
         if route.bypassTUN {
-            parts.append(text("已绕过代理", "Proxy bypassed"))
+            parts.append(proxyBypassed)
         }
-        return parts.joined(separator: text("，", ", "))
+        return parts.joined(separator: AirTTYRouteL10n.text(zhHans: "，", en: ", ", languageCode: locale.identifier))
     }
 
     func latencyDetail(_ route: AirTTYRoute) -> String {
-        switch route.rttMs {
-        case _ where route.kind == .local:
-            text("不适用", "Not applicable")
-        case ..<0:
-            text("尚未测量", "Awaiting measurement")
-        case ..<50:
-            text("\(milliseconds(route.rttMs)) · 低", "\(milliseconds(route.rttMs)) · Low")
-        case ..<150:
-            text("\(milliseconds(route.rttMs)) · 中等", "\(milliseconds(route.rttMs)) · Moderate")
-        default:
-            text("\(milliseconds(route.rttMs)) · 高", "\(milliseconds(route.rttMs)) · High")
+        guard route.kind != .local else {
+            return AirTTYRouteL10n.text(zhHans: "不适用", en: "Not applicable", languageCode: locale.identifier)
         }
+        guard route.hasKnownRTT else {
+            return AirTTYRouteL10n.text(zhHans: "尚未测量", en: "Awaiting measurement", languageCode: locale.identifier)
+        }
+        let level = switch route.rttMs {
+        case ..<50: AirTTYRouteL10n.text(zhHans: "低", en: "Low", languageCode: locale.identifier)
+        case ..<150: AirTTYRouteL10n.text(zhHans: "中等", en: "Moderate", languageCode: locale.identifier)
+        default: AirTTYRouteL10n.text(zhHans: "高", en: "High", languageCode: locale.identifier)
+        }
+        return "\(milliseconds(route.rttMs)) · \(level)"
     }
 }
 
@@ -271,7 +290,7 @@ struct AirTTYRouteBadgeDetailView: View {
         #else
         VStack(alignment: .leading, spacing: 0) {
             Button(action: { dismiss() }) {
-                Text(verbatim: copy.text("关闭", "Close"))
+                Text(verbatim: AirTTYRouteL10n.text(zhHans: "关闭", en: "Close", languageCode: locale.identifier))
                     .airttyConnectionPromptFont(.body, weight: .semibold)
                     .frame(minWidth: AirTTYRouteBadgeMetrics.target, minHeight: AirTTYRouteBadgeMetrics.target)
             }
@@ -288,7 +307,7 @@ struct AirTTYRouteBadgeDetailView: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label {
-                Text(verbatim: copy.text("路由详情", "Route Details"))
+                Text(verbatim: AirTTYRouteL10n.text(zhHans: "路由详情", en: "Route Details", languageCode: locale.identifier))
             } icon: {
                 Image(systemName: route.symbolName)
                     .accessibilityHidden(true)
@@ -297,7 +316,7 @@ struct AirTTYRouteBadgeDetailView: View {
             .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: 8) {
-                fieldTitle(copy.text("路由链", "Route path"))
+                fieldTitle(AirTTYRouteL10n.text(zhHans: "路由链", en: "Route path", languageCode: locale.identifier))
                 Text(verbatim: route.displayName(languageCode: locale.identifier))
                     .airttyConnectionPromptFont(.body, weight: .semibold)
                 let hops = routeHops
@@ -316,20 +335,40 @@ struct AirTTYRouteBadgeDetailView: View {
             }
             Divider()
             pairedFields {
-                field(copy.text("引擎", "Engine"), route.engine?.displayName(languageCode: locale.identifier))
-                field(copy.text("网卡", "Network interface"), route.interface)
+                field(
+                    AirTTYRouteL10n.text(zhHans: "引擎", en: "Engine", languageCode: locale.identifier),
+                    route.engine?.displayName(languageCode: locale.identifier)
+                )
+                field(
+                    AirTTYRouteL10n.text(zhHans: "网卡", en: "Network interface", languageCode: locale.identifier),
+                    route.interface
+                )
             }
             pairedFields {
-                field(copy.text("往返延迟", "Round-trip latency"), copy.latencyDetail(route))
+                field(
+                    AirTTYRouteL10n.text(zhHans: "往返延迟", en: "Round-trip latency", languageCode: locale.identifier),
+                    copy.latencyDetail(route)
+                )
                 if route.bypassTUN {
-                    field(copy.text("代理", "Proxy"), copy.text("已绕过代理", "Proxy bypassed"))
+                    field(
+                        AirTTYRouteL10n.text(zhHans: "代理", en: "Proxy", languageCode: locale.identifier),
+                        copy.proxyBypassed
+                    )
                 }
             }
             if let service = route.peerServiceDisplayName(languageCode: locale.identifier) {
-                field(copy.text("服务", "Service"), service)
+                field(
+                    AirTTYRouteL10n.text(zhHans: "服务", en: "Service", languageCode: locale.identifier),
+                    service
+                )
             }
-            Divider()
-            field(copy.text("选择原因", "Why this route"), context.reason)
+            if let reason = context.reason, !reason.isEmpty {
+                Divider()
+                field(
+                    AirTTYRouteL10n.text(zhHans: "选择原因", en: "Why this route", languageCode: locale.identifier),
+                    reason
+                )
+            }
         }
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -345,9 +384,9 @@ struct AirTTYRouteBadgeDetailView: View {
 
     private var routeHops: [String] {
         guard route.kind != .local else { return [] }
-        return [context.source ?? copy.text("此设备", "This device")]
+        return [context.source ?? AirTTYRouteL10n.text(zhHans: "此设备", en: "This device", languageCode: locale.identifier)]
             + (route.via ?? [])
-            + [context.destination ?? copy.text("目标主机", "Destination")]
+            + [context.destination ?? AirTTYRouteL10n.text(zhHans: "目标主机", en: "Destination", languageCode: locale.identifier)]
     }
 
     private func fieldTitle(_ title: String) -> some View {
@@ -358,7 +397,7 @@ struct AirTTYRouteBadgeDetailView: View {
     private func field(_ title: String, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             fieldTitle(title)
-            Text(verbatim: value ?? copy.text("未报告", "Not reported"))
+            Text(verbatim: value ?? AirTTYRouteL10n.text(zhHans: "未报告", en: "Not reported", languageCode: locale.identifier))
                 .airttyConnectionPromptFont(.body)
                 .fixedSize(horizontal: false, vertical: true)
         }

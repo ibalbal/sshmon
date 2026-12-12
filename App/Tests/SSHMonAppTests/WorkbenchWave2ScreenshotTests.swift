@@ -50,7 +50,6 @@ final class WorkbenchWave2ScreenshotTests: XCTestCase {
         let prodSession = try XCTUnwrap(model.createAdditionalTerminalSession(for: servers[0].id))
         prodSession.showPreview()
         prodSession.tabState.remoteDirectory = "/srv/airtty-api"
-        prodSession.tabState.latencyMilliseconds = 12
         prodSession.tabState.activeCommand = ""
         prodSession.tabState.activityState = .idlePrompt
 

@@ -5,7 +5,13 @@ import SSHMonShared
 
 #if DEBUG
 @MainActor
-private struct DebugLaunchOptions {
+struct DebugLaunchOptions {
+    static let isRouteSnapshot: Bool = {
+        let options = parse()
+        guard options.isDemo, let screen = options.screen else { return false }
+        return ["terminal", "terminal-split", "fleet", "nodes"].contains(screen)
+    }()
+
     let isDemo: Bool
     let screen: String?
     let appearance: MobileAppearanceMode?
@@ -134,20 +140,23 @@ struct SSHMonIOSApp: App {
             switch opts.screen {
             case "inbox", "alerts":
                 demoModel.selectedTab = .inbox
-            case "fleet", "nodes":
-                demoModel.selectedTab = .nodes
-                demoModel.dashboardPath = []
             case "detail":
                 demoModel.selectedTab = .nodes
                 demoModel.dashboardPath = [FleetStore.demoIDs[0]]
-            case "terminal", "terminal-split":
-                demoModel.selectedTab = .terminal
+            case "terminal", "terminal-split", "fleet", "nodes":
                 let s1 = MobileTerminalSessionController.makePreviewSession(
-                    title: "prod-01", transport: .meshPeer, phase: .connected, cols: 80, rows: 24,
+                    title: "prod-01", subtitle: "node-preview",
+                    target: .init(serverID: FleetStore.demoIDs[0].uuidString, peerNodeID: "node-preview", peerService: .peer),
+                    route: .init(kind: .lan, engine: .netd, rttMs: 4, bypassTUN: true,
+                                 interface: "en0", peerService: .peer, observedAt: .now),
+                    phase: .connected, cols: 80, rows: 24,
                     sampleOutput: DebugLaunchOptions.sampleTerminalANSI
                 )
                 let s2 = MobileTerminalSessionController.makePreviewSession(
-                    title: "mysql-01", phase: .connected, cols: 80, rows: 24,
+                    title: "mysql-01", subtitle: "dba@mysql-01:22",
+                    target: .init(serverID: FleetStore.demoIDs[1].uuidString, host: "10.0.0.11", port: 22, username: "dba"),
+                    route: .init(kind: .direct, engine: .sshcore, rttMs: 24, observedAt: .now),
+                    phase: .connected, cols: 80, rows: 24,
                     sampleOutput: "\u{001B}[32mdba@mysql-01\u{001B}[0m:~$ SHOW PROCESSLIST;\r\n+----+------+-----------+------+---------+------+\r\n| Id | User | Host      | db   | Command | Time |\r\n+----+------+-----------+------+---------+------+\r\n| 42 | app  | 10.0.0.10 | prod | Query   |    0 |\r\n+----+------+-----------+------+---------+------+\r\n"
                 )
                 let s3 = MobileTerminalSessionController.makePreviewSession(
@@ -160,7 +169,13 @@ struct SSHMonIOSApp: App {
                     demoModel.terminalStore.splitMode = .sideBySideTerminals
                     demoModel.terminalStore.isBroadcastInputEnabled = true
                 }
-                demoModel.terminalStore.isPresentingWorkspace = true
+                if opts.screen == "fleet" || opts.screen == "nodes" {
+                    demoModel.selectedTab = .nodes
+                    demoModel.dashboardPath = []
+                } else {
+                    demoModel.selectedTab = .terminal
+                    demoModel.terminalStore.isPresentingWorkspace = true
+                }
             case "settings":
                 demoModel.selectedTab = .settings
             default:
@@ -187,9 +202,16 @@ struct SSHMonIOSApp: App {
                 orchestrationStore: model.orchestrationStore
             )
             .task {
+                #if DEBUG
+                if DebugLaunchOptions.isRouteSnapshot { return }
+                #endif
                 do {
                     let client = try MobileBridgeClient.connectionClient()
                     AirTTYConnectionPresentation.shared.observe(client)
+                    #if DEBUG
+                    if debugOptions.isDemo || debugOptions.screen != nil { return }
+                    #endif
+                    await model.authStore.observePeerRoutes(client.events)
                 } catch {
                     AirTTYConnectionPresentation.shared.serviceUnavailable()
                     NSLog("AirTTY connection presentation failed to start: %@", error.localizedDescription)
@@ -223,6 +245,9 @@ struct SSHMonIOSApp: App {
             #endif
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
+            #if DEBUG
+            if DebugLaunchOptions.isRouteSnapshot { return }
+            #endif
             model.setSceneActive(newPhase == .active)
             if newPhase == .background {
                 MobileLifecycleCoordinator.shared.notifyEnvironment(.sleep)

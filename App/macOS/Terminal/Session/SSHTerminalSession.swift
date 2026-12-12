@@ -10,20 +10,6 @@ import SSHMonSSHMac
 @MainActor
 @Observable
 final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
-    enum DirectUpgradePhase: Equatable, Sendable {
-        case idle
-        case upgrading
-        case succeeded(rttMillis: Int?)
-        case fallback(String)
-    }
-
-    enum LinkDisplayKind: Equatable, Sendable {
-        case meshDirect
-        case meshRelay
-        case jumpSSH
-        case directSSH
-    }
-
     let id: UUID
     let instanceNumber: Int
     var splitPaneSlot: Int = 0
@@ -35,8 +21,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     let overlayState = ViewportOverlayState()
     let tabState = TerminalTabState()
 
-    var connectionRoute: AirTTYRoute?
-    var connectionLifecycle: AirTTYSessionState?
+    var sessionSnapshot: AirTTYSessionSnapshot?
+    var connectionRoute: AirTTYRoute? { sessionSnapshot?.route }
+    var connectionLifecycle: AirTTYSessionState? { sessionSnapshot?.state }
     var connectionError: AirTTYConnError?
     var queuedInputBytes = 0
     var streamDenial: AirTTYConnError?
@@ -210,10 +197,6 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         canvasState = CanvasViewState(hasStarted: false, colorTheme: initialTheme, metalRendererEnabled: initialMetal)
         fontFamily = initialFontFamily
         tabState.status = .idle
-        if isDemo, server.peerNodeID != nil {
-            tabState.meshRouteKind = .meshDirect
-            tabState.latencyMilliseconds = server.isPeerSelfHost ? 5 : 12
-        }
         terminal = SSHShellView(frame: NSRect(x: 0, y: 0, width: 680, height: 350))
         terminal.processDelegate = self
         terminal.acceptsShellInput = false

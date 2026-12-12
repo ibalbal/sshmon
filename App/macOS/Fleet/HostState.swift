@@ -10,12 +10,17 @@ final class HostState {
     let telemetry: HostTelemetry
     let isDemo: Bool
     var streamDenial: AirTTYConnError?
-    var liveRTTMillis: Int? = nil {
+    var monitorSession: AirTTYSessionSnapshot? {
         didSet {
-            if liveRTTMillis != oldValue {
+            if monitorSession != oldValue {
                 bumpLegacyEpochIfNeeded()
             }
         }
+    }
+
+    var liveRTTMillis: Int? {
+        guard let route = monitorSession?.route, route.hasKnownRTT else { return nil }
+        return route.rttMs
     }
 
     @ObservationIgnored var availableServers: (() -> [ServerDefinition])?
@@ -231,7 +236,7 @@ final class HostState {
         connecting = true
         isMonitoring = false
         streamDenial = nil
-        liveRTTMillis = nil
+        monitorSession = nil
         if hostKeyChanged { hostKeyChanged = false }
         connectionMessage = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "正在连接组网节点" : "正在连接 SSH"
         diagnostic = ""
@@ -250,7 +255,7 @@ final class HostState {
         if lastChecked != nextChecked { lastChecked = nextChecked }
         if connecting { connecting = false }
         if !isMonitoring { isMonitoring = true }
-        let liveLabel = ConnectionController.usesPeerMetricsMonitoring(for: server) ? "组网直连 · 实时" : "SSH · 实时"
+        let liveLabel = "监控中"
         if connectionMessage != liveLabel { connectionMessage = liveLabel }
         let currentNetwork = value.networks.first(where: { $0.name == networkName })
         let hasActiveNonVirtual = value.networks.contains {
@@ -307,7 +312,7 @@ final class HostState {
     func finishConnection() {
         connecting = false
         isMonitoring = false
-        liveRTTMillis = nil
+        monitorSession = nil
         connectionStateDidChange?(server.id)
     }
 
@@ -331,7 +336,7 @@ final class HostState {
     }
 
     func resetMetrics() {
-        snapshot = nil; lastChecked = nil; liveRTTMillis = nil
+        snapshot = nil; lastChecked = nil; monitorSession = nil
         if hostKeyChanged { hostKeyChanged = false }
         storedHistory = []; lastHistoryRefresh = nil; alertMessage = ""
         networkName = nil; userSelectedNetwork = false; diskID = nil; volumeID = nil; temperatureID = nil

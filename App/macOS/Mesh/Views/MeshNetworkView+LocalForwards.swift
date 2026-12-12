@@ -113,11 +113,7 @@ extension MeshNetworkView {
 
     private func localForwardRow(_ fwd: MeshLocalForwardStatus) -> some View {
         let peerName = mesh.peer(for: fwd.peerNodeId).map { cleanLabel($0.node.displayName) } ?? shortNodeID(fwd.peerNodeId)
-        let linkTitle = switch fwd.route?.kind {
-        case .lan, .meshDirect: "直连"
-        case .meshRelay: "中继"
-        default: "就绪"
-        }
+        let source = model.routeSource(peerID: fwd.peerNodeId, peerRoute: fwd.route)
         return HStack(spacing: 12) {
             Circle()
                 .fill(fwd.lastError.isEmpty ? MonitorColor.mint : MonitorColor.copper)
@@ -129,12 +125,7 @@ extension MeshNetworkView {
                         .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
-                    Text(linkTitle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(MonitorColor.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(SettingsPalette.subtleFill, in: Capsule())
+                    RouteBadgeView(source: source, destination: peerName)
                 }
                 if !fwd.lastError.isEmpty {
                     Text(cleanLabel(fwd.lastError))

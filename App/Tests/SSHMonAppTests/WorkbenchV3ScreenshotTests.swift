@@ -42,7 +42,6 @@ final class WorkbenchV3ScreenshotTests: XCTestCase {
         let standaloneRemote = try XCTUnwrap(model.createAdditionalTerminalSession(for: servers[0].id))
         standaloneRemote.showPreview()
         standaloneRemote.tabState.remoteDirectory = "/srv/airtty-api"
-        standaloneRemote.tabState.latencyMilliseconds = 12
         standaloneRemote.tabState.activeCommand = "tail -f access.log"
         standaloneRemote.tabState.activityState = .runningCommand
         standaloneRemote.terminal.feed(text: "\r\n\u{1b}[32m2026-12-08 13:42:08\u{1b}[0m GET /v1/health 200 1.8ms\r\n")

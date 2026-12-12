@@ -10,9 +10,8 @@ struct HostDetailOperationsCard: View {
     let liveMetrics: LinuxMetricsSnapshot?
     let isLiveStreaming: Bool
     let liveStreamStatus: String
-    /// Transport of the resolved connection target; `nil` when no SSH target is configured.
-    let transport: MobileChannelTransport?
-    var canStreamMetrics: Bool? = nil
+    let hasConnectionTarget: Bool
+    let canStreamMetrics: Bool
     var configurationError: String? = nil
     let isDemoMode: Bool
     let onStartStream: () -> Void
@@ -23,20 +22,10 @@ struct HostDetailOperationsCard: View {
     @State private var workloadTab: HostWorkloadsBentoCard.WorkloadTab = .containers
     @State private var workloadsExpanded: Bool = false
 
-    private var hasConnectionTarget: Bool {
-        transport != nil
-    }
-
-    private var hasMetricsTarget: Bool {
-        canStreamMetrics ?? hasConnectionTarget
-    }
-
     var body: some View {
         let sshStatusText: String = {
             if let configurationError { return configurationError }
-            if let transport {
-                return "\(transport.shortBadge) · 已就绪"
-            }
+            if hasConnectionTarget { return String(localized: "已就绪") }
             return "未配置 SSH 凭据"
         }()
         let sshStatusColor = configurationError != nil ? MobilePalette.coral
@@ -57,7 +46,7 @@ struct HostDetailOperationsCard: View {
                     liveMetrics: liveMetrics,
                     isLiveStreaming: isLiveStreaming,
                     liveStreamStatus: liveStreamStatus,
-                    hasConnectionTarget: hasMetricsTarget,
+                    hasConnectionTarget: canStreamMetrics,
                     isDemoMode: isDemoMode,
                     onStartStream: onStartStream,
                     onStopStream: onStopStream,

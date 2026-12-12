@@ -7,6 +7,14 @@ import SSHMonShared
 @Observable
 @MainActor
 public final class FleetStore {
+    /// Monitor and SFTP streams can outlive or run without a terminal.
+    struct ActiveStream {
+        let hostID: UUID?
+        let peerID: String?
+        var snapshot: AirTTYSessionSnapshot?
+    }
+    var activeStreams: [UUID: ActiveStream] = [:]
+
     public private(set) var cloudHosts: [HostSnapshot] = []
     public private(set) var localLiveSnapshots: [UUID: HostSnapshot] = [:]
     public private(set) var localServers: [ServerDefinition] = []
@@ -292,47 +300,13 @@ public final class FleetStore {
         return (online, attention, offline)
     }
 
-    public func hostMetadata(_ host: HostSnapshot, daemonStatus: MeshDaemonStatus) -> (endpoint: String, tag: String?) {
-        if let srv = localServers.first(where: { $0.id == host.hostID }) {
-            if srv.isPeerSelfHost {
-                let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
-                return ("直连（免 SSHD）\(rateText)", "直连")
-            }
-            if srv.jumpChannelID != nil { return ("\(srv.host):\(srv.port)", "跳板") }
-            if srv.usesPeerHostSSH {
-                let livePeer = daemonStatus.peers.first(where: { $0.node.id == srv.peerNodeID })?.node
-                if livePeer?.allowHostPTY == true {
-                    let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
-                    return ("直连（免 SSHD）\(rateText)", "直连")
-                }
-                let label = livePeer?.displayName
-                    ?? String((srv.peerNodeID ?? "").prefix(8))
-                return (String(localized: "\(label) · 本机 SSH"), String(localized: "本机 SSH"))
-            }
-            if srv.peerNodeID != nil { return ("\(srv.host) · 内网穿透", "组网") }
-            let rateText = host.receiveBytesPerSecond.map { " · ↓\(MobileFormat.rate($0, compact: true))" } ?? ""
-            return ("\(srv.host)\(rateText)", "SSH")
-        }
-        if let peer = daemonStatus.peers.first(where: { DeterministicNodeUUID.uuid(forNodeID: $0.node.id) == host.hostID }) {
-            if !peer.node.allowHostPTY && peer.node.canUseHostSSH {
-                return (String(localized: "本机 SSH（经组网）"), String(localized: "本机 SSH"))
-            }
-            return ("\(peer.route?.kind == .lan || peer.route?.kind == .meshDirect ? "直连" : "中转")（免 SSHD）", "组网")
-        }
-        if isHostOffline(host) { return ("信号中断 · \(MobileFormat.relativeAge(host.sampledAt))", "离线") }
-        if let rx = host.receiveBytesPerSecond {
-            return ("↓\(MobileFormat.rate(rx, compact: true))  ↑\(MobileFormat.rate(host.sendBytesPerSecond ?? 0, compact: true))", nil)
-        }
-        return ("云端聚合 · \(MobileFormat.shortTime(host.sampledAt))", nil)
-    }
-
     public func shareSummary(for host: HostSnapshot) -> String {
         var lines: [String] = ["SSH Mon · \(host.name)"]
         if let srv = localServers.first(where: { $0.id == host.hostID }) {
             if srv.isPeerSelfHost {
-                lines.append("连接方式：加密直连（免 SSHD）")
+                lines.append("设备：Mesh 节点")
             } else if srv.usesPeerHostSSH {
-                lines.append(String(localized: "连接方式：本机 SSH（经组网隧道）"))
+                lines.append(String(localized: "设备：Mesh 节点上的 SSH"))
             } else {
                 let userPrefix = srv.username.isEmpty ? "" : "\(srv.username)@"
                 let portSuffix = srv.port == 22 ? "" : " -p \(srv.port)"

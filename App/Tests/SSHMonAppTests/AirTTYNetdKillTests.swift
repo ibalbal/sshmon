@@ -75,16 +75,21 @@ final class AirTTYNetdKillTests: XCTestCase {
             loopbackTarget(ssh.server), size: ssh.currentPTYSize, for: ssh,
             requestContext: .init(source: .foreground, owner: ssh.id)
         )
-        try await waitForAirTTYTerminalState("both real sessions connected", timeout: airTTYRealProcessTestHangLimit) {
-            local.status == .connected && ssh.status == .connected
+        // PTY attachment can precede the route event from the session stream.
+        func verifyConnectedRoutes() async throws {
+            try await waitForAirTTYTerminalState("both sessions connected with routes", timeout: airTTYRealProcessTestHangLimit) {
+                local.status == .connected && ssh.status == .connected
+                    && local.connectionRoute != nil && ssh.connectionRoute != nil
+            }
+            XCTAssertEqual(local.connectionRoute?.kind, .local)
+            // The planner classifies loopback as LAN. The fixture is reached directly by sshcore.
+            XCTAssertEqual(ssh.connectionRoute?.kind, .lan)
+            XCTAssertEqual(ssh.connectionRoute?.engine, .sshcore)
         }
+        try await verifyConnectedRoutes()
         let localID = try XCTUnwrap(local.connectionDriver.attached?.ptySessionID)
         let sshID = try XCTUnwrap(ssh.connectionDriver.attached?.sessionID)
         XCTAssertNil(ssh.connectionDriver.attached?.ptySessionID)
-        XCTAssertEqual(local.connectionRoute?.kind, .local)
-        // The planner classifies loopback as LAN. The fixture is reached directly by sshcore.
-        XCTAssertEqual(ssh.connectionRoute?.kind, .lan)
-        XCTAssertEqual(ssh.connectionRoute?.engine, .sshcore)
         try await waitForLocalShell(in: local, daemonPID: oldPID)
         try await printLocalMarker("local-before-kill", in: local)
         try await sendSSHMarker("ssh-before", in: ssh)
@@ -98,6 +103,8 @@ final class AirTTYNetdKillTests: XCTestCase {
             local.status == .daemonRestarting && ssh.status == .daemonRestarting
         }
         XCTAssertFalse(ssh.terminal.acceptsShellInput)
+        XCTAssertNil(local.connectionRoute)
+        XCTAssertNil(ssh.connectionRoute)
         ssh.terminal.sendSessionBytes(Array("not-sent\r".utf8))
 
         let staleInput = Array("printf '%s%s\\n' 'stale-' 'local-input'\r".utf8)
@@ -110,9 +117,7 @@ final class AirTTYNetdKillTests: XCTestCase {
         try await waitForAirTTYTerminalState("observer relaunched isolated netd", timeout: airTTYRealProcessTestHangLimit) {
             daemon.status.running && daemon.status.pid != Int(oldPID)
         }
-        try await waitForAirTTYTerminalState("both replacement shells connected automatically", timeout: airTTYRealProcessTestHangLimit) {
-            local.status == .connected && ssh.status == .connected
-        }
+        try await verifyConnectedRoutes()
         let newEpoch = try await daemonEpoch(in: service, after: oldEpoch)
         let newPID = try XCTUnwrap(daemon.spawnedDaemon?.pid)
         XCTAssertEqual(daemon.status.pid, Int(newPID))

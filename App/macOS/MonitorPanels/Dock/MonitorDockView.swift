@@ -124,7 +124,7 @@ struct MonitorDockView: View {
                     LazyVStack(spacing: 3) {
                         ForEach(servers) { server in
                             if let state = model.states[server.id] {
-                                let row = DockServerRow(state: state, isMarkedStale: staleHostIDs.contains(server.id), selected: selectedID == server.id, selection: selection,
+                                let row = DockServerRow(state: state, route: model.routeSource(for: server), isMarkedStale: staleHostIDs.contains(server.id), selected: selectedID == server.id, selection: selection,
                                               favorite: model.dockPreferences.favorites.contains(server.id),
                                               terminalOpen: model.workspaceTerminalOpenHostIDs.contains(server.id) || session.terminalOpenHostIDs.contains(server.id),
                                               sftpOpen: model.workspaceSFTPOpenHostIDs.contains(server.id) || session.sftpOpenHostIDs.contains(server.id),

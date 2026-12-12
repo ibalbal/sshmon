@@ -221,7 +221,7 @@ struct TerminalSplitTreeView: View {
                             .foregroundStyle(secondary)
                         Text("连接到 " + cleanLabel(paneSession.server.displayName))
                             .font(.system(size: 12, weight: .medium))
-                        Button(paneSession.isDemo ? "预览分屏" : (paneSession.isPeerDirect ? "打开直连分屏" : "连接 SSH")) {
+                        Button(paneSession.isDemo ? "预览分屏" : (paneSession.isPeerDirect ? "启动终端" : "连接 SSH")) {
                             connectPane(paneSession)
                         }
                         .buttonStyle(.bordered)

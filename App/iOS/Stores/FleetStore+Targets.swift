@@ -6,7 +6,7 @@ import SSHMonShared
 extension FleetStore {
     public typealias ConnectionPurpose = MobilePeerConnectionPurpose
     public typealias ConnectionTarget = (
-        title: String, subtitle: String, transport: MobileChannelTransport, connectionTarget: AirTTYTarget
+        title: String, subtitle: String, connectionTarget: AirTTYTarget
     )
 
     public func resolveConnectionTarget(
@@ -32,7 +32,7 @@ extension FleetStore {
             return nil
         case .meshPeer:
             let target = AirTTYTarget(serverID: hostID.uuidString, peerNodeID: node.id, peerService: .peer)
-            return (title, "组网节点 · \(meshPeerLinkLabel(peer.route?.kind))", .meshPeer, target)
+            return (title, node.id, target)
         case .meshHostSSH:
             if let saved = savedHostSSHServer(forPeerNodeID: node.id) {
                 return buildTarget(from: saved, daemonStatus: daemonStatus, purpose: purpose)
@@ -43,7 +43,7 @@ extension FleetStore {
                 port: node.effectiveHostSSHPort, username: user, authMethod: "agent", timeoutSeconds: 20,
                 peerNodeID: node.id, peerService: .hostSSH
             )
-            return (title, Self.hostSSHSubtitle(user: user, peerLabel: title), .meshHostSSH, target)
+            return (title, Self.hostSSHSubtitle(user: user, peerLabel: title), target)
         }
     }
 
@@ -52,7 +52,7 @@ extension FleetStore {
     }
 
     static func hostSSHSubtitle(user: String, peerLabel: String) -> String {
-        String(localized: "\(user)@\(peerLabel)（本机 SSH 隧道）")
+        "\(user)@\(peerLabel)"
     }
 
     func requiredJumpChannel(for id: UUID?) throws(MobileBridgeError) -> SSHJumpChannel {
@@ -153,15 +153,13 @@ extension FleetStore {
                     serverID: server.id.uuidString, timeoutSeconds: server.connectionTimeoutSeconds,
                     peerNodeID: peerID, peerService: .peer
                 )
-                let subtitle = livePeer.map { "组网节点 · \(meshPeerLinkLabel($0.route?.kind))" }
-                    ?? "直连（免 SSHD）· \(peerID.prefix(8))"
-                return (server.displayName, subtitle, .meshPeer, target)
+                return (server.displayName, peerID, target)
             }
             do {
                 let port = livePeer?.node.effectiveHostSSHPort ?? MeshHostSSHPort.effective(server.port)
                 let target = try connectionTarget(for: server, hostSSHPort: port)
                 let label = livePeer?.node.displayName ?? server.displayName
-                return (server.displayName, Self.hostSSHSubtitle(user: target.username, peerLabel: label), .meshHostSSH, target)
+                return (server.displayName, Self.hostSSHSubtitle(user: target.username, peerLabel: label), target)
             } catch {
                 return nil
             }
@@ -169,13 +167,7 @@ extension FleetStore {
 
         do {
             let target = try connectionTarget(for: server)
-            if let jump = try configuredJumpChannel(for: server) {
-                return (server.displayName, "\(target.username)@\(server.host) (经 \(jump.displayName))", .jump, target)
-            }
-            if let peerID = target.peerNodeID {
-                return (server.displayName, "\(target.username)@\(server.host) (穿透 \(peerID.prefix(8)))", .meshSubnet, target)
-            }
-            return (server.displayName, "\(target.username)@\(server.host):\(server.port)", .direct, target)
+            return (server.displayName, "\(target.username)@\(server.host):\(server.port)", target)
         } catch {
             return nil
         }
@@ -250,13 +242,5 @@ extension FleetStore {
                 temperatureCelsius: 54, volumePercent: 58
             )
         }
-    }
-}
-
-private func meshPeerLinkLabel(_ kind: AirTTYRouteKind?) -> String {
-    switch kind {
-    case .lan, .meshDirect: "DIRECT"
-    case .meshRelay: "RELAY"
-    default: "DISCONNECTED"
     }
 }

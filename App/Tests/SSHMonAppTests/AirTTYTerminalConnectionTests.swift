@@ -14,9 +14,17 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         defer { session.stop() }
         session.start()
         let handle = try await nextAirTTYTestEvent(service.openedPTYHandles, "PTY open")
-        try await waitForAirTTYTerminalState("attached route renders without a session snapshot") {
-            session.status == .connected && session.connectionRoute == self.route
-        }
+        try await waitForAirTTYTerminalState("attached before session events") { session.status == .connected }
+        XCTAssertNil(session.connectionRoute)
+        XCTAssertEqual(session.routeSource.summary(languageCode: "zh"), "等待路由")
+        await service.emitRouteUpdate(route, forSession: handle.sessionID)
+        try await waitForAirTTYTerminalState("session route received") { session.connectionRoute == self.route }
+        XCTAssertEqual(session.connectionLifecycle?.phase, .connecting)
+        XCTAssertEqual(session.status, .connected)
+        XCTAssertFalse(session.isAutoReconnecting)
+        XCTAssertNil(session.reconnectAction)
+        await service.emitStateUpdate(.connected, forSession: handle.sessionID)
+        try await waitForAirTTYTerminalState("connected after route") { session.connectionLifecycle?.phase == .connected }
 
         let request = try XCTUnwrap(service.openedPTYRequests.first)
         XCTAssertEqual(request.target.host, "box.invalid")

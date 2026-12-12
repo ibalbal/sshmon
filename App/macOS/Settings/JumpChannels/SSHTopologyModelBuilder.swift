@@ -5,9 +5,8 @@ enum SSHTopologyModelBuilder {
     struct MeshPeerTopologySummary {
         var displayName: String
         var online: Bool
-        var isDirect: Bool
-        var isRelay: Bool
-        var rttMillis: Int?
+        var route: AirTTYRoute?
+        var label: String?
     }
 
     static func buildServerTopology(
@@ -52,7 +51,7 @@ enum SSHTopologyModelBuilder {
         var edges: [TopologyHopEdge] = []
 
         if let peerID = draft.peerNodeID, draft.isPeerSelfHost {
-            let route = report?.route
+            let route = report == nil ? meshPeer?.route : report?.route
             let health: TopologyHopNode.Health = report.map { $0.ok ? .healthy : .unreachable } ?? .neutral
             nodes.append(TopologyHopNode(
                 id: "target", role: .targetServer,
@@ -61,8 +60,8 @@ enum SSHTopologyModelBuilder {
                 health: health
             ))
             edges.append(TopologyHopEdge(
-                id: "e-final", protocolLabel: route?.displayName ?? "QUIC",
-                latencyMs: route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil } ?? liveRTTMillis,
+                id: "e-final", protocolLabel: (report == nil ? meshPeer?.label : route?.displayName) ?? "QUIC",
+                latencyMs: route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil },
                 health: isTesting ? .probing : (report.map { $0.ok ? .healthy : .failed } ?? .neutral)
             ))
             return (nodes, edges)
@@ -70,20 +69,21 @@ enum SSHTopologyModelBuilder {
 
         if let peerID = draft.peerNodeID {
             let online = meshPeer?.online ?? false
-            let isDirect = meshPeer?.isDirect ?? false
+            let route = meshPeer?.route
+            let isDirect = route?.kind == .lan || route?.kind == .meshDirect
             let isHostSSH = draft.usesPeerHostSSH
             nodes.append(TopologyHopNode(
                 id: "mesh",
                 role: .meshGateway(online: online, isDirect: isDirect),
                 title: meshPeer?.displayName ?? peerID,
                 subtitle: online ? (isHostSSH ? "本机 SSH 隧道在线" : "组网入口在线") : "节点当前离线",
-                badge: isDirect ? "已直连" : ((meshPeer?.isRelay == true) ? "中继连通" : "未连接"),
+                badge: meshPeer?.label,
                 health: online ? (isDirect ? .healthy : .warning) : .warning
             ))
             edges.append(TopologyHopEdge(
                 id: "e-mesh",
-                protocolLabel: isDirect ? "P2P" : "中继",
-                latencyMs: meshPeer?.rttMillis,
+                protocolLabel: "QUIC",
+                latencyMs: route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil },
                 health: !online ? .warning : (isDirect ? .healthy : .warning)
             ))
         }

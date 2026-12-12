@@ -23,7 +23,6 @@ extension AppModel {
             : nil
         if let sid = remoteSubSID, let term = session(byTabID: sid) {
             term.tabState.remoteDirectory = "/srv/airtty-api"
-            term.tabState.latencyMilliseconds = 12
             term.tabState.activeCommand = "go test ./internal/api/..."
             term.tabState.activityState = .runningCommand
         }
@@ -123,7 +122,6 @@ extension AppModel {
         let pausedSession = spawnOwnedBotSession(on: thirdRemote, directory: "/var/lib/mysql", engine: "claude", command: "claude")
         if let sid = pausedSession, let term = session(byTabID: sid) {
             term.tabState.remoteDirectory = "/var/lib/mysql"
-            term.tabState.latencyMilliseconds = 15
             term.tabState.activityState = .idlePrompt
         }
         let pausedLinks: [WorkbenchBotTerminalLink] = pausedSession.map { sid in

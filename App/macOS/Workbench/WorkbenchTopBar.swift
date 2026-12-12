@@ -38,7 +38,7 @@ private struct WorkbenchWindowDragArea: NSViewRepresentable {
 /// Single `38pt` native integrated macOS window toolbar for `WorkbenchRootView`.
 ///
 /// Invariants:
-/// - Zero RTT / latency / CPU / RAM digits anywhere in the top bar (telemetry lives in the bottom bar).
+/// - The focused pane owns the route badge, including when the tabs are collapsed.
 /// - Adaptive traffic-light leading inset (`0pt` in full-screen, `68pt` windowed).
 /// - Trailing controls are strictly borderless monochrome SF Symbols (`28×28pt` hit targets).
 struct WorkbenchTopBar: View {
@@ -111,6 +111,16 @@ struct WorkbenchTopBar: View {
                 } else {
                     activeSessionTitleView
                         .allowsHitTesting(false)
+                }
+
+                if let terminal = activeRemoteTerminal {
+                    let pane = terminal.splitContainer.activeSession(fallback: terminal)
+                    if !pane.isAutoReconnecting && pane.status != .daemonRestarting {
+                        RouteBadgeView(source: pane.routeSource, destination: pane.tabServerTitle)
+                            .fixedSize()
+                    }
+                } else if activeLocalPTY?.isRunning == true {
+                    RouteBadgeView(source: .session(nil), destination: activeNode.name)
                 }
 
                 if pendingCount > 0 {

@@ -137,14 +137,14 @@ extension SSHTerminalSession {
             terminal.linkStatusSummaryProvider = { [weak self] in
                 guard let self, self.status == .connected || self.status == .connecting else { return nil }
                 let lang = AppLanguageStore.shared
-                let rtt = self.latencyMilliseconds.map { " · \($0) ms" } ?? ""
-                return (lang.trFormat("当前链路：%@%@", self.localizedLinkModeText, rtt), self.isRelayFallback)
+                guard let summary = self.routeSource.summary(languageCode: lang.resolvedLanguageCode) else { return nil }
+                return (lang.trFormat("当前链路：%@%@", summary, ""), self.isRelayFallback)
             }
             terminal.connectionMenuAction = { [weak self] in
                 guard let self else { return nil }
                 let lang = AppLanguageStore.shared
                 if self.status == .connected || self.status == .connecting {
-                    return (lang.tr(self.isPeerDirect ? "断开直连终端" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
+                    return (lang.tr(self.isPeerDirect ? "断开当前连接" : "断开 SSH"), { [weak self] in self?.stopSinglePane() })
                 } else if self.reconnectAction != nil {
                     return (lang.tr("重新连接"), { [weak self] in self?.reconnect() })
                 }
@@ -374,34 +374,5 @@ extension SSHTerminalSession {
             return
         }
         onTabShortcut?(.closeCurrentTab)
-    }
-
-    var linkDisplayKind: LinkDisplayKind {
-        if let route = connectionRoute {
-            switch route.kind {
-            case .meshDirect, .lan: return .meshDirect
-            case .meshRelay: return .meshRelay
-            case .jump: return .jumpSSH
-            case .local, .direct: return .directSSH
-            }
-        }
-        if server.peerNodeID != nil {
-            return meshRouteKind == .meshRelay ? .meshRelay : .meshDirect
-        }
-        if server.jumpChannelID != nil || storedJumpHost != nil {
-            return .jumpSSH
-        }
-        return .directSSH
-    }
-
-    var localizedLinkModeText: String {
-        if let connectionRoute { return connectionRoute.displayName(languageCode: AppLanguageStore.shared.resolvedLanguageCode) }
-        let lang = AppLanguageStore.shared
-        switch linkDisplayKind {
-        case .meshDirect: return lang.tr("已直连")
-        case .meshRelay: return lang.tr("中继连通")
-        case .jumpSSH: return lang.tr("跳板 SSH")
-        case .directSSH: return lang.tr("SSH 直连")
-        }
     }
 }

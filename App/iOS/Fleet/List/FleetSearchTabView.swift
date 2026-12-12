@@ -63,14 +63,14 @@ struct FleetSearchTabView: View {
                             ForEach(matchingHosts) { host in
                                 let health = fleetStore.hostHealth(host)
                                 let srv = fleetStore.localServers.first(where: { $0.id == host.hostID })
-                                let tierMeta = FleetNodeTierResolver.resolve(host: host, server: srv, peers: authStore.daemonStatus.peers)
-                                let ep = srv?.host ?? "云端节点"
+                                let peer = model.fleetPeer(for: host.hostID)
                                 FleetHostRow(
                                     host: host,
                                     health: health,
-                                    endpointLabel: tierMeta.rttLabel.map { "\(ep) · \($0)" } ?? ep,
-                                    nodeTier: tierMeta.tier,
-                                    isThisMac: tierMeta.isThisMac,
+                                    endpointLabel: peer != nil || srv?.isPeerSelfHost == true || srv?.usesPeerHostSSH == true
+                                        ? String(localized: "Mesh 节点") : (srv?.host ?? String(localized: "云端节点")),
+                                    routeSource: model.routeSource(for: host.hostID, peer: peer),
+                                    isThisMac: FleetDeviceIdentity.isMacNode(osType: peer?.node.osType ?? "", name: host.name),
                                     onOpenDetail: { searchPath.append(host.hostID) },
                                     onQuickTerminal: {
                                         if !model.openTerminalForHost(host.hostID) {

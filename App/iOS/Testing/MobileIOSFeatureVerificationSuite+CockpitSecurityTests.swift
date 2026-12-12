@@ -141,7 +141,7 @@ extension MobileIOSFeatureVerificationSuite {
                 throw TestFailure("Inbox pending events/createdAt decode mismatch: \(inbox)")
             }
 
-            // Deep-link scheme, traversal, multi-segment & IPv6 LAN checks.
+            // Deep-link scheme, traversal and multi-segment checks.
             let badURLs = [
                 "https://approval/apr-1",
                 "airtty://approval/a/b",
@@ -156,12 +156,8 @@ extension MobileIOSFeatureVerificationSuite {
             }
             guard let okURL = URL(string: "airtty://approval/apr-ok-1"),
                   MobileAppModel.extractSafeDeepLinkSegment(from: okURL, maxBytes: 64).segment == "apr-ok-1",
-                  MobileServerAPIClient.sanitizeApprovalPathID("apr;bad") == nil,
-                  FleetNodeTierResolver.isLANRemoteAddress("[fe80::1]:443"),
-                  FleetNodeTierResolver.isLANRemoteAddress("fd12:3456::1"),
-                  !FleetNodeTierResolver.isLANRemoteAddress("[fd0::1]:443"),
-                  !FleetNodeTierResolver.isLANRemoteAddress("172.2.0.1:22") else {
-                throw TestFailure("Deep-link / LAN IPv6 classifier validation failed")
+                  MobileServerAPIClient.sanitizeApprovalPathID("apr;bad") == nil else {
+                throw TestFailure("Deep-link validation failed")
             }
         }
 

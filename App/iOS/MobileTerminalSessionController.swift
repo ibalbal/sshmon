@@ -25,7 +25,6 @@ public final class MobileTerminalSessionController: Identifiable {
     public let id: UUID = UUID()
     public var title: String
     public let subtitle: String
-    public let transport: MobileChannelTransport
     public let serverID: UUID?
     public let target: AirTTYTarget
     public var peerNodeID: String? { target.peerNodeID }
@@ -52,7 +51,7 @@ public final class MobileTerminalSessionController: Identifiable {
     public private(set) var persistenceError: String?
     public internal(set) var ptySessionID = ""
     public internal(set) var isResumedPersistentPTY = false
-    public private(set) var activeLinkType: String?
+    var sessionSnapshot: AirTTYSessionSnapshot?
 
     // MARK: - AI CLI Activity, Search, Snapshot & Drawer Triggers
     public internal(set) var aiActivityState: TerminalViewportActivityState = .idle
@@ -81,12 +80,19 @@ public final class MobileTerminalSessionController: Identifiable {
     @ObservationIgnored public var onBroadcastInputData: (@MainActor (MobileTerminalSessionController, Data) -> Void)?
     @ObservationIgnored public var onPhaseOrActivityChanged: (@MainActor () -> Void)?
 
-    public var linkDisplayBadge: String? {
-        switch activeLinkType?.lowercased() {
-        case "direct": return "P2P 直连"
-        case "relay": return "中继"
-        default: return nil
+    var routeSource: AirTTYRouteBadgeSource {
+        switch phase {
+        case .reconnecting(let since):
+            return .session(sessionSnapshot, reconnectingSince: since)
+        case .exited, .failed:
+            return .session(.init(state: .closed()))
+        case .connecting, .daemonRestarting, .connected:
+            return .session(sessionSnapshot)
         }
+    }
+
+    var routeSummary: String? {
+        routeSource.summary(languageCode: Locale.current.identifier)
     }
 
     public var hasLiveOrConnectingTransport: Bool {
@@ -110,13 +116,11 @@ public final class MobileTerminalSessionController: Identifiable {
     public init(
         title: String,
         subtitle: String,
-        transport: MobileChannelTransport,
         serverID: UUID? = nil,
         target: AirTTYTarget
     ) {
         self.title = title
         self.subtitle = subtitle
-        self.transport = transport
         self.serverID = serverID
         self.target = target
 
@@ -160,7 +164,7 @@ public final class MobileTerminalSessionController: Identifiable {
         ptySessionID = record?.ptySessionID ?? ""
         workspaceID = record?.workspaceID
         isResumedPersistentPTY = false
-        activeLinkType = nil
+        sessionSnapshot = nil
         queuedInputBytes = 0
         inputNotice = nil
         discardedInput = nil
@@ -259,7 +263,7 @@ public final class MobileTerminalSessionController: Identifiable {
             ptySessionID = info.ptySessionID ?? ""
             attachedSessionID = info.sessionID
             isResumedPersistentPTY = info.resumed
-            applyRoute(info.route)
+            sessionSnapshot = nil
             if info.replacedSession {
                 terminalView.resetModesPreservingHistory()
                 connectionNotice = String(localized: "原会话已结束，已打开新会话")
@@ -271,6 +275,7 @@ public final class MobileTerminalSessionController: Identifiable {
         case .daemonRestarting:
             stateTask?.cancel()
             stateTask = nil
+            sessionSnapshot = nil
             setPhase(.daemonRestarting(Date()))
         case .reconnectFailed(let error):
             connectionNotice = error.localizedDescription
@@ -294,7 +299,6 @@ public final class MobileTerminalSessionController: Identifiable {
                 streamDenial = error
             }
             forgetAttachment()
-            activeLinkType = nil
             terminalView.resetModesPreservingHistory()
             removePersistedRecord(ptySessionID)
             ptySessionID = ""
@@ -313,13 +317,17 @@ public final class MobileTerminalSessionController: Identifiable {
         stateTask = Task { [weak self] in
             for await snapshot in await events.session(id) {
                 guard !Task.isCancelled, let self, self.attachedSessionID == id else { return }
+                let previous = self.sessionSnapshot
+                self.sessionSnapshot = snapshot
+                if previous?.route != snapshot?.route { self.onPhaseOrActivityChanged?() }
                 guard let snapshot else { continue }
-                if let route = snapshot.route, self.applyRoute(route) { self.onPhaseOrActivityChanged?() }
                 switch snapshot.state.phase {
                 case .reconnecting:
                     if case .reconnecting = self.phase { continue }
                     self.setPhase(.reconnecting(Date()))
-                case .connecting where self.phase == .connected:
+                // A route can arrive before the first state event. Only a real
+                // connected → connecting transition starts the recovery UI.
+                case .connecting where previous?.state.phase == .connected && self.phase == .connected:
                     self.setPhase(.reconnecting(Date()))
                 case .connected:
                     self.setPhase(.connected)
@@ -329,18 +337,6 @@ public final class MobileTerminalSessionController: Identifiable {
                 }
             }
         }
-    }
-
-    @discardableResult
-    private func applyRoute(_ route: AirTTYRoute) -> Bool {
-        let link: String? = switch route.kind {
-        case .meshRelay: "relay"
-        case .lan, .meshDirect: "direct"
-        default: nil
-        }
-        guard link != activeLinkType else { return false }
-        activeLinkType = link
-        return true
     }
 
     private func setPhase(_ phase: ConnectionPhase) {
@@ -391,6 +387,7 @@ public final class MobileTerminalSessionController: Identifiable {
     private func forgetAttachment() {
         attachment = nil
         attachedSessionID = nil
+        sessionSnapshot = nil
         eventTask = nil
         stateTask?.cancel()
         stateTask = nil
@@ -402,7 +399,7 @@ public final class MobileTerminalSessionController: Identifiable {
     }
 
     private func savePersistedRecord() {
-        guard transport == .meshPeer, !ptySessionID.isEmpty, let peerNodeID else { return }
+        guard !ptySessionID.isEmpty, let peerNodeID = target.persistentPeerID else { return }
         let record = PersistentPTYSessionRecord(
             sessionID: id, ptySessionID: ptySessionID, hostID: serverID, nodeID: peerNodeID,
             workspaceID: workspaceID, title: dynamicTitle.isEmpty ? title : dynamicTitle, subtitle: subtitle

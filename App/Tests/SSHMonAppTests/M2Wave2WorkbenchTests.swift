@@ -13,11 +13,11 @@ final class M2Wave2WorkbenchTests: XCTestCase {
     private func makeSampleNodes() -> [WorkbenchNodeItem] {
         [
             WorkbenchNodeItem(id: WorkbenchNodeItem.localMacNodeID, serverID: nil, name: "This Mac", subtitle: "本地节点",
-                              tier: .local, isLocal: true, isOnline: true, cpuPercent: 18, rttMillis: 0, sessions: []),
+                              isLocal: true, isOnline: true, cpuPercent: 18, sessions: []),
             WorkbenchNodeItem(id: UUID(), serverID: UUID(), name: "dev-linux-01", subtitle: "198.51.100.10",
-                              tier: .tier3Mesh, isLocal: false, isOnline: true, cpuPercent: 32, rttMillis: 6, sessions: []),
+                              isLocal: false, isOnline: true, cpuPercent: 32, sessions: [], isMeshNode: true),
             WorkbenchNodeItem(id: UUID(), serverID: UUID(), name: "prod-ssh", subtitle: "203.0.113.20",
-                              tier: .tier1SSH, isLocal: false, isOnline: true, cpuPercent: 45, rttMillis: 24, sessions: [])
+                              isLocal: false, isOnline: true, cpuPercent: 45, sessions: [])
         ]
     }
 

@@ -109,7 +109,6 @@ public final class TerminalStore {
         let session = MobileTerminalSessionController(
             title: target.title,
             subtitle: target.subtitle,
-            transport: target.transport,
             serverID: hostID,
             target: target.connectionTarget
         )
@@ -123,9 +122,9 @@ public final class TerminalStore {
         if presentImmediately {
             isPresentingWorkspace = true
         }
-        let record: PersistentPTYSessionRecord? = if target.transport == .meshPeer && !forceNewSession {
+        let record: PersistentPTYSessionRecord? = if let nodeID = target.connectionTarget.persistentPeerID, !forceNewSession {
             PersistentPTYSessionStore.shared.activeRecords().first { record in
-                record.hostID == hostID && record.nodeID == target.connectionTarget.peerNodeID
+                record.hostID == hostID && record.nodeID == nodeID && !record.ptySessionID.isEmpty
                     && !sessions.contains(where: { $0.ptySessionID == record.ptySessionID })
             }
         } else {
@@ -140,15 +139,15 @@ public final class TerminalStore {
     public func openCustomSession(
         title: String,
         subtitle: String,
-        transport: MobileChannelTransport,
+        serverID: UUID?,
         target: AirTTYTarget,
         presentImmediately: Bool = true
     ) {
+        if let serverID { recordRecentHost(serverID) }
         let session = MobileTerminalSessionController(
             title: title,
             subtitle: subtitle,
-            transport: transport,
-            serverID: nil,
+            serverID: serverID,
             target: target
         )
         wireSession(session)
@@ -171,7 +170,6 @@ public final class TerminalStore {
         let dup = MobileTerminalSessionController(
             title: "\(source.title) #2",
             subtitle: source.subtitle,
-            transport: source.transport,
             serverID: source.serverID,
             target: source.target
         )
@@ -222,18 +220,18 @@ public final class TerminalStore {
         resolvedTarget: FleetStore.ConnectionTarget?,
         presentImmediately: Bool = true
     ) -> Bool {
+        guard !record.ptySessionID.isEmpty, let nodeID = record.nodeID, !nodeID.isEmpty else { return false }
         if let existing = sessions.first(where: { $0.ptySessionID == record.ptySessionID }) {
+            guard existing.target.persistentPeerID == nodeID else { return false }
             selectedSessionID = existing.id
             if presentImmediately { isPresentingWorkspace = true }
             return true
         }
-        guard let target = resolvedTarget, target.transport == .meshPeer,
-              target.connectionTarget.peerNodeID == record.nodeID else { return false }
+        guard let target = resolvedTarget, target.connectionTarget.persistentPeerID == nodeID else { return false }
         if let hostID = record.hostID { recordRecentHost(hostID) }
         let session = MobileTerminalSessionController(
             title: record.title.isEmpty ? target.title : record.title,
-            subtitle: record.subtitle.isEmpty ? target.subtitle : record.subtitle,
-            transport: target.transport,
+            subtitle: target.subtitle,
             serverID: record.hostID,
             target: target.connectionTarget
         )
@@ -320,5 +318,12 @@ public final class TerminalStore {
             MobileLifecycleCoordinator.shared.schedulePowerPolicyEvaluation()
             MobileLifecycleCoordinator.shared.syncLiveActivity()
         }
+    }
+}
+
+extension AirTTYTarget {
+    var persistentPeerID: String? {
+        guard peerService == .peer, let peerNodeID, !peerNodeID.isEmpty else { return nil }
+        return peerNodeID
     }
 }

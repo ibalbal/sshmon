@@ -14,7 +14,7 @@ struct CreateBotNodeCard: View {
     private var badgeText: String {
         if isProbing { return "探测中…" }
         if !detectedCLIs.isEmpty { return "\(installedCount) 个 CLI" }
-        return node.isOnline ? node.tier.badgeLabel : "离线"
+        return node.isOnline ? "在线" : "离线"
     }
 
     var body: some View {
@@ -28,7 +28,7 @@ struct CreateBotNodeCard: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(MonitorColor.text)
                         .lineLimit(1)
-                    Text(verbatim: node.subtitle.isEmpty ? node.tier.badgeLabel : node.subtitle)
+                    Text(verbatim: node.subtitle)
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(AirTTYPalette.Ink.tertiary)
                         .lineLimit(1)

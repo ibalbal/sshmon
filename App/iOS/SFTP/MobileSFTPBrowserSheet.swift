@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct MobileSFTPBrowserSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(FleetStore.self) var fleetStore
 
     let title: String
     let target: AirTTYTarget

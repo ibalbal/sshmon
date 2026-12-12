@@ -381,11 +381,11 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
             XCTAssertTrue(reconnectMenu.items.map(\.title).contains("重新连接"))
         }
 
-        // 4. Simulated live RTT latency publication (Demo preview seeds 18ms for SSH)
-        XCTAssertEqual(tab1.latencyMilliseconds, 18)
-        tab1.setSimulatedLatencyForTesting(14)
+        // 4. A session without an observed route has no measured RTT.
+        XCTAssertNil(tab1.latencyMilliseconds)
+        tab1.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: 14, observedAt: .now), state: .connected)
         XCTAssertEqual(tab1.latencyMilliseconds, 14)
-        tab1.setSimulatedLatencyForTesting(nil)
+        tab1.sessionSnapshot = .init(route: .init(kind: .direct, rttMs: -1, observedAt: .now), state: .connected)
         XCTAssertNil(tab1.latencyMilliseconds)
 
         // 5. Transparent terminal partial-dirty-rect rendering integrity

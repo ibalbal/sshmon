@@ -24,8 +24,9 @@ final class MeshAppTests: XCTestCase {
         let directPeer = try XCTUnwrap(mesh.status.peers.first { $0.route?.kind == .meshDirect || $0.route?.kind == .lan })
         let relayPeer = try XCTUnwrap(mesh.status.peers.first { $0.route?.kind == .meshRelay })
 
-        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: directPeer), "已直连 · 5 ms")
-        XCTAssertEqual(MeshDaemonController.linkBadgeText(for: relayPeer), "中继连通 · 29 ms")
+        let relay = AirTTYRouteBadgeSource.host(sessions: [], isMesh: true, peerRoute: relayPeer.route)
+        XCTAssertEqual(directPeer.route?.rttMs, 5)
+        XCTAssertEqual(relay.summary(languageCode: "zh"), "Mesh 中继 · 29 ms")
         XCTAssertEqual(mesh.onlinePeerCount, 2)
     }
 

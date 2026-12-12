@@ -105,7 +105,7 @@ struct WorkbenchQuickLauncherSheet: View {
                                     Text(verbatim: node.name)
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(MonitorColor.text)
-                                    Text(node.tier.badgeLabel)
+                                    Text(node.isOnline ? "在线" : "离线")
                                         .font(.system(size: 10, weight: .medium))
                                         .foregroundStyle(active ? MonitorColor.mint : MonitorColor.secondary)
                                 }
@@ -198,7 +198,7 @@ struct WorkbenchQuickLauncherSheet: View {
     private var footer: some View {
         HStack {
             if let selectedNode {
-                Text(selectedNode.tier.detailLabel)
+                Text(verbatim: selectedNode.landingSubtitle)
                     .font(.system(size: 11))
                     .foregroundStyle(MonitorColor.secondary)
             }

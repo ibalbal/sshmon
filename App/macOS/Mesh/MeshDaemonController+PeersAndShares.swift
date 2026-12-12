@@ -139,11 +139,6 @@ extension MeshDaemonController {
         defer { pingingNodeIDs.remove(nodeID) }
 
         if isDemo {
-            do {
-                try await Task.sleep(for: .milliseconds(180))
-            } catch {
-                return
-            }
             if let index = status.peers.firstIndex(where: { $0.node.id == nodeID }) {
                 if var route = status.peers[index].route {
                     route.rttMs = route.kind == .meshRelay ? 26 : 4
@@ -173,7 +168,7 @@ extension MeshDaemonController {
         if upgradingNodeIDs.contains(trimmedID) {
             let existing = peer(for: trimmedID)
             let existingKind = existing?.route?.kind
-            let existingRTT = existing?.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
+            let existingRTT = existing?.route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil }
             return (existingKind == .lan || existingKind == .meshDirect, existingRTT, nil)
         }
 
@@ -181,11 +176,6 @@ extension MeshDaemonController {
         defer { upgradingNodeIDs.remove(trimmedID) }
 
         if isDemo {
-            do {
-                try await Task.sleep(for: .milliseconds(220))
-            } catch {
-                return (false, nil, nil)
-            }
             if let index = status.peers.firstIndex(where: { $0.node.id == trimmedID }) {
                 status.peers[index].route = AirTTYRoute(
                     kind: .meshDirect, engine: .netd, rttMs: 6, peerService: .peer, observedAt: .now
@@ -203,14 +193,15 @@ extension MeshDaemonController {
             } else {
                 await refreshStatusSilently()
             }
-            let rtt = updatedPeer.route.flatMap { $0.rttMs > 0 ? $0.rttMs : nil }
+            let rtt = updatedPeer.route.flatMap { $0.hasKnownRTT ? $0.rttMs : nil }
             if updatedPeer.route?.kind == .lan || updatedPeer.route?.kind == .meshDirect {
                 let rttSuffix = rtt.map { " · \($0) ms" } ?? ""
                 let message = "已切换至点对点直连\(rttSuffix)"
                 setBanner(message, isError: false, source: .operation)
                 return (true, rtt, message)
             } else {
-                let message = "当前网络暂不支持直连，已保持稳定中继"
+                let message = updatedPeer.route?.kind == .meshRelay
+                    ? "当前网络暂不支持直连，已保持稳定中继" : "已断开"
                 setBanner(message, isError: false, source: .operation)
                 return (false, rtt, message)
             }

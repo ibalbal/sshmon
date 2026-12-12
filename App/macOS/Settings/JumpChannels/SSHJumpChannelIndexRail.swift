@@ -176,12 +176,13 @@ private struct SSHJumpChannelIndexRow: View {
     @ViewBuilder
     private var statusReadout: some View {
         switch probeState {
-        case .reachable(let ms, _, _):
-            let clamped = max(1, ms)
-            Text("\(clamped) ms")
+        case .reachable(nil, _, _):
+            Text("可达").foregroundStyle(MonitorColor.mint)
+        case .reachable(let ms?, _, _):
+            Text("\(ms) ms")
                 .font(.system(size: 11, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(SSHJumpRouteVectorDiagram.latencyColor(clamped))
+                .foregroundStyle(SSHJumpRouteVectorDiagram.latencyColor(ms))
         case .failed:
             Text("失败")
                 .font(.system(size: 11, weight: .medium))

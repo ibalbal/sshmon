@@ -93,30 +93,6 @@ extension MeshNetworkView {
         .padding(.horizontal, 2)
     }
 
-    func triggerPeerDirectUpgrade(nodeID: String) {
-        guard !mesh.upgradingNodeIDs.contains(nodeID) else { return }
-        peerUpgradeFeedback.removeValue(forKey: nodeID)
-        Task { @MainActor in
-            let startedAt = ContinuousClock.now
-            let outcome = await mesh.performDirectUpgrade(nodeID: nodeID)
-            let elapsed = ContinuousClock.now - startedAt
-            if elapsed < .milliseconds(400) {
-                try? await Task.sleep(for: .milliseconds(400) - elapsed)
-            }
-            if outcome.isDirect {
-                peerUpgradeFeedback[nodeID] = .succeeded(rttMillis: outcome.rttMillis)
-                try? await Task.sleep(for: .milliseconds(2_200))
-                if case .succeeded = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }
-            } else {
-                let notice = outcome.message.map { AppLanguageStore.shared.tr($0) }
-                    ?? AppLanguageStore.shared.tr("当前网络暂不支持直连，已保持稳定中继")
-                peerUpgradeFeedback[nodeID] = .fallback(notice)
-                try? await Task.sleep(for: .milliseconds(4_500))
-                if case .fallback = peerUpgradeFeedback[nodeID] { peerUpgradeFeedback.removeValue(forKey: nodeID) }
-            }
-        }
-    }
-
     // MARK: - HOST_SSH (macOS Remote Login) Tunnel Policy
 
     @ViewBuilder

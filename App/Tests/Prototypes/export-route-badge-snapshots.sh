@@ -11,8 +11,8 @@ device="$1"
 mac_products="$(cd "$2" && pwd)"
 ios_products="$(cd "$3" && pwd)"
 arch="$(uname -m)"
-output="$PWD/docs/refactor/design/route-badge"
-work="$PWD/.build/p1-06-route-badges"
+output="${AIRTTY_ROUTE_PROTOTYPES:-$PWD/docs/refactor/design/route-badge}"
+work="$PWD/.build/p1-06s2-route-badges"
 mkdir -p "$work"
 scratch="$(mktemp -d "$work/export.XXXXXXXX")"
 bundle="com.airtty.route-badge-snapshots.${scratch##*.}"
@@ -31,7 +31,7 @@ compile() {
         -swift-version 6 -strict-concurrency=complete -disable-sandbox -module-cache-path "$scratch/modules-$sdk" \
         -target "$target" -I "$products" -I "$PWD/Config/CBridge" \
         App/Shared/ConnectionPrompts/AirTTYConnectionPromptTypography.swift \
-        App/Shared/InProcess/Prototypes/RouteBadgeView.swift \
+        App/Shared/Route/*.swift \
         App/Shared/InProcess/Prototypes/AirTTYRouteBadgePrototype.swift \
         "App/$platform/Prototypes/AirTTYRouteBadgePreviews.swift" \
         App/Tests/Prototypes/AirTTYRouteBadgeSnapshotHost.swift \

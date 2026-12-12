@@ -288,3 +288,14 @@ struct AutopilotPlanCardView: View {
         }
     }
 }
+
+extension WorkbenchTierPalette {
+    static func tint(for tier: WorkbenchNodeTier) -> Color {
+        switch tier {
+        case .local: return SettingsPalette.tierLocalIndigo
+        case .tier1SSH: return MonitorColor.secondary
+        case .tier2SMLD: return SettingsPalette.tier2Teal
+        case .tier3Mesh: return MonitorColor.mint
+        }
+    }
+}

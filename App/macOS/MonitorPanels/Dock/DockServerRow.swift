@@ -4,6 +4,7 @@ import SSHMonCore
 
 struct DockServerRow: View {
     var state: HostState
+    let route: AirTTYRouteBadgeSource
     let isMarkedStale: Bool
     let selected: Bool
     let selection: Namespace.ID
@@ -21,6 +22,7 @@ struct DockServerRow: View {
 
     init(
         state: HostState,
+        route: AirTTYRouteBadgeSource,
         isMarkedStale: Bool,
         selected: Bool,
         selection: Namespace.ID,
@@ -35,6 +37,7 @@ struct DockServerRow: View {
         showsSelection: Bool = true
     ) {
         self.state = state
+        self.route = route
         self.isMarkedStale = isMarkedStale
         self.selected = selected
         self.selection = selection
@@ -50,11 +53,22 @@ struct DockServerRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            readingsRow
+            if route.state != .hidden {
+                RouteBadgeView(source: route, destination: cleanLabel(state.title))
+                    .padding(.leading, showsSelection ? 20 : 5)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+
+    private var readingsRow: some View {
         let now = Date()
         let _ = isMarkedStale
         let readings = DockReadings(state: state, at: now)
         let statusText = DockReadings.statusText(state, at: now)
-        HStack(spacing: 6) {
+        return HStack(spacing: 6) {
             if showsSelection {
                 ZStack {
                     if selected {
