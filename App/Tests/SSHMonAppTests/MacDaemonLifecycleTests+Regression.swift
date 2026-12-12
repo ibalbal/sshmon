@@ -99,7 +99,7 @@ extension MacDaemonLifecycleTests {
     }
 
     @MainActor
-    func testDaemonLinkEnsuresOnDownAndRefreshesOncePerEpoch() async throws {
+    func testDaemonRefreshesOncePerLinkUpAndStatusRevision() async throws {
         let ipc = SequencedUpgradeIPCClient(statuses: [MeshDaemonStatus(running: true)])
         let suiteName = "com.airtty.tests.daemon-link.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -110,15 +110,21 @@ extension MacDaemonLifecycleTests {
         controller.startObservingDaemonLink { states }
         let observer = try XCTUnwrap(controller.daemonLinkTask)
 
-        for link: AirTTYDaemonLink in [.down, .down, .up(epoch: "first"), .up(epoch: "first"),
-                                       .down, .down, .up(epoch: "first"), .up(epoch: "second"), .up(epoch: "second")] {
-            continuation.yield(ConnectionEventState(link: link))
+        let first = AirTTYDaemonLink.up(epoch: "first")
+        let second = AirTTYDaemonLink.up(epoch: "second")
+        let updates: [(AirTTYDaemonLink, UInt64?)] = [
+            (.down, nil), (.down, nil), (first, nil), (first, nil),
+            (first, 2), (first, 2), (.down, 2), (.down, 2), (first, 2),
+            (second, 1), (second, 1), (second, 2), (second, 2)
+        ]
+        for (link, revision) in updates {
+            continuation.yield(ConnectionEventState(link: link, daemonStatusRevision: revision))
         }
         continuation.finish()
         await observer.value
 
         // 1.2 seconds identifies an ensure probe, and 3 seconds identifies a status refresh.
-        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 1.2, 3])
+        XCTAssertEqual(ipc.recordedStatusTimeouts, [1.2, 3, 3, 1.2, 3, 3, 3])
         XCTAssertNil(controller.daemonLinkTask)
     }
 

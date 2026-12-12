@@ -311,18 +311,27 @@ final class MeshDaemonController {
                 if !Task.isCancelled { self?.daemonLinkTask = nil }
             }
             var previousLink: AirTTYDaemonLink?
-            var refreshedEpoch: String?
+            var previousStatusRevision: UInt64?
+            var bootstrappedEpoch: String?
             let states = await updates()
             for await state in states {
                 guard let self, !self.isShuttingDown, !Task.isCancelled else { break }
-                let enteredDown = state.link == .down && previousLink != .down
+                let linkChanged = state.link != previousLink
+                let revision = state.daemonStatusRevision
+                let statusChanged = revision != nil && revision != previousStatusRevision
                 previousLink = state.link
-                if enteredDown, !self.usesInProcessEngine {
+                previousStatusRevision = revision
+                switch state.link {
+                case .down where linkChanged && !self.usesInProcessEngine:
                     await self.ensureDaemonRunningIfNeeded(silent: false)
-                }
-                if case .up(let epoch) = state.link, epoch != refreshedEpoch {
-                    refreshedEpoch = epoch
-                    await self.refreshAfterBootstrap()
+                case .up(let epoch) where linkChanged:
+                    let bootstrap = epoch != bootstrappedEpoch
+                    bootstrappedEpoch = epoch
+                    await self.refreshAfterDaemonLink(bootstrap: bootstrap)
+                case .up where statusChanged:
+                    await self.refreshStatusSilently()
+                default:
+                    break
                 }
             }
         }
@@ -333,11 +342,11 @@ final class MeshDaemonController {
         daemonLinkTask = nil
     }
 
-    private func refreshAfterBootstrap() async {
+    private func refreshAfterDaemonLink(bootstrap: Bool) async {
         let refreshedStatus = await refreshStatusSilently()
         guard !isShuttingDown, !Task.isCancelled else { return }
         if refreshedStatus, bannerIsError, bannerSource == .daemonLifecycle { clearBanner() }
-        if status.loggedIn {
+        if bootstrap && status.loggedIn {
             triggerLocalNetworkAuthorizationIfNeeded()
             markServerSyncStarted()
             onPeersUpdatedForSync?()

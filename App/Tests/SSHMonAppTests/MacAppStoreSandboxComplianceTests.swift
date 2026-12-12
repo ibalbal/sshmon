@@ -315,10 +315,22 @@ final class MacAppStoreSandboxComplianceTests: XCTestCase {
     }
 
     #if SSHMON_MAS
+    static let inProcessStateDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sm-live-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
+
+    override class func tearDown() {
+        do {
+            if FileManager.default.fileExists(atPath: inProcessStateDirectory.path) {
+                try FileManager.default.removeItem(at: inProcessStateDirectory)
+            }
+        } catch {
+            XCTFail("Could not clean up in-process daemon fixture: \(error)")
+        }
+        super.tearDown()
+    }
+
     func testRealInProcessRuntimeSharesMeshAndLocalPTY() async throws {
-        let tmpState = FileManager.default.temporaryDirectory
-            .appendingPathComponent("sm-live-inproc-\(UUID().uuidString.prefix(8))", isDirectory: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: tmpState) }
+        let tmpState = Self.inProcessStateDirectory
         let runtime = try AirTTYInProcessRuntime.start(stateDirectory: tmpState)
         let second = try AirTTYInProcessRuntime.start(stateDirectory: tmpState)
         XCTAssertTrue(runtime.connectionClient === second.connectionClient)
