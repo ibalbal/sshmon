@@ -43,7 +43,18 @@ actor AirTTYStreamBuffer<Element: Sendable> {
     }
 
     nonisolated func stream() -> AsyncStream<Element> {
-        AsyncStream(unfolding: { await self.next() }, onCancel: {
+        stream(compactMap: { $0 })
+    }
+
+    nonisolated func stream<Output: Sendable>(
+        compactMap transform: @escaping @Sendable (Element) -> Output?
+    ) -> AsyncStream<Output> {
+        AsyncStream(unfolding: {
+            while let value = await self.next() {
+                if let output = transform(value) { return output }
+            }
+            return nil
+        }, onCancel: {
             Task { await self.finish() }
         })
     }

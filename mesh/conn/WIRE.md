@@ -13,7 +13,7 @@
 
 ## 2. 完整 HTTP 路由表与状态码
 
-共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `mesh/conn/testdata/contract/` 下全部 **53 份** golden 文件（通用与路由样例见第 6 节）。
+P1 基线共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `mesh/conn/testdata/contract/` 下全部 **53 份** golden 文件（通用与路由样例见第 6 节）。
 
 | # | 方法与路径 | Path / Query 参数 | 请求体 → 响应体 | 成功码 | 典型错误码 | Golden 文件 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -36,6 +36,13 @@
 | 14 | `POST /v1/conn/deploy-key` | — | `DeployKeyRequest` → `sshcore.DeployKeyResult` | `200` | `400` / `405` | `deploy-key.request.json`, `deploy-key.response.json` |
 | 15 | `POST /v1/conn/cwd` | — | `CWDRequest` → `CWDResponse` | `200` | `400` / `405` | `cwd.request.json`, `cwd.response.json` |
 | 16 | `GET /v1/conn/agents` | — | 无请求体 → `AgentsResponse` | `200` | `405` | `agents.request.json`, `agents.response.json` |
+| 17a | `GET /v1/conn/pty-sessions` | query: `peerNodeId?` | → `{sessions:[PTYSessionInfo]}` | 200 | 403 / 502 | `p2/pty-sessions.list{,.peer}.response.json` |
+| 17b | `PATCH /v1/conn/pty-sessions/{ptySessionId}` | query: `peerNodeId?` | `{name}` → `PTYSessionInfo` | 200 | 400 / 403 / 404 | `p2/pty-sessions.patch.{request,response}.json` |
+| 17c | `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query: `peerNodeId?` | 无 → 空 | 204 | 403 / 404 | `p2/pty-sessions.delete.error.json` |
+
+P2 另有十一份 golden。指定对端时经 PEER_PTY_CTRL 在对端鉴权，拒绝为 policyDenied，reason 携带 denyReason。名称去首尾空白后最多 64 字符，空串恢复默认名。仅本机事件进入 SSE 游标和快照，`ptySession` 携带完整 PTYSessionInfo，`ptySessionRemoved` 携带 {ptySessionId}（`p2/events.*.json`）。
+
+访客只能查看、附着、改名和结束同一授权、同一账号创建的会话。同一共享码下的不同访客共用 8 个会话的额度，彼此隔离。主人可查看、改名和结束全部会话，不能附着访客会话。共享会话在票据与目录期限中较早的时间结束，撤销立即生效。两者均未知时，最后一个附着方离开就结束会话。
 
 ### 2.1 错误响应体与状态码语义
 
@@ -61,7 +68,7 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 - **`BypassOverride` 优先级与归一化**：`Target.BypassOverride` → `preferences.perHost[serverId]` → `preferences.bypassTUN`（全局）。JSON 中空串 `""` 归一化为 `"inherit"`；非 JSON 字符串（`null` / 布尔 / 数字等）或非法枚举值一律返回 `400`。`Planner` 负责计算最终 `RouteStep.bypassTUN`，转换函数 `Target.ToConnectionRequest(step)` 只复制该结果。
 - **`preferences` 响应**：`GET /v1/conn/preferences` 与 `PUT /v1/conn/preferences` 均返回 `200 OK` 及归一化后的 `Preferences` JSON（`{"bypassTUN":bool,"perHost":{serverId:override}}`）。
 - **`sessions/{sessionId}/close`**：取代旧 `/v1/ssh/disconnect`，**无请求体**，`sessionId` 位于 URL 路径中，响应 `200 OK` 返回 `{"ok":bool,"closed":bool}`。
-- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, resume?{ptySessionId, resumeOffset}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
+- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, name?, labels?, resume?{ptySessionId, resumeOffset}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
 
 ---
 
@@ -139,18 +146,21 @@ Connection: Upgrade
 | `6` | `PTYFramePong` | 双向 | 空（`length=0`） | 应用层保活应答 |
 | `7` | 保留帧号 | — | — | 路由变化经 `type=route` 通知 |
 | `8` | `PTYFrameControl` | 双向 | UTF-8 JSON | 所有控制消息由 JSON 字段 `type` 区分 |
-| `9` | `PTYFrameDetach` | C → S | 空（`length=0`） | **仅断开当前附着，保留远端 PTY 会话** |
+| `9` | `PTYFrameDetach` | C → S | 空（`length=0`） | **断开当前附着，共享会话寿命见 §2** |
 
-- **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 显式终止远端 PTY 进程；`PTYFrameDetach` 仅卸载当前客户端附着，远端会话继续存活并可后续续连。
-- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`error`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
-  - `{"type":"session","ptySessionId"?:string,"resumed":bool}`（`PTYSessionControlMessage`，§9 Q21）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。
+- **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 显式终止远端 PTY 进程；`PTYFrameDetach` 仅卸载当前客户端附着，除共享期限未知且最后一个附着方离开外，远端会话继续存活并可后续续连。
+- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`error`、`shellReplaced`、`inputDropped`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
+  - `{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"shellGeneration":uint64}`（`PTYSessionControlMessage`，§9 Q21）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。
   - `{"type":"route","route":<RouteInfo>}`（`PTYRouteControlMessage`）：紧随 `session` 发送一次，链路切换时再发。
   - `{"type":"error","error":<APIError>}`（`PTYErrorControlMessage`，Q41）：除远端进程退出使用 `PTYFrameExit` 外，所有结束路径均发送此终态帧，包括首个 `session` 之前的失败。授权拒绝或撤权的原因和时间放在 `error.reason` / `error.detail`。对端 netd 的 QUIC 拒绝控制帧由 connsvc 转换为此错误帧。JSON 样例见 `q41/pty.error.json`。终态写入超过预算时直接关闭。缺少终态帧的 EOF 为连接错误。
   - 解码器先读 `"type"`，`session`、`route` 与 `error` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码。
-  - `resumeOffset` 由客户端自行累计（起点为续连成功时的 `resume.resumeOffset`，否则为 `0`，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
+  - `resumeOffset` 由客户端自行累计（从 `replayFrom` 起算，偏移落在缓冲起点之前时取实际起点，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
+  - Swift 兼容旧版 P1 的 `session` 帧。仅当缺少 `replayFrom`、`resumed=true` 且会话 ID 匹配时沿用请求偏移。其他缺失场景从 0 起算。P2 显式返回的 0 也按实际值处理。
   - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"type":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。Golden 见 `p1-03g/pty-overflow-reset.json`。
-- **SSHCore PTY（`session` 帧不带 `ptySessionId`）的 close / detach**（3c 审查裁定）：此类会话没有可续连的托管进程，`detach`（`9`）与 `close`（`4`）效果相同：关闭当前 SSH channel，结束本流。持久化模式（tmux / zellij）下关闭 channel 只结束附着，AirTTY **不终止**远端 tmux / zellij 会话（会话归用户所有）；下次连接用同一启动命令重新附着。客户端看到 `ptySessionId` 缺省时不应提供「分离后续连」。
-- **SSHCore PTY 流内重连期间的输入**（3c 审查裁定）：SSE `state` 为 `reconnecting` / `connecting` 时，服务端丢弃收到的 data 帧，不缓存、不在新 channel 上重放（新 shell 中重放旧按键可能执行用户未预期的命令）。客户端在该状态下不把输入发给服务端，而是本地排队；新 shell 上一律丢弃并提示，只有续上同一托管会话时才补发（P1-00 §10 Q40）；重连成功后服务端发送新的 `route` 帧，SSE 回到 `connected`。resize 在此期间仍被记录，新 channel 按最新尺寸打开。
+- 本机、OpenSSH、SSHCore 的会话均由 ptyhost 托管，断开或 detach 后按 §2 的寿命规则保留会话。新建可传 `pty.name` 与 `pty.labels`（最多 32 对，键 64 字节、值 256 字节，超限 invalidRequest）。续接回放后控制方触发一次重绘。见 `p2/ticket.pty.labels.request.json` 和 `p2/pty.control.session.replay.json`。
+- `session` 和 `PTYSessionInfo` 的 `shellGeneration` 从 1 开始。每次 SSHCore 更换 shell 都加 1，即使当时没有附着方。在线附着方收到 `{"type":"shellReplaced","shellGeneration":2}` 和新的 `route` 帧，保留画面和累计偏移。见 `p2/pty.control.shellReplaced.json`。
+- SSE 状态为 `reconnecting` 或 `connecting` 时，客户端在本地排队并记录代次。仅当续接成功、会话 ID 和已知代次都匹配时才补发。换壳或代次未知时丢弃并提示（P1-00 Q40）。重连期间仍记录 resize，新 channel 使用最新尺寸。
+- 宿主写入失败时只向输入方发送 `{"type":"inputDropped","bytes":7}`，告知未送达字节数，客户端报告 `.discarded(bytes:)`。短写只计未写入的尾部，连续失败的字节数可以合并。宿主不会重放这些输入。见 `p2/pty.control.inputDropped.json`。
 
 ```text
 # type=0x08 (control), length=0x0000008f (143)
@@ -195,7 +205,7 @@ SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），�
 
 ```text
 id: <epoch>:<seq>
-event: snapshot|prompt|promptClosed|route|state|snapshotEnd|daemonStatus
+event: snapshot|prompt|promptClosed|route|state|snapshotEnd|daemonStatus|ptySession|ptySessionRemoved
 data: <单行 UTF-8 JSON>
 
 ```
@@ -214,12 +224,17 @@ data: <单行 UTF-8 JSON>
 
 5. **`daemonStatus`**（`DaemonStatusEvent`，Q51）：`{"revision":42}`。同一个 epoch 内，`revision` 是单调递增的 uint64。事件带有普通事件 ID，支持按游标补发。客户端收到事件或连接进入 `.up` 后读取一次守护进程状态。事件数据只含版本号。
 
+6. **`ptySession`** 发送完整的 `PTYSessionInfo`，以持久的 `ptySessionId` 标识本机托管会话。创建、改名、附着变化和退出时更新。已退出记录带 `exitCode`，保留 5 分钟。
+7. **`ptySessionRemoved`** 发送 `{"ptySessionId":"…"}`。显式结束、共享过期或撤销、退出记录回收后从列表和快照删除。
+
+SSHCore 在无人附着时继续重连。需要交互时内部保留 `reconnecting`，`error.code` 为 `authRequired`、`hostKeyUnknown` 或 `hostKeyChanged`，省略 `retryInSeconds`。下一条附着流按自己的 `sessionId` 重放当前状态，再通过 PromptBroker 请求确认。
+
 PTY、exec 和 monitor 只用流内终态解释结束原因。SSE `state` 继续供会话观察者使用。SFTP 按 §3.6 从 SSE 获取终态。
 
 **补发与快照**
 - 每次 netd 启动生成随机且不透明的 `epoch`。cbridge 以进程级连接服务的生命周期为准。实时事件的 `seq` 从 1 开始单调递增。
 - 请求的 `Last-Event-ID` 同时命中本次 `epoch` 和最近 **256** 条事件的环形缓冲时，从游标之后逐条补发，再转入实时流。首次连接、过期、无效或其他 epoch 的游标都触发快照。
-- 快照依次发送 `snapshot`、快照条目、`snapshotEnd`。条目包括全部待答 `prompt`，以及当前会话最近的 `route` 和 `state`，按事件原顺序发送。边界的 payload 均为 `{"epoch":"…"}`。`snapshot` 与快照内的条目使用 `<epoch>:0`，中途断开后用该游标重连会重取整份快照。`snapshotEnd` 的 `seq` 为快照捕获时的最新序号，无事件时为 0。完成快照后的实时事件从更高序号开始。
+- 快照依次发送 `snapshot`、快照条目、`snapshotEnd`。条目包括全部待答 `prompt`，以及当前会话最近的 `route`、`state` 和仍在列表中的本机 `ptySession`。所有条目按事件原顺序发送。边界的 payload 均为 `{"epoch":"…"}`。`snapshot` 与快照内的条目使用 `<epoch>:0`，中途断开后用该游标重连会重取整份快照。`snapshotEnd` 的 `seq` 为快照捕获时的最新序号，无事件时为 0。完成快照后的实时事件从更高序号开始。
 - 客户端在 `snapshot` 后暂存条目，收到 `snapshotEnd` 时整体替换提示和会话状态，清除快照中缺席的条目，并采用新游标。epoch 变化时丢弃旧游标。快照未结束就断开时，丢弃这次暂存的数据；客户端可以用 `<epoch>:0` 请求完整快照。
 
 **完整 SSE 文本帧示例**（边界见 `q38/events.{snapshot,snapshotEnd}.json`，Q36 的 `failed` 见 `q36/events.state.failed.json`）
@@ -318,7 +333,7 @@ Q49 更新了 `trust.delete.request.json` 的 JSON 请求体。维护响应增�
 
 ## §9 增补（2026-12-08）
 
-- **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的 PTY 字节累计。
+- **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"shellGeneration":uint64}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的 PTY 字节累计。
 - **Q22**：`sessionNotFound` 为不可重试错误（`retryable: false`）。
 - **Q23**：`GET /v1/conn/agents` 无请求体、无 `target` 参数。
 - **Q26**：增删 `mesh/conn/testdata/contract/*.json` 须在同一提交中同步更新 Swift `ConnectionContractTestHelpers.swift` 注册表与计数。

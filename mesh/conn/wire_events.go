@@ -8,19 +8,21 @@ import (
 type SSEEventType string
 
 const (
-	SSEEventPrompt       SSEEventType = "prompt"
-	SSEEventRoute        SSEEventType = "route"
-	SSEEventState        SSEEventType = "state"
-	SSEEventPromptClosed SSEEventType = "promptClosed"
-	SSEEventSnapshot     SSEEventType = "snapshot"
-	SSEEventSnapshotEnd  SSEEventType = "snapshotEnd"
-	SSEEventDaemonStatus SSEEventType = "daemonStatus"
+	SSEEventPTYSession        SSEEventType = "ptySession"
+	SSEEventPTYSessionRemoved SSEEventType = "ptySessionRemoved"
+	SSEEventPrompt            SSEEventType = "prompt"
+	SSEEventRoute             SSEEventType = "route"
+	SSEEventState             SSEEventType = "state"
+	SSEEventPromptClosed      SSEEventType = "promptClosed"
+	SSEEventSnapshot          SSEEventType = "snapshot"
+	SSEEventSnapshotEnd       SSEEventType = "snapshotEnd"
+	SSEEventDaemonStatus      SSEEventType = "daemonStatus"
 )
 
 // Valid reports whether t is a connection SSE event type.
 func (t SSEEventType) Valid() bool {
 	switch t {
-	case SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd, SSEEventDaemonStatus:
+	case SSEEventPTYSession, SSEEventPTYSessionRemoved, SSEEventPrompt, SSEEventRoute, SSEEventState, SSEEventPromptClosed, SSEEventSnapshot, SSEEventSnapshotEnd, SSEEventDaemonStatus:
 		return true
 	default:
 		return false

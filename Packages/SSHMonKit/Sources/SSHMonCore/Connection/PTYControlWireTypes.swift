@@ -3,6 +3,8 @@ import Foundation
 public enum AirTTYPTYControlType: String, Codable, CaseIterable, Sendable {
     case session
     case route
+    case shellReplaced
+    case inputDropped
     case claimControl = "claim_control"
     case releaseControl = "release_control"
     case presenceUpdate = "presence_update"
@@ -49,6 +51,8 @@ public struct AirTTYPTYAttachmentInfo: Codable, Hashable, Sendable {
 /// 托管 PTY 控制消息，与 `proto.PTYControlPayload` 一致。Go 会省略零值。
 public struct AirTTYPTYControlPayload: Codable, Hashable, Sendable {
     public let type: AirTTYPTYControlType
+    public let shellGeneration: UInt64?
+    public let bytes: Int?
     public let writeMode: String?
     public let controllerID: UInt64?
     public let controllerNodeID: String?
@@ -64,7 +68,7 @@ public struct AirTTYPTYControlPayload: Codable, Hashable, Sendable {
     public let attachments: [AirTTYPTYAttachmentInfo]?
 
     private enum CodingKeys: String, CodingKey {
-        case type, writeMode, controllerDeviceName, reason, yourRole, cols, rows
+        case type, shellGeneration, bytes, writeMode, controllerDeviceName, reason, yourRole, cols, rows
         case baseOffset, currentOffset, recoveryBytes, attachments
         case controllerID = "controllerId"
         case controllerNodeID = "controllerNodeId"
@@ -98,7 +102,8 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
         case .session: self = .session(try AirTTYPTYSessionControlMessage(from: decoder))
         case .route: self = .route(try AirTTYPTYRouteControlMessage(from: decoder))
         case .error: self = .error(try AirTTYPTYErrorControlMessage(from: decoder))
-        case .claimControl, .releaseControl, .presenceUpdate, .controlDenied, .setWriteMode, .overflowReset:
+        case .shellReplaced, .inputDropped, .claimControl, .releaseControl, .presenceUpdate,
+             .controlDenied, .setWriteMode, .overflowReset:
             self = .managed(try AirTTYPTYControlPayload(from: decoder))
         }
     }

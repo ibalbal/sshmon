@@ -1,0 +1,32 @@
+{
+  "sessions": [
+    {
+      "shellGeneration": 1,
+      "ptySessionId": "pty-share",
+      "name": "Mac 2",
+      "nameIsDefault": true,
+      "opener": {
+        "kind": "share",
+        "deviceName": "iPad",
+        "shareId": "share-1",
+        "shareLabel": "QA",
+        "shareExpiresAt": "2026-12-15T00:00:00Z"
+      },
+      "route": {
+        "kind": "local",
+        "rttMs": -1,
+        "bypassTUN": false,
+        "observedAt": "2026-12-08T00:00:00Z"
+      },
+      "attachments": [],
+      "cols": 120,
+      "rows": 36,
+      "baseOffset": 8192,
+      "currentOffset": 1056768,
+      "exited": false,
+      "createdAt": "2026-12-08T00:00:00Z",
+      "lastActivityAt": "2026-12-08T00:10:00Z",
+      "detachedAt": "2026-12-08T00:10:01Z"
+    }
+  ]
+}

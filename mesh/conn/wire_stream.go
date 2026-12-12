@@ -67,6 +67,8 @@ type PTYResumeOptions struct {
 
 // PTYTicketOptions configures a PTY stream ticket.
 type PTYTicketOptions struct {
+	Name   string            `json:"name,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
 	Cols   int               `json:"cols"`
 	Rows   int               `json:"rows"`
 	Term   string            `json:"term"`
@@ -132,9 +134,11 @@ type PTYRouteControlMessage struct {
 // PTYSessionControlMessage is the JSON payload carried inside proto.PTYFrameControl
 // (frame type 8) once before the first route frame to report persistent PTY metadata (P1-00 §9 Q21).
 type PTYSessionControlMessage struct {
-	Type         string `json:"type"`                   // Always "session" (PTYControlTypeSession).
-	PTYSessionID string `json:"ptySessionId,omitempty"` // Omitted for unmanaged non-persistent sessions.
-	Resumed      bool   `json:"resumed"`
+	ShellGeneration uint64 `json:"shellGeneration"`
+	ReplayFrom      uint64 `json:"replayFrom"`
+	Type            string `json:"type"`                   // Always "session" (PTYControlTypeSession).
+	PTYSessionID    string `json:"ptySessionId,omitempty"` // Omitted for unmanaged non-persistent sessions.
+	Resumed         bool   `json:"resumed"`
 }
 
 // MonitorRouteMessage is the JSON payload emitted as `SM2\t<json>\n` on a monitor

@@ -1,0 +1,7 @@
+{
+  "type": "session",
+  "shellGeneration": 1,
+  "ptySessionId": "pty-session-example",
+  "resumed": true,
+  "replayFrom": 8192
+}

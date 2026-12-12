@@ -2,6 +2,7 @@ package proto
 
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.
 type StreamOpenRequest struct {
+	Name              string            `json:"name,omitempty"`
 	Kind              StreamKind        `json:"kind"`
 	Target            string            `json:"target,omitempty"`            // host:port for SUBNET_TCP
 	RemotePort        uint16            `json:"remotePort,omitempty"`        // loopback port for STREAM_LOCAL_PORT
@@ -28,15 +29,17 @@ type StreamOpenRequest struct {
 type StreamOpenErrorCode string
 
 const (
+	StreamOpenMaxSessions     StreamOpenErrorCode = "maxSessions"
 	StreamOpenInvalidRequest  StreamOpenErrorCode = "invalidRequest"
 	StreamOpenSessionNotFound StreamOpenErrorCode = "sessionNotFound"
 )
 
 type StreamOpenResponse struct {
-	OK         bool                `json:"ok"`
-	Error      string              `json:"error,omitempty"`
-	ErrorCode  StreamOpenErrorCode `json:"errorCode,omitempty"`
-	DenyReason DenyReason          `json:"denyReason,omitempty"`
+	ShellGeneration uint64              `json:"shellGeneration,omitempty"`
+	OK              bool                `json:"ok"`
+	Error           string              `json:"error,omitempty"`
+	ErrorCode       StreamOpenErrorCode `json:"errorCode,omitempty"`
+	DenyReason      DenyReason          `json:"denyReason,omitempty"`
 	DenyDetail
 	RouteKind            RouteKind `json:"routeKind,omitempty"`
 	ServerTime           int64     `json:"serverTime,omitempty"`

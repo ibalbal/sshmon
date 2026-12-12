@@ -749,7 +749,7 @@ const (
 	PTYFramePing    byte = 5 // application-level keepalive probe
 	PTYFramePong    byte = 6 // application-level keepalive ack
 	PTYFrameMigrate byte = 7 // seamless Relay -> Direct path upgrade hint (0ms reattach)
-	PTYFrameControl byte = 8 // JSON PTYControlPayload (claim_control, release_control, presence_update, control_denied, set_write_mode, overflow_reset)
+	PTYFrameControl byte = 8 // JSON control message, dispatched by type
 	PTYFrameDetach  byte = 9 // explicit client detach -> detach caller without terminating remote PTY
 )
 
@@ -760,14 +760,12 @@ const (
 	PTYAttachObserve  = "observe"
 	PTYAttachTakeover = "takeover"
 
-	PTYRoleController = "controller"
-	PTYRoleObserver   = "observer"
-
+	PTYRoleController     = "controller"
+	PTYRoleObserver       = "observer"
 	PTYWriteModeExclusive = "exclusive"
 	PTYWriteModeShared    = "shared"
-
-	PTYShareScopeAccount = "account"
-	PTYShareScopeGrant   = "grant"
+	PTYShareScopeAccount  = "account"
+	PTYShareScopeGrant    = "grant"
 
 	PTYControlClaimControl   = "claim_control"
 	PTYControlReleaseControl = "release_control"
@@ -775,11 +773,6 @@ const (
 	PTYControlDenied         = "control_denied"
 	PTYControlSetWriteMode   = "set_write_mode"
 	PTYControlOverflowReset  = "overflow_reset"
-
-	PTYCtrlListSessions     = "list_sessions"
-	PTYCtrlInspectSession   = "inspect_session"
-	PTYCtrlCreateSession    = "create_session"
-	PTYCtrlTerminateSession = "terminate_session"
 )
 
 type PTYResizePayload struct {
@@ -803,6 +796,8 @@ type PTYAttachmentInfo struct {
 // PTYControlPayload is carried inside PTYFrameControl (type = 8).
 type PTYControlPayload struct {
 	Type                 string              `json:"type"`
+	ShellGeneration      uint64              `json:"shellGeneration,omitempty"`
+	Bytes                int                 `json:"bytes,omitempty"`
 	WriteMode            string              `json:"writeMode,omitempty"`
 	ControllerID         uint64              `json:"controllerId,omitempty"`
 	ControllerNodeID     string              `json:"controllerNodeId,omitempty"`
@@ -820,7 +815,8 @@ type PTYControlPayload struct {
 
 // PTYCtrlRequest is a newline-delimited JSON request sent on StreamPeerPTYCtrl streams.
 type PTYCtrlRequest struct {
-	Action            string            `json:"action"` // list_sessions | inspect_session | create_session | terminate_session
+	Name              string            `json:"name,omitempty"`
+	Action            string            `json:"action"` // One of the PTYCtrl actions in pty_info.go.
 	SessionID         string            `json:"sessionId,omitempty"`
 	Cols              uint16            `json:"cols,omitempty"`
 	Rows              uint16            `json:"rows,omitempty"`
@@ -862,10 +858,14 @@ type ManagedPTYSessionInfo struct {
 
 // PTYCtrlResponse is the newline-delimited JSON response sent on StreamPeerPTYCtrl streams.
 type PTYCtrlResponse struct {
-	OK       bool                    `json:"ok"`
-	Error    string                  `json:"error,omitempty"`
-	Sessions []ManagedPTYSessionInfo `json:"sessions,omitempty"`
-	Session  *ManagedPTYSessionInfo  `json:"session,omitempty"`
+	Infos      []PTYSessionInfo        `json:"infos,omitempty"`
+	Info       *PTYSessionInfo         `json:"info,omitempty"`
+	ErrorCode  StreamOpenErrorCode     `json:"errorCode,omitempty"`
+	DenyReason DenyReason              `json:"denyReason,omitempty"`
+	OK         bool                    `json:"ok"`
+	Error      string                  `json:"error,omitempty"`
+	Sessions   []ManagedPTYSessionInfo `json:"sessions,omitempty"`
+	Session    *ManagedPTYSessionInfo  `json:"session,omitempty"`
 }
 
 // ServerSettings & DashboardStats for Admin / Web Console.

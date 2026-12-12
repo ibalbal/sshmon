@@ -1,0 +1,37 @@
+{
+  "shellGeneration": 1,
+  "ptySessionId": "pty-session-example",
+  "name": "DB",
+  "nameIsDefault": false,
+  "opener": {
+    "kind": "thisDevice",
+    "deviceName": "Mac"
+  },
+  "route": {
+    "kind": "direct",
+    "engine": "sshcore",
+    "rttMs": 12,
+    "bypassTUN": true,
+    "interface": "en0",
+    "observedAt": "2026-12-08T00:00:00Z"
+  },
+  "serverId": "airtty-example",
+  "labels": {
+    "airtty.client": "mac",
+    "airtty.sessionId": "tab-1",
+    "airtty.workspaceId": "example"
+  },
+  "attachments": [
+    {
+      "deviceName": "Mac",
+      "isController": true
+    }
+  ],
+  "cols": 120,
+  "rows": 36,
+  "baseOffset": 8192,
+  "currentOffset": 1056768,
+  "exited": false,
+  "createdAt": "2026-12-08T00:00:00Z",
+  "lastActivityAt": "2026-12-08T00:10:00Z"
+}

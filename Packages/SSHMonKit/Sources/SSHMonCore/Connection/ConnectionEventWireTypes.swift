@@ -36,6 +36,8 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
     case route(AirTTYRouteEvent)
     case state(AirTTYStateEvent)
     case daemonStatus(AirTTYDaemonStatusEvent)
+    case ptySession(AirTTYPTYSessionInfo)
+    case ptySessionRemoved(AirTTYPTYSessionRemoved)
 
     init(type: AirTTYSSEEventType, data: Data) throws {
         let decoder = AirTTYConnectionJSON.makeDecoder()
@@ -46,6 +48,8 @@ enum AirTTYSSEEventPayload: Equatable, Sendable {
         case .promptClosed: self = .promptClosed(try decoder.decode(AirTTYPromptClosedEvent.self, from: data))
         case .route: self = .route(try decoder.decode(AirTTYRouteEvent.self, from: data))
         case .state: self = .state(try decoder.decode(AirTTYStateEvent.self, from: data))
+        case .ptySession: self = .ptySession(try decoder.decode(AirTTYPTYSessionInfo.self, from: data))
+        case .ptySessionRemoved: self = .ptySessionRemoved(try decoder.decode(AirTTYPTYSessionRemoved.self, from: data))
         case .daemonStatus: self = .daemonStatus(try decoder.decode(AirTTYDaemonStatusEvent.self, from: data))
         }
     }

@@ -57,7 +57,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 93)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 104)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 76)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
@@ -66,7 +66,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 14)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 62)
-        XCTAssertEqual(registry.count - nullCount, 79)
+        XCTAssertEqual(registry.count - nullCount, 90)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)
@@ -123,6 +123,8 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         let decoder = AirTTYConnectionJSON.makeDecoder()
         let cases: [(String, AirTTYPTYControlType)] = [
             ("pty-session-control.json", .session),
+            ("p2/pty.control.shellReplaced.json", .shellReplaced),
+            ("p2/pty.control.inputDropped.json", .inputDropped),
             ("stream.pty.route.json", .route),
             ("p1-03g/pty-overflow-reset.json", .overflowReset),
             ("q41/pty.error.json", .error),
@@ -133,6 +135,13 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             case (.session, .session(let session)):
                 XCTAssertEqual(session.ptySessionId, "pty-session-example")
                 XCTAssertTrue(session.resumed)
+                XCTAssertEqual(session.shellGeneration, 1)
+            case (.shellReplaced, .managed(let control)):
+                XCTAssertEqual(control.type, .shellReplaced)
+                XCTAssertEqual(control.shellGeneration, 2)
+            case (.inputDropped, .managed(let control)):
+                XCTAssertEqual(control.type, .inputDropped)
+                XCTAssertEqual(control.bytes, 7)
             case (.route, .route(let route)):
                 XCTAssertEqual(route.type, "route")
             case (.overflowReset, .managed(let control)):

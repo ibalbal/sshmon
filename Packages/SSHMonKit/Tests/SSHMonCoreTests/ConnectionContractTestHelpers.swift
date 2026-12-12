@@ -162,7 +162,7 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 93
+    static let expectedGoldenCount = 104
     static let expectedRootGoldenCount = 76
     static let expectedNullPlaceholderCount = 14
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
@@ -204,6 +204,17 @@ enum ConnectionContractHarness {
             .object("stream.pty.route.json", as: AirTTYPTYControlMessage.self),
             .object("pty-session-control.json", as: AirTTYPTYControlMessage.self),
             .object("p1-03g/pty-overflow-reset.json", as: AirTTYPTYControlMessage.self),
+            .object("p2/ticket.pty.labels.request.json", as: AirTTYTicketRequest.self),
+            .object("p2/pty-sessions.list.response.json", as: AirTTYPTYSessionList.self),
+            .object("p2/pty-sessions.list.peer.response.json", as: AirTTYPTYSessionList.self),
+            .object("p2/pty-sessions.patch.request.json", as: AirTTYPTYSessionRename.self),
+            .object("p2/pty-sessions.patch.response.json", as: AirTTYPTYSessionInfo.self),
+            .object("p2/pty-sessions.delete.error.json", as: AirTTYConnError.self),
+            .object("p2/events.ptySession.json", as: AirTTYPTYSessionInfo.self),
+            .object("p2/events.ptySessionRemoved.json", as: AirTTYPTYSessionRemoved.self),
+            .object("p2/pty.control.session.replay.json", as: AirTTYPTYControlMessage.self),
+            .object("p2/pty.control.shellReplaced.json", as: AirTTYPTYControlMessage.self),
+            .object("p2/pty.control.inputDropped.json", as: AirTTYPTYControlMessage.self),
             .object("q41/pty.error.json", as: AirTTYPTYControlMessage.self),
             .object("q41/exec.exit.json", as: AirTTYExecExitPayload.self),
             .object("q41/exec.timeout.json", as: AirTTYExecExitPayload.self),

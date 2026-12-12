@@ -59,12 +59,19 @@ public struct AirTTYPTYTicketOptions: Codable, Hashable, Sendable, Equatable {
     public var cols: Int
     public var rows: Int
     public var term: String
+    public var name: String?
+    public var labels: [String: String]?
     public var resume: AirTTYPTYResume?
 
-    public init(cols: Int, rows: Int, term: String, resume: AirTTYPTYResume? = nil) {
+    public init(
+        cols: Int, rows: Int, term: String, name: String? = nil,
+        labels: [String: String] = [:], resume: AirTTYPTYResume? = nil
+    ) {
         self.cols = cols
         self.rows = rows
         self.term = term
+        self.name = name
+        self.labels = labels.isEmpty ? nil : labels
         self.resume = resume
     }
 }
@@ -204,15 +211,23 @@ public struct AirTTYPTYSessionControlMessage: Codable, Hashable, Sendable, Equat
     public var type: String
     public var ptySessionId: String?
     public var resumed: Bool
+    /// P2 always sends the actual start. Older daemons omit it.
+    public var replayFrom: UInt64?
+    /// An older peer cannot confirm the shell identity for queued input.
+    public var shellGeneration: UInt64?
 
     public init(
         type: String = AirTTYConnectionWireConstants.ptyControlTypeSession,
         ptySessionId: String? = nil,
-        resumed: Bool
+        resumed: Bool,
+        replayFrom: UInt64,
+        shellGeneration: UInt64 = 1
     ) {
         self.type = type
         self.ptySessionId = ptySessionId
         self.resumed = resumed
+        self.replayFrom = replayFrom
+        self.shellGeneration = shellGeneration
     }
 }
 
@@ -244,6 +259,8 @@ public enum AirTTYSSEEventType: String, Codable, CaseIterable, Hashable, Sendabl
     case snapshot
     case snapshotEnd
     case daemonStatus
+    case ptySession
+    case ptySessionRemoved
 }
 
 /// 会话生命周期阶段（对应 Go `conn.SessionState` 5 种冻结枚举值）。
