@@ -73,3 +73,7 @@
 
 - **e2e `conn.sh` 协议版本来源简化**（P2-11 返工 2 审查，2026-12-13）：`scripts/e2e/lib/conn.sh` 取协议版本有三层兜底（`airtty version --json` → 正则读 `mesh/proto/control_protocol.go` → 无头 hello 的 412 `requiredVersion`）。测试夹具只需一个来源；收敛为 `airtty version --json`，删掉源码解析与「用服务端要求的版本」两条路径。
 - **并行卡共享工作区时的门禁**（P2-11 返工 2，2026-12-13）：P2-04 改 SwiftTerm 期间 P2-11 的 `test-all.sh` 被标 STALE。之后并行派卡时，各卡在独立 git worktree 中运行门禁，或 `test-all.sh` 支持「只比对本卡文件集合」的源码一致性检查。
+- **认证提示去重**（P2-02b-1a 复审，2026-12-13，归属 P2-02b-2）：同 epoch 超过 256 个历史认证提示后旧 ID 再现的去重策略与测试
+- **平台关闭路径**（P2-02b-1a 复审，2026-12-13，归属 P2-05 / P2-06）：macOS `TerminalConnectionDriver` / iOS `MobileTerminalSessionController` 关闭时保持事件消费直到宿主最终裁定；旁观者被拒时保留页面与持久化记录
+- **测试基础设施**（P2-02b-1a 复审，2026-12-13，归属 P2-08）：统一事件等待的 EOF 失败处理、整体 deadline、失败清理与任务退出验证（`ConnectionPTYReplayBoundaryTests:335`、`ConnectionPTYSessionsTests:237`、`AirTTYAttachmentSocketTestHelpers:60–88`）
+- **回归用例**（P2-02b-1a 复审，2026-12-13，归属 P2-08）：resize 单独半关闭失败与连续 write 失败拆成独立用例
