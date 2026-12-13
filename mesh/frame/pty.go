@@ -101,7 +101,15 @@ func (fw *Writer) WriteControlJSON(v any) error {
 	return fw.writeJSON(proto.PTYFrameControl, v)
 }
 
-func (fw *Writer) WriteClose() error  { return fw.WriteFrame(proto.PTYFrameClose, nil) }
+func (fw *Writer) WriteClose() error { return fw.WriteFrame(proto.PTYFrameClose, nil) }
+
+// WriteCloseRequest sends a proto.PTYFrameClose frame carrying JSON {"requestID":"..."}.
+func (fw *Writer) WriteCloseRequest(requestID string) error {
+	if !proto.ValidPTYCloseRequestID(requestID) {
+		return fmt.Errorf("pty close requestID must be 1..%d UTF-8 bytes", proto.MaxPTYCloseRequestIDBytes)
+	}
+	return fw.writeJSON(proto.PTYFrameClose, proto.PTYCloseRequestPayload{RequestID: requestID})
+}
 func (fw *Writer) WritePing() error   { return fw.WriteFrame(proto.PTYFramePing, nil) }
 func (fw *Writer) WritePong() error   { return fw.WriteFrame(proto.PTYFramePong, nil) }
 func (fw *Writer) WriteDetach() error { return fw.WriteFrame(proto.PTYFrameDetach, nil) }

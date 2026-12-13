@@ -31,6 +31,13 @@ func (c *OutputCursor) Set(offset uint64) {
 	c.offset, c.skip = offset, 0
 }
 
+// ClearSkip drops any pending synthetic recovery skip while preserving Offset.
+// Reattach and replayBoundary paths call this so unfinished recovery bytes from
+// an earlier link never suppress real output on the new link.
+func (c *OutputCursor) ClearSkip() {
+	c.skip = 0
+}
+
 // AlignTo raises the cursor to base and reports whether it moved.
 func (c *OutputCursor) AlignTo(base uint64) bool {
 	if base <= c.offset {
@@ -50,10 +57,15 @@ func (c *OutputCursor) Observe(kind byte, payload []byte) {
 		c.offset += uint64(counted - skipped)
 	case proto.PTYFrameControl:
 		var control proto.PTYControlPayload
-		if json.Unmarshal(payload, &control) != nil || control.Type != proto.PTYControlOverflowReset {
+		if json.Unmarshal(payload, &control) != nil {
 			return
 		}
-		c.AlignTo(control.BaseOffset)
-		c.skip = max(control.RecoveryBytes, 0)
+		switch control.Type {
+		case proto.PTYControlOverflowReset:
+			c.AlignTo(control.BaseOffset)
+			c.skip = max(control.RecoveryBytes, 0)
+		case proto.PTYControlReplayBoundary, proto.PTYControlSession:
+			c.skip = 0
+		}
 	}
 }

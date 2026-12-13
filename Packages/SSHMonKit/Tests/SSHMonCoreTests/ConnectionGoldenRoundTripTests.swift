@@ -76,8 +76,9 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 114)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 121)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 76)
+        XCTAssertEqual(ConnectionContractHarness.expectedP2GoldenCount, 18)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
 
@@ -85,7 +86,8 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 14)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 62)
-        XCTAssertEqual(registry.count - nullCount, 100)
+        XCTAssertEqual(registry.count - nullCount, 107)
+        XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2/") }.count, ConnectionContractHarness.expectedP2GoldenCount)
         XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-11/") }.count, 10)
 
         for entry in registry {
@@ -143,8 +145,14 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         let decoder = AirTTYConnectionJSON.makeDecoder()
         let cases: [(String, AirTTYPTYControlType)] = [
             ("pty-session-control.json", .session),
+            ("p2/pty.control.session.replay.json", .session),
+            ("p2/pty.control.session.lease.json", .session),
             ("p2/pty.control.shellReplaced.json", .shellReplaced),
             ("p2/pty.control.inputDropped.json", .inputDropped),
+            ("p2/pty.control.outputGeneration.json", .outputGeneration),
+            ("p2/pty.control.ackShellGeneration.json", .ackShellGeneration),
+            ("p2/pty.control.replayBoundary.json", .replayBoundary),
+            ("p2/pty.control.closeDenied.json", .closeDenied),
             ("stream.pty.route.json", .route),
             ("p1-03g/pty-overflow-reset.json", .overflowReset),
             ("q41/pty.error.json", .error),
@@ -156,12 +164,31 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
                 XCTAssertEqual(session.ptySessionId, "pty-session-example")
                 XCTAssertTrue(session.resumed)
                 XCTAssertEqual(session.shellGeneration, 1)
+                XCTAssertGreaterThanOrEqual(session.replayUntil, session.replayFrom)
+                XCTAssertEqual(session.control.role, .controller)
+                XCTAssertEqual(session.control.writeMode, "exclusive")
             case (.shellReplaced, .managed(let control)):
                 XCTAssertEqual(control.type, .shellReplaced)
                 XCTAssertEqual(control.shellGeneration, 2)
             case (.inputDropped, .managed(let control)):
                 XCTAssertEqual(control.type, .inputDropped)
                 XCTAssertEqual(control.bytes, 7)
+            case (.outputGeneration, .outputGeneration(let generation)):
+                XCTAssertEqual(generation.type, .outputGeneration)
+                XCTAssertEqual(generation.shellGeneration, 2)
+                XCTAssertEqual(generation.atOffset, 0)
+            case (.ackShellGeneration, .ackShellGeneration(let ack)):
+                XCTAssertEqual(ack.type, .ackShellGeneration)
+                XCTAssertEqual(ack.shellGeneration, 2)
+            case (.replayBoundary, .replayBoundary(let boundary)):
+                XCTAssertEqual(boundary.type, .replayBoundary)
+                XCTAssertEqual(boundary.currentOffset, 0)
+                XCTAssertEqual(boundary.shellGeneration, 1)
+                XCTAssertEqual(boundary.control, .init(role: .observer, writeMode: "shared", controllerDeviceName: "Y's MacBook"))
+            case (.closeDenied, .closeDenied(let denied)):
+                XCTAssertEqual(denied.type, .closeDenied)
+                XCTAssertEqual(denied.requestID, "close-req-example-01")
+                XCTAssertFalse(denied.reason.isEmpty)
             case (.route, .route(let route)):
                 XCTAssertEqual(route.type, "route")
             case (.overflowReset, .managed(let control)):

@@ -793,26 +793,6 @@ type PTYAttachmentInfo struct {
 	LastActiveAt     int64  `json:"lastActiveAt,omitempty"`
 }
 
-// PTYControlPayload is carried inside PTYFrameControl (type = 8).
-type PTYControlPayload struct {
-	Type                 string              `json:"type"`
-	ShellGeneration      uint64              `json:"shellGeneration,omitempty"`
-	Bytes                int                 `json:"bytes,omitempty"`
-	WriteMode            string              `json:"writeMode,omitempty"`
-	ControllerID         uint64              `json:"controllerId,omitempty"`
-	ControllerNodeID     string              `json:"controllerNodeId,omitempty"`
-	ControllerDeviceName string              `json:"controllerDeviceName,omitempty"`
-	Reason               string              `json:"reason,omitempty"`
-	YourAttachmentID     uint64              `json:"yourAttachmentId,omitempty"`
-	YourRole             string              `json:"yourRole,omitempty"`
-	Cols                 uint16              `json:"cols,omitempty"`
-	Rows                 uint16              `json:"rows,omitempty"`
-	BaseOffset           uint64              `json:"baseOffset,omitempty"`
-	CurrentOffset        uint64              `json:"currentOffset,omitempty"`
-	RecoveryBytes        int                 `json:"recoveryBytes,omitempty"`
-	Attachments          []PTYAttachmentInfo `json:"attachments,omitempty"`
-}
-
 // PTYCtrlRequest is a newline-delimited JSON request sent on StreamPeerPTYCtrl streams.
 type PTYCtrlRequest struct {
 	Name              string            `json:"name,omitempty"`

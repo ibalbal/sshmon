@@ -12,9 +12,21 @@ type PTYErrorControlMessage struct {
 }
 
 const (
-	PTYControlTypeShellReplaced = proto.PTYControlShellReplaced
-	PTYControlTypeInputDropped  = proto.PTYControlInputDropped
+	PTYControlTypeShellReplaced      = proto.PTYControlShellReplaced
+	PTYControlTypeInputDropped       = proto.PTYControlInputDropped
+	PTYControlTypeReplayBoundary     = proto.PTYControlReplayBoundary
+	PTYControlTypeOutputGeneration   = proto.PTYControlOutputGeneration
+	PTYControlTypeAckShellGeneration = proto.PTYControlAckShellGeneration
+	PTYControlTypeCloseDenied        = proto.PTYControlCloseDenied
 )
+
+type PTYControlState = proto.PTYControlState
+type PTYAccessScope = proto.PTYAccessScope
+type PTYReplayBoundaryControlMessage = proto.PTYReplayBoundaryPayload
+type PTYOutputGenerationControlMessage = proto.PTYOutputGenerationPayload
+type PTYAckShellGenerationControlMessage = proto.PTYAckShellGenerationPayload
+type PTYCloseRequestPayload = proto.PTYCloseRequestPayload
+type PTYCloseDeniedControlMessage = proto.PTYCloseDeniedPayload
 
 type PTYSessionInfo = proto.PTYSessionInfo
 type PTYSessionList struct {

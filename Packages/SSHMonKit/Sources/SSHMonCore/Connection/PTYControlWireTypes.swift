@@ -5,6 +5,10 @@ public enum AirTTYPTYControlType: String, Codable, CaseIterable, Sendable {
     case route
     case shellReplaced
     case inputDropped
+    case outputGeneration
+    case ackShellGeneration
+    case replayBoundary
+    case closeDenied
     case claimControl = "claim_control"
     case releaseControl = "release_control"
     case presenceUpdate = "presence_update"
@@ -60,6 +64,7 @@ public struct AirTTYPTYControlPayload: Codable, Hashable, Sendable {
     public let reason: String?
     public let yourAttachmentID: UInt64?
     public let yourRole: String?
+    public let controlLease: String?
     public let cols: UInt16?
     public let rows: UInt16?
     public let baseOffset: UInt64?
@@ -68,11 +73,174 @@ public struct AirTTYPTYControlPayload: Codable, Hashable, Sendable {
     public let attachments: [AirTTYPTYAttachmentInfo]?
 
     private enum CodingKeys: String, CodingKey {
-        case type, shellGeneration, bytes, writeMode, controllerDeviceName, reason, yourRole, cols, rows
+        case type, shellGeneration, bytes, writeMode, controllerDeviceName, reason, yourRole, controlLease, cols, rows
         case baseOffset, currentOffset, recoveryBytes, attachments
         case controllerID = "controllerId"
         case controllerNodeID = "controllerNodeId"
         case yourAttachmentID = "yourAttachmentId"
+    }
+}
+
+/// In-stream peer reattach replay boundary (`type == "replayBoundary"`, explicit 0 for `currentOffset`).
+public struct AirTTYPTYReplayBoundaryControlMessage: Codable, Hashable, Sendable, Equatable {
+    public let type: AirTTYPTYControlType
+    public let currentOffset: UInt64
+    public let shellGeneration: UInt64
+    public let control: AirTTYPTYControlState
+
+    public init(
+        currentOffset: UInt64,
+        shellGeneration: UInt64,
+        control: AirTTYPTYControlState
+    ) {
+        self.type = .replayBoundary
+        self.currentOffset = currentOffset
+        self.shellGeneration = shellGeneration
+        self.control = control
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, currentOffset, shellGeneration, control
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedType = try fields.decode(AirTTYPTYControlType.self, forKey: .type)
+        guard decodedType == .replayBoundary else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: fields, debugDescription: "Expected replayBoundary control type"
+            )
+        }
+        type = decodedType
+        currentOffset = try fields.decode(UInt64.self, forKey: .currentOffset)
+        shellGeneration = try fields.decode(UInt64.self, forKey: .shellGeneration)
+        control = try fields.decode(AirTTYPTYControlState.self, forKey: .control)
+    }
+}
+
+/// In-band producing shell generation marker (`type == "outputGeneration"`, explicit 0 for `atOffset`).
+public struct AirTTYPTYOutputGenerationControlMessage: Codable, Hashable, Sendable, Equatable {
+    public let type: AirTTYPTYControlType
+    public let shellGeneration: UInt64
+    public let atOffset: UInt64
+
+    public init(shellGeneration: UInt64, atOffset: UInt64) {
+        self.type = .outputGeneration
+        self.shellGeneration = shellGeneration
+        self.atOffset = atOffset
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, shellGeneration, atOffset
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedType = try fields.decode(AirTTYPTYControlType.self, forKey: .type)
+        guard decodedType == .outputGeneration else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: fields, debugDescription: "Expected outputGeneration control type"
+            )
+        }
+        type = decodedType
+        shellGeneration = try fields.decode(UInt64.self, forKey: .shellGeneration)
+        atOffset = try fields.decode(UInt64.self, forKey: .atOffset)
+    }
+}
+
+/// Client acknowledgement of writable shell generation after Q40 disposal (`type == "ackShellGeneration"`).
+public struct AirTTYPTYAckShellGenerationControlMessage: Codable, Hashable, Sendable, Equatable {
+    public let type: AirTTYPTYControlType
+    public let shellGeneration: UInt64
+
+    public init(shellGeneration: UInt64) {
+        self.type = .ackShellGeneration
+        self.shellGeneration = shellGeneration
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, shellGeneration
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedType = try fields.decode(AirTTYPTYControlType.self, forKey: .type)
+        guard decodedType == .ackShellGeneration else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: fields, debugDescription: "Expected ackShellGeneration control type"
+            )
+        }
+        type = decodedType
+        shellGeneration = try fields.decode(UInt64.self, forKey: .shellGeneration)
+    }
+}
+
+/// Payload for `PTYFrameClose` (frame type 4) identifying one host-arbitrated close request (P2-00 §2 Clause 6).
+public struct AirTTYPTYCloseRequestPayload: Codable, Hashable, Sendable, Equatable {
+    public static let maxRequestIDBytes = AirTTYConnectionWireConstants.ptyCloseRequestIDMaxBytes
+
+    public let requestID: String
+
+    public init(requestID: String) {
+        self.requestID = requestID
+    }
+
+    public static func isValidRequestID(_ value: String) -> Bool {
+        let count = value.utf8.count
+        return count > 0 && count <= maxRequestIDBytes
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case requestID
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let id = try fields.decode(String.self, forKey: .requestID)
+        guard Self.isValidRequestID(id) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .requestID, in: fields,
+                debugDescription: "PTY close requestID must be 1...\(Self.maxRequestIDBytes) UTF-8 bytes"
+            )
+        }
+        requestID = id
+    }
+}
+
+/// Dedicated host close-denial control frame (`type == "closeDenied"`, P2-00 §2 Clause 6).
+public struct AirTTYPTYCloseDeniedControlMessage: Codable, Hashable, Sendable, Equatable {
+    public let type: AirTTYPTYControlType
+    public let requestID: String
+    public let reason: String
+
+    public init(requestID: String, reason: String) {
+        self.type = .closeDenied
+        self.requestID = requestID
+        self.reason = reason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, requestID, reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedType = try fields.decode(AirTTYPTYControlType.self, forKey: .type)
+        guard decodedType == .closeDenied else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .type, in: fields, debugDescription: "Expected closeDenied control type"
+            )
+        }
+        let id = try fields.decode(String.self, forKey: .requestID)
+        guard AirTTYPTYCloseRequestPayload.isValidRequestID(id) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .requestID, in: fields,
+                debugDescription: "PTY closeDenied requestID must be 1...\(AirTTYPTYCloseRequestPayload.maxRequestIDBytes) UTF-8 bytes"
+            )
+        }
+        type = decodedType
+        requestID = id
+        reason = try fields.decode(String.self, forKey: .reason)
     }
 }
 
@@ -91,6 +259,10 @@ public struct AirTTYPTYErrorControlMessage: Codable, Hashable, Sendable {
 public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
     case session(AirTTYPTYSessionControlMessage)
     case route(AirTTYPTYRouteControlMessage)
+    case replayBoundary(AirTTYPTYReplayBoundaryControlMessage)
+    case outputGeneration(AirTTYPTYOutputGenerationControlMessage)
+    case ackShellGeneration(AirTTYPTYAckShellGenerationControlMessage)
+    case closeDenied(AirTTYPTYCloseDeniedControlMessage)
     case managed(AirTTYPTYControlPayload)
     case error(AirTTYPTYErrorControlMessage)
 
@@ -99,9 +271,20 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         switch try fields.decode(AirTTYPTYControlType.self, forKey: .type) {
-        case .session: self = .session(try AirTTYPTYSessionControlMessage(from: decoder))
-        case .route: self = .route(try AirTTYPTYRouteControlMessage(from: decoder))
-        case .error: self = .error(try AirTTYPTYErrorControlMessage(from: decoder))
+        case .session:
+            self = .session(try AirTTYPTYSessionControlMessage(from: decoder))
+        case .route:
+            self = .route(try AirTTYPTYRouteControlMessage(from: decoder))
+        case .replayBoundary:
+            self = .replayBoundary(try AirTTYPTYReplayBoundaryControlMessage(from: decoder))
+        case .outputGeneration:
+            self = .outputGeneration(try AirTTYPTYOutputGenerationControlMessage(from: decoder))
+        case .ackShellGeneration:
+            self = .ackShellGeneration(try AirTTYPTYAckShellGenerationControlMessage(from: decoder))
+        case .closeDenied:
+            self = .closeDenied(try AirTTYPTYCloseDeniedControlMessage(from: decoder))
+        case .error:
+            self = .error(try AirTTYPTYErrorControlMessage(from: decoder))
         case .shellReplaced, .inputDropped, .claimControl, .releaseControl, .presenceUpdate,
              .controlDenied, .setWriteMode, .overflowReset:
             self = .managed(try AirTTYPTYControlPayload(from: decoder))
@@ -116,14 +299,70 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
             guard session.shellGeneration > 0 else {
                 throw AirTTYConnectionHTTP.protocolError("Invalid initial PTY shell generation")
             }
-            required = ["pty.hosted", "pty.shellGeneration", "pty.replayFrom"]
-        case .managed(let message) where message.type == .shellReplaced:
-            required = ["pty.shellGeneration"]
-        case .managed(let message) where message.type == .inputDropped:
-            required = ["pty.inputDropped"]
-        case .managed(let message) where message.type == .overflowReset:
-            required = ["pty.replayFrom"]
-        case .route, .error, .managed:
+            guard session.replayUntil >= session.replayFrom else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY replay range")
+            }
+            if let lease = session.control.controlLease {
+                guard !lease.isEmpty, session.control.role == .controller else {
+                    throw AirTTYConnectionHTTP.protocolError("Invalid PTY session controlLease")
+                }
+                required = ["pty.hosted", "pty.shellGeneration", "pty.replayFrom", "pty.replayUntil", "pty.resumeIntent"]
+            } else {
+                required = ["pty.hosted", "pty.shellGeneration", "pty.replayFrom", "pty.replayUntil"]
+            }
+        case .replayBoundary(let boundary):
+            guard boundary.shellGeneration > 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY replay boundary shell generation")
+            }
+            if let lease = boundary.control.controlLease {
+                guard !lease.isEmpty, boundary.control.role == .controller else {
+                    throw AirTTYConnectionHTTP.protocolError("Invalid PTY replay boundary controlLease")
+                }
+                required = ["pty.hosted", "pty.replayFrom", "pty.replayUntil", "pty.shellGeneration", "pty.resumeIntent"]
+            } else {
+                required = ["pty.hosted", "pty.replayFrom", "pty.replayUntil", "pty.shellGeneration"]
+            }
+        case .outputGeneration(let generation):
+            guard generation.shellGeneration > 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY output shell generation")
+            }
+            required = ["pty.outputGeneration", "pty.shellGeneration"]
+        case .ackShellGeneration(let ack):
+            guard ack.shellGeneration > 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY shell generation ack")
+            }
+            required = ["pty.outputGeneration", "pty.shellGeneration"]
+        case .closeDenied(let denied):
+            guard AirTTYPTYCloseRequestPayload.isValidRequestID(denied.requestID) else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid PTY closeDenied requestID")
+            }
+            required = ["pty.closeRequest"]
+        case .managed(let message):
+            if message.type == .presenceUpdate {
+                if let lease = message.controlLease {
+                    guard !lease.isEmpty, message.yourRole == AirTTYPTYControlState.Role.controller.rawValue else {
+                        throw AirTTYConnectionHTTP.protocolError("Invalid PTY presence controlLease")
+                    }
+                    required = ["pty.resumeIntent"]
+                } else {
+                    return
+                }
+            } else {
+                if message.controlLease != nil {
+                    throw AirTTYConnectionHTTP.protocolError("Unexpected PTY controlLease on \(message.type.rawValue)")
+                }
+                switch message.type {
+                case .shellReplaced:
+                    required = ["pty.shellGeneration"]
+                case .inputDropped:
+                    required = ["pty.inputDropped"]
+                case .overflowReset:
+                    required = ["pty.replayFrom"]
+                default:
+                    return
+                }
+            }
+        case .route, .error:
             return
         }
         for capability in required where !capabilities.contains(capability) {
@@ -135,6 +374,10 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
         switch self {
         case .session(let payload): try payload.encode(to: encoder)
         case .route(let payload): try payload.encode(to: encoder)
+        case .replayBoundary(let payload): try payload.encode(to: encoder)
+        case .outputGeneration(let payload): try payload.encode(to: encoder)
+        case .ackShellGeneration(let payload): try payload.encode(to: encoder)
+        case .closeDenied(let payload): try payload.encode(to: encoder)
         case .managed(let payload): try payload.encode(to: encoder)
         case .error(let payload): try payload.encode(to: encoder)
         }

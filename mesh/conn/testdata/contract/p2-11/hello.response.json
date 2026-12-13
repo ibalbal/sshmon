@@ -10,7 +10,11 @@
       "pty.shellGeneration",
       "pty.inputDropped",
       "pty.replayFrom",
-      "events.ptySession"
+      "events.ptySession",
+      "pty.replayUntil",
+      "pty.outputGeneration",
+      "pty.resumeIntent",
+      "pty.closeRequest"
     ]
   },
   "instanceId": "epoch-1"
