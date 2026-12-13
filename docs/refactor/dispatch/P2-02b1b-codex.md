@@ -6,7 +6,7 @@
   - `Packages/SSHMonKit/Sources/SSHMonCore/Terminal/**`（2a 的公开 API 只按契约扩展）；
   - `Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift`（只为测试脚本需要，不改 2b-1a 冻结的事件语义）；
   - `Packages/SSHMonKit/Package.swift`：`SSHMonCore` 依赖本地 `Packages/SwiftTerm`（契约 T3），以及测试或基准目标；
-  - `Packages/SwiftTerm/**`：**只限**契约 §3.1 的 `resetParserState()` 与 `selectionSnapshot()` 两个接口及其测试；
+  - `Packages/SwiftTerm/**`：**只限**契约 §3.1 的 `resetParserState()` 与 `selectionSnapshot()` 两个接口及其测试；两个接口放在**独立的扩展文件**（如 `ST/Concurrency/TerminalStateGuard+Session.swift`），不改 P2-04 名下的 `TerminalStateGuard.swift`、`TerminalViewport.swift`、`TerminalRenderSource.swift`；
   - `Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/**`；可新增 release 可编译的基准测试目标或测试专用输入源（放在测试/基准目标内）；
   - `docs/refactor/cards/P2-02.progress.md`、`P2-02.result.md` 的「2b-1b」一节、`docs/refactor/phase-2-evidence/p2-02b1b-*`。
 - **不得修改** `Packages/SSHMonKit/Sources/SSHMonCore/Connection/**`（接口已由 2b-1a 冻结；发现缺口写进「质询」并停在该项，不要自行改）、`App/**`、契约。

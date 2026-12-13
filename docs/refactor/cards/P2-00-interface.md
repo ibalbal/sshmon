@@ -315,7 +315,7 @@ public final class TerminalStateGuard: Sendable {
 
 // 渲染线程每帧调用：持锁只拷贝变化过的行，返回渲染线程私有的帧
 public struct TerminalRenderSource: Sendable {
-    public func copyFrame(into frame: inout TerminalRenderFrame) -> Bool   // 没有变化时返回 false，本帧跳过绘制
+    public func copyFrame(into frame: inout TerminalRenderFrame) -> Bool   // 只表示终端内容快照是否更新（见 §5.2.1），不代表是否需要绘制
 }
 
 public struct TerminalRenderFrame {            // 渲染线程私有，跨帧复用
@@ -346,9 +346,122 @@ public struct TerminalFrameLine {
 
 ### 5.2 共享渲染（P2-04）
 - `TerminalRowModel`：输入 `TerminalRenderFrame`，输出 GPU 字形实例；负责行缓存 LRU（键为 `identity` 加外观版本）、连字、程序化 Box/Block 字形、搜索高亮、选择。平台无关，运行在渲染线程。
-- `MetalTerminalRenderer`：macOS 与 iOS 共用，每个窗格一个 `CAMetalLayer`，由所在窗口的渲染线程用 `CAMetalDisplayLink`（macOS 14+、iOS 17+）驱动。**不再使用 `MTKView`**。
+- `TerminalMetalRenderer`（新名，§5.2.1）：macOS 与 iOS 共用，每个窗格一个 `CAMetalLayer`，由所在窗口的渲染线程用 `CAMetalDisplayLink`（macOS 14+、iOS 17+）驱动。**不再使用 `MTKView`**。
 - `TerminalDisplayScheduler` 改为渲染线程上的帧调度器，自适应刷新率见 §9.2。
 - 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、iOS `draw(_:)` 的 CoreGraphics 路径、macOS CoreGraphics 路径、`setMetalRendererEnabled`、`toggleMetalRenderer`、`applyMetalRendererPreference`（T4）。
+
+### 5.2.1 P2-04 前补定（Codex 两轮讨论后，2026-12-13；依据 `dispatch/P2-04-discuss-codex.last.md`、`dispatch/P2-04-design-codex.last.md`）
+
+**分工**：P2-04 只建共享渲染内核并在独立宿主中验收，**不接 App、不删旧渲染路径**；生产 App 保持现有唯一渲染入口，**不加新旧渲染器开关、实验配置或双渲染**。macOS 接线与删除（CG、`MTKView`、旧 scheduler、Metal 开关、旧 `MetalTerminalRenderer` 及其行构建/overlay/图片适配）归 P2-05；iOS（`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、`draw(_:)`）归 P2-06；**P2-05/P2-06 中后合入者**删除 `Terminal.guardedParser` 及全部旧引擎兼容分支（`EscapeSequenceParser`、`TerminalCheckpoint`、`TerminalStateGuard`、`Terminal.swift` 中各处，逐一审计，不得全局替换为 `true`）。P2-08 前 §10 删除清单必须为 0。
+
+**状态唯一所有者**
+
+| 状态 | 唯一所有者 |
+| --- | --- |
+| 终端内容、光标、模式、调色板、图片语义 | Terminal / guard |
+| 视口位置、选区、搜索命中（含当前命中） | guard |
+| 字体配置、焦点、IME、手势子行偏移 | 平台视图，以不可变值发布 |
+| 待处理渲染请求 | 每窗格 `TerminalRenderInvalidation` |
+| 最近完整内容、最新场景、待呈现状态 | 每窗格 `TerminalRenderSurface` |
+| 排字与行缓存 | `TerminalRowModel` |
+| display link、闪烁相位、调度时钟 | 窗口渲染线程 |
+| atlas、纹理、GPU 在途资源 | Metal 资源与提交层 |
+
+**分层**
+```text
+TerminalRenderSource ── bind(to:) / copyFrame(into:)
+        │
+TerminalRenderSurface（每窗格，唯一决定是否取帧、建场景、提交）
+        │  TerminalRenderFrame（私有增量帧）+ TerminalPresentationState（不可变）
+TerminalRowModel ──▶ TerminalRenderScene（不可变；引用可复用的不可变行）
+        │
+TerminalMetalRenderer（资源准备 → 编码 → 屏幕呈现 / 离屏截图）
+        │
+CAMetalLayer ◀── 每窗格 CAMetalDisplayLink，加在所属窗口渲染线程的 RunLoop
+```
+RowModel 不知道 display link、DEC、GPU 背压；Metal 层不知道 `copyFrame` 与 DEC。长期行缓存只存逻辑字形键、位置、颜色、裁剪与装饰，**不存裸 `MTLTexture` 或绝对 UV**；GPU 实例若缓存须带 atlas 代次并在提交前校验。
+
+**渲染失效（唤醒）**
+- 订阅入口在 `TerminalRenderSource`（Core 只公开 `renderSource`，不暴露 guard）：`func bind(to: TerminalRenderInvalidation) -> TerminalRenderBinding`，首次绑定立即请求完整帧；`TerminalRenderBinding.unbind()` 幂等。
+- 每窗格一个 `TerminalRenderInvalidation`，原因集合 `.content / .presentation / .blink / .surface / .retry`；guard 只产生 `.content`。
+- 同步：短锁（`OSAllocatedUnfairLock`）合并原因；从空变非空时用窗口线程常驻 `CFRunLoopSource` + `CFRunLoopWakeUp` 唤醒一次，与 display link 是否暂停无关；只有窗口渲染线程操作 `isPaused`；渲染线程处理**开始前**原子取走原因，处理中到达的请求保留；暂停前再查一次；解绑递增绑定代次，旧唤醒、GPU 完成、定时回调校验代次。
+- guard 发通知的位置：拆出 `withParserLock`（基础锁）。公开 `withLock`（解析写事务）结束后锁外发一次 `.content`；`scroll`、`setSelection`、`setSearchHighlights` 走 `withViewportMutation`，值未变不通知；`copyFrame`、`drainEvents`、`readContent`、状态查询**不得**产生通知。DEC 2026 活跃期间可合并，结束或超时必须补发。不按 `BufferLine.contentGeneration` 发通知。
+
+**`copyFrame` 与呈现**
+- `copyFrame(into:)` 返回值只表示**终端内容快照是否更新**，不代表是否需要绘制；`dirtyLines` 只表示本轮重建的行快照下标。（取代 §5.1 中「返回 false 时本帧跳过绘制」。）
+- `TerminalPresentationState` 按变化成本分组：布局（字体描述、字号、cell 度量、baseline、scale、连字与程序化字形配置）→ 重建受影响排字与栅格；外观（主题、选区/搜索色、链接样式、背景透明）→ 更新颜色；交互（焦点、IME 文本与预编辑选区与插入点、悬停链接、修饰键）→ 更新 overlay 或受影响行；变换（drawable 像素尺寸、子行偏移、裁剪）→ 只更新位置。**闪烁相位不在其中**，由窗口渲染线程按单调时钟计算。不跨线程传 `NSFont/UIFont/NSColor/UIColor` 或视图对象。
+- 渲染外观缓存不以 `TerminalAppearanceStore.version` 作唯一失效条件（§7 的 `version` 在 `osc52Policy`、`scrollbackLines` 变化时也递增）；用布局与外观各自的版本。
+- 帧增加独立的**输入锚点**（光标 buffer 位置，与光标可见性分开），保证隐藏光标的程序里 IME 预编辑定位正确。
+- 行为矩阵：
+
+| 输入变化 | copyFrame | RowModel | GPU |
+| --- | --- | --- | --- |
+| 无变化 | 可跳过 | 不处理 | 不提交 |
+| 内容变化 | 调用 | 增量更新 | 提交 |
+| 单纯光标移动 | 调用 | 更新受连字影响的行与光标 | 提交 |
+| 字体 / scale 变化 | 不需要 | 由已有完整帧重建 | 提交 |
+| 子行像素偏移 | 不需要 | 不重新排字 | 更新变换并提交 |
+| 光标闪烁 | 不需要 | 不重新排字 | 更新 overlay 并提交 |
+| IME 文本变化 | 不需要 | 只排预编辑文本 | 提交 |
+| GPU 暂时失败 | 不重复取帧 | 复用最新完整场景 | 下次绘制机会重试 |
+| DEC 活跃 | 返回 false | 保留最近完整内容 | 必要时重绘旧内容 |
+| DEC 活跃且尚无完整帧 | 返回 false | 不构造中间场景 | 等待结束或超时 |
+
+设备重建、分辨率变化、表面恢复即使内容不变也必须能重新提交。GPU 提交失败保留最新待呈现场景，后续内容可覆盖未提交的旧场景，不得因新的 `copyFrame == false` 丢失待呈现请求。
+
+**帧补充数据**
+- `TerminalFramePalette`：值类型颜色（16 位精度）的 ANSI 256 色、前景、背景、光标色，带独立 `revision`；颜色安装、OSC 修改、重置、存档恢复都在引擎颜色的统一写入路径更新版本（不靠 delegate `colorChanged`，`installPalette` 不通知）；一次解析事务内多次改色只发布最终快照；`copyFrame` 只比版本。不得跨线程共享可变 `Color` 对象。OSC 查询返回的颜色与显示一致，渲染端不私自覆盖。
+- `TerminalFrameImages`：SwiftTerm 解析端负责 Kitty、Sixel、iTerm 行内图片的资源、占位、滚动与光标语义（`TerminalEventCollector` 补齐 `createImage`、`createImageFromBitmap`、cell 像素尺寸回调）。资源 `ImageResourceKey(sourceGeneration, resourceID, revision)`，资源内容与 placement 分别记录变化（不得用图片/placement 数量判断失效；访问 LRU tick 不触发视觉失效）。帧只交接可见行与上下余量所需的 placement 与资源引用（含 Kitty 虚拟 placement，按图片 ID 建索引），不复制整个图片表，锁内不解码、不缩放、不上传、不遍历全部历史图片。图片与颜色变化即使不改任何行也使 `copyFrame` 返回 true。
+- 图片资源生命周期：Kitty 原始 payload 归引擎（删除、同 ID 替换、预算淘汰、重置时释放）；行内引用归 BufferLine；帧与场景引用归窗格；GPU 纹理按字节预算淘汰，已提交帧使用的资源保留到对应 command buffer 完成；恢复存档、设备重建、绑定销毁时 renderer 侧同步失效场景与纹理索引。大资源最后一次释放安排在锁外（参照 `TerminalCheckpoint` 的 `withExtendedLifetime`）。
+- `TerminalCellMetrics`（cell 像素尺寸）经解析队列与 resize 有序交给 guard，不改 PTY 线上尺寸协议；尚未安装度量时行为确定（图片按默认度量占位，安装后重排）。
+- **非 DEC 分段清屏保护**：guard 在解析事务发布时把一次性的 `pendingDestructiveErase` 转换为单调 `eraseRevision`，与 `synchronizedRevision`、`lastMutationTime` 一起放进 `TerminalFrameUpdateHint`；每个渲染消费者自己记上次处理的标记。调度器以旧参数为基准（普通 7.5/16.67 ms、交互 2/5 ms）做**有上限**的合并等待；完整 DEC 提交不再额外等待；单独 `clear` 且无后续输出必须在最大窗口后呈现。不得由 renderer 消费活 Terminal 的一次性标志。
+- **搜索当前命中**：保留现有 range 与区间索引，`setSearchHighlights(_:current:)` 增加可选当前命中；帧增加 `currentSearchHighlight`；普通与当前命中都输出与**实际绘制行（含上下余量）**相交的部分；切换当前命中不重建索引。Core 的命中导航接口由后续接口卡补定。
+
+**共享与命名**
+- 只共享具有稳定独立接口的图形底层：CoreText 栅格化、`GlyphAtlas`（先修复：新纹理分配失败时**不得覆盖**仍可能被 GPU 引用的旧纹理，本轮资源准备失败、保留原代次交 Surface 重试；单帧字形超出单 atlas 容量时确定性处理，不得 reset 活锁）、纯颜色计算、程序化字形几何（含 `ProceduralGlyphCanvas.swift`）、shader 与 pipeline 构建。共享层不得依赖 `TerminalView`、`MTKView`、活 `Terminal`、AppKit/UIKit 视图对象或旧 renderer 类型；依赖方向只能是「旧 renderer → 共享底层 ← 新 renderer」。
+- 旧行构建、旧图片适配、视图 overlay、旧 renderer 与 scheduler 保持隔离，由 P2-05 删除；禁止为兼容旧实现给新 RowModel、场景或 Surface 加分支。
+- 新类型直接用最终名称（`TerminalMetalRenderer`、`TerminalRenderSurface`、`TerminalFrameScheduler` 等），与旧 `MetalTerminalRenderer`、`TerminalDisplayScheduler` 不同名，不用临时命名空间。
+
+**Shader 构建**：只保留一份 `Shaders.metal`，`Package.swift` 以 `.process(...)` 声明为资源，由 Swift 6.4 默认 Swift Build 与 Xcode 在构建期生成 library，`device.makeDefaultLibrary(bundle: .module)` 加载；删除 `Resources/Shaders.metal.txt`、运行时 `makeLibrary(source:)` 与候选 bundle 搜索；原双文件一致性测试改为真实 library、shader function、pipeline 创建测试。GPU 验收不用 `--build-system native`。若某必要构建路径无法处理 Metal 资源，改用按 SDK 区分的显式构建期编译，禁止运行时源码回退。`Package.swift` 最低版本写 `.macOS("15.0")` 或升级 tools-version 到 6.0。
+
+**只用 Metal、可验证的恢复**（用户 2026-12-13：不保留 CoreGraphics 回退，也不做「无法显示」界面）
+- 屏幕渲染只用 `CAMetalDisplayLink.Update.drawable`；不额外 `nextDrawable()`，不跨帧持有 drawable。
+- 故障行为：GPU 在途帧满 → 不等待，保留最新场景，完成回调唤醒；临时资源分配失败 → 有上限退避，不高频空转；command buffer 异步失败 → 检查完成状态，重新标记待呈现；layer 隐藏或尺寸为零 → 挂起，恢复可见时主动重绘；设备失效 → 失效 GPU 代次并重建资源（统一资源失效入口；macOS 适用时接设备通知，iOS 不需要）；shader 缺失或 ABI 错误 → 构建与集成验收失败，不得以无限重试掩盖。
+- 完成回调带 surface 与设备代次，旧回调只释放自身资源。窗口渲染线程**不得同步等待 GPU**（旧 resize 等 16 ms 的做法不迁移）。
+- 提交、GPU 完成、实际呈现分别记录；实际呈现用 `addPresentedHandler` 与非零 `presentedTime` 并关联场景序号。
+- 截图：Metal 离屏渲染，与屏幕同一场景和编码路径。
+
+**最低系统版本**：SwiftTerm 包与 App 一致（macOS 15、iOS 17，用户 2026-12-13），新渲染代码不写版本判断。保留现有全部能力：Kitty 图形、行内图片、OSC 调色板、IME、程序化字符、连字（用户 2026-12-13）。
+
+**体验语义**（Codex 体验审查后补定，2026-12-13；依据 `dispatch/P2-04-ux-codex.last.md`。目标：打开立即看见，输入立即响应，阅读位置不动，窗口变化不闪，后台安静省电，恢复时始终知道自己在哪个会话）
+- **呈现快照（像素 ↔ 文字的唯一映射）**：每次实际呈现的场景对应一份不可变 `TerminalPresentedSnapshot`，含会话与缓冲区代次、历史裁行基准、视口起始行、可见行（含余量）文本与软换行、cell ↔ grapheme ↔ UTF-16 映射、字符矩形、选区、输入插入点、`TerminalLayoutSnapshot`、场景序号。平台的命中测试、选择、链接、复制、IME 候选定位、选择手柄、VoiceOver 都只读这一份，**不访问活 `Terminal`，不另建 cell→文字转换**。选择请求带历史锚点（缓冲区代次 + 历史绝对行）提交；历史已裁掉时请求明确失效，**不得悄悄选中复用行**。快照只覆盖可见区与余量，完整历史仍走 Core 的异步读取。光标闪烁与单纯主题变化不产生文字变化通知。
+- **布局版本**：`TerminalLayoutSnapshot(revision, drawableSize, scale, cellMetrics, columns, rows, contentInsets, subrowOffset)` 由平台以不可变值发布，字形与图片定位、背景裁剪、光标、命中、IME、手柄、VoiceOver、PTY 尺寸协调都用同一份。同一尺寸输入产生确定的行列数；单调扩大窗口时列数不反向变化；scale 变化按目标屏重建栅格资源。
+- **连续缩放**：每个显示机会用最新可用尺寸；layer 尺寸先变时旧内容按原比例裁剪或补背景，**禁止非等比拉伸文字**；行列数未变不触发重排、不重复发 PTY resize；行列数连续变化时解析队列合并过期尺寸请求，**最终尺寸必须处理**；不固定等待用户停止拖动。用户阅读历史时 resize 保持阅读锚点（当前逻辑行与字符）。
+- **DEC 与 resize 交叉**：`Terminal.resize` 结束同步输出时，Surface 仍视为未完成重绘，保留最近完整内容按新尺寸裁剪，直到获得可呈现的新内容或达到有上限的等待（与非 DEC 清屏保护同一上限），不得无限冻结。
+- **会话隔离**：重新绑定到其他会话（含跨账号、跨窗口迁移）时，旧内容立即失去展示资格，已交给 GPU 的旧画面也不得在新绑定后上屏；不同会话不得借用旧画面填补等待，等待期间画该会话的背景色。同一会话可保留最近完整画面。
+- **恢复连续性**：同一会话断线、重连、回放、存档恢复期间保留最近有效画面与阅读锚点，**不插入空终端帧**；存档首帧即使用存档视口；图片缺失不改变文字位置、不复活旧纹理。回放不触发响铃、剪贴板、审批提示或 VoiceOver 历史朗读（事件抑制由 Core 负责，§2）。
+- **连字**：光标所在 cell 打断连字（与 Ghostty 一致，便于逐字符编辑），光标离开后下一有效帧恢复；连字拆分只由逻辑光标位置决定，**闪烁、选区变化不重新排字**，打断连字不移动其他字符（固定 cell 网格）。
+- **光标**：每 500 ms 切换一次相位（明灭周期 1 s），由单调时钟推导，阻塞后不补放；获得焦点、按键、IME 开始时立即亮起，按键后保持可见 500 ms，连续输入期间不闪；失焦停止闪烁并用静态非活动样式；光标不可见、窗格隐藏、App 进入后台停止定时；遵守系统「非闪烁插入光标」偏好。
+- **IME**：预编辑只进入呈现状态，不进入终端内容、复制结果或存档；提供预编辑字簇、UTF-16 选区、显示列、矩形之间的统一映射；隐藏普通光标不影响 IME。
+- **Surface 策略（唯一一处，P2-05/06 只接平台事件）**：
+
+| 状态 | 刷新行为 |
+| --- | --- |
+| 正在滚动、拖选、缩放 | 请求屏幕允许的最高刷新率（最高 120 Hz） |
+| 连续键盘输入 | 输入立即唤醒，短时保持高刷新 |
+| 持续高速输出 | 按实际变化请求高刷新 |
+| 零星离散更新 | 单帧唤醒，不必进入 500 ms 高刷新窗口 |
+| 可见但失焦 | 内容照常更新，不闪烁，纯输出上限 60 Hz |
+| 静止且不闪烁 | display link 暂停，GPU 提交为 0 |
+| 静止且闪烁 | 每 500 ms 一次相位唤醒 |
+| 窗格不可见、窗口最小化、尺寸为零、App 后台 | 停止绘制、闪烁与定时 |
+| 低电量模式 | 上限 60 Hz，静态内容按需绘制 |
+| 60 Hz 外接显示器 | 用该屏实际能力，不请求无意义的 120 Hz |
+
+  500 ms 是持续交互的退出上限；活跃窗口内没有内容或呈现变化时不得复制帧、重新排字或提交 GPU。
+- **可访问性预留**：`TerminalPresentationState` 增加 `TerminalAccessibilityPreferences(increasedContrast, reduceMotion, reduceTransparency, prefersNonBlinkingCursor, differentiateWithoutColor)`；iOS 动态字体经布局版本生效；系统强调色进外观参数，变化不触发全屏重新排字；当前搜索命中在颜色之外另有形态（轮廓或下划线）。增大对比度只作用于 AirTTY 自有的默认主题、选区、搜索、光标与提示，**不在着色器中改写 ANSI / OSC 颜色**（必要的高对比度调色板经引擎统一颜色路径安装）。
+- **输入到呈现的关联**：每窗格记录输入事件序号、内容版本、交互版本、布局版本、场景序号与实际呈现时间（非零 `presentedTime`），供 §9.1 端到端验收。
+- **诊断**：渲染各阶段用固定容量计数器与环形缓冲统计，并打 signpost（`ParseSlice`、`ViewportLockWait`、`FrameCopy`、`RowShape`、`PrepareTextures`、`MetalEncode`、`GPUComplete`、`Presented`、`SurfaceResume`、`ResizeReflow`）。性能 HUD 只在 Debug / 内部构建出现、默认关闭、每秒刷新 ≤ 4 次、不参与终端失效、不延长活跃刷新；正式构建不含 HUD 入口；诊断不记录终端文本、输入、命令、剪贴板、凭据或图片数据。
 
 ### 5.3 滚动（三端统一）
 ```swift
@@ -362,6 +475,7 @@ public struct TerminalScrollState: Sendable, Equatable {
 ```
 - 视口位置**只由引擎**持有。用户滚离底部后，新输出不移动视口。缓冲区已满、旧行被裁掉时，`topLine` 同步减去裁掉的行数，视口内容不漂移。
 - 像素级子行偏移只存在于平台视图（手势物理，`MobileTerminalView+ScrollPhysics.swift` 保留），每跨过一整行才调用 `scroll(.lines(n))`；偏移值作为不可变值交给渲染线程。
+- **输入跟随**（三端一致）：由设置 `TerminalAppearanceStore.scrollToBottomOnInput` 控制，**默认开**（用户 2026-12-13）。开启时，可打印字符、回车、退格等会写入 PTY 的键盘输入回到底部；关闭时输入不移动视口，只靠「回到最新」按钮回底。无论开关，复制、搜索、单独的修饰键、单纯点击与选择不触发回底。点击「回到最新」取消现有惯性，原子清零子行偏移并滚到底部；用户自行滚到底部时提示立即消失；备用屏（vim 等）不显示普通历史的新输出提示，退出备用屏恢复主屏原阅读位置；阅读锚点被真正裁掉时停在最接近的可用历史，不跳到底部。「回到最新」的计数节流更新，不随每行输出触发界面布局。
 - 删除：iOS `MobileTerminalView.feed` 保存与恢复 `yDisp`（`MobileTerminalView.swift:296-304`），以及 iOS 硬编码的 5,000 行 scrollback。
 
 ---
@@ -490,7 +604,8 @@ public final class TerminalAppearanceStore {
     public var visualBell: Bool
     public var osc52Policy: TerminalOSC52Policy
     public var scrollbackLines: Int              // 默认 10,000，限定在 1,000…100,000
-    public var version: UInt64 { get }           // 任一字段变化就递增；作为 RowModel 缓存键的一部分
+    public var scrollToBottomOnInput: Bool       // 默认 true；见 §5.3「输入跟随」（用户 2026-12-13）
+    public var version: UInt64 { get }           // 任一字段变化就递增；渲染缓存不以它作唯一失效条件（§5.2.1）
 }
 ```
 - 取代 `SSHTerminalSession+Appearance.swift` 与 `LocalPTYSession.swift:148-275` 中的外观逻辑。旧的 UserDefaults 键直接删除，不做迁移。
@@ -615,12 +730,15 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 ## 9. 验收指标增补（U3，写入 P2-08）
 
 ### 9.1 跟手
-- **按键到上屏延迟**：从按键事件进入 App，到该字符所在帧被呈现（`CAMetalDisplayLink` 的 presentation 时间戳）。本机会话 P95 ≤ 1 帧（120 Hz 下约 8.3 ms），P99 ≤ 2 帧。远端会话扣除 RTT 后同一标准。**在 50 MiB `cat` 进行的同时测一遍**，指标不变。
+- **按键到上屏延迟**：从按键事件进入 App，到该字符所在帧被呈现（`CAMetalDisplayLink` 的 presentation 时间戳）。本机会话 P95 ≤ 1 帧（120 Hz 下约 8.3 ms），P99 ≤ 2 帧。远端会话扣除 RTT 后同一标准。**在 50 MiB `cat` 进行的同时测一遍**，指标不变。用能产生可识别回显的真实 PTY 程序测，每种负载 ≥ 1,000 次、覆盖显示周期不同相位；空闲 500 ms 后首键单独统计；禁止以光标变化或本地预绘代替真实回显。分段报告 App 输入处理、PTY/网络回显、解析等待与执行、渲染等待与编码、GPU 完成到上屏；远端同时公布原始延迟（不只扣除 RTT 后的值）。
+- **有效帧**：帧率只统计实际呈现（非零 `presentedTime`）且该窗格画面有变化的帧；重复提交、光标闪烁、其他窗格的提交不计入。连续交互 P99 帧间隔 ≤ 2 帧，正常负载最长相邻有效帧间隔 ≤ 4 帧，连续交互中超过 50 ms 的停顿为 0 次；故障注入单独统计。
+- **首帧与切换**（P2-08 真实 App）：新建本机标签至有效内容 P95 ≤ 100 ms（另报 shell 启动时间）；切换到已存在标签首帧 P95 ≤ 2 帧；窗口从后台回来本地已有画面 P95 ≤ 50 ms，不等待网络。
 - **重开恢复**：App 冷启动到上次画面出现（含 scrollback）≤ 300 ms（5 个会话，各 1 万行）；续接完成前不显示空白屏。
 - **滚动**：`cat` 50 MiB 进行时滚动历史，渲染线程最差 1 秒窗口 ≥ 110 fps（macOS ProMotion）/ ≥ 55 fps（iPhone）。
 
 ### 9.2 自适应刷新率
-- 有输出、在滚动、在做动画时，`preferredFrameRateRange` 请求 120 Hz；最近 500 ms 没有变化就暂停 display link，有新内容时再恢复（光标闪烁按 2 Hz 单独唤醒）。
+- 有输出、在滚动、在做动画时，`preferredFrameRateRange` 请求 120 Hz；最近 500 ms 没有变化就暂停 display link，有新内容时再恢复（光标闪烁按 2 Hz 单独唤醒）。细分策略见 §5.2.1「Surface 策略」表（失焦、隐藏、低电量、60 Hz 外接屏、零星更新单帧唤醒）。iPhone 需核对构建产物的 `CADisableMinimumFrameDurationOnPhone` 并在 ProMotion 真机确认实际节拍，`preferredFrameRateRange` 不能单独作为 120 Hz 证明。
+- 空闲 60 秒：关闭闪烁时 GPU 提交为 0；开启闪烁时只有约 120 次相位更新；隐藏窗格提交与唤醒为 0；同时记录五会话并行的 CPU、唤醒次数与 GPU 活跃时间。
 - 证据：Instruments 的 Display/Core Animation 轨迹截图，空闲时的帧数接近 0。
 
 ---

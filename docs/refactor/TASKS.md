@@ -45,14 +45,14 @@
 | P2-01 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ a22fe89…6d8c2d7 | netd 托管全部 PTY（本机/OpenSSH/SSHCore）+ `pty-sessions` 列表/续接 + PTY 测试迁入 Go [派发](dispatch/P2-01-codex.md)（返工 1 通过，[审查](cards/P2-01.review.md)） |
 | P2-02 | Codex（用户 2026-12-12 改派） | P2-00（2b 还依赖 P2-03） | 🔄 | `TerminalSessionCore` 跨平台会话核心（可与 P2-01、P2-03 并行） 2a ✅（[审查](cards/P2-02.review.md)），2b 按 Codex 卡片审阅（[审阅](dispatch/cards-review-p2-next-codex.last.md)）与契约增量重排为 2b-1a（连接层有序事件、回放边界 `replayUntil`、分层背压，P2-11 之后，[卡](dispatch/P2-02b1a-codex.md)）→ 2b-1b（Core 本体、存档与冷恢复，不改 Connection，可与 P2-09 并行，[卡](dispatch/P2-02b1b-codex.md)）→ 2b-2（按键、进度、控制权，[卡](dispatch/P2-02b2-codex.md)）（用户 2026-12-12）；2b 卡补全项目审阅 H6（存档偏移与回放缺口：输出带真实偏移、缺口时重置半截解析状态、回放期间限制副作用）与 H7（存档保留规则：离开 / 关标签保留会话 / 结束会话 / 忘记会话四种动作分开，账号与授权归属校验） [2a 派发](dispatch/P2-02a-codex.md) |
 | P2-03 | Codex（用户 2026-12-12 改派） | P2-00 | ✅ | SwiftTerm：解析线程 + `TerminalStateGuard` 短锁 + 终端状态存档/恢复 [派发](dispatch/P2-03-codex.md) [审查](cards/P2-03.review.md) |
-| P2-04 | agy | P2-03 | ⬜ | SwiftTerm：共享 `TerminalRowModel` + 渲染线程（CAMetalLayer + CAMetalDisplayLink）macOS/iOS 共用；删除旧视图主线程 feed 路径后，引擎只剩 guard 模式，`Terminal.guardedParser` 及其全部分支删除（P2-03 审查） |
-| P2-05 | agy | P2-01, P2-02 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，删除 App 内 fork |
-| P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现 |
+| P2-04 | agy | P2-03 | 🔄 执行中 | SwiftTerm 共享渲染内核：`TerminalRowModel` + Metal + 窗口渲染线程（`CAMetalLayer` + `CAMetalDisplayLink`）+ 渲染唤醒 + 帧补充数据，独立宿主验收，**不接 App、不删旧路径**（契约 §5.2.1，Codex 讨论后 2026-12-13 调整）[卡](dispatch/P2-04-agy.md) |
+| P2-05 | agy | P2-01, P2-02, P2-04 | ⬜ | 迁移 macOS 本机/远端会话到 `TerminalSessionCore`，接入共享渲染内核，删除 App 内 fork 与 macOS 旧渲染（CG、`MTKView`、旧 scheduler、Metal 开关、旧 renderer）；与 P2-06 后合入者删除 `guardedParser` 及旧引擎兼容分支 |
+| P2-06 | agy | P2-02, P2-04 | ⬜ | iOS 终端换共享 Metal 渲染 + 共享分屏/活动状态 + 存档恢复 + 删除旧实现；与 P2-05 后合入者删除 `guardedParser` 及旧引擎兼容分支 |
 | P2-07 | agy | P2-05, P2-06 | ⬜ | 滚动统一 + 「回到最新」三端一致（SwiftUI 原型先审） |
 | P2-09 | Codex | P2-11, P2-02b-1a | ⬜ | 连接计划与凭据拆分（全项目审阅 H4）：`ConnectionTarget` / `DialCredentials` / `RoutePlan` 三类型，响应字段白名单，认证后释放一次性材料，特征字符串扫描全部响应、错误、事件、诊断输出（阶段 2 内做；契约见 [P2-11-interface B 部分](cards/P2-11-interface.md)；与 2b-1b 并行）[卡](cards/P2-09.md) |
 | P2-10 | Claude 子代理（Codex 无额度，用户 2026-12-12） | P2-01 | ✅ 6253499（[审查](cards/P2-10.review.md)） | 按 Codex 卡片审阅修订。门禁升级（全项目审阅 M8）：`test-all.sh` 纳入完整 Go vet/test、关键包 `-race`、SwiftTerm 测试，从源码构建 netd 夹具，记录提交哈希、工作区差异、跳过项 [卡（草案）](cards/P2-10.md) |
 | P2-08 | Claude + agy | P2-07, P2-09, P2-10, P2-11 | ⬜ | 两道验收门（托管与恢复、渲染与性能）+ 性能复测对比 P0 基线（同设备、同构建模式、同数据集）+ 故障矩阵中阶段 2 相关的行 + 端到端验收（含推迟的 P1-07 连接层 12 个场景） |
-| P2-11 | Codex | P2-01 | 🔄 [派发](dispatch/P2-11-codex.md) | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
+| P2-11 | Codex → 返工 agy（用户 2026-12-13） | P2-01 | 🔄 返工 2 收尾（[审查](cards/P2-11.review.md)，[返工 1](dispatch/P2-11-r1-agy.md)，[返工 2](dispatch/P2-11-r2-agy.md)） | 协议版本与能力握手（Claude 补充，用户 2026-12-12 同意）：统一复用 `proto.ProtocolHandshake`，`GET /v1/conn/hello`、请求带版本头、`upgradeRequired`、能力列表；对端同样握手；Swift 按能力而非字段存在判断。契约见 [P2-11-interface A 部分](cards/P2-11-interface.md)；一张卡分本机与对端两段；先于 P2-02b-1a 与 P2-09 [卡](cards/P2-11.md) |
 | PW-01 | 待定 | P2-01 | ⏸ | **暂不安排（用户 2026-12-12）**：Windows 客户端迁移到 P1/P2 新接口（删除旧 `/v1/bridge/pty` 等调用与 `MeshLinkType` 旧路由模型，共享 IPC、错误码、状态机与 golden）（全项目审阅 M6） |
 | **阶段 3 · Agent CLI** | | | | |
 | P3-00 | Claude | P2-08 | ⬜ | Agent 层接口契约，先定四项前置（PLAN §3.0）：最小领域模型（Workspace/Session/Run 身份，提前自 P4-01）、五引擎能力矩阵（交互 PTY 与结构化进程/RPC 两种执行方式）、审批状态机（唯一 `brokerNodeID`，可重同步不丢事件）、远端三种运行模式分开验收 |
@@ -117,23 +117,26 @@
 - 单测：并发 feed 与渲染拷贝一致性、持锁时长上限、DEC 2026 门控、存档往返（主屏/备用屏/模式/scrollback）。更新 `Packages/SwiftTerm/UPSTREAM.md` 记录分叉改动。
 
 ### P2-04 · 共享行模型 + Metal（agy）
-- 从 `MacTerminalView`/`AppleTerminalView`/`MetalTerminalRenderer` 抽出平台无关 `TerminalRowModel`（行缓存 LRU、连字、程序化 Box/Block 字形、搜索高亮、选择）与 `MetalTerminalRenderer`；每窗口一个渲染线程，`CAMetalLayer` + `CAMetalDisplayLink`，不再用 MTKView；自适应刷新率（P2-00 §9.2）；删除 macOS CoreGraphics 路径与 Metal 开关。
-- macOS 视图改用共享实现，行为不变（现有终端测试全过）。
+- 见 [执行卡](dispatch/P2-04-agy.md) 与契约 §5.2.1：只建共享渲染内核并在独立宿主验收；macOS 接线与 CG/Metal 开关删除移到 P2-05，iOS 移到 P2-06（Codex 讨论后 2026-12-13 调整：Core 尚未存在时旧视图无法安全改用 guard）。
 
 ### P2-05 · macOS 会话迁移（agy）
 - `SSHTerminalSession`、`LocalPTYSession` 改建在 `TerminalSessionCore` 上；本机会话经 netd（P2-01）。
 - 删除：`LocalPTYProcessTransport.swift`、`LocalPTYMasterIO.swift`、`LocalPTYSession` 中 fork/exec/读写、SwiftTerm `LocalProcess` 在 App 中的使用、`SSHTerminalSession+Appearance.swift` 与 `LocalPTYSession.swift:148-275` 的重复外观逻辑、上述被删测试（已迁 Go）。
 - App 启动时按 P2-00 §6.3 恢复：先显示存档画面，再列出 netd 存活会话按偏移续接（UI 入口在现有工作台，无新页面）。
+- 体验（契约 §5.2.1「体验语义」，Codex 体验审查 2026-12-13）：切换标签、拖标签到新窗口、拆分合并窗格无错误会话首帧；窗口在 120 Hz Retina 与 60 Hz 外接屏间拖动时字号稳定、栅格清晰；`NSTextInputClient` 改用共享输入几何，删除对旧 `caretView` 的定位依赖；拖选、双击选词、三击选行、链接命中只用 `TerminalPresentedSnapshot`；VoiceOver、失焦、最小化、遮挡接入 Surface 策略；存档恢复与新建空终端明确分开。
 - DoD：`git grep -w` 为 0：`LocalPTYMasterIO`、`LocalPTYProcessTransport`；`test-all.sh` 全绿。
 
 ### P2-06 · iOS 终端（agy）
 - 新 `MobileTerminalView` 基于共享渲染线程 + RowModel；重开 App 按 P2-00 §6.3 恢复；`MobileTerminalSessionController` 建在 `TerminalSessionCore` 上；分屏用 `TerminalSplitTree`；活动状态用共享状态机。
 - 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、CoreGraphics `draw(_:)` 路径、`TerminalSplitWorkspaceView` 独立模型、`+BridgeAndPreview.swift:243-350` 重复迟滞、`PersistentPTYSessionStore`、`MobileTerminalView.feed` 的 `yDisp` 保存/恢复、硬编码 5,000 scrollback。
-- 保留并接入：`MobileTerminalView+ScrollPhysics.swift` 手势物理。
+- 保留并接入：`MobileTerminalView+ScrollPhysics.swift` 手势物理。手势物理改为不直接写 `terminal.buffer.yDisp` / `userScrolling`，只经 Core 视口接口；手势时钟与渲染时钟不得各自驱动重绘。
+- 体验：IME（`firstRect` / `caretRect` 当前分别按 Swift 字符与 UTF-16 计数）改用共享输入几何；核对构建产物 `CADisableMinimumFrameDurationOnPhone`。真机用例：滚动惯性中切标签、选择时大量输出、输入中文时弹出收起键盘、iPad 分屏尺寸连续变化、外接键盘与软件键盘切换、捏合改字号、横竖屏、后台恢复后键盘与阅读位置、低电量、外接显示器、动态字体最大辅助字号不裁字。Simulator 不能替代真机。
 
 ### P2-07 · 滚动与「回到最新」（agy）
 - 先做 SwiftUI 原型：新输出提示 + 「回到最新」按钮（macOS/iPhone × 浅/深 × 默认/大字号），快照 PNG 到 `docs/refactor/design/jump-to-latest/`，apple-design-skill 审查 Critical/High=0，**停下等审批**，再接线。
 - 阅读历史时不被拉回底部只依赖引擎 `userScrolling` 与满缓冲平移；三端一致；满缓冲滚动不漂移单测（含 iOS）。
+- 「打字时回到底部」开关（`TerminalAppearanceStore.scrollToBottomOnInput`，默认开，用户 2026-12-13）：在现有终端设置页加一个系统 Toggle，三端读同一个值，开与关两种行为都要有测试；原型阶段一并出图。
+- 行为按契约 §5.3「输入跟随」逐条验收（可打印输入回底、修饰键与选择不回底、回到最新取消惯性并清零子行偏移、备用屏不提示、锚点被裁停在最近历史、计数节流）。
 
 ### P2-09 · 连接计划与凭据拆分（Codex，草案见 [卡](cards/P2-09.md)）
 - 全项目审阅 H4：`Target` 带密码、私钥 PEM、口令，`RoutePlan` 保留完整 Target，plan/ticket 响应直接返回，托管 SSHCore 长期持有。拆成 `ConnectionTarget`（连接描述与身份引用）、`DialCredentials`（仅当次认证）、`RoutePlan`（可安全返回与记录）。
