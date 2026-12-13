@@ -5,6 +5,7 @@
 **本卡合入后冻结**：`TerminalPTYTransport`、终端有序事件、偏移与代次语义、附着元数据及 Core 所依赖的行为（契约 §2「2b-1a 派发前补定 · 接口冻结范围」）。交付标准：**2b-1b 与 2b-2 只消费本卡冻结的接口，就能完整实现恢复、存档、控制权与输入保护，无需回头改 Connection，也无需猜测任何连接状态。**
 
 ## 执行方说明
+- **工作目录是独立 worktree `/Users/y/data/ios/sshmon-wt/p2-02b1a`（分支 `refactor/p2-02b1a`，基于 P2-11 已提交的 HEAD）**，所有改动、构建、门禁都在这里进行，不要进入主工作区 `/Users/y/data/ios/sshmon`（P2-04 正在那里改 SwiftTerm）。P2-11 已提交（5f0f9dc…0aacec2），ACTIVE 已释放。
 - 不 commit、不 push，不改其他卡的文件和状态。构建目录 `.build/p2-02b1a*`。真实 socket、`./scripts/test-all.sh` 在沙箱外运行；不设外部 netd 夹具目录。
 - 契约缺口（输入安全、真实偏移、shell 代次、恢复状态、控制权、存档权限、wire 格式）写进 progress「质询」并**暂停对应项**，继续无依赖部分；未经 Claude 裁定不得自行扩展公共契约。
 
