@@ -269,8 +269,8 @@ private final class HostSSHMockSocketServer: @unchecked Sendable {
             .components(separatedBy: "\r\n").first ?? ""
         let parts = firstLine.split(separator: " ")
         guard parts.count >= 2 else { return }
-        let payload = handler(String(parts[0]), String(parts[1]))
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
+        let payload = firstLine == meshHelloRequest ? Data(meshHelloBody.utf8) : handler(String(parts[0]), String(parts[1]))
+        let head = "HTTP/1.1 200 OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
         var wire = Data(head.utf8)
         wire.append(payload)
         _ = wire.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!, $0.count, 0) }

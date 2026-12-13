@@ -172,7 +172,7 @@ func testOpenSSHMaintenance(t *testing.T, root string) {
 	t.Log("fresh OpenSSH login using only the deployed key succeeded on a second transport with no additional password authentication")
 }
 
-func maintenanceDaemon(t *testing.T, root string, hooks connsvc.Hooks) (string, *http.Client) {
+func maintenanceDaemon(t *testing.T, root string, hooks connsvc.Hooks) (string, *fixtureControlClient) {
 	t.Helper()
 	dir, err := os.MkdirTemp(root, "q49-")
 	if err != nil {
@@ -193,7 +193,7 @@ func maintenanceDaemon(t *testing.T, root string, hooks connsvc.Hooks) (string, 
 	return dir, fixtureSocketClient(t, socket)
 }
 
-func maintenanceTrust(t *testing.T, client *http.Client, target conn.Target, key ssh.PublicKey) {
+func maintenanceTrust(t *testing.T, client *fixtureControlClient, target conn.Target, key ssh.PublicKey) {
 	t.Helper()
 	host, port, _ := conn.TrustName(target)
 	trust := conn.TrustAcceptRequest{Host: host, Port: port, PublicKey: string(ssh.MarshalAuthorizedKey(key))}
@@ -202,9 +202,9 @@ func maintenanceTrust(t *testing.T, client *http.Client, target conn.Target, key
 	}
 }
 
-func maintenanceEvents(t *testing.T, client *http.Client) *http.Response {
+func maintenanceEvents(t *testing.T, client *fixtureControlClient) *http.Response {
 	t.Helper()
-	events, err := client.Do(sharedTransportRequest(t.Context(), "/events", nil))
+	events, err := client.do(sharedTransportRequest(t.Context(), "/events", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,10 +212,13 @@ func maintenanceEvents(t *testing.T, client *http.Client) *http.Response {
 	if events.StatusCode != http.StatusOK {
 		t.Fatalf("events status = %s", events.Status)
 	}
+	if epoch := events.Header.Get("AirTTY-Event-Epoch"); epoch != client.instanceID {
+		t.Fatalf("events AirTTY-Event-Epoch = %q, want %q", epoch, client.instanceID)
+	}
 	return events
 }
 
-func maintenancePTY(t *testing.T, client *http.Client, target conn.Target) (io.ReadWriteCloser, conn.TicketResponse) {
+func maintenancePTY(t *testing.T, client *fixtureControlClient, target conn.Target) (io.ReadWriteCloser, conn.TicketResponse) {
 	t.Helper()
 	req := conn.TicketRequest{
 		Target: target, Kind: conn.StreamKindPTY,
@@ -254,7 +257,7 @@ func maintenanceAwaitPTYExit(t *testing.T, wire io.Reader) {
 	}
 }
 
-func maintenanceSync(t *testing.T, client *http.Client, req conn.ForwardsSyncRequest) string {
+func maintenanceSync(t *testing.T, client *fixtureControlClient, req conn.ForwardsSyncRequest) string {
 	t.Helper()
 	var result conn.ForwardsSyncResponse
 	if err := sharedTransportPost(t.Context(), client, "/forwards/sync", req, &result); err != nil || !result.OK {
@@ -276,7 +279,7 @@ func maintenanceSync(t *testing.T, client *http.Client, req conn.ForwardsSyncReq
 	return bound
 }
 
-func maintenanceStatuses(t *testing.T, client *http.Client, serverID string) []sshcore.PortForwardStatus {
+func maintenanceStatuses(t *testing.T, client *fixtureControlClient, serverID string) []sshcore.PortForwardStatus {
 	t.Helper()
 	req := sharedTransportRequest(t.Context(), "/forwards/status?serverId="+url.QueryEscape(serverID), nil)
 	var result conn.ForwardsStatusResponse
@@ -295,8 +298,8 @@ func maintenanceAssertClosed(t *testing.T, address string) {
 	}
 }
 
-func maintenanceResponse(client *http.Client, request *http.Request, status int, result any) error {
-	res, err := client.Do(request)
+func maintenanceResponse(client *fixtureControlClient, request *http.Request, status int, result any) error {
+	res, err := client.do(request)
 	if err != nil {
 		return err
 	}

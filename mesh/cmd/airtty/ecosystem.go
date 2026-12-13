@@ -332,7 +332,7 @@ func runTranscript(ctx context.Context, args []string, g globalOpts, deps cliDep
 		return writeFailure(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", "local daemon control endpoint is not configured (set AIRTTY_CONTROL_URL or AIRTTY_CONTROL_SOCKET)")
 	}
 	if cerr != nil {
-		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+		return writeControlFailure(deps, g, cerr)
 	}
 	var slice transport.TranscriptSlice
 	if err := json.Unmarshal(raw, &slice); err != nil {
@@ -377,7 +377,7 @@ func runSandbox(ctx context.Context, args []string, g globalOpts, deps cliDeps) 
 		var backends []sandbox.BackendStatus
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/sandbox/backends", nil, nil); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			var out struct {
 				Backends []sandbox.BackendStatus `json:"backends"`
@@ -466,7 +466,7 @@ func runSandbox(ctx context.Context, args []string, g globalOpts, deps cliDeps) 
 		var report sandbox.PlanReport
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/sandbox/plan", nil, req); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			if err := json.Unmarshal(raw, &report); err != nil {
 				return writeFailure(deps, g.jsonOut, exitError, "invalid_response", err.Error())
@@ -506,7 +506,7 @@ func runSandbox(ctx context.Context, args []string, g globalOpts, deps cliDeps) 
 		var instances []sandbox.InstanceInfo
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/sandbox/instances", nil, nil); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			var out struct {
 				Instances []sandbox.InstanceInfo `json:"instances"`

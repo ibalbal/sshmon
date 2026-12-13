@@ -77,6 +77,27 @@ struct ConnectionScriptRequest: Sendable {
 
 struct ConnectionScriptReply: Sendable {
     let wireData: Data
+    var instance: String?
+
+    static func hello(
+        instance: String, handshake: AirTTYProtocolHandshake = .local
+    ) throws -> Self {
+        let hello = AirTTYControlHello(protocol: handshake, instanceId: instance)
+        var reply = response(body: try AirTTYConnectionJSON.makeEncoder().encode(hello))
+        reply.instance = instance
+        return reply
+    }
+
+    static let legacyNetd = response(status: "404 Not Found")
+
+    func withInstance(_ instance: String) throws -> Data {
+        guard let first = wireData.range(of: Data("\r\n".utf8)) else {
+            throw ConnectionTestFailure.request("invalid scripted response")
+        }
+        var data = wireData
+        data.insert(contentsOf: "AirTTY-Instance: \(instance)\r\n".utf8, at: first.upperBound)
+        return data
+    }
 
     static func response(status: String = "200 OK", body: Data = Data(), chunked: Bool = false) -> Self {
         let framing = chunked ? "Transfer-Encoding: chunked" : "Content-Length: \(body.count)"
@@ -98,7 +119,7 @@ struct ConnectionScriptReply: Sendable {
         let epochHeader = epoch.map { "AirTTY-Event-Epoch: \($0)\r\n" } ?? ""
         let head = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
             + "Transfer-Encoding: chunked\r\n" + epochHeader + "\r\n").utf8)
-        return Self(wireData: head + (initial.isEmpty ? Data() : chunk(initial)))
+        return Self(wireData: head + (initial.isEmpty ? Data() : chunk(initial)), instance: epoch)
     }
 
     static func chunk(_ payload: Data) -> Data {
@@ -118,8 +139,12 @@ actor ConnectionSocketScript: ConnectionTransport {
     private var requestWaiters: [UUID: RequestWaiter] = [:]
     private var sockets: [FileDescriptorStream] = []
     private var stopped = false
+    private var instance = "airtty-example-epoch"
 
     func enqueue(_ key: String, _ reply: ConnectionScriptReply) {
+        if key == scriptEvents, requests.isEmpty, replies[key] == nil, let epoch = reply.instance {
+            instance = epoch
+        }
         replies[key, default: []].append(reply)
     }
 
@@ -141,14 +166,17 @@ actor ConnectionSocketScript: ConnectionTransport {
         Task {
             do {
                 let request = try await ConnectionScriptRequest.read(from: server)
-                guard let reply = replies[request.key]?.first else {
-                    record(request)
-                    try await server.write(ConnectionScriptReply.response(status: "500 Unexpected Fixture Request").wireData)
-                    server.close()
-                    return
+                let reply: ConnectionScriptReply
+                if let scripted = replies[request.key]?.first {
+                    replies[request.key]?.removeFirst()
+                    reply = scripted
+                } else if request.key == scriptHello {
+                    reply = try .hello(instance: instance)
+                } else {
+                    reply = .response(status: "500 Unexpected Fixture Request")
                 }
-                replies[request.key]?.removeFirst()
-                try await server.write(reply.wireData)
+                if let next = reply.instance { instance = next }
+                try await server.write(reply.withInstance(instance))
                 record(request)
             } catch {
                 server.close()
@@ -213,6 +241,7 @@ func streamFrame(_ type: UInt8, _ payload: Data = Data()) -> Data {
     return [type].withUnsafeBytes { Data($0) } + withUnsafeBytes(of: size) { Data($0) } + payload
 }
 
+let scriptHello = "GET /v1/conn/hello"
 let scriptTicket = "POST /v1/conn/ticket"
 let scriptEvents = "GET /v1/conn/events"
 func scriptUpgrade(_ kind: String) -> String {

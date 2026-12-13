@@ -3,6 +3,25 @@ import XCTest
 @testable import SSHMonCore
 
 final class ConnectionGoldenRoundTripTests: XCTestCase {
+    func testAirTTYControlMatrix() throws {
+        let data = try ConnectionContractHarness.loadContractFixture(named: "p2-11/compat-matrix.json")
+        let rows = try JSONDecoder().decode([AirTTYCompatRow].self, from: data)
+        XCTAssertEqual(rows.count, 10)
+        for row in rows {
+            let result = row.local.evaluate(row.remote)
+            print("Swift \(row.name) \(result.rawValue)")
+            XCTAssertEqual(result, row.result, row.name)
+        }
+        let invalid = #"{"code":"policyDenied","message":"denied","retryable":false,"upgrade":{"target":"app","requiredVersion":"1.0"}}"#
+        XCTAssertThrowsError(try JSONDecoder().decode(AirTTYConnError.self, from: Data(invalid.utf8)))
+        for target in ["app", "localNetd", "peerNetd"] {
+            let data = try ConnectionContractHarness.loadContractFixture(named: "p2-11/error.upgradeRequired.\(target).json")
+            let error = try JSONDecoder().decode(AirTTYConnError.self, from: data)
+            XCTAssertEqual(error.upgrade?.target.localizationKey, "connection.upgrade.\(target)")
+            XCTAssertFalse(error.retryable)
+        }
+    }
+
     // MARK: - Harness Self-Checks
 
     func testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment() {
@@ -57,7 +76,7 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
             "Golden contract fixture mismatch — unmapped on disk: \(unmapped), stale in registry: \(stale)"
         )
 
-        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 104)
+        XCTAssertEqual(ConnectionContractHarness.expectedGoldenCount, 114)
         XCTAssertEqual(ConnectionContractHarness.expectedRootGoldenCount, 76)
         XCTAssertEqual(diskFiles.count, ConnectionContractHarness.expectedGoldenCount)
         XCTAssertEqual(diskFiles.filter { !$0.contains("/") }.count, ConnectionContractHarness.expectedRootGoldenCount)
@@ -66,7 +85,8 @@ final class ConnectionGoldenRoundTripTests: XCTestCase {
         XCTAssertEqual(ConnectionContractHarness.expectedNullPlaceholderCount, 14)
         XCTAssertEqual(nullCount, ConnectionContractHarness.expectedNullPlaceholderCount)
         XCTAssertEqual(registry.filter { !$0.filename.contains("/") && !$0.isNullPlaceholder }.count, 62)
-        XCTAssertEqual(registry.count - nullCount, 90)
+        XCTAssertEqual(registry.count - nullCount, 100)
+        XCTAssertEqual(diskFiles.filter { $0.hasPrefix("p2-11/") }.count, 10)
 
         for entry in registry {
             let data = try ConnectionContractHarness.loadContractFixture(named: entry.filename)

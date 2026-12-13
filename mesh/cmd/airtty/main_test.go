@@ -30,8 +30,8 @@ func decodeEnvelope(t *testing.T, out string) cliEnvelope {
 	if err := json.Unmarshal([]byte(lines[0]), &env); err != nil {
 		t.Fatalf("invalid JSON envelope: %v\nraw: %s", err, out)
 	}
-	if env.ProtocolVersion != proto.AgentProtocolVersion {
-		t.Fatalf("expected protocolVersion %q, got %q", proto.AgentProtocolVersion, env.ProtocolVersion)
+	if env.ProtocolVersion != proto.ControlProtocolVersion {
+		t.Fatalf("expected protocolVersion %q, got %q", proto.ControlProtocolVersion, env.ProtocolVersion)
 	}
 	return env
 }
@@ -272,7 +272,7 @@ func TestDaemonQueriesWithMockRoundTripperAndSkills(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	deps := cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient}
+	deps := cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockNegotiatedClient(mockClient)}
 
 	// node list --on auto
 	code := run(context.Background(), []string{
@@ -548,7 +548,7 @@ func TestDiffCLILocalAndControlIPCAndSkills(t *testing.T) {
 	stdout.Reset()
 	code = run(context.Background(), []string{
 		"diff", "summary", "--repo", repo, "--control-url", "http://127.0.0.1:41999", "--control-token", "tok-ipc-secret", "--json",
-	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockNegotiatedClient(mockClient)})
 	if code != exitOK {
 		t.Fatalf("ipc diff summary failed: code=%d stdout=%s", code, stdout.String())
 	}
@@ -559,7 +559,7 @@ func TestDiffCLILocalAndControlIPCAndSkills(t *testing.T) {
 	stdout.Reset()
 	code = run(context.Background(), []string{
 		"diff", "comments", "--ws", "ws-ipc", "--control-socket", "/tmp/fake.sock", "--control-token", "tok-ipc-secret", "--json",
-	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockNegotiatedClient(mockClient)})
 	if code != exitOK {
 		t.Fatalf("ipc diff comments failed: code=%d stdout=%s", code, stdout.String())
 	}
@@ -567,7 +567,7 @@ func TestDiffCLILocalAndControlIPCAndSkills(t *testing.T) {
 	stdout.Reset()
 	code = run(context.Background(), []string{
 		"diff", "reply", "--ws", "ws-ipc", "--comment", "c1", "--body", "done", "--resolve", "--control-socket", "/tmp/fake.sock", "--control-token", "tok-ipc-secret", "--json",
-	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockClient})
+	}, cliDeps{stdout: &stdout, stderr: &stderr, httpClient: mockNegotiatedClient(mockClient)})
 	if code != exitOK {
 		t.Fatalf("ipc diff reply failed: code=%d stdout=%s", code, stdout.String())
 	}

@@ -307,6 +307,26 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
         XCTAssertEqual(service.openedPTYRequests.count, 1)
     }
 
+    func testUpgradeRequiredEndsPendingAttachmentWithoutAnotherOpen() async throws {
+        let service = FakeConnectionService()
+        service.enqueueError(unavailable, for: .openPTY)
+        let attachment = makeAttachment(service)
+        var events = attachment.events.makeAsyncIterator()
+        await attachment.start()
+        await expect(.daemonRestarting, in: &events)
+
+        let upgrade = AirTTYConnError(
+            code: .upgradeRequired, message: "Upgrade required", stage: .channel,
+            upgrade: AirTTYUpgrade(target: .localNetd, requiredVersion: "1.0")
+        )
+        var state = await service.events.current
+        state.protocolError = upgrade
+        await service.events.replace(with: state)
+        await expect(.ended(exitCode: nil, error: upgrade), in: &events)
+        await expect(nil, in: &events)
+        XCTAssertEqual(service.openedPTYRequests.count, 1)
+    }
+
     func testDaemonRejectedEndsWithoutWaitingForLink() async {
         let service = FakeConnectionService()
         let failure = AirTTYConnError(code: .daemonRejected, message: "UID mismatch", retryable: false, stage: .channel)
@@ -355,5 +375,18 @@ final class AirTTYTerminalAttachmentTests: XCTestCase {
     ) async {
         let event = await events.next(isolation: MainActor.shared)
         XCTAssertEqual(event, expected, file: file, line: line)
+    }
+}
+
+// Synthetic attachment for transport tests that don't open a PTY.
+extension AirTTYTerminalAttachedInfo {
+    init(
+        sessionID: String, ptySessionID: String?, route: AirTTYRoute, resumed: Bool,
+        replayFrom: UInt64, replacedSession: Bool
+    ) {
+        self.init(
+            sessionID: sessionID, ptySessionID: ptySessionID, route: route, resumed: resumed,
+            replayFrom: replayFrom, shellGeneration: 1, replacedSession: replacedSession
+        )
     }
 }

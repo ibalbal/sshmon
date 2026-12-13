@@ -449,6 +449,7 @@ private final class AuthPromptTracker: @unchecked Sendable {
 }
 
 private final class AppMockUnixSocketPairServer: @unchecked Sendable {
+    private static let instanceID = "app-mesh-fixture"
     private let handler: @Sendable (String, String, Data) -> Data
     init(handler: @escaping @Sendable (String, String, Data) -> Data) { self.handler = handler }
 
@@ -489,11 +490,23 @@ private final class AppMockUnixSocketPairServer: @unchecked Sendable {
             if let expected, raw.count >= expected { break }
         }
         guard let range = raw.range(of: sep) else { return }
-        let firstLine = String(decoding: raw[..<range.lowerBound], as: UTF8.self).components(separatedBy: "\r\n").first ?? ""
+        let headerLines = String(decoding: raw[..<range.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
+        let firstLine = headerLines.first ?? ""
         let parts = firstLine.split(separator: " ")
         guard parts.count >= 2 else { return }
-        let payload = handler(String(parts[0]), String(parts[1]), Data(raw[range.upperBound...]))
-        let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
+        let protocolHeader = headerLines.dropFirst().first { $0.lowercased().hasPrefix("airtty-protocol:") }?
+            .trimmingCharacters(in: .whitespaces).lowercased()
+        XCTAssertEqual(protocolHeader, "airtty-protocol: \(AirTTYProtocolHandshake.local.protocolVersion)")
+        let method = String(parts[0])
+        let path = String(parts[1])
+        let payload: Data
+        if method == "GET" && path == "/v1/conn/hello" {
+            let hello = AirTTYControlHello(protocol: .local, instanceId: Self.instanceID)
+            payload = try! AirTTYConnectionJSON.makeEncoder().encode(hello)
+        } else {
+            payload = handler(method, path, Data(raw[range.upperBound...]))
+        }
+        let header = "HTTP/1.1 200 OK\r\nAirTTY-Instance: \(Self.instanceID)\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
         let out = Data(header.utf8) + payload
         _ = out.withUnsafeBytes { Darwin.send(fd, $0.baseAddress!, $0.count, 0) }
     }

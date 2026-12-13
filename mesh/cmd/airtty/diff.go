@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"sshmon/mesh/conn"
 	"sshmon/mesh/diff"
 	"sshmon/mesh/proto"
 )
@@ -32,112 +33,111 @@ func resolveDiffStorePath(flagPath string, deps cliDeps) (string, error) {
 	return filepath.Join(base, proto.BrandSlug, "diff-comments.json"), nil
 }
 
-func doControlJSONRequest(
-	ctx context.Context,
-	g globalOpts,
-	deps cliDeps,
-	method string,
-	endpointPath string,
-	query url.Values,
-	reqBody any,
-) ([]byte, bool, error) {
+func doControlJSONRequest(ctx context.Context, g globalOpts, deps cliDeps, method, endpointPath string, query url.Values, reqBody any) ([]byte, bool, error) {
 	return doControlJSONRequestWithLimit(ctx, g, deps, method, endpointPath, query, reqBody, maxControlRespSize)
 }
 
 func doControlJSONRequestWithLimit(
-	ctx context.Context,
-	g globalOpts,
-	deps cliDeps,
-	method string,
-	endpointPath string,
-	query url.Values,
-	reqBody any,
-	maxRespBytes int64,
-) ([]byte, bool, error) {
+	ctx context.Context, g globalOpts, deps cliDeps, method, endpointPath string,
+	query url.Values, reqBody any, maxRespBytes int64) ([]byte, bool, error) {
 	if maxRespBytes <= 0 {
 		maxRespBytes = maxControlRespSize
 	}
-	urlStr := strings.TrimSpace(g.controlURL)
-	sockPath := strings.TrimSpace(g.controlSock)
+	urlStr, sockPath := strings.TrimSpace(g.controlURL), strings.TrimSpace(g.controlSock)
 	if urlStr == "" && sockPath == "" {
 		return nil, false, nil
 	}
 
-	var client *http.Client
-	var targetURL string
+	c := controlClient{client: deps.httpClient, token: strings.TrimSpace(g.controlToken)}
 	if urlStr != "" {
 		u, err := validateLoopbackControlURL(urlStr)
 		if err != nil {
 			return nil, true, err
 		}
-		u.Path = endpointPath
-		u.RawPath = ""
-		u.RawQuery = query.Encode()
-		u.ForceQuery = false
-		u.Fragment = ""
-		u.RawFragment = ""
-		targetURL = u.String()
-		if deps.httpClient != nil {
-			client = deps.httpClient
-		} else {
-			client = newLoopbackHTTPClient(defaultHTTPTimeout)
+		c.base = url.URL{Scheme: u.Scheme, Host: u.Host}
+		if c.client == nil {
+			c.client = newLoopbackHTTPClient(defaultHTTPTimeout)
 		}
 	} else {
-		u := url.URL{
-			Scheme:   "http",
-			Host:     "airtty-control.local",
-			Path:     endpointPath,
-			RawQuery: query.Encode(),
-		}
-		targetURL = u.String()
-		if deps.httpClient != nil {
-			client = deps.httpClient
-		} else {
-			client = newUnixSocketHTTPClient(sockPath, defaultHTTPTimeout)
+		c.base = url.URL{Scheme: "http", Host: "airtty-control.local"}
+		if c.client == nil {
+			c.client = newUnixSocketHTTPClient(sockPath, defaultHTTPTimeout)
 		}
 	}
-
-	var bodyReader io.Reader
-	if reqBody != nil {
-		raw, err := json.Marshal(reqBody)
-		if err != nil {
-			return nil, true, err
-		}
-		bodyReader = bytes.NewReader(raw)
+	if deps.httpClient == nil {
+		defer c.client.CloseIdleConnections()
 	}
-	req, err := http.NewRequestWithContext(ctx, method, targetURL, bodyReader)
+	// Each command dispatches one control operation. Negotiate before sending its body.
+	id, err := c.negotiate(ctx)
 	if err != nil {
 		return nil, true, err
 	}
+	data, instance, err := c.request(ctx, method, endpointPath, query, reqBody, maxRespBytes)
+	if err == nil && instance != id {
+		// Never replay a potentially side-effecting request against a replacement daemon.
+		return nil, true, errors.New("control service changed during the request")
+	}
+	return data, true, err
+}
+
+type controlClient struct {
+	client *http.Client
+	base   url.URL
+	token  string
+}
+
+func (c controlClient) request(ctx context.Context, method, path string, q url.Values, body any, limit int64) ([]byte, string, error) {
+	c.base.Path = path
+	c.base.RawQuery = q.Encode()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, "", err
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base.String(), reader)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+	req.Header.Set("AirTTY-Client", "cli/"+cliVersion)
 	req.Header.Set("Accept", "application/json")
-	if reqBody != nil {
+	if body != nil {
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
-	if tok := strings.TrimSpace(g.controlToken); tok != "" {
-		req.Header.Set(controlTokenHeader, tok)
+	if c.token != "" {
+		req.Header.Set(controlTokenHeader, c.token)
 	}
-
-	resp, err := client.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) && uerr.Err != nil {
-			return nil, true, fmt.Errorf("control request %s failed: %w", endpointPath, uerr.Err)
-		}
-		return nil, true, fmt.Errorf("control request %s failed: %w", endpointPath, err)
+		return nil, "", fmt.Errorf("control request %s failed: %w", path, err)
 	}
 	defer resp.Body.Close()
-
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxRespBytes+1))
-	if err != nil {
-		return nil, true, fmt.Errorf("read control response %s: %w", endpointPath, err)
+	if path == helloPath && resp.StatusCode == http.StatusNotFound {
+		return nil, "", localUpgrade()
 	}
-	if int64(len(respBytes)) > maxRespBytes {
-		return nil, true, fmt.Errorf("control response %s exceeds %d bytes", endpointPath, maxRespBytes)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("read control response %s: %w", path, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, "", fmt.Errorf("control response %s exceeds %d bytes", path, limit)
+	}
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		var api conn.APIError
+		if err := json.Unmarshal(data, &api); err != nil {
+			return nil, "", fmt.Errorf("invalid upgrade response: %w", err)
+		}
+		if api.Code == conn.ErrCodeUpgradeRequired {
+			return nil, "", api
+		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, true, fmt.Errorf("control endpoint %s returned HTTP %d: %s", endpointPath, resp.StatusCode, proto.RedactPreview(string(respBytes), 160))
+		return nil, "", fmt.Errorf("control endpoint %s returned HTTP %d: %s", path, resp.StatusCode, proto.RedactPreview(string(data), 160))
 	}
-	return respBytes, true, nil
+	return data, resp.Header.Get("AirTTY-Instance"), nil
 }
 
 func runDiff(ctx context.Context, args []string, g globalOpts, deps cliDeps) int {
@@ -209,7 +209,7 @@ func runDiffSummary(ctx context.Context, args []string, g globalOpts, deps cliDe
 		}
 		raw, used, reqErr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/diff/summary", q, nil)
 		if reqErr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", reqErr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, reqErr)
 		}
 		daemonConnected = used
 		if err := json.Unmarshal(raw, &sum); err != nil {
@@ -333,7 +333,7 @@ func runDiffComments(ctx context.Context, args []string, g globalOpts, deps cliD
 				"body":        bodyText,
 			})
 			if reqErr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", reqErr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, reqErr)
 			}
 			var resp struct {
 				Comment diff.DiffComment `json:"comment"`
@@ -396,7 +396,7 @@ func runDiffComments(ctx context.Context, args []string, g globalOpts, deps cliD
 		}
 		raw, _, reqErr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/diff/comments", q, nil)
 		if reqErr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", reqErr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, reqErr)
 		}
 		var resp struct {
 			Comments []diff.DiffComment `json:"comments"`
@@ -488,7 +488,7 @@ func runDiffReply(ctx context.Context, args []string, g globalOpts, deps cliDeps
 			"resolve":     resolve,
 		})
 		if reqErr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", reqErr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, reqErr)
 		}
 		var resp struct {
 			Comment diff.DiffComment `json:"comment"`

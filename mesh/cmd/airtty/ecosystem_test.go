@@ -95,7 +95,7 @@ func TestCLIEcosystemTranscriptAndSandbox(t *testing.T) {
 		code := run(context.Background(), args, cliDeps{
 			stdout:     &out,
 			stderr:     &errBuf,
-			httpClient: client,
+			httpClient: mockNegotiatedClient(client),
 			getenv: func(k string) string {
 				switch k {
 				case envControlURL:
@@ -231,7 +231,7 @@ func TestCLIEcosystemAuditAndTeam(t *testing.T) {
 	deps := func(out *bytes.Buffer, tok string) cliDeps {
 		return cliDeps{
 			stdout:     out,
-			httpClient: client,
+			httpClient: mockNegotiatedClient(client),
 			getenv: func(k string) string {
 				switch k {
 				case envServerURL:

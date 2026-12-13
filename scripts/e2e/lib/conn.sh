@@ -16,7 +16,7 @@
 # The scripts run noninteractively and require Python 3.
 
 conn_run() {
-    local scenario=$1 name
+    local scenario=$1 name lib_dir
     shift
     for name in AIRTTY_E2E_CONTROL_SOCKET "$@"; do
         if [[ -z ${!name:-} ]]; then
@@ -28,10 +28,14 @@ conn_run() {
         printf 'FAIL: python3 is required\n'
         exit 1
     fi
+    lib_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || {
+        printf 'FAIL: cannot locate conn.sh directory\n'
+        exit 1
+    }
 
     # Read the HTTP upgrade and binary stream from a single buffered socket.
     # The shell never handles binary payloads or secrets in command arguments.
-    exec python3 - "$scenario" <<'PY'
+    exec python3 - "$scenario" "$lib_dir" <<'PY'
 import contextlib
 import difflib
 import http.client
@@ -39,6 +43,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import stat
 import struct
@@ -47,6 +52,10 @@ import sys
 import time
 import urllib.parse
 import uuid
+
+
+CONTROL_HELLO_PATH = "/v1/conn/hello"
+PROTOCOL_VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
 
 
 class MissingInput(Exception):
@@ -60,12 +69,79 @@ def required(name):
     return value
 
 
+def is_protocol_version(value):
+    return isinstance(value, str) and bool(PROTOCOL_VERSION_RE.fullmatch(value))
+
+
+def discover_protocol_version(lib_dir):
+    cli = shutil.which("airtty")
+    if cli:
+        proc = subprocess.run(
+            [cli, "version", "--json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"airtty version --json exited with status {proc.returncode}")
+        payload = json.loads(proc.stdout)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        version = (data.get("protocolVersion") if isinstance(data, dict) else None) or (
+            payload.get("protocolVersion") if isinstance(payload, dict) else None
+        )
+        if not is_protocol_version(version):
+            raise RuntimeError("airtty version --json returned invalid protocolVersion")
+        return version
+
+    if lib_dir:
+        proto_file = os.path.abspath(
+            os.path.join(lib_dir, "..", "..", "..", "mesh", "proto", "control_protocol.go")
+        )
+        if os.path.isfile(proto_file):
+            with open(proto_file, encoding="utf-8") as file:
+                match = re.search(r'\bControlProtocolVersion\s*=\s*"([^"]+)"', file.read())
+            if not match or not is_protocol_version(match.group(1)):
+                raise RuntimeError("mesh/proto/control_protocol.go has invalid ControlProtocolVersion")
+            return match.group(1)
+
+    return None
+
+
+def validate_hello(response, hello):
+    if not isinstance(hello, dict):
+        raise RuntimeError(f"{CONTROL_HELLO_PATH} returned invalid JSON object")
+    protocol = hello.get("protocol")
+    if not isinstance(protocol, dict):
+        raise RuntimeError(f"{CONTROL_HELLO_PATH} missing protocol object")
+    remote_version = protocol.get("protocolVersion")
+    remote_min = protocol.get("minProtocolVersion")
+    if not is_protocol_version(remote_version) or not is_protocol_version(remote_min):
+        raise RuntimeError(f"{CONTROL_HELLO_PATH} returned invalid protocol version")
+    capabilities = protocol.get("capabilities")
+    if (
+        not isinstance(capabilities, list)
+        or not all(isinstance(cap, str) for cap in capabilities)
+        or "pty.hosted" not in capabilities
+    ):
+        raise RuntimeError(f"{CONTROL_HELLO_PATH} missing required capabilities (upgradeRequired)")
+    instance_id = hello.get("instanceId")
+    instance_header = response.getheader("AirTTY-Instance", "").strip()
+    if not isinstance(instance_id, str) or not instance_id or instance_header != instance_id:
+        raise RuntimeError(f"{CONTROL_HELLO_PATH} returned invalid AirTTY-Instance")
+    return remote_version, instance_id
+
+
 class Control:
-    def __init__(self):
+    def __init__(self, lib_dir=""):
         endpoint = os.environ["AIRTTY_E2E_CONTROL_SOCKET"]
+        self.lib_dir = lib_dir
         self.address = endpoint
         self.token = ""
         self.tcp = False
+        self.protocol_version = ""
+        self.instance_id = ""
         if os.path.isfile(endpoint):
             with open(endpoint, encoding="utf-8") as file:
                 endpoint = file.read(1024).strip()
@@ -89,7 +165,7 @@ class Control:
             raise ValueError("control endpoint is not a Unix socket")
 
     @contextlib.contextmanager
-    def request(self, method, path, body=None, upgrade=False):
+    def _send(self, method, path, body=None, upgrade=False, protocol_version=None):
         if self.tcp:
             wire = socket.create_connection(self.address, timeout=45)
         else:
@@ -99,6 +175,9 @@ class Control:
             if not self.tcp:
                 wire.connect(self.address)
             headers = [f"{method} {path} HTTP/1.1", "Host: localhost"]
+            if protocol_version:
+                headers.append(f"AirTTY-Protocol: {protocol_version}")
+            headers.append("AirTTY-Client: cli/e2e")
             payload = b""
             if body is not None:
                 payload = json.dumps(body).encode()
@@ -113,6 +192,50 @@ class Control:
             with http.client.HTTPResponse(wire, method=method) as response:
                 response.begin()
                 yield wire, response
+
+    def _handshake(self):
+        if self.protocol_version and self.instance_id:
+            return
+        version = discover_protocol_version(self.lib_dir)
+        from_probe = version is None
+        if from_probe:
+            with self._send("GET", CONTROL_HELLO_PATH) as (_, response):
+                if response.status == 200:
+                    hello = json.loads(response.read(1024 * 1024))
+                    self.protocol_version, self.instance_id = validate_hello(response, hello)
+                    return
+                if response.status == 412:
+                    payload = json.loads(response.read(65536))
+                    code = payload.get("code") if isinstance(payload, dict) else None
+                    upgrade = payload.get("upgrade") if isinstance(payload, dict) else None
+                    version = upgrade.get("requiredVersion") if isinstance(upgrade, dict) else None
+                    if code != "upgradeRequired" or not is_protocol_version(version):
+                        raise RuntimeError(
+                            f"{CONTROL_HELLO_PATH} returned HTTP 412 without upgradeRequired version"
+                        )
+                else:
+                    check_status(response, 200, CONTROL_HELLO_PATH)
+        with self._send("GET", CONTROL_HELLO_PATH, protocol_version=version) as (_, response):
+            check_status(response, 200, CONTROL_HELLO_PATH)
+            hello = json.loads(response.read(1024 * 1024))
+            remote_version, instance_id = validate_hello(response, hello)
+            self.protocol_version = remote_version if from_probe else version
+            self.instance_id = instance_id
+
+    @contextlib.contextmanager
+    def request(self, method, path, body=None, upgrade=False):
+        self._handshake()
+        with self._send(
+            method,
+            path,
+            body=body,
+            upgrade=upgrade,
+            protocol_version=self.protocol_version,
+        ) as (wire, response):
+            instance = response.getheader("AirTTY-Instance", "").strip()
+            if instance != self.instance_id:
+                raise RuntimeError(f"{path.partition('?')[0]} returned mismatched AirTTY-Instance")
+            yield wire, response
 
     def post(self, path, body=None, status=200):
         with self.request("POST", path, body) as (_, response):
@@ -316,9 +439,10 @@ def print_route_table(label, table):
 
 def main():
     scenario = sys.argv[1]
+    lib_dir = sys.argv[2] if len(sys.argv) > 2 else ""
     target, stream, kind, engine, via = scenario_target(scenario)
     interface = required("AIRTTY_E2E_INTERFACE") if scenario == "bypass-tun" else ""
-    control = Control()
+    control = Control(lib_dir)
     if not interface:
         run_connection(control, target, stream, (kind, engine, via, interface))
         return

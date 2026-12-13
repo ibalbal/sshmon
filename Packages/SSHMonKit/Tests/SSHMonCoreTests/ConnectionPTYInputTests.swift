@@ -171,14 +171,6 @@ final class ConnectionPTYInputTests: XCTestCase {
     }
 
     func testSameIDResumeDiscardsInputWhenShellChangedDuringDetach() async throws {
-        try await checkDetachedInput(generation: 2)
-    }
-
-    func testSameIDResumeCannotReplayInputWithoutGeneration() async throws {
-        try await checkDetachedInput(generation: nil)
-    }
-
-    private func checkDetachedInput(generation: UInt64?) async throws {
         let fixture = try await makeSession(managed: true, phase: .connected)
         let id = try XCTUnwrap(fixture.pty.ptySessionID)
         let offset = await fixture.pty.detach()
@@ -188,7 +180,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         await assertNext(&notices, .queued(totalBytes: stale.count))
 
         try await enqueuePTY(
-            fixture.server, sessionID: "after-detach", managed: true, resumed: true, ptyID: id, generation: generation
+            fixture.server, sessionID: "after-detach", managed: true, resumed: true, ptyID: id, generation: 2
         )
         let resumed = try await fixture.client.openPTY(
             connectionTestTarget, size: connectionTestSize, term: "xterm",
@@ -437,14 +429,14 @@ final class ConnectionPTYInputTests: XCTestCase {
 
     private func enqueuePTY(
         _ server: ConnectionSocketScript, sessionID: String, managed: Bool, resumed: Bool,
-        ptyID: String = "pty-session-example", generation: UInt64? = 1
+        ptyID: String = "pty-session-example", generation: UInt64 = 1
     ) async throws {
         await server.enqueue(
             scriptTicket, .response(body: try fixtureJSON("ticket.response.json", replacing: ["sessionId": sessionID]))
         )
         var session: [String: Any] = ["type": "session", "resumed": resumed, "replayFrom": 0]
         if managed { session["ptySessionId"] = ptyID }
-        if let generation { session["shellGeneration"] = generation }
+        session["shellGeneration"] = generation
         let payload = streamFrame(8, try JSONSerialization.data(withJSONObject: session))
             + streamFrame(8, try wireFixture("stream.pty.route.json"))
         await server.enqueue(scriptUpgrade("pty"), .upgrade(payload))

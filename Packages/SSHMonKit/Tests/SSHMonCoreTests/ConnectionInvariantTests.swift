@@ -353,24 +353,24 @@ final class ConnectionInvariantTests: XCTestCase {
     func testSection8ErrorCodesStagesAndRetryableClassification() throws {
         let expectedCodes = [
             "authRequired", "authFailed", "hostKeyUnknown", "hostKeyChanged", "hostKeyRevoked",
-            "cancelled", "timedOut", "unreachable", "routeUnavailable", "policyDenied",
+            "cancelled", "timedOut", "unreachable", "routeUnavailable", "upgradeRequired", "policyDenied",
             "maxSessions", "opensshRequired", "opensshUnsupported", "outputLimitExceeded",
             "scriptTooLarge", "sessionNotFound", "trustReadOnly", "invalidRequest", "internal",
             "daemonUnavailable", "daemonRejected",
         ]
-        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 21)
+        XCTAssertEqual(AirTTYConnectionErrorCode.allCases.count, 22)
         XCTAssertEqual(AirTTYConnectionErrorCode.allCases.map(\.rawValue), expectedCodes)
-        XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel"])
+        XCTAssertEqual(AirTTYConnectionErrorStage.allCases.map(\.rawValue), ["route", "tcp", "handshake", "hostIdentity", "auth", "channel", "peer"])
 
         let nonRetryable: Set<AirTTYConnectionErrorCode> = [
             .authRequired, .authFailed, .hostKeyUnknown, .hostKeyChanged, .hostKeyRevoked,
             .invalidRequest, .opensshRequired, .opensshUnsupported, .scriptTooLarge,
-            .outputLimitExceeded, .cancelled, .sessionNotFound, .trustReadOnly, .policyDenied, .daemonRejected,
+            .outputLimitExceeded, .cancelled, .sessionNotFound, .trustReadOnly, .policyDenied, .upgradeRequired, .daemonRejected,
         ]
         let retryable: Set<AirTTYConnectionErrorCode> = [
             .timedOut, .unreachable, .routeUnavailable, .maxSessions, .internal, .daemonUnavailable,
         ]
-        XCTAssertEqual(nonRetryable.count, 15)
+        XCTAssertEqual(nonRetryable.count, 16)
         XCTAssertEqual(retryable.count, 6)
         XCTAssertTrue(nonRetryable.isDisjoint(with: retryable))
         XCTAssertEqual(nonRetryable.union(retryable), Set(AirTTYConnectionErrorCode.allCases))

@@ -111,13 +111,14 @@ final class AutonomyDefaultsStore {
         let trimmed = socketPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let unsafe = trimmed.isEmpty || trimmed.contains("\0") || trimmed.contains("\n") || trimmed.contains("\r")
         let safeSock = (unsafe ? MeshIPCClient.defaultSocketPath() : trimmed).replacingOccurrences(of: "'", with: "'\\''")
+        let protocolVersion = AirTTYProtocolHandshake.local.protocolVersion.replacingOccurrences(of: "'", with: "'\\''")
         return """
         mkdir -p "$HOME/.config/airtty" "$HOME/.claude" && cat <<'AIRTTY_EOF' > "$HOME/.config/airtty/claude-quota-hook.sh"
         #!/bin/sh
         SOCK="$AIRTTY_CONTROL_SOCKET"
         [ -n "$SOCK" ] || SOCK='\(safeSock)'
         python3 -B -c 'import json,sys; p=json.load(sys.stdin); print(json.dumps({"format":"claude_hook","nodeId":"local","source":"cli_status_line","payload":p}))' 2>/dev/null | \\
-          curl -fsS --max-time 2 --unix-socket "$SOCK" -H 'Content-Type: application/json' --data-binary @- http://localhost/v1/agent/quotas/report >/dev/null 2>&1 || true
+          curl -fsS --max-time 2 --unix-socket "$SOCK" -H 'Content-Type: application/json' -H 'AirTTY-Protocol: \(protocolVersion)' --data-binary @- http://localhost/v1/agent/quotas/report >/dev/null 2>&1 || true
         AIRTTY_EOF
         chmod 700 "$HOME/.config/airtty/claude-quota-hook.sh" && python3 -B -c 'import json,pathlib; p=pathlib.Path.home()/".claude"/"settings.json"; d=json.loads(p.read_text("utf-8")) if p.exists() else {}; d=d if isinstance(d,dict) else {}; d["statusLine"]={"type":"command","command":"$HOME/.config/airtty/claude-quota-hook.sh"}; p.write_text(json.dumps(d,indent=2)+"\\n","utf-8")'
         """

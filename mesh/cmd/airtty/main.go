@@ -14,12 +14,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"sshmon/mesh/agent"
 	"sshmon/mesh/autopilot"
+	"sshmon/mesh/conn"
 	"sshmon/mesh/proto"
 	"sshmon/mesh/worktree"
 )
@@ -27,11 +29,12 @@ import (
 const (
 	cliVersion = "1.5.0-m4"
 
-	exitOK          = 0
-	exitError       = 1
-	exitUsage       = 2
-	exitDenied      = 3
-	exitUnavailable = 4
+	exitOK              = 0
+	exitError           = 1
+	exitUsage           = 2
+	exitDenied          = 3
+	exitUnavailable     = 4
+	exitUpgradeRequired = 5
 
 	envControlURL    = "AIRTTY_CONTROL_URL"
 	envControlSocket = "AIRTTY_CONTROL_SOCKET"
@@ -255,9 +258,9 @@ func run(ctx context.Context, args []string, deps cliDeps) int {
 		data := map[string]string{
 			"name":            proto.BrandSlug,
 			"version":         cliVersion,
-			"protocolVersion": proto.AgentProtocolVersion,
+			"protocolVersion": proto.ControlProtocolVersion,
 		}
-		return writeSuccess(deps, g.jsonOut, data, fmt.Sprintf("%s %s (protocol %s)\n", proto.BrandSlug, cliVersion, proto.AgentProtocolVersion))
+		return writeSuccess(deps, g.jsonOut, data, fmt.Sprintf("%s %s (protocol %s)\n", proto.BrandSlug, cliVersion, proto.ControlProtocolVersion))
 	case "policy":
 		return runPolicy(ctx, subArgs, g, deps)
 	case "autopilot":
@@ -967,72 +970,69 @@ func runWorkspace(ctx context.Context, args []string, g globalOpts, deps cliDeps
 	}
 }
 
-// --- daemon loopback control helpers (N10: explicit Proxy: nil) ---
+const helloPath = "/v1/conn/hello"
 
-func fetchControlJSON(ctx context.Context, g globalOpts, deps cliDeps, path string) (map[string]any, bool, error) {
-	urlStr := strings.TrimSpace(g.controlURL)
-	sockPath := strings.TrimSpace(g.controlSock)
-	if urlStr == "" && sockPath == "" {
-		return nil, false, nil
+func controlObject(ctx context.Context, g globalOpts, deps cliDeps, path string, query url.Values) (map[string]any, bool, error) {
+	raw, configured, err := doControlJSONRequest(ctx, g, deps, http.MethodGet, path, query, nil)
+	if !configured || err != nil {
+		return nil, configured, err
 	}
-
-	var client *http.Client
-	var targetURL string
-	if urlStr != "" {
-		u, err := validateLoopbackControlURL(urlStr)
-		if err != nil {
-			return nil, true, err
-		}
-		// term list may specify a peerNodeId query. Never inherit query data from the control URL.
-		u.Path, u.RawQuery, _ = strings.Cut(path, "?")
-		u.RawPath = ""
-		u.ForceQuery = false
-		u.Fragment = ""
-		u.RawFragment = ""
-		targetURL = u.String()
-		if deps.httpClient != nil {
-			client = deps.httpClient
-		} else {
-			client = newLoopbackHTTPClient(defaultHTTPTimeout)
-		}
-	} else {
-		targetURL = "http://airtty-control.local" + path
-		if deps.httpClient != nil {
-			client = deps.httpClient
-		} else {
-			client = newUnixSocketHTTPClient(sockPath, defaultHTTPTimeout)
-		}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
-	if err != nil {
-		return nil, true, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if tok := strings.TrimSpace(g.controlToken); tok != "" {
-		req.Header.Set(controlTokenHeader, tok)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, true, fmt.Errorf("control request %s failed: %w", path, err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxControlRespSize+1))
-	if err != nil {
-		return nil, true, fmt.Errorf("read control response %s: %w", path, err)
-	}
-	if len(body) > maxControlRespSize {
-		return nil, true, fmt.Errorf("control response %s exceeds %d bytes", path, maxControlRespSize)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, true, fmt.Errorf("control endpoint %s returned HTTP %d: %s", path, resp.StatusCode, proto.RedactPreview(string(body), 160))
-	}
-	var out map[string]any
-	if err := json.Unmarshal(body, &out); err != nil {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, true, fmt.Errorf("decode control response %s: %w", path, err)
 	}
-	return out, true, nil
+	return obj, true, nil
+}
+
+func writeControlFailure(deps cliDeps, g globalOpts, err error) int {
+	var api conn.APIError
+	if errors.As(err, &api) && api.Code == conn.ErrCodeUpgradeRequired {
+		target := map[string]string{
+			"app":       "the AirTTY CLI",
+			"localNetd": "AirTTY on this device",
+			"peerNetd":  "AirTTY on the remote device",
+		}[api.Upgrade.Target]
+		return writeFailureSecret(deps, g.jsonOut, exitUpgradeRequired, string(api.Code),
+			fmt.Sprintf("Incompatible control protocol. Update %s to support version %s.", target, api.Upgrade.RequiredVersion), g.controlToken)
+	}
+	return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
+}
+
+func localUpgrade(missing ...string) error {
+	return conn.APIError{
+		Code: conn.ErrCodeUpgradeRequired, Stage: conn.StageChannel, Message: "Update local netd",
+		Upgrade: &proto.Upgrade{
+			Target: "localNetd", RequiredVersion: proto.ControlProtocolVersion,
+			MissingCapabilities: missing,
+		},
+	}
+}
+
+func (c controlClient) negotiate(ctx context.Context) (string, error) {
+	data, id, err := c.request(ctx, http.MethodGet, helloPath, nil, nil, maxControlRespSize)
+	if err != nil {
+		return "", err
+	}
+	var hello proto.ControlHello
+	if err := json.Unmarshal(data, &hello); err != nil {
+		return "", fmt.Errorf("invalid control hello: %w", err)
+	}
+	if proto.EvaluateHandshake(proto.ControlProtocolHandshake("cli", cliVersion), hello.Protocol) == proto.UpgradeRequired {
+		return "", localUpgrade()
+	}
+	var missing []string
+	for _, cap := range proto.ControlCapabilities() {
+		if !slices.Contains(hello.Protocol.Capabilities, cap) {
+			missing = append(missing, cap)
+		}
+	}
+	if len(missing) > 0 {
+		return "", localUpgrade(missing...)
+	}
+	if id == "" || id != hello.InstanceID {
+		return "", errors.New("invalid control hello instance")
+	}
+	return id, nil
 }
 
 // --- node list ---
@@ -1059,9 +1059,9 @@ func runNode(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_node", err.Error())
 	}
 
-	status, configured, err := fetchControlJSON(ctx, g, deps, "/v1/status")
+	status, configured, err := controlObject(ctx, g, deps, "/v1/status", nil)
 	if err != nil {
-		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
+		return writeControlFailure(deps, g, err)
 	}
 	nodes := []map[string]any{}
 	if !configured {
@@ -1144,13 +1144,13 @@ func runTerm(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_node", err.Error())
 	}
 
-	path := "/v1/conn/pty-sessions"
+	query := url.Values{}
 	if targetNode != "local" && targetNode != "auto" {
-		path += "?peerNodeId=" + url.QueryEscape(targetNode)
+		query.Set("peerNodeId", targetNode)
 	}
-	raw, configured, err := fetchControlJSON(ctx, g, deps, path)
+	raw, configured, err := controlObject(ctx, g, deps, "/v1/conn/pty-sessions", query)
 	if err != nil {
-		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
+		return writeControlFailure(deps, g, err)
 	}
 	sessions := []map[string]any{}
 	arr, _ := raw["sessions"].([]any)
@@ -1194,9 +1194,9 @@ func runSFTP(ctx context.Context, args []string, g globalOpts, deps cliDeps) int
 		return writeFailure(deps, g.jsonOut, exitUsage, "invalid_node", err.Error())
 	}
 
-	status, configured, err := fetchControlJSON(ctx, g, deps, "/v1/status")
+	status, configured, err := controlObject(ctx, g, deps, "/v1/status", nil)
 	if err != nil {
-		return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
+		return writeControlFailure(deps, g, err)
 	}
 	daemonState := "offline"
 	if configured {
@@ -1267,7 +1267,7 @@ func writeSuccess(deps cliDeps, jsonOut bool, data any, human string) int {
 		return writeJSONLine(deps.stdout, cliEnvelope{
 			OK:              true,
 			Data:            data,
-			ProtocolVersion: proto.AgentProtocolVersion,
+			ProtocolVersion: proto.ControlProtocolVersion,
 		})
 	}
 	_, _ = io.WriteString(deps.stdout, human)
@@ -1290,7 +1290,7 @@ func writeFailureSecret(deps cliDeps, jsonOut bool, code int, errCode, msg, secr
 				Code:    errCode,
 				Message: cleanMsg,
 			},
-			ProtocolVersion: proto.AgentProtocolVersion,
+			ProtocolVersion: proto.ControlProtocolVersion,
 		})
 		return code
 	}

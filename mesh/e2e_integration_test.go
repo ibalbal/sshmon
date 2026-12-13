@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,20 +29,89 @@ import (
 	"sshmon/mesh/server"
 )
 
-func unixHTTPClient(sock string) *http.Client {
-	return &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "unix", sock)
+type e2eControlClient struct {
+	sock       string
+	httpClient *http.Client
+	once       sync.Once
+	instanceID string
+	helloErr   error
+}
+
+func newE2EControlClient(sock string) *e2eControlClient {
+	return &e2eControlClient{
+		sock: sock,
+		httpClient: &http.Client{
+			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					var d net.Dialer
+					return d.DialContext(ctx, "unix", sock)
+				},
 			},
 		},
 	}
 }
 
-func doUnixJSON(t *testing.T, cli *http.Client, method, path string, reqBody any, respOut any) int {
+func (c *e2eControlClient) newRequest(method, path string, body io.Reader) (*http.Request, error) {
+	req, err := http.NewRequest(method, "http://unix"+path, body)
+	if err != nil {
+		return nil, err
+	}
+	proto.SetControlRequestHeaders(req.Header, "cli", "e2e-test")
+	return req, nil
+}
+
+func (c *e2eControlClient) ensureHello(t *testing.T) {
 	t.Helper()
+	c.once.Do(func() {
+		req, err := c.newRequest(http.MethodGet, proto.ControlHelloPath, nil)
+		if err != nil {
+			c.helloErr = err
+			return
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			c.helloErr = fmt.Errorf("control hello failed: %w", err)
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			raw, _ := io.ReadAll(resp.Body)
+			c.helloErr = fmt.Errorf("control hello returned HTTP %d: %s", resp.StatusCode, string(raw))
+			return
+		}
+		var hello proto.ControlHello
+		if err := json.NewDecoder(resp.Body).Decode(&hello); err != nil {
+			c.helloErr = fmt.Errorf("decode control hello: %w", err)
+			return
+		}
+		instance := resp.Header.Get(proto.ControlInstanceHeader)
+		upgrade, err := proto.ValidateControlHello(proto.ControlProtocolHandshake("cli", "e2e-test"), hello, instance)
+		if err != nil {
+			c.helloErr = err
+			return
+		}
+		if upgrade != nil {
+			c.helloErr = fmt.Errorf("control hello upgrade required: %+v", *upgrade)
+			return
+		}
+		c.instanceID = instance
+	})
+	if c.helloErr != nil {
+		t.Fatal(c.helloErr)
+	}
+}
+
+func (c *e2eControlClient) assertInstance(t *testing.T, label string, resp *http.Response) {
+	t.Helper()
+	if got := resp.Header.Get(proto.ControlInstanceHeader); got != c.instanceID {
+		t.Fatalf("%s: %s = %q, want %q", label, proto.ControlInstanceHeader, got, c.instanceID)
+	}
+}
+
+func doUnixJSON(t *testing.T, cli *e2eControlClient, method, path string, reqBody any, respOut any) int {
+	t.Helper()
+	cli.ensureHello(t)
 	var body io.Reader
 	if reqBody != nil {
 		raw, err := json.Marshal(reqBody)
@@ -50,18 +120,19 @@ func doUnixJSON(t *testing.T, cli *http.Client, method, path string, reqBody any
 		}
 		body = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequest(method, "http://unix"+path, body)
+	req, err := cli.newRequest(method, path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := cli.Do(req)
+	resp, err := cli.httpClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s failed: %v", method, path, err)
 	}
 	defer resp.Body.Close()
+	cli.assertInstance(t, method+" "+path, resp)
 	rawResp, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 && respOut != nil {
 		if err := json.Unmarshal(rawResp, respOut); err != nil {
@@ -91,9 +162,9 @@ func findLocalNonLoopbackIPv4() string {
 
 func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	serverURL, startPeer := startE2ESystem(t)
-	daemonA, sockA, cliA := startPeer("macA")
-	_, _, cliB := startPeer("macB")
-	_, sockC, cliC := startPeer("macC")
+	daemonA, cliA := startPeer("macA")
+	_, cliB := startPeer("macB")
+	_, cliC := startPeer("macC")
 
 	var statusB proto.DaemonStatus
 	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/auth/register", map[string]string{
@@ -136,15 +207,15 @@ func TestFullSystemServerAndMultiPeerE2E(t *testing.T) {
 	}
 	assertE2EPeerReachable(t, cliA, nodeBID)
 
-	metrics, reader, _ := openE2EPeerStream(t, cliA, sockA, nodeBID, conn.StreamKindMonitor)
+	metrics, reader, _ := openE2EPeerStream(t, cliA, nodeBID, conn.StreamKindMonitor)
 	readE2EPeerMonitor(t, reader, nodeBID)
 	_ = metrics.Close()
 
 	testE2ESubnetDial(t, daemonA, nodeBID, lanTarget)
-	testE2ECrossAccountShare(t, cliB, cliC, sockC, nodeBID, serverURL)
+	testE2ECrossAccountShare(t, cliB, cliC, nodeBID, serverURL)
 }
 
-func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, string, *http.Client)) {
+func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, *e2eControlClient)) {
 	t.Helper()
 	// Use /tmp short directory so Unix domain socket paths stay well under macOS 104-byte sun_path limit.
 	shortTmp, err := os.MkdirTemp("/tmp", "sm-e2e-")
@@ -170,7 +241,7 @@ func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, string, *
 	stun1 := fmt.Sprintf("127.0.0.1:%d", srv.STUNPort1())
 	stun2 := fmt.Sprintf("127.0.0.1:%d", srv.STUNPort2())
 
-	startPeer := func(name string) (*netd.Daemon, string, *http.Client) {
+	startPeer := func(name string) (*netd.Daemon, *e2eControlClient) {
 		t.Helper()
 		stateDir := filepath.Join(shortTmp, name+"-state")
 		sock := filepath.Join(shortTmp, name+".sock")
@@ -189,7 +260,7 @@ func startE2ESystem(t *testing.T) (string, func(string) (*netd.Daemon, string, *
 		if err := d.Start(); err != nil {
 			t.Fatalf("Start(%s): %v", name, err)
 		}
-		return d, sock, unixHTTPClient(sock)
+		return d, newE2EControlClient(sock)
 	}
 	return httpSrv.URL, startPeer
 }
@@ -221,7 +292,7 @@ func startE2ELANServer(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-func assertE2EPeerReachable(t *testing.T, cliA *http.Client, nodeBID string) {
+func assertE2EPeerReachable(t *testing.T, cliA *e2eControlClient, nodeBID string) {
 	t.Helper()
 	var statusA proto.DaemonStatus
 	deadline := time.Now().Add(5 * time.Second)
@@ -254,7 +325,7 @@ func assertE2EPeerReachable(t *testing.T, cliA *http.Client, nodeBID string) {
 	}
 }
 
-func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, nodeBID, serverURL string) {
+func testE2ECrossAccountShare(t *testing.T, cliB, cliC *e2eControlClient, nodeBID, serverURL string) {
 	t.Helper()
 	if code := doUnixJSON(t, cliC, http.MethodPost, "/v1/auth/register", map[string]string{
 		"serverUrl":  serverURL,
@@ -268,12 +339,12 @@ func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, node
 	monitorRevoked := t.Run("RevokeMonitor", func(t *testing.T) {
 		shareID := redeemE2EShare(t, cliB, cliC, nodeBID, serverURL, conn.StreamKindMonitor)
 		events := openE2EStateEvents(t, cliC)
-		metrics, reader, monitorID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindMonitor)
+		metrics, reader, monitorID := openE2EPeerStream(t, cliC, nodeBID, conn.StreamKindMonitor)
 		metricsScan := readE2EPeerMonitor(t, reader, nodeBID)
 		assertE2EState(t, events, monitorID, conn.SessionStateConnecting)
 		assertE2EState(t, events, monitorID, conn.SessionStateConnected)
 
-		pty, ptyReader, deniedID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindPTY)
+		pty, ptyReader, deniedID := openE2EPeerStream(t, cliC, nodeBID, conn.StreamKindPTY)
 		wireDenial := readE2EPTYFailure(t, ptyReader, false)
 		_ = pty.Close()
 		assertE2EState(t, events, deniedID, conn.SessionStateConnecting)
@@ -310,7 +381,7 @@ func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, node
 		configureE2EPTYShell(t)
 		shareID := redeemE2EShare(t, cliB, cliC, nodeBID, serverURL, conn.StreamKindPTY)
 		events := openE2EStateEvents(t, cliC)
-		pty, reader, sessionID := openE2EPeerStream(t, cliC, sockC, nodeBID, conn.StreamKindPTY)
+		pty, reader, sessionID := openE2EPeerStream(t, cliC, nodeBID, conn.StreamKindPTY)
 		assertE2EState(t, events, sessionID, conn.SessionStateConnecting)
 		assertE2EState(t, events, sessionID, conn.SessionStateConnected)
 		verifyE2EPTYShell(t, pty, reader)
@@ -318,7 +389,7 @@ func testE2ECrossAccountShare(t *testing.T, cliB, cliC *http.Client, sockC, node
 	})
 }
 
-func redeemE2EShare(t *testing.T, cliB, cliC *http.Client, nodeBID, serverURL string, kind conn.StreamKind) string {
+func redeemE2EShare(t *testing.T, cliB, cliC *e2eControlClient, nodeBID, serverURL string, kind conn.StreamKind) string {
 	t.Helper()
 	var shareInfo proto.ShareCodeInfo
 	if code := doUnixJSON(t, cliB, http.MethodPost, "/v1/shares", proto.CreateShareRequest{
@@ -390,7 +461,7 @@ func waitE2EPTYMarker(t *testing.T, reader io.Reader, marker string) {
 	}
 }
 
-func assertE2ERevocation(t *testing.T, owner *http.Client, shareID string, wire net.Conn, reader io.Reader, events *bufio.Scanner, sessionID string, requireTime bool) {
+func assertE2ERevocation(t *testing.T, owner *e2eControlClient, shareID string, wire net.Conn, reader io.Reader, events *bufio.Scanner, sessionID string, requireTime bool) {
 	t.Helper()
 	started := time.Now()
 	if code := doUnixJSON(t, owner, http.MethodPost, "/v1/shares/revoke", map[string]string{
@@ -466,15 +537,24 @@ func readE2EMonitorFailure(t *testing.T, reader io.Reader) conn.APIError {
 	return conn.APIError{}
 }
 
-func openE2EStateEvents(t *testing.T, client *http.Client) *bufio.Scanner {
+func openE2EStateEvents(t *testing.T, client *e2eControlClient) *bufio.Scanner {
 	t.Helper()
-	resp, err := client.Get("http://unix/v1/conn/events")
+	client.ensureHello(t)
+	req, err := client.newRequest(http.MethodGet, "/v1/conn/events", nil)
+	if err != nil {
+		t.Fatalf("build connection SSE request: %v", err)
+	}
+	resp, err := client.httpClient.Do(req)
 	if err != nil {
 		t.Fatalf("open connection SSE: %v", err)
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
+	client.assertInstance(t, "GET /v1/conn/events", resp)
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
 		t.Fatalf("unexpected connection SSE response: %s, Content-Type %q", resp.Status, resp.Header.Get("Content-Type"))
+	}
+	if epoch := resp.Header.Get("AirTTY-Event-Epoch"); epoch != client.instanceID {
+		t.Fatalf("SSE AirTTY-Event-Epoch = %q, want %q", epoch, client.instanceID)
 	}
 	return bufio.NewScanner(resp.Body)
 }
@@ -543,21 +623,22 @@ func testE2ESubnetDial(t *testing.T, daemon *netd.Daemon, peerID, lanTarget stri
 	}
 }
 
-func openE2EPeerStream(t *testing.T, cli *http.Client, socket, peerID string, kind conn.StreamKind) (net.Conn, *bufio.Reader, string) {
+func openE2EPeerStream(t *testing.T, cli *e2eControlClient, peerID string, kind conn.StreamKind) (net.Conn, *bufio.Reader, string) {
 	t.Helper()
+	cli.ensureHello(t)
 	var ticket conn.TicketResponse
 	request := conn.TicketRequest{Target: conn.Target{PeerNodeID: peerID, PeerService: proto.PeerServicePeer}, Kind: kind}
 	if status := doUnixJSON(t, cli, http.MethodPost, "/v1/conn/ticket", request, &ticket); status != http.StatusOK {
 		t.Fatalf("issue peer %s ticket: HTTP %d", kind, status)
 	}
 	path := "/v1/conn/stream/" + string(kind) + "?ticket=" + url.QueryEscape(ticket.Ticket)
-	req, err := http.NewRequest(http.MethodGet, "http://unix"+path, nil)
+	req, err := cli.newRequest(http.MethodGet, path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "sshmon-bridge")
-	wire, err := net.DialTimeout("unix", socket, 5*time.Second)
+	wire, err := net.DialTimeout("unix", cli.sock, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,6 +654,7 @@ func openE2EPeerStream(t *testing.T, cli *http.Client, socket, peerID string, ki
 	if err != nil {
 		t.Fatal(err)
 	}
+	cli.assertInstance(t, "GET "+path, resp)
 	if resp.StatusCode != http.StatusSwitchingProtocols {
 		_ = resp.Body.Close()
 		t.Fatalf("upgrade peer %s stream: %s", kind, resp.Status)

@@ -114,7 +114,8 @@ final class MeshIPCEcosystemTests: XCTestCase {
         let instances = try await client.listSandboxInstances(timeout: 2)
         XCTAssertEqual(instances.instances.map(\.id), ["sb-1"])
 
-        XCTAssertEqual(recorded.lines.count, 6)
+        XCTAssertEqual(recorded.lines.first, meshHelloRequest)
+        XCTAssertEqual(recorded.lines.count, 7)
     }
 
     private func makeMockClient(
@@ -153,9 +154,10 @@ final class MeshIPCEcosystemTests: XCTestCase {
                 let bodyStart = reqData.range(of: marker)?.upperBound ?? reqData.endIndex
                 let body = reqData[bodyStart...]
                 recorded.append(requestLine)
-                let (code, json) = handler(requestLine, Data(body))
+                checkMeshProtocol(headerText)
+                let (code, json) = requestLine == meshHelloRequest ? (200, meshHelloBody) : handler(requestLine, Data(body))
                 let respBody = Data(json.utf8)
-                let resp = "HTTP/1.1 \(code) OK\r\nContent-Type: application/json\r\nContent-Length: \(respBody.count)\r\nConnection: close\r\n\r\n"
+                let resp = "HTTP/1.1 \(code) OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(respBody.count)\r\nConnection: close\r\n\r\n"
                 var wire = Data(resp.utf8)
                 wire.append(respBody)
                 wire.withUnsafeBytes { raw in

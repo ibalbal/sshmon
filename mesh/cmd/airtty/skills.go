@@ -157,7 +157,7 @@ func renderSkillManual(topic string, full bool) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(topic)) {
 	case "cli":
 		var b strings.Builder
-		fmt.Fprintf(&b, "# AirTTY CLI v1 Manual (protocolVersion=%s)\n\n", proto.AgentProtocolVersion)
+		fmt.Fprintf(&b, "# AirTTY CLI v1 Manual (protocolVersion=%s)\n\n", proto.ControlProtocolVersion)
 		b.WriteString("## Global Conventions\n")
 		b.WriteString("- Add `--json` to any command for compact single-line JSON: `{\"ok\":true,\"data\":...,\"protocolVersion\":\"1.0\"}` (on error: `{\"ok\":false,\"error\":{\"code\":\"...\",\"message\":\"...\"},\"protocolVersion\":\"1.0\"}`).\n")
 		b.WriteString("- Use `--on <node|auto>` to target a specific node or let Autopilot pick (defaults to `local`).\n")
@@ -169,7 +169,8 @@ func renderSkillManual(topic string, full bool) (string, error) {
 		b.WriteString("- `1`: Runtime, parse, or validation error\n")
 		b.WriteString("- `2`: Invalid CLI usage or flags\n")
 		b.WriteString("- `3`: Policy Tier C escalation (`--fail-on-escalate`) or untrusted/changed `airtty.yaml` (`--require-trusted`)\n")
-		b.WriteString("- `4`: Explicit daemon control endpoint unreachable or HTTP error\n\n")
+		b.WriteString("- `4`: Explicit daemon control endpoint unreachable or HTTP error\n")
+		b.WriteString("- `5` Upgrade required. Update the CLI or the daemon named in the error before retrying.\n\n")
 		b.WriteString("## Commands\n")
 		for _, c := range cliCommandCatalog() {
 			fmt.Fprintf(&b, "- `%s`: %s\n", c.Command, c.Summary)
@@ -206,7 +207,7 @@ func renderSkillManual(topic string, full bool) (string, error) {
 
 	case "orchestration":
 		var b strings.Builder
-		fmt.Fprintf(&b, "# AirTTY Cross-Machine Orchestration & CLI v2 Guide (protocolVersion=%s)\n\n", proto.AgentProtocolVersion)
+		fmt.Fprintf(&b, "# AirTTY Cross-Machine Orchestration & CLI v2 Guide (protocolVersion=%s)\n\n", proto.ControlProtocolVersion)
 		b.WriteString("1. Run `airtty ws check-config --repo <dir> --json` before touching hooks or auto-approval rules.\n")
 		b.WriteString("2. Rank eligible nodes with `airtty node score [--gpu] --json` (`0.30*(1-cpu)+0.30*mem+0.20*disk+0.10*gpu+0.10*latency`; `--gpu` shifts GPU weight to `0.50`, hard gates block offline / `<2 GiB` disk / `<512 MiB` RAM / `cpu >= 0.98` / missing GPU).\n")
 		b.WriteString("3. Run `airtty autopilot plan \"<goal>\" --on <node|auto> --json` or `airtty run create --strategy autopilot|dag|race [--file run.yaml] --json` to create a validated acyclic DAG run.\n")

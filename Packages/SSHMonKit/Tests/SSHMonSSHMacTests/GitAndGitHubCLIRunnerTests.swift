@@ -317,7 +317,9 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
                 let firstLine = (n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : "")
                     .components(separatedBy: "\r\n").first ?? ""
                 let body: String
-                if firstLine.hasPrefix("GET /v1/diff/summary") {
+                if firstLine == meshHelloRequest {
+                    body = meshHelloBody
+                } else if firstLine.hasPrefix("GET /v1/diff/summary") {
                     body = #"{"repoRoot":"/r","branch":"main","baseRef":"HEAD","staged":false,"files":[{"path":"link","status":"typeChanged","additions":1,"deletions":1,"binary":false,"collapsed":false}],"totalAdditions":1,"totalDeletions":1,"truncated":false}"#
                 } else if firstLine.hasPrefix("POST /v1/worktrees/check-config") {
                     body = #"{"repoRoot":"/r","exists":true,"trust":{"repoRoot":"/r","status":"untrusted_new","currentSha256":"abc"},"findings":[]}"#
@@ -325,7 +327,7 @@ final class GitAndGitHubCLIRunnerTests: XCTestCase {
                     body = #"{"comment":{"id":"c1","workspaceId":"ws1","filePath":"a.swift","side":"new","startLine":3,"endLine":3,"body":"hi","status":"open","createdAtUnixMs":1,"updatedAtUnixMs":1,"replies":[]}}"#
                 }
                 let data = Data(body.utf8)
-                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
+                let header = "HTTP/1.1 200 OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(data.count)\r\nConnection: close\r\n\r\n"
                 var wire = Data(header.utf8); wire.append(data)
                 wire.withUnsafeBytes { raw in
                     if let base = raw.baseAddress { _ = Darwin.write(serverFD, base, raw.count) }

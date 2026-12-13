@@ -102,7 +102,8 @@ final class MeshIPCOrchestrationTests: XCTestCase {
         let triage = try await client.triggerAIOpsTriage(M4TriggerAIOpsTriageRequest(nodeId: "dev-linux-01", metricKind: "memory", commands: ["free -h"], allowReadOnlyTriageAgent: true), timeout: 2)
         XCTAssertFalse(triage.deduplicated)
         XCTAssertEqual(triage.card?.suggestedFixCommands.first?.requiresEd25519Approval, true)
-        XCTAssertEqual(recorded.lines.count, 13)
+        XCTAssertEqual(recorded.lines.first, meshHelloRequest)
+        XCTAssertEqual(recorded.lines.count, 14)
     }
 
     func testGateConflictAndPolicyForbiddenErrorsPropagateStatusCodes() async throws {
@@ -146,9 +147,10 @@ final class MeshIPCOrchestrationTests: XCTestCase {
                 let raw = n > 0 ? String(decoding: buf[0..<n], as: UTF8.self) : ""
                 let line = raw.components(separatedBy: "\r\n").first ?? ""
                 recorded.append(line)
-                let (status, body) = handler(line, raw)
+                checkMeshProtocol(raw)
+                let (status, body) = line == meshHelloRequest ? (200, meshHelloBody) : handler(line, raw)
                 let bodyData = Data(body.utf8)
-                let wire = Array("HTTP/1.1 \(status) OK\r\nContent-Type: application/json\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
+                let wire = Array("HTTP/1.1 \(status) OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n\(body)".utf8)
                 wire.withUnsafeBytes { ptr in
                     if let base = ptr.baseAddress { _ = Darwin.write(serverFD, base, ptr.count) }
                 }

@@ -165,7 +165,7 @@ nodes:
 	var outBuf bytes.Buffer
 	c := run(context.Background(), []string{
 		"node", "score", "--gpu", "--control-url", "http://127.0.0.1:18090", "--control-token", "secret-tok", "--json",
-	}, cliDeps{stdout: &outBuf, httpClient: inMemClient})
+	}, cliDeps{stdout: &outBuf, httpClient: mockNegotiatedClient(inMemClient)})
 	if c != exitOK || gotPath != "/v1/nodes/score" || gotQuery != "gpu=true" || gotTok != "secret-tok" {
 		t.Fatalf("unexpected control dispatch: code=%d path=%q query=%q tok=%q out=%s", c, gotPath, gotQuery, gotTok, outBuf.String())
 	}
@@ -218,7 +218,7 @@ nodes:
 	var bigOut bytes.Buffer
 	bc := run(context.Background(), []string{
 		"ws", "handoff", "--on", "dev-linux-01", "--repo", repo, "--control-url", "http://127.0.0.1:18090", "--json",
-	}, cliDeps{stdout: &bigOut, httpClient: bigClient})
+	}, cliDeps{stdout: &bigOut, httpClient: mockNegotiatedClient(bigClient)})
 	if bc != exitOK {
 		t.Fatalf("expected 1.5 MiB handoff control response to succeed, got code=%d out=%s", bc, bigOut.String())
 	}

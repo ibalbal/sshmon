@@ -124,7 +124,7 @@ func runNodeScore(ctx context.Context, args []string, g globalOpts, deps cliDeps
 			raw, _, err = doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/nodes/score", q, nil)
 		}
 		if err != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", err.Error(), g.controlToken)
+			return writeControlFailure(deps, g, err)
 		}
 		if err := json.Unmarshal(raw, &resp); err != nil {
 			return writeFailure(deps, g.jsonOut, exitError, "invalid_response", err.Error())
@@ -266,7 +266,7 @@ func runOrchestrationRunCreate(ctx context.Context, args []string, g globalOpts,
 
 	if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/runs", nil, req); configured {
 		if cerr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, cerr)
 		}
 		var out struct {
 			Run dispatch.DAGRunRecord `json:"run"`
@@ -311,7 +311,7 @@ func runOrchestrationRunStatus(ctx context.Context, args []string, g globalOpts,
 	var runs []dispatch.DAGRunRecord
 	if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/runs", nil, nil); configured {
 		if cerr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, cerr)
 		}
 		var out struct {
 			Runs []dispatch.DAGRunRecord `json:"runs"`
@@ -374,7 +374,7 @@ func runOrchestrationRunCancel(ctx context.Context, args []string, g globalOpts,
 
 	if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/runs/cancel", nil, map[string]string{"runId": runID}); configured {
 		if cerr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, cerr)
 		}
 		var out struct {
 			Run dispatch.DAGRunRecord `json:"run"`
@@ -452,7 +452,7 @@ func runOrchestrationDispatch(ctx context.Context, args []string, g globalOpts, 
 		}
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/runs/dispatch", nil, req); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			var out struct {
 				Run  dispatch.DAGRunRecord  `json:"run"`
@@ -494,7 +494,7 @@ func runOrchestrationDispatch(ctx context.Context, args []string, g globalOpts, 
 		found := false
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodGet, "/v1/runs", nil, nil); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			var out struct {
 				Runs []dispatch.DAGRunRecord `json:"runs"`
@@ -570,7 +570,7 @@ func runOrchestrationDispatch(ctx context.Context, args []string, g globalOpts, 
 		}
 		if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/runs/dispatch/done", nil, req); configured {
 			if cerr != nil {
-				return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+				return writeControlFailure(deps, g, cerr)
 			}
 			var out struct {
 				Run  dispatch.DAGRunRecord  `json:"run"`
@@ -638,7 +638,7 @@ func runOrchestrationAsk(ctx context.Context, args []string, g globalOpts, deps 
 	}
 	if raw, configured, cerr := doControlJSONRequest(ctx, g, deps, http.MethodPost, "/v1/gates/ask", nil, req); configured {
 		if cerr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, cerr)
 		}
 		var out struct {
 			Gate dispatch.DecisionGateRecord `json:"gate"`
@@ -720,7 +720,7 @@ func runWorkspaceHandoff(ctx context.Context, args []string, g globalOpts, deps 
 	const maxHandoffControlRespSize int64 = 6 * 1024 * 1024
 	if raw, configured, cerr := doControlJSONRequestWithLimit(ctx, g, deps, http.MethodPost, "/v1/worktrees/handoff", nil, req, maxHandoffControlRespSize); configured {
 		if cerr != nil {
-			return writeFailureSecret(deps, g.jsonOut, exitUnavailable, "daemon_unavailable", cerr.Error(), g.controlToken)
+			return writeControlFailure(deps, g, cerr)
 		}
 		var out struct {
 			Handoff dispatch.HandoffPackage `json:"handoff"`

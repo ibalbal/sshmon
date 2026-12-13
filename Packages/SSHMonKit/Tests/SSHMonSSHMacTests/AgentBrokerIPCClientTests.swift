@@ -47,13 +47,16 @@ final class AgentBrokerIPCClientTests: XCTestCase {
                 let firstLine = reqText.components(separatedBy: "\r\n").first ?? ""
                 serverBox.append(firstLine)
                 let body: String
-                if firstLine.hasPrefix("GET /v1/agent/status ") {
+                checkMeshProtocol(reqText)
+                if firstLine == meshHelloRequest {
+                    body = meshHelloBody
+                } else if firstLine.hasPrefix("GET /v1/agent/status ") {
                     body = #"{"enabled":true,"hookEndpoint":"http://127.0.0.1:41900","protocolVersion":"1.0","pendingCount":1,"autoApprovedCount":7}"#
                 } else {
                     body = #"{"approvalId":"apr-1","sessionId":"s-1","agentKind":"claude","toolName":"Bash","riskLevel":"medium","policyTier":"tier_b_ask","status":"approved","decisionSource":"user_mac","createdAtUnixMs":1765076400000,"expiresAtUnixMs":1765076700000}"#
                 }
                 let bodyData = Data(body.utf8)
-                let resp = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n" + body
+                let resp = "HTTP/1.1 200 OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n" + body
                 let wire = Array(resp.utf8)
                 wire.withUnsafeBytes { raw in
                     guard let base = raw.baseAddress else { return }
@@ -74,6 +77,7 @@ final class AgentBrokerIPCClientTests: XCTestCase {
         )
         XCTAssertEqual(resolved.status, .approved)
         XCTAssertEqual(serverBox.lines, [
+            meshHelloRequest,
             "GET /v1/agent/status HTTP/1.1",
             "POST /v1/agent/approvals/resolve HTTP/1.1"
         ])

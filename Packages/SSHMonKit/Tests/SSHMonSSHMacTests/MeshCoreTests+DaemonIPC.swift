@@ -5,6 +5,30 @@ import XCTest
 @testable import SSHMonSSHMac
 
 extension MeshCoreTests {
+    func testMeshIPCHelloPreservesSocketAndTokenErrors() async throws {
+        let missing = MeshIPCClient(connectionProvider: { _ in throw AirTTYSocketError.unavailable })
+        do {
+            let result = try await missing.status()
+            XCTFail("Unexpected status \(result)")
+        } catch let error as MeshIPCError {
+            XCTAssertEqual(error, .daemonUnavailable)
+        }
+        let denied = AirTTYConnError(code: .policyDenied, message: "invalid control token")
+        let server = MockUnixSocketPairServer(
+            hello: .json(statusCode: 401, body: try JSONEncoder().encode(denied))
+        ) { _, _, _ in
+            XCTFail("Status must never be sent")
+            return .json(statusCode: 500, body: Data())
+        }
+        let client = MeshIPCClient(connectionProvider: { _ in try server.connectClientFD() })
+        do {
+            let result = try await client.status()
+            XCTFail("Unexpected status \(result)")
+        } catch let error as MeshIPCError {
+            XCTAssertEqual(error, .apiError(statusCode: 401, message: denied.message))
+        }
+    }
+
     func testMeshIPCClientOverUnixSocketSupportsJSONChunkedAndErrors() async throws {
         let mockServer = MockUnixSocketPairServer { method, path, body in
             if method == "GET" && path == "/v1/status" {
@@ -204,17 +228,126 @@ extension MeshCoreTests {
         XCTAssertEqual(tokenResp.createdAt, "2026-11-18T15:55:57Z")
         XCTAssertNotNil(tokenResp.createdAtDate)
     }
+
+    func testMeshIPCClientRenegotiateAfterLocalNetdUpgradeAndRejectsAppTarget() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var hellos = 0
+            var statuses = 0
+            func nextHello() -> Int { lock.withLock { hellos += 1; return hellos } }
+            func recordStatus() { lock.withLock { statuses += 1 } }
+            func snapshot() -> (Int, Int) { lock.withLock { (hellos, statuses) } }
+        }
+
+        let counter = Counter()
+        let upgradedServer = MockUnixSocketPairServer(
+            helloProvider: {
+                if counter.nextHello() == 1 {
+                    return .json(statusCode: 404, body: Data())
+                }
+                return .json(statusCode: 200, body: Data(meshHelloBody.utf8))
+            },
+            handler: { method, path, _ in
+                if method == "GET" && path == "/v1/status" {
+                    counter.recordStatus()
+                    let st = MeshDaemonStatus(running: true, loggedIn: true, serverUrl: "https://mesh.sshmon.app", selfNodeId: "node-upgraded")
+                    return .json(statusCode: 200, body: try! MeshJSON.makeEncoder().encode(st))
+                }
+                return .json(statusCode: 404, body: Data())
+            }
+        )
+        let client = MeshIPCClient(connectionProvider: { _ in try upgradedServer.connectClientFD() })
+
+        // Legacy 404 enters upgradeRequired(localNetd).
+        do {
+            _ = try await client.status()
+            XCTFail("Expected localNetd upgradeRequired")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .upgradeRequired)
+            XCTAssertEqual(error.upgrade?.target, .localNetd)
+        }
+        // Without renegotiate(), subsequent calls fail immediately with zero socket requests.
+        do {
+            _ = try await client.status()
+            XCTFail("Expected cached localNetd upgradeRequired")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.upgrade?.target, .localNetd)
+        }
+        XCTAssertEqual(counter.snapshot().0, 1)
+        XCTAssertEqual(counter.snapshot().1, 0)
+
+        // One renegotiate() recovers and allows status() to proceed without another hello.
+        let hello = try await client.renegotiate()
+        XCTAssertEqual(hello.instanceId, "mesh-fixture")
+        let status = try await client.status()
+        XCTAssertEqual(status.selfNodeId, "node-upgraded")
+        XCTAssertEqual(counter.snapshot().0, 2)
+        XCTAssertEqual(counter.snapshot().1, 1)
+
+        // target: app throws original error and sends zero requests on renegotiate().
+        let appCounter = Counter()
+        let appUpgrade = AirTTYConnError(
+            code: .upgradeRequired, message: "control protocol upgrade required", stage: .channel,
+            upgrade: AirTTYUpgrade(target: .app, requiredVersion: "2.0")
+        )
+        let appUpgradeBody = try AirTTYConnectionJSON.makeEncoder().encode(appUpgrade)
+        let appServer = MockUnixSocketPairServer(
+            helloProvider: {
+                _ = appCounter.nextHello()
+                return .json(statusCode: 412, body: appUpgradeBody)
+            },
+            handler: { _, _, _ in .json(statusCode: 500, body: Data()) }
+        )
+        let appClient = MeshIPCClient(connectionProvider: { _ in try appServer.connectClientFD() })
+        do {
+            _ = try await appClient.status()
+            XCTFail("Expected app upgradeRequired")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error, appUpgrade)
+        }
+        do {
+            _ = try await appClient.renegotiate()
+            XCTFail("Expected renegotiate to preserve app upgradeRequired")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error, appUpgrade)
+        }
+        XCTAssertEqual(appCounter.snapshot().0, 1)
+    }
+}
+
+let meshHelloRequest = "GET /v1/conn/hello HTTP/1.1"
+let meshHelloBody = #"{"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"test","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession"]},"instanceId":"mesh-fixture"}"#
+
+func checkMeshProtocol(_ header: String) {
+    let lines = header.components(separatedBy: "\r\n")
+    let version = lines.first { $0.lowercased().hasPrefix("airtty-protocol:") }
+    XCTAssertEqual(version, "airtty-protocol: 1.0")
+    print("MeshIPC \(lines.first ?? "") \(version ?? "missing")")
 }
 
 final class MockUnixSocketPairServer: @unchecked Sendable {
-    enum Reply {
+    enum Reply: Sendable {
         case json(statusCode: Int, body: Data)
         case chunked(statusCode: Int, body: Data)
     }
 
     private let handler: @Sendable (String, String, Data) -> Reply
 
-    init(handler: @escaping @Sendable (String, String, Data) -> Reply) {
+    private let helloProvider: @Sendable () -> Reply
+
+    init(
+        hello: Reply = .json(statusCode: 200, body: Data(meshHelloBody.utf8)),
+        handler: @escaping @Sendable (String, String, Data) -> Reply
+    ) {
+        self.helloProvider = { hello }
+        self.handler = handler
+    }
+
+    init(
+        helloProvider: @escaping @Sendable () -> Reply,
+        handler: @escaping @Sendable (String, String, Data) -> Reply
+    ) {
+        self.helloProvider = helloProvider
         self.handler = handler
     }
 
@@ -267,15 +400,16 @@ final class MockUnixSocketPairServer: @unchecked Sendable {
         let path = String(reqParts[1])
         let body = Data(raw[range.upperBound...])
 
-        let reply = handler(method, path, body)
+        checkMeshProtocol(headerLines.joined(separator: "\r\n"))
+        let reply = headerLines.first == meshHelloRequest ? helloProvider() : handler(method, path, body)
         var wire = Data()
         switch reply {
         case .json(let code, let payload):
-            let head = "HTTP/1.1 \(code) OK\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
+            let head = "HTTP/1.1 \(code) OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n"
             wire.append(Data(head.utf8))
             wire.append(payload)
         case .chunked(let code, let payload):
-            let head = "HTTP/1.1 \(code) OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            let head = "HTTP/1.1 \(code) OK\r\nAirTTY-Instance: mesh-fixture\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
             wire.append(Data(head.utf8))
             let mid = payload.count / 2
             let first = payload.prefix(mid)

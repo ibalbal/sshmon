@@ -162,7 +162,7 @@ struct GoldenFixtureEntry {
 // MARK: - Shared Contract Test Harness
 
 enum ConnectionContractHarness {
-    static let expectedGoldenCount = 104
+    static let expectedGoldenCount = 114
     static let expectedRootGoldenCount = 76
     static let expectedNullPlaceholderCount = 14
     private static let rfc3339ToleranceSeconds: TimeInterval = 0.001 + 1e-9
@@ -191,6 +191,16 @@ enum ConnectionContractHarness {
 
     static var goldenFixtureRegistry: [GoldenFixtureEntry] {
         [
+            .object("p2-11/peer.hello.request.json", as: AirTTYPeerHelloRequest.self),
+            .object("p2-11/peer.hello.response.json", as: AirTTYControlHello.self),
+            .object("p2-11/peer.open.upgradeRequired.json", as: AirTTYPeerUpgradeResponse.self),
+            .arrayOfObjects("p2-11/compat-matrix.json", element: AirTTYCompatRow.self),
+            .object("p2-11/error.invalidRequest.malformedProtocolHeader.json", as: AirTTYConnError.self),
+            .object("p2-11/error.upgradeRequired.app.json", as: AirTTYConnError.self),
+            .object("p2-11/error.upgradeRequired.localNetd.json", as: AirTTYConnError.self),
+            .object("p2-11/error.upgradeRequired.peerNetd.json", as: AirTTYConnError.self),
+            .object("p2-11/hello.response.degraded.json", as: AirTTYControlHello.self),
+            .object("p2-11/hello.response.json", as: AirTTYControlHello.self),
             .object("plan.request.json", as: AirTTYTarget.self),
             .object("plan.local.request.json", as: AirTTYTarget.self),
             .object("plan.response.json", as: AirTTYRoutePlan.self),
@@ -465,4 +475,23 @@ enum ConnectionContractHarness {
         }
         throw ContractValidationError.invalidInjectionPath("\(currentJSONPath).\(segment)")
     }
+}
+
+struct AirTTYCompatRow: Codable {
+    let name: String
+    let local: AirTTYProtocolHandshake
+    let remote: AirTTYProtocolHandshake
+    let result: AirTTYCompatResult
+}
+
+private struct AirTTYPeerHelloRequest: Codable {
+    let kind: String
+    let controlProtocol: String
+}
+
+private struct AirTTYPeerUpgradeResponse: Codable {
+    let ok: Bool
+    let error: String
+    let errorCode: AirTTYConnectionErrorCode
+    let upgrade: AirTTYUpgrade
 }

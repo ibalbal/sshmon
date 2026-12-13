@@ -10,7 +10,7 @@ final class ConnectionEventBackoffTests: XCTestCase {
         let unavailable = ConnectionScriptReply.response(status: "503 Service Unavailable")
         for _ in 0..<7 { await server.enqueue(scriptEvents, unavailable) }
         await server.enqueue(scriptEvents, ConnectionScriptReply(
-            wireData: ConnectionScriptReply.stream(epoch: "backoff").wireData + Data("0\r\n\r\n".utf8)
+            wireData: ConnectionScriptReply.stream(epoch: "backoff").wireData + Data("0\r\n\r\n".utf8), instance: "backoff"
         ))
         await server.enqueue(scriptEvents, unavailable)
 
