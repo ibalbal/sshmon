@@ -77,3 +77,6 @@
 - **平台关闭路径**（P2-02b-1a 复审，2026-12-13，归属 P2-05 / P2-06）：macOS `TerminalConnectionDriver` / iOS `MobileTerminalSessionController` 关闭时保持事件消费直到宿主最终裁定；旁观者被拒时保留页面与持久化记录
 - **测试基础设施**（P2-02b-1a 复审，2026-12-13，归属 P2-08）：统一事件等待的 EOF 失败处理、整体 deadline、失败清理与任务退出验证（`ConnectionPTYReplayBoundaryTests:335`、`ConnectionPTYSessionsTests:237`、`AirTTYAttachmentSocketTestHelpers:60–88`）
 - **回归用例**（P2-02b-1a 复审，2026-12-13，归属 P2-08）：resize 单独半关闭失败与连续 write 失败拆成独立用例
+- **2b-1a 结果文件测试名校正**（P2-02b-1a 返工 2 复审，2026-12-13，归属 P2-08）：`P2-02.result.md` 部分 Go 测试名与实际合并 / 拆分后的名称不一致；`TestPTYClause6RealProcessExitSendsPTYFrameExitBeforeClose` 实为 fake 夹具，真实进程证据另列 `TestHostedOpenSSHPTYAskpassDetachAndControlMaster`
+- **replayBoundary 入队屏障精度**（同上，归属 P2-08）：`ConnectionPTYReplayBoundaryTests.swift:327–366` 以累计入队次数作条件，会混入 SSE 与本地反馈，改为按具体事件或代次识别
+
