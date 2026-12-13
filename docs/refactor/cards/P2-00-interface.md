@@ -495,6 +495,16 @@ RowModel 不知道 display link、DEC、GPU 背压；Metal 层不知道 `copyFra
 - **输入到呈现的关联**：每窗格记录输入事件序号、内容版本、交互版本、布局版本、场景序号与实际呈现时间（非零 `presentedTime`），供 §9.1 端到端验收。
 - **诊断**：渲染各阶段用固定容量计数器与环形缓冲统计，并打 signpost（`ParseSlice`、`ViewportLockWait`、`FrameCopy`、`RowShape`、`PrepareTextures`、`MetalEncode`、`GPUComplete`、`Presented`、`SurfaceResume`、`ResizeReflow`）。性能 HUD 只在 Debug / 内部构建出现、默认关闭、每秒刷新 ≤ 4 次、不参与终端失效、不延长活跃刷新；正式构建不含 HUD 入口；诊断不记录终端文本、输入、命令、剪贴板、凭据或图片数据。
 
+**P2-04 返工补定**（Codex 代码审查后，2026-12-13；依据 `dispatch/P2-04-codereview-codex.last.md`）：
+- **延迟基线先做对照实验**：在独立最小 Metal 宿主（正常前台 `.regular` App、key window、可见未遮挡、主 RunLoop 正常运行；SDR sRGB、不透明、关闭 EDR、`framebufferOnly = true`、`presentsWithTransaction = false`）里，对照 backing layer 与子层、drawable 数 2 / 3、`preferredFrameLatency` 1 / 2，分别测持续运行 ≥ 300 帧、空闲后单次提交、空闲后连续提交、运行中随机相位输入；逐帧保留 callback、`targetTimestamp`、`targetPresentationTimestamp`、commit、GPU 起止、非零 `presentedTime` 与全部零值，附 Instruments（Metal / Core Animation / Display）轨迹与完整源码。探针里可另测「输入事件后受限异步获取 drawable 直接提交」作对照，**内核正式路径仍只用 `Update.drawable`**；若对照证明直接提交显著更好，交 Claude 裁定是否改契约，本卡不自行采用。
+- **延迟验收口径**：§9 的绝对目标不变。内核在探针最优配置上的额外延迟 P95 ≤ 0.5T（回显、滚动、首帧、外观切换各自计算）为本卡硬性条件；探针最优配置自身达不到绝对目标的部分，以完整证据记为「平台实测值」，不得写成「平台下限」或「内核零额外帧」。内核必须在现契约内做到：真实输入事件经常驻 source 立即唤醒并开启有界交互窗口；收到失效后在渲染线程提前 `copyFrame` / 排字 / 准备资源，`Update.drawable` 到达只做核对、编码、提交；采用对照实验得出的最优 layer 配置与 drawable 数。
+- **测量规则**：每个样本以提交 ID 关联输入序号、不可变场景、绑定代次与实际呈现，取第一份真正包含目标内容（回显 marker、目标视口 / 选区 / 布局 / 外观版本）的有效呈现；起点为字节进入解析队列或真实输入事件；每种条件 ≥ 1000 个随机显示相位样本；报告发起、成功、超时、丢弃数，超时不得从统计里消失；预算以断言执行；宿主不阻塞主 RunLoop。
+- **有效呈现**：只有真实非零 `presentedTime` 更新 `TerminalPresentedSnapshot`、交互延迟与有效帧计数；模拟器、headless、离屏的完成事件用不同类型报告，不得合成正值 `presentedTime`。`submittedTime`、GPU 完成、呈现三个时钟分开。内容未变的重复提交不计有效帧。
+- **会话与资源隔离**：一次取帧、构建、提交全程持有同一份不可变来源与绑定代次，提交临界点再核对；是否跨会话以渲染线程实际应用的来源判断（覆盖 `A → B → B`、复制中重绑、B 处于 DEC、旧帧已 commit）；跨会话切换时旧 layer 立即失去展示资格，新 layer 先显示目标会话背景。renderer 内部的图片纹理、异步解码、pin、退休、淘汰一律以 `(sessionID / sourceID, ImageResourceKey, deviceGeneration)` 为身份；异步结果插入前原子核对当前资源版本与绑定代次；无预算时返回背压，不同步解码。
+- **恢复不设会丢画面的上限**：保留「最新尚未有效呈现的目标版本」，直到它或更新版本真正呈现才清除；前几次快速重试，之后有上限的指数退避，隐藏时停计时、可见时主动重试；退避只在成功完成后重置。在途槽位释放的通知与场景发布资格分开（过期回调也要唤醒等待者）。待构建 / 待变换版本持久保存到实际应用。atlas 容量永久不足与临时分配失败分开处理，前者确定性分批编码。设备重建成功后统一切换并唤醒所有受影响 Surface。
+- **锁预算是绝对上限**：以锁获得、锁内结束、锁外整理三个时间点计量，按最大值与超限次数验收（0.5 ms）；图片裁剪、重处理、历史扫描移出锁，裁剪优先用 UV 与 placement 表达。
+- **窗口线程独占**：display link 的创建、暂停、参数设置只在所属窗口渲染线程；attach / detach / move / 截图为异步命令加完成通知，不同步等待渲染线程或 GPU；renderer 与可变 atlas 归属单个窗口线程，迁移时原子交接。
+
 ### 5.3 滚动（三端统一）
 ```swift
 public struct TerminalScrollState: Sendable, Equatable {
