@@ -77,3 +77,20 @@
 - 存档权限只看 `attached.accessScope`；`nil` 不写盘。
 
 - 门禁（P2-04 质询 Q1，2026-12-13）：SSHMonKit 依赖 SwiftTerm 后，`scripts/test-all.sh` 的 `step_swift_sshmonkit` 去掉已弃用的 `--build-system native`（native 后端不编译 `Shaders.metal` 资源）；`EXTERNAL_TOOLCHAINS_DIR` 已由脚本自动解析。
+
+## 规格就绪补定（Claude，2026-12-13，2b-1a 合入 f7ee8c1 后；Codex 就绪审查因额度中断，由 Claude 完成）
+**前置**：本卡的 SwiftTerm 部分复用 P2-04 的解析事务与只读视口锁，**P2-04 合入后才能派发**；派发时以合入后的 HEAD 为基线，在独立 worktree 执行。
+
+与冻结接口（`AirTTYTerminalEvent.swift`、`TerminalPTYTransport.swift`）逐项对齐：
+1. **事件全集**：Core 必须显式处理 `attached`、`output`、`streamGap(resumeAt:)`、`replayEnded(at:)`、`shellReplaced(generation:)`、`routeChanged`、`controlChanged`、`controlDenied(reason:kind:)`、`reconnecting(attempt:retryInSeconds:)`、`reconnected`、`input`、`daemonRestarting`、`reconnectFailed`、`ended(exitCode:error:)`，`switch` 不得有 `default`。`controlChanged` 与 `controlDenied(kind: .write)` 在本卡只存入状态字段、不做呈现（2b-2 做）；`controlDenied(kind: .close)` 见第 5 条。
+2. **合并器边界**：`TerminalOutputCoalescer` 只合并 `kind` 相同、`shellGeneration` 相同、`offsets` 首尾相接的相邻段；任一不同即切段。合成段（`.synthetic`）不推进 `parsedOffset`，其后的真实段从自己的 `offsets.lowerBound` 起算；`parsedOffset` 与已解析末段 `offsets.upperBound` 之间出现跳跃只可能由 `streamGap` 引起，否则按协议错误记录并终结会话。
+3. **`attached.replacedSession == true`**（运行中续接时宿主已新开）：等同换 shell——保留画面、给一次「已建立新终端」提示、`parsedOffset` 与存档的 `ptySessionID` / `streamOffset` / `shellGeneration` 按新 `attached` 重置；不得把旧会话的偏移带到新会话。
+4. **`pendingInputBytes` 与提示**：`.queued(totalBytes:)` 设为该值；`.flushed` / `.discarded` 减去对应字节（不低于 0）；`.queueFull(rejectedBytes:)` 不改计数、只产生一次 `inputNotice = .queueFull(bytes:)`；`.discarded(bytes:)` 产生一次 `inputNotice = .discarded(bytes:)`。Core 自己不排队、不重发。
+5. **关闭被拒**：`forget(terminating: true)` 调 `transport.close()` 后，若收到 `controlDenied(kind: .close)`，会话保持、存档保留、产生一次 `inputNotice = .denied(reason:)`，四种动作表中「终止并删除」不执行删除；收到 `ended` 才算终止完成。
+6. **`detach()` 顺序**：`Core.detach()` → `transport.detach()` → 继续消费事件直到唯一 `.ended`（transport 会先交付已接纳输出与输入处置）→ 解析完所有已接纳输出 → 最终存档 → 返回。消费期间不发起新写入、不触发外部副作用以外的新动作。
+7. **重连信号**：`reconnecting` → `link = .reconnecting(attempt:retryIn:)`；`reconnected` → 回到最近一次 `attached` 的状态（不重置画面、不重新写入初始化序列）；`daemonRestarting` 与 `reconnectFailed` 各自一个 `link` 状态，后者保留画面。
+8. **存档权限**：只看最近一次 `attached.accessScope`：`.owner` 写盘，`.guest` 与 `nil` 不写盘（不因为本地有旧存档而写）。
+
+**拆分（待用户确认）**：按「每段可单独合入」切两段，各自一次交付、一次审查：
+- **2b-1b-i 会话核心**：第 1 节（字节路径、屏障、副作用隔离、插件与探测、状态发布、视口与搜索）+ 第 2 节（SwiftTerm 两个接口）+ 上面补定 1–7；验收：第 4 节中与存档无关的项、回放副作用、主线程不阻塞与吞吐、TSan。
+- **2b-1b-ii 存档与冷恢复**：第 3 节 + 补定 8；验收：存档、归属与保留、真实 netd 集成链路。
