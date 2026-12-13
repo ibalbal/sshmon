@@ -80,3 +80,5 @@
 - **2b-1a 结果文件测试名校正**（P2-02b-1a 返工 2 复审，2026-12-13，归属 P2-08）：`P2-02.result.md` 部分 Go 测试名与实际合并 / 拆分后的名称不一致；`TestPTYClause6RealProcessExitSendsPTYFrameExitBeforeClose` 实为 fake 夹具，真实进程证据另列 `TestHostedOpenSSHPTYAskpassDetachAndControlMaster`
 - **replayBoundary 入队屏障精度**（同上，归属 P2-08）：`ConnectionPTYReplayBoundaryTests.swift:327–366` 以累计入队次数作条件，会混入 SSE 与本地反馈，改为按具体事件或代次识别
 
+- **AgentBroker 事件环测试偶发失败**（P2-02b-1a 返工 3 MAS 首跑，2026-12-13，归属 P3 Agent 层卡）：`TestAgentBrokerEventsRingPaginationTruncationAndControlTokenAuth`（`mesh/.../agent_broker_control_test.go:497`）一次未观察到预期截断，同源码重跑通过；先确定性复现再修
+- **`testDetectAllRunsParallelHandlesEnvNodeShebangAndConfigDirs` 偶发读到空版本号**（P2-02b-1a 返工 4 SwiftPM，2026-12-13，归属 P3 Agent 层卡）：单独重跑通过，先确定性复现再修
