@@ -1,0 +1,651 @@
+run=1
+Test Suite 'Selected tests' started at 2026-12-13 22:16:31.785.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:31.786.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:31.786.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:31.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:31.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:31.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=2
+Test Suite 'Selected tests' started at 2026-12-13 22:16:31.841.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:31.842.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:31.842.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:31.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:31.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:31.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=3
+Test Suite 'Selected tests' started at 2026-12-13 22:16:31.898.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:31.899.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:31.899.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:31.907.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:31.907.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:31.907.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=4
+Test Suite 'Selected tests' started at 2026-12-13 22:16:31.955.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:31.956.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:31.956.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:31.964.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:31.964.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:31.964.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=5
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.012.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.013.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.013.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.021.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.021.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.021.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=6
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.068.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.069.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.069.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.077.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.077.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.077.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=7
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.124.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.125.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.125.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.132.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.132.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.132.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=8
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.179.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.180.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.180.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=9
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.235.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.236.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.236.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=10
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.294.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.295.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.295.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=11
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.357.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.358.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.358.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.367.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.367.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.367.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.010) seconds
+exit=0
+run=12
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.418.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.419.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.419.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.431.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.012) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.432.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.012) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.432.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.013) seconds
+exit=0
+run=13
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.488.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.488.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.488.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.496.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.496.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.496.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=14
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.550.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.551.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.551.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=15
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.611.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.612.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.612.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=16
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.675.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.675.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.675.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.684.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.684.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.684.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=17
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.736.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.737.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.737.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.745.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.745.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.745.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=18
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.801.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.803.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.803.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.810.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.010) seconds
+exit=0
+run=19
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.861.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.862.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.862.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.870.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.870.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.870.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=20
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.918.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.919.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.919.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.927.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.927.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.927.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=21
+Test Suite 'Selected tests' started at 2026-12-13 22:16:32.975.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:32.975.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:32.975.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:32.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:32.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:32.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=22
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.029.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.030.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.030.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.038.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.038.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.038.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=23
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.086.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.086.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.086.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.094.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.094.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.094.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=24
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.141.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.142.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.142.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.149.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.149.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.149.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=25
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.196.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.197.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.197.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.205.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.205.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.205.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=26
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.253.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.255.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.255.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.263.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.263.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.263.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=27
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.314.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.315.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.315.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.326.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.011) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.326.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.011) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.326.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.012) seconds
+exit=0
+run=28
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.379.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.380.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.380.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.389.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.389.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.389.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=29
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.437.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.438.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.438.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=30
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.493.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.494.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.494.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.501.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.501.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.501.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=31
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.551.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.552.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.552.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.560.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.560.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.560.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=32
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.608.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.609.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.609.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.617.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.617.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.617.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=33
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.665.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.666.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.666.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.674.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.674.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.674.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=34
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.722.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.723.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.723.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.731.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.731.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.731.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=35
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.778.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.779.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.779.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.787.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.787.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.787.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=36
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.834.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.835.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.835.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.842.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.842.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.843.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=37
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.889.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.890.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.890.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.898.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.898.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.898.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=38
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.946.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.947.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:33.947.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:33.954.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.954.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.954.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=39
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.003.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.004.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.004.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.011.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.011.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.012.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=40
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.060.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.061.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.061.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.069.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.069.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.069.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=41
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.116.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.117.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.117.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.124.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.124.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.124.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=42
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.172.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.173.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.173.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.181.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.181.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.181.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=43
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.228.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.229.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.229.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=44
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.283.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.284.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.284.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.292.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.292.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.292.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=45
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.338.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.339.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.339.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.346.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.346.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.346.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=46
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.392.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.393.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.393.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.007 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.401.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.401.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.401.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.007 (0.008) seconds
+exit=0
+run=47
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.450.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.451.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.451.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.459.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.459.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.459.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=48
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.509.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.510.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.510.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.518.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.518.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.518.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=49
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.566.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.567.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.567.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.575.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.575.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.575.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+run=50
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.625.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.626.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:16:34.626.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.008 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:16:34.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+exit=0
+runs=50 passed=50 failed=0

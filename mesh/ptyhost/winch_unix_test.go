@@ -68,6 +68,7 @@ func TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged(t *testing.T) {
 	defer cancel()
 	// Replay from zero each time. Unchanged dimensions need an explicit
 	// signal, changed dimensions should get exactly the kernel resize signal.
+	var lease string
 	for i, step := range []struct {
 		cols uint16
 		want string
@@ -76,9 +77,10 @@ func TestUnixPTYRefreshSizeDeliversSIGWINCHWhenUnchanged(t *testing.T) {
 		{80, "ready!winch1!"},
 		{100, "ready!winch1!winch2!"},
 	} {
-		req := proto.StreamOpenRequest{ClientInstanceID: "mac", Cols: step.cols, Rows: 24}
+		req := proto.StreamOpenRequest{ClientInstanceID: "mac", Cols: step.cols, Rows: 24, ControlLease: lease}
 		client := attachTestClient(t, ctx, session, caller, req, i > 0)
 		defer client.conn.Close()
+		lease = client.resp.ControlLease
 		if got := client.readDataContaining(t, step.want, 3*time.Second); got != step.want {
 			t.Fatalf("attach %d output = %q, want %q", i, got, step.want)
 		}

@@ -8,12 +8,12 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let route = AirTTYRoute(kind: .direct, engine: .sshcore, rttMs: 8, observedAt: Date())
         let info = AirTTYTerminalAttachedInfo(
             sessionID: "current", ptySessionID: "pty", route: route, resumed: true,
-            replayFrom: 42, replacedSession: false
+            replayFrom: 42, replayUntil: 42, shellGeneration: 1, replacedSession: false, accessScope: .owner
         )
         let transport: any TerminalPTYTransport = FakeTerminalPTYTransport(script: [
-            .attached(info), .shellReplaced, .daemonRestarting
+            .attached(info), .shellReplaced(generation: 2), .daemonRestarting
         ])
-        await transport.start()
+        await transport.start(.new)
         var events = transport.events.makeAsyncIterator()
         let data = Data([42])
         let attached = await events.next()
@@ -23,7 +23,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let sent = try await transport.writeImmediately(data, forSessionID: "current")
         XCTAssertTrue(sent)
         let replacement = await events.next()
-        XCTAssertEqual(replacement, .shellReplaced)
+        XCTAssertEqual(replacement, .shellReplaced(generation: 2))
         let restarting = await events.next()
         XCTAssertEqual(restarting, .daemonRestarting)
         let disconnected = try await transport.writeImmediately(data, forSessionID: "current")
@@ -32,10 +32,11 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
     }
 
     func testScriptAdvancesOnlyOnDemandAndEndsOnce() async {
-        let script: [AirTTYTerminalEvent] = [.output(Data([1])), .daemonRestarting, .input(.discarded(bytes: 2))]
+        let seg = AirTTYTerminalOutput(bytes: Data([1]), kind: .live, offsets: 0..<1, shellGeneration: 1)
+        let script: [AirTTYTerminalEvent] = [.output(seg), .daemonRestarting, .input(.discarded(bytes: 2))]
         let fake = FakeTerminalPTYTransport(script: script)
         let transport: any TerminalPTYTransport = fake
-        await transport.start()
+        await transport.start(.new)
         var events = transport.events.makeAsyncIterator()
         for (index, expected) in script.enumerated() {
             let remaining = await fake.remainingEventCount
@@ -55,7 +56,8 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         let transport: any TerminalPTYTransport = fake
         let size = TerminalSize(cols: 120, rows: 24)
         let data = Data([2])
-        await transport.start()
+        let restore = AirTTYPTYResume(ptySessionID: "pty-restore", resumeOffset: 64)
+        await transport.start(.restore(restore))
         await transport.write(data)
         let sent = try await transport.writeImmediately(data, forSessionID: "stale")
         XCTAssertFalse(sent)
@@ -65,7 +67,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         await transport.close()
         let calls = await fake.calls
         XCTAssertEqual(calls, [
-            .start, .write(data), .writeImmediately(data, forSessionID: "stale"), .resize(size),
+            .start(.restore(restore)), .write(data), .writeImmediately(data, forSessionID: "stale"), .resize(size),
             .reconnectNow, .detach, .close
         ])
     }
@@ -73,7 +75,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
     func testCancellingConsumerDoesNotRequireAnotherEvent() async {
         let pending = expectation(description: "consumer waiting for event")
         let fake = FakeTerminalPTYTransport(onDemand: { pending.fulfill() })
-        await fake.start()
+        await fake.start(.new)
         let task = Task {
             var events = fake.events.makeAsyncIterator()
             return await events.next()
@@ -82,7 +84,7 @@ final class FakeTerminalPTYTransportTests: XCTestCase {
         task.cancel()
         let result = await task.value
         XCTAssertNil(result)
-        await fake.inject(.output(Data([0])))
+        await fake.inject(.output(.init(bytes: Data([0]), kind: .live, offsets: 0..<1, shellGeneration: 1)))
         let remaining = await fake.remainingEventCount
         XCTAssertEqual(remaining, 0)
     }

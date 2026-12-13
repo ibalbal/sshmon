@@ -8,7 +8,9 @@ public struct AirTTYProtocolHandshake: Codable, Sendable, Equatable {
     public var capabilities: [String]?
 
     public static let baseline = ["pty.hosted", "pty.sessions", "pty.shellGeneration",
-                                  "pty.inputDropped", "pty.replayFrom", "events.ptySession"]
+                                  "pty.inputDropped", "pty.replayFrom", "events.ptySession",
+                                  "pty.replayUntil", "pty.outputGeneration",
+                                  "pty.resumeIntent", "pty.closeRequest"]
     public static let local = Self(protocolVersion: "1.0", minProtocolVersion: "1.0", capabilities: baseline)
 }
 

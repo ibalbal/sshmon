@@ -21,10 +21,12 @@ func TestHostedPTYAttachResizeDetachResumeAndClose(t *testing.T) {
 	s, host, process := newHostedTestService(t)
 	first := requestHostedTicket(t, s, nil)
 	stream := openTestStream(t, s, conn.StreamKindPTY, first.Ticket)
-	id := checkHostedPTYStart(t, stream, false)
+	start := checkHostedPTYStartSession(t, stream, false)
+	id := start.PTYSessionID
 
 	const initial = "initial output"
 	feedHostedOutput(t, process, initial)
+	checkPTYOutputGen(t, stream, 1, 0)
 	if data := readHostedFrame(t, stream, proto.PTYFrameData); string(data) != initial {
 		t.Fatalf("initial output = %q", data)
 	}
@@ -51,18 +53,25 @@ func TestHostedPTYAttachResizeDetachResumeAndClose(t *testing.T) {
 
 	const replay = "detached output"
 	feedHostedOutput(t, process, replay)
-	resume := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: uint64(len(initial))})
+	resume := requestHostedTicket(t, s, &conn.PTYResumeOptions{
+		PTYSessionID: id,
+		ResumeOffset: uint64(len(initial)),
+		AttachIntent: conn.PTYAttachIntentAuto,
+		ControlLease: start.Control.ControlLease,
+	})
 	reattached := openTestStream(t, s, conn.StreamKindPTY, resume.Ticket)
-	if got := checkHostedPTYStart(t, reattached, true); got != id {
-		t.Fatalf("resumed PTY ID = %q, want %q", got, id)
+	resumedStart := checkHostedPTYStartSession(t, reattached, true)
+	if resumedStart.PTYSessionID != id || resumedStart.Control.Role != proto.PTYRoleController {
+		t.Fatalf("resumed PTY start = %+v, want controller for %q", resumedStart, id)
 	}
+	checkPTYOutputGen(t, reattached, 1, uint64(len(initial)))
 	if data := readHostedFrame(t, reattached, proto.PTYFrameData); string(data) != replay {
 		t.Fatalf("resumed output = %q, want %q", data, replay)
 	}
-	if err := frame.NewWriter(reattached).WriteClose(); err != nil {
+	if err := frame.NewWriter(reattached).WriteCloseRequest("req-hosted-1"); err != nil {
 		t.Fatal(err)
 	}
-	readPTYError(t, reattached, conn.ErrCodeCancelled)
+	readHostedFrame(t, reattached, proto.PTYFrameExit)
 	assertHostedEOF(t, reattached)
 	assertHostedTerminated(t, host, process, id)
 }
@@ -89,7 +98,7 @@ func TestHostedPTYRejectsUnavailableReplayOffsetOnStream(t *testing.T) {
 	stream := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
 	id := checkHostedPTYStart(t, stream, false)
 
-	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: 1})
+	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: 1, AttachIntent: conn.PTYAttachIntentObserve})
 	badStream := openTestStream(t, s, conn.StreamKindPTY, resumed.Ticket)
 	readPTYError(t, badStream, conn.ErrCodeInvalidRequest)
 	assertHostedEOF(t, badStream)
@@ -111,15 +120,17 @@ func TestHostedPTYCanReattachAfterAppWriteFails(t *testing.T) {
 	}
 	id := checkHostedPTYStart(t, reader, false)
 	feedHostedOutput(t, process, "retained output")
+	checkPTYOutputGen(t, reader, 1, 0)
 	assertHostedEOF(t, reader)
 	if host.Lookup(id) == nil {
 		t.Fatal("failed App write terminated the hosted PTY")
 	}
-	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id})
+	resumed := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, AttachIntent: conn.PTYAttachIntentObserve})
 	stream := openTestStream(t, s, conn.StreamKindPTY, resumed.Ticket)
 	if got := checkHostedPTYStart(t, stream, true); got != id {
 		t.Fatalf("resumed %s, want %s", got, id)
 	}
+	checkPTYOutputGen(t, stream, 1, 0)
 	if got := readHostedFrame(t, stream, proto.PTYFrameData); string(got) != "retained output" {
 		t.Fatalf("resumed output = %q", got)
 	}
@@ -190,8 +201,14 @@ func requestHostedTicket(t *testing.T, s *Service, resume *conn.PTYResumeOptions
 
 func checkHostedPTYStart(t *testing.T, stream io.Reader, resumed bool) string {
 	t.Helper()
+	return checkHostedPTYStartSession(t, stream, resumed).PTYSessionID
+}
+
+func checkHostedPTYStartSession(t *testing.T, stream io.Reader, resumed bool) conn.PTYSessionControlMessage {
+	t.Helper()
 	session := decodeHTTPContract[conn.PTYSessionControlMessage](t, readHostedFrame(t, stream, proto.PTYFrameControl))
-	if session.Type != conn.PTYControlTypeSession || session.PTYSessionID == "" || session.Resumed != resumed {
+	if session.Type != conn.PTYControlTypeSession || session.PTYSessionID == "" || session.Resumed != resumed ||
+		session.ReplayUntil < session.ReplayFrom || !session.Control.Valid() || session.AccessScope != proto.PTYAccessScopeOwner {
 		t.Fatalf("PTY session preamble = %+v", session)
 	}
 	route := decodeHTTPContract[conn.PTYRouteControlMessage](t, readHostedFrame(t, stream, proto.PTYFrameControl))
@@ -202,7 +219,7 @@ func checkHostedPTYStart(t *testing.T, stream io.Reader, resumed bool) string {
 		route.Route.RTTms != -1 || route.Route.ObservedAt.IsZero() {
 		t.Fatalf("local route preamble = %+v", route)
 	}
-	return session.PTYSessionID
+	return session
 }
 
 func readHostedFrame(t *testing.T, stream io.Reader, want byte) []byte {

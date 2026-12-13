@@ -17,7 +17,7 @@ const (
 	defaultPTYExitedTTL         = 5 * time.Minute
 	maxManagedPTYSessions       = 64
 	maxPTYOutboundChunk         = 32 * 1024
-	maxPTYPendingControlFrames  = 32
+	maxPTYPendingDeniedFrames   = 32
 	maxPTYEnvOverrides          = 128
 	maxPTYEnvKeyBytes           = 128
 	maxPTYEnvValueBytes         = 32 * 1024

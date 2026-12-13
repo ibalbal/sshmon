@@ -239,7 +239,7 @@ func TestRingBudgetDefaultsClampingAndGlobalCap(t *testing.T) {
 
 	// Freeing 2 MiB allows expanding sAgent to 4 MiB while preserving buffered bytes.
 	sAgent.mu.Lock()
-	sAgent.appendRingLocked([]byte("KEEP_ME_ON_EXPAND"))
+	sAgent.appendRingLockedGen([]byte("KEEP_ME_ON_EXPAND"), 1)
 	sAgent.mu.Unlock()
 	mgr.TerminateSession("agent-2")
 	if err := sAgent.expandRing(4 * 1024 * 1024); err != nil {

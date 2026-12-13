@@ -358,7 +358,13 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         defer { session.stop() }
         await service.emitLink(.up(epoch: "before"))
         let old = try await openAirTTYTestTerminal(session, using: service, route: route)
-        old.scriptDetachOffset(123)
+        let delivered = "before-daemon-outage\r\n"
+        let rendered = observeAirTTYTerminalOutput(session.terminal, containing: "before-daemon-outage")
+        old.emitOutput(delivered)
+        try await nextAirTTYTestEvent(rendered, "output delivered before daemon outage")
+        let expectedOffset = UInt64(delivered.utf8.count)
+        // Script a higher detach offset to prove running resume trusts L2 delivered offsets, not detach().
+        old.scriptDetachOffset(expectedOffset + 500)
         try await beginDaemonOutage(session, using: service, handle: old)
         XCTAssertEqual(session.reconnectAction, .reconnectNow)
         XCTAssertEqual(session.terminal.canReconnectProvider?(), true)
@@ -368,7 +374,7 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
         let replacement = try await nextAirTTYTestEvent(service.openedPTYHandles, "immediate PTY resume")
         XCTAssertTrue(replacement.resumed)
         XCTAssertEqual(service.openedPTYRequests.count, 2)
-        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, 123)
+        XCTAssertEqual(service.openedPTYRequests.last?.resume?.resumeOffset, expectedOffset)
         XCTAssertTrue(service.recordedReconnectSessionIDs.isEmpty)
     }
 

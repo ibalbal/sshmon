@@ -21,24 +21,25 @@ func (s *Session) readAttachmentInput(bs io.Reader, a *ptyAttachment) error {
 		if err != nil {
 			return err
 		}
-		if !s.handleInputFrame(a, ft, payload) {
+		keep, handleErr := s.handleInputFrame(a, ft, payload)
+		if handleErr != nil {
+			return handleErr
+		}
+		if !keep {
 			return nil
 		}
 	}
 }
 
-// handleInputFrame applies one client frame; it returns false when the attachment should end.
-func (s *Session) handleInputFrame(a *ptyAttachment, ft byte, payload []byte) bool {
+// handleInputFrame applies one client frame; it returns keep=false when the attachment should end.
+func (s *Session) handleInputFrame(a *ptyAttachment, ft byte, payload []byte) (bool, error) {
 	switch ft {
 	case proto.PTYFrameData:
-		return s.inputData(a, payload)
+		return s.inputData(a, payload), nil
 	case proto.PTYFrameResize:
-		return s.inputResize(a, payload)
+		return s.inputResize(a, payload), nil
 	case proto.PTYFrameControl:
-		var ctrl proto.PTYControlPayload
-		if json.Unmarshal(payload, &ctrl) == nil {
-			s.handleControlFrame(a, ctrl)
-		}
+		s.handleControlPayload(a, payload)
 	case proto.PTYFramePing:
 		s.mu.Lock()
 		if s.attachments[a.gen] == a {
@@ -47,12 +48,17 @@ func (s *Session) handleInputFrame(a *ptyAttachment, ft byte, payload []byte) bo
 		}
 		s.mu.Unlock()
 	case proto.PTYFrameDetach:
-		// Explicitly detach ONLY this attachment without terminating the PTY process.
-		return false
+		// Explicit logical attachment end: clear stored close verdicts for this logical attachment.
+		s.mu.Lock()
+		if s.attachments[a.gen] == a {
+			delete(s.closeStates, a.logicalKey)
+		}
+		s.mu.Unlock()
+		return false, nil
 	case proto.PTYFrameClose:
-		return s.inputClose(a)
+		return s.inputClose(a, payload)
 	}
-	return true
+	return true, nil
 }
 
 func (s *Session) inputData(a *ptyAttachment, payload []byte) bool {
@@ -65,28 +71,42 @@ func (s *Session) inputData(a *ptyAttachment, payload []byte) bool {
 		return false
 	}
 	allowed := a.role == proto.PTYRoleController || s.effectiveWriteModeLocked() == proto.PTYWriteModeShared
-	if allowed {
-		a.lastActiveAt = time.Now()
-		s.lastActivityAt = a.lastActiveAt
-		s.mu.Unlock()
-		n, err := s.pty.Write(payload)
-		if err != nil || n != len(payload) {
-			// Never retry a partial write against a potentially different shell.
-			s.mu.Lock()
-			if s.attachments[a.gen] == a && n < len(payload) {
-				a.droppedBytes += len(payload) - max(0, n)
-				a.signalWake()
-			}
-			s.mu.Unlock()
+	if !allowed {
+		reason := "session write control is held by another attachment"
+		if s.controllerID == 0 {
+			reason = "attachment is in observer mode; send claim_control to write"
 		}
+		s.enqueueControlDeniedLocked(a, reason, false)
+		s.mu.Unlock()
 		return true
 	}
-	reason := "session write control is held by another attachment"
-	if s.controllerID == 0 {
-		reason = "attachment is in observer mode; send claim_control to write"
+	if a.ackedShellGen < s.shellGeneration {
+		a.droppedBytes += len(payload)
+		a.signalWake()
+		s.mu.Unlock()
+		return true
 	}
-	s.enqueueControlDeniedLocked(a, reason)
+	writeGen := s.shellGeneration
+	a.lastActiveAt = time.Now()
+	s.lastActivityAt = a.lastActiveAt
 	s.mu.Unlock()
+
+	var n int
+	var err error
+	if gw, ok := s.pty.(GenerationWriter); ok {
+		n, err = gw.WriteGeneration(payload, writeGen)
+	} else {
+		n, err = s.pty.Write(payload)
+	}
+	if err != nil || n != len(payload) {
+		// Never retry a partial write against a potentially different shell.
+		s.mu.Lock()
+		if s.attachments[a.gen] == a && n < len(payload) {
+			a.droppedBytes += len(payload) - max(0, n)
+			a.signalWake()
+		}
+		s.mu.Unlock()
+	}
 	return true
 }
 
@@ -118,17 +138,91 @@ func (s *Session) inputResize(a *ptyAttachment, payload []byte) bool {
 	return true
 }
 
-func (s *Session) inputClose(a *ptyAttachment) bool {
-	s.mu.Lock()
-	if s.attachments[a.gen] != a {
-		s.mu.Unlock()
-		return false
+func (s *Session) inputClose(a *ptyAttachment, payload []byte) (bool, error) {
+	if len(payload) == 0 {
+		return false, ErrInvalidCloseRequest
 	}
-	if a.role != proto.PTYRoleController {
-		reason := "only the active controller can close this session; claim control first or detach"
-		s.enqueueControlDeniedLocked(a, reason)
+	var req proto.PTYCloseRequestPayload
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return false, ErrInvalidCloseRequest
+	}
+	now := s.now()
+	s.mu.Lock()
+	if s.attachments[a.gen] != a || s.closed {
 		s.mu.Unlock()
-		return true
+		return false, nil
+	}
+	s.pruneCloseStatesLocked(now)
+	if s.closeStates == nil {
+		s.closeStates = make(map[logicalAttachKey]*logicalCloseState)
+	}
+	st := s.closeStates[a.logicalKey]
+	if st == nil {
+		if !s.reserveCloseStateLocked() {
+			s.mu.Unlock()
+			return false, ErrCloseVerdictCapacity
+		}
+		st = &logicalCloseState{updatedAt: now}
+		s.closeStates[a.logicalKey] = st
+	}
+	if s.closing || st.acceptedID == req.RequestID {
+		s.mu.Unlock()
+		return true, nil
+	}
+	// A different request ID acknowledges the previous denial, even if the
+	// pump is still returning from Write. Retries replay the original decision.
+	reason, duplicate := st.deniedByID[req.RequestID]
+	if duplicate || a.role != proto.PTYRoleController {
+		if !duplicate {
+			reason = proto.CapPTYReasonUTF8("only the active controller can close this session; claim control first or detach")
+			st.recordDenied(req.RequestID, reason)
+		}
+		st.active = &closeDeniedVerdict{requestID: req.RequestID, reason: reason, createdAt: now}
+		st.updatedAt = now
+		a.pendingCloseDenied = &proto.PTYCloseDeniedPayload{
+			Type: proto.PTYControlCloseDenied, RequestID: req.RequestID, Reason: reason,
+		}
+		a.signalWake()
+		s.mu.Unlock()
+		return true, nil
+	}
+
+	// Controller close accepted: terminate the process so readPTYLoop reaps exitCode and
+	// runAttachmentPump sends PTYFrameExit BEFORE closing the attachment stream.
+	st.active = nil
+	a.pendingCloseDenied = nil
+	st.acceptedID = req.RequestID
+	st.updatedAt = now
+	s.closing = true
+	s.clearControllerLeaseLocked()
+	if s.shareTimer != nil {
+		s.shareTimer.Stop()
+		s.shareTimer = nil
+	}
+	if s.exitedTimer != nil {
+		s.exitedTimer.Stop()
+		s.exitedTimer = nil
+	}
+	reaped := s.exited
+	s.notifyReaderSpaceLocked()
+	s.broadcastLocked()
+	s.mu.Unlock()
+
+	if s.manager != nil {
+		s.manager.Remove(s.id, s)
+	}
+	if !reaped {
+		s.pty.Terminate()
+		_ = s.pty.Close()
+	}
+	return true, nil
+}
+
+func (s *Session) closeByAdmin(a *ptyAttachment) {
+	s.mu.Lock()
+	if s.attachments[a.gen] != a || a.role != proto.PTYRoleController {
+		s.mu.Unlock()
+		return
 	}
 	s.mu.Unlock()
 	if s.manager != nil {
@@ -136,5 +230,4 @@ func (s *Session) inputClose(a *ptyAttachment) bool {
 	} else {
 		s.Terminate()
 	}
-	return false
 }

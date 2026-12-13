@@ -7,15 +7,18 @@ final class TerminalOutputBackpressureTests: XCTestCase {
     func testExactHighWaterSuspendsBeforeRequestingNextEvent() async throws {
         let delivery = DispatchQueue(label: "terminal.test.exact.limit")
         delivery.suspend()
+        var resumed = false
+        defer { if !resumed { delivery.resume() } }
         let parked = expectation(description: "reader suspended before second next()")
         let coalescer = TerminalOutputCoalescer(highWaterBytes: 4, deliveryQueue: delivery)
-        let next = AirTTYTerminalEvent.output(Data([5]))
-        let transport = FakeTerminalPTYTransport(script: [.output(Data([1, 2, 3, 4])), next])
-        await transport.start()
+        let first = AirTTYTerminalEvent.output(.init(bytes: Data([1, 2, 3, 4]), kind: .live, offsets: 0..<4, shellGeneration: 1))
+        let next = AirTTYTerminalEvent.output(.init(bytes: Data([5]), kind: .live, offsets: 4..<5, shellGeneration: 1))
+        let transport = FakeTerminalPTYTransport(script: [first, next])
+        await transport.start(.new)
         let producer = Task {
             var events = transport.events.makeAsyncIterator()
-            if case .output(let bytes) = await events.next() {
-                try await coalescer.enqueueWithBackpressure(bytes)
+            if case .output(let segment) = await events.next() {
+                try await coalescer.enqueueWithBackpressure(segment.bytes)
             }
             try await coalescer.waitForCapacity { parked.fulfill() }
             return await events.next()
@@ -24,6 +27,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let remaining = await transport.remainingEventCount
         XCTAssertEqual(remaining, 1)
         XCTAssertEqual(coalescer.inFlightByteCount, 4)
+        resumed = true
         delivery.resume()
         let received = try await producer.value
         XCTAssertEqual(received, next)
@@ -35,6 +39,8 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(TerminalOutputCoalescer.defaultHighWaterBytes, limit)
         let delivery = DispatchQueue(label: "terminal.test.backpressure")
         delivery.suspend()
+        var resumed = false
+        defer { if !resumed { delivery.resume() } }
         let parked = expectation(description: "producer suspended at high water")
         parked.assertForOverFulfill = false
         let coalescer = TerminalOutputCoalescer(deliveryQueue: delivery)
@@ -47,17 +53,23 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let first = Data([1, 2, 3])
         let large = Data(repeating: 4, count: limit * 2)
         let last = Data([5, 6])
+        let o1 = UInt64(first.count)
+        let o2 = o1 + UInt64(large.count)
+        let o3 = o2 + UInt64(last.count)
         let transport = FakeTerminalPTYTransport(script: [
-            .output(first), .output(large), .output(last), .ended(exitCode: 0, error: nil)
+            .output(.init(bytes: first, kind: .live, offsets: 0..<o1, shellGeneration: 1)),
+            .output(.init(bytes: large, kind: .live, offsets: o1..<o2, shellGeneration: 1)),
+            .output(.init(bytes: last, kind: .live, offsets: o2..<o3, shellGeneration: 1)),
+            .ended(exitCode: 0, error: nil)
         ])
-        await transport.start()
+        await transport.start(.new)
         let producer = Task {
             var events = transport.events.makeAsyncIterator()
             while true {
                 try await coalescer.waitForCapacity()
                 guard let event = await events.next() else { break }
-                if case .output(let bytes) = event {
-                    try await coalescer.enqueueWithBackpressure(bytes) { parked.fulfill() }
+                if case .output(let segment) = event {
+                    try await coalescer.enqueueWithBackpressure(segment.bytes) { parked.fulfill() }
                 }
             }
         }
@@ -65,6 +77,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         XCTAssertEqual(coalescer.inFlightByteCount, limit)
         let remaining = await transport.remainingEventCount
         XCTAssertEqual(remaining, 2)
+        resumed = true
         delivery.resume()
         try await producer.value
         delivery.sync { coalescer.flushSynchronously() }
@@ -81,6 +94,8 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         let entered = expectation(description: "inside parser")
         let parked = expectation(description: "waiting for parser to return")
         let release = DispatchSemaphore(value: 0)
+        var signaled = false
+        defer { if !signaled { release.signal() } }
         let coalescer = TerminalOutputCoalescer(highWaterBytes: 4, deliveryQueue: delivery) { batch in
             if batch == [0, 1, 2, 3] {
                 entered.fulfill()
@@ -95,6 +110,7 @@ final class TerminalOutputBackpressureTests: XCTestCase {
         await fulfillment(of: [parked], timeout: 5)
         XCTAssertEqual(coalescer.pendingByteCount, 0)
         XCTAssertEqual(coalescer.inFlightByteCount, 4)
+        signaled = true
         release.signal()
         try await producer.value
         delivery.sync { coalescer.flushSynchronously() }

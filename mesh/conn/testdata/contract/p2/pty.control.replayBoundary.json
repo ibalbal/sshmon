@@ -1,0 +1,10 @@
+{
+  "type": "replayBoundary",
+  "currentOffset": 0,
+  "shellGeneration": 1,
+  "control": {
+    "role": "observer",
+    "writeMode": "shared",
+    "controllerDeviceName": "Y's MacBook"
+  }
+}

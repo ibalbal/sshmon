@@ -50,7 +50,7 @@ struct TerminalProbeGate: Sendable {
             synchronized = active
         case .link(.reconnecting), .link(.daemonRestarting), .link(.ended):
             disconnected = true
-        case .link(.attached(resumed: true)):
+        case .link(.attached(resumed: true)), .link(.reconnected):
             disconnected = false
         case .link(.attached(resumed: false)):
             awaitingOutput = disconnected

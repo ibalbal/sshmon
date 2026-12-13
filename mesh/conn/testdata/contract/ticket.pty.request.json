@@ -15,7 +15,9 @@
     "term": "xterm-256color",
     "resume": {
       "ptySessionId": "pty-example",
-      "resumeOffset": 4096
+      "resumeOffset": 4096,
+      "attachIntent": "auto",
+      "controlLease": "lease-example-01"
     }
   }
 }

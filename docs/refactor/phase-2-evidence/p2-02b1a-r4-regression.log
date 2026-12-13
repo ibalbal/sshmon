@@ -1,0 +1,59 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 18] SSHMonCore
+[5 / 21] SSHMonCore
+[8 / 24] SSHMonCore
+[15 / 28] SSHMonCore
+[19 / 31] SSHMonSSHMac
+[21 / 29] SSHMonSSHMacTests-product
+[35 / 43] SSHMonCoreTests-product
+[37 / 44] SSHMonCoreTests-product
+[38 / 44] SSHMonCoreTests-product
+[43 / 49] SSHMonSSHMacTests-product
+[47 / 49] SSHMonCoreTests-product
+Build complete! (7.71秒)
+Test Suite 'Selected tests' started at 2026-12-13 21:53:40.826.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 21:53:40.827.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 21:53:40.827.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 21:53:40.827.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 21:53:40.893.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 21:53:40.894.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 21:53:40.894.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 21:53:40.894.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 21:53:40.963.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 21:53:40.964.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 21:53:40.964.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 21:53:40.964.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 21:53:41.028.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 21:53:41.029.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 21:53:41.029.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 21:53:41.029.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 21:53:41.077.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 21:53:41.078.
+Test Suite 'AirTTYTerminalAttachmentFlushTests' started at 2026-12-13 21:53:41.078.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteFailureDiscardsAllBeforeFlushResumes]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteFailureDiscardsAllBeforeFlushResumes]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentFlushTests.swift:97: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes] : failed - afterSuccess / exit expected flushed(1), got Optional(SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 6)))
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentFlushTests.swift:97: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes] : failed - afterSuccess / upstream expected flushed(1), got Optional(SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 6)))
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentFlushTests.swift:97: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes] : failed - afterSuccess / upgrade expected flushed(1), got Optional(SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 6)))
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testFirstHandoffWriteSuccessSettlesBeforeFlushResumes]' failed (0.354 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testInterruptedHandoffSettlesEveryChunkBeforeFeedbackEnds]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentFlushTests testInterruptedHandoffSettlesEveryChunkBeforeFeedbackEnds]' passed (0.009 seconds).
+Test Suite 'AirTTYTerminalAttachmentFlushTests' failed at 2026-12-13 21:53:41.450.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.371 (0.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 21:53:41.450.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.371 (0.372) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 21:53:41.450.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.371 (0.372) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

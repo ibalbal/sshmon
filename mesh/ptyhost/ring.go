@@ -83,17 +83,19 @@ func (s *Session) expandRing(requestedCap int) error {
 	return nil
 }
 
-func (s *Session) appendRingLocked(data []byte) {
+func (s *Session) appendRingLockedGen(data []byte, gen uint64) {
 	capLen := len(s.ring)
 	if capLen == 0 || len(data) == 0 {
 		return
 	}
 	s.lastActivityAt = time.Now()
+	s.recordGenerationLocked(s.totalBytes, gen)
 	s.totalBytes += uint64(len(data))
 	if len(data) >= capLen {
 		copy(s.ring, data[len(data)-capLen:])
 		s.ringStart = 0
 		s.ringLen = capLen
+		s.trimGenerationBoundsLocked(s.baseOffsetLocked())
 		return
 	}
 	if s.ringLen+len(data) > capLen {
@@ -108,6 +110,7 @@ func (s *Session) appendRingLocked(data []byte) {
 		copy(s.ring[0:], data[first:])
 	}
 	s.ringLen += len(data)
+	s.trimGenerationBoundsLocked(s.baseOffsetLocked())
 }
 
 func (s *Session) baseOffsetLocked() uint64 {

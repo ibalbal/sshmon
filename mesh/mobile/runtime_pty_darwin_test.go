@@ -35,7 +35,8 @@ func TestRuntimeConnectMASPTYDetachAndResume(t *testing.T) {
 	rt := newTestRuntime(t)
 	client := runtimeHTTPClient(t, rt)
 	initial := openRuntimeLocalPTY(t, client, nil)
-	id := runtimePTYPreamble(t, initial, false)
+	start := runtimePTYPreamble(t, initial, false)
+	id := start.PTYSessionID
 	writer := frame.NewWriter(initial)
 	if err := writer.WriteData([]byte("value=mobile; printf '<%s>%s\\n' \"$value\" 'started'\n")); err != nil {
 		t.Fatal(err)
@@ -46,16 +47,19 @@ func TestRuntimeConnectMASPTYDetachAndResume(t *testing.T) {
 	}
 	offset += drainRuntimePTY(t, initial)
 
-	resumed := openRuntimeLocalPTY(t, client, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: offset})
-	if resumedID := runtimePTYPreamble(t, resumed, true); resumedID != id {
-		t.Fatalf("resumed PTY session = %q, want %q", resumedID, id)
+	resumed := openRuntimeLocalPTY(t, client, &conn.PTYResumeOptions{
+		PTYSessionID: id, ResumeOffset: offset,
+		AttachIntent: conn.PTYAttachIntentAuto, ControlLease: start.Control.ControlLease,
+	})
+	if resumedStart := runtimePTYPreamble(t, resumed, true); resumedStart.PTYSessionID != id || resumedStart.Control.Role != proto.PTYRoleController {
+		t.Fatalf("resumed PTY session = %+v, want controller for %q", resumedStart, id)
 	}
 	writer = frame.NewWriter(resumed)
 	if err := writer.WriteData([]byte("printf '<%s>%s\\n' \"$value\" 'resumed'\n")); err != nil {
 		t.Fatal(err)
 	}
 	readRuntimePTYThrough(t, resumed, "<mobile>resumed")
-	if err := writer.WriteClose(); err != nil {
+	if err := writer.WriteCloseRequest("req-mobile-close"); err != nil {
 		t.Fatal(err)
 	}
 	drainRuntimePTY(t, resumed)
@@ -71,7 +75,7 @@ func openRuntimeLocalPTY(t *testing.T, client *http.Client, resume *conn.PTYResu
 	return openRuntimeStream(t, client, conn.StreamKindPTY, ticket.Ticket)
 }
 
-func runtimePTYPreamble(t *testing.T, wire io.Reader, resumed bool) string {
+func runtimePTYPreamble(t *testing.T, wire io.Reader, resumed bool) conn.PTYSessionControlMessage {
 	t.Helper()
 	kind, payload, err := frame.Read(wire)
 	if err != nil || kind != proto.PTYFrameControl {
@@ -89,7 +93,7 @@ func runtimePTYPreamble(t *testing.T, wire io.Reader, resumed bool) string {
 	if route.Type != conn.PTYControlTypeRoute || route.Route.Kind != proto.RouteLocal {
 		t.Fatalf("PTY route preamble = %+v", route)
 	}
-	return session.PTYSessionID
+	return session
 }
 
 func readRuntimePTYThrough(t *testing.T, wire io.Reader, marker string) uint64 {

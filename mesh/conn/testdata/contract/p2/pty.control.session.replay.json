@@ -3,5 +3,12 @@
   "shellGeneration": 1,
   "ptySessionId": "pty-session-example",
   "resumed": true,
-  "replayFrom": 8192
+  "replayFrom": 8192,
+  "replayUntil": 12288,
+  "control": {
+    "role": "controller",
+    "writeMode": "exclusive",
+    "controllerDeviceName": "Y's MacBook"
+  },
+  "accessScope": "guest"
 }

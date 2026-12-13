@@ -60,6 +60,51 @@ func TestOutputCursorIgnoresOtherControls(t *testing.T) {
 	}
 }
 
+func TestOutputCursorReattachClearsSkipButRouteDoesNot(t *testing.T) {
+	c := NewOutputCursor(100)
+	c.Observe(proto.PTYFrameControl, overflowReset(t, 200, 5))
+	c.Observe(proto.PTYFrameData, []byte("RS")) // 2 of 5 recovery bytes consumed, 3 remain.
+	if got := c.Offset(); got != 200 {
+		t.Fatalf("offset mid-recovery = %d, want 200", got)
+	}
+	// Plain route update MUST NOT clear pending recovery skip.
+	c.Observe(proto.PTYFrameControl, []byte(`{"type":"route","route":{"kind":"direct"}}`))
+	c.Observe(proto.PTYFrameData, []byte("T")) // 3rd recovery byte still skipped.
+	if got := c.Offset(); got != 200 {
+		t.Fatalf("route cleared pending skip: offset = %d, want 200", got)
+	}
+	// In-stream replayBoundary clears remaining skip (2 bytes) while preserving offset.
+	boundary, err := json.Marshal(proto.PTYReplayBoundaryPayload{
+		Type:            proto.PTYControlReplayBoundary,
+		CurrentOffset:   200,
+		ShellGeneration: 1,
+		Control:         proto.PTYControlState{Role: proto.PTYRoleController, WriteMode: proto.PTYWriteModeExclusive},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Observe(proto.PTYFrameControl, boundary)
+	c.Observe(proto.PTYFrameData, []byte("real"))
+	if got := c.Offset(); got != 204 {
+		t.Fatalf("offset after replayBoundary = %d, want 204", got)
+	}
+	// ClearSkip also drops pending skip explicitly on reattach without overflow.
+	c.Observe(proto.PTYFrameControl, overflowReset(t, 300, 4))
+	c.Observe(proto.PTYFrameData, []byte("A"))
+	c.ClearSkip()
+	c.Observe(proto.PTYFrameData, []byte("xyz"))
+	if got := c.Offset(); got != 303 {
+		t.Fatalf("offset after ClearSkip = %d, want 303", got)
+	}
+	// Session control frame also clears any pending skip.
+	c.Observe(proto.PTYFrameControl, overflowReset(t, 400, 4))
+	c.Observe(proto.PTYFrameControl, []byte(`{"type":"session"}`))
+	c.Observe(proto.PTYFrameData, []byte("ok"))
+	if got := c.Offset(); got != 402 {
+		t.Fatalf("offset after session = %d, want 402", got)
+	}
+}
+
 func TestOverflowResetControlGolden(t *testing.T) {
 	want, err := os.ReadFile("../conn/testdata/contract/p1-03g/pty-overflow-reset.json")
 	if err != nil {

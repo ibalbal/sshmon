@@ -16,6 +16,7 @@ public enum TerminalSignal: Sendable {
 public enum TerminalLinkSignal: Sendable, Equatable {
     case attached(resumed: Bool)
     case reconnecting
+    case reconnected
     case daemonRestarting
     case shellReplaced
     case ended(exitCode: Int32?)

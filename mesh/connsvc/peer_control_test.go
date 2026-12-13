@@ -121,7 +121,10 @@ func TestAirTTYPeerResumeNegotiatesBeforeReattach(t *testing.T) {
 			if instance != "epoch-A" {
 				return nil, proto.StreamOpenResponse{}, errors.New("unsafe reattachment")
 			}
-			return first, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, ShellGeneration: 1}, nil
+			return first, proto.StreamOpenResponse{
+				OK: true, RouteKind: proto.RouteMeshDirect, ShellGeneration: 1,
+				Role: proto.PTYRoleController, WriteMode: proto.PTYWriteModeExclusive,
+			}, nil
 		}}, nil
 	}})
 	ticket := issuePeerPTYTicket(t, s)
@@ -177,7 +180,11 @@ func TestAirTTYPeerCapabilityCache(t *testing.T) {
 	_, _, err := s.openPTYPeer(t.Context(), "a", proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, AttachMode: "create"})
 	api := conn.ToAPIError(err, "")
 	assertUpgradePeer(t, api)
-	if !slices.Equal(api.Upgrade.MissingCapabilities, []string{"pty.hosted", "pty.shellGeneration", "pty.inputDropped", "pty.replayFrom"}) {
+	if !slices.Equal(api.Upgrade.MissingCapabilities, []string{
+		"pty.hosted", "pty.shellGeneration", "pty.inputDropped",
+		"pty.replayFrom", "pty.replayUntil", "pty.outputGeneration",
+		"pty.resumeIntent", "pty.closeRequest",
+	}) {
 		t.Fatal(api)
 	}
 	// Replace the transport without changing its process ID.

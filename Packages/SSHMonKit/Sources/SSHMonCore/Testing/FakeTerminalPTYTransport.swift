@@ -5,7 +5,7 @@ import Foundation
 /// a started transport leaves the script untouched, with no stream-side buffer.
 public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     public enum Call: Sendable, Equatable {
-        case start
+        case start(AirTTYTerminalOpenIntent)
         case write(Data)
         case writeImmediately(Data, forSessionID: String)
         case resize(TerminalSize)
@@ -34,8 +34,8 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         self.onDemand = onDemand
     }
 
-    public func start() {
-        calls.append(.start)
+    public func start(_ intent: AirTTYTerminalOpenIntent) {
+        calls.append(.start(intent))
         started = true
         deliverIfReady()
     }
@@ -84,8 +84,8 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         case .attached(let info): sessionID = info.sessionID
         case .daemonRestarting: sessionID = nil
         case .ended: finish()
-        // In-stream events such as shellReplaced keep the same attachment.
-        // Forward them verbatim. Only the session decides what to discard.
+        // In-stream events such as shellReplaced, reconnecting, reconnected, controlChanged
+        // keep the same attachment. Forward them verbatim.
         default: break
         }
         consumer.resume(returning: event)

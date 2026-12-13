@@ -152,6 +152,156 @@ final class AirTTYPromptPresenterTests: XCTestCase {
         XCTAssertEqual(AirTTYPromptPresenter.passwordConfirmation(for: item, in: state), .discard)
     }
 
+    func testSameEpochDisconnectAndReconnectDoesNotReAutoPresentButAllowsExplicitReview() async throws {
+        let store = ConnectionEventStore()
+        var presenter = AirTTYPromptPresenter()
+        let owner = UUID()
+        let p1 = prompt("p-1", host: "prod-1", session: "terminal")
+        var autoAppearances: [AirTTYPromptPresenter.Item.ID] = []
+
+        func applyUpdate(_ state: ConnectionEventState) {
+            let previous = presenter.presentation.current?.id
+            presenter.update(state)
+            let next = presenter.presentation.current?.id
+            if previous == nil, let next { autoAppearances.append(next) }
+        }
+
+        try await snapshot(store, epoch: "e1", end: 1)
+        await store.registerPromptRequest(p1.sessionID, target: nil, context: .init(source: .foreground, owner: owner))
+        try await apply(.prompt(p1), to: store, epoch: "e1", sequence: 2)
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e1", promptID: "p-1"))
+        XCTAssertEqual(autoAppearances, [.init(epoch: "e1", promptID: "p-1")])
+
+        // SSE disconnect hides current prompt while retaining auto-presented record.
+        await store.disconnected()
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.needsAttentionCount, 0)
+
+        // Same-epoch link-up reconnect with retained store prompts must NOT re-auto-present.
+        await store.updateLink(.up(epoch: "e1"))
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p1])
+        XCTAssertEqual(presenter.presentation.needsAttentionCount, 1)
+
+        // Same-epoch snapshot replay containing the same prompt must NOT re-auto-present.
+        try await snapshot(store, epoch: "e1", prompts: [p1], end: 3)
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p1])
+        XCTAssertEqual(autoAppearances, [.init(epoch: "e1", promptID: "p-1")])
+
+        // Explicit user review re-opens the waiting prompt, and subsequent updates keep it open.
+        presenter.beginReview(owner: owner)
+        XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e1", promptID: "p-1"))
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e1", promptID: "p-1"))
+        XCTAssertEqual(autoAppearances, [.init(epoch: "e1", promptID: "p-1")])
+
+        // Passive dismiss returns it to waiting without re-auto-presenting.
+        presenter.deferCurrent()
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p1])
+        presenter.beginReview(owner: owner)
+        XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e1", promptID: "p-1"))
+    }
+
+    func testLegitimateNewChallengeAutoPresentsOnceAndReplayedClosedPromptDoesNot() async throws {
+        let store = ConnectionEventStore()
+        var presenter = AirTTYPromptPresenter()
+        let p1 = prompt("p-1", host: "prod-1", session: "terminal")
+        let p2 = prompt("p-2", host: "prod-1", session: "terminal")
+        var autoAppearances: [AirTTYPromptPresenter.Item.ID] = []
+
+        func applyUpdate(_ state: ConnectionEventState) {
+            let previous = presenter.presentation.current?.id
+            presenter.update(state)
+            let next = presenter.presentation.current?.id
+            if previous == nil, let next { autoAppearances.append(next) }
+        }
+
+        try await snapshot(store, epoch: "e1", end: 1)
+        await store.registerPromptRequest(p1.sessionID, target: nil, context: .init(source: .foreground))
+        try await apply(.prompt(p1), to: store, epoch: "e1", sequence: 2)
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.prompt, p1)
+
+        // Closing p-1 and replaying the exact same (e1, p-1) must not re-auto-present.
+        try await apply(.promptClosed(closed(p1)), to: store, epoch: "e1", sequence: 3)
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        try await apply(.prompt(p1), to: store, epoch: "e1", sequence: 4)
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p1])
+        try await apply(.promptClosed(closed(p1)), to: store, epoch: "e1", sequence: 5)
+        applyUpdate(await store.current)
+
+        // A legitimate new challenge (p-2) on the same epoch auto-presents once.
+        try await apply(.prompt(p2), to: store, epoch: "e1", sequence: 6)
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.prompt, p2)
+
+        // Disconnect + same-epoch reconnect does not re-auto-present p-2 either.
+        await store.disconnected()
+        applyUpdate(await store.current)
+        try await snapshot(store, epoch: "e1", prompts: [p2], end: 7)
+        applyUpdate(await store.current)
+        XCTAssertNil(presenter.presentation.current)
+        XCTAssertEqual(presenter.presentation.waiting.map(\.prompt), [p2])
+        XCTAssertEqual(autoAppearances, [
+            .init(epoch: "e1", promptID: "p-1"),
+            .init(epoch: "e1", promptID: "p-2")
+        ])
+    }
+
+    func testEpochAdvanceClearsAutoPresentedHistoryAndKeepsStateBounded() async throws {
+        let store = ConnectionEventStore()
+        var presenter = AirTTYPromptPresenter()
+        var autoAppearances: [AirTTYPromptPresenter.Item.ID] = []
+
+        func applyUpdate(_ state: ConnectionEventState) {
+            let previous = presenter.presentation.current?.id
+            presenter.update(state)
+            let next = presenter.presentation.current?.id
+            if previous == nil, let next { autoAppearances.append(next) }
+        }
+
+        try await snapshot(store, epoch: "e1", end: 1)
+        await store.registerPromptRequest("terminal", target: nil, context: .init(source: .foreground))
+        let total = AirTTYPromptPresenter.maxRetiredAutoPresented + 40
+        var seq = 2
+        for index in 0..<total {
+            let item = prompt("p-\(index)", host: "prod-1", session: "terminal")
+            try await apply(.prompt(item), to: store, epoch: "e1", sequence: seq)
+            seq += 1
+            applyUpdate(await store.current)
+            XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e1", promptID: "p-\(index)"))
+            try await apply(.promptClosed(closed(item)), to: store, epoch: "e1", sequence: seq)
+            seq += 1
+            applyUpdate(await store.current)
+            XCTAssertNil(presenter.presentation.current)
+        }
+        XCTAssertEqual(autoAppearances.count, total)
+        XCTAssertEqual(presenter.autoPresentedRecordCount, AirTTYPromptPresenter.maxRetiredAutoPresented)
+
+        // Advancing to a new epoch clears prior auto-presented records and allows fresh auto-presentation.
+        await store.disconnected()
+        applyUpdate(await store.current)
+        try await snapshot(store, epoch: "e2", end: 1)
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.autoPresentedRecordCount, 0)
+
+        let reusedInNewEpoch = prompt("p-0", host: "prod-1", session: "terminal")
+        try await apply(.prompt(reusedInNewEpoch), to: store, epoch: "e2", sequence: 2)
+        applyUpdate(await store.current)
+        XCTAssertEqual(presenter.presentation.current?.id, .init(epoch: "e2", promptID: "p-0"))
+        XCTAssertEqual(presenter.autoPresentedRecordCount, 1)
+    }
+
     private func prompt(
         _ id: String,
         host: String,
@@ -197,5 +347,83 @@ final class AirTTYPromptPresenterTests: XCTestCase {
     ) async throws {
         let cursor = try XCTUnwrap(AirTTYEventCursor("\(epoch):\(sequence)"))
         try await store.apply(AirTTYSSEEventEnvelope(cursor: cursor, payload: payload))
+    }
+}
+
+/// Records real `AirTTYPromptPresenter` transitions (nil->prompt, promptA->promptB, prompt->nil) with zero Set dedup.
+actor PromptPresentationRecorder {
+    struct Switch: Equatable, Sendable { let from, to: AirTTYPromptPresenter.Item.ID }
+    struct Snapshot: Equatable, Sendable {
+        let link: AirTTYDaemonLink
+        let daemonStatusRevision: UInt64?
+        let current: AirTTYPromptPresenter.Item.ID?
+        let waiting, autoAppearances, manualReviewAppearances, hides: [AirTTYPromptPresenter.Item.ID]
+        let switches: [Switch]
+    }
+
+    private var presenter = AirTTYPromptPresenter(), link: AirTTYDaemonLink = .down, daemonStatusRevision: UInt64?
+    private var autoAppearances: [AirTTYPromptPresenter.Item.ID] = [], manualReviewAppearances: [AirTTYPromptPresenter.Item.ID] = []
+    private var switches: [Switch] = [], hides: [AirTTYPromptPresenter.Item.ID] = []
+    private var waiters: [UUID: (predicate: @Sendable (Snapshot) -> Bool, gate: ConnectionScriptGate)] = [:]
+    private var task: Task<Void, Never>?
+
+    func start(observing client: ConnectionClient) async {
+        let updates = await client.events.updates()
+        task = Task { [weak self] in
+            for await state in updates { guard !Task.isCancelled, let self else { break }; await self.apply(state) }
+        }
+    }
+
+    private func apply(_ state: ConnectionEventState) {
+        let previous = presenter.presentation.current?.id
+        link = state.link; daemonStatusRevision = state.daemonStatusRevision
+        presenter.update(state)
+        let next = presenter.presentation.current?.id
+        if previous == nil, let next { autoAppearances.append(next) }
+        else if let previous, let next, previous != next { switches.append(Switch(from: previous, to: next)) }
+        else if let previous, next == nil { hides.append(previous) }
+        notifyWaiters()
+    }
+
+    func beginReview(owner: UUID? = nil) -> AirTTYPromptPresenter.Item.ID? {
+        let previous = presenter.presentation.current?.id
+        presenter.beginReview(owner: owner)
+        let next = presenter.presentation.current?.id
+        if previous == nil, let next { manualReviewAppearances.append(next) }
+        notifyWaiters()
+        return next
+    }
+
+    func waitUntil(_ label: String, timeout: Duration = .seconds(5), where predicate: @escaping @Sendable (Snapshot) -> Bool) async throws -> Snapshot {
+        let initial = currentSnapshot()
+        if predicate(initial) { return initial }
+        let id = UUID(), gate = ConnectionScriptGate()
+        waiters[id] = (predicate, gate)
+        defer { waiters.removeValue(forKey: id) }
+        try await gate.wait(label, timeout: timeout)
+        return currentSnapshot()
+    }
+
+    func stop() async -> Snapshot {
+        let running = task; task = nil; running?.cancel()
+        let pending = waiters; waiters.removeAll()
+        for waiter in pending.values { waiter.gate.fail(CancellationError()) }
+        await running?.value
+        return currentSnapshot()
+    }
+
+    private func notifyWaiters() {
+        let snap = currentSnapshot()
+        var matched: [UUID] = []
+        for (id, waiter) in waiters where waiter.predicate(snap) { matched.append(id); waiter.gate.release() }
+        for id in matched { waiters.removeValue(forKey: id) }
+    }
+
+    private func currentSnapshot() -> Snapshot {
+        Snapshot(
+            link: link, daemonStatusRevision: daemonStatusRevision, current: presenter.presentation.current?.id,
+            waiting: presenter.presentation.waiting.map(\.id), autoAppearances: autoAppearances,
+            manualReviewAppearances: manualReviewAppearances, hides: hides, switches: switches
+        )
     }
 }

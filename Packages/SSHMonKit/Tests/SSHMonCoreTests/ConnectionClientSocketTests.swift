@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
@@ -158,63 +159,81 @@ final class ConnectionClientSocketTests: XCTestCase {
 
     func testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead() async throws {
         let server = ConnectionSocketScript()
+        let observer = SocketConnectObserver(server)
         await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
         let banner = Data([0, 0, 0, 5, 2, 0, 0, 0, 3])
         await server.enqueue(scriptUpgrade("sftp"), .upgrade(banner))
-        let client = ConnectionClient(transport: server)
+        let client = ConnectionClient(transport: observer)
+        observer.beginCapture()
         let sftp = try await client.openSFTP(
             connectionTestTarget, interactive: false,
             requestContext: .init(source: .background)
         )
+        let capturedSockets = observer.endCapture()
         let peer = try await server.request(scriptUpgrade("sftp"))
         XCTAssertEqual(peer.headers["upgrade"], "sshmon-bridge")
         XCTAssertEqual(peer.headers["connection"]?.lowercased(), "upgrade")
 
-        let received = try await withAirTTYTestDeadline("SFTP upgrade banner", unblock: { peer.socket.close() }) {
-            var data = Data()
-            while data.count < banner.count {
-                let bytes = try await sftp.read(maxBytes: banner.count - data.count)
-                guard !bytes.isEmpty else { throw ConnectionTestFailure.unexpectedEOF }
-                data.append(bytes)
+        do {
+            let received = try await withAirTTYTestDeadline("SFTP upgrade banner", unblock: { peer.socket.close() }) {
+                var data = Data()
+                while data.count < banner.count {
+                    let bytes = try await sftp.read(maxBytes: banner.count - data.count)
+                    guard !bytes.isEmpty else { throw ConnectionTestFailure.unexpectedEOF }
+                    data.append(bytes)
+                }
+                return data
             }
-            return data
-        }
-        XCTAssertEqual(received, banner)
-        let input = Data([0, 0, 0, 5, 1, 0, 0, 0, 3])
-        try await sftp.write(input)
-        let serverInput = try await withAirTTYTestDeadline("SFTP request on peer", unblock: { peer.socket.close() }) {
-            try await ConnectionScriptRequest.readExactly(input.count, from: peer.socket)
-        }
-        XCTAssertEqual(serverInput, input)
+            XCTAssertEqual(received, banner)
+            let input = Data([0, 0, 0, 5, 1, 0, 0, 0, 3])
+            try await sftp.write(input)
+            let serverInput = try await withAirTTYTestDeadline("SFTP request on peer", unblock: { peer.socket.close() }) {
+                try await ConnectionScriptRequest.readExactly(input.count, from: peer.socket)
+            }
+            XCTAssertEqual(serverInput, input)
 
-        let progress = SocketReadProgress()
-        let (started, signal) = AsyncStream<Void>.makeStream()
-        let suspendedRead = Task {
-            signal.yield(())
-            signal.finish()
-            let result: Result<Data, any Error>
-            do { result = .success(try await sftp.read(maxBytes: 8)) }
-            catch { result = .failure(error) }
-            await progress.finish()
-            return result
-        }
-        defer { suspendedRead.cancel() }
-        try await nextAirTTYTestEvent(started, "SFTP read started")
-        try await Task.sleep(for: .milliseconds(25))
-        let finishedBeforeClose = await progress.finished
-        XCTAssertFalse(finishedBeforeClose, "The peer is open and sent no bytes")
-        let completion = try await withAirTTYTestDeadline(
-            "SFTP read released by close", timeout: .seconds(1), unblock: { peer.socket.close() }
-        ) {
+            let progress = SocketReadProgress()
+            let readEnteredRecv = ConnectionScriptGate()
+            for socket in capturedSockets {
+                socket.setBeforeReceiveHook { readEnteredRecv.release() }
+            }
+            let suspendedRead = Task {
+                let result: Result<Data, any Error>
+                do { result = .success(try await sftp.read(maxBytes: 8)) }
+                catch { result = .failure(error) }
+                await progress.finish()
+                return result
+            }
+            defer {
+                for socket in capturedSockets { socket.setBeforeReceiveHook(nil) }
+                suspendedRead.cancel()
+            }
+            try await withAirTTYTestDeadline(
+                "SFTP read entered socket recv",
+                unblock: { readEnteredRecv.fail(CancellationError()); peer.socket.close() }
+            ) {
+                try await readEnteredRecv.wait()
+            }
+            let finishedBeforeClose = await progress.finished
+            XCTAssertFalse(finishedBeforeClose, "The peer is open and sent no bytes")
+            let completion = try await withAirTTYTestDeadline(
+                "SFTP read released by close", timeout: .seconds(1), unblock: { peer.socket.close() }
+            ) {
+                await sftp.close()
+                return await suspendedRead.value
+            }
+            switch completion {
+            case .success(let data): XCTAssertTrue(data.isEmpty)
+            case .failure(let error): XCTAssertTrue(error is CancellationError, "Unexpected close error: \(error)")
+            }
+            // The test peer is still open. Only the client's close woke the blocking read.
+            await server.stop()
+        } catch {
             await sftp.close()
-            return await suspendedRead.value
+            peer.socket.close()
+            await server.stop()
+            throw error
         }
-        switch completion {
-        case .success(let data): XCTAssertTrue(data.isEmpty)
-        case .failure(let error): XCTAssertTrue(error is CancellationError, "Unexpected close error: \(error)")
-        }
-        // The test peer is still open. Only the client's close woke the blocking read.
-        await server.stop()
     }
 
     func testExecReplaysGoldenRouteAndDecodesIndependentOutputStreams() async throws {
@@ -282,16 +301,26 @@ final class ConnectionClientSocketTests: XCTestCase {
     }
 
     func testPTYOverflowRecoveryUsesMaximumOffsetAndDeductsAcrossFrames() async throws {
-        let cases: [(UInt64, UInt64, UInt64)] = [
-            (20, 20, 4100), (8192, 8192, 8199), (20, 8192, 8199), (8192, 0, 4100)
+        // Monotonic resumed cases + replacement session baseline reset (resumed: false).
+        let cases: [(offset: UInt64, replayFrom: UInt64, resumed: Bool, expected: UInt64)] = [
+            (20, 20, true, 4100), (8192, 8192, true, 8199),
+            (20, 8192, true, 8199), (8192, 0, false, 4100)
         ]
-        for (offset, replayFrom, expected) in cases {
+        for entry in cases {
             let server = ConnectionSocketScript()
             await server.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
-            let session = try fixtureJSON("pty-session-control.json", replacing: ["replayFrom": replayFrom])
+            let session = try fixtureJSON(
+                "pty-session-control.json",
+                replacing: ["resumed": entry.resumed, "replayFrom": entry.replayFrom, "replayUntil": entry.replayFrom]
+            )
+            let generation = try fixtureJSON(
+                "p2/pty.control.outputGeneration.json",
+                replacing: ["shellGeneration": 1, "atOffset": entry.replayFrom]
+            )
             let initial = streamFrame(8, session)
                 + streamFrame(8, try wireFixture("stream.pty.route.json"))
-            let replay = streamFrame(1, Data("pre".utf8))
+            let replay = streamFrame(8, generation)
+                + streamFrame(1, Data("pre".utf8))
                 + streamFrame(8, try wireFixture("p1-03g/pty-overflow-reset.json"))
                 + streamFrame(1, Data("12".utf8))
                 + streamFrame(1, Data("345real".utf8))
@@ -299,11 +328,11 @@ final class ConnectionClientSocketTests: XCTestCase {
             let client = ConnectionClient(transport: server)
             let pty = try await client.openPTY(
                 connectionTestTarget, size: connectionTestSize, term: "xterm",
-                resume: AirTTYPTYResume(ptySessionID: "pty-session-example", resumeOffset: offset),
+                resume: AirTTYPTYResume(ptySessionID: "pty-session-example", resumeOffset: entry.offset),
                 interactive: false,
                 requestContext: .init(source: .background)
             )
-            XCTAssertTrue(pty.resumed)
+            XCTAssertEqual(pty.resumed, entry.resumed)
             XCTAssertEqual(pty.ptySessionID, "pty-session-example")
 
             let peer = try await server.request(scriptUpgrade("pty"))
@@ -317,7 +346,7 @@ final class ConnectionClientSocketTests: XCTestCase {
             }
             XCTAssertEqual(output, Data("pre12345real".utf8))
             let cursor = await pty.detach()
-            XCTAssertEqual(cursor, expected)
+            XCTAssertEqual(cursor, entry.expected)
             let (type, payload) = try await withAirTTYTestDeadline("PTY detach frame", unblock: { peer.socket.close() }) {
                 try await peer.readFrame()
             }
@@ -327,18 +356,135 @@ final class ConnectionClientSocketTests: XCTestCase {
             XCTAssertNil(completion)
             await server.stop()
         }
+
+        // Same hosted session resume with regressed replayFrom (0 < 8192) must fail with protocol error (M6).
+        let badServer = ConnectionSocketScript()
+        await badServer.enqueue(scriptTicket, .response(body: try wireFixture("ticket.response.json")))
+        let badSession = try fixtureJSON("pty-session-control.json", replacing: ["resumed": true, "replayFrom": 0, "replayUntil": 0])
+        await badServer.enqueue(scriptUpgrade("pty"), .upgrade(streamFrame(8, badSession) + streamFrame(8, try wireFixture("stream.pty.route.json"))))
+        do {
+            let unexpected = try await ConnectionClient(transport: badServer).openPTY(
+                connectionTestTarget, size: connectionTestSize, term: "xterm",
+                resume: AirTTYPTYResume(ptySessionID: "pty-session-example", resumeOffset: 8192),
+                interactive: false, requestContext: .init(source: .background)
+            )
+            await unexpected.close()
+            XCTFail("Expected non-retryable protocol error when resumed replayFrom regresses")
+        } catch let error as AirTTYConnError {
+            XCTAssertEqual(error.code, .internal); XCTAssertEqual(error.stage, .channel); XCTAssertFalse(error.retryable)
+        }
+        await badServer.stop()
+    }
+
+    func testSocketScriptRecordsRequestBeforePhasedWritesAndInjectsActiveEOF() async throws {
+        let server = ConnectionSocketScript()
+        let allowBatch1 = ConnectionScriptGate()
+        let batch1Written = ConnectionScriptGate()
+        let allowEOF = ConnectionScriptGate()
+        let batch1 = Data("phased-chunk-1".utf8)
+        let batch2 = Data("phased-chunk-2".utf8)
+        let reply = ConnectionScriptReply.upgrade(steps: [
+            .wait(allowBatch1),
+            .writeChunked(batch1 + batch2, chunkSize: 7),
+            .signal(batch1Written),
+            .wait(allowEOF),
+            .sendEOF,
+        ])
+        await server.enqueue(scriptUpgrade("sftp"), reply)
+        let http = AirTTYHTTPClient(transport: server)
+        let stream = try await http.open(
+            method: "GET",
+            path: "/v1/conn/stream/sftp?ticket=example-single-use-ticket",
+            headers: ["Connection": "Upgrade", "Upgrade": "sshmon-bridge"]
+        )
+        defer { stream.close() }
+
+        // Request must already be recorded while phased steps are still blocked on allowBatch1.
+        let peer = try await withAirTTYTestDeadline("request recorded before phased steps") {
+            try await server.request(scriptUpgrade("sftp"))
+        }
+        XCTAssertFalse(batch1Written.isOpened)
+        allowBatch1.release()
+        try await withAirTTYTestDeadline("phased batch written", unblock: { allowBatch1.release() }) {
+            try await batch1Written.wait()
+        }
+
+        let expected = batch1 + batch2
+        let received = try await withAirTTYTestDeadline("phased bytes", unblock: { peer.close() }) {
+            try await stream.readExactly(expected.count)
+        }
+        XCTAssertEqual(received, expected)
+
+        // Inject write-side EOF via SHUT_WR and confirm response completion barrier opens.
+        allowEOF.release()
+        try await withAirTTYTestDeadline("response completion barrier", unblock: { peer.close() }) {
+            try await peer.waitForResponseComplete()
+        }
+        let eof = try await withAirTTYTestDeadline("active EOF observed by client", unblock: { peer.close() }) {
+            try await stream.read(maxBytes: 16)
+        }
+        XCTAssertTrue(eof.isEmpty)
+
+        // Write half is closed, but the server read half remains open for client-to-server bytes.
+        let trailing = Data("after-half-close".utf8)
+        try await stream.write(trailing)
+        let readAfterEOF = try await withAirTTYTestDeadline("server reads after SHUT_WR", unblock: { peer.close() }) {
+            try await ConnectionScriptRequest.readExactly(trailing.count, from: peer.socket)
+        }
+        XCTAssertEqual(readAfterEOF, trailing)
+        stream.close()
+        try await server.finish()
+    }
+
+    func testSocketScriptPropagatesUnexpectedScriptErrors() async throws {
+        struct ScriptFailure: Error, Equatable {}
+
+        let server = ConnectionSocketScript()
+        await server.enqueue(scriptUpgrade("sftp"), .upgrade(steps: [
+            .run { _, _ in throw ScriptFailure() },
+        ]))
+        let http = AirTTYHTTPClient(transport: server)
+        let stream = try await http.open(
+            method: "GET",
+            path: "/v1/conn/stream/sftp?ticket=example-single-use-ticket",
+            headers: ["Connection": "Upgrade", "Upgrade": "sshmon-bridge"]
+        )
+        defer { stream.close() }
+        let peer = try await server.request(scriptUpgrade("sftp"))
+        do {
+            try await peer.waitForResponseComplete()
+            XCTFail("Expected script error to propagate through waitForResponseComplete")
+        } catch is ScriptFailure {
+        }
+        do {
+            try await server.finish()
+            XCTFail("Expected script error to propagate through finish()")
+        } catch is ScriptFailure {
+        }
+    }
+}
+
+private final class SocketConnectObserver: ConnectionTransport {
+    private struct State { var capture = false; var sockets: [FileDescriptorStream] = [] }
+    private let base: any ConnectionTransport
+    private let state = OSAllocatedUnfairLock(initialState: State())
+    init(_ base: any ConnectionTransport) { self.base = base }
+    func beginCapture() { state.withLock { $0.capture = true; $0.sockets.removeAll() } }
+    func endCapture() -> [FileDescriptorStream] { state.withLock { $0.capture = false; return $0.sockets } }
+    func connect() async throws -> FileDescriptorStream {
+        let stream = try await base.connect()
+        state.withLock { if $0.capture { $0.sockets.append(stream) } }
+        return stream
     }
 }
 
 private struct FailingConnectionTransport: ConnectionTransport {
     let error: AirTTYSocketError
-
     func connect() async throws -> FileDescriptorStream { throw error }
 }
 
 private actor SocketReadProgress {
     private(set) var finished = false
-
     func finish() { finished = true }
 }
 

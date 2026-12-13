@@ -20,9 +20,8 @@ func (h *sshCorePTY) InitialRoute() proto.RouteInfo { return h.current }
 func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Caller, opts ptyhost.CreateOptions) (*ptyhost.Session, error) {
 	s := st.service
 	ctx, cancel := context.WithCancel(s.ctx)
-	reader, writer := io.Pipe()
 	h := &sshCorePTY{service: s, plan: st.ticket.session.plan, term: opts.Spec.Term,
-		id: st.ticket.session.id, ctx: ctx, cancel: cancel, output: reader, send: writer,
+		id: st.ticket.session.id, ctx: ctx, cancel: cancel, pipe: newSSHGenPipe(),
 		attached: make(map[*session]bool), changed: make(chan struct{}), done: make(chan struct{}), started: make(chan struct{})}
 	h.size.Store(ptySize(int(opts.Cols), int(opts.Rows)))
 	ready := make(chan *ptyhost.Session, 1)
@@ -32,6 +31,7 @@ func (st *activeStream) startHostedSSHCore(host *ptyhost.Host, caller ptyhost.Ca
 		if err != nil {
 			return nil, err
 		}
+		leg.gen = 1
 		h.current = route
 		h.leg.Store(leg)
 		go h.run(ready)
@@ -200,10 +200,12 @@ func (h *sshCorePTY) reconnect(ctx context.Context) (proto.RouteInfo, error) {
 		}
 		// Never expose a writable replacement while resumes still advertise
 		// the previous generation. A write during the handoff reports a drop.
-		if err := h.session.ShellReplaced(route); err != nil {
+		nextGen, err := h.session.ReplaceShell(route)
+		if err != nil {
 			leg.close()
 			return route, err
 		}
+		leg.gen = nextGen
 		h.leg.Store(leg)
 		if size := h.size.Load(); size != leg.size {
 			if err := leg.session.WindowChange(int(uint16(size)), int(size>>16)); err != nil {

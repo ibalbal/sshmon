@@ -233,7 +233,9 @@ public protocol PTYHandle: Sendable {
     var ptySessionID: String? { get }
     /// 本次 `openPTY` 是否成功续连既有托管会话。
     var resumed: Bool { get }
+    /// Lazy raw-byte projection of the handle's L1 buffer; mutually exclusive with ordered event consumption (§2).
     var output: AsyncStream<Data> { get }
+    /// P1 direct-caller input queue feedback stream; attachment consumes host `inputDropped` via the ordered stream instead (§2).
     var inputEvents: AsyncStream<AirTTYPTYInputEvent> { get }
     var route: AirTTYRoute { get }
     func write(_ data: Data) async throws

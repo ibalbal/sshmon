@@ -12,6 +12,11 @@ public enum AirTTYConnectionWireConstants {
 
     public static let ptyControlTypeRoute = "route"
     public static let ptyControlTypeSession = "session"
+    public static let ptyControlTypeReplayBoundary = "replayBoundary"
+    public static let ptyControlTypeOutputGeneration = "outputGeneration"
+    public static let ptyControlTypeAckShellGeneration = "ackShellGeneration"
+    public static let ptyControlTypeCloseDenied = "closeDenied"
+    public static let ptyCloseRequestIDMaxBytes = 64
     public static let monitorLinePrefix = "SM2\t"
     public static let monitorKindRoute = "route"
     public static let monitorKindError = "error"
@@ -38,19 +43,54 @@ public enum AirTTYStreamKind: String, Codable, CaseIterable, Hashable, Sendable,
     case monitor
 }
 
-/// PTY 持久化会话续连参数（对应 Go `conn.PTYResumeOptions`，P1-00 §8 Q5）。
+/// PTY 续接附着意图（对应 Go `conn.PTYAttachIntent`，P2-00 §2 条款 5）。
+public enum AirTTYPTYAttachIntent: String, Codable, CaseIterable, Hashable, Sendable, Equatable {
+    case observe
+    case auto
+}
+
+/// PTY 持久化会话续连参数（对应 Go `conn.PTYResumeOptions`，P1-00 §8 Q5 / P2-00 §2 条款 5）。
 public struct AirTTYPTYResume: Codable, Hashable, Sendable, Equatable {
     public var ptySessionID: String
     public var resumeOffset: UInt64
+    public var attachIntent: AirTTYPTYAttachIntent
+    public var controlLease: String?
 
-    public init(ptySessionID: String, resumeOffset: UInt64) {
+    public init(
+        ptySessionID: String,
+        resumeOffset: UInt64,
+        attachIntent: AirTTYPTYAttachIntent = .observe,
+        controlLease: String? = nil
+    ) {
         self.ptySessionID = ptySessionID
         self.resumeOffset = resumeOffset
+        self.attachIntent = attachIntent
+        self.controlLease = controlLease
     }
 
     private enum CodingKeys: String, CodingKey {
         case ptySessionID = "ptySessionId"
         case resumeOffset
+        case attachIntent
+        case controlLease
+    }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        ptySessionID = try fields.decode(String.self, forKey: .ptySessionID)
+        resumeOffset = try fields.decode(UInt64.self, forKey: .resumeOffset)
+        attachIntent = try fields.decode(AirTTYPTYAttachIntent.self, forKey: .attachIntent)
+        if let lease = try fields.decodeIfPresent(String.self, forKey: .controlLease) {
+            guard !lease.isEmpty, attachIntent == .auto else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .controlLease, in: fields,
+                    debugDescription: "PTY controlLease requires attachIntent=auto and a non-empty value"
+                )
+            }
+            controlLease = lease
+        } else {
+            controlLease = nil
+        }
     }
 }
 
@@ -206,26 +246,35 @@ public struct AirTTYPTYRouteControlMessage: Codable, Hashable, Sendable, Equatab
     }
 }
 
-/// PTY 控制帧（type=8）会话元数据 JSON payload（对应 Go `conn.PTYSessionControlMessage`，P1-00 §9 Q21）。
+/// PTY 控制帧（type=8）会话元数据 JSON payload（对应 Go `conn.PTYSessionControlMessage`，P1-00 §9 Q21 / P2-00 §2、§8.1）。
 public struct AirTTYPTYSessionControlMessage: Codable, Hashable, Sendable, Equatable {
     public var type: String
     public var ptySessionId: String?
     public var resumed: Bool
     public var replayFrom: UInt64
+    public var replayUntil: UInt64
     public var shellGeneration: UInt64
+    public var control: AirTTYPTYControlState
+    public var accessScope: AirTTYAttachAccessScope?
 
     public init(
         type: String = AirTTYConnectionWireConstants.ptyControlTypeSession,
         ptySessionId: String? = nil,
         resumed: Bool,
         replayFrom: UInt64,
-        shellGeneration: UInt64
+        replayUntil: UInt64,
+        shellGeneration: UInt64,
+        control: AirTTYPTYControlState,
+        accessScope: AirTTYAttachAccessScope? = nil
     ) {
         self.type = type
         self.ptySessionId = ptySessionId
         self.resumed = resumed
         self.replayFrom = replayFrom
+        self.replayUntil = replayUntil
         self.shellGeneration = shellGeneration
+        self.control = control
+        self.accessScope = accessScope
     }
 }
 

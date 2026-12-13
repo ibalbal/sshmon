@@ -1,0 +1,15 @@
+{
+  "type": "session",
+  "shellGeneration": 1,
+  "ptySessionId": "pty-session-example",
+  "resumed": true,
+  "replayFrom": 4096,
+  "replayUntil": 4096,
+  "control": {
+    "role": "controller",
+    "writeMode": "exclusive",
+    "controllerDeviceName": "Y's MacBook",
+    "controlLease": "lease-example-01"
+  },
+  "accessScope": "owner"
+}

@@ -1,0 +1,56 @@
+Building for debugging...
+[Computing dependencies]
+[2 / 17] SSHMonCore
+[5 / 20] SSHMonCore
+[6 / 21] SSHMonCore
+[14 / 27] SSHMonCore
+[18 / 30] SSHMonSSHMacTests-product
+[20 / 28] SSHMonSSHMacTests-product
+[34 / 42] SSHMonCoreTests-product
+[36 / 43] SSHMonCoreTests-product
+[41 / 47] SSHMonCoreTests-product
+[43 / 47] SSHMonSSHMacTests-product
+Build complete! (6.33秒)
+Test Suite 'Selected tests' started at 2026-12-13 22:34:20.840.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 22:34:20.841.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 22:34:20.841.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:34:20.841.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:34:20.898.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 22:34:20.899.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 22:34:20.899.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:34:20.899.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:34:20.960.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 22:34:20.961.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 22:34:20.961.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:34:20.961.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:34:21.019.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 22:34:21.020.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 22:34:21.020.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:34:21.020.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:34:21.064.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:34:21.064.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:34:21.064.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' passed (0.004 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' passed at 2026-12-13 22:34:21.084.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.019 (0.020) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:34:21.084.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.019 (0.020) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:34:21.084.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.019 (0.021) seconds

@@ -316,7 +316,7 @@ extension MeshCoreTests {
 }
 
 let meshHelloRequest = "GET /v1/conn/hello HTTP/1.1"
-let meshHelloBody = #"{"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"test","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession"]},"instanceId":"mesh-fixture"}"#
+let meshHelloBody = #"{"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"test","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession","pty.replayUntil","pty.outputGeneration","pty.resumeIntent","pty.closeRequest"]},"instanceId":"mesh-fixture"}"#
 
 func checkMeshProtocol(_ header: String) {
     let lines = header.components(separatedBy: "\r\n")

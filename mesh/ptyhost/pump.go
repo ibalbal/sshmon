@@ -3,6 +3,7 @@ package ptyhost
 import (
 	"context"
 
+	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
 )
@@ -22,6 +23,16 @@ func (s *Session) runAttachmentPump(
 		if s.attachments[myAttach.gen] != myAttach {
 			s.mu.Unlock()
 			return nil, nil
+		}
+		if myAttach.closeCapacityFailed {
+			s.mu.Unlock()
+			if err := fw.WriteControlJSON(conn.PTYErrorControlMessage{
+				Type:  conn.PTYControlTypeError,
+				Error: conn.APIError{Code: conn.ErrCodeInvalidRequest, Stage: conn.StageChannel, Message: ErrCloseVerdictCapacity.Error()},
+			}); err != nil {
+				return nil, err
+			}
+			return nil, ErrCloseVerdictCapacity
 		}
 		// Repaint only once, after sending all bytes present at attach.
 		// Further output must not postpone refresh indefinitely.
@@ -60,21 +71,50 @@ func (s *Session) runAttachmentPump(
 			}
 			continue
 		}
-		if myAttach.pendingPong {
-			myAttach.pendingPong = false
+		if myAttach.pendingCloseDenied != nil {
+			denied := *myAttach.pendingCloseDenied
+			myAttach.pendingCloseDenied = nil
 			s.mu.Unlock()
-			if err := fw.WritePong(); err != nil {
+			if err := fw.WriteControlJSON(denied); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		if len(myAttach.pendingCtrl) > 0 {
-			ctrlRaw := myAttach.pendingCtrl[0]
-			copy(myAttach.pendingCtrl, myAttach.pendingCtrl[1:])
-			myAttach.pendingCtrl[len(myAttach.pendingCtrl)-1] = nil
-			myAttach.pendingCtrl = myAttach.pendingCtrl[:len(myAttach.pendingCtrl)-1]
+		if len(myAttach.pendingDenied) > 0 {
+			ctrlRaw := myAttach.pendingDenied[0].raw
+			copy(myAttach.pendingDenied, myAttach.pendingDenied[1:])
+			myAttach.pendingDenied[len(myAttach.pendingDenied)-1] = pendingDeniedFrame{}
+			myAttach.pendingDenied = myAttach.pendingDenied[:len(myAttach.pendingDenied)-1]
 			s.mu.Unlock()
 			if err := fw.WriteFrame(proto.PTYFrameControl, ctrlRaw); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if len(myAttach.pendingRoute) > 0 {
+			ctrlRaw := myAttach.pendingRoute
+			myAttach.pendingRoute = nil
+			s.mu.Unlock()
+			if err := fw.WriteFrame(proto.PTYFrameControl, ctrlRaw); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if myAttach.pendingPresence {
+			myAttach.pendingPresence = false
+			ctrlRaw, err := s.marshalPresenceUpdateLocked(myAttach)
+			s.mu.Unlock()
+			if err == nil {
+				if err := fw.WriteFrame(proto.PTYFrameControl, ctrlRaw); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		if myAttach.pendingPong {
+			myAttach.pendingPong = false
+			s.mu.Unlock()
+			if err := fw.WritePong(); err != nil {
 				return nil, err
 			}
 			continue
@@ -89,9 +129,27 @@ func (s *Session) runAttachmentPump(
 		}
 
 		if cursor < s.totalBytes {
+			chunkGen, genEnd := s.generationRangeAtLocked(cursor)
+			if !myAttach.hasAnnouncedGen || myAttach.announcedGen != chunkGen {
+				myAttach.hasAnnouncedGen = true
+				myAttach.announcedGen = chunkGen
+				s.mu.Unlock()
+				if err := fw.WriteControlJSON(proto.PTYOutputGenerationPayload{
+					Type:            proto.PTYControlOutputGeneration,
+					ShellGeneration: chunkGen,
+					AtOffset:        cursor,
+				}); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			maxChunk := maxPTYOutboundChunk
+			if remain := genEnd - cursor; remain < uint64(maxChunk) {
+				maxChunk = int(remain)
+			}
 			var chunk []byte
 			var nextCursor uint64
-			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, maxPTYOutboundChunk, outScratch)
+			chunk, outScratch, nextCursor = s.copyFromOffsetIntoLocked(cursor, maxChunk, outScratch)
 			s.mu.Unlock()
 			if err := s.writeAttachmentChunk(myAttach, fw, chunk, &cursor, nextCursor, hooks.Output); err != nil {
 				return nil, err
@@ -146,9 +204,22 @@ func (s *Session) writeOverflowResetAndUnlock(
 	curTotal := s.totalBytes
 	role := myAttach.role
 	var chunk []byte
+	var announceGen uint64
+	var needAnnounce bool
 	nextCursor := aligned
 	if aligned < curTotal {
-		chunk, *outScratch, nextCursor = s.copyFromOffsetIntoLocked(aligned, maxPTYOutboundChunk, *outScratch)
+		chunkGen, genEnd := s.generationRangeAtLocked(aligned)
+		if !myAttach.hasAnnouncedGen || myAttach.announcedGen != chunkGen {
+			myAttach.hasAnnouncedGen = true
+			myAttach.announcedGen = chunkGen
+			announceGen = chunkGen
+			needAnnounce = true
+		}
+		maxChunk := maxPTYOutboundChunk
+		if remain := genEnd - aligned; remain < uint64(maxChunk) {
+			maxChunk = int(remain)
+		}
+		chunk, *outScratch, nextCursor = s.copyFromOffsetIntoLocked(aligned, maxChunk, *outScratch)
 	}
 	*cursor = aligned
 	myAttach.cursor = aligned
@@ -169,6 +240,15 @@ func (s *Session) writeOverflowResetAndUnlock(
 	}
 	if err := fw.WriteData(recoveryBytes); err != nil {
 		return err
+	}
+	if needAnnounce {
+		if err := fw.WriteControlJSON(proto.PTYOutputGenerationPayload{
+			Type:            proto.PTYControlOutputGeneration,
+			ShellGeneration: announceGen,
+			AtOffset:        aligned,
+		}); err != nil {
+			return err
+		}
 	}
 	if len(chunk) > 0 {
 		return s.writeAttachmentChunk(myAttach, fw, chunk, cursor, nextCursor, onOutput)

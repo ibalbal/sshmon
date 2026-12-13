@@ -1,0 +1,5 @@
+{
+  "type": "closeDenied",
+  "requestID": "close-req-example-01",
+  "reason": "only the active controller can close this session; claim control first or detach"
+}

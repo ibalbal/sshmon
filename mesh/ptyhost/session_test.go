@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/internal/testkit"
@@ -220,6 +221,14 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 		_, _ = fake.OutW.Write([]byte("INIT"))
 	}()
 	ft, payload, err := frame.Read(br1)
+	if err != nil || ft != proto.PTYFrameControl {
+		t.Fatalf("expected initial outputGeneration control: ft=%d payload=%q err=%v", ft, string(payload), err)
+	}
+	var initGen proto.PTYOutputGenerationPayload
+	if err := json.Unmarshal(payload, &initGen); err != nil || initGen.ShellGeneration != 1 || initGen.AtOffset != 0 {
+		t.Fatalf("unexpected initial outputGeneration: %q err=%v", string(payload), err)
+	}
+	ft, payload, err = frame.Read(br1)
 	if err != nil || ft != proto.PTYFrameData || string(payload) != "INIT" {
 		t.Fatalf("unexpected initial frame: ft=%d payload=%q err=%v", ft, string(payload), err)
 	}
@@ -230,12 +239,12 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 	// 2. While detached, overflow the 96-byte ring with 1 byte + repeating 3-byte UTF-8 runes ("你" = 3 bytes)
 	// so rawBase lands on a UTF-8 continuation byte (0xBD or 0xA0)!
 	overflowPayload := strings.Repeat("你", 80) + "Z"
-	if !sess.bufferPTYOutput([]byte(overflowPayload)) {
+	if !sess.bufferPTYOutputGen([]byte(overflowPayload), 1) {
 		t.Fatal("session closed during detached output")
 	}
 	wantTotal := received + uint64(len(overflowPayload))
 
-	// 3. Reattach with UNCHANGED (100, 30) and stale ResumeOffset (= 4 < rawBase = 149).
+	// 3. Reattach with UNCHANGED (100, 30), valid ControlLease, and stale ResumeOffset (= 4 < rawBase = 149).
 	c2, s2 := net.Pipe()
 	defer c2.Close()
 	done2 := make(chan struct{})
@@ -248,6 +257,7 @@ func TestManagedPTYSessionDetachedOverflowAlignsBoundaryAndForcesRefreshSize(t *
 			Rows:             30,
 			SessionID:        sess.id,
 			ResumeOffset:     received,
+			ControlLease:     resp1.ControlLease,
 		}, proto.RouteMeshDirect, true)
 	}()
 

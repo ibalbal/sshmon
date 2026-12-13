@@ -12,8 +12,15 @@ import (
 	"sshmon/mesh/proto"
 )
 
+type pendingDeniedFrame struct {
+	raw     []byte
+	isClose bool
+}
+
 type ptyAttachment struct {
 	gen              uint64
+	logicalKey       logicalAttachKey
+	leaseOwner       callerLeaseOwner
 	pub              ed25519.PublicKey
 	nodeID           string
 	clientInstanceID string
@@ -30,11 +37,19 @@ type ptyAttachment struct {
 	wakeCh          chan struct{}
 	refreshPending  bool
 	refreshOffset   uint64
-	// Keep generation changes and lost byte counts outside the lossy control FIFO.
-	shellGeneration uint64
-	droppedBytes    int
-	pendingPong     bool
-	pendingCtrl     [][]byte
+	// Must-deliver feedback (shellReplaced, inputDropped, closeDenied, control_denied)
+	// is kept separate from coalescable latest-state updates (route, presence_update).
+	shellGeneration     uint64
+	ackedShellGen       uint64
+	hasAnnouncedGen     bool
+	announcedGen        uint64
+	droppedBytes        int
+	pendingPong         bool
+	closeCapacityFailed bool
+	pendingCloseDenied  *proto.PTYCloseDeniedPayload
+	pendingDenied       []pendingDeniedFrame
+	pendingRoute        []byte
+	pendingPresence     bool
 }
 
 func (a *ptyAttachment) signalWake() {
@@ -47,16 +62,33 @@ func (a *ptyAttachment) signalWake() {
 	}
 }
 
-func (a *ptyAttachment) enqueueControlLocked(raw []byte) {
+func (a *ptyAttachment) enqueueDeniedLocked(raw []byte, isClose bool) {
 	if a == nil || len(raw) == 0 {
 		return
 	}
-	if len(a.pendingCtrl) >= maxPTYPendingControlFrames {
-		copy(a.pendingCtrl, a.pendingCtrl[1:])
-		a.pendingCtrl[len(a.pendingCtrl)-1] = raw
+	entry := pendingDeniedFrame{raw: raw, isClose: isClose}
+	if len(a.pendingDenied) >= maxPTYPendingDeniedFrames {
+		// Preserve close denials over non-close write denials if an unread client floods writes.
+		evictIdx := 0
+		for i, f := range a.pendingDenied {
+			if !f.isClose {
+				evictIdx = i
+				break
+			}
+		}
+		copy(a.pendingDenied[evictIdx:], a.pendingDenied[evictIdx+1:])
+		a.pendingDenied[len(a.pendingDenied)-1] = entry
 	} else {
-		a.pendingCtrl = append(a.pendingCtrl, raw)
+		a.pendingDenied = append(a.pendingDenied, entry)
 	}
+	a.signalWake()
+}
+
+func (a *ptyAttachment) setPendingRouteLocked(raw []byte) {
+	if a == nil || len(raw) == 0 {
+		return
+	}
+	a.pendingRoute = raw
 	a.signalWake()
 }
 
@@ -103,32 +135,34 @@ func (s *Session) attachmentInfosLocked() []proto.PTYAttachmentInfo {
 }
 
 func (s *Session) enqueuePresenceUpdateLocked() {
-	if len(s.attachments) == 0 {
-		return
-	}
-	ctrlID, ctrlNodeID, ctrlDevice := s.controllerSummaryLocked()
-	infos := s.attachmentInfosLocked()
-	wm := s.effectiveWriteModeLocked()
 	for _, att := range s.attachments {
-		raw, err := json.Marshal(proto.PTYControlPayload{
-			Type:                 proto.PTYControlPresenceUpdate,
-			WriteMode:            wm,
-			ControllerID:         ctrlID,
-			ControllerNodeID:     ctrlNodeID,
-			ControllerDeviceName: ctrlDevice,
-			YourAttachmentID:     att.gen,
-			YourRole:             att.role,
-			Cols:                 s.cols,
-			Rows:                 s.rows,
-			Attachments:          infos,
-		})
-		if err == nil {
-			att.enqueueControlLocked(raw)
-		}
+		att.pendingPresence = true
+		att.signalWake()
 	}
 }
 
-func (s *Session) enqueueControlDeniedLocked(att *ptyAttachment, reason string) {
+func (s *Session) marshalPresenceUpdateLocked(att *ptyAttachment) ([]byte, error) {
+	ctrlID, ctrlNodeID, ctrlDevice := s.controllerSummaryLocked()
+	var lease string
+	if att.role == proto.PTYRoleController && s.controllerID == att.gen {
+		lease = s.controllerLease
+	}
+	return json.Marshal(proto.PTYControlPayload{
+		Type:                 proto.PTYControlPresenceUpdate,
+		WriteMode:            s.effectiveWriteModeLocked(),
+		ControllerID:         ctrlID,
+		ControllerNodeID:     ctrlNodeID,
+		ControllerDeviceName: ctrlDevice,
+		YourAttachmentID:     att.gen,
+		YourRole:             att.role,
+		ControlLease:         lease,
+		Cols:                 s.cols,
+		Rows:                 s.rows,
+		Attachments:          s.attachmentInfosLocked(),
+	})
+}
+
+func (s *Session) enqueueControlDeniedLocked(att *ptyAttachment, reason string, isClose bool) {
 	if att == nil {
 		return
 	}
@@ -139,13 +173,35 @@ func (s *Session) enqueueControlDeniedLocked(att *ptyAttachment, reason string) 
 		ControllerID:         ctrlID,
 		ControllerNodeID:     ctrlNodeID,
 		ControllerDeviceName: ctrlDevice,
-		Reason:               reason,
+		Reason:               proto.CapPTYReasonUTF8(reason),
 		YourAttachmentID:     att.gen,
 		YourRole:             att.role,
 	})
 	if err == nil {
-		att.enqueueControlLocked(raw)
+		att.enqueueDeniedLocked(raw, isClose)
 	}
+}
+
+func (s *Session) handleControlPayload(att *ptyAttachment, payload []byte) {
+	var header struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(payload, &header); err != nil {
+		return
+	}
+	if header.Type == proto.PTYControlAckShellGeneration {
+		var ack proto.PTYAckShellGenerationPayload
+		if err := json.Unmarshal(payload, &ack); err != nil {
+			return
+		}
+		s.handleAckShellGeneration(att, ack.ShellGeneration)
+		return
+	}
+	var ctrl proto.PTYControlPayload
+	if err := json.Unmarshal(payload, &ctrl); err != nil {
+		return
+	}
+	s.handleControlFrame(att, ctrl)
 }
 
 func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPayload) {
@@ -172,6 +228,7 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 			att.role = proto.PTYRoleController
 			s.controllerID = att.gen
 		}
+		s.issueControllerLeaseLocked(att.leaseOwner)
 		att.lastActiveAt = time.Now()
 		if !s.exited && att.cols > 0 && att.rows > 0 {
 			targetCols = att.cols
@@ -206,6 +263,7 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 		if s.controllerID == att.gen {
 			att.role = proto.PTYRoleObserver
 			s.controllerID = 0
+			s.clearControllerLeaseLocked()
 			s.publishLocked()
 			s.notifyReaderSpaceLocked()
 			s.enqueuePresenceUpdateLocked()
@@ -223,12 +281,29 @@ func (s *Session) handleControlFrame(att *ptyAttachment, ctrl proto.PTYControlPa
 			return
 		}
 		if att.role != proto.PTYRoleController {
-			s.enqueueControlDeniedLocked(att, "only the active controller can change writeMode")
+			s.enqueueControlDeniedLocked(att, "only the active controller can change writeMode", false)
 			s.mu.Unlock()
 			return
 		}
 		s.writeMode = nextMode
 		s.enqueuePresenceUpdateLocked()
 		s.mu.Unlock()
+	}
+}
+
+func (s *Session) handleAckShellGeneration(att *ptyAttachment, gen uint64) {
+	if gen == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attachments[att.gen] != att || s.closed {
+		return
+	}
+	if gen > s.shellGeneration {
+		return
+	}
+	if gen > att.ackedShellGen {
+		att.ackedShellGen = gen
 	}
 }

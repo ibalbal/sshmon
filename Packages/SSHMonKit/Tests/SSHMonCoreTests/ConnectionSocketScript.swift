@@ -4,53 +4,75 @@ import SSHMonTestSupport
 import XCTest
 @testable import SSHMonCore
 
-enum ConnectionTestFailure: Error, Equatable {
-    case request(String)
-    case unexpectedEOF
-}
-
-func connectionTestEventually(
-    _ label: String,
-    _ condition: @escaping @Sendable () async throws -> Bool
-) async throws {
-    try await withAirTTYTestDeadline(label) {
-        while try await !condition() {
-            try await Task.sleep(for: .milliseconds(2))
-        }
-    }
-}
-
 struct ConnectionScriptRequest: Sendable {
+    fileprivate struct Parsed: Sendable {
+        let method: String
+        let target: String
+        let headers: [String: String]
+        let body: Data
+        var key: String { "\(method) \(target)" }
+    }
+
     let method: String
     let target: String
     let headers: [String: String]
     let body: Data
     let socket: FileDescriptorStream
+    private let responseCompleted: ConnectionScriptGate
+    private let writeCloser: ScriptWriteCloser
 
     var key: String { "\(method) \(target)" }
 
-    static func read(from socket: FileDescriptorStream) async throws -> Self {
+    fileprivate init(
+        parsed: Parsed,
+        socket: FileDescriptorStream,
+        responseCompleted: ConnectionScriptGate,
+        writeCloser: ScriptWriteCloser
+    ) {
+        self.method = parsed.method
+        self.target = parsed.target
+        self.headers = parsed.headers
+        self.body = parsed.body
+        self.socket = socket
+        self.responseCompleted = responseCompleted
+        self.writeCloser = writeCloser
+    }
+
+    fileprivate static func readParsed(from socket: FileDescriptorStream) async throws -> Parsed {
         let separator = Data("\r\n\r\n".utf8)
         var buffer = Data()
         while buffer.range(of: separator) == nil {
             let bytes = try await socket.read(maxBytes: 4096)
-            guard !bytes.isEmpty, buffer.count < 65_536 else { throw ConnectionTestFailure.unexpectedEOF }
+            guard !bytes.isEmpty else {
+                throw buffer.isEmpty
+                    ? ConnectionTestFailure.clientClosedBeforeRequest
+                    : ConnectionTestFailure.unexpectedEOF
+            }
+            guard buffer.count + bytes.count < 65_536 else {
+                throw ConnectionTestFailure.request("request headers exceed limit")
+            }
             buffer.append(bytes)
         }
         let delimiter = buffer.range(of: separator)!
         let parts = String(decoding: buffer[..<delimiter.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         let start = parts[0].split(separator: " ")
-        guard start.count == 3, start[2] == "HTTP/1.1" else { throw ConnectionTestFailure.request("invalid request line") }
+        guard start.count == 3, start[2] == "HTTP/1.1" else {
+            throw ConnectionTestFailure.request("invalid request line")
+        }
         var headers = [String: String]()
         for line in parts.dropFirst() {
-            guard let colon = line.firstIndex(of: ":") else { throw ConnectionTestFailure.request("invalid header") }
+            guard let colon = line.firstIndex(of: ":") else {
+                throw ConnectionTestFailure.request("invalid header")
+            }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
         let bodyLength = headers["content-length"].flatMap(Int.init) ?? 0
         var body = Data(buffer[delimiter.upperBound...])
-        guard body.count <= bodyLength else { throw ConnectionTestFailure.request("unexpected bytes after request") }
+        guard body.count <= bodyLength else {
+            throw ConnectionTestFailure.request("unexpected bytes after request")
+        }
         body.append(try await readExactly(bodyLength - body.count, from: socket))
-        return Self(method: String(start[0]), target: String(start[1]), headers: headers, body: body, socket: socket)
+        return Parsed(method: String(start[0]), target: String(start[1]), headers: headers, body: body)
     }
 
     static func readExactly(_ bytes: Int, from socket: FileDescriptorStream) async throws -> Data {
@@ -63,6 +85,15 @@ struct ConnectionScriptRequest: Sendable {
         return result
     }
 
+    /// Waits for the scripted response (pre-response steps, initial wire bytes, and post-response `steps`) to finish.
+    func waitForResponseComplete() async throws {
+        try await responseCompleted.wait()
+    }
+
+    func waitForResponseComplete(timeout: Duration) async throws {
+        try await responseCompleted.wait("socket script response complete \(key)", timeout: timeout)
+    }
+
     func readFrame() async throws -> (UInt8, Data) {
         let header = try await Self.readExactly(5, from: socket)
         let size = header.dropFirst().reduce(0) { ($0 << 8) | Int($1) }
@@ -70,60 +101,55 @@ struct ConnectionScriptRequest: Sendable {
         return (header[0], try await Self.readExactly(size, from: socket))
     }
 
+    func readFrame(timeout: Duration) async throws -> (UInt8, Data) {
+        struct Frame: Sendable {
+            let type: UInt8
+            let payload: Data
+        }
+        let frame = try await withAirTTYTestDeadline("socket script readFrame \(key)", timeout: timeout, unblock: {
+            self.close()
+        }) {
+            let (type, payload) = try await self.readFrame()
+            return Frame(type: type, payload: payload)
+        }
+        return (frame.type, frame.payload)
+    }
+
+    func write(_ data: Data) async throws {
+        try await responseCompleted.wait()
+        try await socket.write(data)
+    }
+
+    func writeFrame(_ type: UInt8, _ payload: Data = Data()) async throws {
+        try await responseCompleted.wait()
+        try await socket.write(streamFrame(type, payload))
+    }
+
     func sendSSE(_ event: String, _ id: String, _ json: Data) async throws {
+        try await responseCompleted.wait()
         try await socket.write(ConnectionScriptReply.chunk(sseBytes(event, id, json)))
     }
-}
 
-struct ConnectionScriptReply: Sendable {
-    let wireData: Data
-    var instance: String?
-
-    static func hello(
-        instance: String, handshake: AirTTYProtocolHandshake = .local
-    ) throws -> Self {
-        let hello = AirTTYControlHello(protocol: handshake, instanceId: instance)
-        var reply = response(body: try AirTTYConnectionJSON.makeEncoder().encode(hello))
-        reply.instance = instance
-        return reply
+    /// Waits for the scripted response to finish, then shuts down the write half (`SHUT_WR`) to inject EOF.
+    func sendEOF() async throws {
+        try await responseCompleted.wait()
+        writeCloser.shutdownWrite()
     }
 
-    static let legacyNetd = response(status: "404 Not Found")
-
-    func withInstance(_ instance: String) throws -> Data {
-        guard let first = wireData.range(of: Data("\r\n".utf8)) else {
-            throw ConnectionTestFailure.request("invalid scripted response")
-        }
-        var data = wireData
-        data.insert(contentsOf: "AirTTY-Instance: \(instance)\r\n".utf8, at: first.upperBound)
-        return data
+    /// Immediately shuts down the write half (`SHUT_WR`) without waiting for scripted response completion.
+    func shutdownWriteNow() {
+        writeCloser.shutdownWrite()
     }
 
-    static func response(status: String = "200 OK", body: Data = Data(), chunked: Bool = false) -> Self {
-        let framing = chunked ? "Transfer-Encoding: chunked" : "Content-Length: \(body.count)"
-        let head = Data("HTTP/1.1 \(status)\r\n\(framing)\r\nContent-Type: application/json\r\n\r\n".utf8)
-        if chunked {
-            let parts = [Data(body.prefix(3)), Data(body.dropFirst(3))].filter { !$0.isEmpty }
-            let chunks = parts.reduce(Data()) { $0 + chunk($1) } + Data("0\r\nX-Fixture-Trailer: yes\r\n\r\n".utf8)
-            return Self(wireData: head + chunks)
-        }
-        return Self(wireData: head + body)
+    /// Immediately shuts down the read half (`SHUT_RD`) while keeping the write half open.
+    func shutdownReadNow() {
+        writeCloser.shutdownRead()
     }
 
-    static func upgrade(_ bytes: Data = Data()) -> Self {
-        let head = Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: sshmon-bridge\r\nConnection: Upgrade\r\n\r\n".utf8)
-        return Self(wireData: head + bytes)
-    }
-
-    static func stream(epoch: String?, _ initial: Data = Data()) -> Self {
-        let epochHeader = epoch.map { "AirTTY-Event-Epoch: \($0)\r\n" } ?? ""
-        let head = Data(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n"
-            + "Transfer-Encoding: chunked\r\n" + epochHeader + "\r\n").utf8)
-        return Self(wireData: head + (initial.isEmpty ? Data() : chunk(initial)), instance: epoch)
-    }
-
-    static func chunk(_ payload: Data) -> Data {
-        Data("\(String(payload.count, radix: 16))\r\n".utf8) + payload + Data("\r\n".utf8)
+    /// Immediately closes both directions of the peer socket.
+    func close() {
+        socket.close()
+        writeCloser.close()
     }
 }
 
@@ -131,13 +157,17 @@ actor ConnectionSocketScript: ConnectionTransport {
     private struct RequestWaiter {
         let key: String
         let index: Int
-        let continuation: AsyncStream<ConnectionScriptRequest>.Continuation
+        let continuation: AsyncThrowingStream<ConnectionScriptRequest, any Error>.Continuation
     }
 
     private var replies: [String: [ConnectionScriptReply]] = [:]
     private var requests: [String: [ConnectionScriptRequest]] = [:]
     private var requestWaiters: [UUID: RequestWaiter] = [:]
     private var sockets: [FileDescriptorStream] = []
+    private var writeClosers: [ScriptWriteCloser] = []
+    private var responseGates: [ConnectionScriptGate] = []
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var scriptErrors: [any Error] = []
     private var stopped = false
     private var instance = "airtty-example-epoch"
 
@@ -161,92 +191,234 @@ actor ConnectionSocketScript: ConnectionTransport {
             Darwin.close(descriptors[1])
             throw error
         }
-        let server = try FileDescriptorStream(owning: descriptors[1])
-        sockets.append(server)
-        Task {
-            do {
-                let request = try await ConnectionScriptRequest.read(from: server)
-                let reply: ConnectionScriptReply
-                if let scripted = replies[request.key]?.first {
-                    replies[request.key]?.removeFirst()
-                    reply = scripted
-                } else if request.key == scriptHello {
-                    reply = try .hello(instance: instance)
-                } else {
-                    reply = .response(status: "500 Unexpected Fixture Request")
-                }
-                if let next = reply.instance { instance = next }
-                try await server.write(reply.withInstance(instance))
-                record(request)
-            } catch {
-                server.close()
-            }
+        let writeCloser: ScriptWriteCloser
+        do {
+            writeCloser = try ScriptWriteCloser(duplicating: descriptors[1])
+        } catch {
+            client.close()
+            Darwin.close(descriptors[1])
+            throw error
         }
+        let server: FileDescriptorStream
+        do {
+            server = try FileDescriptorStream(owning: descriptors[1])
+        } catch {
+            writeCloser.close()
+            client.close()
+            throw error
+        }
+        sockets.append(server)
+        writeClosers.append(writeCloser)
+        let id = UUID()
+        tasks[id] = Task { await self.serve(id: id, server: server, writeCloser: writeCloser) }
         return client
+    }
+
+    private func serve(id: UUID, server: FileDescriptorStream, writeCloser: ScriptWriteCloser) async {
+        defer { tasks.removeValue(forKey: id) }
+        var activeReply: ConnectionScriptReply?
+        var activeGate: ConnectionScriptGate?
+        do {
+            let parsed = try await ConnectionScriptRequest.readParsed(from: server)
+            try Task.checkCancellation()
+            let reply: ConnectionScriptReply
+            if let scripted = replies[parsed.key]?.first {
+                replies[parsed.key]?.removeFirst()
+                reply = scripted
+            } else if parsed.key == scriptHello {
+                reply = try .hello(instance: instance)
+            } else {
+                reply = .response(status: "500 Unexpected Fixture Request")
+            }
+            activeReply = reply
+            if reply.beforeResponse.isEmpty, let next = reply.instance { instance = next }
+            let gate = ConnectionScriptGate()
+            activeGate = gate
+            responseGates.append(gate)
+            let request = ConnectionScriptRequest(
+                parsed: parsed,
+                socket: server,
+                responseCompleted: gate,
+                writeCloser: writeCloser
+            )
+            // Record incoming request immediately after reading, before running pre-response barriers or writing bytes.
+            record(request)
+
+            let writer = ConnectionScriptWriter(socket: server, writeCloser: writeCloser)
+            for step in reply.beforeResponse {
+                try Task.checkCancellation()
+                try await Self.execute(step, request: request, writer: writer)
+            }
+            try Task.checkCancellation()
+            if let next = reply.instance { instance = next }
+            let headBytes = try reply.withInstance(instance)
+            try await server.write(headBytes)
+            for step in reply.steps {
+                try Task.checkCancellation()
+                try await Self.execute(step, request: request, writer: writer)
+            }
+            gate.release()
+        } catch {
+            if stopped || Task.isCancelled || error is CancellationError {
+                activeGate?.fail(CancellationError())
+                server.close()
+                writeCloser.close()
+                return
+            }
+            if activeGate == nil, let failure = error as? ConnectionTestFailure, failure == .clientClosedBeforeRequest {
+                server.close()
+                writeCloser.close()
+                return
+            }
+            if activeReply?.allowClientDisconnect == true, Self.isClientDisconnect(error) {
+                activeGate?.release()
+                server.close()
+                writeCloser.close()
+                return
+            }
+            server.close()
+            writeCloser.close()
+            activeGate?.fail(error)
+            recordScriptError(error)
+        }
+    }
+
+    private nonisolated static func execute(
+        _ step: ConnectionScriptStep,
+        request: ConnectionScriptRequest,
+        writer: ConnectionScriptWriter
+    ) async throws {
+        switch step {
+        case .write(let data):
+            try await writer.write(data)
+        case .writeFrame(let type, let payload):
+            try await writer.writeFrame(type, payload)
+        case .writeChunked(let data, let chunkSize, let afterChunk):
+            let size = max(1, chunkSize)
+            var offset = data.startIndex
+            var index = 0
+            while offset < data.endIndex {
+                try Task.checkCancellation()
+                let end = min(offset + size, data.endIndex)
+                try await writer.write(Data(data[offset..<end]))
+                offset = end
+                if let afterChunk {
+                    try await afterChunk(index, offset - data.startIndex)
+                }
+                index += 1
+            }
+        case .wait(let gate):
+            try await gate.wait()
+        case .signal(let gate):
+            gate.release()
+        case .run(let action):
+            try await action(request, writer)
+        case .sendEOF:
+            writer.sendEOF()
+        case .shutdownRead:
+            writer.shutdownRead()
+        case .close:
+            writer.close()
+        }
+    }
+
+    private nonisolated static func isClientDisconnect(_ error: any Error) -> Bool {
+        if case AirTTYSocketError.unavailable = error { return true }
+        if let posix = error as? POSIXError {
+            return posix.code == .EPIPE || posix.code == .ECONNRESET
+        }
+        return false
     }
 
     private func record(_ request: ConnectionScriptRequest) {
         let index = requests[request.key]?.count ?? 0
         requests[request.key, default: []].append(request)
-        for (key, waiter) in requestWaiters where waiter.key == request.key && waiter.index == index {
-            requestWaiters.removeValue(forKey: key)
+        for (id, waiter) in requestWaiters where waiter.key == request.key && waiter.index == index {
+            requestWaiters.removeValue(forKey: id)
             waiter.continuation.yield(request)
             waiter.continuation.finish()
         }
     }
 
+    private func recordScriptError(_ error: any Error) {
+        scriptErrors.append(error)
+        let pending = requestWaiters
+        requestWaiters.removeAll()
+        for waiter in pending.values {
+            waiter.continuation.finish(throwing: error)
+        }
+    }
+
     func request(_ key: String, index: Int = 0) async throws -> ConnectionScriptRequest {
         if let recorded = requests[key], recorded.indices.contains(index) { return recorded[index] }
+        if let failure = scriptErrors.first { throw failure }
         if !stopped {
             let id = UUID()
-            let (stream, continuation) = AsyncStream<ConnectionScriptRequest>.makeStream()
+            let (stream, continuation) = AsyncThrowingStream<ConnectionScriptRequest, any Error>.makeStream()
             requestWaiters[id] = RequestWaiter(key: key, index: index, continuation: continuation)
             defer { requestWaiters.removeValue(forKey: id) }
-            for await request in stream { return request }
+            for try await request in stream { return request }
             try Task.checkCancellation()
+            if let failure = scriptErrors.first { throw failure }
         }
         throw ConnectionTestFailure.request("missing \(key) [\(index)], received \(requests.keys.sorted())")
     }
 
+    func request(_ key: String, index: Int = 0, timeout: Duration) async throws -> ConnectionScriptRequest {
+        try await withAirTTYTestDeadline("socket script request \(key) [\(index)]", timeout: timeout) {
+            try await self.request(key, index: index)
+        }
+    }
+
+    func waitForResponse(_ key: String, index: Int = 0) async throws {
+        let recorded = try await request(key, index: index)
+        try await recorded.waitForResponseComplete()
+    }
+
     func requestCount(_ key: String) -> Int { requests[key]?.count ?? 0 }
 
-    func stop() {
+    func consumeScriptErrors() -> [any Error] {
+        let errors = scriptErrors
+        scriptErrors.removeAll()
+        return errors
+    }
+
+    func finish() async throws {
+        await shutdownAll()
+        if let first = scriptErrors.first {
+            scriptErrors.removeAll()
+            throw first
+        }
+    }
+
+    func stop(file: StaticString = #filePath, line: UInt = #line) async {
+        await shutdownAll()
+        if !scriptErrors.isEmpty {
+            let errors = scriptErrors
+            scriptErrors.removeAll()
+            for error in errors {
+                XCTFail("Unexpected ConnectionSocketScript error: \(error)", file: file, line: line)
+            }
+        }
+    }
+
+    private func shutdownAll() async {
         stopped = true
-        for waiter in requestWaiters.values { waiter.continuation.finish() }
+        let waiters = requestWaiters
         requestWaiters.removeAll()
-        for socket in sockets { socket.close() }
+        for waiter in waiters.values { waiter.continuation.finish() }
+        let gates = responseGates
+        responseGates.removeAll()
+        for gate in gates { gate.fail(CancellationError()) }
+        let activeSockets = sockets
         sockets.removeAll()
+        for socket in activeSockets { socket.close() }
+        let activeClosers = writeClosers
+        writeClosers.removeAll()
+        for closer in activeClosers { closer.close() }
+        let running = Array(tasks.values)
+        tasks.removeAll()
+        for task in running { task.cancel() }
+        for task in running { await task.value }
     }
 }
-
-func wireFixture(_ name: String) throws -> Data {
-    try ConnectionContractHarness.loadContractFixture(named: name)
-}
-
-func fixtureJSON(_ filename: String, replacing fields: [String: Any]) throws -> Data {
-    var value = try XCTUnwrap(JSONSerialization.jsonObject(with: wireFixture(filename)) as? [String: Any])
-    for (key, field) in fields { value[key] = field }
-    return try JSONSerialization.data(withJSONObject: value)
-}
-
-func sseBytes(_ event: String, _ id: String, _ data: Data) -> Data {
-    // The golden files are formatted for humans. Go sends JSON compactly on a single SSE data line.
-    let json = String(decoding: data, as: UTF8.self)
-        .split(whereSeparator: \.isNewline).joined()
-    return Data("id: \(id)\nevent: \(event)\ndata: \(json)\n\n".utf8)
-}
-
-func streamFrame(_ type: UInt8, _ payload: Data = Data()) -> Data {
-    let size = UInt32(payload.count).bigEndian
-    return [type].withUnsafeBytes { Data($0) } + withUnsafeBytes(of: size) { Data($0) } + payload
-}
-
-let scriptHello = "GET /v1/conn/hello"
-let scriptTicket = "POST /v1/conn/ticket"
-let scriptEvents = "GET /v1/conn/events"
-func scriptUpgrade(_ kind: String) -> String {
-    "GET /v1/conn/stream/\(kind)?ticket=example-single-use-ticket"
-}
-
-let connectionTestTarget = AirTTYTarget(serverID: "airtty-test", host: "192.0.2.10", username: "example")
-let connectionTestSize = TerminalSize(cols: 80, rows: 24)

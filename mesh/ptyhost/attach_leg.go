@@ -37,15 +37,26 @@ func sameAttachPeer(existing *ptyAttachment, nodeID string, pub ed25519.PublicKe
 	return false
 }
 
-// assignRoleLocked picks the new attachment's role and updates controllerID. demotedPrev is
-// true when a takeover demoted the previous controller to observer.
-func (s *Session) assignRoleLocked(attachMode string, prevLeg *ptyAttachment, gen uint64) (role string, demotedPrev bool) {
+// assignRoleLocked picks the new attachment's role, updates controllerID and
+// controllerLease, and returns the lease issued to this attachment (empty for
+// observers). On resumed attaches, controller is restored ONLY with explicit
+// takeover or attach + a matching valid controlLease for the authenticated caller.
+func (s *Session) assignRoleLocked(
+	attachMode string,
+	resumed bool,
+	caller Caller,
+	leaseOwner callerLeaseOwner,
+	requestedLease string,
+	prevLeg *ptyAttachment,
+	gen uint64,
+) (role, issuedLease string, demotedPrev bool) {
 	switch attachMode {
 	case proto.PTYAttachObserve:
 		if prevLeg != nil && s.controllerID == prevLeg.gen {
 			s.controllerID = 0
+			s.clearControllerLeaseLocked()
 		}
-		return proto.PTYRoleObserver, false
+		return proto.PTYRoleObserver, "", false
 	case proto.PTYAttachTakeover:
 		if s.controllerID != 0 {
 			if prevCtrl, ok := s.attachments[s.controllerID]; ok {
@@ -54,22 +65,35 @@ func (s *Session) assignRoleLocked(attachMode string, prevLeg *ptyAttachment, ge
 			}
 		}
 		s.controllerID = gen
-		return proto.PTYRoleController, demotedPrev
+		return proto.PTYRoleController, s.issueControllerLeaseLocked(leaseOwner), demotedPrev
 	}
-	if prevLeg != nil {
-		if s.controllerID == prevLeg.gen {
+
+	if !resumed {
+		if s.controllerID == 0 {
 			s.controllerID = gen
-			return proto.PTYRoleController, false
+			return proto.PTYRoleController, s.issueControllerLeaseLocked(leaseOwner), false
 		}
-		// Preserve observer role when replacing an observer's own leg so a
-		// migrating/reconnecting observer is never auto-promoted if controllerID == 0.
-		return proto.PTYRoleObserver, false
+		return proto.PTYRoleObserver, "", false
 	}
-	if s.controllerID == 0 {
+
+	// Resumed attach (same-bridge leg switch, new-bridge resume, or local hosted resume):
+	// restore controller ONLY when requestedLease matches the currently valid controller lease
+	// for this authenticated caller. Never auto-promote just because controllerID == 0.
+	if requestedLease != "" && s.matchesControllerLeaseLocked(caller, requestedLease) {
+		if s.controllerID != 0 && (prevLeg == nil || s.controllerID != prevLeg.gen) {
+			if prevCtrl, ok := s.attachments[s.controllerID]; ok {
+				prevCtrl.role = proto.PTYRoleObserver
+				demotedPrev = true
+			}
+		}
 		s.controllerID = gen
-		return proto.PTYRoleController, false
+		return proto.PTYRoleController, s.issueControllerLeaseLocked(leaseOwner), demotedPrev
 	}
-	return proto.PTYRoleObserver, false
+	if prevLeg != nil && s.controllerID == prevLeg.gen {
+		s.controllerID = 0
+		s.clearControllerLeaseLocked()
+	}
+	return proto.PTYRoleObserver, "", false
 }
 
 // replayCursorLocked returns where the new attachment starts replaying, the BaseOffset to

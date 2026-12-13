@@ -27,16 +27,20 @@ final class ConnectionStreamTerminationTests: XCTestCase {
     func testPTYExitAndBareEOFAreDistinguishedWithoutSSE() async throws {
         let ready = streamFrame(8, try wireFixture("pty-session-control.json"))
             + streamFrame(8, try wireFixture("stream.pty.route.json"))
+        let generation = streamFrame(
+            8,
+            try fixtureJSON("p2/pty.control.outputGeneration.json", replacing: ["shellGeneration": 1, "atOffset": 4096])
+        )
         for sendsExit in [true, false] {
             let exit = sendsExit ? streamFrame(3, Data(#"{"exitCode":7}"#.utf8)) : Data()
             let output = Data("PTY output before exit".utf8)
-            let (client, server) = try await stream("pty", ready + streamFrame(1, output) + exit)
+            let (client, server) = try await stream("pty", ready + generation + streamFrame(1, output) + exit)
             let pty = try await client.openPTY(
                 connectionTestTarget, size: connectionTestSize, term: "xterm", interactive: false,
                 requestContext: .init(source: .background)
             )
             let peer = try await server.request(scriptUpgrade("pty"))
-            peer.socket.close()
+            try await peer.sendEOF()
             let received = await collectBytes(pty.output)
             XCTAssertEqual(received, output)
             do {
@@ -98,7 +102,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
             requestContext: .init(source: .background)
         )
         let peer = try await server.request(scriptUpgrade("exec"))
-        peer.socket.close()
+        try await peer.sendEOF()
         do {
             _ = try await exec.waitExit()
             XCTFail("Bare exec EOF must fail")
@@ -139,7 +143,7 @@ final class ConnectionStreamTerminationTests: XCTestCase {
                 requestContext: .init(source: .background)
             )
             let peer = try await server.request(scriptUpgrade("monitor"))
-            peer.socket.close()
+            try await peer.sendEOF()
             let (lines, error) = try await withAirTTYTestDeadline(
                 "Monitor termination after metrics", unblock: { peer.socket.close() }
             ) {

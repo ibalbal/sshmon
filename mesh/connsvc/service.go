@@ -82,9 +82,10 @@ type Service struct {
 	sessions   map[string]*session
 	tickets    map[string]*ticket
 	helpers    map[[32]byte]*helperGrant
-	sshWork    sync.WaitGroup
-	streamWork sync.WaitGroup
-	now        func() time.Time
+	sshWork               sync.WaitGroup
+	streamWork            sync.WaitGroup
+	now                   func() time.Time
+	onPeerInputWaitingLeg func(ackedGen uint64, opened bool)
 }
 
 // New creates the connection runtime and its management handler.

@@ -19,17 +19,17 @@ func TestPTYShellReplacementBroadcastAndOffsets(t *testing.T) {
 	second := attachTestClient(t, t.Context(), s, caller, proto.StreamOpenRequest{ClientInstanceID: "second"}, true)
 	defer second.conn.Close()
 	clients := []*ptyTestClient{first, second}
-	s.bufferPTYOutput([]byte("abc"))
+	s.bufferPTYOutputGen([]byte("abc"), 1)
 	for _, client := range clients {
 		if got := client.readDataContaining(t, "abc", time.Second); got != "abc" {
 			t.Fatalf("before replacement %q", got)
 		}
 	}
 	route := proto.RouteInfo{Engine: proto.EngineSSHCore, Kind: proto.RouteDirect, ObservedAt: time.Now().UTC()}
-	if err := s.ShellReplaced(route); err != nil {
-		t.Fatal(err)
+	if gen, err := s.ReplaceShell(route); err != nil || gen != 2 {
+		t.Fatalf("ReplaceShell = %d, %v", gen, err)
 	}
-	s.bufferPTYOutput([]byte("def"))
+	s.bufferPTYOutputGen([]byte("def"), 2)
 	for _, client := range clients {
 		ft, payload, err := frame.Read(client.br)
 		var change proto.PTYControlPayload
@@ -44,6 +44,11 @@ func TestPTYShellReplacementBroadcastAndOffsets(t *testing.T) {
 		}
 		if err != nil || ft != proto.PTYFrameControl || json.Unmarshal(payload, &msg) != nil || msg.Type != "route" || msg.Route.Kind != route.Kind {
 			t.Fatalf("route %d %s %v", ft, payload, err)
+		}
+		ft, payload, err = frame.Read(client.br)
+		var outGen proto.PTYOutputGenerationPayload
+		if err != nil || ft != proto.PTYFrameControl || json.Unmarshal(payload, &outGen) != nil || outGen.ShellGeneration != 2 || outGen.AtOffset != 3 {
+			t.Fatalf("outputGeneration %d %s %v", ft, payload, err)
 		}
 		if got := client.readDataContaining(t, "def", time.Second); got != "def" {
 			t.Fatalf("after replacement %q", got)

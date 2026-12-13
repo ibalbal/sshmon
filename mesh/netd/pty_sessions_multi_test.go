@@ -365,11 +365,12 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	go func() {
 		defer close(macDone2)
 		sess2.AttachWithCaller(context.Background(), NewBufferedStream(macSrv2), mac, proto.StreamOpenRequest{
-			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1", ControlLease: mr.ControlLease,
 		}, proto.RouteMeshDirect, true)
 	}()
+	macBR2 := bufio.NewReader(macCli2)
 	var mr2 proto.StreamOpenResponse
-	if err := frame.ReadJSONLine(bufio.NewReader(macCli2), frame.MaxHeaderLine, &mr2); err != nil || !mr2.OK || mr2.Role != proto.PTYRoleController {
+	if err := frame.ReadJSONLine(macBR2, frame.MaxHeaderLine, &mr2); err != nil || !mr2.OK || mr2.Role != proto.PTYRoleController {
 		t.Fatalf("mac2 openResp: err=%v resp=%+v", err, mr2)
 	}
 	select {
@@ -377,7 +378,18 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("replaced prevLeg leaked goroutines on QUIC stream kick")
 	}
-	_ = frame.NewWriter(macCli2).WriteClose()
+	if err := frame.NewWriter(macCli2).WriteCloseRequest("req-mac2-close"); err != nil {
+		t.Fatalf("mac2 WriteCloseRequest: %v", err)
+	}
+	for {
+		ft, _, rerr := frame.Read(macBR2)
+		if rerr != nil {
+			t.Fatalf("mac2 read PTYFrameExit: %v", rerr)
+		}
+		if ft == proto.PTYFrameExit {
+			break
+		}
+	}
 	<-macDone2
 }
 

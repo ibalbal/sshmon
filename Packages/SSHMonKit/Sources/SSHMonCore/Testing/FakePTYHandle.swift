@@ -14,24 +14,38 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     public let ptySessionID: String?
     public let clientInstanceID = UUID().uuidString
     public let resumed: Bool
+    public let replayFrom: UInt64
+    public let replayUntil: UInt64
     public let shellGeneration: UInt64
+    public let initialControl: AirTTYPTYControlState
+    public let accessScope: AirTTYAttachAccessScope?
     public let output: AsyncStream<Data>
     public let inputEvents: AsyncStream<AirTTYPTYInputEvent>
 
-    private let continuation: AsyncStream<Data>.Continuation
-    private let inputContinuation: AsyncStream<AirTTYPTYInputEvent>.Continuation
+    var orderedEvents: AsyncStream<AirTTYTerminalEvent> { buffer.stream() }
+    var localFeedbackEvents: AsyncStream<AirTTYTerminalEvent> { feedback.stream() }
+    var l1Metrics: AirTTYStreamBufferMetrics? { buffer.metrics() }
+
+    private let buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
+    private let feedback = AirTTYInputFeedbackBuffer()
     private let lock = NSLock()
     private var _route: AirTTYRoute
     private var _writtenData: [Data] = []
     private var _resizedSizes: [TerminalSize] = []
     private var pendingInput = Data()
+    private var stagedAdoptedInput: Data?
     private var isQueueingInput = false
     private var writeAction: (@Sendable (Data) async -> Void)?
     private var _isDetached = false
     private var _detachCount = 0
     private var _isClosed = false
+    private var _closeRequestCount = 0
+    private var closeTracker = AirTTYPTYCloseTracker()
     private var inputState = InputState.active
+    private var currentControl: AirTTYPTYControlState
+    private var currentShellGeneration: UInt64
     private var emittedOffset: UInt64
+    private var replayActive: Bool
     private var scriptedDetachOffset: UInt64?
     private var _exitCode: Int32?
     private var exitErrors: [any Error] = []
@@ -44,36 +58,128 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
     public var isDetached: Bool { lock.airttySync { _isDetached } }
     public var detachCount: Int { lock.airttySync { _detachCount } }
     public var isClosed: Bool { lock.airttySync { _isClosed } }
+    public var closeRequestCount: Int { lock.airttySync { _closeRequestCount } }
 
     public init(
         sessionID: String,
         ptySessionID: String? = nil,
         resumed: Bool = false,
+        replayFrom: UInt64 = 0,
+        replayUntil: UInt64? = nil,
         shellGeneration: UInt64 = 1,
+        control: AirTTYPTYControlState = .init(role: .controller, writeMode: "exclusive"),
+        accessScope: AirTTYAttachAccessScope? = .owner,
         route: AirTTYRoute,
         initialOutputs: [Data] = [],
         detachOffset: UInt64 = 0,
         exitCode: Int32? = 0,
         finishAfterInitial: Bool = false
     ) {
-        self.sessionID = sessionID; self.ptySessionID = ptySessionID; self.resumed = resumed
+        let resolvedReplayUntil = max(replayFrom, replayUntil ?? replayFrom)
+        self.sessionID = sessionID
+        self.ptySessionID = ptySessionID
+        self.resumed = resumed
+        self.replayFrom = replayFrom
+        self.replayUntil = resolvedReplayUntil
         self.shellGeneration = shellGeneration
-        self._route = route; self._exitCode = exitCode
-        self.emittedOffset = detachOffset + initialOutputs.reduce(UInt64(0)) { $0 + UInt64($1.count) }
-        let (stream, cont) = AsyncStream.makeStream(of: Data.self)
-        self.output = stream; self.continuation = cont
-        (inputEvents, inputContinuation) = AsyncStream.makeStream(of: AirTTYPTYInputEvent.self)
-        for chunk in initialOutputs { cont.yield(chunk) }
-        if finishAfterInitial { cont.finish() }
+        self.initialControl = control
+        self.accessScope = accessScope
+        self.currentControl = control
+        self.currentShellGeneration = shellGeneration
+        self._route = route
+        self._exitCode = exitCode
+        self.emittedOffset = replayFrom > 0 ? replayFrom : detachOffset
+        self.replayActive = resolvedReplayUntil > replayFrom
+        let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(
+            maxEvents: AirTTYStreamBudget.l1MaxEvents,
+            maxBytes: AirTTYStreamBudget.l1MaxBytes,
+            byteCost: { $0.bufferedByteCost }
+        )
+        self.buffer = buffer
+        self.output = buffer.stream { event in
+            guard case .output(let segment) = event else { return nil }
+            return segment.bytes
+        }
+        self.inputEvents = feedback.inputEventsStream()
+        for chunk in initialOutputs { emitOutput(chunk) }
+        if finishAfterInitial { buffer.finish() }
     }
 
     func updateRoute(_ route: AirTTYRoute) { lock.airttySync { _route = route } }
-    public func emitOutput(_ data: Data) { lock.airttySync { emittedOffset += UInt64(data.count) }; continuation.yield(data) }
-    public func emitOutput(_ text: String) { emitOutput(Data(text.utf8)) }
-    public func finishOutput() {
-        _ = relinquishInput(toSameSession: false)
-        continuation.finish()
+
+    public func emitOutput(_ data: Data) {
+        let events: [AirTTYTerminalEvent] = lock.airttySync {
+            guard !data.isEmpty else { return [] }
+            var emitted: [AirTTYTerminalEvent] = []
+            var cursor = data.startIndex
+            while cursor < data.endIndex {
+                if replayActive && emittedOffset < replayUntil {
+                    let take = min(data.endIndex - cursor, Int(min(UInt64(Int.max), replayUntil - emittedOffset)))
+                    let chunk = Data(data[cursor..<(cursor + take)])
+                    let start = emittedOffset
+                    emittedOffset += UInt64(take)
+                    emitted.append(.output(.init(
+                        bytes: chunk, kind: .replay, offsets: start..<emittedOffset,
+                        shellGeneration: currentShellGeneration
+                    )))
+                    cursor += take
+                    if emittedOffset >= replayUntil {
+                        replayActive = false
+                        emitted.append(.replayEnded(at: replayUntil))
+                    }
+                } else {
+                    let chunk = Data(data[cursor..<data.endIndex])
+                    let start = emittedOffset
+                    emittedOffset += UInt64(chunk.count)
+                    emitted.append(.output(.init(
+                        bytes: chunk, kind: .live, offsets: start..<emittedOffset,
+                        shellGeneration: currentShellGeneration
+                    )))
+                    cursor = data.endIndex
+                }
+            }
+            return emitted
+        }
+        for event in events { _ = buffer.tryEnqueue(event) }
     }
+
+    public func emitOutput(_ text: String) { emitOutput(Data(text.utf8)) }
+
+    public func emitSyntheticOutput(_ data: Data, shellGeneration: UInt64? = nil) {
+        let event: AirTTYTerminalEvent = lock.airttySync {
+            let offset = emittedOffset
+            return .output(.init(
+                bytes: data, kind: .synthetic, offsets: offset..<offset,
+                shellGeneration: shellGeneration ?? currentShellGeneration
+            ))
+        }
+        _ = buffer.tryEnqueue(event)
+    }
+
+    public func emitEvent(_ event: AirTTYTerminalEvent) {
+        lock.airttySync {
+            switch event {
+            case .output(let seg) where seg.kind != .synthetic:
+                emittedOffset = max(emittedOffset, seg.offsets.upperBound)
+            case .streamGap(let resumeAt):
+                emittedOffset = max(emittedOffset, resumeAt)
+            case .controlChanged(let state):
+                currentControl = state
+            case .shellReplaced(let gen):
+                currentShellGeneration = gen
+                discardInput()
+            default:
+                break
+            }
+        }
+        _ = buffer.tryEnqueue(event)
+    }
+
+    public func finishOutput() {
+        _ = relinquishInput(toSameSession: false, finishStream: true)
+        buffer.finish()
+    }
+
     public func interruptTransport(_ error: AirTTYConnError) {
         lock.airttySync {
             exitErrors.append(error)
@@ -82,12 +188,13 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
             } else {
                 inputState = .ended
                 discardInput()
-                inputContinuation.finish()
+                feedback.finish()
             }
         }
-        continuation.finish()
+        buffer.finish()
     }
-    public func emitInputEvent(_ event: AirTTYPTYInputEvent) { inputContinuation.yield(event) }
+
+    public func emitInputEvent(_ event: AirTTYPTYInputEvent) { feedback.yield(.input(event)) }
     public func scriptDetachOffset(_ offset: UInt64) { lock.airttySync { scriptedDetachOffset = offset } }
     public func scriptExitCode(_ exitCode: Int32?) { lock.airttySync { _exitCode = exitCode } }
     public func scriptExitError(_ error: any Error) { lock.airttySync { exitErrors.append(error) } }
@@ -101,15 +208,12 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
         guard !data.isEmpty else { return }
         let action = try lock.airttySync { () -> (@Sendable (Data) async -> Void)? in
             guard inputState != .ended, !_isClosed else { throw CancellationError() }
+            guard currentControl.canWrite else {
+                feedback.yield(.controlDenied(reason: "session write control is held by another attachment"))
+                return nil
+            }
             if inputState == .awaitingReplacement || isQueueingInput {
-                let available = Self.inputLimit - pendingInput.count
-                if available > 0 {
-                    pendingInput.append(data.prefix(available))
-                    inputContinuation.yield(.queued(totalBytes: pendingInput.count))
-                }
-                if data.count > available {
-                    inputContinuation.yield(.queueFull(rejectedBytes: data.count - available))
-                }
+                queueInputLocked(data, notify: true)
                 return nil
             }
             _writtenData.append(data)
@@ -117,6 +221,22 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
             return writeAction
         }
         await action?(data)
+    }
+
+    public func writeImmediately(_ data: Data) async throws -> Bool {
+        guard !data.isEmpty else { return false }
+        let (sent, action) = try lock.airttySync { () -> (Bool, (@Sendable (Data) async -> Void)?) in
+            guard inputState == .active, !_isClosed, !isQueueingInput else { return (false, nil) }
+            guard currentControl.canWrite else {
+                feedback.yield(.controlDenied(reason: "session write control is held by another attachment"))
+                return (false, nil)
+            }
+            _writtenData.append(data)
+            if let error = airttyPopFirst(&writeErrors) { throw error }
+            return (true, writeAction)
+        }
+        await action?(data)
+        return sent
     }
 
     func applyPhase(_ phase: AirTTYSessionPhase) {
@@ -134,12 +254,48 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
         }
     }
 
-    func relinquishInput(toSameSession: Bool) -> Data {
+    func stageAdoptedInput(_ data: Data) {
+        guard !data.isEmpty else { return }
+        lock.airttySync { stagedAdoptedInput = data }
+    }
+
+    func releaseAdoptedInput() async -> (events: [AirTTYPTYInputEvent], error: (any Error)?) {
+        let staged: Data? = lock.airttySync {
+            defer { stagedAdoptedInput = nil }
+            return stagedAdoptedInput
+        }
+        guard let staged, !staged.isEmpty else { return ([], nil) }
+        let outcome = lock.airttySync { () -> Result<AirTTYPTYInputEvent, any Error> in
+            guard currentControl.canWrite else { return .success(.discarded(bytes: staged.count)) }
+            guard inputState != .ended, !_isClosed else { return .success(.discarded(bytes: staged.count)) }
+            if inputState == .awaitingReplacement || isQueueingInput {
+                queueInputLocked(staged, notify: false)
+                return .success(.queued(totalBytes: pendingInput.count))
+            }
+            _writtenData.append(staged)
+            if let error = airttyPopFirst(&writeErrors) { return .failure(error) }
+            return .success(.flushed(bytes: staged.count))
+        }
+        switch outcome {
+        case .success(let event):
+            return ([event], nil)
+        case .failure(let error):
+            return ([.discarded(bytes: staged.count)], error)
+        }
+    }
+
+    func cancelAdoptedInput() async {
+        lock.airttySync { stagedAdoptedInput = nil }
+    }
+
+    func relinquishInput(toSameSession: Bool, finishStream: Bool = false) -> Data {
         lock.airttySync {
             inputState = .ended
             if !toSameSession {
                 discardInput()
-                inputContinuation.finish()
+                feedback.finish()
+            } else if finishStream {
+                feedback.finish()
             }
             let input = pendingInput
             pendingInput = Data()
@@ -149,36 +305,116 @@ public final class FakePTYHandle: AirTTYPTYHandshake, @unchecked Sendable {
 
     func finishInputTransfer(bytes: Int, sent: Bool) {
         if bytes > 0 {
-            inputContinuation.yield(sent ? .flushed(bytes: bytes) : .discarded(bytes: bytes))
+            feedback.yield(.input(sent ? .flushed(bytes: bytes) : .discarded(bytes: bytes)))
         }
-        inputContinuation.finish()
+        feedback.finish()
+    }
+
+    private func queueInputLocked(_ data: Data, notify: Bool) {
+        let available = Self.inputLimit - pendingInput.count
+        if available > 0 {
+            pendingInput.append(data.prefix(available))
+            if notify { feedback.yield(.input(.queued(totalBytes: pendingInput.count))) }
+        }
+        if data.count > available, notify {
+            feedback.yield(.input(.queueFull(rejectedBytes: data.count - available)))
+        }
     }
 
     private func discardInput() {
         guard !pendingInput.isEmpty else { return }
-        inputContinuation.yield(.discarded(bytes: pendingInput.count))
+        feedback.yield(.input(.discarded(bytes: pendingInput.count)))
         pendingInput.removeAll(keepingCapacity: true)
     }
+
     public func resize(_ size: TerminalSize) async throws {
-        try lock.airttySync { _resizedSizes.append(size); if let e = airttyPopFirst(&resizeErrors) { throw e } }
+        try lock.airttySync {
+            _resizedSizes.append(size)
+            if let error = airttyPopFirst(&resizeErrors) { throw error }
+        }
     }
-    public func detach() async -> UInt64 {
+
+    func detachForTermination() async { _ = detach(preservePending: false) }
+    public func detach() async -> UInt64 { detach(preservePending: true) }
+
+    private func detach(preservePending: Bool) -> UInt64 {
         let offset = lock.airttySync { () -> UInt64 in
-            _isDetached = true; _detachCount += 1
-            if ptySessionID != nil && inputState == .active {
+            _isDetached = true
+            _detachCount += 1
+            if !preservePending {
+                inputState = .ended
+                if let staged = stagedAdoptedInput {
+                    feedback.yield(.input(.discarded(bytes: staged.count)))
+                    stagedAdoptedInput = nil
+                }
+                discardInput()
+                feedback.finish()
+            } else if ptySessionID != nil && inputState == .active {
                 inputState = .awaitingReplacement
             }
             return scriptedDetachOffset ?? emittedOffset
         }
-        continuation.finish()
+        buffer.finish()
         return offset
     }
+
     public func waitExit() async throws -> Int32? {
         try lock.airttySync {
             if let error = airttyPopFirst(&exitErrors) { throw error }
             return _isDetached ? nil : _exitCode
         }
     }
+
+    var latestControlState: AirTTYPTYControlState { get async { lock.airttySync { currentControl } } }
+
+    func hasAcceptedHostCloseVerdict(for requestID: String) async -> Bool {
+        lock.airttySync { closeTracker.hasAcceptedVerdict(for: requestID) }
+    }
+
+    func requestHostClose() async -> AirTTYHostCloseSendResult {
+        let decision: (action: AirTTYHostCloseSendResult, denied: Bool, shouldClose: Bool) = lock.airttySync {
+            guard !_isClosed, inputState != .ended else { return (.stopped, false, false) }
+            switch closeTracker.begin() {
+            case .alreadyPending(let existing):
+                return (.alreadyPending(requestID: existing), false, false)
+            case .start(let requestID):
+                _closeRequestCount += 1
+                if currentControl.role != .controller {
+                    _ = closeTracker.resolveDenied(requestID: requestID)
+                    return (.sent(requestID: requestID), true, false)
+                }
+                closeTracker.markHostExitAccepted()
+                return (.sent(requestID: requestID), false, true)
+            }
+        }
+        if decision.denied {
+            _ = buffer.tryEnqueue(.controlDenied(
+                reason: "only the active controller can close this session; claim control first or detach",
+                kind: .close
+            ))
+        } else if decision.shouldClose {
+            await close()
+        }
+        return decision.action
+    }
+
+    func noteTransportWriteFailure(_ error: AirTTYConnError) async {
+        let shouldInterrupt: Bool = lock.airttySync { inputState != .ended }
+        if shouldInterrupt {
+            interruptTransport(error)
+        }
+    }
+
+    func abortTransport() async {
+        lock.airttySync {
+            inputState = .ended
+            stagedAdoptedInput = nil
+            discardInput()
+        }
+        feedback.finish()
+        buffer.abort()
+    }
+
     public func close() async {
         lock.airttySync { _isClosed = true }
         finishOutput()

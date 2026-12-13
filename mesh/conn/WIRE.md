@@ -26,13 +26,17 @@
 | `pty.inputDropped` | 宿主写入失败发送 inputDropped |
 | `pty.replayFrom` | session 带回放起点，包括显式的 0 |
 | `events.ptySession` | SSE 提供 ptySession 事件 |
+| `pty.replayUntil` | session 带回放终点 `replayUntil` 与初始控制状态 `control`，流内重附着发 `replayBoundary`（含显式 0 `currentOffset`、`shellGeneration`、`control`） |
+| `pty.outputGeneration` | 输出游标带内发 `outputGeneration`（含显式 0 `atOffset`），客户端换代确认发 `ackShellGeneration` |
+| `pty.resumeIntent` | `pty.resume` 必带 `attachIntent`（`observe`\|`auto`）与可选 `controlLease`，控制方获签发不透明 `controlLease`；`auto` 且租约有效才恢复 controller |
+| `pty.closeRequest` | `PTYFrameClose` 携带 `{"requestID":"<1..64B>"}`，拒绝走专用控制帧 `closeDenied`，宿主同意关闭时先发 `PTYFrameExit` 再关闭附着流 |
 
 ### 1.2 对端握手
 
 在同一条已认证的 QUIC 连接上先发送 `PEER_HELLO`。按 PTY 控制权限校验身份和授权后，先返回 `{"ok":true}`，再发送一行与本机 hello 同结构的 JSON（第二行见 `p2-11/peer.hello.response.json`）。握手本身没有会话副作用。旧对端明确回复 unsupported stream kind 时，客户端要求升级 peerNetd。显式授权拒绝保持 policyDenied。
 
 - `PEER_HELLO`、`PEER_PTY` 和 `PEER_PTY_CTRL` 的 StreamOpenRequest 必带 `controlProtocol` 字符串。缺失或版本不兼容在创建、附着、接管或控制会话之前拒绝，StreamOpenResponse 包含 `errorCode=upgradeRequired` 和 `upgrade`。target 按请求方视角选择 localNetd 或 peerNetd。
-- 按 nodeID 与 instanceId 保存能力，仅在原连接有效。每次打开（含流内重附着）验证连接归属。PTY 要求 hosted、shellGeneration、inputDropped、replayFrom 四项 pty 能力，控制要求 pty.sessions。缺失即停止，错误传给调用方，stage 为 peer。
+- 按 nodeID 与 instanceId 保存能力，仅在原连接有效。每次打开（含流内重附着）验证连接归属。PTY 要求 `pty.hosted`、`pty.shellGeneration`、`pty.inputDropped`、`pty.replayFrom`、`pty.replayUntil`、`pty.outputGeneration`、`pty.resumeIntent`、`pty.closeRequest` 八项能力，控制要求 `pty.sessions`。缺失即停止，错误传给调用方，stage 为 peer。
 - `p2-11/` 共 10 份 golden，涵盖本机、对端、错误以及 Go 和 Swift 共用的版本矩阵。
 
 ---
@@ -67,7 +71,7 @@ P1 基线共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `
 | 17c | `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query: `peerNodeId?` | 无 → 空 | 204 | 403 / 404 | `p2/pty-sessions.delete.error.json` |
 | 18 | `GET /v1/conn/hello` | — | 无 → `{protocol,instanceId}` | 200 | 400 / 412 | `p2-11/hello.response{,.degraded}.json` |
 
-P2 的 PTY 目录有十一份 golden。指定对端时经 PEER_PTY_CTRL 在对端鉴权，拒绝为 policyDenied，reason 携带 denyReason。名称去首尾空白后最多 64 字符，空串恢复默认名。仅本机事件进入 SSE 游标和快照，`ptySession` 携带完整 PTYSessionInfo，`ptySessionRemoved` 携带 {ptySessionId}（`p2/events.*.json`）。
+P2 的 PTY 目录有十八份 golden。指定对端时经 PEER_PTY_CTRL 在对端鉴权，拒绝为 policyDenied，reason 携带 denyReason。名称去首尾空白后最多 64 字符，空串恢复默认名。仅本机事件进入 SSE 游标和快照，`ptySession` 携带完整 PTYSessionInfo，`ptySessionRemoved` 携带 {ptySessionId}（`p2/events.*.json`）。
 
 访客只能查看、附着、改名和结束同一授权、同一账号创建的会话。同一共享码下的不同访客共用 8 个会话的额度，彼此隔离。主人可查看、改名和结束全部会话，不能附着访客会话。共享会话在票据与目录期限中较早的时间结束，撤销立即生效。两者均未知时，最后一个附着方离开就结束会话。
 
@@ -96,7 +100,7 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 - **`BypassOverride` 优先级与归一化**：`Target.BypassOverride` → `preferences.perHost[serverId]` → `preferences.bypassTUN`（全局）。JSON 中空串 `""` 归一化为 `"inherit"`；非 JSON 字符串（`null` / 布尔 / 数字等）或非法枚举值一律返回 `400`。`Planner` 负责计算最终 `RouteStep.bypassTUN`，转换函数 `Target.ToConnectionRequest(step)` 只复制该结果。
 - **`preferences` 响应**：`GET /v1/conn/preferences` 与 `PUT /v1/conn/preferences` 均返回 `200 OK` 及归一化后的 `Preferences` JSON（`{"bypassTUN":bool,"perHost":{serverId:override}}`）。
 - **`sessions/{sessionId}/close`**：取代旧 `/v1/ssh/disconnect`，**无请求体**，`sessionId` 位于 URL 路径中，响应 `200 OK` 返回 `{"ok":bool,"closed":bool}`。
-- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, name?, labels?, resume?{ptySessionId, resumeOffset}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
+- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, name?, labels?, resume?{ptySessionId, resumeOffset, attachIntent, controlLease?}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
 
 ---
 
@@ -169,23 +173,27 @@ Connection: Upgrade
 | `1` | `PTYFrameData` | 双向 | 原始终端字节 | 写入按 32 KiB 分片 |
 | `2` | `PTYFrameResize` | C → S | JSON `{"cols":uint16,"rows":uint16,"force"?:bool}` | 窗口尺寸变更 |
 | `3` | `PTYFrameExit` | S → C | JSON `{"exitCode":int}` | 远端 PTY 退出 |
-| `4` | `PTYFrameClose` | C → S | 空（`length=0`） | **结束远端 PTY 会话**（controller only） |
+| `4` | `PTYFrameClose` | C → S | JSON `{"requestID":"<1..64B>"}` | **请求结束远端 PTY 会话**（controller only；`p2/pty.frame.close.request.json`） |
 | `5` | `PTYFramePing` | 双向 | 空（`length=0`） | 应用层保活探测 |
 | `6` | `PTYFramePong` | 双向 | 空（`length=0`） | 应用层保活应答 |
 | `7` | 保留帧号 | — | — | 路由变化经 `type=route` 通知 |
 | `8` | `PTYFrameControl` | 双向 | UTF-8 JSON | 所有控制消息由 JSON 字段 `type` 区分 |
 | `9` | `PTYFrameDetach` | C → S | 空（`length=0`） | **断开当前附着，共享会话寿命见 §2** |
 
-- **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 显式终止远端 PTY 进程；`PTYFrameDetach` 仅卸载当前客户端附着，除共享期限未知且最后一个附着方离开外，远端会话继续存活并可后续续连。
-- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`error`、`shellReplaced`、`inputDropped`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
-  - `{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"shellGeneration":uint64}`（`PTYSessionControlMessage`，§9 Q21）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。
+- **`close`（`4`）与 `detach`（`9`）语义区别**：`PTYFrameClose` 携带非空且 ≤ 64 UTF-8 字节的唯一 `requestID`（缺载荷或非法 `requestID` 按协议错误处理）。每个逻辑附着最多一个未决关闭，宿主对每个 `requestID` 至多裁定一次：同意关闭时终止进程并**先发送 `PTYFrameExit` 再关闭附着流**；拒绝关闭时发送专用控制帧 `{"type":"closeDenied","requestID":"…","reason":"…"}`（与写入 `control_denied` 及 `presence_update` 分离，不被洪峰挤掉），裁定按 `(已鉴权调用方, 托管会话, 逻辑附着身份)` 跨 leg 保留并重投，重复 `requestID` 返回原裁定而不重新执行关闭。宿主生成的所有拒绝原因文本按完整 UTF-8 字符边界限制为 1 KiB。`PTYFrameDetach` 仅卸载当前客户端附着并回收该逻辑附着的关闭裁定，除共享期限未知且最后一个附着方离开外，远端会话继续存活并可后续续连。
+- **控制消息**：经 `PTYFrameControl`（帧号 `8`）发送 UTF-8 JSON。使用必填的 JSON 字段 `"type"` 分派 `session`、`route`、`error`、`replayBoundary`、`outputGeneration`、`ackShellGeneration`、`closeDenied`、`shellReplaced`、`inputDropped`、`claim_control`、`release_control`、`presence_update`、`control_denied`、`set_write_mode`、`overflow_reset`：
+  - `{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"replayUntil":uint64,"shellGeneration":uint64,"control":{"role":"controller|observer","writeMode":"exclusive|shared","controllerDeviceName"?:string,"controlLease"?:string},"accessScope"?:"owner|guest"}`（`PTYSessionControlMessage`，§9 Q21 / P2-00 §2、§8.1）：在**首个 `route` 帧之前**发送一次，非托管持久化会话省略 `ptySessionId`。`replayFrom` 与 `replayUntil` 均含显式 0 且满足 `replayFrom <= replayUntil`，回放区间为 `[replayFrom, replayUntil)`。`control` 必填，取自宿主开流响应；本附着为 `controller` 时宿主签发不透明非空 `controlLease`，`observer` 省略（禁止出现在 `observer` 上）。见 `pty-session-control.json` 与 `p2/pty.control.session.lease.json`。`accessScope` 由宿主按已鉴权 `Caller` 给出（`owner` 表示本机或同账号节点，`guest` 表示经共享附着到他人节点），仅宿主无法确定时省略。
   - `{"type":"route","route":<RouteInfo>}`（`PTYRouteControlMessage`）：紧随 `session` 发送一次，链路切换时再发。
+  - `{"type":"replayBoundary","currentOffset":uint64,"shellGeneration":uint64,"control":{"role":"controller|observer","writeMode":"exclusive|shared","controllerDeviceName"?:string,"controlLease"?:string}}`（`PTYReplayBoundaryControlMessage`，P2-00 §2、§8.1）：对端流内重新附着时，在转发新回放前发送（帧序：`overflow_reset? → replayBoundary → route → 数据`）。`currentOffset` 必填含显式 0（局部显式编码），`shellGeneration >= 1`，`control` 必填。每次重新附着（初次、流内 `replayBoundary`、续接）同步清除旧链路尚未消费的合成字节计数（`skip` / `recoveryBytes`），普通 `route` 不清除。见 `p2/pty.control.replayBoundary.json`。
+  - `{"type":"outputGeneration","shellGeneration":uint64,"atOffset":uint64}`（`PTYOutputGenerationControlMessage`，P2-00 §2）：输出游标（实时与回放统一）在交付某生产代次的首字节前发送，且每次附着与流内重新附着在游标起点先发一次；`atOffset` 必填含显式 0（局部显式编码），`shellGeneration >= 1`。客户端仅据此标记输出段生产代次；同流内 `atOffset` 小于当前真实接收偏移或同会话代次倒退为非重试协议错误。见 `p2/pty.control.outputGeneration.json`。
+  - `{"type":"ackShellGeneration","shellGeneration":uint64}`（`PTYAckShellGenerationControlMessage`，C → S，P2-00 §2）：客户端收到 `shellReplaced` 并完成 Q40 处置后发往宿主确认可写代次（`shellGeneration >= 1`）。宿主在换代后、收到该附着确认前丢弃其输入并发送 `inputDropped`。见 `p2/pty.control.ackShellGeneration.json`。
+  - `{"type":"closeDenied","requestID":"<1..64B>","reason":"…"}`（`PTYCloseDeniedControlMessage`，S → C，P2-00 §2 条款 6）：宿主拒绝 `PTYFrameClose` 请求时下发的专用控制帧（要求已协商 `pty.closeRequest`），与写入 `control_denied` 及 `presence_update` 分离；客户端按 `requestID` 匹配并去重。见 `p2/pty.control.closeDenied.json`。
   - `{"type":"error","error":<APIError>}`（`PTYErrorControlMessage`，Q41）：除远端进程退出使用 `PTYFrameExit` 外，所有结束路径均发送此终态帧，包括首个 `session` 之前的失败。授权拒绝或撤权的原因和时间放在 `error.reason` / `error.detail`。对端 netd 的 QUIC 拒绝控制帧由 connsvc 转换为此错误帧。JSON 样例见 `q41/pty.error.json`。终态写入超过预算时直接关闭。缺少终态帧的 EOF 为连接错误。
-  - 解码器先读 `"type"`，`session`、`route` 与 `error` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码。
-  - `resumeOffset` 由客户端自行累计（从 `replayFrom` 起算，偏移落在缓冲起点之前时取实际起点，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
+  - 解码器先读 `"type"`，`session`、`route`、`replayBoundary`、`outputGeneration`、`ackShellGeneration`、`closeDenied` 与 `error` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码（仅 `presence_update` 在 `yourRole=="controller"` 时可带非空 `controlLease`）。
+  - `resumeOffset` 由客户端自行累计（从 `replayFrom` 起算，偏移落在缓冲起点之前时取实际起点，每收到 1 字节真实 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
   - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"type":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。Golden 见 `p1-03g/pty-overflow-reset.json`。
 - 本机、OpenSSH、SSHCore 的会话均由 ptyhost 托管，断开或 detach 后按 §2 的寿命规则保留会话。新建可传 `pty.name` 与 `pty.labels`（最多 32 对，键 64 字节、值 256 字节，超限 invalidRequest）。续接回放后控制方触发一次重绘。见 `p2/ticket.pty.labels.request.json` 和 `p2/pty.control.session.replay.json`。
-- `session` 和 `PTYSessionInfo` 的 `shellGeneration` 从 1 开始。每次 SSHCore 更换 shell 都加 1，即使当时没有附着方。在线附着方收到 `{"type":"shellReplaced","shellGeneration":2}` 和新的 `route` 帧，保留画面和累计偏移。见 `p2/pty.control.shellReplaced.json`。
+- `session` 和 `PTYSessionInfo` 的 `shellGeneration` 从 1 开始。每次 SSHCore 更换 shell 都加 1，即使当时没有附着方。在线附着方优先收到 `{"type":"shellReplaced","shellGeneration":2}`（仅表示当前可写代次变化，用于输入安全；输出段生产代次由带内 `outputGeneration` 标定）和新的 `route` 帧，保留画面和累计偏移，完成 Q40 处置后回发 `ackShellGeneration`。见 `p2/pty.control.shellReplaced.json`。
 - SSE 状态为 `reconnecting` 或 `connecting` 时，客户端在本地排队并记录代次。仅当续接成功、会话 ID 和已知代次都匹配时才补发。换壳或代次未知时丢弃并提示（P1-00 Q40）。重连期间仍记录 resize，新 channel 使用最新尺寸。
 - 宿主写入失败时只向输入方发送 `{"type":"inputDropped","bytes":7}`，告知未送达字节数，客户端报告 `.discarded(bytes:)`。短写只计未写入的尾部，连续失败的字节数可以合并。宿主不会重放这些输入。见 `p2/pty.control.inputDropped.json`。
 
@@ -194,9 +202,9 @@ Connection: Upgrade
 08 00 00 00 8f  {"type":"route","route":{"kind":"direct","engine":"sshcore","rttMs":12,"bypassTUN":true,"interface":"en0","observedAt":"2026-12-08T00:00:00Z"}}
 ```
 
-- **续连语义（`pty.resume`）**：在 `POST /v1/conn/ticket` 的 `pty.resume` 中传入 `{"ptySessionId":"<id>","resumeOffset":<uint64>}`，附着既有托管持久化 PTY 并从指定字节偏移增量补发缓冲输出。远端会话包装策略（`persistentSessionMode`: `none|tmux|zellij|auto` 与 `persistentSessionName`）保留在 `Target` 中。
+- **续连语义（`pty.resume`）**：在 `POST /v1/conn/ticket` 的 `pty.resume` 中传入 `{"ptySessionId":"<id>","resumeOffset":<uint64>,"attachIntent":"observe"|"auto","controlLease"?:"<opaque>"}`，附着既有托管持久化 PTY 并从指定字节偏移增量补发缓冲输出。`attachIntent` 必填（缺字段或非法值报协议错误），`controlLease` 仅允许在 `attachIntent=="auto"` 时出现且非空。宿主仅在 `attachIntent=="auto"` 且 `controlLease` 与当前有效控制方租约（及已鉴权调用方）匹配时恢复 `controller`，控制权移交、主动释放、撤销或会话结束立即令旧租约失效；无法确认时一律以 `observer` 附着，绝不因 controller 空缺自动升权。`observe` 始终以 `observer` 附着。见 `ticket.pty.request.json` 与 `p2/ticket.pty.resume.observe.request.json`。远端会话包装策略（`persistentSessionMode`: `none|tmux|zellij|auto` 与 `persistentSessionName`）保留在 `Target` 中。
 
-- **原生对端附着**（netd 之间的 PEER_PTY，不经 HTTP ticket 客户端）：`sessionId`、`clientInstanceId`、`attachMode` 必填；缺字段或无效字段得到 `ok=false, errorCode=invalidRequest`。仅 `create` 创建会话，`attach`、`observe`、`takeover` 只查找既有会话；查无会话得到 `errorCode=sessionNotFound`。即使偏移为 0，也要用 `attach` 重挂并沿用 `clientInstanceId`。授权拒绝另走 Q36 的 `denyReason`。协议样例见 `mesh/proto/testdata/peer-pty.attach.request.json` 与 `peer-pty.missing.response.json`。
+- **原生对端附着**（netd 之间的 PEER_PTY，不经 HTTP ticket 客户端）：`sessionId`、`clientInstanceId`、`attachMode` 必填；缺字段或无效字段得到 `ok=false, errorCode=invalidRequest`。仅 `create` 创建会话，`attach`、`observe`、`takeover` 只查找既有会话；查无会话得到 `errorCode=sessionNotFound`。即使偏移为 0，也要重挂并沿用 `clientInstanceId`；`controlLease` 仅允许随 `attachMode=="attach"` 携带（`create`/`observe`/`takeover` 携带为 `invalidRequest`）。已知当前角色为旁观者、角色未知或无有效 `controlLease` 时，流内重新附着与新 bridge 续接均必须显式携带 `attachMode="observe"`；宿主仅在 `attachMode=="attach"` 且 `controlLease` 有效匹配时恢复 `controller`，绝不因 controller 空缺自动升权。流内重新附着另携带可选字段 `ackedShellGeneration`（`uint64`，首次开流省略），表示该逻辑附着最近一次已由客户端确认的可写代次；仅允许在续接附着（`resumed`）且 `<= 宿主当前 shellGeneration` 时出现（否则宿主以 `errorCode=invalidRequest` / `ErrInvalidAckedShellGeneration` 拒绝），宿主据此初始化新附着的 `ackedShellGen` 而非默认取当前代次。授权拒绝另走 Q36 的 `denyReason`。协议样例见 `mesh/proto/testdata/peer-pty.attach.request.json` 与 `peer-pty.missing.response.json`。
 
 ### 3.5 `monitor` 流（双向行分隔文本协议）
 
@@ -360,7 +368,7 @@ Q49 更新了 `trust.delete.request.json` 的 JSON 请求体。维护响应增�
 
 ## §9 增补（2026-12-08）
 
-- **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"shellGeneration":uint64}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的 PTY 字节累计。
+- **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"replayUntil":uint64,"shellGeneration":uint64,"control":<PTYControlState>,"accessScope"?:"owner|guest"}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的真实 PTY 字节累计。
 - **Q22**：`sessionNotFound` 为不可重试错误（`retryable: false`）。
 - **Q23**：`GET /v1/conn/agents` 无请求体、无 `target` 参数。
 - **Q26**：增删 `mesh/conn/testdata/contract/*.json` 须在同一提交中同步更新 Swift `ConnectionContractTestHelpers.swift` 注册表与计数。

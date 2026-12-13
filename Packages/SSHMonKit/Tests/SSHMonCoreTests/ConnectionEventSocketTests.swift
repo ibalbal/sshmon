@@ -27,35 +27,35 @@ final class ConnectionEventSocketTests: XCTestCase {
     }
 
     func testSSERejectsMissingEpochHeaderAndMismatchedEventID() async throws {
-        let server = ConnectionSocketScript()
-        let http = AirTTYConnectionHTTP(transport: server)
-        for epoch in [nil, "different-epoch"] {
-            let event = try sseBytes("snapshot", "airtty-example-epoch:0", wireFixture("q38/events.snapshot.json"))
-            let reply = ConnectionScriptReply.stream(epoch: epoch, event)
-            await server.enqueue(scriptEvents, ConnectionScriptReply(wireData: reply.wireData + Data("0\r\n\r\n".utf8)))
-            do {
-                try await http.events(lastEventID: nil) { _, _ in
-                    XCTAssertNotNil(epoch, "A missing header must reject the response before it is connected")
-                } receive: { _ in
-                    XCTFail("A response with an invalid epoch must not deliver events")
+        try await withAttachmentServer { server in
+            let http = AirTTYConnectionHTTP(transport: server)
+            for epoch in [nil, "different-epoch"] {
+                let event = try sseBytes("snapshot", "airtty-example-epoch:0", wireFixture("q38/events.snapshot.json"))
+                let reply = ConnectionScriptReply.stream(epoch: epoch, event)
+                await server.enqueue(scriptEvents, ConnectionScriptReply(wireData: reply.wireData + Data("0\r\n\r\n".utf8)))
+                do {
+                    try await http.events(lastEventID: nil) { _, _ in
+                        XCTAssertNotNil(epoch, "A missing header must reject the response before it is connected")
+                    } receive: { _ in
+                        XCTFail("A response with an invalid epoch must not deliver events")
+                    }
+                    XCTFail("Expected an SSE protocol error")
+                } catch let error as AirTTYConnError {
+                    XCTAssertEqual(error.code, .internal)
+                    XCTAssertEqual(error.stage, .channel)
+                    XCTAssertFalse(error.retryable)
                 }
-                XCTFail("Expected an SSE protocol error")
-            } catch let error as AirTTYConnError {
-                XCTAssertEqual(error.code, .internal)
-                XCTAssertEqual(error.stage, .channel)
-                XCTAssertFalse(error.retryable)
             }
         }
-        await server.stop()
     }
 
     private func exercise(_ scenario: Scenario) async throws {
-        let server = ConnectionSocketScript()
+        try await withAttachmentServer { server in
         let epoch = "airtty-example-epoch"
         await server.enqueue(scriptEvents, .stream(epoch: epoch))
         let client = ConnectionClient(transport: server)
         // The client starts SSE without an interactive request or an observer.
-        let first = try await server.request(scriptEvents)
+        let first = try await server.request(scriptEvents, timeout: .seconds(5))
         let updates = await client.events.updates()
         let recorder = EventStateRecorder()
         let collect = Task {
@@ -64,7 +64,7 @@ final class ConnectionEventSocketTests: XCTestCase {
         defer { collect.cancel() }
 
         XCTAssertNil(first.headers["last-event-id"], scenario.rawValue)
-        try await first.socket.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
+        try await first.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
         try await first.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await first.sendSSE("prompt", "\(epoch):0", wireFixture("events.prompt.json"))
         try await first.sendSSE("route", "\(epoch):0", wireFixture("events.route.json"))
@@ -98,14 +98,14 @@ final class ConnectionEventSocketTests: XCTestCase {
             XCTAssertEqual(live.sessions["session-example"]?.state.error?.reason, .revoked)
             XCTAssertEqual(live.daemonStatusRevision, 42)
             XCTAssertEqual(changes, [ConnectionEventState(), baseline, invalidated, live])
-            await server.stop()
             return
         }
 
         let nextEpoch = scenario == .newEpoch ? "new-process" : epoch
         await server.enqueue(scriptEvents, .stream(epoch: nextEpoch))
-        first.socket.close()
-        let next = try await server.request(scriptEvents, index: 1)
+        try await first.waitForResponseComplete(timeout: .seconds(5))
+        first.close()
+        let next = try await server.request(scriptEvents, index: 1, timeout: .seconds(5))
         XCTAssertEqual(next.headers["last-event-id"], "\(epoch):42", scenario.rawValue)
         var down = baseline
         down.link = .down
@@ -148,27 +148,35 @@ final class ConnectionEventSocketTests: XCTestCase {
         case .firstConnection:
             XCTFail("The first-connection scenario unexpectedly reconnected")
         }
-        await server.stop()
+        }
     }
 
     private func proveInterruptedSnapshotRestarts(
         _ request: ConnectionScriptRequest, server: ConnectionSocketScript, client: ConnectionClient,
         epoch: String, baseline: ConnectionEventState, down: ConnectionEventState, recorder: EventStateRecorder
     ) async throws {
+        let (applied, notifyApplied) = AsyncStream<AirTTYSSEEventEnvelope>.makeStream()
+        await client.events.observeAppliedEvents { notifyApplied.yield($0) }
+        defer { notifyApplied.finish() }
         try await request.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await request.sendSSE("prompt", "\(epoch):0", fixtureJSON(
             "events.prompt.json", replacing: ["promptId": "incomplete-prompt"]
         ))
-        // Starting a snapshot clears the cursor before publishing any state updates.
-        try await connectionTestEventually("Interrupted SSE snapshot reset the cursor") {
-            await client.events.lastEventID == nil
+        // Wait deterministically until the snapshot start and staged prompt have been applied.
+        try await nextAirTTYTestEvent(applied, "Interrupted SSE snapshot staged prompt") { event in
+            guard event.cursor.epoch == epoch, event.cursor.sequence == 0 else { return false }
+            if case .prompt(let prompt) = event.payload { return prompt.id == "incomplete-prompt" }
+            return false
         }
+        await client.events.observeAppliedEvents(nil)
+        let cursorDuring = await client.events.lastEventID
+        XCTAssertNil(cursorDuring)
         let during = await client.events.current
         XCTAssertEqual(during, baseline)
 
         await server.enqueue(scriptEvents, .stream(epoch: epoch))
-        request.socket.close()
-        let restarted = try await server.request(scriptEvents, index: 2)
+        request.close()
+        let restarted = try await server.request(scriptEvents, index: 2, timeout: .seconds(5))
         XCTAssertNil(restarted.headers["last-event-id"])
         try await restarted.sendSSE("snapshot", "\(epoch):0", wireFixture("q38/events.snapshot.json"))
         try await restarted.sendSSE("state", "\(epoch):0", connectedState())
@@ -186,8 +194,11 @@ final class ConnectionEventSocketTests: XCTestCase {
         _ scenario: Scenario, request: ConnectionScriptRequest, client: ConnectionClient,
         epoch: String, beforeSnapshot: ConnectionEventState, recorder: EventStateRecorder
     ) async throws {
+        let (applied, notifyApplied) = AsyncStream<AirTTYSSEEventEnvelope>.makeStream()
+        await client.events.observeAppliedEvents { notifyApplied.yield($0) }
+        defer { notifyApplied.finish() }
         let sequence = scenario == .newEpoch ? 1 : 302
-        try await request.socket.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
+        try await request.write(ConnectionScriptReply.chunk(Data(": keepalive\n\n".utf8)))
         try await request.sendSSE("snapshot", "\(epoch):0", fixtureJSON(
             "q38/events.snapshot.json", replacing: ["epoch": epoch]
         ))
@@ -201,10 +212,19 @@ final class ConnectionEventSocketTests: XCTestCase {
             try await request.sendSSE("route", "\(epoch):0", wireFixture("events.route.json"))
             try await request.sendSSE("state", "\(epoch):0", wireFixture("events.state.reconnecting.json"))
         }
-        // The cursor changes during the snapshot, whose state must still be unpublished here.
-        try await connectionTestEventually("Replacement SSE snapshot reset the cursor") {
-            await client.events.lastEventID == nil
+        // Wait deterministically until staged entries are applied; state must still be unpublished here.
+        try await nextAirTTYTestEvent(applied, "Replacement SSE snapshot staged (\(scenario.rawValue))") { event in
+            guard event.cursor.epoch == epoch, event.cursor.sequence == 0 else { return false }
+            if scenario == .snapshotClosesAbsentSession {
+                if case .prompt = event.payload { return true }
+                return false
+            }
+            if case .state = event.payload { return true }
+            return false
         }
+        await client.events.observeAppliedEvents(nil)
+        let cursorDuring = await client.events.lastEventID
+        XCTAssertNil(cursorDuring, scenario.rawValue)
         let current = await client.events.current
         XCTAssertEqual(current, beforeSnapshot, scenario.rawValue)
 
@@ -227,6 +247,49 @@ final class ConnectionEventSocketTests: XCTestCase {
         }
         let acceptedCursor = await client.events.lastEventID
         XCTAssertEqual(acceptedCursor, "\(epoch):\(sequence)", scenario.rawValue)
+    }
+
+    func testSameEpochSSEReconnectBuriedUnderStatusFloodLatchesRecoveryBeforeLossyCoalescing() async throws {
+        try await withAttachmentServer { server in
+            let epoch = "sse-flood-epoch"
+            await server.enqueue(scriptEvents, .stream(epoch: epoch, try AttachmentWireFixture.sseSnapshot(epoch: epoch, seq: 1)))
+            var flood = Data()
+            for rev in 2...35 {
+                flood.append(sseBytes("daemonStatus", "\(epoch):\(rev)", Data(#"{"revision":\#(rev)}"#.utf8)))
+            }
+            await server.enqueue(scriptEvents, .stream(epoch: epoch, flood))
+
+            let client = ConnectionClient(transport: server)
+            try await AttachmentWireFixture.waitForLinkUp(client, epoch: epoch)
+
+            let edges = await AirTTYAttachmentLinkEdges(events: client.events)
+            defer { edges.cancel() }
+            let lossy = await client.events.updates()
+            let floodDone = ConnectionScriptGate()
+            defer { floodDone.release() }
+            await client.events.observeAppliedEvents { envelope in
+                if case .daemonStatus(let status) = envelope.payload, status.revision >= 35 { floodDone.release() }
+            }
+
+            let sse1 = try await server.request(scriptEvents, index: 0, timeout: .seconds(5))
+            sse1.close()
+            try await floodDone.wait("All 34 post-reconnect SSE updates applied", timeout: .seconds(5))
+            await client.events.observeAppliedEvents(nil)
+
+            // Confirm `.bufferingNewest(16)` lost `.down`, while `edges` latched same-epoch recovery!
+            let links = try await withAirTTYTestDeadline("lossy updates") {
+                var collected: [AirTTYDaemonLink] = []
+                for await state in lossy {
+                    collected.append(state.link)
+                    if collected.count == 16 { break }
+                }
+                return collected
+            }
+            XCTAssertEqual(links.count, 16)
+            XCTAssertFalse(links.contains(.down))
+            let outcome = try await withAirTTYTestDeadline("latched same-epoch recovery") { await edges.next() }
+            XCTAssertEqual(outcome, .success(.linkReady))
+        }
     }
 }
 

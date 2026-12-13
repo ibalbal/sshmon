@@ -14,42 +14,50 @@ type Session struct {
 	ownerUserID     string
 	shareScope      string // account or grant; host-local sessions omit it
 
-	grantID                  string
-	shareID                  string
-	cwd                      string
-	command                  string
-	args                     []string
-	labels                   map[string]string
-	createdAt                time.Time
-	baseName, name, serverID string
-	nameIsDefault            bool
-	opener                   proto.PTYSessionOpener
-	route                    proto.RouteInfo
-	lastActivityAt           time.Time
-	observer                 func(proto.PTYSessionInfo, bool)
-	attachmentMetadata       any
-	manager                  *Host
+	grantID                    string
+	shareID                    string
+	cwd                        string
+	command                    string
+	args                       []string
+	labels                     map[string]string
+	createdAt                  time.Time
+	baseName, name, serverID   string
+	nameIsDefault              bool
+	opener                     proto.PTYSessionOpener
+	route                      proto.RouteInfo
+	lastActivityAt             time.Time
+	observer                   func(proto.PTYSessionInfo, bool)
+	attachmentMetadata         any
+	manager                    *Host
+	closeVerdictTTL, exitedTTL time.Duration
 
 	pty Handle
 
 	// ringCap mirrors len(ring) and is only updated while holding BOTH manager.mu and s.mu.
 	ringCap int
 
-	mu           sync.Mutex
-	ring         []byte
-	ringStart    int
-	ringLen      int
-	totalBytes   uint64
-	spaceCh      chan struct{}
-	attachments  map[uint64]*ptyAttachment
-	controllerID uint64
-	writeMode    string // proto.PTYWriteModeExclusive | proto.PTYWriteModeShared
-	cols         uint16
-	rows         uint16
-	attachSeq    uint64
-	exited       bool
-	exitCode     int
+	mu                   sync.Mutex
+	ring                 []byte
+	ringStart            int
+	ringLen              int
+	totalBytes           uint64
+	genBounds            []outputGenBound
+	genBoundHead         int
+	afterRead            func(uint64)
+	spaceCh              chan struct{}
+	attachments          map[uint64]*ptyAttachment
+	controllerID         uint64
+	controllerLease      string
+	controllerLeaseOwner callerLeaseOwner
+	closeStates          map[logicalAttachKey]*logicalCloseState
+	writeMode            string // proto.PTYWriteModeExclusive | proto.PTYWriteModeShared
+	cols                 uint16
+	rows                 uint16
+	attachSeq            uint64
+	exited               bool
+	exitCode             int
 
+	closing      bool
 	closed       bool
 	detachedAt   time.Time
 	shareTimer   timer
@@ -60,7 +68,7 @@ type Session struct {
 func (s *Session) SnapshotInfo() (proto.ManagedPTYSessionInfo, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.closing {
 		return proto.ManagedPTYSessionInfo{}, false
 	}
 	ctrlID, _, ctrlDevice := s.controllerSummaryLocked()
@@ -115,10 +123,31 @@ func (s *Session) notifyReaderSpaceLocked() {
 func (s *Session) readPTYLoop() {
 	defer close(s.readLoopDone)
 	buf := make([]byte, 16*1024)
+	genReader, hasGenReader := s.pty.(GenerationReader)
 	for {
-		n, err := s.pty.Read(buf)
-		if n > 0 && !s.bufferPTYOutput(buf[:n]) {
-			break
+		var n int
+		var gen uint64
+		var err error
+		if hasGenReader {
+			n, gen, err = genReader.ReadGeneration(buf)
+		} else {
+			n, err = s.pty.Read(buf)
+			if n > 0 {
+				s.mu.Lock()
+				gen = s.shellGeneration
+				s.mu.Unlock()
+			}
+		}
+		if n > 0 {
+			s.mu.Lock()
+			hook := s.afterRead
+			s.mu.Unlock()
+			if hook != nil {
+				hook(gen)
+			}
+			if !s.bufferPTYOutputGen(buf[:n], gen) {
+				break
+			}
 		}
 		if err != nil {
 			break
@@ -128,16 +157,15 @@ func (s *Session) readPTYLoop() {
 	code := s.pty.Wait()
 	_ = s.pty.Close()
 
-	ttl := defaultPTYExitedTTL
-	if s.manager != nil {
-		ttl = s.manager.getExitedTTL()
-	}
-
 	s.mu.Lock()
 	s.exited = true
 	s.exitCode = code
-	if !s.closed && s.manager != nil {
+	if !s.closed && !s.closing && s.manager != nil {
 		s.publishLocked()
+		ttl := s.exitedTTL
+		if ttl <= 0 {
+			ttl = defaultPTYExitedTTL
+		}
 		s.exitedTimer = s.manager.afterFunc(ttl, func() {
 			s.manager.CloseSessionClean(s.id, s)
 		})
@@ -146,11 +174,12 @@ func (s *Session) readPTYLoop() {
 	s.mu.Unlock()
 }
 
-// bufferPTYOutput buffers a read for attachments and returns false if it encounters a closed session.
-func (s *Session) bufferPTYOutput(remaining []byte) bool {
+// bufferPTYOutputGen buffers a read tagged with its producing generation and
+// returns false if it encounters a closed session.
+func (s *Session) bufferPTYOutputGen(remaining []byte, gen uint64) bool {
 	for len(remaining) > 0 {
 		s.mu.Lock()
-		if s.closed {
+		if s.closed || s.closing {
 			s.mu.Unlock()
 			return false
 		}
@@ -180,7 +209,7 @@ func (s *Session) bufferPTYOutput(remaining []byte) bool {
 			if len(chunk) > space {
 				chunk = remaining[:space]
 			}
-			s.appendRingLocked(chunk)
+			s.appendRingLockedGen(chunk, gen)
 			s.broadcastLocked()
 			s.mu.Unlock()
 			remaining = remaining[len(chunk):]
@@ -188,7 +217,7 @@ func (s *Session) bufferPTYOutput(remaining []byte) bool {
 		}
 		// Detached or observer-only: overwrite ring buffer freely so a detached shell or
 		// stalled observer never stalls readPTYLoop.
-		s.appendRingLocked(remaining)
+		s.appendRingLockedGen(remaining, gen)
 		s.broadcastLocked()
 		s.mu.Unlock()
 		remaining = nil
@@ -203,7 +232,9 @@ func (s *Session) Terminate() {
 		return
 	}
 	reaped := s.exited
+	alreadyClosing := s.closing
 	s.closed = true
+	s.closing = true
 	if s.shareTimer != nil {
 		s.shareTimer.Stop()
 		s.shareTimer = nil
@@ -221,6 +252,8 @@ func (s *Session) Terminate() {
 		delete(s.attachments, id)
 	}
 	s.controllerID = 0
+	s.clearControllerLeaseLocked()
+	s.closeStates = nil
 	s.broadcastLocked()
 	s.notifyReaderSpaceLocked()
 	s.mu.Unlock()
@@ -239,7 +272,11 @@ func (s *Session) Terminate() {
 	if !reaped {
 		s.pty.Terminate()
 		_ = s.pty.Close()
-		s.pty.Wait()
+		if alreadyClosing {
+			<-s.readLoopDone
+		} else {
+			s.pty.Wait()
+		}
 	}
 }
 
@@ -258,4 +295,11 @@ func (s *Session) WaitExit() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.exitCode
+}
+
+// IsClosing reports whether an accepted client close request is terminating this session.
+func (s *Session) IsClosing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closing
 }

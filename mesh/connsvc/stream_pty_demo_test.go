@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"sshmon/mesh/conn"
 	"sshmon/mesh/connsvc"
 	"sshmon/mesh/frame"
@@ -138,7 +140,16 @@ func demoOutput(t *testing.T, wire io.Reader, want string) string {
 	var out bytes.Buffer
 	for out.Len() < len(want) {
 		kind, data, err := frame.Read(wire)
-		if err != nil || kind != proto.PTYFrameData || len(data) == 0 {
+		if err != nil {
+			t.Fatalf("output frame: %d %q %v", kind, data, err)
+		}
+		if kind == proto.PTYFrameControl {
+			var gen conn.PTYOutputGenerationControlMessage
+			if err := json.Unmarshal(data, &gen); err == nil {
+				continue
+			}
+		}
+		if kind != proto.PTYFrameData || len(data) == 0 {
 			t.Fatalf("output frame: %d %q %v", kind, data, err)
 		}
 		out.Write(data)
@@ -150,8 +161,9 @@ func demoOutput(t *testing.T, wire io.Reader, want string) string {
 }
 
 type demoCheckpoint struct {
-	ID     string
-	Output string
+	ID           string
+	Output       string
+	ControlLease string
 }
 
 // A separate OS process holds the first client. Its only surviving state is
@@ -171,7 +183,7 @@ func demoDetachClient(t *testing.T, socket string) {
 	if end.Type != conn.PTYControlTypeError || end.Error.Code != conn.ErrCodeCancelled {
 		t.Fatalf("detach result %+v", end)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(demoCheckpoint{start.PTYSessionID, first}); err != nil {
+	if err := json.NewEncoder(os.Stdout).Encode(demoCheckpoint{start.PTYSessionID, first, start.Control.ControlLease}); err != nil {
 		t.Fatal(err)
 	}
 	// Keep the child alive until the parent kills it.
@@ -251,8 +263,9 @@ func TestSSHCorePTYClientProcessRecovery(t *testing.T) {
 	t.Logf("client pid=%d terminated by SIGKILL", cmd.Process.Pid)
 
 	const missed, live = "02 detached 输出\n", "03 live\n"
+	var shell ssh.Channel
 	select {
-	case shell := <-shells:
+	case shell = <-shells:
 		if _, err := io.WriteString(shell, missed); err != nil {
 			t.Fatal(err)
 		}
@@ -275,24 +288,32 @@ func TestSSHCorePTYClientProcessRecovery(t *testing.T) {
 		t.Fatalf("unexpected detached PTY: %+v", row)
 	}
 	t.Logf("GET pty-sessions id=%s engine=%s attachments=%d exited=%t offsets=[%d,%d)", row.PTYSessionID, row.Route.Engine, len(row.Attachments), row.Exited, row.BaseOffset, row.CurrentOffset)
-	wire, session := client.open(t, &conn.PTYResumeOptions{PTYSessionID: saved.ID, ResumeOffset: offset})
+	wire, session := client.open(t, &conn.PTYResumeOptions{
+		PTYSessionID: saved.ID, ResumeOffset: offset,
+		AttachIntent: conn.PTYAttachIntentAuto, ControlLease: saved.ControlLease,
+	})
 	if session.PTYSessionID != saved.ID || session.ReplayFrom != offset {
 		t.Fatalf("unexpected resume: %+v", session)
 	}
 	replay := demoOutput(t, wire, missed)
 	t.Logf("resumed=%t replayFrom=%d replay=%q", session.Resumed, session.ReplayFrom, replay)
 	writer := frame.NewWriter(wire)
+	// Publish exit-status without closing the channel. The following echo
+	// proves the status reached the client before the close request.
+	if _, err := shell.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{23})); err != nil {
+		t.Fatal(err)
+	}
 	if err := writer.WriteData([]byte(live)); err != nil {
 		t.Fatal(err)
 	}
 	all := saved.Output + replay + demoOutput(t, wire, live)
-	if err := writer.WriteClose(); err != nil {
+	if err := writer.WriteCloseRequest("req-demo-close"); err != nil {
 		t.Fatal(err)
 	}
-	var end conn.PTYErrorControlMessage
-	demoControl(t, wire, &end)
-	if end.Error.Code != conn.ErrCodeCancelled || len(shells) != 0 {
-		t.Fatalf("unexpected close %+v or shell replacement", end)
+	ft, payload, err := frame.Read(wire)
+	var status frame.ExitPayload
+	if err != nil || ft != proto.PTYFrameExit || json.Unmarshal(payload, &status) != nil || status.ExitCode != 23 || len(shells) != 0 {
+		t.Fatalf("unexpected close ft=%d err=%v or shell replacement", ft, err)
 	}
 	t.Logf("one shell, contiguous bytes [0,%d) = %q", len(all), all)
 }
