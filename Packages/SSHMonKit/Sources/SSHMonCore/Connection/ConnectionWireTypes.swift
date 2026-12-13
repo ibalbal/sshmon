@@ -211,17 +211,15 @@ public struct AirTTYPTYSessionControlMessage: Codable, Hashable, Sendable, Equat
     public var type: String
     public var ptySessionId: String?
     public var resumed: Bool
-    /// P2 always sends the actual start. Older daemons omit it.
-    public var replayFrom: UInt64?
-    /// An older peer cannot confirm the shell identity for queued input.
-    public var shellGeneration: UInt64?
+    public var replayFrom: UInt64
+    public var shellGeneration: UInt64
 
     public init(
         type: String = AirTTYConnectionWireConstants.ptyControlTypeSession,
         ptySessionId: String? = nil,
         resumed: Bool,
         replayFrom: UInt64,
-        shellGeneration: UInt64 = 1
+        shellGeneration: UInt64
     ) {
         self.type = type
         self.ptySessionId = ptySessionId

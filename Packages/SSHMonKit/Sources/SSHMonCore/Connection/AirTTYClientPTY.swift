@@ -38,24 +38,16 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         ticket: AirTTYTicketResponse,
         session: AirTTYPTYSessionControlMessage,
         route: AirTTYRoute,
-        resume: AirTTYPTYResume?,
-        events: ConnectionEventStore
+        events: ConnectionEventStore,
+        negotiator: AirTTYControlNegotiator
     ) {
         self.wire = wire
         let sessionID = ticket.sessionID
         self.sessionID = sessionID
         ptySessionID = session.ptySessionId
         resumed = session.resumed
-        shellGeneration = session.shellGeneration ?? 0
-        // Only a P1 daemon omits replayFrom. Its exact-offset handshake
-        // guarantees the requested cursor on a successful same-ID resume.
-        if let actual = session.replayFrom {
-            replayFrom = actual
-        } else if let resume, resumed, resume.ptySessionID == ptySessionID {
-            replayFrom = resume.resumeOffset
-        } else {
-            replayFrom = 0
-        }
+        shellGeneration = session.shellGeneration
+        replayFrom = session.replayFrom
         self.route = route
         let buffer = AirTTYStreamBuffer<AirTTYTerminalEvent>(capacity: AirTTYConnectionWireConstants.ptyOutputBufferChunks)
         self.buffer = buffer
@@ -78,7 +70,7 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         self.stateTask = stateTask
         outputTask = Task {
             defer { stateTask.cancel() }
-            let result = await Self.readOutput(wire: wire, activity: activity, buffer: buffer)
+            let result = await Self.readOutput(wire: wire, activity: activity, buffer: buffer, negotiator: negotiator)
             await buffer.finish()
             wire.close()
             return try result.get()
@@ -97,32 +89,41 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
         }
     }
 
-    static func start(on wire: AirTTYHTTPResponse) async throws -> (AirTTYPTYSessionControlMessage, AirTTYRoute) {
-        let first = try await readControl(on: wire)
+    func replayStart(resume: AirTTYPTYResume?) -> UInt64 { replayFrom }
+
+    static func start(
+        on wire: AirTTYHTTPResponse, negotiator: AirTTYControlNegotiator
+    ) async throws -> (AirTTYPTYSessionControlMessage, AirTTYRoute) {
+        let first = try await readControl(on: wire, negotiator: negotiator)
         guard case .session(let session) = first else {
             throw AirTTYConnectionHTTP.protocolError("PTY stream did not start with session metadata")
         }
-        let second = try await readControl(on: wire)
+        let second = try await readControl(on: wire, negotiator: negotiator)
         guard case .route(let route) = second else {
             throw AirTTYConnectionHTTP.protocolError("PTY session metadata was not followed by a route")
         }
         return (session, route.route)
     }
 
-    private static func readControl(on wire: AirTTYHTTPResponse) async throws -> AirTTYPTYControlMessage {
+    private static func readControl(
+        on wire: AirTTYHTTPResponse, negotiator: AirTTYControlNegotiator
+    ) async throws -> AirTTYPTYControlMessage {
         let frame = try await AirTTYStreamFrame.read(on: wire)
         guard frame.type == AirTTYPTYFrame.control else {
             throw AirTTYConnectionHTTP.protocolError("Expected PTY control frame")
         }
         let control = try frame.decode(AirTTYPTYControlMessage.self)
         if case .error(let terminal) = control { throw terminal.error }
+        // A different request might have observed a daemon restart during the read.
+        try await control.validate(capabilities: negotiator.capabilities(for: wire))
         return control
     }
 
     private static func readOutput(
         wire: AirTTYHTTPResponse,
         activity: AirTTYPTYActivity,
-        buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>
+        buffer: AirTTYStreamBuffer<AirTTYTerminalEvent>,
+        negotiator: AirTTYControlNegotiator
     ) async -> Result<Int32?, any Error> {
         do {
             while await buffer.waitForCapacity(), !Task.isCancelled {
@@ -142,6 +143,7 @@ final class AirTTYClientPTY: AirTTYPTYHandshake {
                     continue
                 case AirTTYPTYFrame.control:
                     let message = try frame.decode(AirTTYPTYControlMessage.self)
+                    try await message.validate(capabilities: negotiator.capabilities(for: wire))
                     try await activity.control(message)
                     if case .managed(let payload) = message, payload.type == .shellReplaced {
                         await buffer.append(.shellReplaced)

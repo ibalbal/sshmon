@@ -6,6 +6,17 @@ public final class ConnectionClient: ConnectionService, Sendable {
     private let http: AirTTYConnectionHTTP
     private let attachments = AirTTYPTYAttachments()
     public let events: ConnectionEventStore
+    var negotiator: AirTTYControlNegotiator { http.negotiator }
+    public var protocolState: AirTTYControlProtocolState { get async { await http.negotiator.state } }
+
+    public func protocolUpdates() async -> AsyncStream<AirTTYControlProtocolState> {
+        await http.negotiator.updates()
+    }
+
+    @discardableResult
+    public func renegotiate() async throws -> AirTTYControlHello {
+        try await http.renegotiate()
+    }
 
     public init(transport: any ConnectionTransport) {
         let http = AirTTYConnectionHTTP(transport: transport)
@@ -43,15 +54,15 @@ public final class ConnectionClient: ConnectionService, Sendable {
         if let resume { await attachments.prepareResume(resume.ptySessionID) }
         do {
             return try await withStream(request, context: requestContext) { wire, ticket in
-                let (session, route) = try await AirTTYClientPTY.start(on: wire)
+                let (session, route) = try await AirTTYClientPTY.start(on: wire, negotiator: http.negotiator)
                 let handle = AirTTYClientPTY(
-                    wire: wire, ticket: ticket, session: session, route: route, resume: resume, events: events
+                    wire: wire, ticket: ticket, session: session, route: route, events: events, negotiator: http.negotiator
                 )
                 try await attachments.attach(handle, replacing: resume?.ptySessionID)
                 return handle
             }
         } catch {
-            if let resume, (error as? AirTTYConnError)?.code == .sessionNotFound {
+            if let resume, (error as? AirTTYConnError)?.endsPTYResume == true {
                 await attachments.sessionLost(resume.ptySessionID)
             }
             throw error
@@ -315,5 +326,12 @@ extension ConnectionClient: TrustService, ConnectionPreferencesService, Connecti
     public func agents() async throws -> [AirTTYAgentSocketCandidate] {
         let response: AirTTYAgentsResponse = try await http.json("GET", AirTTYConnectionHTTP.path("/agents"))
         return response.agents
+    }
+}
+
+extension AirTTYConnError {
+    var endsPTYResume: Bool {
+        code == .sessionNotFound || code == .upgradeRequired ||
+            (code == .internal && stage == .channel && !retryable)
     }
 }

@@ -20,6 +20,7 @@ public enum AirTTYDaemonLink: Sendable, Equatable {
 
 public struct ConnectionEventState: Sendable, Equatable {
     public var link: AirTTYDaemonLink
+    public var protocolError: AirTTYConnError?
     /// Latest daemon status invalidation revision in the current event view.
     public var daemonStatusRevision: UInt64?
     public var prompts: [String: AirTTYPrompt]
@@ -125,6 +126,8 @@ public actor ConnectionEventStore {
     private let sleep: @Sendable (Duration) async throws -> Void
     private var retryDelay = initialRetryDelay
     private var reader: Task<Void, Never>?
+    private var protocolObserver: Task<Void, Never>?
+    private var stopped = false
     private var listeners: [UUID: AsyncStream<ConnectionEventState>.Continuation] = [:]
     private var observers: [String: [UUID: AsyncStream<AirTTYSessionObservation>.Continuation]] = [:]
     private var sessionListeners: [String: [UUID: AsyncStream<AirTTYSessionSnapshot?>.Continuation]] = [:]
@@ -143,7 +146,9 @@ public actor ConnectionEventStore {
     }
 
     deinit {
+        protocolObserver?.cancel()
         reader?.cancel()
+        eventResponse?.close()
         observers.values.forEach { group in group.values.forEach { $0.finish() } }
         listeners.values.forEach { $0.finish() }
         sessionListeners.values.forEach { group in group.values.forEach { $0.finish() } }
@@ -192,19 +197,55 @@ public actor ConnectionEventStore {
         if observers[sessionID]?.isEmpty == true { observers.removeValue(forKey: sessionID) }
     }
 
-    private func removeListener(_ id: UUID) {
-        listeners.removeValue(forKey: id)
-    }
+    private func removeListener(_ id: UUID) { listeners.removeValue(forKey: id) }
 
     private func removeListener(_ id: UUID, sessionID: String) {
         sessionListeners[sessionID]?.removeValue(forKey: id)
-        if sessionListeners[sessionID]?.isEmpty == true {
-            sessionListeners.removeValue(forKey: sessionID)
+        if sessionListeners[sessionID]?.isEmpty == true { sessionListeners.removeValue(forKey: sessionID) }
+    }
+
+    func start() async {
+        guard !stopped, protocolObserver == nil, let http else { return }
+        let updates = await http.negotiator.updates()
+        guard !stopped, protocolObserver == nil else { return }
+        protocolObserver = Task { [weak self] in
+            for await state in updates {
+                guard !Task.isCancelled, await self?.handleProtocolState(state) != nil else { return }
+            }
+        }
+        startReader(http: http)
+    }
+
+    func stop() {
+        stopped = true
+        protocolObserver?.cancel()
+        protocolObserver = nil
+        clearReader()
+    }
+
+    private func handleProtocolState(_ state: AirTTYControlProtocolState) {
+        guard !stopped, !Task.isCancelled, let http else { return }
+        switch state {
+        case .upgradeRequired(let error):
+            stopForUpgrade(error)
+        case .compatible, .degraded:
+            if current.protocolError != nil {
+                var next = current
+                next.protocolError = nil
+                replace(with: next)
+            }
+            if reader == nil {
+                retryDelay = Self.initialRetryDelay
+                subscription &+= 1
+                startReader(http: http)
+            }
+        case .unnegotiated, .negotiating, .unreachable:
+            break
         }
     }
 
-    func start() {
-        guard reader == nil, let http else { return }
+    private func startReader(http: AirTTYConnectionHTTP) {
+        guard !stopped, reader == nil else { return }
         let sleep = self.sleep
         reader = Task { [weak self] in
             while !Task.isCancelled {
@@ -220,44 +261,69 @@ public actor ConnectionEventStore {
                     }
                 } catch is CancellationError {
                     return
+                } catch let error as AirTTYConnError where error.code == .upgradeRequired {
+                    await self?.stopForUpgrade(error)
+                    return
                 } catch {
                     // The last committed cursor remains usable after a transport or decoding failure.
                 }
+                if Task.isCancelled { return }
+                // Another request can publish an upgrade while SSE is open.
+                if case .upgradeRequired(let failure) = await http.negotiator.state {
+                    await self?.stopForUpgrade(failure)
+                    return
+                }
                 guard let delay = await self?.retryAfterDisconnect() else { return }
-                do { try await sleep(delay) }
-                catch { return }
+                do { try await sleep(delay) } catch { return }
                 await self?.beginRetry()
             }
         }
     }
 
+    private func clearReader() {
+        reader?.cancel()
+        reader = nil
+        eventResponse?.close()
+        eventResponse = nil
+        pending = nil
+    }
+
+    private func stopForUpgrade(_ error: AirTTYConnError) {
+        guard !Task.isCancelled else { return }
+        clearReader()
+        cursor = nil
+        refreshSnapshot = false
+        guard current.link != .down || current.protocolError != error else { return }
+        var state = current
+        state.link = .down
+        state.protocolError = error
+        replace(with: state)
+    }
+
     private func beginRetry() {
+        guard !Task.isCancelled else { return }
         subscription &+= 1
     }
 
     private func connected(_ response: AirTTYHTTPResponse, epoch: String) {
+        guard !Task.isCancelled else { response.close(); return }
         eventResponse = response
         retryDelay = Self.initialRetryDelay
-        if cursor?.epoch == epoch {
-            updateLink(.up(epoch: epoch))
-        } else {
-            cursor = nil
-        }
+        if cursor?.epoch == epoch { updateLink(.up(epoch: epoch)) } else { cursor = nil }
     }
 
-    private func retryAfterDisconnect() -> Duration {
+    private func retryAfterDisconnect() -> Duration? {
+        guard !Task.isCancelled else { return nil }
         disconnected()
         eventResponse = nil
-        if refreshSnapshot {
-            refreshSnapshot = false
-            cursor = nil
-        }
+        if refreshSnapshot { refreshSnapshot = false; cursor = nil }
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, Self.maximumRetryDelay)
         return delay
     }
 
     func apply(_ event: AirTTYSSEEventEnvelope) throws {
+        try Task.checkCancellation()
         let incoming = event.cursor
         switch event.payload {
         case .snapshot(let boundary):
@@ -395,6 +461,7 @@ public actor ConnectionEventStore {
     }
 
     private func sftpEnd(_ id: String, checkpoint: AirTTYSFTPEventCheckpoint) -> Result<Void, AirTTYConnError>? {
+        if let error = current.protocolError { return .failure(error) }
         let state = current.sessions[id]?.state
         // A snapshot from the subscription already in flight at upgrade may predate the ticket.
         let missingSession = sessionsMissingFromSnapshot.contains(id) ||

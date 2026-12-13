@@ -1,21 +1,11 @@
 #if DEBUG
 import Foundation
 
-// MARK: - Internal Synchronization & Stream Helpers
-
 extension NSLock {
-    func airttySync<T>(_ body: () throws -> T) rethrows -> T {
-        lock()
-        defer { unlock() }
-        return try body()
-    }
+    func airttySync<T>(_ body: () throws -> T) rethrows -> T { lock(); defer { unlock() }; return try body() }
 }
 
-func airttyPopFirst<T>(_ queue: inout [T]) -> T? {
-    queue.isEmpty ? nil : queue.removeFirst()
-}
-
-// MARK: - FakeConnectionService
+func airttyPopFirst<T>(_ queue: inout [T]) -> T? { queue.isEmpty ? nil : queue.removeFirst() }
 
 /// `ConnectionService` 的 `#if DEBUG` 内存测试替身，支持脚本化路由、输出、状态、提示与错误注入。
 public final class FakeConnectionService: ConnectionService, @unchecked Sendable {
@@ -121,7 +111,9 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     }
 
     private struct State {
+        var protocolState: AirTTYControlProtocolState = .compatible(.init(protocol: .local, instanceId: "fake"))
         var nextSessionNumber = 1
+        var scriptedRenegotiateResults: [Result<AirTTYControlHello, any Error>] = []
         var scriptedPlans: [Result<AirTTYRoutePlan, any Error>] = []
         var scriptedRoutes: [AirTTYRoute] = []
         var scriptedPTYOutputs: [[Data]] = []
@@ -145,6 +137,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         var recordedReconnectSessionIDs: [String] = []
         var recordedEvictServerIDs: [String] = []
         var recordedEnvironmentEvents: [AirTTYEnvironmentEvent] = []
+        var recordedRenegotiateCount = 0
         var ptyHandles: [String: FakePTYHandle] = [:]
         var ptyAttachments: [String: FakePTYHandle] = [:]
         var execHandles: [String: FakeExecHandle] = [:]
@@ -157,13 +150,18 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
 
         mutating func popError(for operation: Operation) -> (any Error)? {
+            if case .upgradeRequired(let error) = protocolState { return error }
             guard var queue = scriptedErrors[operation], !queue.isEmpty else { return nil }
             let error = queue.removeFirst()
+            if let error = error as? AirTTYConnError, error.code == .upgradeRequired, error.stage == .channel {
+                protocolState = .upgradeRequired(error)
+            }
             scriptedErrors[operation] = queue.isEmpty ? nil : queue
             return error
         }
     }
 
+    public var protocolState: AirTTYControlProtocolState { lock.airttySync { state.protocolState } }
     public var events: ConnectionEventStore { lock.airttySync { eventStore } }
     public var ptySessions: any PTYSessionService { fakePTYSessions }
     public var fakePTYSessions: FakePTYSessionService { lock.airttySync { ptySessionStore } }
@@ -206,8 +204,6 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         self.fakePreferences = preferences; self.fakeMaintenance = maintenance
     }
 
-    // MARK: Inspection Getters
-
     public var plannedTargets: [AirTTYTarget] { lock.airttySync { state.plannedTargets } }
     public var openedPTYRequests: [OpenedPTYRequest] { lock.airttySync { state.openedPTYRequests } }
     public var openedExecRequests: [OpenedExecRequest] { lock.airttySync { state.openedExecRequests } }
@@ -221,12 +217,11 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public var recordedReconnectSessionIDs: [String] { lock.airttySync { state.recordedReconnectSessionIDs } }
     public var recordedEvictServerIDs: [String] { lock.airttySync { state.recordedEvictServerIDs } }
     public var recordedEnvironmentEvents: [AirTTYEnvironmentEvent] { lock.airttySync { state.recordedEnvironmentEvents } }
+    public var recordedRenegotiateCount: Int { lock.airttySync { state.recordedRenegotiateCount } }
     public var ptyHandles: [String: FakePTYHandle] { lock.airttySync { state.ptyHandles } }
     public var execHandles: [String: FakeExecHandle] { lock.airttySync { state.execHandles } }
     public var sftpHandles: [String: FakeSFTPHandle] { lock.airttySync { state.sftpHandles } }
     public var monitorHandles: [String: FakeMonitorHandle] { lock.airttySync { state.monitorHandles } }
-
-    // MARK: Scripting
 
     public func scriptPlans(_ plans: [Result<AirTTYRoutePlan, any Error>]) { lock.airttySync { state.scriptedPlans.append(contentsOf: plans) } }
     public func scriptRoutes(_ routes: [AirTTYRoute]) { lock.airttySync { state.scriptedRoutes.append(contentsOf: routes) } }
@@ -234,16 +229,10 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public func scriptPTYOutputStrings(_ sessions: [[String]]) { scriptPTYOutputs(sessions.map { $0.map { Data($0.utf8) } }) }
     public func scriptPTYMetadata(_ metadata: [ScriptedPTYMetadata]) { lock.airttySync { state.scriptedPTYMetadata.append(contentsOf: metadata) } }
     public func scriptExecResults(_ results: [(stdout: [Data], stderr: [Data], exitCode: Int32)]) {
-        lock.airttySync {
-            state.scriptedExecResults.append(contentsOf: results.map {
-                ExecResult(stdout: $0.stdout, stderr: $0.stderr, exit: .success($0.exitCode))
-            })
-        }
+        lock.airttySync { state.scriptedExecResults.append(contentsOf: results.map { ExecResult(stdout: $0.stdout, stderr: $0.stderr, exit: .success($0.exitCode)) }) }
     }
     public func scriptExecFailure(_ error: any Error, stdout: [Data] = [], stderr: [Data] = []) {
-        lock.airttySync {
-            state.scriptedExecResults.append(ExecResult(stdout: stdout, stderr: stderr, exit: .failure(error)))
-        }
+        lock.airttySync { state.scriptedExecResults.append(ExecResult(stdout: stdout, stderr: stderr, exit: .failure(error))) }
     }
     public func scriptSFTPReads(_ sessions: [[Data]]) { lock.airttySync { state.scriptedSFTPReads.append(contentsOf: sessions) } }
     public func scriptMonitorLines(_ sessions: [[String]]) { lock.airttySync { state.scriptedMonitorLines.append(contentsOf: sessions) } }
@@ -252,53 +241,61 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
     public func scriptEvictResults(_ results: [Result<Int, any Error>]) { lock.airttySync { state.scriptedEvictResults.append(contentsOf: results) } }
     public func scriptErrors(_ errors: [any Error], for operation: Operation) { lock.airttySync { state.scriptedErrors[operation, default: []].append(contentsOf: errors) } }
     public func enqueueError(_ error: any Error, for operation: Operation) { lock.airttySync { state.scriptedErrors[operation, default: []].append(error) } }
+    public func scriptProtocolState(_ next: AirTTYControlProtocolState) { lock.airttySync { state.protocolState = next } }
+    public func scriptRenegotiateResults(_ results: [Result<AirTTYControlHello, any Error>]) { lock.airttySync { state.scriptedRenegotiateResults.append(contentsOf: results) } }
 
-    public func scriptPrompts(_ prompts: [AirTTYPrompt]) async {
-        for prompt in prompts { await emitPrompt(prompt) }
-    }
-
-    public func emitPrompt(_ prompt: AirTTYPrompt) async {
-        await events.apply(.prompt(prompt))
-    }
-
-    public func scriptPromptClosed(_ closedEvents: [AirTTYPromptClosedEvent]) async {
-        for event in closedEvents { await emitPromptClosed(event) }
-    }
-
-    public func emitPromptClosed(_ event: AirTTYPromptClosedEvent) async {
-        await events.apply(.promptClosed(event))
-    }
-
-    public func scriptRouteUpdates(_ routes: [AirTTYRoute], forSession sessionID: String) async {
-        for route in routes { await emitRouteUpdate(route, forSession: sessionID) }
-    }
-
+    public func scriptPrompts(_ prompts: [AirTTYPrompt]) async { for prompt in prompts { await emitPrompt(prompt) } }
+    public func emitPrompt(_ prompt: AirTTYPrompt) async { await events.apply(.prompt(prompt)) }
+    public func scriptPromptClosed(_ closedEvents: [AirTTYPromptClosedEvent]) async { for event in closedEvents { await emitPromptClosed(event) } }
+    public func emitPromptClosed(_ event: AirTTYPromptClosedEvent) async { await events.apply(.promptClosed(event)) }
+    public func scriptRouteUpdates(_ routes: [AirTTYRoute], forSession sessionID: String) async { for route in routes { await emitRouteUpdate(route, forSession: sessionID) } }
     public func emitRouteUpdate(_ route: AirTTYRoute, forSession sessionID: String) async {
-        let handles = lock.airttySync {
-            (state.ptyHandles[sessionID], state.execHandles[sessionID], state.sftpHandles[sessionID], state.monitorHandles[sessionID])
-        }
+        let handles = lock.airttySync { (state.ptyHandles[sessionID], state.execHandles[sessionID], state.sftpHandles[sessionID], state.monitorHandles[sessionID]) }
         if let handle = handles.0, !handle.isClosed { handle.updateRoute(route) }
         if let handle = handles.1, !handle.isClosed { handle.updateRoute(route) }
         if let handle = handles.2, !handle.isClosed { handle.updateRoute(route) }
         if let handle = handles.3, !handle.isClosed { handle.updateRoute(route) }
         await events.apply(.route(AirTTYRouteEvent(sessionID: sessionID, route: route)))
     }
-
-    public func scriptStateUpdates(_ states: [AirTTYSessionState], forSession sessionID: String) async {
-        for state in states { await emitStateUpdate(state, forSession: sessionID) }
-    }
-
+    public func scriptStateUpdates(_ states: [AirTTYSessionState], forSession sessionID: String) async { for state in states { await emitStateUpdate(state, forSession: sessionID) } }
     public func emitStateUpdate(_ state: AirTTYSessionState, forSession sessionID: String) async {
-        let pty = lock.airttySync { self.state.ptyHandles[sessionID] }
-        pty?.applyPhase(state.phase)
-        await events.apply(.state(AirTTYStateEvent(
-            sessionID: sessionID, state: state.phase, error: state.error,
-            attempt: state.attempt, retryInSeconds: state.retryInSeconds, exitCode: state.exitCode
-        )))
+        lock.airttySync { self.state.ptyHandles[sessionID] }?.applyPhase(state.phase)
+        await events.apply(.state(AirTTYStateEvent(sessionID: sessionID, state: state.phase, error: state.error, attempt: state.attempt, retryInSeconds: state.retryInSeconds, exitCode: state.exitCode)))
     }
+    public func emitLink(_ link: AirTTYDaemonLink) async { await events.updateLink(link) }
 
-    public func emitLink(_ link: AirTTYDaemonLink) async {
-        await events.updateLink(link)
+    @discardableResult
+    public func renegotiate() async throws -> AirTTYControlHello {
+        try lock.airttySync {
+            if case .upgradeRequired(let error) = state.protocolState {
+                guard error.upgrade?.target == .localNetd else { throw error }
+                state.protocolState = .unnegotiated
+            }
+            if let hello = state.protocolState.hello { return hello }
+            state.recordedRenegotiateCount += 1
+            do {
+                let hello = try airttyPopFirst(&state.scriptedRenegotiateResults)?.get()
+                    ?? AirTTYControlHello(protocol: .local, instanceId: "fake")
+                let result = AirTTYProtocolHandshake.local.evaluate(hello.protocol)
+                let offered = Set(hello.protocol.capabilities ?? [])
+                let missing = AirTTYProtocolHandshake.baseline.filter { !offered.contains($0) }
+                guard result != .upgradeRequired && missing.isEmpty else {
+                    throw AirTTYConnError(
+                        code: .upgradeRequired, message: "connection.upgrade.localNetd", stage: .channel,
+                        upgrade: AirTTYUpgrade(target: .localNetd, requiredVersion: AirTTYProtocolHandshake.local.minProtocolVersion, missingCapabilities: missing.isEmpty ? nil : missing)
+                    )
+                }
+                state.protocolState = result == .compatible ? .compatible(hello) : .degraded(hello)
+                return hello
+            } catch {
+                switch error {
+                case let failure as AirTTYConnError where failure.code == .upgradeRequired: state.protocolState = .upgradeRequired(failure)
+                case let failure as AirTTYConnError where failure.code == .daemonUnavailable || failure.code == .timedOut: state.protocolState = .unreachable
+                default: state.protocolState = .unnegotiated
+                }
+                throw error
+            }
+        }
     }
 
     public func reset() async {
@@ -311,8 +308,6 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         }
         await previous.replace(with: ConnectionEventState())
     }
-
-    // MARK: ConnectionService
 
     public func plan(_ target: AirTTYTarget) async throws -> AirTTYRoutePlan {
         try lock.airttySync {
@@ -334,7 +329,7 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
         do {
             handle = try makePTY(target, size: size, term: term, name: name, labels: labels, resume: resume, interactive: interactive)
         } catch {
-            if let resume, (error as? AirTTYConnError)?.code == .sessionNotFound {
+            if let resume, (error as? AirTTYConnError)?.endsPTYResume == true {
                 let lost = lock.airttySync { state.ptyAttachments.removeValue(forKey: resume.ptySessionID) }
                 _ = lost?.relinquishInput(toSameSession: false)
             }
@@ -471,27 +466,28 @@ public final class FakeConnectionService: ConnectionService, @unchecked Sendable
             if let error = state.popError(for: .respond) { throw error }
         }
     }
-
     public func reconnectNow(sessionID: String) async throws {
         try lock.airttySync {
             state.recordedReconnectSessionIDs.append(sessionID)
             if let error = state.popError(for: .reconnectNow) { throw error }
         }
     }
-
     @discardableResult
     public func evictIdle(serverID: String) async throws -> Int {
         try lock.airttySync {
             state.recordedEvictServerIDs.append(serverID)
             if let error = state.popError(for: .evictIdle) { throw error }
-            if let scripted = airttyPopFirst(&state.scriptedEvictResults) { return try scripted.get() }
-            return 0
+            return try airttyPopFirst(&state.scriptedEvictResults)?.get() ?? 0
         }
     }
+    public func notifyEnvironment(_ event: AirTTYEnvironmentEvent) async { lock.airttySync { state.recordedEnvironmentEvents.append(event) } }
+}
 
-    public func notifyEnvironment(_ event: AirTTYEnvironmentEvent) async {
-        lock.airttySync { state.recordedEnvironmentEvents.append(event) }
+extension FakePTYHandle {
+    // The scripted host resumes exactly at the requested offset.
+    func replayStart(resume: AirTTYPTYResume?) -> UInt64 {
+        guard resumed, let resume, resume.ptySessionID == ptySessionID else { return 0 }
+        return resume.resumeOffset
     }
-
 }
 #endif

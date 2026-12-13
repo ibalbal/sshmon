@@ -7,6 +7,9 @@ import SSHMonShared
 public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
     public static let maximumResponseBytes = 4 * 1_024 * 1_024
     public let socketPath: String
+    private let negotiator = AirTTYControlNegotiator { status, failure in
+        MeshIPCError.apiError(statusCode: status, message: String(SSHOutputSanitizer.clean(failure.message).prefix(512)))
+    }
     private let connectionProvider: (@Sendable (TimeInterval) throws -> Int32)?
 
     public static func defaultSocketPath() -> String {
@@ -28,6 +31,21 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     public func status(timeout: TimeInterval = 5) async throws -> MeshDaemonStatus {
         try await request(method: "GET", path: "/v1/status", body: Optional<EmptyBody>.none, timeout: timeout)
+    }
+
+    @discardableResult
+    public func renegotiate(timeout: TimeInterval = 5) async throws -> AirTTYControlHello {
+        do {
+            return try await negotiator.renegotiate(
+                client: AirTTYHTTPClient(transport: makeTransport(timeout: timeout)),
+                timeout: timeout
+            )
+        } catch let error as AirTTYSocketError {
+            throw Self.meshSocketError(error)
+        } catch let error as AirTTYHTTPError {
+            if case .responseTooLarge = error { throw MeshIPCError.responseTooLarge }
+            throw MeshIPCError.malformedHTTPResponse
+        }
     }
 
     public func shutdown(timeout: TimeInterval = 2) async throws {
@@ -197,6 +215,13 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
 
     struct EmptyBody: Encodable {}
 
+    private func makeTransport(timeout: TimeInterval) -> UnixSocketTransport {
+        if let connectionProvider {
+            return UnixSocketTransport(socketPath: socketPath) { try connectionProvider(timeout) }
+        }
+        return UnixSocketTransport(socketPath: socketPath)
+    }
+
     func request<Body: Encodable, Response: Decodable & Sendable>(
         method: String,
         path: String,
@@ -204,16 +229,12 @@ public struct MeshIPCClient: MeshIPCClientProtocol, Sendable {
         timeout: TimeInterval
     ) async throws -> Response {
         let bodyData = try body.map { try MeshJSON.makeEncoder().encode($0) }
-        let transport: UnixSocketTransport
-        if let connectionProvider {
-            transport = UnixSocketTransport(socketPath: socketPath) { try connectionProvider(timeout) }
-        } else {
-            transport = UnixSocketTransport(socketPath: socketPath)
-        }
+        let transport = makeTransport(timeout: timeout)
         let response: AirTTYHTTPResponse
         let responseBody: Data
         do {
-            response = try await AirTTYHTTPClient(transport: transport).open(
+            response = try await negotiator.open(
+                client: AirTTYHTTPClient(transport: transport),
                 method: method, path: path, body: bodyData, timeout: timeout,
                 maximumWireBytes: Self.maximumResponseBytes
             )

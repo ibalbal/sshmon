@@ -120,7 +120,7 @@ actor AirTTYPTYActivity {
 
     func relinquish(resuming generation: UInt64?) -> Data? {
         inputState = .closed
-        guard let generation, generation > 0, pendingGeneration == generation else {
+        guard let generation, pendingGeneration == generation else {
             discardPending()
             notices.finish()
             return nil
@@ -182,17 +182,23 @@ actor AirTTYPTYActivity {
         case .session:
             throw AirTTYConnectionHTTP.protocolError("Duplicate PTY session metadata")
         case .managed(let message) where message.type == .shellReplaced:
+            guard let generation = message.shellGeneration, generation > shellGeneration else {
+                throw AirTTYConnectionHTTP.protocolError("Missing or invalid replacement PTY shell generation")
+            }
             // The SSE connection may still be catching up with the PTY stream.
             discardPending()
-            shellGeneration = message.shellGeneration ?? 0
+            shellGeneration = generation
         case .managed(let message) where message.type == .inputDropped:
             guard let bytes = message.bytes, bytes > 0 else {
                 throw AirTTYConnectionHTTP.protocolError("Missing or invalid dropped input byte count")
             }
             notices.yield(.discarded(bytes: bytes))
         case .managed(let message) where message.type == .overflowReset:
-            offset = max(offset, message.baseOffset ?? 0)
-            recoveryBytes = max(0, message.recoveryBytes ?? 0)
+            guard let base = message.baseOffset, let recovery = message.recoveryBytes, recovery >= 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Missing or invalid PTY overflow metadata")
+            }
+            offset = max(offset, base)
+            recoveryBytes = recovery
         case .error(let terminal):
             throw terminal.error
         case .route, .managed:

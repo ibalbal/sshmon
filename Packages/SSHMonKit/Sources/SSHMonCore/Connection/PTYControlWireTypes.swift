@@ -108,6 +108,29 @@ public enum AirTTYPTYControlMessage: Codable, Hashable, Sendable {
         }
     }
 
+    /// A control frame cannot opt a connection into an unnegotiated feature.
+    func validate(capabilities: Set<String>) throws {
+        let required: [String]
+        switch self {
+        case .session(let session):
+            guard session.shellGeneration > 0 else {
+                throw AirTTYConnectionHTTP.protocolError("Invalid initial PTY shell generation")
+            }
+            required = ["pty.hosted", "pty.shellGeneration", "pty.replayFrom"]
+        case .managed(let message) where message.type == .shellReplaced:
+            required = ["pty.shellGeneration"]
+        case .managed(let message) where message.type == .inputDropped:
+            required = ["pty.inputDropped"]
+        case .managed(let message) where message.type == .overflowReset:
+            required = ["pty.replayFrom"]
+        case .route, .error, .managed:
+            return
+        }
+        for capability in required where !capabilities.contains(capability) {
+            throw AirTTYConnectionHTTP.protocolError("Unnegotiated PTY capability \(capability)")
+        }
+    }
+
     public func encode(to encoder: Encoder) throws {
         switch self {
         case .session(let payload): try payload.encode(to: encoder)

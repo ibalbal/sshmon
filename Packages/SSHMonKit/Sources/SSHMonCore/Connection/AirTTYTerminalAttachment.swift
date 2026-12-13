@@ -3,6 +3,7 @@ import Foundation
 /// Immutable identity from the opening handshake, before any in-stream replacements.
 protocol AirTTYPTYHandshake: PTYHandle {
     var shellGeneration: UInt64 { get }
+    func replayStart(resume: AirTTYPTYResume?) -> UInt64
 }
 
 public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
@@ -11,8 +12,7 @@ public struct AirTTYTerminalAttachedInfo: Sendable, Equatable {
     public let route: AirTTYRoute
     public let resumed: Bool
     public let replayFrom: UInt64
-    /// Zero indicates an unverified generation from an older host.
-    public internal(set) var shellGeneration: UInt64 = 0
+    public let shellGeneration: UInt64
     public let replacedSession: Bool
 }
 
@@ -182,7 +182,7 @@ public actor AirTTYTerminalAttachment {
                 case nil: requestContext
                 }
                 let (opened, requestedSize) = try await open(resume: &resume, context: context)
-                await attach(opened, attemptedResume: attemptedResume)
+                try await attach(opened, attemptedResume: attemptedResume)
                 guard case .attached = phase else { return }
                 if size != requestedSize { try? await opened.resize(size) }
                 let exitCode = try await forwardOutput(from: opened)
@@ -203,7 +203,13 @@ public actor AirTTYTerminalAttachment {
                 publish.yield(.daemonRestarting)
                 if trigger == .reconnect, interrupted == nil { publish.yield(.reconnectFailed(failure)) }
                 guard let next = await edges.next(), !Task.isCancelled else { return }
-                trigger = next
+                switch next {
+                case .failure(let error):
+                    await finish(exitCode: nil, error: error)
+                    return
+                case .success(let reason):
+                    trigger = reason
+                }
                 phase = .opening
                 if let interrupted {
                     if let id = interrupted.ptySessionID {
@@ -216,10 +222,14 @@ public actor AirTTYTerminalAttachment {
         }
     }
 
-    private func attach(_ opened: any PTYHandle, attemptedResume: AirTTYPTYResume?) async {
+    private func attach(_ opened: any PTYHandle, attemptedResume: AirTTYPTYResume?) async throws {
         if case .stopped(let shutdown) = phase {
             await shutdown.end(opened)
             return
+        }
+        guard let handshake = opened as? any AirTTYPTYHandshake, handshake.shellGeneration > 0 else {
+            await opened.close()
+            throw AirTTYConnectionHTTP.protocolError("Invalid PTY attachment metadata")
         }
         let previous = handle
         handle = opened
@@ -234,8 +244,8 @@ public actor AirTTYTerminalAttachment {
         publish.yield(.attached(.init(
             sessionID: opened.sessionID, ptySessionID: opened.ptySessionID, route: opened.route,
             resumed: opened.resumed,
-            replayFrom: (opened as? AirTTYClientPTY)?.replayFrom ?? (resumedSameSession ? attemptedResume?.resumeOffset ?? 0 : 0),
-            shellGeneration: (opened as? any AirTTYPTYHandshake)?.shellGeneration ?? 0,
+            replayFrom: handshake.replayStart(resume: attemptedResume),
+            shellGeneration: handshake.shellGeneration,
             replacedSession: (previous != nil || attemptedResume != nil) && !resumedSameSession
         )))
         inputForwarder = Task { [publish] in
@@ -304,30 +314,36 @@ private struct LinkEdges: Sendable {
         case reconnect
     }
 
-    private let triggers: AsyncStream<Trigger>
-    private let send: AsyncStream<Trigger>.Continuation
+    typealias Outcome = Result<Trigger, AirTTYConnError>
+    private let triggers: AsyncStream<Outcome>
+    private let send: AsyncStream<Outcome>.Continuation
     private let observer: Task<Void, Never>
 
     init(events: ConnectionEventStore) async {
         let updates = await events.updates()
-        let (triggers, send) = AsyncStream<Trigger>.makeStream()
+        let (triggers, send) = AsyncStream<Outcome>.makeStream()
         self.triggers = triggers
         self.send = send
         observer = Task {
             var previous: AirTTYDaemonLink?
             for await update in updates {
-                if previous == .down, case .up = update.link { send.yield(.linkReady) }
+                if let error = update.protocolError {
+                    send.yield(.failure(error))
+                    send.finish()
+                    return
+                }
+                if previous == .down, case .up = update.link { send.yield(.success(.linkReady)) }
                 previous = update.link
             }
         }
     }
 
-    func next() async -> Trigger? {
+    func next() async -> Outcome? {
         for await trigger in triggers { return trigger }
         return nil
     }
 
-    func requestReconnect() { send.yield(.reconnect) }
+    func requestReconnect() { send.yield(.success(.reconnect)) }
 
     func cancel() {
         send.finish()

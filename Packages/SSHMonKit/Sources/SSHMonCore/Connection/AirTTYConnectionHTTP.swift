@@ -1,10 +1,20 @@
 import Foundation
 
 struct AirTTYConnectionHTTP: Sendable {
+    let negotiator = AirTTYControlNegotiator()
     private let client: AirTTYHTTPClient
 
     init(transport: any ConnectionTransport) {
         client = AirTTYHTTPClient(transport: transport)
+    }
+
+    @discardableResult
+    func renegotiate() async throws -> AirTTYControlHello {
+        do {
+            return try await negotiator.renegotiate(client: client)
+        } catch {
+            throw Self.connectionError(error)
+        }
     }
 
     func json<Value: Decodable>(_ method: String, _ path: String, body: Data? = nil) async throws -> Value {
@@ -61,6 +71,12 @@ struct AirTTYConnectionHTTP: Sendable {
             guard cursor.epoch == epoch else {
                 throw Self.protocolError("SSE event epoch does not match AirTTY-Event-Epoch")
             }
+            let capabilities = try await negotiator.capabilities(for: response)
+            if type == .ptySession || type == .ptySessionRemoved {
+                guard capabilities.contains("events.ptySession") else {
+                    throw Self.protocolError("Unnegotiated PTY session event")
+                }
+            }
             let payload = try AirTTYSSEEventPayload(type: type, data: event.data)
             try await receive(AirTTYSSEEventEnvelope(cursor: cursor, payload: payload))
         }
@@ -78,19 +94,12 @@ struct AirTTYConnectionHTTP: Sendable {
             if body != nil {
                 headers["Content-Type"] = "application/json"
             }
-            let response = try await client.open(method: method, path: path, headers: headers, body: body)
+            let response = try await negotiator.open(client: client, method: method, path: path, headers: headers, body: body)
             if upgrade ? response.statusCode == 101 : (200..<300).contains(response.statusCode) {
                 return response
             }
             defer { response.close() }
-            let body = try await response.readBody(maxBytes: 1024 * 1024)
-            let failure: AirTTYConnError
-            do {
-                failure = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYConnError.self, from: body)
-            } catch {
-                throw Self.protocolError("Unexpected HTTP status \(response.statusCode)")
-            }
-            throw failure
+            throw try await AirTTYControlNegotiator.failure(response)
         } catch {
             throw Self.connectionError(error)
         }
