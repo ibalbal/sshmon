@@ -1,0 +1,115 @@
+# P2-02b-1a Rework 1 — Go Vet / Test / Race (incl. ./frame/...) Evidence
+
+## 1. cd mesh && go vet ./...
+vet exit=0
+
+## 2. cd mesh && go test -count=1 ./...
+ok  	sshmon/mesh	8.302s
+ok  	sshmon/mesh/agent	16.213s
+ok  	sshmon/mesh/agent/adapters	2.017s
+ok  	sshmon/mesh/agent/adapters/agy	1.461s
+ok  	sshmon/mesh/agent/adapters/claude	2.564s
+ok  	sshmon/mesh/agent/adapters/codex	5.176s
+ok  	sshmon/mesh/agent/adapters/gemini	3.124s
+ok  	sshmon/mesh/agent/adapters/opencode	5.781s
+ok  	sshmon/mesh/agent/transport	4.312s
+ok  	sshmon/mesh/aiops	6.254s
+ok  	sshmon/mesh/autopilot	3.711s
+ok  	sshmon/mesh/cmd/airtty	5.081s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.167s
+ok  	sshmon/mesh/conn	14.766s
+ok  	sshmon/mesh/conn/bypass	7.007s
+ok  	sshmon/mesh/conn/sockopt	7.177s
+ok  	sshmon/mesh/connectors	7.108s
+ok  	sshmon/mesh/connsvc	22.306s
+ok  	sshmon/mesh/connsvc/openssh	7.143s
+ok  	sshmon/mesh/diff	8.418s
+ok  	sshmon/mesh/dispatch	7.891s
+ok  	sshmon/mesh/frame	7.447s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	7.230s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	9.051s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	57.903s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	7.226s
+ok  	sshmon/mesh/proto	7.232s
+ok  	sshmon/mesh/ptyhost	6.321s
+ok  	sshmon/mesh/sandbox	5.727s
+ok  	sshmon/mesh/server	9.850s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	8.020s
+ok  	sshmon/mesh/worktree	7.395s
+test exit=0
+
+## 3. cd mesh && go test -race -count=1 ./connsvc/... ./conn/... ./ptyhost/... ./frame/...
+ok  	sshmon/mesh/connsvc	12.766s
+ok  	sshmon/mesh/connsvc/openssh	1.840s
+ok  	sshmon/mesh/conn	4.300s
+ok  	sshmon/mesh/conn/bypass	9.977s
+ok  	sshmon/mesh/conn/sockopt	2.722s
+ok  	sshmon/mesh/ptyhost	3.077s
+ok  	sshmon/mesh/frame	3.358s
+race exit=0
+PASS lines: 590, FAIL lines: 0, DATA RACE: 0
+
+### Key P2-02b-1a & Rework 1 Race-Verified Tests
+--- PASS: TestSSHCoreAckShellGenerationBlocksStaleInputUntilAck (0.02s)
+--- PASS: TestPeerPTYAccessScopeAndInStreamReattachOrder (0.03s)
+    --- PASS: TestPeerPTYAccessScopeAndInStreamReattachOrder/accessScope_owner (0.01s)
+    --- PASS: TestPeerPTYAccessScopeAndInStreamReattachOrder/accessScope_guest (0.01s)
+    --- PASS: TestPeerPTYAccessScopeAndInStreamReattachOrder/accessScope_unknown (0.01s)
+--- PASS: TestPeerPTYRealHostG1ToG2MigrationBlocksStaleInputUntilAck (0.01s)
+--- PASS: TestPeerPTYRealHostObserverPreservedAfterControllerLeavesAndLegRemoved (0.02s)
+    --- PASS: TestPeerPTYRealHostObserverPreservedAfterControllerLeavesAndLegRemoved/initial_observer (0.01s)
+    --- PASS: TestPeerPTYRealHostObserverPreservedAfterControllerLeavesAndLegRemoved/demoted_via_presence_update (0.01s)
+--- PASS: TestPeerPTYCrossGenerationMigrationDropsOldInputAndAttributesAckAndClose (0.01s)
+--- PASS: TestPTYSessionContract (0.01s)
+    --- PASS: TestPTYSessionContract/events.ptySession.json (0.00s)
+    --- PASS: TestPTYSessionContract/events.ptySessionRemoved.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.session.replay.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.shellReplaced.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.list.peer.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.inputDropped.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.outputGeneration.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.ackShellGeneration.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty.control.replayBoundary.json (0.00s)
+    --- PASS: TestPTYSessionContract/ticket.pty.labels.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.request.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.patch.response.json (0.00s)
+    --- PASS: TestPTYSessionContract/pty-sessions.delete.error.json (0.00s)
+--- PASS: TestPTYControlExplicitZeroAndSingleFieldNegatives (0.00s)
+--- PASS: TestAirTTYControlMatrix (0.00s)
+--- PASS: TestPTYObserverCloseDeniedSurvivesPresenceFlood (0.00s)
+    --- PASS: TestPTYObserverCloseDeniedSurvivesPresenceFlood/exclusive (0.00s)
+    --- PASS: TestPTYObserverCloseDeniedSurvivesPresenceFlood/shared (0.00s)
+--- PASS: TestPTYRoleDemotionRacingWithCloseDeliversControlDenied (0.00s)
+    --- PASS: TestPTYRoleDemotionRacingWithCloseDeliversControlDenied/exclusive (0.00s)
+    --- PASS: TestPTYRoleDemotionRacingWithCloseDeliversControlDenied/shared (0.00s)
+--- PASS: TestPTYOrderedHandoffPausedBetweenReadAndRingWrite (0.00s)
+--- PASS: TestPTYGenerationBacklogOfflineConsecutiveAndNoNewOutput (0.00s)
+--- PASS: TestPTYGenerationRingEvictionAndBoundsTrimming (0.00s)
+--- PASS: TestPTYGenerationBoundsHeadIndexAndPeriodicCompaction (0.00s)
+--- PASS: TestPTYInputDroppedWhileShellReplacedBlockedByOutputBackpressure (0.00s)
+--- PASS: TestPTYInputWriteGenerationBarrierRace (0.00s)
+--- PASS: TestPTYAccessScopeDerivedStrictlyFromCaller (0.00s)
+--- PASS: TestPTYReattachHonorsAckedShellGeneration (0.00s)
+--- PASS: TestPTYStrictAckShellGenerationRealFrames (0.00s)
+--- PASS: TestPTYObserverReattachAfterControllerLeavesAndOldLegRemoved (0.00s)
+--- PASS: TestOutputCursorSkipsRecoveryBytesAcrossFrames (0.00s)
+--- PASS: TestOutputCursorIgnoresOtherControls (0.00s)
+--- PASS: TestOutputCursorReattachClearsSkipButRouteDoesNot (0.00s)
+
+## 4. cd mesh && go test -race -count=1 -v ./frame/...
+=== RUN   TestOutputCursorSkipsRecoveryBytesAcrossFrames
+--- PASS: TestOutputCursorSkipsRecoveryBytesAcrossFrames (0.00s)
+=== RUN   TestOutputCursorIgnoresOtherControls
+--- PASS: TestOutputCursorIgnoresOtherControls (0.00s)
+=== RUN   TestOutputCursorReattachClearsSkipButRouteDoesNot
+--- PASS: TestOutputCursorReattachClearsSkipButRouteDoesNot (0.00s)
+=== RUN   TestOverflowResetControlGolden
+--- PASS: TestOverflowResetControlGolden (0.00s)
+PASS
+ok  	sshmon/mesh/frame	1.397s
+frame race exit=0

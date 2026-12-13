@@ -1,0 +1,56 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[9 / 12] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+Build complete! (2.36秒)
+Test Suite 'Selected tests' started at 2026-12-13 22:26:28.200.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 22:26:28.201.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 22:26:28.201.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:26:28.201.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:26:28.258.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 22:26:28.259.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 22:26:28.259.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:26:28.259.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:26:28.317.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 22:26:28.318.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 22:26:28.318.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:26:28.318.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:26:28.375.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 22:26:28.376.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 22:26:28.376.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:26:28.376.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:26:28.420.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:26:28.421.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:26:28.421.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentOpeningDrainTests.swift:48: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2CancelsAfterReleasingAttachment]' failed (0.419 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentOpeningDrainTests.swift:32: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 1)))") - make room for final feedback
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentOpeningDrainTests.swift:32: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 2)))") - make room for final feedback
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentOpeningDrainTests.swift:38: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 3)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 4)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 5)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 6)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 7)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 8)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 9)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 10)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 11)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 12)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 13)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 14)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 15)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 16)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.queued(totalBytes: 17)), SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 17)), SSHMonCore.AirTTYTerminalEvent.ended(exitCode: nil, error: nil)]")
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DrainsAfterReleasingAttachment]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentOpeningDrainTests.swift:67: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2DropsStreamAfterReleasingAttachment]' failed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2SettlesQueuedInputBeforeAndAfterAdoption]' passed (0.004 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' failed at 2026-12-13 22:26:28.850.
+	 Executed 4 tests, with 5 failures (0 unexpected) in 0.428 (0.429) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:26:28.850.
+	 Executed 4 tests, with 5 failures (0 unexpected) in 0.428 (0.429) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:26:28.850.
+	 Executed 4 tests, with 5 failures (0 unexpected) in 0.428 (0.430) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

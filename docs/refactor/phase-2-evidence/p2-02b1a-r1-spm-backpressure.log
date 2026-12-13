@@ -1,0 +1,33 @@
+# P2-02b-1a Rework 1 — SSHMonKit SPM Suite, Strict Backpressure Budgets & Static Checks
+
+## 1. swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-02b1a-spm
+exit=0 (622 executed: 621 passed, 1 skipped [SSHMonAskpass not built], 0 failures)
+
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 18:44:11.153.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 18:44:11.731.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.017 (0.022) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 18:44:21.877.
+	 Executed 78 tests, with 1 test skipped and 0 failures (0 unexpected) in 9.453 (9.466) seconds
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 18:44:22.992.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.568 (0.574) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 18:45:20.986.
+	 Executed 480 tests, with 0 failures (0 unexpected) in 57.172 (57.261) seconds
+
+### Skipped (1)
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+Test Case '-[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent]' skipped (0.001 seconds).
+
+## 2. Strict Buffered vs In-Flight Layer Budget Measurements (ConnectionPTYBackpressureTests)
+Contract caps: L1 <= 256 events & <= 1,048,576 B (1 MiB); L2 <= 16 events & <= 262,144 B (256 KiB); max output segment <= 65,536 B (64 KiB)
+[bp-evidence:1MiB+replay] L1 peakEvents=17 peakBytes=1029648 peakInFlight=1291792 | L2 peakEvents=5 peakBytes=215570 peakInFlight=281106
+[bp-evidence:control-flood] L1 peakEvents=256 peakBytes=26797 peakInFlight=26797 | L2 peakEvents=16 peakBytes=1652 peakInFlight=1652
+[bp-evidence:tiny] L1 peakEvents=256 peakBytes=256 peakInFlight=256 | L2 peakEvents=16 peakBytes=136 peakInFlight=136
+[bp-evidence:32k] L1 peakEvents=32 peakBytes=1048576 peakInFlight=1048576 | L2 peakEvents=8 peakBytes=262144 peakInFlight=262144
+
+## 3. Static Audits
+- ./scripts/check-unwired-hooks.sh: PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 678 files).
+- git grep -n 'try? await.*(write|resize)' Packages/SSHMonKit/Sources/SSHMonCore/Connection: 0 hits
+- P2-00-interface.md byte-match with /Users/y/data/ios/sshmon/docs/refactor/cards/P2-00-interface.md: BYTE-IDENTICAL (sha256 99c6ad430afd3b12f1d6220a2f3052d51c1fde802e10eef5e12eee607ec98441)
+- Contract goldens: total=117, non_null=103, null=14, root=76, p2=14, p2-11=10
+- Modified/added Go & Swift max file length: 500 lines (ConnectionPTYBackpressureTests.swift); +Part2 files: 0

@@ -1,0 +1,42 @@
+repro 1
+Test Suite 'Selected tests' started at 2026-12-13 22:10:09.854.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:10:09.855.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:10:09.855.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYSessionsTests.swift:483: error: -[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 9))]") - writeAfterEOF: [SSHMonCore.AirTTYTerminalEvent.attached(SSHMonCore.AirTTYTerminalAttachedInfo(sessionID: "s2-writeAfterEOF", ptySessionID: Optional("pty-writeAfterEOF"), route: SSHMonCore.AirTTYRoute(kind: SSHMonCore.AirTTYRouteKind.direct, engine: Optional(SSHMonCore.AirTTYEngine.sshcore), via: nil, rttMs: 12, bypassTUN: false, interface: nil, peerService: nil, observedAt: 2026-12-13 00:00:00 +0000), resumed: true, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: Optional(SSHMonCore.AirTTYAttachAccessScope.owner))), SSHMonCore.AirTTYTerminalEvent.controlChanged(SSHMonCore.AirTTYPTYControlState(role: SSHMonCore.AirTTYPTYControlState.Role.controller, writeMode: "exclusive", controllerDeviceName: Optional("Other"), controlLease: nil)), SSHMonCore.AirTTYTerminalEvent.replayEnded(at: 0), SSHMonCore.AirTTYTerminalEvent.daemonRestarting, SSHMonCore.AirTTYTerminalEvent.ended(exitCode: nil, error: nil)]
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' failed (1.417 seconds).
+Test Suite 'ConnectionPTYSessionsTests' failed at 2026-12-13 22:10:11.272.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.417 (1.417) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:10:11.272.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.417 (1.417) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:10:11.272.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.417 (1.418) seconds
+exit=1
+repro 2
+Test Suite 'Selected tests' started at 2026-12-13 22:10:11.325.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:10:11.326.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:10:11.326.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYSessionsTests.swift:483: error: -[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 9))]") - writeAfterEOF: [SSHMonCore.AirTTYTerminalEvent.attached(SSHMonCore.AirTTYTerminalAttachedInfo(sessionID: "s2-writeAfterEOF", ptySessionID: Optional("pty-writeAfterEOF"), route: SSHMonCore.AirTTYRoute(kind: SSHMonCore.AirTTYRouteKind.direct, engine: Optional(SSHMonCore.AirTTYEngine.sshcore), via: nil, rttMs: 12, bypassTUN: false, interface: nil, peerService: nil, observedAt: 2026-12-13 00:00:00 +0000), resumed: true, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: Optional(SSHMonCore.AirTTYAttachAccessScope.owner))), SSHMonCore.AirTTYTerminalEvent.controlChanged(SSHMonCore.AirTTYPTYControlState(role: SSHMonCore.AirTTYPTYControlState.Role.controller, writeMode: "exclusive", controllerDeviceName: Optional("Other"), controlLease: nil)), SSHMonCore.AirTTYTerminalEvent.replayEnded(at: 0), SSHMonCore.AirTTYTerminalEvent.daemonRestarting, SSHMonCore.AirTTYTerminalEvent.ended(exitCode: nil, error: nil)]
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' failed (1.388 seconds).
+Test Suite 'ConnectionPTYSessionsTests' failed at 2026-12-13 22:10:12.714.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.388 (1.388) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:10:12.714.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.388 (1.388) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:10:12.714.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.388 (1.389) seconds
+exit=1
+repro 3
+Test Suite 'Selected tests' started at 2026-12-13 22:10:12.765.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:10:12.765.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:10:12.765.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYSessionsTests.swift:483: error: -[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 9))]") - writeAfterEOF: [SSHMonCore.AirTTYTerminalEvent.attached(SSHMonCore.AirTTYTerminalAttachedInfo(sessionID: "s2-writeAfterEOF", ptySessionID: Optional("pty-writeAfterEOF"), route: SSHMonCore.AirTTYRoute(kind: SSHMonCore.AirTTYRouteKind.direct, engine: Optional(SSHMonCore.AirTTYEngine.sshcore), via: nil, rttMs: 12, bypassTUN: false, interface: nil, peerService: nil, observedAt: 2026-12-13 00:00:00 +0000), resumed: true, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: Optional(SSHMonCore.AirTTYAttachAccessScope.owner))), SSHMonCore.AirTTYTerminalEvent.controlChanged(SSHMonCore.AirTTYPTYControlState(role: SSHMonCore.AirTTYPTYControlState.Role.controller, writeMode: "exclusive", controllerDeviceName: Optional("Other"), controlLease: nil)), SSHMonCore.AirTTYTerminalEvent.replayEnded(at: 0), SSHMonCore.AirTTYTerminalEvent.daemonRestarting, SSHMonCore.AirTTYTerminalEvent.ended(exitCode: nil, error: nil)]
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' failed (1.436 seconds).
+Test Suite 'ConnectionPTYSessionsTests' failed at 2026-12-13 22:10:14.202.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.436 (1.437) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:10:14.202.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.436 (1.437) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:10:14.202.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.436 (1.438) seconds
+exit=1

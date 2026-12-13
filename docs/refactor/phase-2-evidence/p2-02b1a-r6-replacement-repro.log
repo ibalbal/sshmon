@@ -1,0 +1,45 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+Build complete! (2.29秒)
+Test Suite 'Selected tests' started at 2026-12-13 22:33:51.670.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 22:33:51.671.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 22:33:51.671.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:33:51.671.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:33:51.729.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 22:33:51.730.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 22:33:51.730.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:33:51.730.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:33:51.789.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 22:33:51.790.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 22:33:51.790.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:33:51.790.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:33:51.848.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 22:33:51.849.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 22:33:51.849.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:33:51.849.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:33:51.894.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:33:51.895.
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' started at 2026-12-13 22:33:51.895.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYAttachmentSocketTestHelpers.swift:347: error: -[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard] : failed: caught error: "Timed out waiting for run exits before dropping attachment after 3.023287209 seconds"
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentOpeningDrainTests testDetachWithFullL2WhileReplacementWaitsForOldDiscard]' failed (3.493 seconds).
+Test Suite 'AirTTYTerminalAttachmentOpeningDrainTests' failed at 2026-12-13 22:33:55.388.
+	 Executed 1 test, with 1 failure (1 unexpected) in 3.493 (3.493) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:33:55.388.
+	 Executed 1 test, with 1 failure (1 unexpected) in 3.493 (3.493) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:33:55.388.
+	 Executed 1 test, with 1 failure (1 unexpected) in 3.493 (3.494) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

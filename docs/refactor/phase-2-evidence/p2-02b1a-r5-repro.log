@@ -1,0 +1,46 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[8 / 12] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+Build complete! (2.91秒)
+Test Suite 'Selected tests' started at 2026-12-13 22:09:56.846.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 22:09:56.847.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 22:09:56.847.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:09:56.847.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:09:56.904.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 22:09:56.905.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 22:09:56.905.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:09:56.905.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:09:56.965.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 22:09:56.966.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 22:09:56.966.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:09:56.966.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:09:57.024.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 22:09:57.025.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 22:09:57.025.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:09:57.025.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-13 22:09:57.070.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:09:57.070.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:09:57.070.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYSessionsTests.swift:483: error: -[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.AirTTYTerminalEvent.input(SSHMonCore.AirTTYPTYInputEvent.discarded(bytes: 9))]") - writeAfterEOF: [SSHMonCore.AirTTYTerminalEvent.attached(SSHMonCore.AirTTYTerminalAttachedInfo(sessionID: "s2-writeAfterEOF", ptySessionID: Optional("pty-writeAfterEOF"), route: SSHMonCore.AirTTYRoute(kind: SSHMonCore.AirTTYRouteKind.direct, engine: Optional(SSHMonCore.AirTTYEngine.sshcore), via: nil, rttMs: 12, bypassTUN: false, interface: nil, peerService: nil, observedAt: 2026-12-13 00:00:00 +0000), resumed: true, replayFrom: 0, replayUntil: 0, shellGeneration: 1, replacedSession: false, accessScope: Optional(SSHMonCore.AirTTYAttachAccessScope.owner))), SSHMonCore.AirTTYTerminalEvent.controlChanged(SSHMonCore.AirTTYPTYControlState(role: SSHMonCore.AirTTYPTYControlState.Role.controller, writeMode: "exclusive", controllerDeviceName: Optional("Other"), controlLease: nil)), SSHMonCore.AirTTYTerminalEvent.replayEnded(at: 0), SSHMonCore.AirTTYTerminalEvent.daemonRestarting, SSHMonCore.AirTTYTerminalEvent.ended(exitCode: nil, error: nil)]
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' failed (1.816 seconds).
+Test Suite 'ConnectionPTYSessionsTests' failed at 2026-12-13 22:09:58.887.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.816 (1.817) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-13 22:09:58.887.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.816 (1.817) seconds
+Test Suite 'Selected tests' failed at 2026-12-13 22:09:58.887.
+	 Executed 1 test, with 1 failure (0 unexpected) in 1.816 (1.817) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

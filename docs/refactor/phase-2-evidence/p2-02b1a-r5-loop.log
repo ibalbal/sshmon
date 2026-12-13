@@ -1,0 +1,2601 @@
+run=1
+Test Suite 'Selected tests' started at 2026-12-13 22:15:03.458.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:03.458.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:03.458.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.357 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:04.816.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:04.816.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:04.816.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.359) seconds
+exit=0
+run=2
+Test Suite 'Selected tests' started at 2026-12-13 22:15:04.880.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:04.881.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:04.881.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.312 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:06.194.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.312 (1.313) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:06.194.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.312 (1.313) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:06.194.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.312 (1.314) seconds
+exit=0
+run=3
+Test Suite 'Selected tests' started at 2026-12-13 22:15:06.256.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:06.257.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:06.257.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.323 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:07.580.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.323) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:07.580.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.323) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:07.580.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.324) seconds
+exit=0
+run=4
+Test Suite 'Selected tests' started at 2026-12-13 22:15:07.644.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:07.648.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:07.648.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.333 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:08.981.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.333) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:08.981.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.333) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:08.981.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.337) seconds
+exit=0
+run=5
+Test Suite 'Selected tests' started at 2026-12-13 22:15:09.047.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:09.048.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:09.048.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.331 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:10.379.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.332) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:10.379.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.332) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:10.379.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.333) seconds
+exit=0
+run=6
+Test Suite 'Selected tests' started at 2026-12-13 22:15:10.447.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:10.447.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:10.447.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.311 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:11.759.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.312) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:11.759.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.312) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:11.759.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.313) seconds
+exit=0
+run=7
+Test Suite 'Selected tests' started at 2026-12-13 22:15:11.811.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:11.812.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:11.812.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.316 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:13.128.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.316 (1.316) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:13.128.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.316 (1.316) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:13.128.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.316 (1.317) seconds
+exit=0
+run=8
+Test Suite 'Selected tests' started at 2026-12-13 22:15:13.182.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:13.182.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:13.183.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.301 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:14.484.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.301 (1.301) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:14.484.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.301 (1.301) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:14.484.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.301 (1.302) seconds
+exit=0
+run=9
+Test Suite 'Selected tests' started at 2026-12-13 22:15:14.556.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:14.557.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:14.557.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.317 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:15.874.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.317) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:15.874.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.317) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:15.874.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.318) seconds
+exit=0
+run=10
+Test Suite 'Selected tests' started at 2026-12-13 22:15:15.936.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:15.940.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:15.940.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.307 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:17.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.307 (1.307) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:17.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.307 (1.307) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:17.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.307 (1.311) seconds
+exit=0
+run=11
+Test Suite 'Selected tests' started at 2026-12-13 22:15:17.315.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:17.317.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:17.320.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.332 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:18.653.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.332 (1.332) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:18.653.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.332 (1.336) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:18.653.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.332 (1.338) seconds
+exit=0
+run=12
+Test Suite 'Selected tests' started at 2026-12-13 22:15:18.712.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:18.713.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:18.713.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.406 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:20.119.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.406 (1.406) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:20.119.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.406 (1.407) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:20.119.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.406 (1.407) seconds
+exit=0
+run=13
+Test Suite 'Selected tests' started at 2026-12-13 22:15:20.223.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:20.226.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:20.226.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.441 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:21.668.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.441 (1.442) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:21.668.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.441 (1.442) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:21.668.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.441 (1.445) seconds
+exit=0
+run=14
+Test Suite 'Selected tests' started at 2026-12-13 22:15:21.727.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:21.728.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:21.728.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.336 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:23.065.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.336 (1.337) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:23.065.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.336 (1.337) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:23.065.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.336 (1.338) seconds
+exit=0
+run=15
+Test Suite 'Selected tests' started at 2026-12-13 22:15:23.121.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:23.122.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:23.122.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:24.465.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.343) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:24.465.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.343) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:24.465.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+exit=0
+run=16
+Test Suite 'Selected tests' started at 2026-12-13 22:15:24.518.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:24.519.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:24.519.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.329 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:25.848.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:25.848.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:25.848.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.330) seconds
+exit=0
+run=17
+Test Suite 'Selected tests' started at 2026-12-13 22:15:25.906.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:25.907.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:25.907.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.334 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:27.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.337) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:27.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.337) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:27.244.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.338) seconds
+exit=0
+run=18
+Test Suite 'Selected tests' started at 2026-12-13 22:15:27.309.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:27.310.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:27.310.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.313 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:28.623.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.313 (1.313) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:28.623.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.313 (1.313) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:28.623.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.313 (1.314) seconds
+exit=0
+run=19
+Test Suite 'Selected tests' started at 2026-12-13 22:15:28.679.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:28.680.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:28.680.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.304 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:29.984.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.304 (1.304) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:29.984.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.304 (1.304) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:29.984.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.304 (1.305) seconds
+exit=0
+run=20
+Test Suite 'Selected tests' started at 2026-12-13 22:15:30.043.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:30.047.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:30.047.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.328 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:31.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:31.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:31.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.333) seconds
+exit=0
+run=21
+Test Suite 'Selected tests' started at 2026-12-13 22:15:31.436.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:31.437.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:31.437.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.357 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:32.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.357) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:32.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.357) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:32.794.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+exit=0
+run=22
+Test Suite 'Selected tests' started at 2026-12-13 22:15:32.850.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:32.851.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:32.851.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.337 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:34.187.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.337) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:34.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.337) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:34.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.338) seconds
+exit=0
+run=23
+Test Suite 'Selected tests' started at 2026-12-13 22:15:34.240.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:34.241.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:34.241.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.364 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:35.606.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.365) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:35.606.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.365) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:35.606.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.366) seconds
+exit=0
+run=24
+Test Suite 'Selected tests' started at 2026-12-13 22:15:35.692.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:35.693.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:35.693.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.338 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:37.032.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:37.032.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:37.032.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.340) seconds
+exit=0
+run=25
+Test Suite 'Selected tests' started at 2026-12-13 22:15:37.086.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:37.087.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:37.087.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.333 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:38.420.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.334) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:38.421.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.334) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:38.421.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.335) seconds
+exit=0
+run=26
+Test Suite 'Selected tests' started at 2026-12-13 22:15:38.509.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:38.510.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:38.510.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.382 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:39.896.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.386) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:39.896.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.386) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:39.897.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.387) seconds
+exit=0
+run=27
+Test Suite 'Selected tests' started at 2026-12-13 22:15:39.983.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:39.984.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:39.984.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:41.347.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.363) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:41.347.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.363) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:41.347.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+exit=0
+run=28
+Test Suite 'Selected tests' started at 2026-12-13 22:15:41.401.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:41.402.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:41.402.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.327 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:42.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.327) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:42.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.327) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:42.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.328) seconds
+exit=0
+run=29
+Test Suite 'Selected tests' started at 2026-12-13 22:15:42.783.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:42.784.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:42.784.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.329 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:44.113.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:44.113.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:44.113.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.330) seconds
+exit=0
+run=30
+Test Suite 'Selected tests' started at 2026-12-13 22:15:44.169.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:44.170.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:44.170.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.324 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:45.497.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.327) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:45.497.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.327) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:45.497.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.328) seconds
+exit=0
+run=31
+Test Suite 'Selected tests' started at 2026-12-13 22:15:45.551.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:45.552.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:45.552.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.350 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:46.902.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.350) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:46.902.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.350) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:46.902.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.351) seconds
+exit=0
+run=32
+Test Suite 'Selected tests' started at 2026-12-13 22:15:46.971.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:46.971.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:46.971.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:48.335.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:48.335.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:48.335.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.365) seconds
+exit=0
+run=33
+Test Suite 'Selected tests' started at 2026-12-13 22:15:48.413.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:48.414.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:48.414.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.347 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:49.761.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.347) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:49.761.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.347) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:49.761.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+exit=0
+run=34
+Test Suite 'Selected tests' started at 2026-12-13 22:15:49.823.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:49.824.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:49.824.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.346 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:51.171.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:51.171.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:51.171.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.347) seconds
+exit=0
+run=35
+Test Suite 'Selected tests' started at 2026-12-13 22:15:51.225.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:51.226.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:51.226.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:52.570.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:52.570.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:52.570.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.345) seconds
+exit=0
+run=36
+Test Suite 'Selected tests' started at 2026-12-13 22:15:52.627.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:52.628.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:52.628.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:53.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:53.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:53.983.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+exit=0
+run=37
+Test Suite 'Selected tests' started at 2026-12-13 22:15:54.036.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:54.037.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:54.037.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.330 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:55.368.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.330) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:55.368.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.330) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:55.368.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.331) seconds
+exit=0
+run=38
+Test Suite 'Selected tests' started at 2026-12-13 22:15:55.438.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:55.443.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:55.443.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.344 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:56.788.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.345) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:56.788.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.345) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:56.788.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.350) seconds
+exit=0
+run=39
+Test Suite 'Selected tests' started at 2026-12-13 22:15:56.876.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:56.877.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:56.877.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.349 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:58.227.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.350) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:58.228.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.351) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:58.228.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.352) seconds
+exit=0
+run=40
+Test Suite 'Selected tests' started at 2026-12-13 22:15:58.315.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:58.316.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:58.316.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.327 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:15:59.647.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.330) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:15:59.647.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.330) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:15:59.647.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.331) seconds
+exit=0
+run=41
+Test Suite 'Selected tests' started at 2026-12-13 22:15:59.697.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:15:59.697.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:15:59.697.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.317 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:01.014.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.317) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:01.014.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.317) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:01.014.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.318) seconds
+exit=0
+run=42
+Test Suite 'Selected tests' started at 2026-12-13 22:16:01.071.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:01.072.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:01.072.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:02.415.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:02.415.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:02.415.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.345) seconds
+exit=0
+run=43
+Test Suite 'Selected tests' started at 2026-12-13 22:16:02.470.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:02.471.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:02.471.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.328 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:03.800.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:03.800.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:03.800.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.330) seconds
+exit=0
+run=44
+Test Suite 'Selected tests' started at 2026-12-13 22:16:03.856.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:03.857.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:03.857.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.306 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:05.163.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.306 (1.306) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:05.163.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.306 (1.306) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:05.163.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.306 (1.307) seconds
+exit=0
+run=45
+Test Suite 'Selected tests' started at 2026-12-13 22:16:05.217.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:05.218.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:05.218.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.340 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:06.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:06.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:06.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.342) seconds
+exit=0
+run=46
+Test Suite 'Selected tests' started at 2026-12-13 22:16:06.614.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:06.615.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:06.615.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.293 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:07.908.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.293 (1.294) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:07.908.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.293 (1.294) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:07.908.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.293 (1.295) seconds
+exit=0
+run=47
+Test Suite 'Selected tests' started at 2026-12-13 22:16:07.964.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:07.965.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:07.965.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.303 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:09.268.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.303 (1.303) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:09.268.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.303 (1.303) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:09.268.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.303 (1.304) seconds
+exit=0
+run=48
+Test Suite 'Selected tests' started at 2026-12-13 22:16:09.321.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:09.324.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:09.324.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.309 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:10.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.309 (1.310) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:10.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.309 (1.310) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:10.634.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.309 (1.313) seconds
+exit=0
+run=49
+Test Suite 'Selected tests' started at 2026-12-13 22:16:10.691.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:10.692.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:10.692.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.311 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:12.003.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.311) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:12.003.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.311) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:12.003.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.311 (1.312) seconds
+exit=0
+run=50
+Test Suite 'Selected tests' started at 2026-12-13 22:16:12.062.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:12.063.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:12.063.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.328 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:13.391.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:13.391.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:13.392.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.330) seconds
+exit=0
+run=51
+Test Suite 'Selected tests' started at 2026-12-13 22:16:13.477.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:13.478.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:13.478.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.373 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:14.852.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.374) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:14.852.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.374) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:14.852.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.375) seconds
+exit=0
+run=52
+Test Suite 'Selected tests' started at 2026-12-13 22:16:14.939.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:14.940.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:14.940.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.362 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:16.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.363) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:16.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.363) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:16.303.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.364) seconds
+exit=0
+run=53
+Test Suite 'Selected tests' started at 2026-12-13 22:16:16.392.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:16.393.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:16.393.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:17.757.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:17.757.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:17.757.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.365) seconds
+exit=0
+run=54
+Test Suite 'Selected tests' started at 2026-12-13 22:16:17.844.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:17.845.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:17.845.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.372 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:19.218.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.373) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:19.218.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.373) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:19.219.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.374) seconds
+exit=0
+run=55
+Test Suite 'Selected tests' started at 2026-12-13 22:16:19.314.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:19.315.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:19.315.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.346 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:20.661.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:20.661.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:20.661.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.347) seconds
+exit=0
+run=56
+Test Suite 'Selected tests' started at 2026-12-13 22:16:20.714.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:20.715.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:20.715.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.326 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:22.041.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.326) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:22.041.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.326) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:22.041.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.327) seconds
+exit=0
+run=57
+Test Suite 'Selected tests' started at 2026-12-13 22:16:22.094.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:22.095.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:22.095.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:23.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.343) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:23.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:23.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.345) seconds
+exit=0
+run=58
+Test Suite 'Selected tests' started at 2026-12-13 22:16:23.522.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:23.523.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:23.523.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.349 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:24.872.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.349) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:24.872.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.349) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:24.872.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.350) seconds
+exit=0
+run=59
+Test Suite 'Selected tests' started at 2026-12-13 22:16:24.956.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:24.957.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:24.957.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.315 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:26.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.315 (1.315) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:26.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.315 (1.315) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:26.272.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.315 (1.316) seconds
+exit=0
+run=60
+Test Suite 'Selected tests' started at 2026-12-13 22:16:26.349.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:26.351.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:26.351.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.317 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:27.669.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.318) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:27.669.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.318) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:27.669.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.317 (1.320) seconds
+exit=0
+run=61
+Test Suite 'Selected tests' started at 2026-12-13 22:16:27.756.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:27.757.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:27.757.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.371 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:29.129.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:29.129.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:29.129.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.373) seconds
+exit=0
+run=62
+Test Suite 'Selected tests' started at 2026-12-13 22:16:29.219.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:29.220.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:29.220.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.338 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:30.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:30.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:30.558.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+exit=0
+run=63
+Test Suite 'Selected tests' started at 2026-12-13 22:16:30.612.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:30.613.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:30.613.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.334 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:31.948.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:31.948.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:31.948.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.336) seconds
+exit=0
+run=64
+Test Suite 'Selected tests' started at 2026-12-13 22:16:31.998.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:31.999.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:31.999.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.329 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:33.328.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:33.332.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.333) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:33.332.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.329 (1.333) seconds
+exit=0
+run=65
+Test Suite 'Selected tests' started at 2026-12-13 22:16:33.380.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:33.381.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:33.381.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.319 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:34.700.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.319) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:34.700.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.319) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:34.700.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.320) seconds
+exit=0
+run=66
+Test Suite 'Selected tests' started at 2026-12-13 22:16:34.754.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:34.754.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:34.754.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.327 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:36.081.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.327) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:36.081.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.327) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:36.081.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.328) seconds
+exit=0
+run=67
+Test Suite 'Selected tests' started at 2026-12-13 22:16:36.136.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:36.137.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:36.137.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.348 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:37.486.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.348) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:37.486.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.349) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:37.486.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.349) seconds
+exit=0
+run=68
+Test Suite 'Selected tests' started at 2026-12-13 22:16:37.539.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:37.540.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:37.540.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.324 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:38.865.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.324) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:38.865.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.325) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:38.865.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.326) seconds
+exit=0
+run=69
+Test Suite 'Selected tests' started at 2026-12-13 22:16:38.923.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:38.926.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:38.926.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.342 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:40.269.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.343) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:40.269.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.343) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:40.269.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.346) seconds
+exit=0
+run=70
+Test Suite 'Selected tests' started at 2026-12-13 22:16:40.332.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:40.333.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:40.333.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.383 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:41.716.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.383 (1.383) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:41.716.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.383 (1.383) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:41.717.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.383 (1.384) seconds
+exit=0
+run=71
+Test Suite 'Selected tests' started at 2026-12-13 22:16:41.784.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:41.785.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:41.785.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.382 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:43.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.382) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:43.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.383) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:43.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.382 (1.383) seconds
+exit=0
+run=72
+Test Suite 'Selected tests' started at 2026-12-13 22:16:43.257.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:43.258.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:43.258.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.350 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:44.609.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.350) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:44.609.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.351) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:44.609.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.350 (1.351) seconds
+exit=0
+run=73
+Test Suite 'Selected tests' started at 2026-12-13 22:16:44.692.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:44.692.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:44.692.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.379 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:46.072.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.380) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:46.072.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.380) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:46.072.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.381) seconds
+exit=0
+run=74
+Test Suite 'Selected tests' started at 2026-12-13 22:16:46.163.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:46.163.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:46.163.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.368 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:47.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.368 (1.368) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:47.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.368 (1.368) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:47.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.368 (1.369) seconds
+exit=0
+run=75
+Test Suite 'Selected tests' started at 2026-12-13 22:16:47.586.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:47.586.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:47.586.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.385 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:48.972.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.385) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:48.972.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.385) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:48.972.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.386) seconds
+exit=0
+run=76
+Test Suite 'Selected tests' started at 2026-12-13 22:16:49.057.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:49.058.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:49.058.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.379 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:50.437.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.379) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:50.437.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.379) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:50.438.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.380) seconds
+exit=0
+run=77
+Test Suite 'Selected tests' started at 2026-12-13 22:16:50.525.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:50.526.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:50.526.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.367 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:51.893.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:51.893.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:51.893.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+exit=0
+run=78
+Test Suite 'Selected tests' started at 2026-12-13 22:16:51.969.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:51.970.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:51.970.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.373 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:53.344.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.374) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:53.344.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.374) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:53.344.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.373 (1.375) seconds
+exit=0
+run=79
+Test Suite 'Selected tests' started at 2026-12-13 22:16:53.409.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:53.409.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:53.409.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.322 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:54.732.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.322) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:54.732.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.322) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:54.732.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.323) seconds
+exit=0
+run=80
+Test Suite 'Selected tests' started at 2026-12-13 22:16:54.806.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:54.807.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:54.807.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:56.173.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:56.173.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:56.173.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+exit=0
+run=81
+Test Suite 'Selected tests' started at 2026-12-13 22:16:56.226.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:56.227.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:56.227.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.353 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:57.580.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.353) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:57.581.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.353) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:57.581.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.354) seconds
+exit=0
+run=82
+Test Suite 'Selected tests' started at 2026-12-13 22:16:57.642.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:57.643.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:57.643.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.367 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:16:59.010.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:16:59.010.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:16:59.010.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+exit=0
+run=83
+Test Suite 'Selected tests' started at 2026-12-13 22:16:59.100.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:16:59.101.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:16:59.101.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.337 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:00.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.338) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:00.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.338) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:00.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.338) seconds
+exit=0
+run=84
+Test Suite 'Selected tests' started at 2026-12-13 22:17:00.500.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:00.501.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:00.501.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.337 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:01.838.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.337) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:01.838.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.337) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:01.838.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.337 (1.338) seconds
+exit=0
+run=85
+Test Suite 'Selected tests' started at 2026-12-13 22:17:01.892.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:01.893.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:01.893.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.338 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:03.231.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:03.231.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:03.231.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+exit=0
+run=86
+Test Suite 'Selected tests' started at 2026-12-13 22:17:03.315.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:03.316.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:03.316.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.361 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:04.677.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.361) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:04.677.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.361) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:04.677.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+exit=0
+run=87
+Test Suite 'Selected tests' started at 2026-12-13 22:17:04.736.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:04.737.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:04.737.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.344 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:06.082.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.345) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:06.082.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.345) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:06.082.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.346) seconds
+exit=0
+run=88
+Test Suite 'Selected tests' started at 2026-12-13 22:17:06.135.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:06.136.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:06.136.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.326 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:07.462.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.326) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:07.462.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.326) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:07.462.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.326 (1.327) seconds
+exit=0
+run=89
+Test Suite 'Selected tests' started at 2026-12-13 22:17:07.521.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:07.521.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:07.521.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.331 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:08.852.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.331) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:08.853.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.331) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:08.853.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.332) seconds
+exit=0
+run=90
+Test Suite 'Selected tests' started at 2026-12-13 22:17:08.905.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:08.906.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:08.906.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.331 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:10.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.331) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:10.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.331) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:10.237.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.331 (1.332) seconds
+exit=0
+run=91
+Test Suite 'Selected tests' started at 2026-12-13 22:17:10.322.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:10.323.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:10.323.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.319 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:11.642.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.320) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:11.643.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.320) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:11.643.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.319 (1.321) seconds
+exit=0
+run=92
+Test Suite 'Selected tests' started at 2026-12-13 22:17:11.715.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:11.716.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:11.716.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.347 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:13.064.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:13.064.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:13.064.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.349) seconds
+exit=0
+run=93
+Test Suite 'Selected tests' started at 2026-12-13 22:17:13.151.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:13.151.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:13.151.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.372 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:14.524.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:14.524.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.373) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:14.524.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.374) seconds
+exit=0
+run=94
+Test Suite 'Selected tests' started at 2026-12-13 22:17:14.611.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:14.612.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:14.612.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.356 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:15.969.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:15.969.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:15.969.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.358) seconds
+exit=0
+run=95
+Test Suite 'Selected tests' started at 2026-12-13 22:17:16.021.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:16.022.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:16.022.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.353 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:17.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.354) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:17.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.354) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:17.376.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.355) seconds
+exit=0
+run=96
+Test Suite 'Selected tests' started at 2026-12-13 22:17:17.430.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:17.431.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:17.431.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.362 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:18.793.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.362) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:18.793.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.362) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:18.793.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.362 (1.364) seconds
+exit=0
+run=97
+Test Suite 'Selected tests' started at 2026-12-13 22:17:18.880.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:18.881.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:18.881.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.371 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:20.252.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:20.253.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:20.253.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.373) seconds
+exit=0
+run=98
+Test Suite 'Selected tests' started at 2026-12-13 22:17:20.316.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:20.317.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:20.317.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.353 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:21.670.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.353) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:21.670.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.354) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:21.671.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.353 (1.354) seconds
+exit=0
+run=99
+Test Suite 'Selected tests' started at 2026-12-13 22:17:21.757.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:21.758.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:21.758.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:23.114.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:23.114.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:23.114.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.357) seconds
+exit=0
+run=100
+Test Suite 'Selected tests' started at 2026-12-13 22:17:23.196.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:23.197.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:23.197.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.335 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:24.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.335 (1.335) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:24.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.335 (1.335) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:24.532.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.335 (1.336) seconds
+exit=0
+run=101
+Test Suite 'Selected tests' started at 2026-12-13 22:17:24.584.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:24.585.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:24.585.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.327 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:25.913.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.328) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:25.913.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.328) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:25.913.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.327 (1.329) seconds
+exit=0
+run=102
+Test Suite 'Selected tests' started at 2026-12-13 22:17:25.965.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:25.966.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:25.966.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.333 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:27.299.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.334) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:27.299.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.334) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:27.299.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.333 (1.335) seconds
+exit=0
+run=103
+Test Suite 'Selected tests' started at 2026-12-13 22:17:27.353.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:27.354.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:27.354.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.381 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:28.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.382) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:28.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.382) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:28.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.383) seconds
+exit=0
+run=104
+Test Suite 'Selected tests' started at 2026-12-13 22:17:28.823.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:28.824.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:28.824.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.360 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:30.184.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:30.184.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:30.184.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.361) seconds
+exit=0
+run=105
+Test Suite 'Selected tests' started at 2026-12-13 22:17:30.243.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:30.244.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:30.244.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:31.589.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.345) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:31.589.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.345) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:31.589.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+exit=0
+run=106
+Test Suite 'Selected tests' started at 2026-12-13 22:17:31.642.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:31.643.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:31.643.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.364 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:33.008.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.365) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:33.008.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.365) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:33.008.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.366) seconds
+exit=0
+run=107
+Test Suite 'Selected tests' started at 2026-12-13 22:17:33.073.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:33.073.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:33.073.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.351 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:34.425.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:34.425.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:34.425.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.353) seconds
+exit=0
+run=108
+Test Suite 'Selected tests' started at 2026-12-13 22:17:34.482.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:34.482.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:34.482.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:35.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:35.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:35.850.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=109
+Test Suite 'Selected tests' started at 2026-12-13 22:17:35.924.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:35.925.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:35.925.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.372 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:37.297.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:37.297.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.372) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:37.297.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.372 (1.373) seconds
+exit=0
+run=110
+Test Suite 'Selected tests' started at 2026-12-13 22:17:37.354.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:37.355.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:37.355.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:38.722.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:38.722.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:38.722.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=111
+Test Suite 'Selected tests' started at 2026-12-13 22:17:38.808.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:38.809.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:38.809.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.379 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:40.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.380) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:40.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.380) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:40.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.379 (1.381) seconds
+exit=0
+run=112
+Test Suite 'Selected tests' started at 2026-12-13 22:17:40.274.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:40.274.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:40.274.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.385 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:41.660.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.386) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:41.660.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.386) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:41.660.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.385 (1.387) seconds
+exit=0
+run=113
+Test Suite 'Selected tests' started at 2026-12-13 22:17:41.729.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:41.730.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:41.730.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.349 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:43.079.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.349) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:43.079.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.349) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:43.079.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.350) seconds
+exit=0
+run=114
+Test Suite 'Selected tests' started at 2026-12-13 22:17:43.159.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:43.160.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:43.160.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.380 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:44.540.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.380 (1.380) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:44.540.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.380 (1.381) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:44.541.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.380 (1.382) seconds
+exit=0
+run=115
+Test Suite 'Selected tests' started at 2026-12-13 22:17:44.607.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:44.608.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:44.608.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.347 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:45.956.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:45.956.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:45.956.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.349) seconds
+exit=0
+run=116
+Test Suite 'Selected tests' started at 2026-12-13 22:17:46.038.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:46.039.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:46.039.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.344 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:47.383.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.344) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:47.384.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.344) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:47.384.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.344 (1.345) seconds
+exit=0
+run=117
+Test Suite 'Selected tests' started at 2026-12-13 22:17:47.436.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:47.437.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:47.437.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.367 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:48.804.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:48.804.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:48.804.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+exit=0
+run=118
+Test Suite 'Selected tests' started at 2026-12-13 22:17:48.870.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:48.871.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:48.871.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:50.226.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:50.227.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:50.227.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.357) seconds
+exit=0
+run=119
+Test Suite 'Selected tests' started at 2026-12-13 22:17:50.292.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:50.293.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:50.293.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.367 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:51.661.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:51.661.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.368) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:51.662.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.367 (1.369) seconds
+exit=0
+run=120
+Test Suite 'Selected tests' started at 2026-12-13 22:17:51.727.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:51.728.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:51.728.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:53.073.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.345) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:53.073.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.345) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:53.073.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+exit=0
+run=121
+Test Suite 'Selected tests' started at 2026-12-13 22:17:53.163.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:53.164.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:53.164.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:54.520.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:54.520.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:54.520.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+exit=0
+run=122
+Test Suite 'Selected tests' started at 2026-12-13 22:17:54.602.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:54.603.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:54.603.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.351 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:55.955.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.351) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:55.955.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:55.955.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+exit=0
+run=123
+Test Suite 'Selected tests' started at 2026-12-13 22:17:56.025.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:56.026.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:56.026.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.322 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:57.348.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.323) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:57.348.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.323) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:57.348.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.322 (1.324) seconds
+exit=0
+run=124
+Test Suite 'Selected tests' started at 2026-12-13 22:17:57.404.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:57.405.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:57.405.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.330 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:17:58.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.331) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:17:58.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.331) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:17:58.736.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.330 (1.332) seconds
+exit=0
+run=125
+Test Suite 'Selected tests' started at 2026-12-13 22:17:58.808.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:17:58.809.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:17:58.809.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.334 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:00.143.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:00.143.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:00.143.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+exit=0
+run=126
+Test Suite 'Selected tests' started at 2026-12-13 22:18:00.196.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:00.197.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:00.197.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.351 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:01.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:01.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:01.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.353) seconds
+exit=0
+run=127
+Test Suite 'Selected tests' started at 2026-12-13 22:18:01.639.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:01.640.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:01.640.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.339 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:02.979.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.339) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:02.979.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.339) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:02.979.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.340) seconds
+exit=0
+run=128
+Test Suite 'Selected tests' started at 2026-12-13 22:18:03.032.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:03.033.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:03.033.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.324 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:04.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.324) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:04.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.324) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:04.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.324 (1.325) seconds
+exit=0
+run=129
+Test Suite 'Selected tests' started at 2026-12-13 22:18:04.408.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:04.408.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:04.408.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.325 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:05.734.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.325 (1.326) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:05.734.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.325 (1.326) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:05.734.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.325 (1.327) seconds
+exit=0
+run=130
+Test Suite 'Selected tests' started at 2026-12-13 22:18:05.798.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:05.799.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:05.799.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.342 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:07.141.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.342) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:07.141.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.342) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:07.141.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.344) seconds
+exit=0
+run=131
+Test Suite 'Selected tests' started at 2026-12-13 22:18:07.207.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:07.208.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:07.208.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.340 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:08.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:08.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:08.549.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.342) seconds
+exit=0
+run=132
+Test Suite 'Selected tests' started at 2026-12-13 22:18:08.602.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:08.603.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:08.603.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.346 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:09.949.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:09.949.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:09.949.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.346 (1.347) seconds
+exit=0
+run=133
+Test Suite 'Selected tests' started at 2026-12-13 22:18:10.001.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:10.002.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:10.002.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.334 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:11.336.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:11.336.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:11.336.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.336) seconds
+exit=0
+run=134
+Test Suite 'Selected tests' started at 2026-12-13 22:18:11.389.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:11.390.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:11.390.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.338 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:12.728.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:12.728.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:12.728.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+exit=0
+run=135
+Test Suite 'Selected tests' started at 2026-12-13 22:18:12.788.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:12.789.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:12.789.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.328 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:14.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:14.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.329) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:14.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.328 (1.330) seconds
+exit=0
+run=136
+Test Suite 'Selected tests' started at 2026-12-13 22:18:14.209.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:14.210.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:14.210.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.323 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:15.534.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.324) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:15.534.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.324) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:15.534.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.325) seconds
+exit=0
+run=137
+Test Suite 'Selected tests' started at 2026-12-13 22:18:15.588.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:15.589.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:15.589.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.334 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:16.922.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.334) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:16.923.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.334) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:16.923.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.334 (1.335) seconds
+exit=0
+run=138
+Test Suite 'Selected tests' started at 2026-12-13 22:18:16.978.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:16.979.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:16.979.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.341 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:18.320.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.341 (1.341) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:18.320.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.341 (1.341) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:18.320.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.341 (1.342) seconds
+exit=0
+run=139
+Test Suite 'Selected tests' started at 2026-12-13 22:18:18.375.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:18.376.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:18.376.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.323 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:19.699.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.324) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:19.700.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.324) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:19.700.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.323 (1.325) seconds
+exit=0
+run=140
+Test Suite 'Selected tests' started at 2026-12-13 22:18:19.754.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:19.755.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:19.755.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.352 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:21.108.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.353) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:21.108.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.353) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:21.108.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.354) seconds
+exit=0
+run=141
+Test Suite 'Selected tests' started at 2026-12-13 22:18:21.162.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:21.163.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:21.163.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:22.509.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.345) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:22.509.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:22.509.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+exit=0
+run=142
+Test Suite 'Selected tests' started at 2026-12-13 22:18:22.562.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:22.563.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:22.563.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.356 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:23.919.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:23.919.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:23.919.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+exit=0
+run=143
+Test Suite 'Selected tests' started at 2026-12-13 22:18:23.976.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:23.977.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:23.977.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.357 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:25.334.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:25.334.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:25.335.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.359) seconds
+exit=0
+run=144
+Test Suite 'Selected tests' started at 2026-12-13 22:18:25.403.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:25.404.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:25.404.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.375 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:26.779.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.375 (1.376) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:26.779.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.375 (1.376) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:26.779.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.375 (1.377) seconds
+exit=0
+run=145
+Test Suite 'Selected tests' started at 2026-12-13 22:18:26.836.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:26.837.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:26.837.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.351 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:28.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.351) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:28.188.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.351) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:28.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+exit=0
+run=146
+Test Suite 'Selected tests' started at 2026-12-13 22:18:28.277.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:28.278.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:28.278.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:29.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.343) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:29.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.343) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:29.621.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+exit=0
+run=147
+Test Suite 'Selected tests' started at 2026-12-13 22:18:29.711.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:29.712.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:29.712.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.354 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:31.067.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.354) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:31.067.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.354) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:31.067.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.356) seconds
+exit=0
+run=148
+Test Suite 'Selected tests' started at 2026-12-13 22:18:31.150.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:31.151.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:31.151.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.340 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:32.491.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.340) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:32.491.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.340) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:32.491.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+exit=0
+run=149
+Test Suite 'Selected tests' started at 2026-12-13 22:18:32.543.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:32.544.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:32.544.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.374 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:33.918.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.374) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:33.918.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.375) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:33.918.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.375) seconds
+exit=0
+run=150
+Test Suite 'Selected tests' started at 2026-12-13 22:18:34.010.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:34.011.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:34.011.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:35.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:35.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:35.357.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.347) seconds
+exit=0
+run=151
+Test Suite 'Selected tests' started at 2026-12-13 22:18:35.425.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:35.426.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:35.426.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:36.772.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:36.772.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:36.772.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.347) seconds
+exit=0
+run=152
+Test Suite 'Selected tests' started at 2026-12-13 22:18:36.858.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:36.859.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:36.859.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.369 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:38.229.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.370) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:38.229.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.370) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:38.229.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.371) seconds
+exit=0
+run=153
+Test Suite 'Selected tests' started at 2026-12-13 22:18:38.316.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:38.316.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:38.316.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.360 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:39.676.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:39.676.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:39.677.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.361) seconds
+exit=0
+run=154
+Test Suite 'Selected tests' started at 2026-12-13 22:18:39.771.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:39.772.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:39.772.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:41.138.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:41.139.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:41.139.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=155
+Test Suite 'Selected tests' started at 2026-12-13 22:18:41.225.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:41.226.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:41.226.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.356 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:42.582.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:42.582.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:42.582.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+exit=0
+run=156
+Test Suite 'Selected tests' started at 2026-12-13 22:18:42.632.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:42.632.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:42.632.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.357 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:43.990.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:43.990.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:43.990.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.357 (1.358) seconds
+exit=0
+run=157
+Test Suite 'Selected tests' started at 2026-12-13 22:18:44.065.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:44.066.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:44.066.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.356 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:45.422.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:45.422.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:45.422.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+exit=0
+run=158
+Test Suite 'Selected tests' started at 2026-12-13 22:18:45.486.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:45.486.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:45.486.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.374 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:46.861.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.374) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:46.861.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.375) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:46.861.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.376) seconds
+exit=0
+run=159
+Test Suite 'Selected tests' started at 2026-12-13 22:18:46.925.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:46.926.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:46.926.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.349 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:48.276.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.350) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:48.276.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.350) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:48.276.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.349 (1.351) seconds
+exit=0
+run=160
+Test Suite 'Selected tests' started at 2026-12-13 22:18:48.361.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:48.362.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:48.362.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:49.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:49.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:49.729.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=161
+Test Suite 'Selected tests' started at 2026-12-13 22:18:49.817.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:49.818.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:49.818.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.359 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:51.177.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.359 (1.359) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:51.177.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.359 (1.359) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:51.177.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.359 (1.360) seconds
+exit=0
+run=162
+Test Suite 'Selected tests' started at 2026-12-13 22:18:51.261.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:51.262.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:51.262.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.339 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:52.601.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.340) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:52.602.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.340) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:52.602.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.339 (1.341) seconds
+exit=0
+run=163
+Test Suite 'Selected tests' started at 2026-12-13 22:18:52.666.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:52.667.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:52.667.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:54.030.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.363) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:54.030.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.363) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:54.030.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+exit=0
+run=164
+Test Suite 'Selected tests' started at 2026-12-13 22:18:54.109.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:54.110.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:54.110.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.347 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:55.457.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.347) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:55.457.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.347) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:55.457.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.347 (1.348) seconds
+exit=0
+run=165
+Test Suite 'Selected tests' started at 2026-12-13 22:18:55.530.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:55.531.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:55.531.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.358 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:56.890.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:56.890.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:56.890.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.360) seconds
+exit=0
+run=166
+Test Suite 'Selected tests' started at 2026-12-13 22:18:56.969.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:56.970.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:56.970.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.356 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:58.327.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:58.327.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:58.327.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.356 (1.357) seconds
+exit=0
+run=167
+Test Suite 'Selected tests' started at 2026-12-13 22:18:58.392.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:58.392.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:58.392.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:18:59.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:18:59.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:18:59.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.365) seconds
+exit=0
+run=168
+Test Suite 'Selected tests' started at 2026-12-13 22:18:59.858.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:18:59.859.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:18:59.859.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.338 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:01.197.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:01.197.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.338) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:01.197.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.338 (1.339) seconds
+exit=0
+run=169
+Test Suite 'Selected tests' started at 2026-12-13 22:19:01.295.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:01.296.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:01.296.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.381 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:02.678.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.382) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:02.678.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.382) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:02.678.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.381 (1.383) seconds
+exit=0
+run=170
+Test Suite 'Selected tests' started at 2026-12-13 22:19:02.771.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:02.772.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:02.772.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.343 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:04.116.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:04.116.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.344) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:04.116.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.343 (1.346) seconds
+exit=0
+run=171
+Test Suite 'Selected tests' started at 2026-12-13 22:19:04.206.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:04.207.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:04.207.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.388 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:05.595.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.388 (1.388) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:05.595.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.388 (1.388) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:05.595.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.388 (1.389) seconds
+exit=0
+run=172
+Test Suite 'Selected tests' started at 2026-12-13 22:19:05.669.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:05.670.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:05.670.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.348 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:07.018.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.348) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:07.019.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.348) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:07.019.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.348 (1.349) seconds
+exit=0
+run=173
+Test Suite 'Selected tests' started at 2026-12-13 22:19:07.091.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:07.092.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:07.092.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.342 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:08.435.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.343) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:08.435.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.343) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:08.435.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.342 (1.344) seconds
+exit=0
+run=174
+Test Suite 'Selected tests' started at 2026-12-13 22:19:08.504.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:08.505.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:08.505.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:09.871.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:09.872.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:09.872.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+exit=0
+run=175
+Test Suite 'Selected tests' started at 2026-12-13 22:19:09.953.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:09.954.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:09.954.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:11.309.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:11.309.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:11.309.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+exit=0
+run=176
+Test Suite 'Selected tests' started at 2026-12-13 22:19:11.379.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:11.380.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:11.380.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.369 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:12.749.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.369) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:12.749.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.369) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:12.749.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.370) seconds
+exit=0
+run=177
+Test Suite 'Selected tests' started at 2026-12-13 22:19:12.826.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:12.827.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:12.827.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.361 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:14.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:14.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:14.189.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.363) seconds
+exit=0
+run=178
+Test Suite 'Selected tests' started at 2026-12-13 22:19:14.264.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:14.265.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:14.265.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.363 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:15.629.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:15.629.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.364) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:15.630.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.363 (1.366) seconds
+exit=0
+run=179
+Test Suite 'Selected tests' started at 2026-12-13 22:19:15.702.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:15.703.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:15.703.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.354 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:17.057.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.354) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:17.058.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.354) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:17.058.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.354 (1.355) seconds
+exit=0
+run=180
+Test Suite 'Selected tests' started at 2026-12-13 22:19:17.149.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:17.150.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:17.150.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.374 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:18.524.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.375) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:18.525.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.375) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:18.525.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.374 (1.376) seconds
+exit=0
+run=181
+Test Suite 'Selected tests' started at 2026-12-13 22:19:18.612.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:18.612.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:18.612.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.386 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:19.999.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.386 (1.387) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:19.999.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.386 (1.387) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:19.999.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.386 (1.388) seconds
+exit=0
+run=182
+Test Suite 'Selected tests' started at 2026-12-13 22:19:20.083.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:20.083.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:20.083.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:21.439.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:21.440.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:21.440.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.357) seconds
+exit=0
+run=183
+Test Suite 'Selected tests' started at 2026-12-13 22:19:21.525.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:21.526.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:21.526.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.360 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:22.886.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.361) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:22.886.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.361) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:22.886.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.362) seconds
+exit=0
+run=184
+Test Suite 'Selected tests' started at 2026-12-13 22:19:22.975.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:22.976.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:22.976.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:24.342.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:24.342.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:24.342.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=185
+Test Suite 'Selected tests' started at 2026-12-13 22:19:24.432.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:24.433.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:24.433.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.361 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:25.795.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:25.795.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:25.795.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.363) seconds
+exit=0
+run=186
+Test Suite 'Selected tests' started at 2026-12-13 22:19:25.880.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:25.881.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:25.881.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.365 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:27.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.365 (1.366) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:27.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.365 (1.366) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:27.247.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.365 (1.367) seconds
+exit=0
+run=187
+Test Suite 'Selected tests' started at 2026-12-13 22:19:27.334.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:27.335.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:27.335.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.340 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:28.676.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:28.676.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.341) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:28.676.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.340 (1.342) seconds
+exit=0
+run=188
+Test Suite 'Selected tests' started at 2026-12-13 22:19:28.745.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:28.746.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:28.746.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.371 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:30.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:30.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.372) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:30.118.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.371 (1.373) seconds
+exit=0
+run=189
+Test Suite 'Selected tests' started at 2026-12-13 22:19:30.206.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:30.207.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:30.207.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.352 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:31.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.352) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:31.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.352) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:31.559.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.352 (1.353) seconds
+exit=0
+run=190
+Test Suite 'Selected tests' started at 2026-12-13 22:19:31.630.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:31.631.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:31.631.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.364 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:32.995.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.364) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:32.996.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.364) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:32.996.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.364 (1.365) seconds
+exit=0
+run=191
+Test Suite 'Selected tests' started at 2026-12-13 22:19:33.067.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:33.068.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:33.068.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.366 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:34.434.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:34.435.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.367) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:34.435.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.366 (1.368) seconds
+exit=0
+run=192
+Test Suite 'Selected tests' started at 2026-12-13 22:19:34.532.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:34.533.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:34.533.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.351 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:35.885.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.351) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:35.885.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.351) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:35.885.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.351 (1.352) seconds
+exit=0
+run=193
+Test Suite 'Selected tests' started at 2026-12-13 22:19:35.972.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:35.973.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:35.973.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.345 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:37.319.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:37.319.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.346) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:37.319.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.345 (1.347) seconds
+exit=0
+run=194
+Test Suite 'Selected tests' started at 2026-12-13 22:19:37.385.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:37.386.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:37.386.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.369 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:38.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.369) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:38.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.369) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:38.756.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.369 (1.370) seconds
+exit=0
+run=195
+Test Suite 'Selected tests' started at 2026-12-13 22:19:38.851.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:38.852.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:38.852.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.355 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:40.207.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.355) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:40.207.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.356) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:40.207.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.355 (1.357) seconds
+exit=0
+run=196
+Test Suite 'Selected tests' started at 2026-12-13 22:19:40.296.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:40.297.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:40.297.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.358 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:41.655.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.358) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:41.655.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:41.656.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+exit=0
+run=197
+Test Suite 'Selected tests' started at 2026-12-13 22:19:41.747.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:41.748.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:41.748.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.358 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:43.107.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:43.107.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.359) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:43.107.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.358 (1.360) seconds
+exit=0
+run=198
+Test Suite 'Selected tests' started at 2026-12-13 22:19:43.195.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:43.196.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:43.196.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.377 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:44.573.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.377 (1.377) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:44.573.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.377 (1.378) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:44.574.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.377 (1.378) seconds
+exit=0
+run=199
+Test Suite 'Selected tests' started at 2026-12-13 22:19:44.662.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:44.663.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:44.663.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.360 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:46.023.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:46.023.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.360) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:46.023.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.360 (1.361) seconds
+exit=0
+run=200
+Test Suite 'Selected tests' started at 2026-12-13 22:19:46.109.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 22:19:46.110.
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 22:19:46.110.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (1.361 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 22:19:47.471.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.361) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 22:19:47.471.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.361) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 22:19:47.471.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.361 (1.362) seconds
+exit=0
+runs=200 passed=200 failed=0

@@ -1,0 +1,654 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[1 / 46] SSHMonCore
+[2 / 51]
+[6 / 57]
+[17 / 99] SSHMonTestSupport
+[21 / 102] SSHMonTestSupport
+[26 / 101]
+[35 / 137]
+[37 / 137]
+[38 / 137]
+[44 / 137]
+[47 / 137]
+[50 / 137]
+[55 / 137]
+[58 / 137]
+[60 / 137]
+[61 / 137]
+[78 / 137]
+[82 / 137] SSHMonShared
+[88 / 144] SSHMonShared
+[92 / 144] SSHMonShared
+[98 / 157]
+[108 / 157] SSHMonPersistence
+[109 / 164] SSHMonPersistence
+[111 / 164] SSHMonPersistence
+[118 / 178] SSHMonCore
+[119 / 178] SSHMonPersistence
+[121 / 178] SSHMonPersistence
+[126 / 179] SSHMonCore
+[128 / 179]
+[129 / 179]
+[132 / 179] SSHMonCore
+[133 / 179] SSHMonTestSupportTests-product
+[135 / 179] SSHMonTestSupportTests-product
+[137 / 179] SSHMonTestSupportTests-product
+[143 / 182] SSHMonTestSupportTests-product
+[146 / 182] SSHMonSharedTests-product
+[153 / 184] SSHMonSharedTests-product
+[153 / 184] SSHMonCore
+[156 / 188] SSHMonTestSupportTests-product
+[161 / 188] SSHMonSSHMac
+[166 / 201] SSHMonSharedTests-product
+[167 / 208] SSHMonCore
+[169 / 208] SSHMonSSHMac
+[172 / 208] SSHMonSSHMac
+[177 / 212] SSHMonSSHMac
+[179 / 212] SSHMonSSHMac
+[181 / 212] SSHMonPersistenceTests-product
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1a/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[183 / 212] SSHMonPersistenceTests-product
+[185 / 212] SSHMonPersistenceTests-product
+[186 / 212]
+[188 / 213] SSHMonCore
+[188 / 213] SSHMonPersistenceTests-product
+[188 / 213] SSHMonSSHMac
+[189 / 213] SSHMonPersistenceTests-product
+[194 / 216] SSHMonPersistenceTests-product
+[196 / 217] SSHMonCore
+[198 / 217] SSHMonCore
+[205 / 213] SSHMonSSHMacTests-product
+[216 / 226] SSHMonCoreTests-product
+[218 / 239] SSHMonCoreTests-product
+[219 / 239] SSHMonSSHMacTests-product
+[221 / 239] SSHMonCoreTests-product
+[223 / 239] SSHMonCoreTests-product
+[224 / 239] SSHMonCoreTests-product
+[225 / 239] SSHMonCoreTests-product
+[227 / 239] SSHMonCoreTests-product
+[228 / 239] SSHMonCoreTests-product
+[230 / 239] SSHMonCoreTests-product
+[231 / 239] SSHMonCoreTests-product
+[231 / 239] SSHMonSSHMacTests-product
+[237 / 243] SSHMonCoreTests-product
+[239 / 243] SSHMonCoreTests-product
+[239 / 243] SSHMonSSHMacTests-product
+[241 / 245] SSHMonCoreTests-product
+[243 / 245] SSHMonCoreTests-product
+Build complete! (23.77秒)
+Test Suite 'Selected tests' started at 2026-12-13 20:31:13.663.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 20:31:13.665.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 20:31:13.665.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:31:13.665.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:31:15.901.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 20:31:15.903.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 20:31:15.903.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:31:15.903.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:31:18.146.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 20:31:18.147.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 20:31:18.147.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:31:18.147.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:31:20.386.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 20:31:20.388.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 20:31:20.388.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:31:20.388.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:31:22.591.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 20:31:22.593.
+Test Suite 'AirTTYTerminalAttachmentAuthDedupTests' started at 2026-12-13 20:31:22.593.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketAuthCancelAndFailureStopWithoutRecreateOrRetry]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketAuthCancelAndFailureStopWithoutRecreateOrRetry]' passed (0.297 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketConcurrentRecoveryAndManualReconnectWithPreHeaderTicketBarrier]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketConcurrentRecoveryAndManualReconnectWithPreHeaderTicketBarrier]' passed (0.526 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketPromptDedupSnapshotReplayNewChallengeAndLateOldEpoch]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketPromptDedupSnapshotReplayNewChallengeAndLateOldEpoch]' passed (0.796 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketQueuedPTYInputNeverAnswersAuthPrompt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRealSocketQueuedPTYInputNeverAnswersAuthPrompt]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRequestContextPreservationAndNoAuthManagedResumeProducesZeroPrompts]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentAuthDedupTests testRequestContextPreservationAndNoAuthManagedResumeProducesZeroPrompts]' passed (0.278 seconds).
+Test Suite 'AirTTYTerminalAttachmentAuthDedupTests' passed at 2026-12-13 20:31:24.504.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.910 (1.911) seconds
+Test Suite 'AirTTYTerminalAttachmentClause5RoleTests' started at 2026-12-13 20:31:24.504.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause10MissingResumeIntentOrCloseRequestFailsBeforeTicketSideEffects]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause10MissingResumeIntentOrCloseRequestFailsBeforeTicketSideEffects]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ConfirmedControllerWithLeaseUsesAutoAndWithoutLeaseFailsClosedToObserve]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ConfirmedControllerWithLeaseUsesAutoAndWithoutLeaseFailsClosedToObserve]' passed (0.524 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ObserverAfterControllerLeavesAndDemotedControllerAlwaysResumeObserve]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5ObserverAfterControllerLeavesAndDemotedControllerAlwaysResumeObserve]' passed (0.787 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5Q44RecreateClearsOldLeaseAndUsesNewSessionLease]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5Q44RecreateClearsOldLeaseAndUsesNewSessionLease]' passed (0.533 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5UndeliveredDemotionStaleLeaseDowngradesToObserverAndClearsLease]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause5RoleTests testClause5UndeliveredDemotionStaleLeaseDowngradesToObserverAndClearsLease]' passed (0.532 seconds).
+Test Suite 'AirTTYTerminalAttachmentClause5RoleTests' passed at 2026-12-13 20:31:26.883.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.379 (2.380) seconds
+Test Suite 'AirTTYTerminalAttachmentClause6CloseTests' started at 2026-12-13 20:31:26.883.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6CloseOutcomeTimeoutDeliversErrorAndAcceptedVerdictWinsOverTimeout]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6CloseOutcomeTimeoutDeliversErrorAndAcceptedVerdictWinsOverTimeout]' passed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6DuplicateCloseMergeAndWriteForeignDuplicateLateDenialIsolation]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6DuplicateCloseMergeAndWriteForeignDuplicateLateDenialIsolation]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6SessionNotFoundLegSwitchRedeliveryAndConsumerAbandonment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClause6CloseTests testClause6SessionNotFoundLegSwitchRedeliveryAndConsumerAbandonment]' passed (0.013 seconds).
+Test Suite 'AirTTYTerminalAttachmentClause6CloseTests' passed at 2026-12-13 20:31:26.923.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.039 (0.040) seconds
+Test Suite 'AirTTYTerminalAttachmentClosingTests' started at 2026-12-13 20:31:26.923.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testControllerCloseBareEOFSurfacesExplicitErrorWithoutReconnect]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testEarlyConsumerTaskCancellationUnderFullQueueUnblocksAndAllowsCleanDetach]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testEarlyConsumerTaskCancellationUnderFullQueueUnblocksAndAllowsCleanDetach]' passed (0.041 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullL1AndL2ActiveCloseAndDetachReturnWithoutDeadlockAndAreIdempotent]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullL1AndL2ActiveCloseAndDetachReturnWithoutDeadlockAndAreIdempotent]' passed (0.118 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueBareEOFDeliversAdmittedOutputBeforeDaemonRestarting]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueBareEOFDeliversAdmittedOutputBeforeDaemonRestarting]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueNaturalExitDeliversAllAdmittedOutputThenSingleEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueNaturalExitDeliversAllAdmittedOutputThenSingleEnded]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueStructuredErrorDeliversAllAdmittedOutputThenSingleEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testFullQueueStructuredErrorDeliversAllAdmittedOutputThenSingleEnded]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testHostArbitratedCloseWhenHostNotReadingCompletesWithoutHanging]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testHostArbitratedCloseWhenHostNotReadingCompletesWithoutHanging]' passed (0.265 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketManualReconnectNowUpgradeRequiredEndsOnceWithoutReconnectFailed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketManualReconnectNowUpgradeRequiredEndsOnceWithoutReconnectFailed]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileAttachedUnblocksSilentReadAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileAttachedUnblocksSilentReadAndEndsOnce]' passed (0.270 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileWaitingEndsOnceWithoutSecondOpen]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentClosingTests testRealSocketUpgradeRequiredWhileWaitingEndsOnceWithoutSecondOpen]' passed (0.267 seconds).
+Test Suite 'AirTTYTerminalAttachmentClosingTests' passed at 2026-12-13 20:31:27.917.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.991 (0.994) seconds
+Test Suite 'AirTTYTerminalAttachmentControlTests' started at 2026-12-13 20:31:27.917.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketAccessScopeOwnerGuestAndNil]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketAccessScopeOwnerGuestAndNil]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketCloseRacingWithQueuedDemotionInL1DeliversControlDeniedAndStaysAlive]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketCloseRacingWithQueuedDemotionInL1DeliversControlDeniedAndStaysAlive]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketExclusiveObserverWritesRejectedLocallyAndSharedObserverAllowed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketExclusiveObserverWritesRejectedLocallyAndSharedObserverAllowed]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffFlushesForSharedObserverAndDiscardsOnceForExclusiveObserver]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffFlushesForSharedObserverAndDiscardsOnceForExclusiveObserver]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketHandoffUnderFullL2PreservesStrictFIFOForConcurrentWrites]' passed (0.265 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketObserverCloseUnderControlFloodDeliversControlDeniedOnceAndAllowsRepeatClose]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketObserverCloseUnderControlFloodDeliversControlDeniedOnceAndAllowsRepeatClose]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketRoleChangeMidReplayRouteChangeAndControlDeniedOrdering]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentControlTests testRealSocketRoleChangeMidReplayRouteChangeAndControlDeniedOrdering]' passed (0.005 seconds).
+Test Suite 'AirTTYTerminalAttachmentControlTests' passed at 2026-12-13 20:31:28.236.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.317 (0.319) seconds
+Test Suite 'AirTTYTerminalAttachmentDrainTests' started at 2026-12-13 20:31:28.236.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testCrossLayerInFlightEventBlockedCommittingToL2DrainsIntactBeforeUpgradeEnded]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testCrossLayerInFlightEventBlockedCommittingToL2DrainsIntactBeforeUpgradeEnded]' passed (0.274 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testExplicitConsumerCancellationDuringFullDrainUnblocksImmediately]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testExplicitConsumerCancellationDuringFullDrainUnblocksImmediately]' passed (0.279 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testMustDeliverFeedbackDrainsBeforeEndedAndRejectsNewInputsDuringDrain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testMustDeliverFeedbackDrainsBeforeEndedAndRejectsNewInputsDuringDrain]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredDuringOpeningUnblocksPendingOpenAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredDuringOpeningUnblocksPendingOpenAndEndsOnce]' passed (0.261 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredWhileL1AndL2FullDrainsAllAcceptedEventsInOrderWithoutAckAndPreservesError]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentDrainTests testUpgradeRequiredWhileL1AndL2FullDrainsAllAcceptedEventsInOrderWithoutAckAndPreservesError]' passed (0.336 seconds).
+Test Suite 'AirTTYTerminalAttachmentDrainTests' passed at 2026-12-13 20:31:29.394.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.157 (1.158) seconds
+Test Suite 'AirTTYTerminalAttachmentRecoveryEdgeTests' started at 2026-12-13 20:31:29.394.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testDownUpDownBeforeConsumptionDiscardsStaleLatchUntilLinkIsUpAgain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testDownUpDownBeforeConsumptionDiscardsStaleLatchUntilLinkIsUpAgain]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testInitialUpDuplicateUpAndOrdinaryUpdatesNeverTriggerRecovery]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testInitialUpDuplicateUpAndOrdinaryUpdatesNeverTriggerRecovery]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testManualReconnectAndAutomaticRecoveryCoalesceWithoutDoubleTrigger]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testManualReconnectAndAutomaticRecoveryCoalesceWithoutDoubleTrigger]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testPausedConsumerDownUpBuriedUnderStatusFloodStillTriggersOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testPausedConsumerDownUpBuriedUnderStatusFloodStillTriggersOnce]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testRealSocketSameEpochRecoveryBuriedUnderStatusFloodAndManualReconnectOpensOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testRealSocketSameEpochRecoveryBuriedUnderStatusFloodAndManualReconnectOpensOnce]' passed (0.275 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testUpgradeRequiredStaysLatchedAcrossCompatibleStatusUpdatesAndRecovery]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryEdgeTests testUpgradeRequiredStaysLatchedAcrossCompatibleStatusUpdatesAndRecovery]' passed (0.001 seconds).
+Test Suite 'AirTTYTerminalAttachmentRecoveryEdgeTests' passed at 2026-12-13 20:31:29.676.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.281 (0.282) seconds
+Test Suite 'AirTTYTerminalAttachmentRecoveryTests' started at 2026-12-13 20:31:29.676.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testCrossHandleMonotonicityRejectsRegressionsAndResetsOnReplacement]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testCrossHandleMonotonicityRejectsRegressionsAndResetsOnReplacement]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testL2DeliveredOffsetTracksGapAndIgnoresSyntheticAndUndeliveredL1Bytes]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testL2DeliveredOffsetTracksGapAndIgnoresSyntheticAndUndeliveredL1Bytes]' passed (0.263 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testLateSSEEventsFromOldSessionAreFilteredAfterReplacement]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testLateSSEEventsFromOldSessionAreFilteredAfterReplacement]' passed (0.276 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketColdRestoreSessionNotFoundEndsWithoutRecreate]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketColdRestoreSessionNotFoundEndsWithoutRecreate]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketL1ReadAheadBeyondL2NeverSkipsUndeliveredBytesAcrossReconnect]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketL1ReadAheadBeyondL2NeverSkipsUndeliveredBytesAcrossReconnect]' passed (0.270 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketRunningResumeSessionNotFoundRecreatesOnceAndDiscardsOldInput]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketRunningResumeSessionNotFoundRecreatesOnceAndDiscardsOldInput]' passed (0.267 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketSameStreamRecoveryCyclesShellReplaceAndManualReconnectFailure]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentRecoveryTests testRealSocketSameStreamRecoveryCyclesShellReplaceAndManualReconnectFailure]' passed (0.010 seconds).
+Test Suite 'AirTTYTerminalAttachmentRecoveryTests' passed at 2026-12-13 20:31:30.771.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 1.093 (1.094) seconds
+Test Suite 'AirTTYTerminalAttachmentTests' started at 2026-12-13 20:31:30.771.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testCloseDuringWaitFinishesStreamWithoutReopening]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testCloseDuringWaitFinishesStreamWithoutReopening]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreMissingSessionEndsWithoutRecreateOrSecondAuth]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreMissingSessionEndsWithoutRecreateOrSecondAuth]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreRetriesOriginalRestoreAfterDaemonUnavailableThenEndsIfMissing]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreRetriesOriginalRestoreAfterDaemonUnavailableThenEndsIfMissing]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreUsesStoredServerPTYIdentifierAndLabelsInteractively]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testColdRestoreUsesStoredServerPTYIdentifierAndLabelsInteractively]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testDetachDuringWaitPreservesManagedPTYAndFinishesStream]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testDetachDuringWaitPreservesManagedPTYAndFinishesStream]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testInitialOpenRetriesOnlyAfterEachRecoveryEdge]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testInitialOpenRetriesOnlyAfterEachRecoveryEdge]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testLinkRecoveryBufferedBeforePTYFailureIsConsumed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testLinkRecoveryBufferedBeforePTYFailureIsConsumed]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testManagedOutageWaitsPastOldUpAndResumesWithL2DeliveredOffsetAndHandoffOrder]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testManagedOutageWaitsPastOldUpAndResumesWithL2DeliveredOffsetAndHandoffOrder]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testMissingManagedSessionDuringRunningResumeDiscardsInputAndOpensFreshShell]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testMissingManagedSessionDuringRunningResumeDiscardsInputAndOpensFreshShell]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testNonRetryableHostIdentityAuthAndDaemonRejectedEndWithoutRecreate]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testNonRetryableHostIdentityAuthAndDaemonRejectedEndWithoutRecreate]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteAndResizeUnblockReadSideAndRecoverOnce]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteAndResizeUnblockReadSideAndRecoverOnce]' passed (0.417 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteFailurePreservesLateStructuredErrorWithZeroRetries]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testRealSocketHalfCloseWriteFailurePreservesLateStructuredErrorWithZeroRetries]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectCommandFailureKeepsAttachedPTYRunning]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectCommandFailureKeepsAttachedPTYRunning]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectNowWhileWaitingUsesGenuinelyDeliveredL2Offset]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReconnectNowWhileWaitingUsesGenuinelyDeliveredL2Offset]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReplacingUnmanagedHandleClosesIt]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testReplacingUnmanagedHandleClosesIt]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testSamePTYWithNewShellReportsDiscardBeforeReplacementAttachment]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnavailableManualOpenReportsFailureThenWaitsForLink]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnavailableManualOpenReportsFailureThenWaitsForLink]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnmanagedOutageDiscardsInputAndOpensWithoutResume]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUnmanagedOutageDiscardsInputAndOpensWithoutResume]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUpgradeRequiredEndsPendingAttachmentWithoutAnotherOpen]' started.
+Test Case '-[SSHMonCoreTests.AirTTYTerminalAttachmentTests testUpgradeRequiredEndsPendingAttachmentWithoutAnotherOpen]' passed (0.001 seconds).
+Test Suite 'AirTTYTerminalAttachmentTests' passed at 2026-12-13 20:31:31.232.
+	 Executed 19 tests, with 0 failures (0 unexpected) in 0.457 (0.461) seconds
+Test Suite 'ConnectionClientSocketTests' started at 2026-12-13 20:31:31.232.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testExecReplaysGoldenRouteAndDecodesIndependentOutputStreams]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testExecReplaysGoldenRouteAndDecodesIndependentOutputStreams]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testExplicitPromptCancellationSendsTheBrokerCancellationReason]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testExplicitPromptCancellationSendsTheBrokerCancellationReason]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPPolicyDeniedPreservesWireReasonAndDetail]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPPolicyDeniedPreservesWireReasonAndDetail]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPRejectsClientOnlyErrorsFromWire]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPRejectsClientOnlyErrorsFromWire]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testInteractiveClientSendsInteractiveStreamAndMaintenanceRequests]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testInteractiveClientSendsInteractiveStreamAndMaintenanceRequests]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testMonitorDecodesGoldenRouteBeforeMetricsAndSendsControlLines]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testMonitorDecodesGoldenRouteBeforeMetricsAndSendsControlLines]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPlanDecodesChunkedGoldenAndSendsExactTarget]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPlanDecodesChunkedGoldenAndSendsExactTarget]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPTYOverflowRecoveryUsesMaximumOffsetAndDeductsAcrossFrames]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPTYOverflowRecoveryUsesMaximumOffsetAndDeductsAcrossFrames]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPTYSocketsClassifyConnectionFailuresBeforeUpgrade]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testPTYSocketsClassifyConnectionFailuresBeforeUpgrade]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testSocketScriptPropagatesUnexpectedScriptErrors]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testSocketScriptPropagatesUnexpectedScriptErrors]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testSocketScriptRecordsRequestBeforePhasedWritesAndInjectsActiveEOF]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testSocketScriptRecordsRequestBeforePhasedWritesAndInjectsActiveEOF]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testTrustRemovalSendsEntryIDWithoutRequestBody]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testTrustRemovalSendsEntryIDWithoutRequestBody]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' passed (0.002 seconds).
+Test Suite 'ConnectionClientSocketTests' passed at 2026-12-13 20:31:31.275.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.041 (0.044) seconds
+Test Suite 'ConnectionControlNegotiationRecoveryTests' started at 2026-12-13 20:31:31.276.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testConcurrentRenegotiateSendsSingleHello]' started.
+concurrent renegotiate x2 -> total hello=2 connects=3
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testConcurrentRenegotiateSendsSingleHello]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateDoesNotRetryAppUpgradeTarget]' started.
+renegotiate app target skipped: hello=1 SSE=0
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateDoesNotRetryAppUpgradeTarget]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateExitsLocalNetdUpgradeAndReestablishesSSE]' started.
+renegotiate localNetd->compatible hello=2 SSE=1 plan=1
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateExitsLocalNetdUpgradeAndReestablishesSSE]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateInOtherStatesAndFakeConnectionService]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateInOtherStatesAndFakeConnectionService]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateRecoveringToDegradedRestartsSSEAndClearsProtocolError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateRecoveringToDegradedRestartsSSEAndClearsProtocolError]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateRecoversAfterMissingReplayAndGenerationCapabilities]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testRenegotiateRecoversAfterMissingReplayAndGenerationCapabilities]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testStopCancelsProtocolObserverAndPreventsRestartOnRenegotiate]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testStopCancelsProtocolObserverAndPreventsRestartOnRenegotiate]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testUpgradeDuringLiveSSERecoversWithSingleReaderAfterRenegotiate]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationRecoveryTests testUpgradeDuringLiveSSERecoversWithSingleReaderAfterRenegotiate]' passed (0.004 seconds).
+Test Suite 'ConnectionControlNegotiationRecoveryTests' passed at 2026-12-13 20:31:31.300.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.022 (0.024) seconds
+Test Suite 'ConnectionControlNegotiationTests' started at 2026-12-13 20:31:31.300.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' started.
+SSE epoch=before->after hello=2 degraded->unnegotiated->negotiating->compatible
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' passed (0.253 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' started.
+ConnectionClient GET /v1/conn/hello airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/events airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/ticket airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/stream/sftp airtty-protocol: 1.0 upgrade: sshmon-bridge
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' started.
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.shellGeneration"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.replayUntil"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.outputGeneration"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.resumeIntent"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.closeRequest"] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.replayUntil", "pty.outputGeneration"] hello=1 SSE=0 plan=0
+control target=app missing=[] hello=1 SSE=0 plan=0
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' passed (0.011 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' started.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' passed (0.001 seconds).
+Test Suite 'ConnectionControlNegotiationTests' passed at 2026-12-13 20:31:31.584.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.283 (0.284) seconds
+Test Suite 'ConnectionEventBackoffTests' started at 2026-12-13 20:31:31.584.
+Test Case '-[SSHMonCoreTests.ConnectionEventBackoffTests testSSERetryDoublesCapsAndResetsAfterSuccessfulConnection]' started.
+Test Case '-[SSHMonCoreTests.ConnectionEventBackoffTests testSSERetryDoublesCapsAndResetsAfterSuccessfulConnection]' passed (0.005 seconds).
+Test Suite 'ConnectionEventBackoffTests' passed at 2026-12-13 20:31:31.589.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Suite 'ConnectionPTYBackpressureTests' started at 2026-12-13 20:31:31.589.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testControlEventEncodedCostAndBufferTargetedWakeup]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testControlEventEncodedCostAndBufferTargetedWakeup]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testMax1MiBFrameAndReplayBoundaryStraddleUnderBackpressure]' started.
+[bp-evidence:1MiB+replay] L1 peakEvents=17 peakBytes=1029648 peakInFlight=1291792 | L2 peakEvents=5 peakBytes=215570 peakInFlight=281106
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testMax1MiBFrameAndReplayBoundaryStraddleUnderBackpressure]' passed (0.463 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testMultiProducerContentionForLastL2SlotStopsPullingL1AndEnforcesStrictBudget]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testMultiProducerContentionForLastL2SlotStopsPullingL1AndEnforcesStrictBudget]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testPureControlEventFloodEnforcesEventCapsAndPreservesOrder]' started.
+[bp-evidence:control-flood] L1 peakEvents=256 peakBytes=26798 peakInFlight=26798 | L2 peakEvents=16 peakBytes=1652 peakInFlight=1652
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testPureControlEventFloodEnforcesEventCapsAndPreservesOrder]' passed (0.096 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testTinyEventsEnforceL2AndL1EventCapsAndPauseSocketReads]' started.
+[bp-evidence:tiny] L1 peakEvents=256 peakBytes=256 peakInFlight=256 | L2 peakEvents=16 peakBytes=136 peakInFlight=136
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testTinyEventsEnforceL2AndL1EventCapsAndPauseSocketReads]' passed (0.077 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testTypical32KiBFramesEnforceL2AndL1ByteBudgets]' started.
+[bp-evidence:32k] L1 peakEvents=32 peakBytes=1048576 peakInFlight=1048576 | L2 peakEvents=8 peakBytes=262144 peakInFlight=262144
+Test Case '-[SSHMonCoreTests.ConnectionPTYBackpressureTests testTypical32KiBFramesEnforceL2AndL1ByteBudgets]' passed (0.023 seconds).
+Test Suite 'ConnectionPTYBackpressureTests' passed at 2026-12-13 20:31:32.272.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.681 (0.683) seconds
+Test Suite 'ConnectionPTYBudgetTests' started at 2026-12-13 20:31:32.272.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testControlEventAndWirePayloadExact256KiBBoundaryAndPlusOneByteRejection]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testControlEventAndWirePayloadExact256KiBBoundaryAndPlusOneByteRejection]' passed (0.019 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testEncodingFailureThrowsExplicitProtocolErrorNeverFallsBackToOneByte]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testEncodingFailureThrowsExplicitProtocolErrorNeverFallsBackToOneByte]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testExactMaxBytesEnqueueWithActiveReservationUnblocksWhenConsumerPulls]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testExactMaxBytesEnqueueWithActiveReservationUnblocksWhenConsumerPulls]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testJSONEscapeExpansionExceeding256KiBThrowsProtocolError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testJSONEscapeExpansionExceeding256KiBThrowsProtocolError]' passed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testRealSocketControlFrameExact256KiBAcceptedAndPlusOneByteTerminatesWithoutHang]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testRealSocketControlFrameExact256KiBAcceptedAndPlusOneByteTerminatesWithoutHang]' passed (0.027 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testRealSocketJSONEscapeExpansionOver256KiBTerminatesWithProtocolError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testRealSocketJSONEscapeExpansionOver256KiBTerminatesWithProtocolError]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testStreamBufferRejectsOversizedAndFailingCostAcrossAllEnqueuePathsAndReleasesReservation]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYBudgetTests testStreamBufferRejectsOversizedAndFailingCostAcrossAllEnqueuePathsAndReleasesReservation]' passed (0.001 seconds).
+Test Suite 'ConnectionPTYBudgetTests' passed at 2026-12-13 20:31:32.355.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.081 (0.083) seconds
+Test Suite 'ConnectionPTYContractGoldenTests' started at 2026-12-13 20:31:32.355.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testExplicitZeroOffsetsEncodeDeterministically]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testExplicitZeroOffsetsEncodeDeterministically]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testHelloGoldensAdvertiseAllBaselineCapabilities]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testHelloGoldensAdvertiseAllBaselineCapabilities]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testResumeIntentControlLeaseAndCloseRequestContractValidation]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testResumeIntentControlLeaseAndCloseRequestContractValidation]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testSessionGoldensCoverEmptyReplayNonEmptyReplayAndAccessScopes]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testSessionGoldensCoverEmptyReplayNonEmptyReplayAndAccessScopes]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testSingleFieldCorruptionNegativeCases]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYContractGoldenTests testSingleFieldCorruptionNegativeCases]' passed (0.001 seconds).
+Test Suite 'ConnectionPTYContractGoldenTests' passed at 2026-12-13 20:31:32.360.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Suite 'ConnectionPTYFrameSplittingTests' started at 2026-12-13 20:31:32.360.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testControlDeniedUpdatedRoleEmitsControlChangedBeforeControlDenied]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testControlDeniedUpdatedRoleEmitsControlChangedBeforeControlDenied]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testControlLeasePropagationDemotionAndObserverRejection]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testControlLeasePropagationDemotionAndObserverRejection]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testDirectOpenPTYUnwritableObserverDiscardsQueuedInputWithoutFlushing]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testDirectOpenPTYUnwritableObserverDiscardsQueuedInputWithoutFlushing]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testInputDroppedMappedOnceInWireOrderWithoutDoubleDelivery]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testInputDroppedMappedOnceInWireOrderWithoutDoubleDelivery]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testLazyOutputProjectionMutuallyExclusiveWithOrderedEvents]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testLazyOutputProjectionMutuallyExclusiveWithOrderedEvents]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testMidFrameGenerationReplayAndRecoveryCombinedSplit]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testMidFrameGenerationReplayAndRecoveryCombinedSplit]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOneMiBFrameSplitsIntoAtMost64KiBSegmentsAcrossReplayBoundary]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOneMiBFrameSplitsIntoAtMost64KiBSegmentsAcrossReplayBoundary]' passed (0.723 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationCursorCompactionAcrossManyBoundaries]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationCursorCompactionAcrossManyBoundaries]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationPendingBoundariesEnforceCountSpanAndBudgetConstant]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationPendingBoundariesEnforceCountSpanAndBudgetConstant]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationStampingNeverGuessesFromShellReplaced]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYFrameSplittingTests testOutputGenerationStampingNeverGuessesFromShellReplaced]' passed (0.004 seconds).
+Test Suite 'ConnectionPTYFrameSplittingTests' passed at 2026-12-13 20:31:33.117.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.755 (0.757) seconds
+Test Suite 'ConnectionPTYInputTests' started at 2026-12-13 20:31:33.117.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testConnectedTransportLossRetainsInputUntilSameSessionResumeOrReplacement]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testConnectedTransportLossRetainsInputUntilSameSessionResumeOrReplacement]' passed (0.016 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testHostedShellReplacementDiscardsQueuedInputBeforeSSERecovery]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testHostedShellReplacementDiscardsQueuedInputBeforeSSERecovery]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testImmediatePasteReportsUnsentInputWithoutQueueingIt]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testImmediatePasteReportsUnsentInputWithoutQueueingIt]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputAfterInitialWireRouteDoesNotWaitForSSEConnected]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputAfterInitialWireRouteDoesNotWaitForSSEConnected]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputDroppedBeforeSSHReconnectStateReportsDiscardedBytes]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputDroppedBeforeSSHReconnectStateReportsDiscardedBytes]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputQueuedAfterLiveShellReplacementUsesNewGeneration]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInputQueuedAfterLiveShellReplacementUsesNewGeneration]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInStreamNewShellDiscardsQueuedInputWhileAuthUsesOnlyExplicitAnswer]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testInStreamNewShellDiscardsQueuedInputWhileAuthUsesOnlyExplicitAnswer]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testReplacementWithoutResumeDiscardsQueuedInput]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testReplacementWithoutResumeDiscardsQueuedInput]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testResumeWhileSSHIsReconnectingTransfersQueueUntilShellReplacement]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameIDResumeDiscardsInputWhenShellChangedDuringDetach]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameIDResumeDiscardsInputWhenShellChangedDuringDetach]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameSessionReplacementFlushesFIFOAndReportsOverflow]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testSameSessionReplacementFlushesFIFOAndReportsOverflow]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testTerminalFrameDiscardsQueuedInputAndReportsStructuredFailure]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testTerminalFrameDiscardsQueuedInputAndReportsStructuredFailure]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testUnmanagedTransportLossDiscardsQueuedInputAndEndsInputEvents]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYInputTests testUnmanagedTransportLossDiscardsQueuedInputAndEndsInputEvents]' passed (0.003 seconds).
+Test Suite 'ConnectionPTYInputTests' passed at 2026-12-13 20:31:33.190.
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.070 (0.073) seconds
+Test Suite 'ConnectionPTYProtocolTests' started at 2026-12-13 20:31:33.190.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testBoundedInputFeedbackBufferAccumulatesLosslesslyUnderFlood]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testBoundedInputFeedbackBufferAccumulatesLosslesslyUnderFlood]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testControlFieldsCannotEnableUnnegotiatedBehavior]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testControlFieldsCannotEnableUnnegotiatedBehavior]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testCrossHandleMonotonicityRejectsRegressingReplayFromAndWritableGeneration]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testCrossHandleMonotonicityRejectsRegressingReplayFromAndWritableGeneration]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testCrossHandleResumeAllowsHistoricalOutputGenerationAndResetsOnNewSession]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testCrossHandleResumeAllowsHistoricalOutputGenerationAndResetsOnNewSession]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testIncompleteOrInvalidLiveControlsEndStream]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testIncompleteOrInvalidLiveControlsEndStream]' passed (0.052 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testOldPTYControlCannotUseCapabilitiesAfterInstanceChange]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testOldPTYControlCannotUseCapabilitiesAfterInstanceChange]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testOutputGenerationRegressionAndMissingGenerationEndStream]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testOutputGenerationRegressionAndMissingGenerationEndStream]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testResumeCannotInferReplayFromOrReplayUntilOrControl]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testResumeCannotInferReplayFromOrReplayUntilOrControl]' passed (0.025 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testSameIDResumeCannotReplayInputWithoutGeneration]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testSameIDResumeCannotReplayInputWithoutGeneration]' passed (0.008 seconds).
+Test Suite 'ConnectionPTYProtocolTests' passed at 2026-12-13 20:31:33.323.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.131 (0.133) seconds
+Test Suite 'ConnectionPTYReplayBoundaryTests' started at 2026-12-13 20:31:33.323.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testActiveReplaySupersededByReplayBoundaryAndTerminatedByExit]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testActiveReplaySupersededByReplayBoundaryAndTerminatedByExit]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testCrossFrameReplayAndStraddlingBoundary]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testCrossFrameReplayAndStraddlingBoundary]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testDuplicateOverflowResetDoesNotDuplicateStreamGap]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testDuplicateOverflowResetDoesNotDuplicateStreamGap]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testEmptyReplayZeroOffsetAndConsecutiveEmptyReplayBoundaries]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testEmptyReplayZeroOffsetAndConsecutiveEmptyReplayBoundaries]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testFrameEndingExactlyAtReplayUntilEmitsReplayEndedImmediately]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testFrameEndingExactlyAtReplayUntilEmitsReplayEndedImmediately]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testMidRecoveryGaplessReplayBoundaryClearsRecoveryBytesWhileRouteDoesNot]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testMidRecoveryGaplessReplayBoundaryClearsRecoveryBytesWhileRouteDoesNot]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testOverflowPastReplayUntilEmitsStreamGapThenReplayEnded]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testOverflowPastReplayUntilEmitsStreamGapThenReplayEnded]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testOverflowRecoveryAcrossFramesCombinedWithRealOutputAndSyntheticBeforeGen]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testOverflowRecoveryAcrossFramesCombinedWithRealOutputAndSyntheticBeforeGen]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testReplayBoundaryGenerationChangeEmitsShellReplacedDisposesPendingAndSendsAck]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testReplayBoundaryGenerationChangeEmitsShellReplacedDisposesPendingAndSendsAck]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testReplayBoundaryRegressionAndUInt64OverflowFailWithProtocolError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYReplayBoundaryTests testReplayBoundaryRegressionAndUInt64OverflowFailWithProtocolError]' passed (0.006 seconds).
+Test Suite 'ConnectionPTYReplayBoundaryTests' passed at 2026-12-13 20:31:33.384.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.059 (0.061) seconds
+Test Suite 'ConnectionPTYSessionsTests' started at 2026-12-13 20:31:33.384.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testFakeDefaultNameReservesOnlyLiveNamesAndRecomputesOnReset]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testFakeDefaultNameReservesOnlyLiveNamesAndRecomputesOnReset]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testFakeHostedSessionTracksLocalChangesIndependentlyFromPeer]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testFakeHostedSessionTracksLocalChangesIndependentlyFromPeer]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffBarrierPreservesFIFOWithL2FullAndConcurrentWrites]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffBarrierPreservesFIFOWithL2FullAndConcurrentWrites]' passed (0.010 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testHandoffImmediateExitErrorEOFAndUnwritableAdoptDiscardExactlyOnce]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testListRenameAndTerminateLocalAndPeerSessions]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testListRenameAndTerminateLocalAndPeerSessions]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testResumeGapAndShellReplacementPreserveOutputOrder]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testResumeGapAndShellReplacementPreserveOutputOrder]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testSnapshotReplacementAndLiveChangesUseOnePTYSessionDictionary]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testSnapshotReplacementAndLiveChangesUseOnePTYSessionDictionary]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testUnifiedCanWriteRejectsExclusiveObserverAcrossAllPathsAndAllowsSharedObserver]' started.
+Test Case '-[SSHMonCoreTests.ConnectionPTYSessionsTests testUnifiedCanWriteRejectsExclusiveObserverAcrossAllPathsAndAllowsSharedObserver]' passed (0.009 seconds).
+Test Suite 'ConnectionPTYSessionsTests' passed at 2026-12-13 20:31:33.440.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.054 (0.055) seconds
+Test Suite 'ConnectionStreamTerminationTests' started at 2026-12-13 20:31:33.440.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testExecBareEOFFailsWithoutSSE]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testExecBareEOFFailsWithoutSSE]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testExecStructuredFailuresBeforeAndAfterRoute]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testExecStructuredFailuresBeforeAndAfterRoute]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorClientCloseDoesNotEmitError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorClientCloseDoesNotEmitError]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorStartupReportsStructuredFailureWithoutRoute]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorStartupReportsStructuredFailureWithoutRoute]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorThrowsAfterDeliveringMetricsOnWireErrorOrEOF]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testMonitorThrowsAfterDeliveringMetricsOnWireErrorOrEOF]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testPTYExitAndBareEOFAreDistinguishedWithoutSSE]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testPTYExitAndBareEOFAreDistinguishedWithoutSSE]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testPTYStartupReportsStructuredFailureBeforeSessionOrRoute]' started.
+Test Case '-[SSHMonCoreTests.ConnectionStreamTerminationTests testPTYStartupReportsStructuredFailureBeforeSessionOrRoute]' passed (0.004 seconds).
+Test Suite 'ConnectionStreamTerminationTests' passed at 2026-12-13 20:31:33.469.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.028 (0.029) seconds
+Test Suite 'FakeTerminalPTYTransportTests' started at 2026-12-13 20:31:33.469.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testCancellingConsumerDoesNotRequireAnotherEvent]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testCancellingConsumerDoesNotRequireAnotherEvent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testImmediateWriteRequiresTheCurrentAttachment]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testImmediateWriteRequiresTheCurrentAttachment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testRecordsCallsAndRejectsImmediateWritesWithoutAnAttachment]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testRecordsCallsAndRejectsImmediateWritesWithoutAnAttachment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testScriptAdvancesOnlyOnDemandAndEndsOnce]' started.
+Test Case '-[SSHMonCoreTests.FakeTerminalPTYTransportTests testScriptAdvancesOnlyOnDemandAndEndsOnce]' passed (0.000 seconds).
+Test Suite 'FakeTerminalPTYTransportTests' passed at 2026-12-13 20:31:33.472.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Suite 'TerminalOutputBackpressureTests' started at 2026-12-13 20:31:33.472.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCurrentBatchCountsUntilParserReturns]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCurrentBatchCountsUntilParserReturns]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' passed (0.010 seconds).
+Test Suite 'TerminalOutputBackpressureTests' passed at 2026-12-13 20:31:33.485.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 20:31:33.485.
+	 Executed 178 tests, with 0 failures (0 unexpected) in 10.851 (10.892) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:31:33.485.
+	 Executed 178 tests, with 0 failures (0 unexpected) in 10.851 (10.894) seconds
+
+===== TSan Part 2: AirTTYPTYInputSafetyTests|AirTTYPTYHandoffBarrierTests =====
+Building for debugging...
+[Computing dependencies]
+[1 / 15] SSHMonPersistence
+Build complete! (0.52秒)
+Test Suite 'Selected tests' started at 2026-12-13 20:32:17.394.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-13 20:32:17.396.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-13 20:32:17.396.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:32:17.396.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:32:19.651.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-13 20:32:19.653.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-13 20:32:19.653.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:32:19.653.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:32:21.904.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-13 20:32:21.906.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-13 20:32:21.906.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:32:21.906.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:32:24.163.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-13 20:32:24.165.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-13 20:32:24.165.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:32:24.165.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-13 20:32:26.391.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-13 20:32:26.393.
+Test Suite 'AirTTYPTYHandoffBarrierTests' started at 2026-12-13 20:32:26.393.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testConsumerReentrantWritesDuringAttachedControlChangedAndShellReplacedNeverDeadlock]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testConsumerReentrantWritesDuringAttachedControlChangedAndShellReplacedNeverDeadlock]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testOldInputDiscardedAndConcurrentWriteDuringOpeningBlocksUntilReleased]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testOldInputDiscardedAndConcurrentWriteDuringOpeningBlocksUntilReleased]' passed (0.288 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksOnQ44RecreatedSession]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksOnQ44RecreatedSession]' passed (0.283 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksWithEmptyOldPendingUntilControlChangedConsumed]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnconditionalHandoffBarrierBlocksWithEmptyOldPendingUntilControlChangedConsumed]' passed (0.280 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnwritableOldInputDiscardedStillKeepsHandoffBarrierEvenIfPromotedBeforeConsume]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYHandoffBarrierTests testUnwritableOldInputDiscardedStillKeepsHandoffBarrierEvenIfPromotedBeforeConsume]' passed (0.273 seconds).
+Test Suite 'AirTTYPTYHandoffBarrierTests' passed at 2026-12-13 20:32:27.543.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.148 (1.150) seconds
+Test Suite 'AirTTYPTYInputSafetyTests' started at 2026-12-13 20:32:27.543.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testConsecutiveShellReplacementsG1ToG2ToG3OldG2AckCannotReleaseG3]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testConsecutiveShellReplacementsG1ToG2ToG3OldG2AckCannotReleaseG3]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testDeliveryGateBindsToClientInstanceIDPreservesFIFOAndRejectsLateAfterCancel]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testDeliveryGateBindsToClientInstanceIDPreservesFIFOAndRejectsLateAfterCancel]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testDirectP1PTYHandleExclusiveObserverThrowsPermissionDeniedAndSharedObserverWrites]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testDirectP1PTYHandleExclusiveObserverThrowsPermissionDeniedAndSharedObserverWrites]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testPermissionAuthorizedToUnauthorizedToAuthorizedDiscardsOnceAndNeverSends]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testPermissionAuthorizedToUnauthorizedToAuthorizedDiscardsOnceAndNeverSends]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testPermissionUnauthorizedToAuthorizedNeverSendsOriginalInput]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testPermissionUnauthorizedToAuthorizedNeverSendsOriginalInput]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testShellReplacedAckDeferredUntilL2ConsumerDequeuesAndRejectsFrozenWrites]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testShellReplacedAckDeferredUntilL2ConsumerDequeuesAndRejectsFrozenWrites]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testShellReplacedAckWriteFailurePropagatesWriteFailureWithoutRetractingEvent]' started.
+Test Case '-[SSHMonCoreTests.AirTTYPTYInputSafetyTests testShellReplacedAckWriteFailurePropagatesWriteFailureWithoutRetractingEvent]' passed (0.171 seconds).
+Test Suite 'AirTTYPTYInputSafetyTests' passed at 2026-12-13 20:32:27.750.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.205 (0.207) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-13 20:32:27.750.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 1.353 (1.358) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 20:32:27.750.
+	 Executed 12 tests, with 0 failures (0 unexpected) in 1.353 (1.359) seconds
