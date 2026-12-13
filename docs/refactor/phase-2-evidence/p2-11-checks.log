@@ -1,0 +1,104 @@
+ok  	sshmon/mesh/proto	0.281s
+ok  	sshmon/mesh/conn	1.810s
+ok  	sshmon/mesh/connsvc	11.215s
+ok  	sshmon/mesh/netd	52.016s
+ok  	sshmon/mesh/mobile	2.616s
+ok  	sshmon/mesh/cmd/airtty	1.444s
+--- FAIL: TestFullSystemServerAndMultiPeerE2E (0.70s)
+    e2e_integration_test.go:105: register alice on macB failed: 412
+FAIL
+FAIL	sshmon/mesh	2.219s
+FAIL
+
+Stage 1 SSHMonKit selected suites
+Test Suite 'Selected tests' passed at 2026-12-12 22:17:05.656.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.017 (0.018) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 22:17:05.735.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 22:17:06.992.
+	 Executed 27 tests, with 0 failures (0 unexpected) in 1.173 (1.178) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 22:17:07.072.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' passed at 2026-12-12 22:17:16.785.
+	 Executed 114 tests, with 0 failures (0 unexpected) in 9.613 (9.636) seconds
+
+Stage 2 evidence tests
+ok  	sshmon/mesh/conn	0.415s
+ok  	sshmon/mesh/connsvc	3.035s
+ok  	sshmon/mesh/netd	1.702s
+ok  	sshmon/mesh/cmd/airtty	1.176s
+ok  	sshmon/mesh/mobile	1.491s
+
+SSHMonKit final (exit 0)
+Test Suite 'All tests' passed at 2026-12-12 22:37:02.791.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.017 (0.018) seconds
+Test Suite 'All tests' passed at 2026-12-12 22:37:02.881.
+	 Executed 31 tests, with 0 failures (0 unexpected) in 0.013 (0.018) seconds
+Test Suite 'All tests' passed at 2026-12-12 22:37:08.387.
+	 Executed 77 tests, with 1 test skipped and 0 failures (0 unexpected) in 5.422 (5.434) seconds
+Test Suite 'All tests' passed at 2026-12-12 22:37:09.222.
+	 Executed 30 tests, with 0 failures (0 unexpected) in 0.759 (0.765) seconds
+Test Suite 'All tests' passed at 2026-12-12 22:37:44.579.
+	 Executed 399 tests, with 0 failures (0 unexpected) in 35.213 (35.280) seconds
+/Users/y/data/ios/sshmon/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/SSHAuthenticationTests.swift:30: -[SSHMonSSHMacTests.SSHAuthenticationTests testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent] : Test skipped - Build SSHMonAskpass first
+
+go vet ./... && go test ./... (exit 1)
+--- FAIL: TestFullSystemServerAndMultiPeerE2E (0.63s)
+    e2e_integration_test.go:105: register alice on macB failed: 412
+FAIL
+FAIL	sshmon/mesh	1.070s
+ok  	sshmon/mesh/agent	(cached)
+ok  	sshmon/mesh/agent/adapters	(cached)
+ok  	sshmon/mesh/agent/adapters/agy	(cached)
+ok  	sshmon/mesh/agent/adapters/claude	(cached)
+ok  	sshmon/mesh/agent/adapters/codex	(cached)
+ok  	sshmon/mesh/agent/adapters/gemini	(cached)
+ok  	sshmon/mesh/agent/adapters/opencode	(cached)
+ok  	sshmon/mesh/agent/transport	(cached)
+ok  	sshmon/mesh/aiops	(cached)
+ok  	sshmon/mesh/autopilot	(cached)
+ok  	sshmon/mesh/cmd/airtty	(cached)
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	(cached)
+ok  	sshmon/mesh/conn	(cached)
+ok  	sshmon/mesh/conn/bypass	(cached)
+ok  	sshmon/mesh/conn/sockopt	(cached)
+ok  	sshmon/mesh/connectors	(cached)
+ok  	sshmon/mesh/connsvc	(cached)
+ok  	sshmon/mesh/connsvc/openssh	(cached)
+ok  	sshmon/mesh/diff	(cached)
+ok  	sshmon/mesh/dispatch	(cached)
+ok  	sshmon/mesh/frame	(cached)
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	(cached)
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	(cached)
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	(cached)
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	(cached)
+ok  	sshmon/mesh/proto	(cached)
+ok  	sshmon/mesh/ptyhost	(cached)
+ok  	sshmon/mesh/sandbox	(cached)
+ok  	sshmon/mesh/server	(cached)
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	(cached)
+ok  	sshmon/mesh/worktree	(cached)
+FAIL
+
+go test -race -count=1 ./conn/... ./connsvc/... ./netd/... (exit 0)
+ok  	sshmon/mesh/conn	4.023s
+ok  	sshmon/mesh/conn/bypass	10.151s
+ok  	sshmon/mesh/conn/sockopt	1.840s
+ok  	sshmon/mesh/connsvc	13.404s
+ok  	sshmon/mesh/connsvc/openssh	1.805s
+ok  	sshmon/mesh/netd	55.857s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	3.105s
+
+go test -race -count=3 -run ^TestForwardReconnectSleepPauseAndWakeNetworkChanged$ -v ./sshcore (exit 0)
+=== RUN   TestForwardReconnectSleepPauseAndWakeNetworkChanged
+--- PASS: TestForwardReconnectSleepPauseAndWakeNetworkChanged (0.35s)
+=== RUN   TestForwardReconnectSleepPauseAndWakeNetworkChanged
+--- PASS: TestForwardReconnectSleepPauseAndWakeNetworkChanged (0.35s)
+=== RUN   TestForwardReconnectSleepPauseAndWakeNetworkChanged
+--- PASS: TestForwardReconnectSleepPauseAndWakeNetworkChanged (0.35s)
+PASS
+ok  	sshmon/mesh/sshcore	2.652s

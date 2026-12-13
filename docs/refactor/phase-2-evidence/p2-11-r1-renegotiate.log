@@ -1,0 +1,43 @@
+# P2-11 返工 1 · Swift `renegotiate()` 与状态机恢复验证
+
+## 1. 定向命令
+`swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-11-spm --filter 'ConnectionControlNegotiationTests|testMeshIPCClientRenegotiateAfterLocalNetdUpgradeAndRejectsAppTarget'`
+
+```
+Test Suite 'MeshCoreTests' started at 2026-12-13 13:13:40.708.
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientRenegotiateAfterLocalNetdUpgradeAndRejectsAppTarget]' started.
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/status HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+Test Case '-[SSHMonSSHMacTests.MeshCoreTests testMeshIPCClientRenegotiateAfterLocalNetdUpgradeAndRejectsAppTarget]' passed (0.008 seconds).
+Test Suite 'MeshCoreTests' passed at 2026-12-13 13:13:40.717.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.008 (0.009) seconds
+
+Test Suite 'ConnectionControlNegotiationTests' started at 2026-12-13 13:13:40.842.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testConcurrentRenegotiateSendsSingleHello]' started.
+concurrent renegotiate x2 -> total hello=2 connects=3
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testConcurrentRenegotiateSendsSingleHello]' passed (0.034 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' started.
+SSE epoch=before->after hello=2 degraded->unnegotiated->negotiating->compatible
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' passed (0.270 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testRenegotiateDoesNotRetryAppUpgradeTarget]' started.
+renegotiate app target skipped: hello=1 SSE=0
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testRenegotiateDoesNotRetryAppUpgradeTarget]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testRenegotiateExitsLocalNetdUpgradeAndReestablishesSSE]' started.
+renegotiate localNetd->compatible hello=2 SSE=1 plan=1
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testRenegotiateExitsLocalNetdUpgradeAndReestablishesSSE]' passed (0.315 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testRenegotiateInOtherStatesAndFakeConnectionService]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' passed (0.002 seconds).
+Test Suite 'ConnectionControlNegotiationTests' passed at 2026-12-13 13:13:41.498.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.652 (0.656) seconds
+```
+
+## 2. SSHMonKit 全包验收
+`swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-11-spm`
+
+- 退出码：0，0 失败（含 `SSHMonCoreTests` 403 项、`SSHMonSSHMacTests`、`SSHMonPersistenceTests`、`SSHMonSharedTests`、`SSHMonTestSupportTests`）。

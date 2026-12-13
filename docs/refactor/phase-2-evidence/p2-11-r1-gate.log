@@ -1,0 +1,29 @@
+# P2-11 返工 1 · 全量门禁 `./scripts/test-all.sh` 验收摘录
+
+- summary 路径：`.build/test-all/20261213-131543-93102/summary.txt`
+- 结论：**PASS**（标记：无，退出码：0，总耗时 5m56s）
+- 轨道：`direct`（Official Website Direct Developer ID，`SSHMON_MAS_BUILD=NO`）
+- 源码一致性：`一致`（HEAD `6d40fb8b714ab0d38bff0ccffaed5023bf4fae34`，源码范围 103 项，sha256 `b4f7e37221dacba751d48c12007f77be8896a40ee29de93282e04e8f182e64d3`）
+- netd 夹具：本次运行从当前源码构建（未设置外部夹具环境变量；`sshmon-netd` sha256 `127bd70fcdeeaadc0dd56c1bb47f61defe18c60940a86a16e2aa51369dc12498`）
+
+## 步骤结果
+- `apple-standards`: PASS (0m04s) — Largest SSHMonKit file: 493 (`FakeConnectionService.swift`)
+- `unwired-hooks`: PASS (0m00s) — 140 scanned, 124 wired, 16 allowlisted
+- `go-file-size`: PASS (0m01s) — 349 non-test files scanned, 71 legacy exceptions
+- `go-vet`: PASS (0m00s)
+- `go-test`: PASS (1m00s) — 通过 1771，失败 0，跳过 1，无测试包 4
+- `go-race`: PASS (1m05s) — 通过 870，失败 0，跳过 0
+- `swift-sshmonkit`: PASS (1m10s) — 通过 544，失败 0，跳过 1
+- `swift-swiftterm`: PASS (0m06s) — 通过 67，失败 0，跳过 2
+- `netd-fixture`: PASS (0m02s)
+- `macos-app`: PASS (1m57s) — 通过 370，失败 0，跳过 1
+- `ios-build`: PASS (0m30s)
+- `required-tests`: PASS (0m00s) — direct 轨道 6/6 真实进程用例全过
+
+## 必跑真实进程用例（direct 轨道，6/6 PASS）
+- `SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd`
+- `SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested`
+- `SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested`
+- `SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce`
+- `SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested`
+- `SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent`

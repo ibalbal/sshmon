@@ -1,0 +1,304 @@
+# AirTTY test-all summary
+运行目录: /private/tmp/claude-501/s/352434035451/scratchpad/p2-11-gate-wt/.build/test-all/20261213-135733-70316
+命令: ./scripts/test-all.sh
+开始: 2026-12-13 13:57:33    结束: 2026-12-13 14:55:10    总耗时: 57m37s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD 348562b1108ba5ab87caea61b96c0f10590652f5
+[开始] git status --short（源码范围）108 项，sha256 dd694b2e8900033e9c041d98e8f1993470684d6935ac0337b055a618afd6bad3
+[开始]    M App/Tests/SSHMonAppTests/AutonomySettingsTests.swift
+[开始]    M App/Tests/SSHMonAppTests/MeshAppTests.swift
+[开始]    M App/macOS/Settings/General/AutonomyAndQuotaSettingsView.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYClientPTY.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionErrors.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionHTTP.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYActivity.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/PTYControlWireTypes.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift
+[开始]    M Packages/SSHMonKit/Sources/SSHMonSSHMac/MeshIPC/MeshIPCClient.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractTestHelpers.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionEventBackoffTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYInputTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionSocketScript.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AgentBrokerIPCClientTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/GitAndGitHubCLIRunnerTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshCoreTests+DaemonIPC.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshHostSSHTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCEcosystemTests.swift
+[开始]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCOrchestrationTests.swift
+[开始]    M mesh/cmd/airtty/diff.go
+[开始]    M mesh/cmd/airtty/ecosystem.go
+[开始]    M mesh/cmd/airtty/ecosystem_test.go
+[开始]    M mesh/cmd/airtty/main.go
+[开始]    M mesh/cmd/airtty/main_test.go
+[开始]    M mesh/cmd/airtty/orchestration.go
+[开始]    M mesh/cmd/airtty/orchestration_test.go
+[开始]    M mesh/cmd/airtty/skills.go
+[开始]    M mesh/conn/contract_test.go
+[开始]    M mesh/conn/error_wire.go
+[开始]    M mesh/conn/errors.go
+[开始]    M mesh/conn/pty_contract_test.go
+[开始]    M mesh/conn/wire.go
+[开始]    M mesh/connsvc/contract_test.go
+[开始]    M mesh/connsvc/events_test.go
+[开始]    M mesh/connsvc/http_pty_sessions.go
+[开始]    M mesh/connsvc/http_pty_sessions_test.go
+[开始]    M mesh/connsvc/http_routes.go
+[开始]    M mesh/connsvc/http_stream_test.go
+[开始]    M mesh/connsvc/http_upgrade.go
+[开始]    M mesh/connsvc/http_util.go
+[开始]    M mesh/connsvc/openssh_integration_test.go
+[开始]    M mesh/connsvc/service.go
+[开始]    M mesh/connsvc/stream_pty_demo_test.go
+[开始]    M mesh/connsvc/stream_pty_hosted_test.go
+[开始]    M mesh/connsvc/stream_pty_peer.go
+[开始]    M mesh/connsvc/stream_pty_peer_migration_test.go
+[开始]    M mesh/connsvc/stream_pty_peer_test.go
+[开始]    M mesh/connsvc/stream_pty_resize_test.go
+[开始]    M mesh/connsvc/stream_pty_restore_test.go
+[开始]    M mesh/connsvc/stream_regression_test.go
+[开始]    M mesh/connsvc/stream_sftp_test.go
+[开始]    M mesh/e2e_integration_test.go
+[开始]    M mesh/internal/testkit/e2e/conn_maintenance_test.go
+[开始]    M mesh/internal/testkit/e2e/conn_shared_transport_test.go
+[开始]    M mesh/mobile/runtime_http_test.go
+[开始]    M mesh/netd/conn_environment_test.go
+[开始]    M mesh/netd/connsvc_hooks.go
+[开始]    M mesh/netd/connsvc_hooks_test.go
+[开始]    M mesh/netd/connsvc_sftp_test.go
+[开始]    M mesh/netd/control_routes.go
+[开始]    M mesh/netd/daemon_status_test.go
+[开始]    M mesh/netd/host_ssh_test.go
+[开始]    M mesh/netd/inbound_streams.go
+[开始]    M mesh/netd/machine_id_test.go
+[开始]    M mesh/netd/net_prefs_test.go
+[开始]    M mesh/netd/netd_test.go
+[开始]    M mesh/netd/pty_control_routes_test.go
+[开始]    M mesh/netd/pty_inbound.go
+[开始]    M mesh/netd/pty_inbound_test.go
+[开始]    M mesh/netd/pty_sessions_multi_test.go
+[开始]    M mesh/netd/pty_sessions_test.go
+[开始]    M mesh/netd/pty_windows_test.go
+[开始]    M mesh/netd/snapshots_signal_test.go
+[开始]    M mesh/netd/state_tx_test.go
+[开始]    M mesh/proto/stream_open.go
+[开始]    M mesh/proto/testdata/peer-pty.attach.request.json
+[开始]    M scripts/e2e/lib/conn.sh
+[开始]   ?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlNegotiator.swift
+[开始]   ?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlProtocol.swift
+[开始]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlNegotiationTests.swift
+[开始]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYProtocolTests.swift
+[开始]   ?? mesh/cmd/airtty/control_test.go
+[开始]   ?? mesh/conn/testdata/contract/p2-11/compat-matrix.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/error.invalidRequest.malformedProtocolHeader.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.app.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.localNetd.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.peerNetd.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/hello.response.degraded.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/hello.response.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/peer.hello.request.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/peer.hello.response.json
+[开始]   ?? mesh/conn/testdata/contract/p2-11/peer.open.upgradeRequired.json
+[开始]   ?? mesh/connsvc/control_protocol.go
+[开始]   ?? mesh/connsvc/control_protocol_test.go
+[开始]   ?? mesh/connsvc/peer_control.go
+[开始]   ?? mesh/connsvc/peer_control_test.go
+[开始]   ?? mesh/netd/control_protocol_test.go
+[开始]   ?? mesh/proto/control_protocol.go
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 ca3fdba6df1bcf29b4f957c2d247ba751bcd2cc0f0d2a98cc3fb19fc37f0c36a
+[开始] 未跟踪源码 21 个，内容 sha256 20a3267ab235e8e0910527564fa1ee384412b474664093c60dbe47fc8692f591
+[开始] 被忽略的构建输入 Config/Local.xcconfig:absent
+[结束] HEAD 348562b1108ba5ab87caea61b96c0f10590652f5
+[结束] git status --short（源码范围）108 项，sha256 dd694b2e8900033e9c041d98e8f1993470684d6935ac0337b055a618afd6bad3
+[结束]    M App/Tests/SSHMonAppTests/AutonomySettingsTests.swift
+[结束]    M App/Tests/SSHMonAppTests/MeshAppTests.swift
+[结束]    M App/macOS/Settings/General/AutonomyAndQuotaSettingsView.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYClientPTY.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionErrors.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYConnectionHTTP.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYPTYActivity.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYTerminalAttachment.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionEventStore.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Connection/PTYControlWireTypes.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift
+[结束]    M Packages/SSHMonKit/Sources/SSHMonSSHMac/MeshIPC/MeshIPCClient.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYTerminalAttachmentTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionClientSocketTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionContractTestHelpers.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionEventBackoffTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionGoldenRoundTripTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionInvariantTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYInputTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionSocketScript.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionUnknownFieldTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/AgentBrokerIPCClientTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/GitAndGitHubCLIRunnerTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshCoreTests+DaemonIPC.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshHostSSHTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCEcosystemTests.swift
+[结束]    M Packages/SSHMonKit/Tests/SSHMonSSHMacTests/MeshIPCOrchestrationTests.swift
+[结束]    M mesh/cmd/airtty/diff.go
+[结束]    M mesh/cmd/airtty/ecosystem.go
+[结束]    M mesh/cmd/airtty/ecosystem_test.go
+[结束]    M mesh/cmd/airtty/main.go
+[结束]    M mesh/cmd/airtty/main_test.go
+[结束]    M mesh/cmd/airtty/orchestration.go
+[结束]    M mesh/cmd/airtty/orchestration_test.go
+[结束]    M mesh/cmd/airtty/skills.go
+[结束]    M mesh/conn/contract_test.go
+[结束]    M mesh/conn/error_wire.go
+[结束]    M mesh/conn/errors.go
+[结束]    M mesh/conn/pty_contract_test.go
+[结束]    M mesh/conn/wire.go
+[结束]    M mesh/connsvc/contract_test.go
+[结束]    M mesh/connsvc/events_test.go
+[结束]    M mesh/connsvc/http_pty_sessions.go
+[结束]    M mesh/connsvc/http_pty_sessions_test.go
+[结束]    M mesh/connsvc/http_routes.go
+[结束]    M mesh/connsvc/http_stream_test.go
+[结束]    M mesh/connsvc/http_upgrade.go
+[结束]    M mesh/connsvc/http_util.go
+[结束]    M mesh/connsvc/openssh_integration_test.go
+[结束]    M mesh/connsvc/service.go
+[结束]    M mesh/connsvc/stream_pty_demo_test.go
+[结束]    M mesh/connsvc/stream_pty_hosted_test.go
+[结束]    M mesh/connsvc/stream_pty_peer.go
+[结束]    M mesh/connsvc/stream_pty_peer_migration_test.go
+[结束]    M mesh/connsvc/stream_pty_peer_test.go
+[结束]    M mesh/connsvc/stream_pty_resize_test.go
+[结束]    M mesh/connsvc/stream_pty_restore_test.go
+[结束]    M mesh/connsvc/stream_regression_test.go
+[结束]    M mesh/connsvc/stream_sftp_test.go
+[结束]    M mesh/e2e_integration_test.go
+[结束]    M mesh/internal/testkit/e2e/conn_maintenance_test.go
+[结束]    M mesh/internal/testkit/e2e/conn_shared_transport_test.go
+[结束]    M mesh/mobile/runtime_http_test.go
+[结束]    M mesh/netd/conn_environment_test.go
+[结束]    M mesh/netd/connsvc_hooks.go
+[结束]    M mesh/netd/connsvc_hooks_test.go
+[结束]    M mesh/netd/connsvc_sftp_test.go
+[结束]    M mesh/netd/control_routes.go
+[结束]    M mesh/netd/daemon_status_test.go
+[结束]    M mesh/netd/host_ssh_test.go
+[结束]    M mesh/netd/inbound_streams.go
+[结束]    M mesh/netd/machine_id_test.go
+[结束]    M mesh/netd/net_prefs_test.go
+[结束]    M mesh/netd/netd_test.go
+[结束]    M mesh/netd/pty_control_routes_test.go
+[结束]    M mesh/netd/pty_inbound.go
+[结束]    M mesh/netd/pty_inbound_test.go
+[结束]    M mesh/netd/pty_sessions_multi_test.go
+[结束]    M mesh/netd/pty_sessions_test.go
+[结束]    M mesh/netd/pty_windows_test.go
+[结束]    M mesh/netd/snapshots_signal_test.go
+[结束]    M mesh/netd/state_tx_test.go
+[结束]    M mesh/proto/stream_open.go
+[结束]    M mesh/proto/testdata/peer-pty.attach.request.json
+[结束]    M scripts/e2e/lib/conn.sh
+[结束]   ?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlNegotiator.swift
+[结束]   ?? Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYControlProtocol.swift
+[结束]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlNegotiationTests.swift
+[结束]   ?? Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionPTYProtocolTests.swift
+[结束]   ?? mesh/cmd/airtty/control_test.go
+[结束]   ?? mesh/conn/testdata/contract/p2-11/compat-matrix.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/error.invalidRequest.malformedProtocolHeader.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.app.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.localNetd.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/error.upgradeRequired.peerNetd.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/hello.response.degraded.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/hello.response.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/peer.hello.request.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/peer.hello.response.json
+[结束]   ?? mesh/conn/testdata/contract/p2-11/peer.open.upgradeRequired.json
+[结束]   ?? mesh/connsvc/control_protocol.go
+[结束]   ?? mesh/connsvc/control_protocol_test.go
+[结束]   ?? mesh/connsvc/peer_control.go
+[结束]   ?? mesh/connsvc/peer_control_test.go
+[结束]   ?? mesh/netd/control_protocol_test.go
+[结束]   ?? mesh/proto/control_protocol.go
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 ca3fdba6df1bcf29b4f957c2d247ba751bcd2cc0f0d2a98cc3fb19fc37f0c36a
+[结束] 未跟踪源码 21 个，内容 sha256 20a3267ab235e8e0910527564fa1ee384412b474664093c60dbe47fc8692f591
+[结束] 被忽略的构建输入 Config/Local.xcconfig:absent
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /private/tmp/claude-501/s/352434035451/scratchpad/p2-11-gate-wt/.build/test-all/20261213-135733-70316/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /private/tmp/claude-501/s/352434035451/scratchpad/p2-11-gate-wt/.build/test-all/20261213-135733-70316/netd-fixture
+sshmon-netd: 本次构建 sha256 fa9532f7950efedd3bbc4bb6a4f910eb5c04597b8278a7b5fab19c5f15ab909a
+sshmon-netd: 传给测试 sha256 fa9532f7950efedd3bbc4bb6a4f910eb5c04597b8278a7b5fab19c5f15ab909a  （与本次构建相同）
+connection-ssh: 本次构建 sha256 f3d1b242d200df638221f689269bf81739ed2b4179af177d4ed1f7dfd9441591
+connection-ssh: 传给测试 sha256 f3d1b242d200df638221f689269bf81739ed2b4179af177d4ed1f7dfd9441591  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-13 13:57:33  0m05s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-13 13:57:38  0m00s    未接线钩子检查
+go-file-size      PASS         0      2026-12-13 13:57:38  0m01s    Go 文件行数检查
+go-vet            PASS         0      2026-12-13 13:57:39  49m25s   go vet ./...
+go-test           PASS         0      2026-12-13 14:47:04  1m10s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-13 14:48:14  1m24s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-13 14:49:38  1m19s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-13 14:50:57  0m18s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-13 14:51:15  0m02s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-13 14:51:17  2m37s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-13 14:53:54  1m16s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-13 14:55:10  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 870，失败 0，跳过 0
+go-test: 通过 1771，失败 0，跳过 1，无测试包 4
+macos-app: 通过 371，失败 0，跳过 1
+swift-sshmonkit: 通过 547，失败 0，跳过 1
+swift-swiftterm: 通过 67，失败 0，跳过 2
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（2）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（0）

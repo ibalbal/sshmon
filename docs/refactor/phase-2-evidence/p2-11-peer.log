@@ -1,0 +1,36 @@
+=== RUN   TestAirTTYLegacyPeerNoSideEffects
+    peer_control_test.go:61: legacy frame.ReadJSONLine accepts PEER_PTY create with unknown controlProtocol
+    peer_control_test.go:95: unsupported stream kind -> upgradeRequired(peerNetd), requests=[PEER_HELLO PEER_HELLO PEER_HELLO PEER_HELLO PEER_HELLO PEER_HELLO PEER_HELLO], ptyhost.ActiveCount=0 -> 0
+--- PASS: TestAirTTYLegacyPeerNoSideEffects (0.01s)
+=== RUN   TestAirTTYPeerResumeNegotiatesBeforeReattach
+    peer_control_test.go:145: [epoch-A PEER_HELLO 1.0 epoch-A PEER_PTY 1.0 epoch-B PEER_HELLO 1.0] missing=[pty.replayFrom], reattachment suppressed
+--- PASS: TestAirTTYPeerResumeNegotiatesBeforeReattach (0.01s)
+=== RUN   TestAirTTYPeerCapabilityCache
+    peer_control_test.go:195: shared instance, distinct nodes, then new transport: [a PEER_HELLO a PEER_PTY_CTRL a PEER_PTY_CTRL b PEER_HELLO b PEER_PTY_CTRL a PEER_HELLO]; missing [pty.sessions] blocked termination
+--- PASS: TestAirTTYPeerCapabilityCache (0.01s)
+=== RUN   TestAirTTYPeerUpgradeResponse
+--- PASS: TestAirTTYPeerUpgradeResponse (0.00s)
+=== RUN   TestPeerPTYResumesOnSameStream
+=== RUN   TestPeerPTYResumesOnSameStream/interrupted_transport
+=== RUN   TestPeerPTYResumesOnSameStream/relay_upgrade
+--- PASS: TestPeerPTYResumesOnSameStream (0.02s)
+    --- PASS: TestPeerPTYResumesOnSameStream/interrupted_transport (0.01s)
+    --- PASS: TestPeerPTYResumesOnSameStream/relay_upgrade (0.01s)
+=== RUN   TestPTYControlPeerRoutesAndShareIsolation
+--- PASS: TestPTYControlPeerRoutesAndShareIsolation (0.85s)
+=== RUN   TestInboundPeerHelloAndVersionGate
+    pty_inbound_test.go:152: QUIC PEER_HELLO 1.0 -> OK, instance matches SSE epoch, PTY count 1 -> 1
+    pty_inbound_test.go:152: QUIC PEER_HELLO 1.7 -> OK, instance matches SSE epoch, PTY count 1 -> 1
+    pty_inbound_test.go:170: QUIC PEER_HELLO mode="" controlProtocol="" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="create" controlProtocol="" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="takeover" controlProtocol="" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY_CTRL mode="" controlProtocol="" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_HELLO mode="" controlProtocol="0.9" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="create" controlProtocol="0.9" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="takeover" controlProtocol="0.9" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY_CTRL mode="" controlProtocol="0.9" -> upgradeRequired(localNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_HELLO mode="" controlProtocol="2.0" -> upgradeRequired(peerNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="create" controlProtocol="2.0" -> upgradeRequired(peerNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY mode="takeover" controlProtocol="2.0" -> upgradeRequired(peerNetd), PTY count 1 -> 1, existing session unchanged
+    pty_inbound_test.go:170: QUIC PEER_PTY_CTRL mode="" controlProtocol="2.0" -> upgradeRequired(peerNetd), PTY count 1 -> 1, existing session unchanged
+--- PASS: TestInboundPeerHelloAndVersionGate (0.06s)

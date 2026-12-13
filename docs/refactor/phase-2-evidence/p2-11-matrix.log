@@ -1,0 +1,59 @@
+    pty_contract_test.go:91: Go same compatible
+Swift same compatible
+    pty_contract_test.go:91: Go patch compatible
+Swift patch compatible
+    pty_contract_test.go:91: Go minor degraded
+Swift minor degraded
+    pty_contract_test.go:91: Go major upgrade_required
+Swift major upgrade_required
+    pty_contract_test.go:91: Go localMinimum upgrade_required
+Swift localMinimum upgrade_required
+    pty_contract_test.go:91: Go remoteMinimum upgrade_required
+Swift remoteMinimum upgrade_required
+    pty_contract_test.go:91: Go invalidFloor upgrade_required
+Swift invalidFloor upgrade_required
+    pty_contract_test.go:91: Go malformed upgrade_required
+Swift malformed upgrade_required
+    pty_contract_test.go:91: Go signed upgrade_required
+Swift signed upgrade_required
+    pty_contract_test.go:91: Go overflow upgrade_required
+Swift overflow upgrade_required
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testEpochReplacementNegotiatesAgainBeforePublishingNewSSE]' passed (0.268 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testInstanceChangeOnBusinessResponseRechecksCapabilitiesWithoutReplaying]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testOldNetdWrongVersionMissingCapabilityAndOldAppStopBeforeSSEOrBusiness]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testPeerUpgradeFailurePreservesTargetAndDoesNotDisableLocalControl]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testUnavailableHelloUsesExistingSSERecovery]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAirTTYControlMatrix]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testAllGoldenContractFilesAreRegisteredAndRoundTrip]' passed (0.028 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractDirectoryURLResolvesRepoRootWithoutPackagesSegment]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testContractJSONValueDistinguishesBoolIntAndDouble]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testOptionalOmitEmptyBooleansRoundTripFaithfully]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testPTYControlsUseTypeDiscriminator]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ36DenialReasonAndDetail]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ38SnapshotUsesStringCursorWatermark]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ41ExecExitFieldCombinations]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testQ51DaemonStatusRevisionUsesUInt64]' passed (0.000 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testReconnectPolicyAndConnErrorRoundTrip]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testRFC3339DateParsingFractionalAndWholeSeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionGoldenRoundTripTests testSection8NewGoldenFixturesAreAllPresentAndRoundTrip]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testControlFieldsCannotEnableUnnegotiatedBehavior]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testIncompleteOrInvalidLiveControlsEndStream]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testOldPTYControlCannotUseCapabilitiesAfterInstanceChange]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testResumeCannotInferReplayFromRequestedOffset]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionPTYProtocolTests testSameIDResumeCannotReplayInputWithoutGeneration]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testAllTypedGoldenFixturesRejectTopLevelUnknownFields]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testGoldenFixturesRejectNestedUnknownFields]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testRemovedLegacyFieldsRejectedOnGoldenFixtures]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionUnknownFieldTests testStrictJSONSchemaValidatorCatchesNestedUnknownKeys]' passed (0.000 seconds).
+    --- PASS: TestAirTTYContractGoldens/p2-11/compat-matrix.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.invalidRequest.malformedProtocolHeader.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.app.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.localNetd.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.peerNetd.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/hello.response.degraded.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/hello.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.hello.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.hello.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.open.upgradeRequired.json (0.00s)
+--- PASS: TestAirTTYControlMatrix (0.00s)

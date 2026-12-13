@@ -1,0 +1,161 @@
+.build/test-all/20261212-222710-18963/summary.txt
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-222710-18963
+命令: ./scripts/test-all.sh
+开始: 2026-12-12 22:27:10    结束: 2026-12-12 22:33:51    总耗时: 6m41s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: FAIL
+标记: 无
+失败步骤: go-test go-race macos-app
+退出码: 1
+
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-222710-18963/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/test-all/20261212-222710-18963/netd-fixture
+sshmon-netd: 本次构建 sha256 40a8bd71815b69ebd776849a7e9a53b08903ce2e34ecf0d26dadc78face38473
+sshmon-netd: 传给测试 sha256 40a8bd71815b69ebd776849a7e9a53b08903ce2e34ecf0d26dadc78face38473  （与本次构建相同）
+connection-ssh: 本次构建 sha256 6487cd39248f8088a623e6d3e11727e98d28df603bcac7507606c3e07f79b64a
+connection-ssh: 传给测试 sha256 6487cd39248f8088a623e6d3e11727e98d28df603bcac7507606c3e07f79b64a  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-12 22:27:11  0m05s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-12 22:27:16  0m01s    未接线钩子检查
+go-file-size      PASS         0      2026-12-12 22:27:17  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-12 22:27:17  0m05s    go vet ./...
+go-test           FAIL         1      2026-12-12 22:27:22  1m06s    go test -count=1 -json ./...
+go-race           FAIL         1      2026-12-12 22:28:28  1m04s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-12 22:29:32  1m13s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-12 22:30:45  0m12s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-12 22:30:57  0m02s    从当前源码构建 netd 夹具
+macos-app         FAIL         65     2026-12-12 22:30:59  2m12s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-12 22:33:11  0m39s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-12 22:33:50  0m01s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 869，失败 1，跳过 0
+go-test: 通过 1768，失败 1，跳过 1，无测试包 4
+macos-app: 通过 369，失败 1，跳过 1
+swift-sshmonkit: 通过 539，失败 0，跳过 1
+swift-swiftterm: 通过 67，失败 0，跳过 2
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（2）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（3）
+- [go-race] sshmon/mesh/sshcore/TestForwardReconnectSleepPauseAndWakeNetworkChanged — forward_reconnect_test.go:185: timed out waiting for attempt 1
+- [go-test] sshmon/mesh/TestFullSystemServerAndMultiPeerE2E — e2e_integration_test.go:105: register alice on macB failed: 412
+- [macos-app] SSHMonAppTests.MeshAppTests/testAllowHostPTYRequiresDeviceOwnerAuthenticationBeforeUpdatingPolicy — Failed: XCTAssertEqual failed: ("0") is not equal to ("1") | XCTAssertTrue failed | XCTAssertEqual failed: ("0") is not equal to ("2") | XCTAssertTrue failed
+
+.build/test-all/20261212-223538-35816/summary.txt
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-223538-35816
+命令: ./scripts/test-all.sh
+开始: 2026-12-12 22:35:38    结束: 2026-12-12 22:41:08    总耗时: 5m30s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: FAIL
+标记: 无
+失败步骤: go-test macos-app
+退出码: 1
+
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/test-all/20261212-223538-35816/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/test-all/20261212-223538-35816/netd-fixture
+sshmon-netd: 本次构建 sha256 40a8bd71815b69ebd776849a7e9a53b08903ce2e34ecf0d26dadc78face38473
+sshmon-netd: 传给测试 sha256 40a8bd71815b69ebd776849a7e9a53b08903ce2e34ecf0d26dadc78face38473  （与本次构建相同）
+connection-ssh: 本次构建 sha256 6487cd39248f8088a623e6d3e11727e98d28df603bcac7507606c3e07f79b64a
+connection-ssh: 传给测试 sha256 6487cd39248f8088a623e6d3e11727e98d28df603bcac7507606c3e07f79b64a  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-12 22:35:39  0m05s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-12 22:35:44  0m01s    未接线钩子检查
+go-file-size      PASS         0      2026-12-12 22:35:45  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-12 22:35:45  0m01s    go vet ./...
+go-test           FAIL         1      2026-12-12 22:35:46  1m09s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-12 22:36:55  1m03s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-12 22:37:58  0m53s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-12 22:38:51  0m05s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-12 22:38:56  0m02s    从当前源码构建 netd 夹具
+macos-app         FAIL         65     2026-12-12 22:38:58  1m45s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-12 22:40:43  0m24s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-12 22:41:07  0m01s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 870，失败 0，跳过 0
+go-test: 通过 1768，失败 1，跳过 1，无测试包 4
+macos-app: 通过 369，失败 1，跳过 1
+swift-sshmonkit: 通过 539，失败 0，跳过 1
+swift-swiftterm: 通过 67，失败 0，跳过 2
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（2）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（2）
+- [go-test] sshmon/mesh/TestFullSystemServerAndMultiPeerE2E — e2e_integration_test.go:105: register alice on macB failed: 412
+- [macos-app] SSHMonAppTests.MeshAppTests/testAllowHostPTYRequiresDeviceOwnerAuthenticationBeforeUpdatingPolicy — Failed: XCTAssertEqual failed: ("0") is not equal to ("1") | XCTAssertTrue failed | XCTAssertEqual failed: ("0") is not equal to ("2") | XCTAssertTrue failed
+

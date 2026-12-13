@@ -1,0 +1,109 @@
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/agent/status HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/agent/approvals/resolve HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/auth/login HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/auth/login HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/auth/login HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/auth/login HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/auth/login HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/status HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/peers/ping HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/shares/redeem HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/snapshots/report HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/watch/token HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/agent/transports HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/agent/sessions/s%2B1/transcript?sinceSeq=5&limit=50 HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/sandbox/backends HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/sandbox/plan HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/sandbox/plan HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/sandbox/instances HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/nodes/score HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/nodes/score?gpu=true HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/runs HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/runs HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/runs/cancel HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/runs/dispatch HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/runs/dispatch/done HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/gates/ask HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/gates/resolve HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/worktrees/handoff HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/aiops/bots HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/aiops/bots HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/aiops/triage HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/gates/resolve HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/aiops/triage HTTP/1.1 airtty-protocol: 1.0
+MeshIPC GET /v1/conn/hello HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/nodes/approve HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/nodes/delete HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/nodes/delete HTTP/1.1 airtty-protocol: 1.0
+MeshIPC POST /v1/nodes/delete HTTP/1.1 airtty-protocol: 1.0
+SSE epoch=before->after hello=2 degraded->unnegotiated->negotiating->compatible
+ConnectionClient GET /v1/conn/hello airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/events airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/ticket airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/stream/sftp airtty-protocol: 1.0 upgrade: sshmon-bridge
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=[] hello=1 SSE=0 plan=0
+control target=localNetd missing=["pty.shellGeneration"] hello=1 SSE=0 plan=0
+control target=app missing=[] hello=1 SSE=0 plan=0
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=[] -> 412 {"upgrade":{"target":"app","requiredVersion":"1.0"},"code":"upgradeRequired","message":"control protocol upgrade required","retryable":false,"stage":"channel"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=[""] -> 400 {"code":"invalidRequest","message":"expected one AirTTY-Protocol version","retryable":false,"stage":"channel","reason":"malformedProtocolHeader"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["1.X"] -> 400 {"code":"invalidRequest","message":"expected one AirTTY-Protocol version","retryable":false,"stage":"channel","reason":"malformedProtocolHeader"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["1.0" "1.0"] -> 400 {"code":"invalidRequest","message":"expected one AirTTY-Protocol version","retryable":false,"stage":"channel","reason":"malformedProtocolHeader"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["0.9"] -> 412 {"upgrade":{"target":"app","requiredVersion":"1.0"},"code":"upgradeRequired","message":"control protocol upgrade required","retryable":false,"stage":"channel"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["2.0"] -> 412 {"upgrade":{"target":"localNetd","requiredVersion":"2.0"},"code":"upgradeRequired","message":"control protocol upgrade required","retryable":false,"stage":"channel"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["1.0"] -> 200 {"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"fixture","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession","test.agent"]},"instanceId":"BQQYATO3CMERTNRPRVVWUIJGNM"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["1.0.1"] -> 200 {"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"fixture","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession","test.agent"]},"instanceId":"BQQYATO3CMERTNRPRVVWUIJGNM"}
+    control_protocol_test.go:63: GET /v1/conn/hello AirTTY-Protocol=["1.2"] -> 200 {"protocol":{"protocolVersion":"1.0","minProtocolVersion":"1.0","clientKind":"netd","clientVersion":"fixture","capabilities":["pty.hosted","pty.sessions","pty.shellGeneration","pty.inputDropped","pty.replayFrom","events.ptySession","test.agent"]},"instanceId":"BQQYATO3CMERTNRPRVVWUIJGNM"}
+    openssh_integration_test.go:87: GET /v1/conn/internal/dial AirTTY-Protocol absent, helper credential only
+    openssh_integration_test.go:87: GET /v1/conn/internal/dial AirTTY-Protocol absent, helper credential only
+    openssh_integration_test.go:87: POST /v1/conn/internal/askpass AirTTY-Protocol absent, helper credential only
+    openssh_integration_test.go:87: POST /v1/conn/internal/askpass AirTTY-Protocol absent, helper credential only
+    control_protocol_test.go:75: GET /v1/status AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/agent/status AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/conn AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/conn/hello AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/conn/events AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/conn/stream/pty AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/conn/pty-sessions AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/worktrees AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/runs AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_protocol_test.go:75: GET /v1/unknown AirTTY-Protocol absent -> 412 upgradeRequired(app)
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+--- PASS: TestAirTTYCLIControlNegotiation (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/success (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/old (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/missing (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/404 (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/app (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/peerNetd (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/restarted (0.00s)
+    runtime_http_test.go:408: cbridge GET /v1/conn/hello AirTTY-Protocol=1.0 -> 200, unversioned -> 412

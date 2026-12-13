@@ -1,0 +1,48 @@
+# P2-11 返工 1 · Go E2E 与 CLI 控制面协议握手验证
+
+## 1. 定向命令
+`cd mesh && go test -count=1 -v -run '^TestFullSystemServerAndMultiPeerE2E$|^TestAirTTYCLIControlNegotiation$' . ./cmd/airtty`
+
+```
+=== RUN   TestFullSystemServerAndMultiPeerE2E
+=== RUN   TestFullSystemServerAndMultiPeerE2E/RevokeMonitor
+=== RUN   TestFullSystemServerAndMultiPeerE2E/RevokePTY
+--- PASS: TestFullSystemServerAndMultiPeerE2E (0.95s)
+    --- PASS: TestFullSystemServerAndMultiPeerE2E/RevokeMonitor (0.10s)
+    --- PASS: TestFullSystemServerAndMultiPeerE2E/RevokePTY (0.16s)
+PASS
+ok  	sshmon/mesh	4.454s
+=== RUN   TestAirTTYCLIControlNegotiation
+=== RUN   TestAirTTYCLIControlNegotiation/success
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/old
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/missing
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/404
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/app
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/peerNetd
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+=== RUN   TestAirTTYCLIControlNegotiation/restarted
+    control_test.go:54: CLI GET /v1/conn/hello AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+    control_test.go:54: CLI GET /v1/conn/pty-sessions?peerNodeId=node AirTTY-Protocol: 1.0 AirTTY-Client: cli/1.5.0-m4
+--- PASS: TestAirTTYCLIControlNegotiation (0.01s)
+    --- PASS: TestAirTTYCLIControlNegotiation/success (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/old (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/missing (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/404 (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/app (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/peerNetd (0.00s)
+    --- PASS: TestAirTTYCLIControlNegotiation/restarted (0.00s)
+PASS
+ok  	sshmon/mesh/cmd/airtty	3.242s
+```
+
+## 2. Go 全包验收
+`cd mesh && go vet ./... && go test -count=1 ./...`
+
+- 退出码：0，全部 31 个含测试 Go 包通过（含根包 `sshmon/mesh` 7.257s）。

@@ -1,0 +1,45 @@
+# P2-11 返工 2 · 独立审查与验收摘录（因并发卡 P2-04 修改 SwiftTerm 阻塞全量门禁）
+
+## 1. 静态检查与删除符号核验
+- `git grep --untracked -n "renegotiationToken\|readerGeneration\|resumeAfterRenegotiation\|nextEventReadContext" -- App Packages mesh scripts` -> **0 matches**
+- `git grep --untracked -n "Task.sleep" Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionControlNegotiationTests.swift` -> **0 matches**
+- `cd mesh && go run ./cmd/airtty version --json` -> `{"ok":true,"data":{"name":"airtty","protocolVersion":"1.0","version":"1.5.0-m4"},"protocolVersion":"1.0"}`
+- `docs/refactor/cards/P2-11-interface.md` 未在返工 2 修改（mtime `Dec 13 00:39`）；返工 2 代码变更严格限定在白名单文件内。
+
+## 2. 独立 Go & Swift 包验收（全部 PASS）
+- `cd mesh && go vet ./...` -> **PASS** (exit 0)
+- `cd mesh && go test -count=1 ./...` -> **PASS** (exit 0, 31 packages ok, 4 `[no test files]`, 0 failures)
+- `swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-11-spm` -> **PASS** (exit 0):
+  - `SSHMonTestSupportTests`: 3 passed, 0 failed
+  - `SSHMonSharedTests`: 31 passed, 0 failed
+  - `SSHMonSSHMacTests`: 78 executed, 1 skipped (`SSHMonAskpass`), 0 failed (incl. `testMeshIPCClientRenegotiateAfterLocalNetdUpgradeAndRejectsAppTarget`)
+  - `SSHMonPersistenceTests`: 30 passed, 0 failed
+  - `SSHMonCoreTests`: 406 passed, 0 failed (incl. `ConnectionControlNegotiationTests` 13/13)
+  - 合计：548 executed, 547 passed, 1 skipped, 0 failed
+
+## 3. 全量门禁 `./scripts/test-all.sh`（被并发卡 P2-04 外部修改阻塞）
+- summary 路径：`.build/test-all/20261213-134550-48551/summary.txt`
+- 结论：**FAIL**（标记：`STALE`，退出码：1，总耗时 6m04s）
+- 轨道：`direct`（Official Website Direct Developer ID，`SSHMON_MAS_BUILD=NO`）
+- netd 夹具：本次运行从当前源码构建（未设置外部夹具环境变量；`sshmon-netd` sha256 `25e36c857fa09e10c5f5b979a8339baf7698fbaaf4b97f55b9c4b46ea0bd7104`）
+
+### P2-11 相关步骤全部 PASS（11/12 步骤 PASS）
+- `apple-standards`: PASS (0m05s) — Largest App Swift file: 489, Largest SSHMonKit file: 493 (`ConnectionEventStore.swift`: 491)
+- `unwired-hooks`: PASS (0m00s) — 140 scanned, 124 wired, 16 allowlisted
+- `go-file-size`: PASS (0m00s) — 349 non-test files scanned, 71 legacy exceptions
+- `go-vet`: PASS (0m01s)
+- `go-test`: PASS (1m01s) — 通过 1771，失败 0，跳过 1，无测试包 4
+- `go-race`: PASS (0m57s) — 通过 870，失败 0，跳过 0
+- `swift-sshmonkit`: PASS (1m10s) — 通过 547，失败 0，跳过 1
+- `netd-fixture`: PASS (0m02s)
+- `macos-app`: PASS (2m06s) — 通过 371，失败 0，跳过 1（`AutonomySettingsTests` 13/13 PASS，含真实 AF_UNIX `curl` 测试）
+- `ios-build`: PASS (0m40s)
+- `required-tests`: PASS (0m00s) — direct 轨道 6/6 真实进程用例全过
+
+### 唯一失败与 STALE 根因（外部并发卡 P2-04）
+- `docs/refactor/cards/ACTIVE.md` 显示另一并行卡 **P2-04（共享终端渲染内核）** 正占用 `Packages/SwiftTerm/**`。
+- 在本轮 `test-all.sh` 运行期间（13:45:50–13:51:54），P2-04 于 13:48 修改了工作区中 6 个 `Packages/SwiftTerm/**` 文件（`Package.swift` 将 `Shaders.metal` 从 `exclude` 改为 `.process(...)`、删除 `Resources/Shaders.metal.txt`、修改 `MetalError.swift` / `MetalPipelineLibrary.swift` / `MetalTerminalRenderer.swift` / `TerminalRenderingAndMetalTests.swift`）。
+- 导致两项与 P2-11 无关的阻断：
+  1. `源码一致性: STALE`（运行中 `status_sha256`、`unstaged_diff_sha256` 变化）。
+  2. `swift-swiftterm: FAIL`（1s，`CompileMetalFile .../Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/Shaders.metal failed with a nonzero exit code`）。
+- 严格遵守范围规则，未修改或回退 P2-04 占用的 `Packages/SwiftTerm/**`。待 P2-04 修复并稳定 `Packages/SwiftTerm/**` 后需重跑 `./scripts/test-all.sh` 取得非 STALE 的 PASS。

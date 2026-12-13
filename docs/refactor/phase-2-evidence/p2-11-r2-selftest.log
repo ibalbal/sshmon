@@ -1,0 +1,38 @@
+# P2-11 Rework 2 — E2E control protocol handshake & selftest evidence
+# Sanitized output (Unix socket fixtures only; no control tokens or credentials).
+
+$ cd mesh && go vet ./... && go test -count=1 ./internal/testkit/e2e/...
+ok  	sshmon/mesh/internal/testkit/e2e	0.365s
+exit=0
+(Note: TestConnScripts skips when AIRTTY_E2E_SELFTEST_DIR is unset; full execution runs via ./scripts/e2e/selftest.sh below.)
+
+$ ./scripts/e2e/selftest.sh
+=== RUN   TestConnScripts
+=== RUN   TestConnScripts/direct
+    conn_selftest_test.go:40: conn-direct.sh
+        {"kind":"direct","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-13T05:35:59.007588Z"}
+        airtty-e2e-296818cced634ed0a7572070724fd6af
+        PASS
+=== RUN   TestConnScripts/openssh
+    conn_selftest_test.go:46: conn-openssh.sh
+        Plan reason: direct TCP; openssh fallback: fido2
+        {"kind":"direct","engine":"openssh","rttMs":-1,"bypassTUN":false,"observedAt":"2026-12-13T05:35:59.407212Z"}
+        airtty-e2e-0eae13da2830494e95bb546123bd604f
+        PASS
+=== RUN   TestConnScripts/shared-password-transport
+    conn_shared_transport_test.go:132: concurrent PTY, SFTP, monitor, exec via real netd on Unix socket: TCP dials=1, SSH password callbacks=1, SSE password prompts=1
+=== RUN   TestConnScripts/openssh-maintenance
+    conn_selftest_test.go:55: forced OpenSSH: terminal, probe, deploy, idempotent deploy, TCP forwarding, empty sync and master exit passed on one TCP dial, one password callback and one SSE prompt
+    conn_selftest_test.go:55: fresh OpenSSH login using only the deployed key succeeded on a second transport with no additional password authentication
+=== RUN   TestConnScripts/scoped-trust-reset
+    conn_selftest_test.go:58: private subnet fixture: real netd reset by target without a server ID removed only the scoped trust record; the next SSH connection requested the same host fingerprint again
+--- PASS: TestConnScripts (0.76s)
+    --- PASS: TestConnScripts/direct (0.11s)
+    --- PASS: TestConnScripts/openssh (0.40s)
+    --- PASS: TestConnScripts/shared-password-transport (0.02s)
+    --- PASS: TestConnScripts/openssh-maintenance (0.18s)
+    --- PASS: TestConnScripts/scoped-trust-reset (0.02s)
+PASS
+ok  	sshmon/mesh/internal/testkit/e2e	1.038s
+PASS
+exit=0
