@@ -6,7 +6,7 @@
   - `Packages/SSHMonKit/Sources/SSHMonCore/Terminal/**`（2a 的公开 API 只按契约扩展）；
   - `Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift`（只为测试脚本需要，不改 2b-1a 冻结的事件语义）；
   - `Packages/SSHMonKit/Package.swift`：`SSHMonCore` 依赖本地 `Packages/SwiftTerm`（契约 T3），以及测试或基准目标；
-  - `Packages/SwiftTerm/**`：**只限**契约 §3.1 的 `resetParserState()` 与 `selectionSnapshot()` 两个接口及其测试；两个接口放在**独立的扩展文件**（如 `ST/Concurrency/TerminalStateGuard+Session.swift`），不改 P2-04 名下的 `TerminalStateGuard.swift`、`TerminalViewport.swift`、`TerminalRenderSource.swift`；
+  - `Packages/SwiftTerm/**`：**只限**契约 §3.1 的 `resetParserState()` 与 `selectionSnapshot()` 两个接口及其测试；两个接口复用 P2-04 交接的解析事务与只读视口锁（选区查询不产生渲染通知；缺口重置不清屏、不重置视口或已提交终端模式），放在**独立的扩展文件**（如 `ST/Concurrency/TerminalStateGuard+Session.swift`），不改 P2-04 名下的 `TerminalStateGuard.swift`、`TerminalViewport.swift`、`TerminalRenderSource.swift`；
   - `Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/**`；可新增 release 可编译的基准测试目标或测试专用输入源（放在测试/基准目标内）；
   - `docs/refactor/cards/P2-02.progress.md`、`P2-02.result.md` 的「2b-1b」一节、`docs/refactor/phase-2-evidence/p2-02b1b-*`。
 - **不得修改** `Packages/SSHMonKit/Sources/SSHMonCore/Connection/**`（接口已由 2b-1a 冻结；发现缺口写进「质询」并停在该项，不要自行改）、`App/**`、契约。
@@ -24,7 +24,7 @@
 - 屏障：`streamGap`（之前的字节解析完 → `resetParserState()` → `restoreGap = true`）、`replayEnded`、`shellReplaced`、`ended`、最终存档，按契约 §1 规则 5 同序生效。
 - 每片后 `drainEvents()`，按 P2-03 映射表处理：信号交给插件；`.send` 按序写回 transport；剪贴板、通知、尺寸变化由 Core 交平台（回调或状态，平台接线在 P2-05/06）。`kind != .live` 的输出不触发任何外部副作用（契约 §3「回放与缺口」），包括回放结束后到期的迟滞 `probeTick`。
 - 插件在解析队列上两片之间运行，统一按 `screenProbeInterval` 节流（最多 4 Hz），`probeTick` 由一次性定时器驱动，**输出停止后的尾帧与迟滞到期也要投递**，不得轮询。读屏器用 `readContent` 借出、单次调用有效。
-- 状态回主线程：插件输出合并后一次性发布到 `@MainActor` 的 `state`；同一帧内多次变化只发布一次。`link` 只由 transport 事件驱动（`attached`、`reconnecting`、`daemonRestarting`、`reconnectFailed`、`ended`），Core 不订阅 `ConnectionEventStore`。`pendingInputBytes` 由 `.input` 事件映射，**Core 自己不排队**。
+- 状态回主线程：插件输出合并后一次性发布到 `@MainActor` 的 `state`；同一帧内多次变化只发布一次。`link` 只由 transport 事件驱动（`attached`、`reconnecting`、`reconnected`、`daemonRestarting`、`reconnectFailed`、`ended`），Core 不订阅 `ConnectionEventStore`。`pendingInputBytes` 由 `.input` 事件映射，**Core 自己不排队**。
 - 视口：`scroll` 与 `select(.clear/.range/.all)` 主线程短锁；`select(.word/.line)` 在两片之间用 `readContent` 算范围后短锁设置；`selectedText` 先 `selectionSnapshot()` 再在两片之间读内容；`search`、`screenText` 在两片之间执行，命中上限 10,000，经 `setSearchHighlights` 发布。
 - `renderSource` 为 `nonisolated`，直接返回 `TerminalRenderSource(state:)`。
 
@@ -69,3 +69,9 @@
 3. 测试命令与输出摘要、吞吐与主线程心跳实测、真实 netd 链路记录。
 4. 交给 2b-2：`send` 入口与事件映射处如何接入按键编码、`.progress`、控制权。交给 P2-04/P2-05/P2-06：coalescer 同步路径、App 中待删的同类实现、平台需接的回调（剪贴板、通知、尺寸、`saveCheckpoint`、`forget`、`setDisplayed`、退出账号时 `removeAll`）、`TerminalCheckpointContext` 的来源。
 5. 质询与未完成项。
+
+## 2b-1a 补定后的增补（2026-12-13）
+- 消费 `reconnected`（恢复最近有效 attached 状态）与输出段 `shellGeneration`（带内 `outputGeneration` 定界）。存档代次取最后已解析真实段的代次：合成段不改变；换 shell 后尚无新输出时保留旧代次——增加实际存档测试。
+- 回放副作用按每段 `kind` 隔离，不依赖 `replayEnded` 必然出现（被取代或被 `ended` 终止的回放段不发）。
+- `detach()` 前先排空已接纳事件并完成最终存档。
+- 存档权限只看 `attached.accessScope`；`nil` 不写盘。

@@ -10,7 +10,7 @@
 2. `P2-02.result.md` 的「2b-1a」「2b-1b」与其交接。
 
 ## 1 · 按键编码（契约 §3.1）
-- 公开、平台无关的 `TerminalKeyEvent` 与 `Terminal.encode(_:) -> [UInt8]`：由现有 `KittyKeyboardEncoder` 与 `MacTerminalView.keyDown` 中按模式编码的逻辑（应用光标键、Home/End、功能键、修饰键）**搬出**组成。旧视图本卡不改，P2-04 改为调用它后删除旧路径——在结果中列出旧路径的位置，交给 P2-04。
+- 公开、平台无关的 `TerminalKeyEvent` 与 `Terminal.encode(_:) -> [UInt8]`：由现有 `KittyKeyboardEncoder` 与 `MacTerminalView.keyDown` 中按模式编码的逻辑（应用光标键、Home/End、功能键、修饰键）**搬出**组成。旧视图本卡不改，P2-05 / P2-06 平台接线时改为调用它并删除旧路径——在结果中列出旧路径的位置，交给 P2-05 / P2-06。修改 `TerminalParseEvent`、`TerminalEventCollector` 前须确认 P2-04 已释放这些文件（见 `cards/ACTIVE.md`）。
 - Core：`send(.key(_))` 在解析队列上调用 `Terminal.encode` 后写入 transport。
 
 ## 2 · OSC 9;4 进度
@@ -19,13 +19,13 @@
 
 ## 3 · 控制权与输入提示（契约 §3）
 - `controlChanged` → `state.controlRole`；`controlDenied(reason:)` → `.denied(reason:)`；`.input(.discarded(bytes:))`（宿主 `inputDropped` 与 Q40 丢弃都走这一条，2b-1a 保证每次丢弃只来一次）→ `.discarded(bytes:)`；`.input(.queueFull)` → `.queueFull(bytes:)`。都是一次性 `state.inputNotice`。
-- 旁观时 `send`、`paste` 不写入，只给 `.denied` 提示。
+- Core 保留 `role`、`writeMode` 并派生 `canWrite`（契约 §2「初始控制状态与可写判定」）：`canWrite == false` 时 `send`、`paste`、自动应答不写入，只给 `.denied` 提示；shared 下的旁观者可写。
 - 补齐控制权与回放组合的测试：回放期间收到 `controlChanged` 与 `controlDenied` 仍正常更新角色与提示（它们不是终端输出的副作用）；回放期间的终端应答不写回（2b-1b 已实现，此处回归）。
 - 2b-1 的 Core 在本卡合入之前不得接入生产平台；本卡合入后，结果中写明「可接入」。
 
 ## 4 · 测试与验收
 - 编码与 `MacTerminalView` 现有行为逐项一致；`.progress` 往返并驱动 `ActivityDetector`。
-- 旁观时输入被拒且有提示；宿主 `inputDropped` 与 Q40 丢弃各产生恰好一次提示（不重复）；控制权切换后可再次写入。
+- exclusive 旁观者与 shared 旁观者各测 send、paste、自动应答与排队输入；exclusive 旁观时输入被拒且有提示；宿主 `inputDropped` 与 Q40 丢弃各产生恰好一次提示（不重复）；控制权切换后可再次写入。
 - 命令：
   - `swift test --disable-sandbox --package-path Packages/SSHMonKit --scratch-path .build/p2-02b2-spm`
   - `swift test --disable-sandbox --package-path Packages/SwiftTerm --scratch-path .build/p2-02b2-swiftterm`
@@ -40,5 +40,5 @@
 ## 结果（写进 `P2-02.result.md` 的「2b-2」）
 1. 新增与修改的类型，各注明契约小节。
 2. 测试命令与输出摘要。
-3. 交给 P2-04/P2-05/P2-06：旧视图按键编码位置（P2-04 改为调用 `Terminal.encode` 后删除）、`controlRole` 与 `inputNotice` 的界面呈现。
+3. 交给 P2-04/P2-05/P2-06：旧视图按键编码位置（P2-05 / P2-06 改为调用 `Terminal.encode` 后删除）、`controlRole` 与 `inputNotice` 的界面呈现。
 4. 质询与未完成项。

@@ -70,3 +70,6 @@
 | 2026-12-12 | Codex 全项目审阅（产品建议） | 阶段 4 Bots 与编排首版范围 | 首版优先把「Mac 发起工作、服务器持续运行、iPhone 随时接管、回到 Mac 直接审查与交付」的闭环做可靠，再扩展多引擎竞赛、复杂 DAG、丰富触发器与 Bot 生态 | P4（里程碑划分时） |
 | 2026-12-12 | Claude 子代理（P2-10） | `App/Tests/.../MacOSOptimizationRegressionTests.testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset` | MAS 轨道（`--track mas --only app`）在隔离副本中失败一次：`netd.log` 不存在。未确认能否稳定复现，也未在干净基线验证（证据 `phase-2-evidence/p2-10-mas-app.summary.txt`）。先复现，再判断是测试假设过期还是 MAS 日志路径问题 | P2-08 前 |
 | 2026-12-12 | Claude 子代理（P2-10） | `App/Tests/.../WorkbenchBrokerAndLocalPTYTests.testForkPTY…` | 跳过原因「P2: local PTY moves to netd」，P2-01 已把本机 PTY 托管迁入 netd：该测试应删除（由 Go ptyhost 测试覆盖）或改写为针对 netd 的测试，不能长期跳过 | P2-05（macOS 迁移时） |
+
+- **e2e `conn.sh` 协议版本来源简化**（P2-11 返工 2 审查，2026-12-13）：`scripts/e2e/lib/conn.sh` 取协议版本有三层兜底（`airtty version --json` → 正则读 `mesh/proto/control_protocol.go` → 无头 hello 的 412 `requiredVersion`）。测试夹具只需一个来源；收敛为 `airtty version --json`，删掉源码解析与「用服务端要求的版本」两条路径。
+- **并行卡共享工作区时的门禁**（P2-11 返工 2，2026-12-13）：P2-04 改 SwiftTerm 期间 P2-11 的 `test-all.sh` 被标 STALE。之后并行派卡时，各卡在独立 git worktree 中运行门禁，或 `test-all.sh` 支持「只比对本卡文件集合」的源码一致性检查。

@@ -64,7 +64,7 @@ TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的
    客户端在途总量最坏 ≤ 6.25 MiB（三层各超出一帧），常见 32 KiB 块下约 3.4 MiB。`attachment` 只有在 L2 有空位时才从 L1 取下一项；coalescer 在**该批解析完成后**才释放这批字节的预算（`enqueueWithBackpressure` 返回只表示「已接纳」，不表示「已解析」）。
    - 旧写法中 `AirTTYTerminalEventChannel`（容量 16）不再新建：L2 复用 `AirTTYStreamBuffer`，避免两套等待、取消、唤醒代码。
 4. 渲染线程不碰 SwiftUI 或 UIKit/AppKit 视图树；与主线程只交换不可变值（尺寸、外观版本、子行像素偏移）。
-5. **偏移随字节走**（审阅 H6/H7 后补，2026-12-12）：每段输出都带真实流偏移范围；缺口、`overflow_reset`、回放结束是与字节同序的事件，不得越过之前已到达的字节。Core 在解析队列上按到达顺序处理：先把之前的字节解析完，再处理事件。存档与续接只使用「已完成解析」的偏移，从不使用「已接收」的偏移。
+5. **偏移随字节走**（审阅 H6/H7 后补，2026-12-12）：每段输出都带真实流偏移范围；缺口、`overflow_reset`、回放结束是与字节同序的事件，不得越过之前已到达的字节。Core 在解析队列上按到达顺序处理：先把之前的字节解析完，再处理事件。存档与冷恢复只使用「已完成解析」的偏移；运行中续接使用 L2 已交付偏移（§2「三种偏移的唯一负责人」）；都不使用「已接收」的偏移。
    - **解析屏障**（卡片审阅后补，2026-12-12）：`streamGap`、`replayEnded`、`shellReplaced`、`ended`、最终存档都是有序屏障：屏障之前进入 coalescer 的字节全部解析完，屏障才生效。`parsedOffset` 按 `feed(_:budget:)` **实际消费的字节数**推进，只计真实输出（`live`、`replay`），合成字节不推进。
    - **唯一的线上偏移修正**（卡片审阅后补，2026-12-12）：`replayFrom`、`replayUntil`、`overflow_reset` 的 `baseOffset` 与 `recoveryBytes` 只在 `AirTTYPTYActivity` 里换算一次（与 Go 的 `frame.OutputCursor` 同规则）；attachment 与 Core 只消费已带偏移和类别的输出，不重新累计。
 
@@ -111,12 +111,13 @@ public enum AirTTYTerminalEvent: Sendable, Equatable {
     case attached(AirTTYTerminalAttachedInfo)       // 增加 replayUntil
     case output(AirTTYTerminalOutput)               // 取代原来只带 Data 的 output
     case streamGap(resumeAt: UInt64)                // 续接时 replayFrom 大于请求偏移，或流中 overflow_reset 的 baseOffset 大于当前偏移
-    case replayEnded(at: UInt64)                    // 每次附着恰好一次；空回放也发（at == replayFrom == replayUntil）
+    case replayEnded(at: UInt64)                    // 每个完整结束的回放段恰好一次；空回放也发（见下「回放段规则」）
     case shellReplaced(generation: UInt64)          // §8.3
     case routeChanged(AirTTYRoute)                  // 流内 route 控制帧（链路切换）
     case controlChanged(AirTTYPTYControlState)      // presence_update 等：本附着的角色、写入模式、控制方设备名
     case controlDenied(reason: String)              // control_denied
     case reconnecting(attempt: Int, retryInSeconds: Double?)   // 由 ConnectionEventStore 派生，见下
+    case reconnected                                // 同流恢复成功（2b-1a 派发前补定，2026-12-13）
     case input(AirTTYPTYInputEvent)                 // 现有：queued / flushed / discarded / queueFull
     case daemonRestarting
     case reconnectFailed(AirTTYConnError)
@@ -138,11 +139,32 @@ func start(_ intent: AirTTYTerminalOpenIntent) async
 ```
 - **首次打开与运行中重连分开**：`AirTTYTerminalAttachment` 的构造参数**不再接收 `resume`**；首次打开的方式由 Core 在恢复画面之后经 `start(_:)` 传入（§6.3）。附着成功以后的断线续接仍是 P1 Q44/Q46 的唯一循环：续接时会话不存在就新开（`attached.replacedSession == true`），不论首次是 `.new` 还是 `.restore`。
 - **运行中续接的偏移**：attachment 续接时使用「已交付到 L2 的真实输出末尾偏移」（不是 L1 已接收的偏移）。旧 handle 中已计数但未交付的字节不得丢弃：要么先交付完，要么不计入续接偏移。交付到 L2 的事件 Core 一律按序消费，不丢弃（`forget`、`close` 除外），因此续接不会越过「已接收未解析」的字节，不需要 Core 向 attachment 回报解析进度。
-- **回放与合成字节的切分**：`AirTTYPTYActivity` 读每个 data 帧时，按 `replayUntil` 与剩余 `recoveryBytes` 把帧切成至多三段（合成 / 回放 / 实时），依次交付；跨越回放终点时，在两段之间插入 `replayEnded(at:)`。不得用列表查询、时间间隔、数据块个数或输出内容猜测边界。
+- **回放与合成字节的切分**：`AirTTYPTYActivity` 读每个 data 帧时，按 `replayUntil` 与剩余 `recoveryBytes` 按全部有效边界（合成结束、回放终点、代次边界，见下）切分，依次交付；跨越回放终点时，在两段之间插入 `replayEnded(at:)`。不得用列表查询、时间间隔、数据块个数或输出内容猜测边界。
 - **`overflow_reset` 的顺序**：先交付此前的字节 → `streamGap(resumeAt: baseOffset)`（仅当 `baseOffset` 大于当前偏移）→ `recoveryBytes` 个合成字节（`kind == .synthetic`，可能跨多帧，也可能与其后真实输出在同一帧）→ 真实输出从修正后的偏移继续。`overflow_reset` 不改变当前是否处于回放；若 `baseOffset ≥ replayUntil`，回放就此结束，在缺口之后立即发 `replayEnded`。
 - **宿主丢弃输入**：`inputDropped` 控制帧由 `AirTTYPTYActivity` 映射为 `.input(.discarded(bytes:))`（P2-01 已实现），**不再另发事件**；每次宿主丢弃面向用户只产生一次提示。
 - **连接状态**：`reconnecting` 由 attachment 从现有 `ConnectionEventStore.session(sessionID)` 派生，只取当前附着的 `sessionID`，相同状态不重复发；不新建第二条 SSE，也不新增重连循环。
 - 事件顺序与线上帧顺序一致，经 §1 规则 3 的 L2 交付。
+
+**2b-1a 派发前补定**（Codex 两轮审卡后，2026-12-13；依据 `dispatch/P2-02b1a-review-codex.last.md`、`P2-02b1a-rulings-codex.last.md`）：
+- **同流恢复成功**：`AirTTYTerminalEvent` 增加 `case reconnected`：SSHCore 原流断线后在同一附着上恢复可用（SSE `reconnecting → connected`，无新 `session` 帧、无新 `openPTY`）。**仅从已进入重连的状态转为 connected 时发一次**；初始 connected、重复 connected、单纯 route 更新都不发。不创建新附着、不开始新回放、不重复 shell 启动动作；不得用 `.attached` 表示同流恢复。相同重连状态去重，恢复后允许再次出现相同 attempt；按当前 handle 与 `sessionID` 过滤迟到状态。Core 收到后恢复最近有效的 attached 状态。`reconnectFailed` 只是用户主动重连失败的反馈，原附着与连接状态保留；只有 `ended` 终结事件流。Core 不订阅 SSE。`TerminalLinkSignal` 同步增加 `.reconnected`。
+- **输出的 shell 代次（宿主按偏移定界、带内通知）**：输出段的 `shellGeneration` 是**产生这段字节的 shell 代次**，由宿主决定，客户端不推断。
+  - **生产顺序**：ptyhost 的回放环按「生产代次」记录入环的字节；**代次边界在新代次第一个字节入环时记录**（不在 `ShellReplaced()` 时读 `totalBytes`）。换 shell 时旧 leg 已读取的全部字节先以旧代次入环，新 leg 的字节才能入环（有序交接）。测试须在「Read 完成、入环前」暂停并触发换 shell。
+  - **带内通知**：输出游标（实时与回放统一）在交付某代次的第一个字节之前发控制帧 `{"type":"outputGeneration","shellGeneration":G,"atOffset":O}`；每次附着与流内重新附着，游标起点都先发一次（覆盖起点偏移的代次）。客户端只按它给输出段标代次，不需要额外的代次数组。
+  - 回放环保留覆盖当前 `baseOffset` 的代次及其后的边界（随环裁剪，有界）；边界快照与游标、`currentOffset`、当前代次在同一锁内取得；同一偏移连续换 shell 且中间无输出时只保留最后代次。
+  - `shellReplaced` 为 `{"type":"shellReplaced","shellGeneration":G}`，表示**当前可写代次**变化，优先发送，只用于输入安全。历史回放的输出代次低于当前可写代次是合法的。
+  - 同一有效 PTY 流内 `outputGeneration.atOffset` 小于当前真实接收偏移、或同一会话内代次倒退，为非重试协议错误；换链时废弃旧链路未消费的状态，以新游标重建。ptyhost 重启导致原会话消失时按冷恢复结束或运行中 Q44 新开，清空旧代次、偏移与排队输入，不沿用旧比较基准。
+  - **宿主侧输入代次校验**：每个附着记录客户端已确认的可写代次（附着时为 `session.shellGeneration`）；客户端收到 `shellReplaced` 并完成 Q40 处置后发控制帧 `{"type":"ackShellGeneration","shellGeneration":G}`。宿主在换代后、收到该附着的确认前，丢弃该附着的输入并发 `inputDropped`。这样即使换代通知被输出背压延迟，旧输入也不会落进新 shell。
+  - 两个代次分开：**当前可写代次**只用于输入安全；**输出段代次**用于存档与恢复比对（§6）。合成段不改变存档代次；换 shell 后尚无新输出时，存档保留最后已解析真实段的代次。
+- **事件顺序**：首次附着 `attached → controlChanged → streamGap? → replayEnded?（空回放）→ 帧事件`（`outputGeneration` 先于对应字节生效）。仅当有效续接请求的 `replayFrom > resumeOffset` 时有初始缺口。data 帧恰好结束在 `replayUntil` 时立即发 `replayEnded`，不等下一帧。流内重新附着 `overflow_reset? → replayBoundary → controlChanged → route → 数据`。单个 data 帧按全部有效边界（合成结束、回放终点、代次边界）切分，可切成多段。
+- **回放段规则**：同一时刻至多一段活动回放。**每个完整结束的回放段恰好发一次 `replayEnded`**；被新的 `replayBoundary` 取代或被 `ended` 终止的段不发（不得伪造已完成）。`overflow_reset` 的 `baseOffset ≥ replayUntil` 视为该段完成（带缺口），在缺口之后发 `replayEnded`。空回放（含流内换链）立即结束。副作用由每段输出的 `kind` 独立决定，Core 不依赖开始与结束必然配对。`replayBoundary.currentOffset` 必填，含显式 0（局部显式编码）；同时携带当前 `shellGeneration`。边界倒退、偏移溢出为非重试协议错误。
+- **合成恢复字节跨链路**：每次重新附着（初次、流内 `replayBoundary`、续接）时，Go（`frame.OutputCursor` 的 `skip`）与 Swift（`recoveryBytes`）同步清除属于旧链路、尚未消费的合成计数；普通 route 更新不清除。
+- **初始控制状态与可写判定**：`session` 控制帧与 `replayBoundary` 携带本附着的完整控制状态 `control: {role, writeMode, controllerDeviceName}`（取自宿主开流响应）。Core 保留实际 `role` 与 `writeMode`，另派生 `canWrite`：**已确认角色，且 `role == controller` 或 `writeMode == shared`**，与 Go `attach_input.go` 一致；exclusive 下的旁观者拒绝，shared 下的旁观者允许；角色未知或切换中禁止写入与补发。`control_denied` 若携带更新后的角色，先发 `controlChanged` 再发一次 `controlDenied`。
+- **附着交接顺序**：先结束旧附着的事件并完成旧排队输入的归属判定，再交付新 `attached`、`controlChanged`，之后才实际补发排队输入；`flushed` 归新附着，旧输入丢弃只报告一次；新角色无权写入时，排队输入丢弃并提示一次。为此 `ConnectionClient` 的「接管 handle」与「放行补发」拆成两步（当前 `ConnectionClient.swift` 在返回 handle 前就接管并补发）。
+- **多来源有序交付**：同一 PTY wire 上的 data、route、shellReplaced、outputGeneration、inputDropped、presence_update、control_denied、overflow_reset、replayBoundary 由**唯一读帧路径**按帧序生成事件；宿主 `inputDropped` 在该序列中映射为一次 `.input(.discarded)`。P1 公开的 `PTYHandle.inputEvents` 契约保留给直接调用方，attachment 不重复消费它。本地输入反馈与 SSE 派生状态按附着身份合流，不声称与 wire 有全序；SSE 派生的连接状态按「最新状态」语义有界合并；终态后不再交付。`AirTTYStreamBuffer` 保持唯一实现，支持多生产者（不覆盖等待 continuation，容量检查与入队原子，不为每个事件创建等待任务）；L1 在读下一帧前取得容量，一帧切出的多段计入该帧在途预算；L2 在向 L1 取下一项前取得容量。**输出事件单段 ≤ 64 KiB**（`AirTTYPTYActivity` 切分大帧），控制事件按编码后的字节数计费，保证任一事件都放得进 L2，不会永久等待。
+- **三种偏移的唯一负责人**：真实流接收偏移归 `AirTTYPTYActivity`（切分、overflow 修正、P1 `detach()`）；L2 已交付偏移归 `AirTTYTerminalAttachment`（同一 Core 存活期间的断线续接：初值 `replayFrom`，已交付的 `streamGap` 更新为 `resumeAt`，合成段不推进；取已交付事件携带的偏移边界，不按 `bytes.count` 重新累计）；已解析偏移归 `TerminalSessionCore`（存档、冷恢复）。续接优先采用「旧 handle 已接纳事件先按序交付完再附着」。P1 `detach()` 的已接收偏移不单独决定 attachment 的续接请求。
+- **关闭语义**：正常读完与上游错误先交付已接纳事件，再交付唯一终态。`detach()` 保留宿主进程：Core 先排空已接纳事件、完成最终存档，再调用 `detach()`。`close()` 请求结束宿主进程：controller 可结束；旁观者（即使 shared）可能被宿主拒绝，此时交付一次 `controlDenied`，附着保持。主动放弃消费时可放弃契约允许丢弃的未消费内容，不无限等待消费者。调用方提前退出须显式 `detach` 或 `close`，取消幂等；订阅、容量、socket、输入转发、SSE 观察的等待都可解除。
+- **存档权限来源**：netd 从已鉴权的 `Caller` 确定当前附着方身份，经开流响应传到客户端；`AirTTYTerminalAttachedInfo` 增加 `accessScope: AirTTYAttachAccessScope?`（`.owner`：本机或同账号节点；`.guest`：经共享附着到他人节点）。不得用路由、设备名、labels 或 `opener.kind` 推断；只有 netd 明确给不出时才为 `nil`，Core 按 §6.2 不持久化。测试覆盖 owner、guest、nil 三种，禁止一律返回 nil 规避存档。
+- **接口冻结范围**：2b-1a 合入后冻结 `TerminalPTYTransport`、终端有序事件、偏移与代次语义、附着元数据与上述行为；P2-09 可按自己的契约调整目标、凭据来源与构造入口，不改变已冻结的传输行为。
 
 ---
 
@@ -212,9 +234,9 @@ public enum TerminalControlRole: Sendable, Equatable { case controller, observer
 
 约束：
 - 重连期间的输入排队（上限 64 KiB），以及「续上同一会话才补发，否则丢弃并提示」的规则（P1 Q40），只实现一次，位置是传输层的 `AirTTYPTYActivity`（P1 已实现，`shellReplaced` 丢弃由 P2-01 补上）。`TerminalSessionCore` 不再排队，只把 `AirTTYPTYInputEvent` 映射到 `pendingInputBytes` 与一次性提示（审查 P2-02a 后更正，2026-12-12）。
-- **控制权**（审阅 H6/H7 后补，2026-12-12；卡片审阅后按新事件名更正）：`controlChanged` 映射为 `controlRole`；`controlDenied` 与 `.input(.discarded)`（含宿主 `inputDropped` 与 Q40 丢弃）映射为一次性 `inputNotice`。旁观（`.observer`）时 `send`、`paste` 不写入 transport，只产生 `.denied` 提示；是否提供「申请控制」由平台 UI 决定。**由 2b-2 实现**；2b-1 的 Core 在 2b-2 合入前不得接入生产平台。
+- **控制权**（审阅 H6/H7 后补，2026-12-12；卡片审阅后按新事件名更正）：`controlChanged` 映射为 `controlRole`、`writeMode` 与派生的 `canWrite`（§2「初始控制状态与可写判定」）；`controlDenied` 与 `.input(.discarded)`（含宿主 `inputDropped` 与 Q40 丢弃）映射为一次性 `inputNotice`。`canWrite == false` 时（exclusive 下的旁观者、角色未知或切换中）`send`、`paste`、自动应答不写入 transport，只产生 `.denied` 提示；shared 下的旁观者可写；是否提供「申请控制」由平台 UI 决定。**由 2b-2 实现**；2b-1 的 Core 在 2b-2 合入前不得接入生产平台。
 - **回放与缺口**（审阅 H6/H7 后补，2026-12-12；卡片审阅后按 `kind` 更正）：`kind == .replay` 与 `.synthetic` 的输出照常解析上屏，但不触发外部副作用：不把 `.send` 应答写回 transport、不处理 OSC 52 剪贴板、不发通知、不累加 `bellCount`、插件不据此发出审批或配额提示；回放结束后到期的迟滞 `probeTick` 也不得为回放期间的画面补发提示。收到 `streamGap` 时，先把之前的字节解析完，再调用 SwiftTerm `resetParserState()` 丢弃未完成的解析状态，保留画面，`restoreGap = true`。
-- **连接状态**（卡片审阅后补，2026-12-12）：`link` 只由 transport 事件驱动（`attached`、`reconnecting`、`daemonRestarting`、`reconnectFailed`、`ended`）；Core 不订阅 `ConnectionEventStore`，不自建重连。
+- **连接状态**（卡片审阅后补，2026-12-12）：`link` 只由 transport 事件驱动（`attached`、`reconnecting`、`reconnected`、`daemonRestarting`、`reconnectFailed`、`ended`）；Core 不订阅 `ConnectionEventStore`，不自建重连。
 - 不含外观、菜单、焦点。迁移后，`SSHTerminalSession`、`LocalPTYSession`、`MobileTerminalSessionController` 只是平台外壳，各持有一个 `TerminalSessionCore`。
 
 ### 3.1 补充类型（写 P2-02b 前补定，2026-12-12）
@@ -283,7 +305,7 @@ public enum TerminalSignal: Sendable {
     case synchronizedOutput(Bool)             // DEC 2026
     case bell
     case userInput(TerminalInputKind)         // 回车、Ctrl-C 等，用于活动判定
-    case link(TerminalLinkSignal)             // .attached(resumed:) / .reconnecting / .daemonRestarting / .shellReplaced / .ended(exitCode:)
+    case link(TerminalLinkSignal)             // .attached(resumed:) / .reconnecting / .reconnected / .daemonRestarting / .shellReplaced / .ended(exitCode:)
     case progress(state: TerminalProgressState, percent: UInt8?)   // OSC 9;4（§3.1）
     case probeTick
 }
@@ -704,7 +726,7 @@ type PTYSessionOpener struct {
   变化事件并入 `ConnectionEventState.ptySessions`（以 `ptySessionId` 为键），沿用 P1 Q39 的单一状态源。
 
 ### 8.3 托管范围（T2）与为远端托管预留的位置（U4）
-- `ptyhost.Handle` 增加 SSHCore 实现，负责 channel 读写、window-change、退出码。SSHCore 断线后的流内重连在 Handle 内部完成。换成新 shell 时，ptyhost 向所有附着方发控制帧 `{"type":"shellReplaced"}`，客户端按 P1 Q40 丢弃排队的输入并提示用户；终端画面保留，不清屏。
+- `ptyhost.Handle` 增加 SSHCore 实现，负责 channel 读写、window-change、退出码。SSHCore 断线后的流内重连在 Handle 内部完成。换成新 shell 时，ptyhost 向所有附着方发控制帧 `{"type":"shellReplaced","shellGeneration":G}`（输出段代次另由带内 `outputGeneration` 给出，宿主输入代次校验用 `ackShellGeneration`，均为 2b-1a 补定，见 §2），客户端按 P1 Q40 丢弃排队的输入并提示用户；终端画面保留，不清屏。
 - **shell 代次**（审查 P2-01 后补，2026-12-12）：`ptyhost.Session` 持有 `shellGeneration`（新建为 1，每次换 shell 加 1），出现在 `session` 控制帧、`shellReplaced` 控制帧与 `PTYSessionInfo` 中。客户端排队输入时记下代次，续接后 ID 与代次都相同才补发，否则按 Q40 丢弃并提示。存档同时记录代次。
 - **输入未送达**：宿主写入 PTY 失败（例如 SSHCore 正在重连）时，向该附着方发控制帧 `{"type":"inputDropped","bytes":N}`，客户端按 Q40 的丢弃提示处理。不得静默吞掉。（卡片审阅后补，2026-12-12）客户端只经 `.input(.discarded(bytes:))` 一条路径呈现，每次宿主丢弃一次提示，不另发 `inputDropped` 事件。
 - 删除 `connsvc/stream_pty.go` 的 `sshPTYBridge`，以及 detach 等同 close 的分支。`streamHandler` 的 PTY 分支统一为 `streamHostedPTY`；对端 `Engine=netd` 的会话本来就由对端托管，不在此列。
