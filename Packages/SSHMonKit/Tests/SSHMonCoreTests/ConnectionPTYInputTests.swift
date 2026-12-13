@@ -129,11 +129,15 @@ final class ConnectionPTYInputTests: XCTestCase {
         let pending = Data("stale".utf8)
         try await fixture.pty.write(pending)
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
-        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
+        try await peer.writeFrame(8, wireFixture("p2/pty.control.shellReplaced.json"))
         let notice = try await nextAirTTYTestEvent(fixture.pty.inputEvents, "Shell replacement discarded stale input") {
             $0 == .discarded(bytes: pending.count)
         }
         XCTAssertEqual(notice, .discarded(bytes: pending.count))
+        let ackFrame = try await Self.readFrame(from: peer, label: "ackShellGeneration after Q40 disposal")
+        XCTAssertEqual(ackFrame.0, AirTTYPTYFrame.control)
+        let ack = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPTYAckShellGenerationControlMessage.self, from: ackFrame.1)
+        XCTAssertEqual(ack, .init(shellGeneration: 2))
         await fixture.pty.close()
         await fixture.server.stop()
     }
@@ -161,12 +165,16 @@ final class ConnectionPTYInputTests: XCTestCase {
         let queued = try await nextAirTTYTestEvent(replacement.inputEvents, "Transferred queue on resumed stream")
         XCTAssertEqual(queued, .queued(totalBytes: stale.count))
         let peer = try await fixture.server.request(scriptUpgrade("pty"), index: 1)
-        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
+        try await peer.writeFrame(8, wireFixture("p2/pty.control.shellReplaced.json"))
         let discarded = try await nextAirTTYTestEvent(replacement.inputEvents, "Queue discarded on shell replacement")
         XCTAssertEqual(discarded, .discarded(bytes: stale.count))
+        let ackFrame = try await Self.readFrame(from: peer, label: "ackShellGeneration before close")
+        XCTAssertEqual(ackFrame.0, AirTTYPTYFrame.control)
+        let ack = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPTYAckShellGenerationControlMessage.self, from: ackFrame.1)
+        XCTAssertEqual(ack, .init(shellGeneration: 2))
         await replacement.close()
-        let first = try await Self.readFrame(from: peer, label: "No input sent to reconnecting SSH")
-        XCTAssertEqual(first.0, AirTTYPTYFrame.close)
+        let second = try await Self.readFrame(from: peer, label: "No input sent to reconnecting SSH")
+        XCTAssertEqual(second.0, AirTTYPTYFrame.close)
         await fixture.server.stop()
     }
 
@@ -205,9 +213,13 @@ final class ConnectionPTYInputTests: XCTestCase {
         let id = try XCTUnwrap(fixture.pty.ptySessionID)
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
         let client = try XCTUnwrap(fixture.pty as? AirTTYClientPTY)
-        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.shellReplaced.json")))
-        let change = try await nextAirTTYTestEvent(client.terminalOutput, "Live shell replacement")
-        XCTAssertEqual(change, .shellReplaced)
+        try await peer.writeFrame(8, wireFixture("p2/pty.control.shellReplaced.json"))
+        let change = try await nextAirTTYTestEvent(client.orderedEvents, "Live shell replacement")
+        XCTAssertEqual(change, .shellReplaced(generation: 2))
+        let ackFrame = try await Self.readFrame(from: peer, label: "ackShellGeneration on live replacement")
+        XCTAssertEqual(ackFrame.0, AirTTYPTYFrame.control)
+        let ack = try AirTTYConnectionJSON.makeDecoder().decode(AirTTYPTYAckShellGenerationControlMessage.self, from: ackFrame.1)
+        XCTAssertEqual(ack, .init(shellGeneration: 2))
         let offset = await client.detach()
         let pending = Data("new shell".utf8)
         try await client.write(pending)
@@ -230,7 +242,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
         let frame = try await Self.readFrame(from: peer, label: "Input before reconnecting SSE")
         XCTAssertEqual(frame.1, input)
-        try await peer.socket.write(streamFrame(8, wireFixture("p2/pty.control.inputDropped.json")))
+        try await peer.writeFrame(8, wireFixture("p2/pty.control.inputDropped.json"))
         let notice = try await nextAirTTYTestEvent(fixture.pty.inputEvents, "Host reported undelivered input")
         XCTAssertEqual(notice, .discarded(bytes: input.count))
         await fixture.pty.close()
@@ -283,7 +295,7 @@ final class ConnectionPTYInputTests: XCTestCase {
             AirTTYPTYErrorControlMessage.self, from: payload
         ).error
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
-        try await peer.socket.write(streamFrame(8, payload))
+        try await peer.writeFrame(8, payload)
 
         do {
             _ = try await fixture.pty.waitExit()
@@ -317,11 +329,11 @@ final class ConnectionPTYInputTests: XCTestCase {
         let ptyID = try XCTUnwrap(oldPTY.ptySessionID)
         let beforeLoss = Data("input before disconnect".utf8)
         try await oldPTY.write(beforeLoss)
-        let oldFrame = try await oldPeer.readFrame()
+        let oldFrame = try await Self.readFrame(from: oldPeer, label: "Input before disconnect")
         XCTAssertEqual(oldFrame.0, 1)
         XCTAssertEqual(oldFrame.1, beforeLoss)
 
-        oldPeer.socket.close()
+        oldPeer.close()
         try await assertDaemonUnavailable(oldPTY)
 
         var notices = oldPTY.inputEvents.makeAsyncIterator()
@@ -359,7 +371,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         await assertNext(&notices, nil)
         let fresh = Data("fresh input".utf8)
         try await replacement.write(fresh)
-        let freshFrame = try await peer.readFrame()
+        let freshFrame = try await Self.readFrame(from: peer, label: "Fresh input on replacement PTY")
         XCTAssertEqual(freshFrame.0, 1)
         XCTAssertEqual(freshFrame.1, fresh, "Only a verified same-session resume may receive queued input")
         await replacement.close()
@@ -371,7 +383,10 @@ final class ConnectionPTYInputTests: XCTestCase {
     ) async throws -> ((UInt8, Data), (UInt8, Data))? {
         guard sameSession else { return nil }
         let peer = try await server.request(scriptUpgrade("pty"), index: 1)
-        return try await (peer.readFrame(), peer.readFrame())
+        return try await (
+            readFrame(from: peer, label: "First replayed frame"),
+            readFrame(from: peer, label: "Second replayed frame")
+        )
     }
 
     func testUnmanagedTransportLossDiscardsQueuedInputAndEndsInputEvents() async throws {
@@ -382,7 +397,7 @@ final class ConnectionPTYInputTests: XCTestCase {
         await assertNext(&notices, .queued(totalBytes: input.count))
 
         let peer = try await fixture.server.request(scriptUpgrade("pty"))
-        peer.socket.close()
+        peer.close()
         try await assertDaemonUnavailable(fixture.pty)
         await assertNext(&notices, .discarded(bytes: input.count))
         await assertNext(&notices, nil)
@@ -421,8 +436,8 @@ final class ConnectionPTYInputTests: XCTestCase {
         if phase == .reconnecting {
             try await sse.sendSSE("state", "\(epoch):2", wireFixture("events.state.reconnecting.json"))
         }
-        for await state in states {
-            if state?.state.phase == phase { break }
+        _ = try await nextAirTTYTestEvent(states, "Initial session phase \(phase)") {
+            $0?.state.phase == phase
         }
         return Fixture(server: server, client: client, sse: sse, pty: pty)
     }
@@ -434,7 +449,10 @@ final class ConnectionPTYInputTests: XCTestCase {
         await server.enqueue(
             scriptTicket, .response(body: try fixtureJSON("ticket.response.json", replacing: ["sessionId": sessionID]))
         )
-        var session: [String: Any] = ["type": "session", "resumed": resumed, "replayFrom": 0]
+        var session: [String: Any] = [
+            "type": "session", "resumed": resumed, "replayFrom": 0, "replayUntil": 0,
+            "control": ["role": "controller", "writeMode": "exclusive"]
+        ]
         if managed { session["ptySessionId"] = ptyID }
         session["shellGeneration"] = generation
         let payload = streamFrame(8, try JSONSerialization.data(withJSONObject: session))
@@ -473,7 +491,7 @@ final class ConnectionPTYInputTests: XCTestCase {
     private nonisolated static func readFrame(
         from peer: ConnectionScriptRequest, label: String
     ) async throws -> (UInt8, Data) {
-        try await withAirTTYTestDeadline(label, unblock: { peer.socket.close() }) {
+        try await withAirTTYTestDeadline(label, unblock: { peer.close() }) {
             try await peer.readFrame()
         }
     }

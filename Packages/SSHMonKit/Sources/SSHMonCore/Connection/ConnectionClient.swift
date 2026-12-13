@@ -1,13 +1,18 @@
 import Foundation
 import os
 
-public final class ConnectionClient: ConnectionService, Sendable {
+public final class ConnectionClient: ConnectionService, AirTTYDeferredHandoffService, Sendable {
     private static let logger = Logger(subsystem: "com.airtty", category: "connection")
     private let http: AirTTYConnectionHTTP
     private let attachments = AirTTYPTYAttachments()
+    private let ptyReadHooks = OSAllocatedUnfairLock<AirTTYPTYReadHooks?>(initialState: nil)
     public let events: ConnectionEventStore
     var negotiator: AirTTYControlNegotiator { http.negotiator }
     public var protocolState: AirTTYControlProtocolState { get async { await http.negotiator.state } }
+
+    func setPTYReadHooks(_ hooks: AirTTYPTYReadHooks?) {
+        ptyReadHooks.withLock { $0 = hooks }
+    }
 
     public func protocolUpdates() async -> AsyncStream<AirTTYControlProtocolState> {
         await http.negotiator.updates()
@@ -45,20 +50,73 @@ public final class ConnectionClient: ConnectionService, Sendable {
         interactive: Bool,
         requestContext: AirTTYConnectionRequestContext
     ) async throws -> any PTYHandle {
+        try await openPTY(
+            target, size: size, term: term, name: name, labels: labels, resume: resume,
+            interactive: interactive, requestContext: requestContext, forAttachment: false
+        )
+    }
+
+    func openPTYForAttachment(
+        _ target: AirTTYTarget,
+        size: TerminalSize,
+        term: String,
+        name: String?,
+        labels: [String: String],
+        resume: AirTTYPTYResume?,
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext
+    ) async throws -> any PTYHandle {
+        try await openPTY(
+            target, size: size, term: term, name: name, labels: labels, resume: resume,
+            interactive: interactive, requestContext: requestContext, forAttachment: true
+        )
+    }
+
+    private func openPTY(
+        _ target: AirTTYTarget,
+        size: TerminalSize,
+        term: String,
+        name: String?,
+        labels: [String: String],
+        resume: AirTTYPTYResume?,
+        interactive: Bool,
+        requestContext: AirTTYConnectionRequestContext,
+        forAttachment: Bool
+    ) async throws -> any PTYHandle {
         let options = AirTTYPTYTicketOptions(
             cols: size.cols, rows: size.rows, term: term, name: name, labels: labels, resume: resume
         )
         let request = AirTTYTicketRequest(
             target: target, kind: .pty, pty: options, interactive: interactive
         )
-        if let resume { await attachments.prepareResume(resume.ptySessionID) }
+        if let resume {
+            if let lease = resume.controlLease, lease.isEmpty || resume.attachIntent != .auto {
+                throw AirTTYConnError(
+                    code: .invalidRequest, message: "Invalid PTY resume controlLease", retryable: false, stage: .channel
+                )
+            }
+            if case .upgradeRequired(let error) = await http.negotiator.state { throw error }
+            await attachments.prepareResume(resume.ptySessionID)
+        }
         do {
             return try await withStream(request, context: requestContext) { wire, ticket in
                 let (session, route) = try await AirTTYClientPTY.start(on: wire, negotiator: http.negotiator)
-                let handle = AirTTYClientPTY(
-                    wire: wire, ticket: ticket, session: session, route: route, events: events, negotiator: http.negotiator
+                try await attachments.validateResume(session, for: resume)
+                let hooks = ptyReadHooks.withLock { $0 }
+                let handle = try AirTTYClientPTY(
+                    wire: wire,
+                    ticket: ticket,
+                    session: session,
+                    route: route,
+                    events: events,
+                    negotiator: http.negotiator,
+                    deliveryMode: forAttachment ? .attachment : .directP1,
+                    readHooks: hooks
                 )
-                try await attachments.attach(handle, replacing: resume?.ptySessionID)
+                await hooks?.onBeforeAdopt?()
+                try await attachments.adopt(
+                    handle, replacing: resume?.ptySessionID, releaseImmediately: !forAttachment
+                )
                 return handle
             }
         } catch {

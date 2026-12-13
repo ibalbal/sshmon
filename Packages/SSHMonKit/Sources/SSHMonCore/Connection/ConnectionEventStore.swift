@@ -129,8 +129,10 @@ public actor ConnectionEventStore {
     private var protocolObserver: Task<Void, Never>?
     private var stopped = false
     private var listeners: [UUID: AsyncStream<ConnectionEventState>.Continuation] = [:]
+    private var linkEdgeSubscribers: [UUID: AirTTYLinkEdgeLatch] = [:]
     private var observers: [String: [UUID: AsyncStream<AirTTYSessionObservation>.Continuation]] = [:]
     private var sessionListeners: [String: [UUID: AsyncStream<AirTTYSessionSnapshot?>.Continuation]] = [:]
+    private var appliedEventObserver: (@Sendable (AirTTYSSEEventEnvelope) -> Void)?
 
     public init() {
         http = nil
@@ -151,31 +153,32 @@ public actor ConnectionEventStore {
         eventResponse?.close()
         observers.values.forEach { group in group.values.forEach { $0.finish() } }
         listeners.values.forEach { $0.finish() }
+        linkEdgeSubscribers.values.forEach { $0.cancel(notifyStore: false) }
         sessionListeners.values.forEach { group in group.values.forEach { $0.finish() } }
         sftpWaiters.values.forEach { $0.completion.finish() }
     }
 
     public func updates() -> AsyncStream<ConnectionEventState> {
         let id = UUID()
-        let (stream, continuation) = AsyncStream<ConnectionEventState>.makeStream()
+        let (stream, continuation) = AsyncStream.makeStream(of: ConnectionEventState.self, bufferingPolicy: .bufferingNewest(16))
         listeners[id] = continuation
-        continuation.onTermination = { [weak self] _ in
-            Task { await self?.removeListener(id) }
-        }
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeListener(id) } }
         continuation.yield(current)
         return stream
     }
 
-    public func session(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> {
+    public func session(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> { sessionStream(id, bufferingPolicy: .bufferingNewest(16)) }
+    func latestSession(_ id: String) -> AsyncStream<AirTTYSessionSnapshot?> { sessionStream(id, bufferingPolicy: .bufferingNewest(1)) }
+    private func sessionStream(_ id: String, bufferingPolicy: AsyncStream<AirTTYSessionSnapshot?>.Continuation.BufferingPolicy) -> AsyncStream<AirTTYSessionSnapshot?> {
         let subscription = UUID()
-        let (stream, continuation) = AsyncStream<AirTTYSessionSnapshot?>.makeStream()
+        let (stream, continuation) = AsyncStream.makeStream(of: AirTTYSessionSnapshot?.self, bufferingPolicy: bufferingPolicy)
         sessionListeners[id, default: [:]][subscription] = continuation
-        continuation.onTermination = { [weak self] _ in
-            Task { await self?.removeListener(subscription, sessionID: id) }
-        }
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeListener(subscription, sessionID: id) } }
         continuation.yield(current.sessions[id])
         return stream
     }
+
+    func observeAppliedEvents(_ observer: (@Sendable (AirTTYSSEEventEnvelope) -> Void)?) { appliedEventObserver = observer }
 
     func observation(_ id: String) -> AirTTYSessionObservation {
         AirTTYSessionObservation(revision: revision, snapshot: current.sessions[id])
@@ -183,22 +186,30 @@ public actor ConnectionEventStore {
 
     func observeSession(_ id: String) -> AsyncStream<AirTTYSessionObservation> {
         let subscription = UUID()
-        let (stream, continuation) = AsyncStream<AirTTYSessionObservation>.makeStream()
+        let (stream, continuation) = AsyncStream.makeStream(of: AirTTYSessionObservation.self, bufferingPolicy: .bufferingNewest(1))
         observers[id, default: [:]][subscription] = continuation
-        continuation.onTermination = { [weak self] _ in
-            Task { await self?.removeObserver(subscription, sessionID: id) }
-        }
+        continuation.onTermination = { [weak self] _ in Task { await self?.removeObserver(subscription, sessionID: id) } }
         continuation.yield(observation(id))
         return stream
     }
 
+    func subscribeLinkEdges(onProtocolError: (@Sendable (AirTTYConnError) -> Void)? = nil) -> AirTTYLinkEdgeLatch {
+        let id = UUID()
+        let latch = AirTTYLinkEdgeLatch(
+            initialLink: current.link, initialError: current.protocolError, onProtocolError: onProtocolError,
+            onCancel: { [weak self] in Task { await self?.removeLinkEdgeSubscriber(id) } }
+        )
+        linkEdgeSubscribers[id] = latch
+        latch.fireInitialProtocolErrorIfNeeded()
+        return latch
+    }
+
+    private func removeLinkEdgeSubscriber(_ id: UUID) { linkEdgeSubscribers.removeValue(forKey: id) }
     private func removeObserver(_ id: UUID, sessionID: String) {
         observers[sessionID]?.removeValue(forKey: id)
         if observers[sessionID]?.isEmpty == true { observers.removeValue(forKey: sessionID) }
     }
-
     private func removeListener(_ id: UUID) { listeners.removeValue(forKey: id) }
-
     private func removeListener(_ id: UUID, sessionID: String) {
         sessionListeners[sessionID]?.removeValue(forKey: id)
         if sessionListeners[sessionID]?.isEmpty == true { sessionListeners.removeValue(forKey: sessionID) }
@@ -281,29 +292,21 @@ public actor ConnectionEventStore {
     }
 
     private func clearReader() {
-        reader?.cancel()
-        reader = nil
-        eventResponse?.close()
-        eventResponse = nil
+        reader?.cancel(); reader = nil
+        eventResponse?.close(); eventResponse = nil
         pending = nil
     }
 
     private func stopForUpgrade(_ error: AirTTYConnError) {
         guard !Task.isCancelled else { return }
-        clearReader()
-        cursor = nil
-        refreshSnapshot = false
+        clearReader(); cursor = nil; refreshSnapshot = false
         guard current.link != .down || current.protocolError != error else { return }
         var state = current
-        state.link = .down
-        state.protocolError = error
+        state.link = .down; state.protocolError = error
         replace(with: state)
     }
 
-    private func beginRetry() {
-        guard !Task.isCancelled else { return }
-        subscription &+= 1
-    }
+    private func beginRetry() { guard !Task.isCancelled else { return }; subscription &+= 1 }
 
     private func connected(_ response: AirTTYHTTPResponse, epoch: String) {
         guard !Task.isCancelled else { response.close(); return }
@@ -357,6 +360,7 @@ public actor ConnectionEventStore {
                     throw AirTTYConnectionHTTP.protocolError("Invalid SSE snapshot entry")
                 }
                 pending?.state.apply(event.payload, routeSequence: &routeSequence)
+                appliedEventObserver?(event)
                 return
             }
             guard let cursor, cursor.epoch == incoming.epoch else {
@@ -367,6 +371,7 @@ public actor ConnectionEventStore {
             self.cursor = incoming
             apply(event.payload)
         }
+        appliedEventObserver?(event)
     }
 
     func disconnected() {
@@ -419,16 +424,14 @@ public actor ConnectionEventStore {
         let previous = current
         revision &+= 1
         current = state
+        // Latch link recovery edges & fatal protocolError BEFORE lossy `.bufferingNewest(16)` delivery (Clause 9).
+        for latch in linkEdgeSubscribers.values { latch.observe(link: state.link, protocolError: state.protocolError) }
         for (id, group) in observers where state.sessions[id] != previous.sessions[id] {
             for continuation in group.values { continuation.yield(observation(id)) }
         }
-        for continuation in listeners.values {
-            continuation.yield(state)
-        }
+        for continuation in listeners.values { continuation.yield(state) }
         for (id, group) in sessionListeners where state.sessions[id] != previous.sessions[id] {
-            for continuation in group.values {
-                continuation.yield(state.sessions[id])
-            }
+            for continuation in group.values { continuation.yield(state.sessions[id]) }
         }
         for (id, waiter) in sftpWaiters {
             if let result = sftpEnd(waiter.sessionID, checkpoint: waiter.checkpoint) {
@@ -450,7 +453,9 @@ public actor ConnectionEventStore {
             return try result.get()
         }
         let key = UUID()
-        let (stream, completion) = AsyncStream<Result<Void, AirTTYConnError>>.makeStream()
+        let (stream, completion) = AsyncStream.makeStream(
+            of: Result<Void, AirTTYConnError>.self, bufferingPolicy: .bufferingNewest(1)
+        )
         sftpWaiters[key] = SFTPWaiter(sessionID: id, checkpoint: checkpoint, completion: completion)
         refreshAmbiguousSFTPSnapshot()
         defer { sftpWaiters.removeValue(forKey: key) }

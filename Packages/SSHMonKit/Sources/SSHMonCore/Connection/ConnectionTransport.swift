@@ -31,6 +31,8 @@ public final class FileDescriptorStream: Sendable {
     private struct State {
         var operations = 0
         var closed = false
+        var beforeReceive: (@Sendable () -> Void)?
+        var beforeSend: (@Sendable (Int) -> Void)?
     }
 
     private let fd: Int32
@@ -143,7 +145,24 @@ public final class FileDescriptorStream: Sendable {
         }
     }
 
+    func setBeforeReceiveHook(_ hook: (@Sendable () -> Void)?) {
+        state.withLock { $0.beforeReceive = hook }
+    }
+
+    func setBeforeSendHook(_ hook: (@Sendable (Int) -> Void)?) {
+        state.withLock { $0.beforeSend = hook }
+    }
+
+    func shutdownWrite() {
+        state.withLock { state in
+            guard !state.closed else { return }
+            _ = Darwin.shutdown(fd, SHUT_WR)
+        }
+    }
+
     private func receive(maxBytes: Int) throws -> Data {
+        let hook = state.withLock { $0.beforeReceive }
+        hook?()
         var data = Data(count: min(maxBytes, 64 * 1_024))
         let count = data.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
             var result: Int
@@ -162,6 +181,8 @@ public final class FileDescriptorStream: Sendable {
     }
 
     private func send(_ data: Data) throws {
+        let hook = state.withLock { $0.beforeSend }
+        hook?(data.count)
         try data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             guard let base = buffer.baseAddress else { return }
             var sent = 0

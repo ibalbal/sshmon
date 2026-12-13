@@ -11,7 +11,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
             typedEntries.count,
             ConnectionContractHarness.expectedGoldenCount - ConnectionContractHarness.expectedNullPlaceholderCount
         )
-        XCTAssertEqual(typedEntries.count, 100)
+        XCTAssertEqual(typedEntries.count, 107)
         XCTAssertEqual(typedEntries.filter { !$0.filename.contains("/") }.count, 62)
 
         for entry in typedEntries {
@@ -40,6 +40,7 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYTarget.self, fixture: "plan.request.json", paths: [["jumpChain", "0"], ["externalKeys", "0"]])
         try assertRejectsNested(AirTTYRoutePlan.self, fixture: "plan.response.json", paths: [["target"], ["candidates", "0"]])
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "ticket.pty.request.json", paths: [["target"], ["pty"], ["pty", "resume"]])
+        try assertRejectsNested(AirTTYTicketRequest.self, fixture: "p2/ticket.pty.resume.observe.request.json", paths: [["target"], ["pty"], ["pty", "resume"]])
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "ticket.exec.request.json", paths: [["target"], ["exec"]])
         try assertRejectsNested(AirTTYTicketRequest.self, fixture: "ticket.monitor.request.json", paths: [["monitor"]])
         try assertRejectsNested(AirTTYTicketResponse.self, fixture: "ticket.response.json", paths: [["plan"], ["plan", "candidates", "0"]])
@@ -59,6 +60,10 @@ final class ConnectionUnknownFieldTests: XCTestCase {
         try assertRejectsNested(AirTTYDeployKeyRequest.self, fixture: "deploy-key.request.json", paths: [["target"]])
         try assertRejectsNested(AirTTYAgentsResponse.self, fixture: "agents.response.json", paths: [["agents", "0"]])
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "stream.pty.route.json", paths: [["route"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "pty-session-control.json", paths: [["control"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "p2/pty.control.session.replay.json", paths: [["control"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "p2/pty.control.session.lease.json", paths: [["control"]])
+        try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "p2/pty.control.replayBoundary.json", paths: [["control"]])
         try assertRejectsNested(AirTTYMonitorRouteMessage.self, fixture: "stream.monitor.route.json", paths: [["route"]])
         try assertRejectsNested(AirTTYPTYControlMessage.self, fixture: "q41/pty.error.json", paths: [["error"], ["error", "detail"]])
         try assertRejectsNested(AirTTYExecExitPayload.self, fixture: "q41/exec.timeout.json", paths: [["error"]])

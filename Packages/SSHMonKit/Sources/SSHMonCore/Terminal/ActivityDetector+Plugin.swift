@@ -18,7 +18,7 @@ extension ActivityDetector {
                 lastOutputActivityAt = now
                 burstWindowStartAt = now
                 status = .connected
-            case .attached(resumed: true):
+            case .attached(resumed: true), .reconnected:
                 status = .connected
             case .reconnecting, .daemonRestarting:
                 status = .connecting

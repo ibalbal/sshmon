@@ -34,11 +34,18 @@ public struct AirTTYPromptPresenter: Sendable {
         public var needsAttentionCount: Int { waiting.count + (current == nil ? 0 : 1) }
     }
 
+    static let maxRetiredAutoPresented = 256
+
     public private(set) var presentation = Presentation(current: nil, waiting: [])
     private var epoch: String?
     private var orderedPromptIDs: [String] = []
     private var items: [Item] = []
     private var deferred: Set<Item.ID> = []
+    private var activeAutoPresented: Set<Item.ID> = []
+    private var retiredAutoPresented: [Item.ID] = []
+    private var retiredAutoPresentedSet: Set<Item.ID> = []
+
+    var autoPresentedRecordCount: Int { activeAutoPresented.count + retiredAutoPresented.count }
 
     public init() {}
 
@@ -53,6 +60,9 @@ public struct AirTTYPromptPresenter: Sendable {
             self.epoch = epoch
             orderedPromptIDs.removeAll()
             deferred.removeAll()
+            activeAutoPresented.removeAll()
+            retiredAutoPresented.removeAll()
+            retiredAutoPresentedSet.removeAll()
         }
 
         orderedPromptIDs.removeAll { state.prompts[$0] == nil }
@@ -71,11 +81,19 @@ public struct AirTTYPromptPresenter: Sendable {
             )
         }
         items = arrival.filter { $0.source == .foreground } + arrival.filter { $0.source != .foreground }
-        deferred.formIntersection(items.map(\.id))
+        let activeIDs = Set(items.map(\.id))
+        deferred.formIntersection(activeIDs)
+        reconcileAutoPresented(activeIDs: activeIDs)
+
         if let activeID = presentation.current?.id, let current = items.first(where: { $0.id == activeID }) {
             select(current)
+        } else if let next = items.first(where: {
+            $0.source == .foreground && !deferred.contains($0.id) && !hasAutoPresented($0.id)
+        }) {
+            activeAutoPresented.insert(next.id)
+            select(next)
         } else {
-            select(items.first { $0.source == .foreground && !deferred.contains($0.id) })
+            select(nil)
         }
     }
 
@@ -91,6 +109,36 @@ public struct AirTTYPromptPresenter: Sendable {
         guard let current = presentation.current else { return }
         deferred.insert(current.id)
         select(nil)
+    }
+
+    private func hasAutoPresented(_ id: Item.ID) -> Bool {
+        activeAutoPresented.contains(id) || retiredAutoPresentedSet.contains(id)
+    }
+
+    private mutating func reconcileAutoPresented(activeIDs: Set<Item.ID>) {
+        let reappeared = activeIDs.filter { retiredAutoPresentedSet.contains($0) }
+        if !reappeared.isEmpty {
+            retiredAutoPresentedSet.subtract(reappeared)
+            retiredAutoPresented.removeAll { reappeared.contains($0) }
+            activeAutoPresented.formUnion(reappeared)
+        }
+
+        let disappeared = activeAutoPresented.filter { !activeIDs.contains($0) }
+            .sorted { $0.promptID < $1.promptID }
+        for id in disappeared {
+            activeAutoPresented.remove(id)
+            if retiredAutoPresentedSet.insert(id).inserted {
+                retiredAutoPresented.append(id)
+            }
+        }
+
+        if retiredAutoPresented.count > Self.maxRetiredAutoPresented {
+            let overflow = retiredAutoPresented.count - Self.maxRetiredAutoPresented
+            for id in retiredAutoPresented.prefix(overflow) {
+                retiredAutoPresentedSet.remove(id)
+            }
+            retiredAutoPresented.removeFirst(overflow)
+        }
     }
 
     private mutating func select(_ current: Item?) {

@@ -216,6 +216,8 @@ final class ConnectionInvariantTests: XCTestCase {
         let resume = try XCTUnwrap(ptyReq.pty?.resume)
         XCTAssertEqual(resume.ptySessionID, "pty-example")
         XCTAssertEqual(resume.resumeOffset, 4096)
+        XCTAssertEqual(resume.attachIntent, .auto)
+        XCTAssertEqual(resume.controlLease, "lease-example-01")
         XCTAssertNil(ptyReq.interactive)
 
         let execReq = try decodeFixture(AirTTYTicketRequest.self, named: "ticket.exec.request.json")
