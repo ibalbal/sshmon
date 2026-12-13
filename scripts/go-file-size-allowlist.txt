@@ -46,7 +46,7 @@ mesh/netd/resume_control.go 593
 mesh/netd/state.go 547
 mesh/netd/workspace_control.go 1143
 mesh/proto/agent_protocol.go 857
-mesh/proto/models.go 1077
+mesh/proto/models.go 1057
 mesh/sandbox/backends.go 731
 mesh/sandbox/devcontainer.go 1009
 mesh/server/alerts.go 1094

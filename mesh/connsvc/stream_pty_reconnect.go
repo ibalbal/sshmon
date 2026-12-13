@@ -15,8 +15,85 @@ import (
 	"sshmon/mesh/sshcore"
 )
 
+// sshGenPipe is a synchronous single-reader pipe that preserves the producing
+// shell generation for every write across ordered leg handoffs.
+type sshGenPipe struct {
+	writeMu sync.Mutex
+	reqCh   chan sshGenWrite
+	doneCh  chan struct{}
+	once    sync.Once
+}
+
+type sshGenWrite struct {
+	gen  uint64
+	data []byte
+	ack  chan int
+}
+
+func newSSHGenPipe() *sshGenPipe {
+	return &sshGenPipe{
+		reqCh:  make(chan sshGenWrite),
+		doneCh: make(chan struct{}),
+	}
+}
+
+func (p *sshGenPipe) close() {
+	p.once.Do(func() { close(p.doneCh) })
+}
+
+func (p *sshGenPipe) readGeneration(dst []byte) (int, uint64, error) {
+	select {
+	case <-p.doneCh:
+		return 0, 0, io.EOF
+	default:
+	}
+	if len(dst) == 0 {
+		return 0, 0, nil
+	}
+	select {
+	case <-p.doneCh:
+		return 0, 0, io.EOF
+	case req := <-p.reqCh:
+		n := copy(dst, req.data)
+		req.ack <- n
+		return n, req.gen, nil
+	}
+}
+
+func (p *sshGenPipe) writeGeneration(gen uint64, src []byte) (int, error) {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	written := 0
+	for len(src) > 0 {
+		select {
+		case <-p.doneCh:
+			return written, io.ErrClosedPipe
+		default:
+		}
+		req := sshGenWrite{gen: gen, data: src, ack: make(chan int, 1)}
+		select {
+		case <-p.doneCh:
+			return written, io.ErrClosedPipe
+		case p.reqCh <- req:
+			n := <-req.ack
+			written += n
+			src = src[n:]
+		}
+	}
+	return written, nil
+}
+
+type sshGenWriter struct {
+	pipe *sshGenPipe
+	gen  uint64
+}
+
+func (w sshGenWriter) Write(p []byte) (int, error) {
+	return w.pipe.writeGeneration(w.gen, p)
+}
+
 // sshCorePTY owns the SSH channel, independently of every upgraded HTTP stream.
-// Its pipe only merges stdout/stderr. The host alone stores bytes and offsets.
+// Its pipe only merges stdout/stderr while tagging producing generations. The host alone stores bytes and offsets.
 type sshCorePTY struct {
 	service *Service
 	id      string
@@ -24,8 +101,7 @@ type sshCorePTY struct {
 	term    string
 	ctx     context.Context
 	cancel  context.CancelFunc
-	output  *io.PipeReader
-	send    *io.PipeWriter
+	pipe    *sshGenPipe
 	done    chan struct{}
 	started chan struct{}
 	size    atomic.Uint32
@@ -41,7 +117,11 @@ type sshCorePTY struct {
 	state    conn.StateEvent
 }
 
-var _ ptyhost.Handle = (*sshCorePTY)(nil)
+var (
+	_ ptyhost.Handle           = (*sshCorePTY)(nil)
+	_ ptyhost.GenerationReader = (*sshCorePTY)(nil)
+	_ ptyhost.GenerationWriter = (*sshCorePTY)(nil)
+)
 
 func (h *sshCorePTY) matches(entry *session) bool {
 	return entry.plan.Candidates[0].Engine == proto.EngineSSHCore && sameHostedTarget(entry.target, h.plan.Target)
@@ -54,19 +134,33 @@ func (h *sshCorePTY) client() *sshcore.PooledClient {
 	return nil
 }
 
-func (h *sshCorePTY) Read(p []byte) (int, error) {
-	n, err := h.output.Read(p)
+func (h *sshCorePTY) ReadGeneration(p []byte) (int, uint64, error) {
+	n, gen, err := h.pipe.readGeneration(p)
 	if n > 0 {
 		h.service.ptyLifecycle.RecordOutput(h.id)
 	}
+	return n, gen, err
+}
+
+func (h *sshCorePTY) Read(p []byte) (int, error) {
+	n, _, err := h.ReadGeneration(p)
 	return n, err
 }
+
 func (h *sshCorePTY) Write(p []byte) (int, error) {
 	if leg := h.leg.Load(); leg != nil {
 		return leg.input.Write(p)
 	}
 	// Q40: never carry input across an SSH shell boundary.
 	return 0, io.ErrClosedPipe
+}
+
+func (h *sshCorePTY) WriteGeneration(p []byte, gen uint64) (int, error) {
+	leg := h.leg.Load()
+	if leg == nil || leg.gen != gen {
+		return 0, io.ErrClosedPipe
+	}
+	return leg.input.Write(p)
 }
 func (h *sshCorePTY) Resize(cols, rows uint16) error {
 	if cols == 0 || rows == 0 {
@@ -88,8 +182,8 @@ func (h *sshCorePTY) RefreshSize(cols, rows uint16) error {
 	return nil
 }
 func (h *sshCorePTY) Wait() int           { <-h.done; return h.code }
-func (h *sshCorePTY) Terminate()          { h.cancel(); h.output.Close() }
-func (h *sshCorePTY) Close() error        { h.cancel(); return h.output.Close() }
+func (h *sshCorePTY) Terminate()          { h.cancel(); h.pipe.close() }
+func (h *sshCorePTY) Close() error        { h.cancel(); h.pipe.close(); return nil }
 func (h *sshCorePTY) exitError(int) error { <-h.done; return h.failure }
 
 func (h *sshCorePTY) bind(entry *session) {
@@ -156,9 +250,9 @@ func (h *sshCorePTY) onState(ev conn.StateEvent) {
 // One lifecycle registration and one probe loop per shell, even with no clients.
 func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 	defer close(h.done)
-	defer h.send.Close()
+	defer h.pipe.close()
 	defer h.cancel()
-	stop := context.AfterFunc(h.ctx, func() { h.output.Close() })
+	stop := context.AfterFunc(h.ctx, func() { h.pipe.close() })
 	defer stop()
 	select {
 	case <-h.ctx.Done():
@@ -197,7 +291,7 @@ func (h *sshCorePTY) run(ready <-chan *ptyhost.Session) {
 		}
 		leg.close()
 		if err == nil || h.ctx.Err() != nil {
-			h.code = code
+			h.code, h.failure = code, err
 			return
 		}
 		if err = life.RunReconnect(h.ctx, h.id, conn.ToAPIError(err, "", targetSecrets(h.plan.Target)...), nil); err != nil {
@@ -222,11 +316,12 @@ func (h *sshCorePTY) runLeg(leg *sshPTYLeg) (int, error) {
 	var pumps sync.WaitGroup
 	var copyErr error
 	var once sync.Once
+	dst := sshGenWriter{pipe: h.pipe, gen: leg.gen}
 	for _, src := range []io.Reader{leg.stdout, leg.stderr} {
 		pumps.Add(1)
 		go func() {
 			defer pumps.Done()
-			if _, err := io.Copy(h.send, src); err != nil {
+			if _, err := io.Copy(dst, src); err != nil {
 				once.Do(func() { copyErr = err; leg.session.Close() })
 			}
 		}()

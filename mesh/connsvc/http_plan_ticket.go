@@ -71,8 +71,16 @@ func normalizeTicket(req *conn.TicketRequest) error {
 		if req.PTY.Cols < 0 || req.PTY.Rows < 0 || req.PTY.Cols > math.MaxUint16 || req.PTY.Rows > math.MaxUint16 {
 			return invalidRequest("PTY dimensions must fit in 16 bits")
 		}
-		if req.PTY.Resume != nil && strings.TrimSpace(req.PTY.Resume.PTYSessionID) == "" {
-			return invalidRequest("PTY resume requires a session ID")
+		if req.PTY.Resume != nil {
+			if strings.TrimSpace(req.PTY.Resume.PTYSessionID) == "" {
+				return invalidRequest("PTY resume requires a session ID")
+			}
+			if !req.PTY.Resume.AttachIntent.Valid() {
+				return invalidRequest("PTY resume requires attachIntent observe or auto")
+			}
+			if req.PTY.Resume.ControlLease != "" && req.PTY.Resume.AttachIntent != conn.PTYAttachIntentAuto {
+				return invalidRequest("PTY resume controlLease requires attachIntent auto")
+			}
 		}
 	}
 	if req.Kind == conn.StreamKindExec {

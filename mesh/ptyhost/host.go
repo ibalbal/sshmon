@@ -22,6 +22,7 @@ type Host struct {
 	now                 func() time.Time
 	afterFunc           func(time.Duration, func()) timer
 	exitedTTL           time.Duration
+	closeVerdictTTL     time.Duration
 	ringCap             int
 	maxTotalRingBytes   int64
 	maxGrantRingBytes   int64
@@ -64,6 +65,15 @@ func WithGrantRingBudget(n int64) Option {
 	}
 }
 
+// WithCloseVerdictTTL overrides the recovery retention window for unconfirmed close verdicts.
+func WithCloseVerdictTTL(d time.Duration) Option {
+	return func(h *Host) {
+		if d > 0 {
+			h.closeVerdictTTL = d
+		}
+	}
+}
+
 // NewHost returns an empty Host with production limits.
 func NewHost(opts ...Option) *Host {
 	h := &Host{
@@ -72,6 +82,7 @@ func NewHost(opts ...Option) *Host {
 		afterFunc:         func(d time.Duration, f func()) timer { return time.AfterFunc(d, f) },
 		pendingShares:     make(map[*shareLaunch]struct{}),
 		exitedTTL:         defaultPTYExitedTTL,
+		closeVerdictTTL:   defaultCloseVerdictTTL,
 		ringCap:           defaultPTYRingCapacity,
 		maxTotalRingBytes: maxTotalPTYRingBytes,
 		maxGrantRingBytes: maxGrantPTYRingBytes,
@@ -83,16 +94,6 @@ func NewHost(opts ...Option) *Host {
 }
 
 type timer interface{ Stop() bool }
-
-func (m *Host) getExitedTTL() time.Duration {
-	m.mu.Lock()
-	d := m.exitedTTL
-	m.mu.Unlock()
-	if d <= 0 {
-		return defaultPTYExitedTTL
-	}
-	return d
-}
 
 func (m *Host) ActiveCount() int {
 	m.mu.Lock()

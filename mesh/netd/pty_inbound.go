@@ -187,9 +187,17 @@ func (bs *inboundPeerWire) validateInboundPTYOpen(req proto.StreamOpenRequest, s
 		return reject(ptyhost.ErrClientInstanceIDRequired.Error())
 	}
 	switch req.AttachMode {
-	case proto.PTYAttachAttach, proto.PTYAttachObserve, proto.PTYAttachTakeover:
+	case proto.PTYAttachAttach:
+		return true
+	case proto.PTYAttachObserve, proto.PTYAttachTakeover:
+		if req.ControlLease != "" {
+			return reject("controlLease is only valid for attachMode attach")
+		}
 		return true
 	case proto.PTYAttachCreate:
+		if req.ControlLease != "" {
+			return reject("controlLease is invalid for attachMode create")
+		}
 		if err := ptyhost.ValidateLabels(req.Labels); err != nil {
 			return reject(err.Error())
 		}

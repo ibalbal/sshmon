@@ -15,6 +15,14 @@ func (s *Session) detach(att *ptyAttachment) {
 		s.controllerID = 0
 	}
 	s.notifyReaderSpaceLocked()
+	if s.closing {
+		if len(s.attachments) == 0 {
+			s.closed = true
+			s.closeStates = nil
+		}
+		s.mu.Unlock()
+		return
+	}
 	if len(s.attachments) == 0 {
 		if s.grantID != "" && s.opener.ShareExpiresAt == nil {
 			// Close outside the session lock (the registry takes the host lock first).

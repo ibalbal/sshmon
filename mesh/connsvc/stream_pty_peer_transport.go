@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/frame"
 	"sshmon/mesh/proto"
+	"sshmon/mesh/ptyhost"
 )
 
 const peerPTYMigrationDrain = 250 * time.Millisecond
@@ -38,7 +40,7 @@ func readPeerPTYInput(r io.Reader, forward func(byte, []byte) (bool, error)) err
 	}
 }
 
-func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []byte), writeFailed func(error)) (*int, error) {
+func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, beforeWrite, output func(byte, []byte), writeFailed func(error)) (*int, error) {
 	readFrame := func(scratch []byte) (byte, []byte, []byte, error) { return frame.ReadInto(peer, scratch) }
 	if reader, ok := peer.(peerPTYFrameReader); ok {
 		readFrame = reader.ReadPTYFrame
@@ -68,9 +70,22 @@ func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []by
 					}
 					return nil, denied.PeerDenial
 				case conn.PTYControlTypeError:
+					var terminal conn.PTYErrorControlMessage
+					if json.Unmarshal(payload, &terminal) == nil && terminal.Error.Code == conn.ErrCodeInvalidRequest &&
+						terminal.Error.Message == ptyhost.ErrCloseVerdictCapacity.Error() {
+						return nil, invalidRequest(ptyhost.ErrCloseVerdictCapacity.Error())
+					}
 					return nil, invalidRequest("unexpected peer PTY error control frame")
+				case proto.PTYControlCloseDenied:
+					var denied proto.PTYCloseDeniedPayload
+					if err := json.Unmarshal(payload, &denied); err != nil {
+						return nil, invalidRequest("invalid peer PTY closeDenied frame")
+					}
 				}
 			}
+		}
+		if beforeWrite != nil {
+			beforeWrite(kind, payload)
 		}
 		if err := fw.WriteFrame(kind, payload); err != nil {
 			if writeFailed != nil {
@@ -84,7 +99,7 @@ func relayPeerPTYOutput(fw *frame.Writer, peer io.Reader, output func(byte, []by
 	}
 }
 
-func watchPeerPTYUpgrade(peer io.ReadWriteCloser, upgrade <-chan struct{}) func() {
+func watchPeerPTYUpgrade(peer io.ReadWriteCloser, upgrade <-chan struct{}, triggered *atomic.Bool) func() {
 	if upgrade == nil {
 		return func() {}
 	}
@@ -94,6 +109,9 @@ func watchPeerPTYUpgrade(peer io.ReadWriteCloser, upgrade <-chan struct{}) func(
 		defer close(stopped)
 		select {
 		case <-upgrade:
+			if triggered != nil {
+				triggered.Store(true)
+			}
 			// Keep the write half open for any input frame in progress.
 			interruptPeerPTYRead(peer)
 		case <-done:

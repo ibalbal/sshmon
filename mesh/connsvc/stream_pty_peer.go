@@ -2,7 +2,6 @@ package connsvc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -24,11 +23,11 @@ const (
 // peerPTYLeg holds one PEER_PTY attachment. writes tracks frames selected for
 // this leg before a handoff so they can drain before opening the replacement.
 type peerPTYLeg struct {
-	stream         io.ReadWriteCloser
-	response       proto.StreamOpenResponse
-	writer         *frame.Writer
-	writes         sync.WaitGroup
-	closeRequested atomic.Bool
+	stream   io.ReadWriteCloser
+	response proto.StreamOpenResponse
+	writer   *frame.Writer
+	writes   sync.WaitGroup
+	shellGen atomic.Uint64
 }
 
 type peerPTYBridge struct {
@@ -45,6 +44,15 @@ type peerPTYBridge struct {
 	mu       sync.Mutex
 	leg      *peerPTYLeg
 	changed  chan struct{}
+
+	// Logical attachment state preserved across leg migrations (protected by mu).
+	initialAttachIntent conn.PTYAttachIntent
+	initialShellGen     uint64
+	knownShellGen       uint64
+	ackedShellGen       uint64
+	role                string
+	controlLease        string
+	pendingCloseID      string
 }
 
 func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
@@ -54,10 +62,22 @@ func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
 	cols, rows := uint16(opts.Cols), uint16(opts.Rows)
 	sessionID, resume := t.session.id, opts.Resume != nil
 	var offset uint64
+	var initialIntent conn.PTYAttachIntent
+	var initialLease string
+	var initialRole string
 	if resume {
 		sessionID, offset = ptyhost.SanitizeSessionID(opts.Resume.PTYSessionID), opts.Resume.ResumeOffset
 		if sessionID == "" {
 			return nil, invalidRequest("invalid peer PTY session ID")
+		}
+		if !opts.Resume.AttachIntent.Valid() {
+			return nil, invalidRequest("PTY resume requires attachIntent observe or auto")
+		}
+		initialIntent = opts.Resume.AttachIntent
+		if initialIntent == conn.PTYAttachIntentObserve {
+			initialRole = proto.PTYRoleObserver
+		} else {
+			initialLease = opts.Resume.ControlLease
 		}
 	}
 	ctx, cancel := context.WithCancelCause(st.ctx)
@@ -68,7 +88,11 @@ func (s *Service) streamPeerPTY(st *activeStream) (*int, error) {
 			Name: opts.Name, Labels: opts.Labels, SessionID: sessionID, ClientInstanceID: t.session.id,
 			Env: map[string]string{"COLORTERM": "truecolor"},
 		},
-		cursor: frame.NewOutputCursor(offset), changed: make(chan struct{}, 1),
+		cursor:              frame.NewOutputCursor(offset),
+		changed:             make(chan struct{}, 1),
+		initialAttachIntent: initialIntent,
+		role:                initialRole,
+		controlLease:        initialLease,
 	}
 	b.size.Store(ptySize(opts.Cols, opts.Rows))
 	return s.runPeerPTY(b, resume, peerPTYResumeWindow)
@@ -93,10 +117,21 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 		return nil, err
 	}
 	route := s.peerRoute(b.peerID, peer, resp)
-	b.cursor = frame.NewOutputCursor(max(b.cursor.Offset(), resp.BaseOffset))
-	if err := writePTYStart(b.writer, b.req.SessionID, resp.Resumed, b.cursor.Offset(), resp.ShellGeneration, route); err != nil {
+	control, err := controlStateFromOpenResponse(resp)
+	if err != nil {
+		_ = peer.Close()
+		return nil, err
+	}
+	replayFrom := max(b.cursor.Offset(), resp.BaseOffset)
+	replayUntil := max(resp.CurrentOffset, replayFrom)
+	b.cursor = frame.NewOutputCursor(replayFrom)
+	b.recordInitialOpen(resp.ShellGeneration, control)
+	if err := writePTYStart(
+		b.writer, b.req.SessionID, resp.Resumed, replayFrom, replayUntil,
+		resp.ShellGeneration, control, resp.AccessScope, route,
+	); err != nil {
 		if !resp.Resumed || b.st.adminClosed() {
-			writePeerPTYClose(frame.NewWriter(peer), peer)
+			writePeerPTYClose(frame.NewWriter(peer), peer, b.adminCloseRequestID())
 		}
 		_ = peer.Close()
 		return nil, err
@@ -130,8 +165,15 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 			if b.ctx.Err() != nil {
 				return nil, peerPTYContextError(b.ctx)
 			}
+			// Never reinterpret sessionNotFound or timeout after a close request as a normal exit.
 			return nil, err
 		}
+		control, err = controlStateFromOpenResponse(resp)
+		if err != nil {
+			_ = peer.Close()
+			return nil, err
+		}
+		b.recordReattachOpen(resp.ShellGeneration, control)
 		if resp.BaseOffset > b.cursor.Offset() {
 			reset := struct {
 				proto.PTYControlPayload
@@ -141,7 +183,15 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 				peer.Close()
 				return nil, err
 			}
-			b.cursor = frame.NewOutputCursor(resp.BaseOffset)
+			b.cursor.Set(resp.BaseOffset)
+		} else {
+			// Clear any unfinished synthetic recovery skip from the previous link.
+			b.cursor.ClearSkip()
+		}
+		boundaryOffset := max(resp.CurrentOffset, b.cursor.Offset())
+		if err := writePTYReplayBoundary(b.writer, boundaryOffset, resp.ShellGeneration, control); err != nil {
+			_ = peer.Close()
+			return nil, err
 		}
 		route = s.peerRoute(b.peerID, peer, resp)
 		if err := writePTYRoute(b.writer, route); err != nil {
@@ -154,6 +204,7 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 
 func (s *Service) runPeerPTYLeg(b *peerPTYBridge, peer io.ReadWriteCloser, response proto.StreamOpenResponse) (*int, error) {
 	leg := &peerPTYLeg{stream: peer, response: response, writer: frame.NewWriter(peer)}
+	leg.shellGen.Store(response.ShellGeneration)
 	b.setLeg(leg)
 	var upgrade <-chan struct{}
 	if s.hooks.WatchPeerStreamUpgrade != nil {
@@ -163,32 +214,31 @@ func (s *Service) runPeerPTYLeg(b *peerPTYBridge, peer io.ReadWriteCloser, respo
 			defer unsubscribe()
 		}
 	}
-	stopWatch := watchPeerPTYUpgrade(peer, upgrade)
+	var upgraded atomic.Bool
+	stopWatch := watchPeerPTYUpgrade(peer, upgrade, &upgraded)
 	cancelDone := make(chan struct{})
 	stopCancel := context.AfterFunc(b.ctx, func() {
 		defer close(cancelDone)
 		if b.st.adminClosed() {
-			writePeerPTYClose(leg.writer, peer)
+			writePeerPTYClose(leg.writer, peer, b.adminCloseRequestID())
 		}
 		interruptPeerPTYRead(peer)
 	})
 	code, err := relayPeerPTYOutput(b.writer, peer, func(kind byte, payload []byte) {
+		if kind == proto.PTYFrameControl {
+			b.observePeerControl(leg, payload)
+		}
+	}, func(kind byte, payload []byte) {
 		b.cursor.Observe(kind, payload)
-		switch kind {
-		case proto.PTYFrameData:
+		if kind == proto.PTYFrameData {
 			b.st.output()
-		case proto.PTYFrameControl:
-			var control proto.PTYControlPayload
-			if json.Unmarshal(payload, &control) == nil && control.Type == proto.PTYControlDenied {
-				leg.closeRequested.Store(false)
-			}
 		}
 	}, b.cancel)
 	stopWatch()
 	if !stopCancel() {
 		<-cancelDone
 	} else if b.st.adminClosed() {
-		writePeerPTYClose(leg.writer, peer)
+		writePeerPTYClose(leg.writer, peer, b.adminCloseRequestID())
 	}
 
 	b.setLeg(nil)
@@ -199,9 +249,9 @@ func (s *Service) runPeerPTYLeg(b *peerPTYBridge, peer io.ReadWriteCloser, respo
 	if errors.Is(err, frame.ErrPayloadTooLarge) {
 		return nil, invalidRequest(err.Error())
 	}
-	if leg.closeRequested.Load() {
-		b.terminal.Store(true)
-	}
+	// Bare EOF without PTYFrameExit never proves the host terminated the process;
+	// let the bridge reattach so an unconfirmed closeDenied can be redelivered or
+	// sessionNotFound can surface as an explicit error.
 	return code, err
 }
 
@@ -210,8 +260,34 @@ func (b *peerPTYBridge) openRequest(resume bool) proto.StreamOpenRequest {
 	size := b.size.Load()
 	req.Cols, req.Rows = uint16(size>>16), uint16(size)
 	req.AttachMode = proto.PTYAttachCreate
+	req.ControlLease = ""
 	if resume {
-		req.AttachMode = proto.PTYAttachAttach
+		b.mu.Lock()
+		opened := b.initialShellGen > 0
+		initialIntent := b.initialAttachIntent
+		role := b.role
+		lease := b.controlLease
+		ackedGen := b.ackedShellGen
+		b.mu.Unlock()
+
+		// Enforce Clause 5 across both new-bridge resume and same-bridge leg switch:
+		// use observe whenever observer, unknown role, or no host-issued controlLease.
+		if !opened {
+			if initialIntent == conn.PTYAttachIntentAuto && lease != "" {
+				req.AttachMode = proto.PTYAttachAttach
+				req.ControlLease = lease
+			} else {
+				req.AttachMode = proto.PTYAttachObserve
+			}
+		} else {
+			if role == proto.PTYRoleController && lease != "" {
+				req.AttachMode = proto.PTYAttachAttach
+				req.ControlLease = lease
+			} else {
+				req.AttachMode = proto.PTYAttachObserve
+			}
+			req.AckedShellGeneration = ackedGen
+		}
 		req.Labels, req.Name = nil, ""
 	}
 	req.ResumeOffset = b.cursor.Offset()
@@ -230,13 +306,21 @@ func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.Stre
 		peer.Close()
 		return nil, resp, invalidRequest("missing peer PTY shellGeneration")
 	}
+	if _, err := controlStateFromOpenResponse(resp); err != nil {
+		_ = peer.Close()
+		return nil, resp, err
+	}
+	if resp.AccessScope != "" && !resp.AccessScope.Valid() {
+		_ = peer.Close()
+		return nil, resp, invalidRequest("invalid peer PTY accessScope")
+	}
 	if resp.Resumed != (req.AttachMode != proto.PTYAttachCreate) {
 		_ = peer.Close()
 		return nil, resp, conn.APIError{Code: conn.ErrCodeInternal, Stage: conn.StageChannel, Message: "unexpected peer PTY attachment response"}
 	}
 	if req.ResumeOffset > resp.CurrentOffset {
 		if !resp.Resumed {
-			writePeerPTYClose(frame.NewWriter(peer), peer)
+			writePeerPTYClose(frame.NewWriter(peer), peer, "netd-abort-"+req.ClientInstanceID)
 		}
 		_ = peer.Close()
 		return nil, resp, conn.APIError{Code: conn.ErrCodeSessionNotFound, Stage: conn.StageChannel, Message: "peer PTY output is no longer available at the requested offset"}
@@ -300,102 +384,24 @@ func (s *Service) tryResumePeerPTY(ctx context.Context, b *peerPTYBridge) (io.Re
 	return nil, proto.StreamOpenResponse{}, ctx.Err()
 }
 
-func (b *peerPTYBridge) setLeg(leg *peerPTYLeg) {
-	b.mu.Lock()
-	b.leg = leg
-	b.mu.Unlock()
-	select {
-	case b.changed <- struct{}{}:
-	default:
+func (b *peerPTYBridge) adminCloseRequestID() string {
+	id := "admin-" + b.req.ClientInstanceID
+	if len(id) > proto.MaxPTYCloseRequestIDBytes {
+		id = id[:proto.MaxPTYCloseRequestIDBytes]
 	}
+	return id
 }
 
-func (b *peerPTYBridge) acquireLeg() *peerPTYLeg {
-	for b.ctx.Err() == nil {
-		if leg := b.tryAcquireLeg(); leg != nil {
-			return leg
-		}
-		select {
-		case <-b.ctx.Done():
-			return nil
-		case <-b.changed:
-		}
-	}
-	return nil
-}
-
-func (b *peerPTYBridge) tryAcquireLeg() *peerPTYLeg {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.leg != nil {
-		b.leg.writes.Add(1)
-	}
-	return b.leg
-}
-
-func (b *peerPTYBridge) readInput(done chan<- struct{}) {
-	defer close(done)
-	err := readPeerPTYInput(b.st.wire, b.sendInput)
-	if err != nil {
-		b.cancel(err)
-	}
-}
-
-func (b *peerPTYBridge) sendInput(kind byte, payload []byte) (bool, error) {
-	if kind == proto.PTYFrameDetach {
-		if leg := b.tryAcquireLeg(); leg != nil {
-			defer leg.writes.Done()
-			err := writePeerPTYDetach(leg)
-			if errors.Is(err, ErrPeerPTYInputStopped) {
-				// Drain the output for a final denial. A normal FIN still
-				// completes this detach without opening another leg.
-				b.terminal.Store(true)
-				return false, nil
-			}
-			if err != nil && !conn.ShouldRetry(err) {
-				b.cancel(err)
-				return false, err
-			}
-		}
-		b.terminal.Store(true)
-		b.cancel(nil)
-		return false, nil
-	}
-	if kind == proto.PTYFrameResize {
-		var size proto.PTYResizePayload
-		if json.Unmarshal(payload, &size) == nil && size.Cols > 0 && size.Rows > 0 {
-			b.size.Store(uint32(size.Cols)<<16 | uint32(size.Rows))
-		}
-	}
-	leg := b.acquireLeg()
-	if leg == nil {
-		return false, nil
-	}
-	defer leg.writes.Done()
-	if kind == proto.PTYFrameClose {
-		leg.closeRequested.Store(true)
-	}
-	if err := leg.writer.WriteFrame(kind, payload); err != nil {
-		if kind == proto.PTYFrameClose {
-			leg.closeRequested.Store(false)
-		}
-		if errors.Is(err, ErrPeerPTYInputStopped) {
-			return false, nil
-		}
-		if !conn.ShouldRetry(err) {
-			b.cancel(err)
-			return false, err
-		}
-		interruptPeerPTYRead(leg.stream)
-		return true, nil // The write outcome is unknown, so never replay stdin across legs.
-	}
-
-	return true, nil
-}
-
-func writePeerPTYClose(fw *frame.Writer, peer io.Writer) {
+func writePeerPTYClose(fw *frame.Writer, peer io.Writer, requestID string) {
 	setPTYWriteDeadline(peer, time.Now().Add(peerPTYMigrationDrain))
-	_ = fw.WriteClose()
+	if !proto.ValidPTYCloseRequestID(requestID) {
+		if len(requestID) > proto.MaxPTYCloseRequestIDBytes {
+			requestID = requestID[:proto.MaxPTYCloseRequestIDBytes]
+		} else {
+			requestID = "netd-admin-close"
+		}
+	}
+	_ = fw.WriteCloseRequest(requestID)
 }
 
 func peerPTYContextError(ctx context.Context) error {

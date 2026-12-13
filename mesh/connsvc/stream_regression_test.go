@@ -24,6 +24,7 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 			if req.ResumeOffset == 500 {
 				return first, proto.StreamOpenResponse{
 					OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay, Resumed: true, BaseOffset: 500, CurrentOffset: 510,
+					Role: proto.PTYRoleController, WriteMode: proto.PTYWriteModeExclusive, ControlLease: "lease-reg",
 				}, nil
 			}
 			return nil, proto.StreamOpenResponse{}, sessionNotFound()
@@ -32,7 +33,9 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 	ticket := requestAuxiliaryTicket(t, s, conn.TicketRequest{
 		Kind:   conn.StreamKindPTY,
 		Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
-		PTY:    &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{PTYSessionID: "retained-pty", ResumeOffset: 500}},
+		PTY: &conn.PTYTicketOptions{Resume: &conn.PTYResumeOptions{
+			PTYSessionID: "retained-pty", ResumeOffset: 500, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: "lease-reg",
+		}},
 	})
 	client := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
 	start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, client)

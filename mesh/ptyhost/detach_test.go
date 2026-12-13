@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -63,13 +64,18 @@ func TestPTYFrameDetachVsClose(t *testing.T) {
 		t.Fatalf("expected no surprise resize after controller detach, got %+v", fake.ResizeCalls)
 	}
 
-	// 2. Observer PTYFrameClose(4) MUST be denied!
-	if err := iosCli.fw.WriteClose(); err != nil {
-		t.Fatalf("ios WriteClose: %v", err)
+	// 2. Observer PTYFrameClose(4) MUST be denied via closeDenied!
+	if err := iosCli.fw.WriteCloseRequest("req-ios-obs"); err != nil {
+		t.Fatalf("ios WriteCloseRequest: %v", err)
 	}
-	_ = iosCli.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool {
-		return c.Type == proto.PTYControlDenied
-	})
+	ft, payload := iosCli.readFrameBounded(t, 2*time.Second)
+	if ft != proto.PTYFrameControl {
+		t.Fatalf("expected closeDenied control frame, got ft=%d payload=%q", ft, payload)
+	}
+	var closeDenied proto.PTYCloseDeniedPayload
+	if err := json.Unmarshal(payload, &closeDenied); err != nil || closeDenied.RequestID != "req-ios-obs" {
+		t.Fatalf("unexpected closeDenied frame %q: err=%v", payload, err)
+	}
 	if mgr.ActiveCount() != 1 {
 		t.Fatalf("observer PTYFrameClose terminated session! active=%d", mgr.ActiveCount())
 	}
@@ -87,16 +93,30 @@ func TestPTYFrameDetachVsClose(t *testing.T) {
 		t.Fatal("last detach killed the session")
 	}
 
-	// 4. Reattach and explicitly close the existing session.
-	c2 := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{ClientInstanceID: "m1", Cols: 100, Rows: 30}, true)
+	// 4. Reattach with valid controlLease and explicitly close the existing session:
+	//    host must send PTYFrameExit to attached clients before closing their streams.
+	c2 := attachTestClient(t, ctx, sess, mac, proto.StreamOpenRequest{
+		ClientInstanceID: "m1", Cols: 100, Rows: 30, ControlLease: macCli.resp.ControlLease,
+	}, true)
 	defer c2.conn.Close()
+	if c2.resp.Role != proto.PTYRoleController {
+		t.Fatalf("expected c2 to restore controller with valid lease, got %q", c2.resp.Role)
+	}
 	obs2 := attachTestClient(t, ctx, sess, ios, proto.StreamOpenRequest{ClientInstanceID: "i1", AttachMode: proto.PTYAttachObserve}, true)
 	defer obs2.conn.Close()
-	if err := c2.fw.WriteClose(); err != nil {
+	_ = c2.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool { return c.Type == proto.PTYControlPresenceUpdate })
+	_ = obs2.readControlMatching(t, 2*time.Second, func(c proto.PTYControlPayload) bool { return c.Type == proto.PTYControlPresenceUpdate })
+	if err := c2.fw.WriteCloseRequest("req-mac-close"); err != nil {
 		t.Fatal(err)
 	}
-	<-c2.done
-	<-obs2.done
+	if ft, _ := c2.readFrameBounded(t, 2*time.Second); ft != proto.PTYFrameExit {
+		t.Fatalf("expected PTYFrameExit on c2 before stream close, got ft=%d", ft)
+	}
+	if ft, _ := obs2.readFrameBounded(t, 2*time.Second); ft != proto.PTYFrameExit {
+		t.Fatalf("expected PTYFrameExit on obs2 before stream close, got ft=%d", ft)
+	}
+	waitSignal(t, c2.done, "c2 done after PTYFrameExit")
+	waitSignal(t, obs2.done, "obs2 done after PTYFrameExit")
 	if mgr.ActiveCount() != 0 {
 		t.Fatal("controller close retained session")
 	}

@@ -55,7 +55,7 @@ func TestMultiAttachSameAccountConcurrentAndLiveFanout(t *testing.T) {
 	}, false)
 	defer macCli.conn.Close()
 
-	if macCli.resp.Role != proto.PTYRoleController || macCli.resp.WriteMode != proto.PTYWriteModeExclusive {
+	if macCli.resp.Role != proto.PTYRoleController || macCli.resp.WriteMode != proto.PTYWriteModeExclusive || macCli.resp.ControlLease == "" {
 		t.Fatalf("unexpected mac openResp: %+v", macCli.resp)
 	}
 
@@ -80,7 +80,7 @@ func TestMultiAttachSameAccountConcurrentAndLiveFanout(t *testing.T) {
 	}, true)
 	defer iphoneCli.conn.Close()
 
-	if iphoneCli.resp.Role != proto.PTYRoleObserver || iphoneCli.resp.ControllerDeviceName != "MacBook Pro" {
+	if iphoneCli.resp.Role != proto.PTYRoleObserver || iphoneCli.resp.ControllerDeviceName != "MacBook Pro" || iphoneCli.resp.ControlLease != "" {
 		t.Fatalf("unexpected iphone openResp: %+v", iphoneCli.resp)
 	}
 
@@ -122,7 +122,7 @@ func TestMultiAttachSameAccountConcurrentAndLiveFanout(t *testing.T) {
 		return fake.Written.String() == "echo hi\n"
 	})
 
-	// Hot-migration: matching (node-mac, inst-mac-1) replaces ONLY old Mac leg, preserving controller role and iPhone.
+	// Hot-migration: matching (node-mac, inst-mac-1) + valid controlLease replaces ONLY old Mac leg, preserving controller role and iPhone.
 	macCli2 := attachTestClient(t, ctx, sess, macCaller, proto.StreamOpenRequest{
 		Kind:             proto.StreamPeerPTY,
 		SessionID:        "sess-fanout",
@@ -131,6 +131,7 @@ func TestMultiAttachSameAccountConcurrentAndLiveFanout(t *testing.T) {
 		ResumeOffset:     uint64(len("LIVE_FANOUT_BOTH_OK\r\n")),
 		ClientInstanceID: "inst-mac-1",
 		DeviceName:       "MacBook Pro",
+		ControlLease:     macCli.resp.ControlLease,
 	}, true)
 	defer macCli2.conn.Close()
 
@@ -276,9 +277,9 @@ func TestMultiAttachHotMigrationEmptyNodeID(t *testing.T) {
 	if g1.resp.Role != proto.PTYRoleController {
 		t.Fatalf("expected g1 controller, got %q", g1.resp.Role)
 	}
-	// Direct leg arrives BEFORE old Relay leg closes: must replace g1 and keep controller role!
+	// Direct leg arrives BEFORE old Relay leg closes: must replace g1 and keep controller role with valid controlLease!
 	g2 := attachTestClient(t, ctx, sess, guest, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "grant-mig", Cols: 80, Rows: 24, ClientInstanceID: "mcli-abc",
+		Kind: proto.StreamPeerPTY, SessionID: "grant-mig", Cols: 80, Rows: 24, ClientInstanceID: "mcli-abc", ControlLease: g1.resp.ControlLease,
 	}, true)
 	defer g2.conn.Close()
 	if g2.resp.Role != proto.PTYRoleController {

@@ -189,7 +189,11 @@ func (s *Service) openPeerControl(ctx context.Context, node string, req proto.St
 	}
 	required := []string{"pty.sessions"}
 	if req.Kind == proto.StreamPeerPTY {
-		required = []string{"pty.hosted", "pty.shellGeneration", "pty.inputDropped", "pty.replayFrom"}
+		required = []string{
+			"pty.hosted", "pty.shellGeneration", "pty.inputDropped",
+			"pty.replayFrom", "pty.replayUntil", "pty.outputGeneration",
+			"pty.resumeIntent", "pty.closeRequest",
+		}
 	}
 	var missing []string
 	for _, cap := range required {

@@ -20,6 +20,7 @@ type sshPTYLeg struct {
 	input          io.WriteCloser
 	stdout, stderr io.Reader
 	size           uint32
+	gen            uint64
 }
 
 func openSSHPTYLeg(ctx context.Context, pc *sshcore.PooledClient, opts conn.PTYTicketOptions) (_ *sshPTYLeg, retErr error) {
@@ -89,14 +90,51 @@ func ptyOptions(req *conn.PTYTicketOptions) conn.PTYTicketOptions {
 	return opts
 }
 
-func writePTYStart(fw *frame.Writer, sessionID string, resumed bool, replayFrom, shellGeneration uint64, route proto.RouteInfo) error {
+func controlStateFromOpenResponse(resp proto.StreamOpenResponse) (proto.PTYControlState, error) {
+	state := proto.PTYControlState{
+		Role:                 resp.Role,
+		WriteMode:            resp.WriteMode,
+		ControllerDeviceName: resp.ControllerDeviceName,
+		ControlLease:         resp.ControlLease,
+	}
+	if !state.Valid() {
+		return proto.PTYControlState{}, invalidRequest("missing or invalid PTY control state")
+	}
+	return state, nil
+}
+
+func writePTYStart(
+	fw *frame.Writer,
+	sessionID string,
+	resumed bool,
+	replayFrom, replayUntil, shellGeneration uint64,
+	control proto.PTYControlState,
+	accessScope proto.PTYAccessScope,
+	route proto.RouteInfo,
+) error {
 	err := fw.WriteControlJSON(conn.PTYSessionControlMessage{
-		Type: conn.PTYControlTypeSession, PTYSessionID: sessionID, Resumed: resumed, ReplayFrom: replayFrom, ShellGeneration: shellGeneration,
+		Type:            conn.PTYControlTypeSession,
+		PTYSessionID:    sessionID,
+		Resumed:         resumed,
+		ReplayFrom:      replayFrom,
+		ReplayUntil:     replayUntil,
+		ShellGeneration: shellGeneration,
+		Control:         control,
+		AccessScope:     accessScope,
 	})
 	if err != nil {
 		return err
 	}
 	return writePTYRoute(fw, route)
+}
+
+func writePTYReplayBoundary(fw *frame.Writer, currentOffset, shellGeneration uint64, control proto.PTYControlState) error {
+	return fw.WriteControlJSON(conn.PTYReplayBoundaryControlMessage{
+		Type:            conn.PTYControlTypeReplayBoundary,
+		CurrentOffset:   currentOffset,
+		ShellGeneration: shellGeneration,
+		Control:         control,
+	})
 }
 
 func writePTYRoute(fw *frame.Writer, route proto.RouteInfo) error {

@@ -95,7 +95,7 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 
 	// 3. Owner detaches -> controllerID clears to 0 without auto-promoting any observer.
 	_ = ownerCli.fw.WriteDetach()
-	<-ownerCli.done
+	waitSignal(t, ownerCli.done, "owner detach")
 	info, ok := sess.SnapshotInfo()
 	if !ok || info.ControllerID != 0 {
 		t.Fatalf("expected controllerID=0 after owner detach, got ok=%v info=%+v", ok, info)
@@ -105,11 +105,10 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 	win2Migrated := attachTestClient(t, ctx, sess, win2, proto.StreamOpenRequest{
 		Kind: proto.StreamPeerPTY, SessionID: "sec-inv", Cols: 80, Rows: 24, ClientInstanceID: "inst-win2",
 	}, true)
-	defer win2Migrated.conn.Close()
 	if win2Migrated.resp.Role != proto.PTYRoleObserver {
 		t.Fatalf("SECURITY VIOLATION: migrating observer auto-promoted to %q when controllerID==0", win2Migrated.resp.Role)
 	}
-	<-win2Cli.done
+	waitSignal(t, win2Cli.done, "replaced win2 leg exit")
 
 	// 5. Explicit PTYAttachObserve joining uncontrolled session MUST remain observer.
 	obsCli := attachTestClient(t, ctx, sess, explicitObs, proto.StreamOpenRequest{
@@ -134,5 +133,73 @@ func TestPTYObserverSecurityInvariantNeverAutoPromoted(t *testing.T) {
 	if written != "" {
 		t.Fatalf("expected observer write dropped, got %q", written)
 	}
+}
 
+func TestPTYObserverReattachAfterControllerLeavesAndOldLegRemoved(t *testing.T) {
+	mgr, mu, handles, _ := newStubPTYManager(4096)
+	t.Cleanup(mgr.CloseAll)
+
+	owner := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "u-obs", NodeID: "mac", ClientInstanceID: "ctrl-1", DeviceName: "Mac"}
+	obs := Caller{Pub: testkit.MustGenTestPubKey(t), UserID: "u-obs", NodeID: "ios", ClientInstanceID: "obs-1", DeviceName: "iPhone"}
+
+	sess, _, err := mgr.GetOrCreate("obs-reattach", owner, CreateOptions{Cols: 120, Rows: 40})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+
+	ctrlCli := attachTestClient(t, ctx, sess, owner, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "obs-reattach", Cols: 120, Rows: 40, ClientInstanceID: "ctrl-1",
+	}, false)
+	obsCli := attachTestClient(t, ctx, sess, obs, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "obs-reattach", Cols: 80, Rows: 24, ClientInstanceID: "obs-1", AttachMode: proto.PTYAttachAttach,
+	}, true)
+	if obsCli.resp.Role != proto.PTYRoleObserver {
+		t.Fatalf("initial obs role = %q, want observer", obsCli.resp.Role)
+	}
+
+	// Controller leaves, then old observer leg disconnects and is completely removed.
+	if err := ctrlCli.fw.WriteDetach(); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, ctrlCli.done, "controller detach")
+	_ = obsCli.conn.Close()
+	waitSignal(t, obsCli.done, "old observer leg removal")
+
+	info, ok := sess.SnapshotInfo()
+	if !ok || info.ControllerID != 0 || info.AttachmentCount != 0 {
+		t.Fatalf("expected empty uncontrolled session before reattach, got ok=%v info=%+v", ok, info)
+	}
+
+	// Observer reattaches with explicit observe intent after prevLeg is completely gone: MUST stay observer.
+	obsReattached := attachTestClient(t, ctx, sess, obs, proto.StreamOpenRequest{
+		Kind: proto.StreamPeerPTY, SessionID: "obs-reattach", Cols: 80, Rows: 24,
+		ClientInstanceID: "obs-1", AttachMode: proto.PTYAttachObserve,
+	}, true)
+	if obsReattached.resp.Role != proto.PTYRoleObserver {
+		t.Fatalf("reattached observer auto-promoted to %q", obsReattached.resp.Role)
+	}
+	info, ok = sess.SnapshotInfo()
+	if !ok || info.ControllerID != 0 || info.AttachmentCount != 1 {
+		t.Fatalf("post-reattach session info = ok=%v %+v", ok, info)
+	}
+	if err := obsReattached.fw.WriteData([]byte("must-block")); err != nil {
+		t.Fatal(err)
+	}
+	denied := obsReattached.readControlMatching(t, defaultTestTimeout, func(c proto.PTYControlPayload) bool {
+		return c.Type == proto.PTYControlDenied
+	})
+	if denied.YourRole != proto.PTYRoleObserver || denied.ControllerID != 0 {
+		t.Fatalf("unexpected observer write denial: %+v", denied)
+	}
+	mu.Lock()
+	fake := (*handles)[0]
+	mu.Unlock()
+	fake.Mu.Lock()
+	written := fake.Written.String()
+	fake.Mu.Unlock()
+	if written != "" {
+		t.Fatalf("observer write leaked into PTY: %q", written)
+	}
 }

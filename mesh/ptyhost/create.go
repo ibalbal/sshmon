@@ -159,7 +159,7 @@ func liveCreateResult(existing *Session, sessionID, attachMode string) (*Session
 func (s *Session) isClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.closed
+	return s.closed || s.closing
 }
 
 // reuseForCreate resolves sessionID against live sessions before anything is launched.
@@ -227,24 +227,26 @@ func (m *Host) newSession(
 		shareScope = proto.PTYShareScopeAccount
 	}
 	return &Session{
-		id:           sessionID,
-		ownerUserID:  caller.UserID,
-		shareScope:   shareScope,
-		grantID:      caller.GrantID,
-		shareID:      caller.ShareID,
-		cwd:          spec.Cwd,
-		command:      spec.Command,
-		args:         append([]string(nil), spec.Args...),
-		labels:       labels,
-		createdAt:    now,
-		manager:      m,
-		pty:          ptyH,
-		ringCap:      ringCap,
-		ring:         make([]byte, ringCap),
-		attachments:  make(map[uint64]*ptyAttachment),
-		writeMode:    writeMode,
-		cols:         cols,
-		rows:         rows,
-		readLoopDone: make(chan struct{}),
+		id:              sessionID,
+		ownerUserID:     caller.UserID,
+		shareScope:      shareScope,
+		grantID:         caller.GrantID,
+		shareID:         caller.ShareID,
+		cwd:             spec.Cwd,
+		command:         spec.Command,
+		args:            append([]string(nil), spec.Args...),
+		labels:          labels,
+		createdAt:       now,
+		manager:         m,
+		closeVerdictTTL: m.closeVerdictTTL,
+		exitedTTL:       m.exitedTTL,
+		pty:             ptyH,
+		ringCap:         ringCap,
+		ring:            make([]byte, ringCap),
+		attachments:     make(map[uint64]*ptyAttachment),
+		writeMode:       writeMode,
+		cols:            cols,
+		rows:            rows,
+		readLoopDone:    make(chan struct{}),
 	}
 }

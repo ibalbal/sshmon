@@ -34,12 +34,13 @@ func receivePTY[T any](t *testing.T, ch <-chan T) T {
 	panic("unreachable")
 }
 
-func detachSSHFixture(t *testing.T, s *Service, target conn.Target) (string, conn.TicketResponse, *sshcore.PooledClient) {
+func detachSSHFixture(t *testing.T, s *Service, target conn.Target) (string, conn.TicketResponse, *sshcore.PooledClient, string) {
 	t.Helper()
 	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})
 	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
 	start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
 	checkSSHPTYRoute(t, wire)
+	checkPTYOutputGen(t, wire, 1, 0)
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 		t.Fatal(got)
 	}
@@ -52,33 +53,41 @@ func detachSSHFixture(t *testing.T, s *Service, target conn.Target) (string, con
 	if pc == nil || s.sshHost.Lookup(start.PTYSessionID) == nil {
 		t.Fatal("missing SSH shell after detach")
 	}
-	return start.PTYSessionID, issued, pc
+	return start.PTYSessionID, issued, pc, start.Control.ControlLease
 }
 
-func resumeSSHFixture(t *testing.T, s *Service, target conn.Target, id string) (net.Conn, string) {
+func resumeSSHFixture(t *testing.T, s *Service, target conn.Target, id, lease string) (net.Conn, string, string) {
 	t.Helper()
 	offset := uint64(len(ptyGreeting))
+	intent := conn.PTYAttachIntentObserve
+	if lease != "" {
+		intent = conn.PTYAttachIntentAuto
+	}
 	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target,
-		PTY: &conn.PTYTicketOptions{Cols: 100, Rows: 32, Resume: &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: offset}}})
+		PTY: &conn.PTYTicketOptions{Cols: 100, Rows: 32, Resume: &conn.PTYResumeOptions{
+			PTYSessionID: id, ResumeOffset: offset, AttachIntent: intent, ControlLease: lease,
+		}}})
 	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
 	start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
-	if !start.Resumed || start.PTYSessionID != id || start.ReplayFrom != offset {
+	if !start.Resumed || start.PTYSessionID != id || start.ReplayFrom != offset || start.ReplayUntil < offset ||
+		!start.Control.Valid() || start.AccessScope != proto.PTYAccessScopeOwner {
 		t.Fatalf("session = %+v", start)
 	}
 	checkSSHPTYRoute(t, wire)
-	return wire, issued.SessionID
+	return wire, issued.SessionID, start.Control.ControlLease
 }
 
 func TestSSHCoreHostedReplayRefreshAndClose(t *testing.T) {
 	fixture := newPTYSSHFixture(t, "", nil)
 	s, target := newPTYStreamService(t, func() *ptySSHFixture { return fixture })
 	trustPTYFixture(t, s, target, fixture)
-	id, _, _ := detachSSHFixture(t, s, target)
+	id, _, _, lease := detachSSHFixture(t, s, target)
 	shell := receivePTY(t, fixture.shells)
 	if _, err := io.WriteString(shell, "detached\n"); err != nil {
 		t.Fatal(err)
 	}
-	wire, _ := resumeSSHFixture(t, s, target, id)
+	wire, _, lease := resumeSSHFixture(t, s, target, id, lease)
+	checkPTYOutputGen(t, wire, 1, uint64(len(ptyGreeting)))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "detached\n" {
 		t.Fatalf("replay = %q", got)
 	}
@@ -99,17 +108,20 @@ func TestSSHCoreHostedReplayRefreshAndClose(t *testing.T) {
 	}
 	readPTYError(t, wire, conn.ErrCodeCancelled)
 	assertHostedEOF(t, wire)
-	wire, _ = resumeSSHFixture(t, s, target, id)
+	wire, _, _ = resumeSSHFixture(t, s, target, id, lease)
+	checkPTYOutputGen(t, wire, 1, uint64(len(ptyGreeting)))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != "detached\nlive" {
 		t.Fatalf("second replay = %q", got)
 	}
 	if got := receivePTY(t, fixture.resizes); got != [2]uint32{100, 32} {
 		t.Fatalf("unchanged-size refresh: %v", got)
 	}
-	if err := frame.NewWriter(wire).WriteClose(); err != nil {
+	if err := frame.NewWriter(wire).WriteCloseRequest("req-ssh-restore"); err != nil {
 		t.Fatal(err)
 	}
-	readPTYError(t, wire, conn.ErrCodeCancelled)
+	if got := readPTYError(t, wire, conn.ErrCodeInternal); got.Message != (&ssh.ExitMissingError{}).Error() {
+		t.Fatalf("missing exit-status: %+v", got)
+	}
 	assertHostedEOF(t, wire)
 	receivePTY(t, fixture.closed)
 	assertHosted := s.sshHost.Lookup(id)
@@ -122,7 +134,7 @@ func TestSSHCoreExitWhileDetachedReplaysFinalBytesAndStatus(t *testing.T) {
 	f := newPTYSSHFixture(t, "", nil)
 	s, target := newPTYStreamService(t, func() *ptySSHFixture { return f })
 	trustPTYFixture(t, s, target, f)
-	id, _, _ := detachSSHFixture(t, s, target)
+	id, _, _, lease := detachSSHFixture(t, s, target)
 	hosted := s.sshHost.Lookup(id)
 	shell := receivePTY(t, f.shells)
 	const tail = "final output\n"
@@ -145,7 +157,8 @@ func TestSSHCoreExitWhileDetachedReplaysFinalBytesAndStatus(t *testing.T) {
 	if !ok || !info.Exited || info.ExitCode != code || info.CurrentOffset != uint64(len(ptyGreeting)+len(tail)) {
 		t.Fatalf("exit history = %+v", info)
 	}
-	wire, _ := resumeSSHFixture(t, s, target, id)
+	wire, _, _ := resumeSSHFixture(t, s, target, id, lease)
+	checkPTYOutputGen(t, wire, 1, uint64(len(ptyGreeting)))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != tail {
 		t.Fatalf("last bytes = %q", got)
 	}
@@ -165,7 +178,7 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 			next.Store(fixture)
 			s, target := newPTYStreamService(t, next.Load)
 			trustPTYFixture(t, s, target, fixture)
-			id, first, pc := detachSSHFixture(t, s, target)
+			id, first, pc, lease := detachSSHFixture(t, s, target)
 			if interactive {
 				replacement := newPTYSSHFixture(t, "test-secret", nil)
 				trustPTYFixture(t, s, target, replacement)
@@ -197,7 +210,7 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 			} else {
 				check(conn.SessionStateConnected)
 			}
-			wire, sid := resumeSSHFixture(t, s, target, id)
+			wire, sid, _ := resumeSSHFixture(t, s, target, id, lease)
 			waitStreamState(t, events, sid, conn.SessionStateConnecting)
 			if interactive {
 				state := waitStreamState(t, events, sid, conn.SessionStateReconnecting)
@@ -233,6 +246,7 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 				checkSSHPTYRoute(t, wire)
 			}
 			waitStreamState(t, events, sid, conn.SessionStateConnected)
+			checkPTYOutputGen(t, wire, 2, uint64(len(ptyGreeting)))
 			if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 				t.Fatalf("replacement data = %q", got)
 			}
@@ -240,9 +254,11 @@ func TestSSHCoreReconnectWhileDetached(t *testing.T) {
 			if !ok || info.CurrentOffset != uint64(2*len(ptyGreeting)) {
 				t.Fatalf("non-contiguous output %+v", info)
 			}
-			if err := frame.NewWriter(wire).WriteClose(); err != nil {
+			if err := frame.NewWriter(wire).WriteCloseRequest("req-reconnect-close"); err != nil {
 				t.Fatal(err)
 			}
+			readPTYError(t, wire, conn.ErrCodeInternal)
+			assertHostedEOF(t, wire)
 		})
 	}
 }
@@ -255,7 +271,7 @@ func TestPTYTicketLabelLimits(t *testing.T) {
 		if err := normalizeTicket(&req); err == nil || conn.ToAPIError(err, "").Code != conn.ErrCodeInvalidRequest {
 			t.Fatalf("label error = %v", err)
 		}
-		opts.Resume = &conn.PTYResumeOptions{PTYSessionID: "existing"}
+		opts.Resume = &conn.PTYResumeOptions{PTYSessionID: "existing", AttachIntent: conn.PTYAttachIntentObserve}
 		if err := normalizeTicket(&req); err != nil {
 			t.Fatalf("labels on resume: %v", err)
 		}
@@ -268,12 +284,18 @@ func TestPeerPTYClampsReplayFrom(t *testing.T) {
 		if req.ResumeOffset != 2 || req.Name != "" || req.Labels != nil {
 			return nil, proto.StreamOpenResponse{}, invalidRequest("unexpected resume options")
 		}
-		return peer, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, Resumed: true, BaseOffset: 11, CurrentOffset: 15, RouteKind: proto.RouteMeshDirect}, nil
+		return peer, proto.StreamOpenResponse{
+			OK: true, ShellGeneration: 1, Resumed: true, BaseOffset: 11, CurrentOffset: 15,
+			RouteKind: proto.RouteMeshDirect, Role: proto.PTYRoleController, WriteMode: proto.PTYWriteModeExclusive,
+			AccessScope: proto.PTYAccessScopeOwner,
+		}, nil
 	}})
 	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
-		PTY: &conn.PTYTicketOptions{Name: "ignored", Labels: map[string]string{"a": "b"}, Resume: &conn.PTYResumeOptions{PTYSessionID: "test", ResumeOffset: 2}}})
+		PTY: &conn.PTYTicketOptions{Name: "ignored", Labels: map[string]string{"a": "b"}, Resume: &conn.PTYResumeOptions{
+			PTYSessionID: "test", ResumeOffset: 2, AttachIntent: conn.PTYAttachIntentAuto, ControlLease: "lease-clamp",
+		}}})
 	wire := openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
-	if start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire); start.ReplayFrom != 11 {
+	if start := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire); start.ReplayFrom != 11 || start.ReplayUntil != 15 || start.AccessScope != proto.PTYAccessScopeOwner {
 		t.Fatal(start)
 	}
 	checkPeerPTYRoute(t, wire, proto.RouteMeshDirect)
@@ -309,13 +331,14 @@ func TestHostedPTYAdvertisesActualReplayAfterGap(t *testing.T) {
 	if code := host.Lookup(id).WaitExit(); code != 7 {
 		t.Fatalf("exit = %d", code)
 	}
-	ticket := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: 1})
+	ticket := requestHostedTicket(t, s, &conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: 1, AttachIntent: conn.PTYAttachIntentObserve})
 	wire = openTestStream(t, s, conn.StreamKindPTY, ticket.Ticket)
 	first := nextPeerPTYControl[conn.PTYSessionControlMessage](t, wire)
-	if !first.Resumed || first.ReplayFrom != uint64(len("discarded line\n")) {
+	if !first.Resumed || first.ReplayFrom != uint64(len("discarded line\n")) || first.ReplayUntil != uint64(len(output)) {
 		t.Fatalf("aligned start = %+v", first)
 	}
 	readHostedFrame(t, wire, proto.PTYFrameControl)
+	checkPTYOutputGen(t, wire, 1, first.ReplayFrom)
 	if replay := string(readHostedFrame(t, wire, proto.PTYFrameData)); replay != output[first.ReplayFrom:] {
 		t.Fatalf("replay = %q", replay)
 	}
@@ -381,7 +404,7 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 	backend.Store(first)
 	s, target := newPTYStreamService(t, backend.Load)
 	trustPTYFixture(t, s, target, first)
-	id, issued, pc := detachSSHFixture(t, s, target)
+	id, issued, pc, lease := detachSSHFixture(t, s, target)
 	states, stop := s.ptyLifecycle.States(issued.SessionID)
 	defer stop()
 	expect := func(want conn.SessionState) conn.StateEvent {
@@ -411,7 +434,8 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 	events := subscribeStreamEvents(t, s)
 	attach := func() (net.Conn, conn.Prompt) {
 		t.Helper()
-		wire, sid := resumeSSHFixture(t, s, target, id)
+		wire, sid, renewed := resumeSSHFixture(t, s, target, id, lease)
+		lease = renewed
 		expect(conn.SessionStateConnecting)
 		for {
 			ev := events.next(t)
@@ -442,10 +466,13 @@ func TestSSHCoreHostKeyPromptMovesToNextAttachment(t *testing.T) {
 		t.Fatalf("control = %+v", got)
 	}
 	checkSSHPTYRoute(t, wire)
+	checkPTYOutputGen(t, wire, 2, uint64(len(ptyGreeting)))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 		t.Fatalf("new shell greeting %q", got)
 	}
-	if err := frame.NewWriter(wire).WriteClose(); err != nil {
+	if err := frame.NewWriter(wire).WriteCloseRequest("req-hostkey-close"); err != nil {
 		t.Fatal(err)
 	}
+	readPTYError(t, wire, conn.ErrCodeInternal)
+	assertHostedEOF(t, wire)
 }

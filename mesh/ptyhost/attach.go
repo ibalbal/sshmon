@@ -21,6 +21,9 @@ var ErrSessionClosed = errors.New("pty session has been closed")
 // ErrResumeOffsetUnavailable indicates a requested offset beyond the output end.
 var ErrResumeOffsetUnavailable = errors.New("pty resume offset is outside available output")
 
+// ErrInvalidAckedShellGeneration indicates a reattach request claimed an invalid confirmed generation.
+var ErrInvalidAckedShellGeneration = errors.New("pty ackedShellGeneration is invalid for this session")
+
 // AttachmentHooks connects the shared PTY pump to its transport's handshake and
 // session lifecycle.
 type AttachmentHooks struct {
@@ -125,6 +128,8 @@ func (s *Session) AttachStream(
 		Role:                 open.role,
 		WriteMode:            open.writeMode,
 		ControllerDeviceName: open.ctrlDevice,
+		ControlLease:         open.controlLease,
+		AccessScope:          open.accessScope,
 		RingCapacityBytes:    open.ringCap,
 	}
 	if hooks.Open != nil {
@@ -159,10 +164,12 @@ type attachOpen struct {
 	currentOffset   uint64
 	shellGeneration uint64
 
-	role       string
-	writeMode  string
-	ctrlDevice string
-	ringCap    int
+	role         string
+	writeMode    string
+	ctrlDevice   string
+	controlLease string
+	accessScope  proto.PTYAccessScope
+	ringCap      int
 }
 
 // openAttachment prepares the caller identity, then under s.mu replaces the previous leg,
@@ -190,14 +197,19 @@ func (s *Session) openAttachment(
 	if resumed && caller.IsGuest {
 		s.UpdateShare(caller.ShareLabel, caller.shareDeadline())
 	}
-	now := time.Now()
+	now := s.now()
+	leaseOwner := callerIdentityKey(caller)
+	logicalKey := logicalAttachKeyFor(caller, clientInstID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.closing {
 		return attachOpen{}, ErrSessionClosed
 	}
 	if resumed && exactResumeOffset && req.ResumeOffset > s.totalBytes {
 		return attachOpen{}, ErrResumeOffsetUnavailable
+	}
+	if req.AckedShellGeneration > 0 && (!resumed || req.AckedShellGeneration > s.shellGeneration) {
+		return attachOpen{}, ErrInvalidAckedShellGeneration
 	}
 	if s.attachments == nil {
 		s.attachments = make(map[uint64]*ptyAttachment)
@@ -205,29 +217,50 @@ func (s *Session) openAttachment(
 	if s.writeMode == "" {
 		s.writeMode = proto.PTYWriteModeExclusive
 	}
+	s.pruneCloseStatesLocked(now)
 
 	prevLeg := s.takeReplacedLegLocked(nodeID, clientInstID, pubCopy)
 	s.attachSeq++
 	gen := s.attachSeq
-	role, demotedPrev := s.assignRoleLocked(attachMode, prevLeg, gen)
+	role, controlLease, demotedPrev := s.assignRoleLocked(attachMode, resumed, caller, leaseOwner, req.ControlLease, prevLeg, gen)
 	cursor, respBaseOffset, currentOffset := s.replayCursorLocked(req.ResumeOffset, resumed)
 	alreadyExited := s.exited
 
+	ackedShellGen := s.shellGeneration
+	if req.AckedShellGeneration > 0 {
+		ackedShellGen = req.AckedShellGeneration
+	} else if prevLeg != nil && prevLeg.ackedShellGen < ackedShellGen {
+		ackedShellGen = prevLeg.ackedShellGen
+	}
+
+	var pendingCloseDenied *proto.PTYCloseDeniedPayload
+	if st := s.closeStates[logicalKey]; st != nil && st.active != nil {
+		pendingCloseDenied = &proto.PTYCloseDeniedPayload{
+			Type:      proto.PTYControlCloseDenied,
+			RequestID: st.active.requestID,
+			Reason:    st.active.reason,
+		}
+	}
+
 	myAttach := &ptyAttachment{
-		gen:              gen,
-		shellGeneration:  s.shellGeneration,
-		pub:              pubCopy,
-		nodeID:           nodeID,
-		clientInstanceID: clientInstID,
-		deviceName:       deviceName,
-		role:             role,
-		cols:             req.Cols,
-		rows:             req.Rows,
-		lastActiveAt:     now,
-		cancel:           cancelAttach,
-		stream:           bs,
-		cursor:           cursor,
-		wakeCh:           make(chan struct{}, 1),
+		gen:                gen,
+		logicalKey:         logicalKey,
+		leaseOwner:         leaseOwner,
+		shellGeneration:    s.shellGeneration,
+		ackedShellGen:      ackedShellGen,
+		pub:                pubCopy,
+		nodeID:             nodeID,
+		clientInstanceID:   clientInstID,
+		deviceName:         deviceName,
+		role:               role,
+		cols:               req.Cols,
+		rows:               req.Rows,
+		lastActiveAt:       now,
+		cancel:             cancelAttach,
+		stream:             bs,
+		cursor:             cursor,
+		wakeCh:             make(chan struct{}, 1),
+		pendingCloseDenied: pendingCloseDenied,
 	}
 	s.attachments[gen] = myAttach
 	if resumed && !alreadyExited && role == proto.PTYRoleController {
@@ -242,10 +275,12 @@ func (s *Session) openAttachment(
 		shellGeneration: s.shellGeneration,
 		cursor:          cursor, respBaseOffset: respBaseOffset, currentOffset: currentOffset,
 
-		role:       role,
-		writeMode:  s.effectiveWriteModeLocked(),
-		ctrlDevice: ctrlDevice,
-		ringCap:    len(s.ring),
+		role:         role,
+		writeMode:    s.effectiveWriteModeLocked(),
+		ctrlDevice:   ctrlDevice,
+		controlLease: controlLease,
+		accessScope:  s.callerAccessScopeLocked(caller),
+		ringCap:      len(s.ring),
 	}
 	s.finishAttachmentOpenLocked(myAttach, demotedPrev)
 	s.publishLocked()
@@ -281,7 +316,17 @@ func (s *Session) serveAttachment(
 	inDone := make(chan struct{})
 	go func() {
 		defer close(inDone)
-		cancelAttach(s.readAttachmentInput(bs, a))
+		err := s.readAttachmentInput(bs, a)
+		// The hosted transport owns its terminal write. Native peer streams
+		// must deliver the protocol error through the sole outbound pump.
+		if err == ErrCloseVerdictCapacity && hooks.WriteExit == nil {
+			s.mu.Lock()
+			a.closeCapacityFailed = true
+			a.signalWake()
+			s.mu.Unlock()
+			return
+		}
+		cancelAttach(err)
 	}()
 
 	// Dedicated per-attachment bounded outbound pump goroutine driven from the shared ring buffer.
@@ -316,7 +361,7 @@ func (s *Session) serveAttachment(
 
 func (s *Session) finishAttachment(a *ptyAttachment, adminClose func() bool) {
 	if adminClose != nil && adminClose() {
-		s.inputClose(a)
+		s.closeByAdmin(a)
 	}
 	s.detach(a)
 }

@@ -193,6 +193,7 @@ func TestSSHPTYReconnectAndAdminClose(t *testing.T) {
 		t.Fatalf("replacement = %+v", replaced)
 	}
 	checkSSHPTYRoute(t, wire)
+	checkPTYOutputGen(t, wire, 2, uint64(len(ptyGreeting)+len("echo")))
 	if got := string(readStreamFrame(t, wire, proto.PTYFrameData)); got != ptyGreeting {
 		t.Fatalf("PTY output after reconnect = %q", got)
 	}
@@ -368,13 +369,26 @@ func checkSSHPTYRoute(t *testing.T, wire io.Reader) {
 	}
 }
 
+func checkPTYOutputGen(t *testing.T, wire io.Reader, wantGen, wantOffset uint64) {
+	t.Helper()
+	got := decodeHTTPContract[conn.PTYOutputGenerationControlMessage](t, readStreamFrame(t, wire, proto.PTYFrameControl))
+	if got.Type != conn.PTYControlTypeOutputGeneration || got.ShellGeneration != wantGen || got.AtOffset != wantOffset {
+		t.Fatalf("PTY outputGeneration = %+v, want gen=%d atOffset=%d", got, wantGen, wantOffset)
+	}
+}
+
 func readSSHPTYStart(t *testing.T, wire io.Reader) {
 	t.Helper()
 	got := decodeHTTPContract[conn.PTYSessionControlMessage](t, readStreamFrame(t, wire, proto.PTYFrameControl))
-	if got.PTYSessionID == "" || got != (conn.PTYSessionControlMessage{Type: conn.PTYControlTypeSession, PTYSessionID: got.PTYSessionID, ShellGeneration: 1}) {
+	if got.PTYSessionID == "" || got.Type != conn.PTYControlTypeSession || got.Resumed ||
+		got.ReplayFrom != 0 || got.ReplayUntil > uint64(len(ptyGreeting)) || got.ShellGeneration != 1 ||
+		got.Control.Role != proto.PTYRoleController || got.Control.WriteMode != proto.PTYWriteModeExclusive ||
+		got.Control.ControllerDeviceName != "" || got.Control.ControlLease == "" ||
+		got.AccessScope != proto.PTYAccessScopeOwner {
 		t.Fatalf("PTY session = %+v", got)
 	}
 	checkSSHPTYRoute(t, wire)
+	checkPTYOutputGen(t, wire, 1, 0)
 	if data := readStreamFrame(t, wire, proto.PTYFrameData); !bytes.Equal(data, []byte(ptyGreeting)) {
 		t.Fatalf("PTY greeting = %q", data)
 	}
@@ -429,6 +443,7 @@ func TestSSHPTYAnnouncesMeshMigrationWithoutReopeningShell(t *testing.T) {
 	if first.Route.Kind != proto.RouteMeshRelay {
 		t.Fatalf("initial SSH Mesh route = %+v", first)
 	}
+	checkPTYOutputGen(t, wire, 1, 0)
 	_ = readStreamFrame(t, wire, proto.PTYFrameData)
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnecting)
 	waitStreamState(t, events, ticket.SessionID, conn.SessionStateConnected)

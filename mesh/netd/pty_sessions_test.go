@@ -100,12 +100,13 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 		t.Fatalf("expected persistent PTY session to remain alive while detached, activeCount=%d", peerB.ptyManager.ActiveCount())
 	}
 
-	// Reattach using the exact received byte offset!
+	// Reattach using the exact received byte offset and controller lease!
 	offset := uint64(received1.Len())
 	s2, resp2, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
 		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachAttach,
+		ControlLease:     resp1.ControlLease,
 		Cols:             120,
 		Rows:             40,
 		Term:             "xterm-256color",
@@ -268,18 +269,42 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 	if respC.Role != proto.PTYRoleObserver {
 		t.Fatalf("expected peerC role=%q without takeover, got %q", proto.PTYRoleObserver, respC.Role)
 	}
-	if err := frame.NewWriter(sC).WriteClose(); err != nil {
-		t.Fatalf("observer WriteClose: %v", err)
+	if err := frame.NewWriter(sC).WriteCloseRequest("req-obs-c"); err != nil {
+		t.Fatalf("observer WriteCloseRequest: %v", err)
 	}
-	time.Sleep(80 * time.Millisecond)
+	for {
+		ft, payload, rerr := frame.Read(sC)
+		if rerr != nil {
+			t.Fatalf("read observer closeDenied: %v", rerr)
+		}
+		if ft != proto.PTYFrameControl {
+			continue
+		}
+		var cd proto.PTYCloseDeniedPayload
+		if json.Unmarshal(payload, &cd) == nil && cd.Type == proto.PTYControlCloseDenied {
+			if cd.RequestID != "req-obs-c" {
+				t.Fatalf("observer closeDenied = %+v, want req-obs-c", cd)
+			}
+			break
+		}
+	}
 	if peerB.ptyManager.ActiveCount() != 1 {
 		t.Fatalf("expected observer PTYFrameClose to be denied, activeCount=%d", peerB.ptyManager.ActiveCount())
 	}
 
-	// Explicit PTYFrameClose from owner A MUST terminate and remove the remote session!
+	// Explicit PTYFrameClose from owner A MUST send PTYFrameExit and remove the remote session!
 	fw := frame.NewWriter(s1)
-	if err := fw.WriteClose(); err != nil {
-		t.Fatalf("WriteClose: %v", err)
+	if err := fw.WriteCloseRequest("req-ctrl-a"); err != nil {
+		t.Fatalf("WriteCloseRequest: %v", err)
+	}
+	for {
+		ft, _, rerr := frame.Read(s1)
+		if rerr != nil {
+			t.Fatalf("expected PTYFrameExit on s1 before close, got err=%v", rerr)
+		}
+		if ft == proto.PTYFrameExit {
+			break
+		}
 	}
 	_ = s1.Close()
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 // Caller captures the verified identity behind a local or peer PTY request.
@@ -92,4 +94,26 @@ func (s *Session) AuthorizeCaller(c Caller) error {
 		return callerDeniedError("only the opening guest can attach")
 	}
 	return nil
+}
+
+// callerAccessScopeLocked derives the client-visible accessScope strictly from
+// the authenticated Caller identity, never from route/device/labels/opener.
+func (s *Session) callerAccessScopeLocked(c Caller) proto.PTYAccessScope {
+	if c.Local && c.IsGuest {
+		return ""
+	}
+	if c.IsGuest {
+		if strings.TrimSpace(c.GrantID) != "" && strings.TrimSpace(c.ShareID) != "" && strings.TrimSpace(c.UserID) != "" {
+			return proto.PTYAccessScopeGuest
+		}
+		return ""
+	}
+	if c.Local {
+		return proto.PTYAccessScopeOwner
+	}
+	uid := strings.TrimSpace(c.UserID)
+	if uid != "" && (s.hostUserID == "" || uid == s.hostUserID) {
+		return proto.PTYAccessScopeOwner
+	}
+	return ""
 }

@@ -15,32 +15,38 @@ func (s *Session) RecordRoute(route proto.RouteInfo) {
 }
 
 // SetRoute reports a transport change without replacing the process.
-func (s *Session) SetRoute(route proto.RouteInfo) error { return s.updateRoute(route, false) }
+func (s *Session) SetRoute(route proto.RouteInfo) error {
+	_, err := s.updateRoute(route, false)
+	return err
+}
 
-// ShellReplaced changes the process on the existing stream. Neither the
-// replay ring nor any attachment's output cursor is reset.
-func (s *Session) ShellReplaced(route proto.RouteInfo) error { return s.updateRoute(route, true) }
+// ReplaceShell advances shellGeneration and broadcasts the new route,
+// returning the new writable shell generation.
+func (s *Session) ReplaceShell(route proto.RouteInfo) (uint64, error) {
+	return s.updateRoute(route, true)
+}
 
-func (s *Session) updateRoute(route proto.RouteInfo, replaced bool) error {
+func (s *Session) updateRoute(route proto.RouteInfo, replaced bool) (uint64, error) {
 	raw, err := json.Marshal(struct {
 		Type  string          `json:"type"`
 		Route proto.RouteInfo `json:"route"`
 	}{"route", route})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return ErrSessionClosed
+		return 0, ErrSessionClosed
 	}
 	s.route = route
 	if replaced {
 		s.shellGeneration++
 	}
+	gen := s.shellGeneration
 	for _, a := range s.attachments {
-		a.enqueueControlLocked(raw)
+		a.setPendingRouteLocked(raw)
 	}
 	s.publishLocked()
-	return nil
+	return gen, nil
 }

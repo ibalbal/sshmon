@@ -108,14 +108,25 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 				}
 				st.connected(nil, route, conn.SessionHooks{})
 			}
-			err = writePTYStart(fw, session.ID(), resumed, max(req.ResumeOffset, resp.BaseOffset), resp.ShellGeneration, route)
+			control, err := controlStateFromOpenResponse(resp)
+			if err != nil {
+				return err
+			}
+			replayFrom := max(req.ResumeOffset, resp.BaseOffset)
+			replayUntil := max(resp.CurrentOffset, replayFrom)
+			err = writePTYStart(
+				fw, session.ID(), resumed, replayFrom, replayUntil,
+				resp.ShellGeneration, control, resp.AccessScope, route,
+			)
 			opened = err == nil
 			return err
 		},
 		WriteExit: func(fw *frame.Writer, code int) error {
-			processErr = metadata.exitError(code)
-			if processErr != nil {
-				return st.writePTYError(fw, processErr)
+			if isCore || !session.IsClosing() {
+				processErr = metadata.exitError(code)
+				if processErr != nil {
+					return st.writePTYError(fw, processErr)
+				}
 			}
 			return st.writePTYExit(fw, code)
 		},
@@ -132,7 +143,10 @@ func (s *Service) streamHostedPTY(st *activeStream, start hostedPTYStarter) (*in
 	if errors.Is(err, ptyhost.ErrSessionClosed) {
 		return nil, sessionNotFound()
 	}
-	if errors.Is(err, ptyhost.ErrResumeOffsetUnavailable) || errors.Is(err, frame.ErrPayloadTooLarge) {
+	if errors.Is(err, ptyhost.ErrResumeOffsetUnavailable) ||
+		errors.Is(err, ptyhost.ErrInvalidCloseRequest) ||
+		errors.Is(err, ptyhost.ErrCloseVerdictCapacity) ||
+		errors.Is(err, frame.ErrPayloadTooLarge) {
 		return nil, invalidRequest(err.Error())
 	}
 	return code, err
@@ -191,5 +205,12 @@ func (st *activeStream) resumeHostedPTY(host *ptyhost.Host, caller ptyhost.Calle
 		return nil, sessionNotFound()
 	}
 	req.ResumeOffset = resume.ResumeOffset
+	if resume.AttachIntent == conn.PTYAttachIntentObserve {
+		req.AttachMode = proto.PTYAttachObserve
+		req.ControlLease = ""
+	} else {
+		req.AttachMode = proto.PTYAttachAttach
+		req.ControlLease = resume.ControlLease
+	}
 	return pty, nil
 }

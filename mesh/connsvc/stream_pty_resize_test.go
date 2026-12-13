@@ -85,6 +85,7 @@ func TestSSHPTYUsesResizeReceivedDuringHandshake(t *testing.T) {
 	release()
 	readStreamFrame(t, reader, proto.PTYFrameControl) // session
 	readStreamFrame(t, reader, proto.PTYFrameControl) // route
+	checkPTYOutputGen(t, reader, 1, 0)
 	if greeting := readStreamFrame(t, reader, proto.PTYFrameData); string(greeting) != ptyGreeting {
 		t.Fatalf("PTY greeting = %q, want %q", greeting, ptyGreeting)
 	}

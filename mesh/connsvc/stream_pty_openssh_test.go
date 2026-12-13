@@ -38,7 +38,8 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	wire := openTestStream(t, s, conn.StreamKindPTY, first.Ticket)
 	answerOpenSSHFixturePrompt(t, s, events, first.SessionID, "hostKeyUnknown", "")
 	answerOpenSSHFixturePrompt(t, s, events, first.SessionID, "password", password)
-	id := readOpenSSHPTYStart(t, wire, false)
+	start := readOpenSSHPTYStartSession(t, wire, false)
+	id := start.PTYSessionID
 	output := readPTYFixtureText(t, wire, ptyGreeting)
 	host, port, _ := conn.TrustName(target)
 	if result, err := s.trust.Check(host, port, f.key); err != nil || result != conn.TrustKnown {
@@ -65,7 +66,10 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 	s.Handler().ServeHTTP(result, helperAskpassTestRequest(token))
 	assertHTTPAPIError(t, result, http.StatusBadRequest, conn.ErrCodeAuthRequired)
 
-	resume := issue(&conn.PTYResumeOptions{PTYSessionID: id, ResumeOffset: uint64(len(output))})
+	resume := issue(&conn.PTYResumeOptions{
+		PTYSessionID: id, ResumeOffset: uint64(len(output)),
+		AttachIntent: conn.PTYAttachIntentAuto, ControlLease: start.Control.ControlLease,
+	})
 	wire = openTestStream(t, s, conn.StreamKindPTY, resume.Ticket)
 	if got := readOpenSSHPTYStart(t, wire, true); got != id {
 		t.Fatalf("resume PTY ID %s, want %s", got, id)
@@ -81,10 +85,10 @@ func TestHostedOpenSSHPTYAskpassDetachAndControlMaster(t *testing.T) {
 		t.Fatal(err)
 	}
 	readPTYFixtureText(t, wire, "reattached")
-	if err := writer.WriteClose(); err != nil {
+	if err := writer.WriteCloseRequest("req-openssh-close"); err != nil {
 		t.Fatal(err)
 	}
-	readPTYError(t, wire, conn.ErrCodeCancelled)
+	readHostedFrame(t, wire, proto.PTYFrameExit)
 	assertHostedEOF(t, wire)
 	select {
 	case <-physical.Done():
@@ -116,8 +120,14 @@ func fixtureSocketPresent(path string) bool {
 
 func readOpenSSHPTYStart(t *testing.T, wire io.Reader, resumed bool) string {
 	t.Helper()
+	return readOpenSSHPTYStartSession(t, wire, resumed).PTYSessionID
+}
+
+func readOpenSSHPTYStartSession(t *testing.T, wire io.Reader, resumed bool) conn.PTYSessionControlMessage {
+	t.Helper()
 	got := decodeHTTPContract[conn.PTYSessionControlMessage](t, readHostedFrame(t, wire, proto.PTYFrameControl))
-	if got.Type != conn.PTYControlTypeSession || got.PTYSessionID == "" || got.Resumed != resumed {
+	if got.Type != conn.PTYControlTypeSession || got.PTYSessionID == "" || got.Resumed != resumed ||
+		got.ReplayUntil < got.ReplayFrom || !got.Control.Valid() || got.AccessScope != proto.PTYAccessScopeOwner {
 		t.Fatalf("OpenSSH PTY session preamble: %+v", got)
 	}
 	r := decodeHTTPContract[conn.PTYRouteControlMessage](t, readHostedFrame(t, wire, proto.PTYFrameControl))
@@ -125,7 +135,7 @@ func readOpenSSHPTYStart(t *testing.T, wire io.Reader, resumed bool) string {
 		t.Fatalf("OpenSSH PTY route preamble: %+v", r)
 	}
 	assertOpenSSHStreamRoute(t, r.Route)
-	return got.PTYSessionID
+	return got
 }
 
 func readPTYFixtureText(t *testing.T, wire io.Reader, marker string) string {
@@ -359,7 +369,8 @@ func TestOpenSSHServiceCloseReapsDetachedPTY(t *testing.T) {
 	seedSSHFixtureTrust(t, s, target, f.key)
 	issued := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: target})
 	wire := openTestStream(t, s, conn.StreamKindPTY, issued.Ticket)
-	id := readOpenSSHPTYStart(t, wire, false)
+	start := readOpenSSHPTYStartSession(t, wire, false)
+	id := start.PTYSessionID
 	physical := s.hooks.PTYHost.Lookup(id)
 	if physical == nil {
 		t.Fatal("missing hosted OpenSSH PTY")
