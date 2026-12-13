@@ -10,7 +10,7 @@
 
 | # | 问题 | 裁定 | 理由 |
 | --- | --- | --- | --- |
-| T1/U2 | 线程模型 | **三线程**：每会话一个**解析线程**分片写终端状态（每片 ≤ 2 ms 或 64 KiB）；每个窗口一个**渲染线程**（`CAMetalLayer` + `CAMetalDisplayLink`），每帧在短锁内拷贝可见行，锁外绘制；**主线程**只处理输入与界面。 | 输出再多，滚动和界面动画也不卡；滚动不经解析线程往返；SwiftUI 忙时终端不掉帧。 |
+| T1/U2 | 线程模型 | **三线程**：每会话一个**解析线程**分片写终端状态（每片 ≤ 2 ms 或 64 KiB）；每个窗口一个**渲染线程**（`CAMetalLayer` + 按需 `nextDrawable()`，显示节拍时钟只用于连续模式；2026-12-13 用户改定，见 §5.2.1「取缓冲方式改定」），每帧在短锁内拷贝可见行，锁外绘制；**主线程**只处理输入与界面。 | 输出再多，滚动和界面动画也不卡；滚动不经解析线程往返；SwiftUI 忙时终端不掉帧。 |
 | T2 | netd 托管远端 SSHCore PTY | **是**。`ptyhost` 托管所有引擎的 PTY（本机、OpenSSH、SSHCore），App 退出等于 detach。 | 默认引擎 SSHCore 现在 detach 即关闭，达不到「强退后全部可重附着」。P2-01 范围相应扩大。 |
 | T3 | 包结构 | `SSHMonCore` 依赖本地 `Packages/SwiftTerm`。 | 只有一个目标，iOS 与 macOS 共用。 |
 | T4 | macOS CoreGraphics 路径 | **删除**，连同「Metal 渲染」开关；两端只用 Metal。 | 不留新旧并存。 |
@@ -41,7 +41,7 @@ TerminalSessionCore（§3，SSHMonCore/Terminal）
 TerminalStateGuard（§5，SwiftTerm 分叉）：OSAllocatedUnfairLock 保护的 Terminal
    ▲ 短锁拷贝可见行                     ▲ 短锁：滚动、选择（主线程）
    │
-渲染线程（每窗口一个，CAMetalDisplayLink）
+渲染线程（每窗口一个，按需取 drawable + 显示节拍时钟）
    TerminalRowModel ─► MetalTerminalRenderer ─► 每个窗格一个 CAMetalLayer
 平台视图（Mac 视图后继 / MobileTerminalView）：只负责输入、手势、焦点、无障碍
 ```
@@ -458,7 +458,7 @@ public struct TerminalFrameLine {
 
 ### 5.2 共享渲染（P2-04）
 - `TerminalRowModel`：输入 `TerminalRenderFrame`，输出 GPU 字形实例；负责行缓存 LRU（键为 `identity` 加外观版本）、连字、程序化 Box/Block 字形、搜索高亮、选择。平台无关，运行在渲染线程。
-- `TerminalMetalRenderer`（新名，§5.2.1）：macOS 与 iOS 共用，每个窗格一个 `CAMetalLayer`，由所在窗口的渲染线程用 `CAMetalDisplayLink`（macOS 14+、iOS 17+）驱动。**不再使用 `MTKView`**。
+- `TerminalMetalRenderer`（新名，§5.2.1）：macOS 与 iOS 共用，每个窗格一个 `CAMetalLayer`，由所在窗口的渲染线程按需 `nextDrawable()` 提交，连续模式以显示节拍时钟定节奏（见 §5.2.1「取缓冲方式改定」）。**不再使用 `MTKView`**。
 - `TerminalDisplayScheduler` 改为渲染线程上的帧调度器，自适应刷新率见 §9.2。
 - 删除：`MobileTerminalRowShaper`、`MobileProceduralGlyphRenderer`、iOS `draw(_:)` 的 CoreGraphics 路径、macOS CoreGraphics 路径、`setMetalRendererEnabled`、`toggleMetalRenderer`、`applyMetalRendererPreference`（T4）。
 
@@ -489,7 +489,7 @@ TerminalRowModel ──▶ TerminalRenderScene（不可变；引用可复用的�
         │
 TerminalMetalRenderer（资源准备 → 编码 → 屏幕呈现 / 离屏截图）
         │
-CAMetalLayer ◀── 每窗格 CAMetalDisplayLink，加在所属窗口渲染线程的 RunLoop
+CAMetalLayer ◀── 所属窗口渲染线程按需 nextDrawable()；显示节拍时钟（每窗口一个）加在该线程 RunLoop
 ```
 RowModel 不知道 display link、DEC、GPU 背压；Metal 层不知道 `copyFrame` 与 DEC。长期行缓存只存逻辑字形键、位置、颜色、裁剪与装饰，**不存裸 `MTLTexture` 或绝对 UV**；GPU 实例若缓存须带 atlas 代次并在提交前校验。
 
@@ -537,7 +537,7 @@ RowModel 不知道 display link、DEC、GPU 背压；Metal 层不知道 `copyFra
 **Shader 构建**：只保留一份 `Shaders.metal`，`Package.swift` 以 `.process(...)` 声明为资源，由 Swift 6.4 默认 Swift Build 与 Xcode 在构建期生成 library，`device.makeDefaultLibrary(bundle: .module)` 加载；删除 `Resources/Shaders.metal.txt`、运行时 `makeLibrary(source:)` 与候选 bundle 搜索；原双文件一致性测试改为真实 library、shader function、pipeline 创建测试。GPU 验收不用 `--build-system native`。若某必要构建路径无法处理 Metal 资源，改用按 SDK 区分的显式构建期编译，禁止运行时源码回退。`Package.swift` 最低版本写 `.macOS("15.0")` 或升级 tools-version 到 6.0。
 
 **只用 Metal、可验证的恢复**（用户 2026-12-13：不保留 CoreGraphics 回退，也不做「无法显示」界面）
-- 屏幕渲染只用 `CAMetalDisplayLink.Update.drawable`；不额外 `nextDrawable()`，不跨帧持有 drawable。
+- ~~屏幕渲染只用 `CAMetalDisplayLink.Update.drawable`~~（已由「取缓冲方式改定」取代）：屏幕渲染只经渲染线程唯一的按需取缓冲路径；不跨帧持有 drawable。
 - 故障行为：GPU 在途帧满 → 不等待，保留最新场景，完成回调唤醒；临时资源分配失败 → 有上限退避，不高频空转；command buffer 异步失败 → 检查完成状态，重新标记待呈现；layer 隐藏或尺寸为零 → 挂起，恢复可见时主动重绘；设备失效 → 失效 GPU 代次并重建资源（统一资源失效入口；macOS 适用时接设备通知，iOS 不需要）；shader 缺失或 ABI 错误 → 构建与集成验收失败，不得以无限重试掩盖。
 - 完成回调带 surface 与设备代次，旧回调只释放自身资源。窗口渲染线程**不得同步等待 GPU**（旧 resize 等 16 ms 的做法不迁移）。
 - 提交、GPU 完成、实际呈现分别记录；实际呈现用 `addPresentedHandler` 与非零 `presentedTime` 并关联场景序号。
@@ -584,6 +584,14 @@ RowModel 不知道 display link、DEC、GPU 背压；Metal 层不知道 `copyFra
 - **恢复不设会丢画面的上限**：保留「最新尚未有效呈现的目标版本」，直到它或更新版本真正呈现才清除；前几次快速重试，之后有上限的指数退避，隐藏时停计时、可见时主动重试；退避只在成功完成后重置。在途槽位释放的通知与场景发布资格分开（过期回调也要唤醒等待者）。待构建 / 待变换版本持久保存到实际应用。atlas 容量永久不足与临时分配失败分开处理，前者确定性分批编码。设备重建成功后统一切换并唤醒所有受影响 Surface。
 - **锁预算是绝对上限**：以锁获得、锁内结束、锁外整理三个时间点计量，按最大值与超限次数验收（0.5 ms）；图片裁剪、重处理、历史扫描移出锁，裁剪优先用 UV 与 placement 表达。
 - **窗口线程独占**：display link 的创建、暂停、参数设置只在所属窗口渲染线程；attach / detach / move / 截图为异步命令加完成通知，不同步等待渲染线程或 GPU；renderer 与可变 atlas 归属单个窗口线程，迁移时原子交接。
+
+**取缓冲方式改定**（用户 2026-12-13 裁定，取代本节及「P2-04 返工补定」中「只用 `Update.drawable`」的规定；依据对照实验 `phase-2-evidence/p2-04-r1-probe/`：本机 60 Hz，`CAMetalDisplayLink.Update.drawable` 路径随机相位输入到上屏 P50 ≈ 59 ms、P95 ≈ 66 ms，空闲后首次 ≈ 103 ms；渲染线程按需 `nextDrawable()` 路径 P50 ≈ 25 ms、P95 ≈ 32 ms，空闲后首次 ≈ 19 ms）：
+- **唯一取缓冲路径**：只由所属窗口渲染线程调用 `CAMetalLayer.nextDrawable()`，新内核不再使用 `CAMetalDisplayLink` 及其 drawable，`TerminalMetalDisplayLink` 删除。取缓冲前提：有待呈现的新场景、Surface 可见且尺寸非零、该 layer 在途 drawable 数 < `maximumDrawableCount`（以 completed / presented 回调回收计数，保证 `nextDrawable()` 不会长时间阻塞）。`allowsNextDrawableTimeout = true`；取到 nil 按恢复规则重试，不阻塞线程。
+- **何时提交**：离散更新（回显、零星输出、光标亮相、选区单步、外观切换）在本刷新周期内尚未提交过该 Surface 时**立即**取缓冲、编码、提交；本周期已提交过则合并到下一个节拍。连续模式（滚动、拖选、缩放、持续高速输出、动画）由**显示节拍时钟**定节奏，每个节拍最多提交一次。
+- **显示节拍时钟**：每窗口一个，只提供刷新时刻与目标呈现时刻，不提供 drawable。macOS 用 `NSView.displayLink(target:selector:)`（14+）得到的 `CADisplayLink`，iOS 用 `CADisplayLink`，均加在窗口渲染线程 RunLoop；`preferredFrameRateRange` 按 Surface 策略表设置；无连续模式时暂停。离散更新不等待节拍。
+- **不变的部分**：常驻 `CFRunLoopSource` 唤醒、提前在渲染线程准备场景、只认非零 `presentedTime`、会话与资源隔离、恢复规则、Surface 策略表、锁预算全部照旧；「窗口线程独占」改为节拍时钟的创建、暂停、参数设置只在所属渲染线程。
+- **验收基线**：「延迟验收口径」中的探针最优配置改为探针的按需 `nextDrawable()` 路径（backing / 子层 × drawable 2 / 3 中的最优者，补足 ≥ 1000 样本）；内核相对它的额外延迟 P95 ≤ 0.5T。
+- 旧 `MetalTerminalRenderer` 与 App 内旧路径不动，由 P2-05 / P2-06 删除。
 
 ### 5.3 滚动（三端统一）
 ```swift
@@ -852,7 +860,7 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 ## 9. 验收指标增补（U3，写入 P2-08）
 
 ### 9.1 跟手
-- **按键到上屏延迟**：从按键事件进入 App，到该字符所在帧被呈现（`CAMetalDisplayLink` 的 presentation 时间戳）。本机会话 P95 ≤ 1 帧（120 Hz 下约 8.3 ms），P99 ≤ 2 帧。远端会话扣除 RTT 后同一标准。**在 50 MiB `cat` 进行的同时测一遍**，指标不变。用能产生可识别回显的真实 PTY 程序测，每种负载 ≥ 1,000 次、覆盖显示周期不同相位；空闲 500 ms 后首键单独统计；禁止以光标变化或本地预绘代替真实回显。分段报告 App 输入处理、PTY/网络回显、解析等待与执行、渲染等待与编码、GPU 完成到上屏；远端同时公布原始延迟（不只扣除 RTT 后的值）。
+- **按键到上屏延迟**：从按键事件进入 App，到该字符所在帧被呈现（drawable 的非零 `presentedTime`）。本机会话 P95 ≤ 1 帧（120 Hz 下约 8.3 ms），P99 ≤ 2 帧。远端会话扣除 RTT 后同一标准。**在 50 MiB `cat` 进行的同时测一遍**，指标不变。用能产生可识别回显的真实 PTY 程序测，每种负载 ≥ 1,000 次、覆盖显示周期不同相位；空闲 500 ms 后首键单独统计；禁止以光标变化或本地预绘代替真实回显。分段报告 App 输入处理、PTY/网络回显、解析等待与执行、渲染等待与编码、GPU 完成到上屏；远端同时公布原始延迟（不只扣除 RTT 后的值）。
 - **有效帧**：帧率只统计实际呈现（非零 `presentedTime`）且该窗格画面有变化的帧；重复提交、光标闪烁、其他窗格的提交不计入。连续交互 P99 帧间隔 ≤ 2 帧，正常负载最长相邻有效帧间隔 ≤ 4 帧，连续交互中超过 50 ms 的停顿为 0 次；故障注入单独统计。
 - **首帧与切换**（P2-08 真实 App）：新建本机标签至有效内容 P95 ≤ 100 ms（另报 shell 启动时间）；切换到已存在标签首帧 P95 ≤ 2 帧；窗口从后台回来本地已有画面 P95 ≤ 50 ms，不等待网络。
 - **重开恢复**：App 冷启动到上次画面出现（含 scrollback）≤ 300 ms（5 个会话，各 1 万行）；续接完成前不显示空白屏。
@@ -879,7 +887,7 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 | P2-02b-1b（卡片审阅后补，2026-12-12） | §1 规则 5（L3、屏障）、§3（控制权除外）、§3.1 coalescer 与 SwiftTerm 两个接口、§4、§6 | Core 本体、存档与冷恢复；不改 Connection |
 | P2-02b-2（卡片审阅后补，2026-12-12） | §3 控制权、§3.1 按键编码与 OSC 9;4 | 只消费 2b-1a 已冻结的事件 |
 | P2-03 | §5.1、§5.3、§6.1、T1 | `TerminalStateGuard`、分片解析、渲染拷贝、DEC 2026 门控、状态序列化与恢复 |
-| P2-04 | §5.2、§9.2、T4 | 渲染线程、`CAMetalLayer` + `CAMetalDisplayLink`、RowModel |
+| P2-04 | §5.2、§9.2、T4 | 渲染线程、`CAMetalLayer` + 按需 `nextDrawable()` + 显示节拍时钟、RowModel |
 | P2-05 / P2-06 | §6.3 恢复流程，迁移调用方，执行 §10 删除清单；在现有工作台中加入「这台 Mac 上的会话」列表（会话名为主行，副行显示开启者、连接状态、共享到期时间；提供重命名、结束、撤销共享，均接通后端）；标签页显示会话名，可重命名 | 不做新页面；正式的页面设计在阶段 4 |
 | P2-07 | `TerminalScrollState.unseenLinesBelow` 驱动的「回到最新」 | 先出原型 |
 | P2-08 | 原硬指标 + §9 | 含推迟过来的 P1-07 那 12 个场景 |
