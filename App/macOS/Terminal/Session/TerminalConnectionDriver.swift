@@ -59,7 +59,7 @@ final class TerminalConnectionDriver {
         eventTask = Task { [weak self, weak session] in
             await closing?.value
             guard !Task.isCancelled else { return }
-            await attachment.start()
+            await attachment.start(.new)
             for await event in attachment.events {
                 guard !Task.isCancelled, let self, let session, self.attachment === attachment else { return }
                 self.render(event, in: session, events: service.events, requestContext: requestContext)
@@ -108,12 +108,14 @@ final class TerminalConnectionDriver {
             attached = info
             session.applyAttachedConnection(info)
             observeState(for: info.sessionID, in: session, events: events)
-        case .output(let bytes):
-            session.receiveAttachedOutput(bytes, generation: generation)
+        case .output(let segment):
+            session.receiveAttachedOutput(segment.bytes, generation: generation)
         case .input(let notice):
             session.applyInputNotice(notice)
         case .shellReplaced:
             break // Input notices already report discarded keystrokes. Keep the terminal history.
+        case .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
+            break // P2-05/06 接入
         case .daemonRestarting:
             stateTask?.cancel()
             stateTask = nil

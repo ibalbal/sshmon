@@ -182,10 +182,12 @@ public final class MobileTerminalSessionController: Identifiable {
             return
         }
         let requestContext = AirTTYConnectionRequestContext(source: source, owner: id)
+        let intent: AirTTYTerminalOpenIntent = record.map {
+            .restore(.init(ptySessionID: $0.ptySessionID, resumeOffset: 0))
+        } ?? .new
         let attachment = AirTTYTerminalAttachment(
             service: service, target: target, size: .init(cols: currentCols, rows: currentRows),
             term: "xterm-256color",
-            resume: record.map { .init(ptySessionID: $0.ptySessionID, resumeOffset: 0) },
             requestContext: requestContext
         )
         self.attachment = attachment
@@ -204,12 +206,16 @@ public final class MobileTerminalSessionController: Identifiable {
         }
         eventTask = Task.detached(priority: .userInitiated) { [weak self] in
             defer { coalescer.invalidate() }
-            await attachment.start()
+            await attachment.start(intent)
             for await event in attachment.events {
                 guard !Task.isCancelled else { return }
-                if case .output(let bytes) = event {
-                    coalescer.enqueue(bytes)
-                } else {
+                switch event {
+                case .output(let segment):
+                    coalescer.enqueue(segment.bytes)
+                case .streamGap, .replayEnded, .shellReplaced, .routeChanged,
+                     .controlChanged, .controlDenied, .reconnecting, .reconnected:
+                    break // P2-05/06 接入
+                case .attached, .daemonRestarting, .reconnectFailed, .input, .ended:
                     let rendered = await MainActor.run { [weak self] in
                         guard let self, self.attachment === attachment else { return false }
                         coalescer.flushSynchronously()
@@ -309,6 +315,8 @@ public final class MobileTerminalSessionController: Identifiable {
             }
         case .output, .shellReplaced:
             break
+        case .streamGap, .replayEnded, .routeChanged, .controlChanged, .controlDenied, .reconnecting, .reconnected:
+            break // P2-05/06 接入
         }
     }
 
