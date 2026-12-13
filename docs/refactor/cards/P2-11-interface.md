@@ -80,6 +80,7 @@ compatible/degraded ──响应头 AirTTY-Instance 变化 或 SSE epoch 变化�
 - 所有请求（含 `ConnectionEventStore` 初始化即启动的首个 SSE、并发业务请求、101 升级）在发出前 `await ensure()`；**并发调用共享同一次协商**（单个进行中的任务），hello 请求本身不调用 `ensure()`（不递归）。
 - `unreachable`：不新增重连循环。`ensure()` 抛 `daemonUnavailable`，由现有 Q44/Q46（SSE 恢复、attachment 等 `.up`）处理；下一次 `ensure()` 重新协商。
 - `upgradeRequired`：作为可观察状态发布（`ConnectionClient.protocolState`），所有请求立即以同一错误失败，**不得**转成 `daemonUnavailable`，不进入任何重试。只出状态与文案键（`connection.upgrade.app` / `.localNetd` / `.peerNetd`），界面在 P2-07/P5 落。
+- **退出 `upgradeRequired`**（P2-11 审查后补，2026-12-13）：`target: localNetd` 时，后台服务升级后必须能不重启 App 就恢复。`ConnectionClient` 与 `MeshIPCClient` 提供 `renegotiate()`：把状态从 `upgradeRequired(localNetd)` 置回 `unnegotiated` 并发起**一次** hello；只由平台显式调用（用户点「重试」、App 回到前台），**不自动循环、不定时**。`target: app` 时 `renegotiate()` 直接返回原错误、不发请求（只能升级 App）。对端的 `peerNetd` 错误只影响该次操作，不进入此状态。平台接线在 P2-07。
 - 实例变化：任一响应的 `AirTTY-Instance` 与协商时不同，或 SSE 连上后 epoch 不同 → 旧能力集立即作废，回到 `unnegotiated`，重新协商成功前不得使用旧能力。
 - 旧 App（未迁移、不带版本头）对新 netd：得到 `upgradeRequired`，**不要求**旧 App 能显示新文案（它会按未知错误码处理）；验收只验证服务端行为。
 
