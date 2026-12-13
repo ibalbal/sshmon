@@ -21,6 +21,7 @@ const (
 	ErrCodeTimedOut            ErrorCode = "timedOut"
 	ErrCodeUnreachable         ErrorCode = "unreachable"
 	ErrCodeRouteUnavailable    ErrorCode = "routeUnavailable"
+	ErrCodeUpgradeRequired     ErrorCode = "upgradeRequired"
 	ErrCodePolicyDenied        ErrorCode = "policyDenied"
 	ErrCodeMaxSessions         ErrorCode = "maxSessions"
 	ErrCodeOpenSSHRequired     ErrorCode = "opensshRequired"
@@ -38,7 +39,7 @@ func (c ErrorCode) Valid() bool {
 	switch c {
 	case ErrCodeAuthRequired, ErrCodeAuthFailed, ErrCodeHostKeyUnknown, ErrCodeHostKeyChanged,
 		ErrCodeHostKeyRevoked, ErrCodeCancelled, ErrCodeTimedOut, ErrCodeUnreachable,
-		ErrCodeRouteUnavailable, ErrCodePolicyDenied, ErrCodeMaxSessions, ErrCodeOpenSSHRequired,
+		ErrCodeRouteUnavailable, ErrCodeUpgradeRequired, ErrCodePolicyDenied, ErrCodeMaxSessions, ErrCodeOpenSSHRequired,
 		ErrCodeOpenSSHUnsupported, ErrCodeOutputLimitExceeded, ErrCodeScriptTooLarge,
 		ErrCodeSessionNotFound, ErrCodeTrustReadOnly, ErrCodeInvalidRequest, ErrCodeInternal:
 		return true
@@ -52,7 +53,7 @@ func (c ErrorCode) Retryable() bool {
 	case ErrCodeAuthRequired, ErrCodeAuthFailed, ErrCodeHostKeyUnknown, ErrCodeHostKeyChanged,
 		ErrCodeHostKeyRevoked, ErrCodeInvalidRequest, ErrCodeOpenSSHRequired, ErrCodeOpenSSHUnsupported,
 		ErrCodeScriptTooLarge, ErrCodeOutputLimitExceeded, ErrCodeSessionNotFound, ErrCodeCancelled,
-		ErrCodeTrustReadOnly, ErrCodePolicyDenied:
+		ErrCodeTrustReadOnly, ErrCodeUpgradeRequired, ErrCodePolicyDenied:
 		return false
 	}
 	return true
@@ -80,6 +81,7 @@ const (
 	StageHandshake    ErrorStage = "handshake"
 	StageHostIdentity ErrorStage = "hostIdentity"
 	StageAuth         ErrorStage = "auth"
+	StagePeer         ErrorStage = "peer"
 	StageChannel      ErrorStage = "channel"
 )
 
@@ -90,7 +92,7 @@ func (s *ErrorStage) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("error stage must be a JSON string: %w", err)
 	}
 	switch ErrorStage(v) {
-	case StageRoute, StageTCP, StageHandshake, StageHostIdentity, StageAuth, StageChannel:
+	case StageRoute, StageTCP, StageHandshake, StageHostIdentity, StageAuth, StageChannel, StagePeer:
 		*s = ErrorStage(v)
 		return nil
 	}

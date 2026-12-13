@@ -19,6 +19,7 @@ import (
 // APIError is the unified HTTP error response body for /v1/conn/* endpoints and
 // the optional error payload carried by SSE `state` events.
 type APIError struct {
+	Upgrade       *proto.Upgrade    `json:"upgrade,omitempty"`
 	Code          ErrorCode         `json:"code"`
 	Message       string            `json:"message"`
 	Retryable     bool              `json:"retryable"`

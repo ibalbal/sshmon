@@ -171,7 +171,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 
 	// 1. Valid SSH-2.0 port -> reachable: true with banner
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", sshPort), nil)
+	req := controlTestRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", sshPort), nil)
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on valid SSH probe, got %d body=%s", rec.Code, rec.Body.String())
@@ -186,7 +186,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 
 	// 2. Non-SSH loopback service -> reachable: false
 	rec2 := httptest.NewRecorder()
-	handler.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", nonSSHPort), nil))
+	handler.ServeHTTP(rec2, controlTestRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", nonSSHPort), nil))
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200 on non-SSH probe, got %d", rec2.Code)
 	}
@@ -198,7 +198,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 
 	// 3. Closed loopback port -> reachable: false
 	rec3 := httptest.NewRecorder()
-	handler.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", closedPort), nil))
+	handler.ServeHTTP(rec3, controlTestRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?port=%d", closedPort), nil))
 	var resp3 proto.HostSSHProbeResponse
 	_ = json.Unmarshal(rec3.Body.Bytes(), &resp3)
 	if resp3.Reachable {
@@ -207,12 +207,12 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 
 	// 4. Invalid port or forbidden host query param -> HTTP 400
 	rec4 := httptest.NewRecorder()
-	handler.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/v1/host-ssh/probe?port=70000", nil))
+	handler.ServeHTTP(rec4, controlTestRequest(http.MethodGet, "/v1/host-ssh/probe?port=70000", nil))
 	if rec4.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for out-of-range port, got %d", rec4.Code)
 	}
 	rec5 := httptest.NewRecorder()
-	handler.ServeHTTP(rec5, httptest.NewRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?host=192.168.1.1&port=%d", sshPort), nil))
+	handler.ServeHTTP(rec5, controlTestRequest(http.MethodGet, fmt.Sprintf("/v1/host-ssh/probe?host=192.168.1.1&port=%d", sshPort), nil))
 	if rec5.Code != http.StatusBadRequest {
 		t.Fatalf("SECURITY FAILURE: expected 400 when host param supplied to probe, got %d", rec5.Code)
 	}
@@ -226,7 +226,7 @@ func TestHostSSHProbeEndpointAndBannerValidation(t *testing.T) {
 		t.Fatalf("SetSelfPolicyLocal: %v", err)
 	}
 	rec6 := httptest.NewRecorder()
-	handler.ServeHTTP(rec6, httptest.NewRequest(http.MethodGet, "/v1/host-ssh/probe", nil))
+	handler.ServeHTTP(rec6, controlTestRequest(http.MethodGet, "/v1/host-ssh/probe", nil))
 	var resp6 proto.HostSSHProbeResponse
 	_ = json.Unmarshal(rec6.Body.Bytes(), &resp6)
 	if !resp6.Reachable || resp6.Port != sshPort {
@@ -477,7 +477,7 @@ func TestHostSSHEndToEndTunnelDualACLNonSSHBlockAndLiveRevocation(t *testing.T) 
 	}
 
 	// 3. PEER_PTY and PEER_SFTP stay strictly blocked in SandboxInProcess mode!
-	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY}); err == nil {
+	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion}); err == nil {
 		t.Fatal("SECURITY FAILURE: PEER_PTY must stay blocked on SandboxInProcess daemon")
 	}
 	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerSFTP}); err == nil {
@@ -714,7 +714,7 @@ func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
 	})
 
 	recLegacy := httptest.NewRecorder()
-	reqLegacy := httptest.NewRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
+	reqLegacy := controlTestRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
 	handler.ServeHTTP(recLegacy, reqLegacy)
 	if recLegacy.Code != http.StatusConflict {
 		t.Fatalf("expected HTTP 409 against legacy server omitting allowHostSSH, got %d body=%s", recLegacy.Code, recLegacy.Body.String())
@@ -729,7 +729,7 @@ func TestHostSSHLegacyServerCompatAndExplicitError(t *testing.T) {
 	// 4. Once coordination server is upgraded (returns allowHostSSH:true), PUT /v1/self-policy succeeds cleanly.
 	mode.Store(1)
 	recNew := httptest.NewRecorder()
-	reqNew := httptest.NewRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
+	reqNew := controlTestRequest(http.MethodPut, "/v1/self-policy", bytes.NewReader(enableBody))
 	handler.ServeHTTP(recNew, reqNew)
 	if recNew.Code != http.StatusOK {
 		t.Fatalf("expected HTTP 200 against upgraded server, got %d body=%s", recNew.Code, recNew.Body.String())
@@ -792,6 +792,7 @@ func probeAndTrustHostSSH(t *testing.T, ctx context.Context, server *httptest.Se
 	if err != nil {
 		t.Fatal(err)
 	}
+	eventsReq.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	events, err := server.Client().Do(eventsReq)
 	if err != nil {
 		t.Fatal(err)
@@ -808,7 +809,7 @@ func probeAndTrustHostSSH(t *testing.T, ctx context.Context, server *httptest.Se
 	}
 	go func() {
 		res := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/conn/test", bytes.NewReader(body)).WithContext(ctx)
+		req := controlTestRequest(http.MethodPost, "/v1/conn/test", bytes.NewReader(body)).WithContext(ctx)
 		server.Config.Handler.ServeHTTP(res, req)
 		report <- res
 	}()
@@ -852,6 +853,7 @@ func openConnIntegrationStream(t *testing.T, ctx context.Context, server *httpte
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "sshmon-bridge")
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	response, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

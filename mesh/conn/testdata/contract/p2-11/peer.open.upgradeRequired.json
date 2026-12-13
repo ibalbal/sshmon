@@ -1,0 +1,1 @@
+{"ok":false,"errorCode":"upgradeRequired","error":"control protocol upgrade required","upgrade":{"target":"localNetd","requiredVersion":"1.0"}}

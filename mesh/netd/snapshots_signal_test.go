@@ -217,7 +217,7 @@ func TestControlSnapshotsReportWatchTokenAnd401AutoRefresh(t *testing.T) {
 		} else {
 			rdr = bytes.NewReader(nil)
 		}
-		req := httptest.NewRequest(method, "http://unix"+path, rdr)
+		req := controlTestRequest(method, "http://unix"+path, rdr)
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -377,7 +377,7 @@ func TestSignalMetricsPiggybackAndAdaptiveRateSwitch(t *testing.T) {
 		"password":  "secret",
 	})
 	rec := httptest.NewRecorder()
-	ctrl.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://unix/v1/auth/login", bytes.NewReader(loginBody)))
+	ctrl.ServeHTTP(rec, controlTestRequest(http.MethodPost, "http://unix/v1/auth/login", bytes.NewReader(loginBody)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login failed: %d", rec.Code)
 	}

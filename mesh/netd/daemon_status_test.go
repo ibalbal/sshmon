@@ -50,6 +50,7 @@ func TestDaemonStatusEventsFollowDetachedPTYTermination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +90,7 @@ func daemonStatusTestServer(t *testing.T) (context.Context, *Daemon, *httptest.S
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +134,7 @@ func daemonStatusForTest(t *testing.T, ctx context.Context, server *httptest.Ser
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

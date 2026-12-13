@@ -1,0 +1,122 @@
+[
+  {
+    "name": "same",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "compatible"
+  },
+  {
+    "name": "patch",
+    "local": {
+      "protocolVersion": "1.0.1",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.0.2",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "compatible"
+  },
+  {
+    "name": "minor",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.10",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "degraded"
+  },
+  {
+    "name": "major",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "2.0",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "localMinimum",
+    "local": {
+      "protocolVersion": "1.2",
+      "minProtocolVersion": "1.1"
+    },
+    "remote": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "remoteMinimum",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.2",
+      "minProtocolVersion": "1.1"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "invalidFloor",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.1"
+    },
+    "remote": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "malformed",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1..1",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "signed",
+    "local": {
+      "protocolVersion": "+1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  },
+  {
+    "name": "overflow",
+    "local": {
+      "protocolVersion": "1.0",
+      "minProtocolVersion": "1.0"
+    },
+    "remote": {
+      "protocolVersion": "1.9223372036854775808",
+      "minProtocolVersion": "1.0"
+    },
+    "result": "upgrade_required"
+  }
+]

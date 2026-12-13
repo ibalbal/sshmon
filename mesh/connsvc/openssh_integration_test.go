@@ -4,6 +4,7 @@ package connsvc
 
 import (
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"sshmon/mesh/conn"
+	"sshmon/mesh/connsvc/openssh"
 	"sshmon/mesh/ptyhost"
 )
 
@@ -75,7 +77,17 @@ func newOpenSSHIntegration(t *testing.T, _ string, hooks Hooks) (*Service, *http
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	server := httptest.NewUnstartedServer(s.Handler())
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case openssh.InternalAskpassPath, openssh.InternalDialPath:
+			if r.Header.Get(openssh.HelperTokenHeader) == "" || r.Header.Values("AirTTY-Protocol") != nil ||
+				r.Header.Values("X-SSHMon-Control-Token") != nil {
+				t.Errorf("unexpected control headers or missing helper credential on %s", r.URL.Path)
+			}
+			t.Logf("%s %s AirTTY-Protocol absent, helper credential only", r.Method, r.URL.Path)
+		}
+		s.Handler().ServeHTTP(w, r)
+	}))
 	_ = server.Listener.Close()
 	server.Listener = listener
 	server.Start()

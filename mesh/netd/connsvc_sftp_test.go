@@ -233,7 +233,7 @@ func openPeerTicketWire(t *testing.T, server *httptest.Server, request conn.Tick
 		t.Fatal(err)
 	}
 	path := "/v1/conn/stream/" + string(request.Kind) + "?ticket=" + url.QueryEscape(ticket.Ticket)
-	if _, err := fmt.Fprintf(raw, "GET %s HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: sshmon-bridge\r\n\r\n", path); err != nil {
+	if _, err := fmt.Fprintf(raw, "GET %s HTTP/1.1\r\nHost: localhost\r\nAirTTY-Protocol: %s\r\nConnection: Upgrade\r\nUpgrade: sshmon-bridge\r\n\r\n", path, proto.ControlProtocolVersion); err != nil {
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(raw)
@@ -252,6 +252,7 @@ func openPeerTicketEvents(t *testing.T, server *httptest.Server) *bufio.Scanner 
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	response, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)

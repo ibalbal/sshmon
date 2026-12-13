@@ -100,6 +100,7 @@ func TestHostedPTYCanReattachAfterAppWriteFails(t *testing.T) {
 	issued := requestHostedTicket(t, s, nil)
 	local, client := peerPTYPipe(t)
 	r := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+issued.Ticket, nil)
+	r.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	r.Header.Set("Connection", "Upgrade")
 	r.Header.Set("Upgrade", "sshmon-bridge")
 	go s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), failingHostedPTYOutput{local}}, r)

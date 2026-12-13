@@ -2,7 +2,20 @@ package netd
 
 import "net/http"
 
-func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
+func (d *Daemon) registerControlRoutes(router *http.ServeMux) {
+	mux := http.NewServeMux()
+	var routes http.Handler = mux
+	if d.Service != nil {
+		// The connection handler already runs this middleware in both hosts.
+		router.Handle("/v1/conn", d.Service.Handler())
+		router.Handle("/v1/conn/", d.Service.Handler())
+		// Only mobile meshControl dispatches non-conn routes in-process.
+		if !d.cfg.SandboxInProcess || d.cfg.ControlSocket != "" {
+			routes = d.Service.ControlMiddleware(mux)
+		}
+	}
+	router.Handle("/", routes)
+
 	mux.HandleFunc("/v1/status", d.handleControlStatus)
 	mux.HandleFunc("/v1/shutdown", d.handleControlShutdown)
 	mux.HandleFunc("/v1/auth/login", d.handleControlLogin)
@@ -29,10 +42,6 @@ func (d *Daemon) registerControlRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/nodes/delete", d.handleControlDeleteNode)
 	mux.HandleFunc("/v1/snapshots/report", d.handleControlSnapshotsReport)
 	mux.HandleFunc("/v1/watch/token", d.handleControlWatchToken)
-
-	if d.Service != nil {
-		mux.Handle("/v1/conn/", d.Service.Handler())
-	}
 
 	// Canonical AirTTY Agent Protocol v1 broker & local PTY control endpoints
 	d.registerAgentBrokerRoutes(mux)

@@ -28,7 +28,7 @@ func TestConnEnvironmentWakeRefreshesMeshOnce(t *testing.T) {
 	mux := http.NewServeMux()
 	d.registerControlRoutes(mux)
 	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/conn/environment", strings.NewReader(`{"event":"wake"}`)))
+	mux.ServeHTTP(w, controlTestRequest(http.MethodPost, "/v1/conn/environment", strings.NewReader(`{"event":"wake"}`)))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("wake: HTTP %d %s", w.Code, w.Body)
 	}

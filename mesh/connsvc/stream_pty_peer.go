@@ -133,7 +133,10 @@ func (s *Service) runPeerPTY(b *peerPTYBridge, resume bool, resumeWindow time.Du
 			return nil, err
 		}
 		if resp.BaseOffset > b.cursor.Offset() {
-			reset := proto.PTYControlPayload{Type: proto.PTYControlOverflowReset, BaseOffset: resp.BaseOffset, CurrentOffset: resp.CurrentOffset}
+			reset := struct {
+				proto.PTYControlPayload
+				RecoveryBytes int `json:"recoveryBytes"`
+			}{PTYControlPayload: proto.PTYControlPayload{Type: proto.PTYControlOverflowReset, BaseOffset: resp.BaseOffset, CurrentOffset: resp.CurrentOffset}}
 			if err := b.writer.WriteControlJSON(reset); err != nil {
 				peer.Close()
 				return nil, err
@@ -216,15 +219,16 @@ func (b *peerPTYBridge) openRequest(resume bool) proto.StreamOpenRequest {
 }
 
 func (s *Service) openPTYPeer(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
-	if s.hooks.OpenPeerStream == nil {
-		return nil, proto.StreamOpenResponse{}, conn.ErrRouteUnavailable
-	}
-	peer, resp, err := s.hooks.OpenPeerStream(ctx, peerID, req)
+	peer, resp, err := s.openPeerControl(ctx, peerID, req)
 	if resp.ErrorCode == proto.StreamOpenMaxSessions {
 		return nil, resp, conn.APIError{Code: conn.ErrCodeMaxSessions, Message: "peer PTY session limit reached"}
 	}
 	if err != nil {
 		return nil, resp, err
+	}
+	if resp.ShellGeneration == 0 {
+		peer.Close()
+		return nil, resp, invalidRequest("missing peer PTY shellGeneration")
 	}
 	if resp.Resumed != (req.AttachMode != proto.PTYAttachCreate) {
 		_ = peer.Close()

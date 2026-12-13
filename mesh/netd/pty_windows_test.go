@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sshmon/mesh/proto"
 )
 
 func TestWindowsControlShutdownAndLoopbackTCPTokenAuth(t *testing.T) {
@@ -59,6 +61,7 @@ func TestWindowsControlShutdownAndLoopbackTCPTokenAuth(t *testing.T) {
 
 	// Authenticated GET /v1/status MUST succeed
 	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/v1/status", nil)
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	req.Header.Set(controlTokenHeader, tok)
 	authResp, err := client.Do(req)
 	if err != nil {
@@ -73,6 +76,7 @@ func TestWindowsControlShutdownAndLoopbackTCPTokenAuth(t *testing.T) {
 
 	// Authenticated POST /v1/shutdown MUST close d.ShutdownCh() without SIGTERM
 	shutReq, _ := http.NewRequest(http.MethodPost, "http://"+addr+"/v1/shutdown", nil)
+	shutReq.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	shutReq.Header.Set(controlTokenHeader, tok)
 	shutResp, err := client.Do(shutReq)
 	if err != nil {

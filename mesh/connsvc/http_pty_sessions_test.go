@@ -78,12 +78,12 @@ func TestHTTPPTYSessionsLocalLifecycle(t *testing.T) {
 }
 
 func TestHTTPPTYSessionsWithoutLocalHosting(t *testing.T) {
-	s := newHTTPContractService(t, Hooks{OpenPeerStream: func(_ context.Context, id string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+	s := newHTTPContractService(t, Hooks{BindPeerControl: scriptedPeerControl(t, func(_ context.Context, id string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 		if req.Kind != proto.StreamPeerPTYCtrl || id != "denied" {
 			t.Fatalf("unexpected peer control: %q %+v", id, req)
 		}
 		return nil, proto.StreamOpenResponse{}, proto.PeerDenial{DenyReason: proto.DenyRevoked}
-	}})
+	})})
 	r := requestHTTP(t, s, http.MethodGet, "pty-sessions", nil)
 	if r.Code != http.StatusOK || strings.TrimSpace(r.Body.String()) != `{"sessions":[]}` {
 		t.Fatalf("local list: %d %s", r.Code, r.Body)

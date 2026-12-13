@@ -64,7 +64,7 @@ func TestPTYControlPeerRoutesAndShareIsolation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	wire, rejected, err := f.client.OpenPeerStream(ctx, peer.ID, proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "ninth", ClientInstanceID: "client", AttachMode: proto.PTYAttachCreate,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "ninth", ClientInstanceID: "client", AttachMode: proto.PTYAttachCreate,
 	})
 	if wire != nil {
 		wire.Close()
@@ -117,7 +117,7 @@ func TestPTYControlRejectsInvalidPeerLabels(t *testing.T) {
 	defer host.CloseAll()
 	d := &Daemon{ptyManager: host}
 	req := proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY, SessionID: "bad-label",
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "bad-label",
 		ClientInstanceID: "client", AttachMode: proto.PTYAttachCreate,
 		Labels: map[string]string{"workspace": strings.Repeat("x", 257)},
 	}

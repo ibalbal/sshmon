@@ -50,3 +50,52 @@ func TestPTYSessionContract(t *testing.T) {
 		t.Fatalf("inputDropped: %+v", drop)
 	}
 }
+
+type airttyCompatRow struct {
+	Name   string                  `json:"name"`
+	Local  proto.ProtocolHandshake `json:"local"`
+	Remote proto.ProtocolHandshake `json:"remote"`
+	Result proto.CompatResult      `json:"result"`
+}
+
+func registerControlGoldens(t *testing.T, types map[string]func() any) {
+	t.Helper()
+	const dir = "p2-11/"
+	files, err := filepath.Glob("testdata/contract/" + dir + "*.json")
+	if err != nil || len(files) != 10 {
+		t.Fatalf("control goldens %v: %v", files, err)
+	}
+	types[dir+"peer.hello.request.json"] = airttyJSONType[proto.StreamOpenRequest]
+	types[dir+"peer.hello.response.json"] = airttyJSONType[proto.ControlHello]
+	types[dir+"peer.open.upgradeRequired.json"] = airttyJSONType[proto.StreamOpenResponse]
+	types[dir+"compat-matrix.json"] = airttyJSONType[[]airttyCompatRow]
+	types[dir+"hello.response.json"] = airttyJSONType[proto.ControlHello]
+	types[dir+"hello.response.degraded.json"] = airttyJSONType[proto.ControlHello]
+	for _, name := range []string{"upgradeRequired.app", "upgradeRequired.localNetd", "upgradeRequired.peerNetd", "invalidRequest.malformedProtocolHeader"} {
+		types[dir+"error."+name+".json"] = airttyJSONType[conn.APIError]
+	}
+	for _, file := range files {
+		if types[dir+filepath.Base(file)] == nil {
+			t.Fatalf("unregistered golden %s", file)
+		}
+	}
+}
+
+func TestAirTTYControlMatrix(t *testing.T) {
+	rows := airttyDecodeGolden[[]airttyCompatRow](t, "p2-11/compat-matrix.json")
+	if len(rows) != 10 {
+		t.Fatalf("matrix rows: %d", len(rows))
+	}
+	for _, row := range rows {
+		got := proto.EvaluateHandshake(row.Local, row.Remote)
+		t.Logf("Go %s %s", row.Name, got)
+		if got != row.Result {
+			t.Errorf("%s: want %s", row.Name, row.Result)
+		}
+	}
+	airttyExpectErr(t, `{"code":"policyDenied","upgrade":{"target":"app","requiredVersion":"1.0"}}`, new(conn.APIError))
+	airttyExpectErr(t, `{"code":"upgradeRequired","stage":"channel","retryable":true,"upgrade":{"target":"app","requiredVersion":"1.0"}}`, new(conn.APIError))
+	if !conn.ErrCodeUpgradeRequired.Valid() || conn.ErrCodeUpgradeRequired.Retryable() {
+		t.Fatal("invalid upgrade classification")
+	}
+}

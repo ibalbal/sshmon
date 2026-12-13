@@ -1,0 +1,17 @@
+{
+  "protocol": {
+    "protocolVersion": "1.0",
+    "minProtocolVersion": "1.0",
+    "clientKind": "netd",
+    "clientVersion": "test",
+    "capabilities": [
+      "pty.hosted",
+      "pty.sessions",
+      "pty.shellGeneration",
+      "pty.inputDropped",
+      "pty.replayFrom",
+      "events.ptySession"
+    ]
+  },
+  "instanceId": "epoch-1"
+}

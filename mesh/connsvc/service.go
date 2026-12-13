@@ -23,14 +23,18 @@ import (
 // Hooks supplies the host capabilities and persistence used by Service.
 // Mesh hooks may be nil on hosts without a Mesh session.
 type Hooks struct {
-	StateDir        string
-	Caps            conn.PlatformCaps
-	SSHConfig       conn.SSHConfigResolver
-	SelfNodeID      func() string
-	PeerLookup      func(peerID string) (conn.PeerRouteState, bool)
-	DialPeerSubnet  func(ctx context.Context, peerID, addr string) (net.Conn, error)
-	DialPeerHostSSH func(ctx context.Context, peerID string) (net.Conn, error)
-	DialTCP         func(ctx context.Context, network, addr string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error)
+	ClientVersion     string
+	AgentCapabilities func() []string
+	StateDir          string
+	Caps              conn.PlatformCaps
+	SSHConfig         conn.SSHConfigResolver
+	SelfNodeID        func() string
+	PeerLookup        func(peerID string) (conn.PeerRouteState, bool)
+	DialPeerSubnet    func(ctx context.Context, peerID, addr string) (net.Conn, error)
+	DialPeerHostSSH   func(ctx context.Context, peerID string) (net.Conn, error)
+	DialTCP           func(ctx context.Context, network, addr string, opts bypass.DialOptions) (net.Conn, bypass.Bound, error)
+	// BindPeerControl pins hello and PTY commands to the very same transport.
+	BindPeerControl func(context.Context, string, proto.StreamOpenRequest) (PeerControlLink, error)
 	// OpenPeerStream returns a classified error for any rejected or failed open.
 	// Its transport also classifies read and write failures and preserves EOF.
 	// A PEER_SFTP transport implements CloseWrite for half-closed transfers.
@@ -51,6 +55,7 @@ type Hooks struct {
 // Service owns the shared connection runtime. Hosts own authentication of the
 // transport and the lifetime of resources passed in Hooks.
 type Service struct {
+	peerControl  peerControlCache
 	hooks        Hooks
 	prefs        *preferenceStore
 	pool         *sshcore.Pool
@@ -140,7 +145,7 @@ func New(h Hooks) (*Service, error) {
 		// It exposes neither local shells nor a local session inventory.
 		s.sshHost = ptyhost.NewHost()
 	}
-	s.handler = s.managementHandler()
+	s.handler = s.ControlMiddleware(s.managementHandler())
 	return s, nil
 }
 

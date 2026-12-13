@@ -23,7 +23,7 @@ func TestPeerPTYResumeOffsetAfterOverflowReset(t *testing.T) {
 			opens <- req
 			if req.ResumeOffset == 500 {
 				return first, proto.StreamOpenResponse{
-					OK: true, RouteKind: proto.RouteMeshRelay, Resumed: true, BaseOffset: 500, CurrentOffset: 510,
+					OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay, Resumed: true, BaseOffset: 500, CurrentOffset: 510,
 				}, nil
 			}
 			return nil, proto.StreamOpenResponse{}, sessionNotFound()

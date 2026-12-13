@@ -98,7 +98,14 @@ func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.Pu
 		cancelStream()
 	}
 
-	ticket, grantReg, err := d.authorizeInboundStream(callerPub, req, deny)
+	// PEER_HELLO discloses PTY capabilities. Use the same policy, grant
+	// checks and revocation tracking as PTY control, retaining the actual
+	// stream kind for dispatch only after authorization.
+	authReq := req
+	if req.Kind == proto.StreamPeerHello {
+		authReq.Kind = proto.StreamPeerPTYCtrl
+	}
+	ticket, grantReg, err := d.authorizeInboundStream(callerPub, authReq, deny)
 	if err != nil {
 		if errors.Is(err, errGrantVerificationKeyUnavailable) {
 			bs.abort()
@@ -110,7 +117,7 @@ func (d *Daemon) handleInboundStream(rawStream quic.Stream, callerPub ed25519.Pu
 	if grantReg != nil {
 		defer d.unregisterGrantStream(grantReg.id)
 	}
-	id, err := d.registerInboundPeerStream(callerPub, req, deny)
+	id, err := d.registerInboundPeerStream(callerPub, authReq, deny)
 	if err != nil {
 		bs.rejectOpen(err, routeKind)
 		return
@@ -150,6 +157,23 @@ func (d *Daemon) serveAuthorizedStream(
 		}()
 		_ = StreamMetrics(streamCtx, bs, d.metricsInterval)
 		_ = bs.Close()
+
+	case proto.StreamPeerHello:
+		defer bs.Close()
+		if denial, expired := d.ptyControlExpiry(ticketPayload, time.Now()); expired {
+			bs.deny(denial)
+			return
+		}
+		if streamCtx.Err() != nil || !bs.validateInboundPTYOpen(req, "") {
+			return
+		}
+		if err := bs.respond(proto.StreamOpenResponse{OK: true}); err != nil {
+			bs.abort()
+			return
+		}
+		if err := frame.WriteJSONLine(bs, d.Service.ControlHello()); err != nil {
+			bs.abort()
+		}
 
 	case proto.StreamPeerPTY:
 		d.serveInboundPTY(streamCtx, bs, callerPub, req, ticketPayload, routeKind)

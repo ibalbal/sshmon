@@ -49,7 +49,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 
 	sessionID := "pty-resume-test-001"
 	s1, resp1, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachCreate,
 		Cols:             100,
@@ -103,7 +103,7 @@ func TestResumablePeerPTYReplaysMissedOutputAndSurvivesQUICDrop(t *testing.T) {
 	// Reattach using the exact received byte offset!
 	offset := uint64(received1.Len())
 	s2, resp2, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachAttach,
 		Cols:             120,
@@ -238,7 +238,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 
 	sessionID := "pty-owner-bound-01"
 	s1, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		ClientInstanceID: "peer-a",
 		AttachMode:       proto.PTYAttachCreate,
 		Cols:             80,
@@ -253,7 +253,7 @@ func TestResumablePeerPTYRejectsOtherPeerIdentityAndExplicitCloseTerminates(t *t
 	// Peer C (same account, different Ed25519 key) may now multi-attach concurrently as observer
 	// without hijacking peer A's controller write-lock or terminating the session.
 	sC, respC, attachCErr := peerC.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		ClientInstanceID: "peer-c",
 		AttachMode:       proto.PTYAttachAttach,
 		Cols:             80,

@@ -1,0 +1,7 @@
+{
+  "code": "invalidRequest",
+  "reason": "malformedProtocolHeader",
+  "stage": "channel",
+  "retryable": false,
+  "message": "expected one AirTTY-Protocol version"
+}

@@ -34,12 +34,12 @@ func TestMeshNetPreferencesExcludeConnectionBypass(t *testing.T) {
 	}
 	connControlJSON(t, handler, http.MethodPut, "preferences", conn.Preferences{BypassTUN: false}, http.StatusOK, nil)
 	res := httptest.NewRecorder()
-	handler.ServeHTTP(res, httptest.NewRequest(http.MethodPut, "/v1/net-prefs", bytes.NewBufferString(`{"bypassTun":true,"enablePortMap":false}`)))
+	handler.ServeHTTP(res, controlTestRequest(http.MethodPut, "/v1/net-prefs", bytes.NewBufferString(`{"bypassTun":true,"enablePortMap":false}`)))
 	if res.Code != http.StatusOK || d.Service.Preferences().BypassTUN {
 		t.Fatalf("Mesh route changed connection bypass: %d %s", res.Code, res.Body)
 	}
 	res = httptest.NewRecorder()
-	handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/v1/net-prefs", nil))
+	handler.ServeHTTP(res, controlTestRequest(http.MethodGet, "/v1/net-prefs", nil))
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(res.Body.Bytes(), &keys); err != nil || keys["bypassTun"] != nil || keys["bypassTUN"] != nil {
 		t.Fatalf("Mesh route exposed connection bypass: %s (%v)", res.Body, err)
@@ -85,7 +85,7 @@ func connControlJSON(t *testing.T, handler http.Handler, method, path string, bo
 			t.Fatal(err)
 		}
 	}
-	req := httptest.NewRequest(method, "/v1/conn/"+path, &buf)
+	req := controlTestRequest(method, "/v1/conn/"+path, &buf)
 	res := httptest.NewRecorder()
 	handler.ServeHTTP(res, req)
 	if res.Code != status {

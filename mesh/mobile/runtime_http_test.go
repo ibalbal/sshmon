@@ -186,9 +186,13 @@ func runtimeJSON(t *testing.T, client *http.Client, method, path string, request
 
 func runtimeRequest(t *testing.T, client *http.Client, req *http.Request, status int) *http.Response {
 	t.Helper()
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", req.Method, req.URL.Path, err)
+	}
+	if resp.Header.Get("AirTTY-Instance") == "" {
+		t.Fatalf("%s omitted AirTTY-Instance", req.URL.Path)
 	}
 	if resp.StatusCode != status {
 		body, _ := io.ReadAll(resp.Body)
@@ -382,4 +386,24 @@ func serveRuntimeSSHExec(stream ssh.Channel, requests <-chan *ssh.Request) {
 		_, _ = stream.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{7}))
 		return
 	}
+}
+
+func TestRuntimeControlProtocol(t *testing.T) {
+	rt := newTestRuntime(t)
+	client := runtimeHTTPClient(t, rt)
+	resp, err := client.Get(runtimeHTTPBase + "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var api conn.APIError
+	if err := json.NewDecoder(resp.Body).Decode(&api); err != nil || resp.StatusCode != http.StatusPreconditionFailed || api.Code != conn.ErrCodeUpgradeRequired || api.Upgrade == nil || api.Upgrade.Target != "app" {
+		t.Fatalf("runtime accepted versionless client: %s %+v %v", resp.Status, api, err)
+	}
+	var hello proto.ControlHello
+	runtimeJSON(t, client, http.MethodGet, "hello", nil, http.StatusOK, &hello)
+	if hello.InstanceID == "" || hello.InstanceID != resp.Header.Get("AirTTY-Instance") || hello.Protocol.ProtocolVersion != proto.ControlProtocolVersion {
+		t.Fatalf("runtime hello: %+v", hello)
+	}
+	t.Logf("cbridge GET /v1/conn/hello AirTTY-Protocol=%s -> 200, unversioned -> 412", proto.ControlProtocolVersion)
 }

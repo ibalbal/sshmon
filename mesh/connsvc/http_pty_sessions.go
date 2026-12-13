@@ -120,12 +120,9 @@ func (s *Service) ptyControl(ctx context.Context, peer string, req proto.PTYCtrl
 
 func (s *Service) peerPTYControl(ctx context.Context, peer string, req proto.PTYCtrlRequest) (proto.PTYCtrlResponse, error) {
 	var res proto.PTYCtrlResponse
-	if s.hooks.OpenPeerStream == nil {
-		return res, conn.ErrRouteUnavailable
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	wire, _, err := s.hooks.OpenPeerStream(ctx, peer, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl})
+	wire, _, err := s.openPeerControl(ctx, peer, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl})
 	if err != nil {
 		return res, err
 	}

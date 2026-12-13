@@ -1,0 +1,13 @@
+{
+  "code": "upgradeRequired",
+  "message": "control protocol upgrade required",
+  "retryable": false,
+  "stage": "channel",
+  "upgrade": {
+    "target": "app",
+    "requiredVersion": "1.0",
+    "missingCapabilities": [
+      "pty.shellGeneration"
+    ]
+  }
+}

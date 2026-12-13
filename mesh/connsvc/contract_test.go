@@ -72,6 +72,7 @@ func requestHTTP(t *testing.T, s *Service, method, path string, body []byte) *ht
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	req := httptest.NewRequestWithContext(ctx, method, "/v1/conn/"+path, bytes.NewReader(body))
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}

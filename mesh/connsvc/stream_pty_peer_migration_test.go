@@ -30,9 +30,9 @@ func TestPeerPTYDeliversBufferedInputDuringEarlyUpgrade(t *testing.T) {
 			}
 			select {
 			case <-upgrade:
-				return second, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, Resumed: true}, nil
+				return second, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshDirect, Resumed: true}, nil
 			default:
-				return relay, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
+				return relay, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay}, nil
 			}
 		},
 		WatchPeerStreamUpgrade: func(_ string, peer io.ReadWriteCloser) (<-chan struct{}, func()) {

@@ -230,6 +230,7 @@ func daemonStatusCursor(t *testing.T, service *connsvc.Service) uint64 {
 	defer cancel()
 	req := httptest.NewRequest("GET", "/v1/conn/events", nil).WithContext(ctx)
 	res := &snapshotEndRecorder{ResponseRecorder: httptest.NewRecorder(), done: cancel}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	service.Handler().ServeHTTP(res, req)
 	for _, frame := range strings.Split(res.Body.String(), "\n\n") {
 		line, rest, _ := strings.Cut(frame, "\n")

@@ -100,6 +100,7 @@ func openObservedSFTPWire(t *testing.T, s *Service, ticket string, snapshot func
 	observed := make(chan conn.StateEvent, 1)
 	wire := &observedSFTPClose{Conn: server, observe: func() { observed <- snapshot() }}
 	req := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/sftp?ticket="+ticket, nil)
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "sshmon-bridge")
 	go s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), wire}, req)

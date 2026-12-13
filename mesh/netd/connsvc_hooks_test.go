@@ -88,6 +88,7 @@ func TestConnectionServiceUsesControlAuthAndSharedPreferences(t *testing.T) {
 	handler := d.controlTokenMiddleware(d.ControlHandler())
 	request := func(method, path, body, token string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/v1/conn/"+path, strings.NewReader(body))
+		req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 		req.Header.Set(controlTokenHeader, token)
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)

@@ -25,6 +25,10 @@ var errMeshNotConnected = conn.APIError{
 // ConnServiceHooks binds Mesh hooks to the daemon returned at the time of each
 // call.
 func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) connsvc.Hooks {
+	base.ClientVersion = DaemonVersion
+	// Agent local PTYs use the same hosted sessions as /v1/conn. Do not
+	// advertise the Agent event format as a control capability.
+	base.AgentCapabilities = func() []string { return []string{"pty.hosted", "pty.sessions"} }
 	current := func() *Daemon {
 		if resolve != nil {
 			if d, err := resolve(); err == nil {
@@ -89,6 +93,12 @@ func ConnServiceHooks(resolve func() (*Daemon, error), base connsvc.Hooks) conns
 		}
 		return nil
 	}
+	base.BindPeerControl = func(ctx context.Context, peerID string, req proto.StreamOpenRequest) (connsvc.PeerControlLink, error) {
+		if d := current(); d != nil {
+			return d.bindPeerControl(ctx, peerID, req)
+		}
+		return connsvc.PeerControlLink{}, errMeshNotConnected
+	}
 	base.OpenPeerStream = func(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 		if d := current(); d != nil {
 			return d.openConnPeerStream(ctx, peerID, req)
@@ -117,6 +127,57 @@ func (d *Daemon) connSelfNodeID() string {
 		return ""
 	}
 	return d.identity.NodeID
+}
+
+// Resolve authorization and the carrying route once. A connection that starts
+// draining between hello and an open must fail here, never redial under the
+// already negotiated capabilities.
+func (d *Daemon) bindPeerControl(ctx context.Context, peerID string, req proto.StreamOpenRequest) (connsvc.PeerControlLink, error) {
+	if d.IsHibernated() {
+		d.WakeOnDemand(ctx)
+	}
+	peer, err := d.peerForStream(ctx, peerID, &req)
+	if err != nil {
+		return connsvc.PeerControlLink{}, connPeerStreamError(err, peerGrantRef{})
+	}
+	learned := d.magicsock != nil && d.magicsock.learnedCandidateAddr(peerID) != nil
+	entry, err := d.getOrDialPeer(ctx, peer, resolveStreamDialPolicy(req, peer, d.signalConnected.Load(), learned))
+	if err != nil {
+		return connsvc.PeerControlLink{}, connPeerStreamError(err, peerGrantRef{})
+	}
+	return connsvc.PeerControlLink{
+		Lifetime: entry.conn.Context(), Release: entry.release,
+		Open: func(ctx context.Context, r proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
+			r.GrantTicket = req.GrantTicket
+			if !entry.acquire() {
+				return nil, proto.StreamOpenResponse{}, conn.ErrRouteUnavailable
+			}
+			openCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			raw, err := entry.conn.OpenStreamSync(openCtx)
+			cancel()
+			if err != nil {
+				entry.release()
+				if ctx.Err() == nil {
+					d.evictConnEntry(peerID, entry)
+				}
+				return nil, proto.StreamOpenResponse{}, connPeerStreamError(err, peerGrantRef{})
+			}
+			stream := &trackedStream{BufferedStream: NewBufferedStream(raw), entry: entry, peerGrant: d.peerGrantForStream(peerID, r.GrantTicket)}
+			response, err := exchangePeerStreamHeader(ctx, stream, r)
+			if err == nil {
+				response.RouteKind = classifyPeerRoute(entry.linkType, peer.Endpoints, entry.remoteAddr)
+				if response.OK {
+					return &connPeerStream{trackedStream: stream, pty: r.Kind == proto.StreamPeerPTY}, response, nil
+				}
+				err = peerStreamResponseError(response)
+			} else if ctx.Err() == nil && !isPeerStreamPolicyError(err) {
+				d.evictConnEntry(peerID, entry)
+			}
+			stream.CancelRead(0)
+			stream.Close()
+			return nil, response, connPeerStreamError(err, stream.peerGrant)
+		},
+	}, nil
 }
 
 func (d *Daemon) openConnPeerStream(ctx context.Context, peerID string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
@@ -261,6 +322,9 @@ func (d *Daemon) controlTokenMiddleware(next http.Handler) http.Handler {
 		}
 		got := strings.TrimSpace(r.Header.Get(controlTokenHeader))
 		if subtle.ConstantTimeCompare([]byte(got), []byte(d.controlToken)) != 1 {
+			if d.Service != nil {
+				w.Header().Set("AirTTY-Instance", d.Service.ControlInstanceID())
+			}
 			writeControlUnauthorized(w, r)
 			return
 		}

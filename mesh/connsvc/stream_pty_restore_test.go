@@ -268,7 +268,7 @@ func TestPeerPTYClampsReplayFrom(t *testing.T) {
 		if req.ResumeOffset != 2 || req.Name != "" || req.Labels != nil {
 			return nil, proto.StreamOpenResponse{}, invalidRequest("unexpected resume options")
 		}
-		return peer, proto.StreamOpenResponse{OK: true, Resumed: true, BaseOffset: 11, CurrentOffset: 15, RouteKind: proto.RouteMeshDirect}, nil
+		return peer, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, Resumed: true, BaseOffset: 11, CurrentOffset: 15, RouteKind: proto.RouteMeshDirect}, nil
 	}})
 	ticket := issueStreamTicket(t, s, conn.TicketRequest{Kind: conn.StreamKindPTY, Target: conn.Target{PeerNodeID: "peer", PeerService: proto.PeerServicePeer},
 		PTY: &conn.PTYTicketOptions{Name: "ignored", Labels: map[string]string{"a": "b"}, Resume: &conn.PTYResumeOptions{PTYSessionID: "test", ResumeOffset: 2}}})

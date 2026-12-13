@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"sshmon/mesh/conn"
+	"sshmon/mesh/proto"
 )
 
 func TestSSEContract(t *testing.T) {
@@ -369,6 +370,7 @@ func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eve
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	if cursor.epoch != "" {
 		req.Header.Set("Last-Event-ID", cursor.String())
 	}
@@ -382,8 +384,8 @@ func openEventStreamWithCursor(t *testing.T, server *httptest.Server, cursor eve
 		t.Fatalf("SSE response = %s, Content-Type %q", resp.Status, resp.Header.Get("Content-Type"))
 	}
 	epoch := resp.Header.Get("AirTTY-Event-Epoch")
-	if epoch == "" {
-		t.Fatal("SSE response omitted AirTTY-Event-Epoch")
+	if epoch == "" || resp.Header.Get("AirTTY-Instance") != epoch {
+		t.Fatal("SSE instance and event epoch must match")
 	}
 	return &eventTestStream{scanner: bufio.NewScanner(resp.Body), close: resp.Body.Close, epoch: epoch}
 }

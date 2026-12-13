@@ -107,8 +107,7 @@ func (d *Daemon) serveInboundPTY(
 	routeKind proto.RouteKind,
 ) {
 	sessionID := ptyhost.SanitizeSessionID(req.SessionID)
-	if err := validateInboundPTYOpen(req, sessionID); err != nil {
-		bs.rejectOpen(err, routeKind)
+	if !bs.validateInboundPTYOpen(req, sessionID) {
 		return
 	}
 	caller := d.resolvePTYCallerIdentity(callerPub, req, ticketPayload)
@@ -149,9 +148,37 @@ func (d *Daemon) serveInboundPTY(
 	}
 }
 
-func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error {
-	reject := func(message string) error {
-		return peerStreamProtocolError{code: proto.StreamOpenInvalidRequest, message: message}
+// Validate all three PTY stream headers before acknowledging a control
+// stream, disclosing capabilities, or touching the session inventory.
+func (bs *inboundPeerWire) validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) bool {
+	reject := func(message string) bool {
+		bs.rejectOpen(peerStreamProtocolError{code: proto.StreamOpenInvalidRequest, message: message}, bs.routeKind)
+		return false
+	}
+	local := proto.ControlProtocolHandshake("netd", DaemonVersion)
+	remote := proto.ProtocolHandshake{ProtocolVersion: req.ControlProtocol, MinProtocolVersion: local.MinProtocolVersion}
+	if proto.EvaluateHandshake(local, remote) == proto.UpgradeRequired {
+		// Upgrade targets are relative to the caller receiving the response.
+		upgrade := &proto.Upgrade{Target: "localNetd", RequiredVersion: local.MinProtocolVersion}
+		if req.ControlProtocol != "" {
+			order, err := proto.CompareProtocolVersions(req.ControlProtocol, local.ProtocolVersion)
+			if err != nil {
+				return reject("invalid controlProtocol")
+			}
+			if order > 0 {
+				upgrade.Target, upgrade.RequiredVersion = "peerNetd", req.ControlProtocol
+			}
+		}
+		defer bs.Close()
+		if err := bs.respond(proto.StreamOpenResponse{
+			ErrorCode: proto.StreamOpenUpgradeRequired, Upgrade: upgrade, Error: "control protocol upgrade required",
+		}); err != nil {
+			bs.abort()
+		}
+		return false
+	}
+	if req.Kind != proto.StreamPeerPTY {
+		return true
 	}
 	if sessionID == "" {
 		return reject("valid sessionId is required")
@@ -161,7 +188,7 @@ func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error
 	}
 	switch req.AttachMode {
 	case proto.PTYAttachAttach, proto.PTYAttachObserve, proto.PTYAttachTakeover:
-		return nil
+		return true
 	case proto.PTYAttachCreate:
 		if err := ptyhost.ValidateLabels(req.Labels); err != nil {
 			return reject(err.Error())
@@ -169,7 +196,7 @@ func validateInboundPTYOpen(req proto.StreamOpenRequest, sessionID string) error
 		if req.ResumeOffset != 0 {
 			return reject("resumeOffset is invalid for attachMode create")
 		}
-		return nil
+		return true
 	default:
 		return reject("valid attachMode is required")
 	}
@@ -224,6 +251,9 @@ func (d *Daemon) serveInboundPTYCtrl(
 	}
 	if ctx.Err() != nil {
 		_ = bs.Close()
+		return
+	}
+	if !bs.validateInboundPTYOpen(openReq, "") {
 		return
 	}
 	if err := bs.respond(proto.StreamOpenResponse{OK: true, RouteKind: routeKind}); err != nil {

@@ -201,11 +201,11 @@ func newTestPeerPair(t *testing.T, metricsInterval time.Duration) (*Daemon, *Dae
 func unixHTTPClient(sockPath string) *http.Client {
 	return &http.Client{
 		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
+		Transport: controlTestTransport{&http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return dialControl(ctx, sockPath)
 			},
-		},
+		}},
 	}
 }
 
@@ -639,7 +639,7 @@ func TestStreamPeerPTYEndToEnd(t *testing.T) {
 	defer cancel()
 
 	qstream, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		SessionID:        "peer-pty-test-session",
 		ClientInstanceID: "peer-pty-test-client",
 		AttachMode:       proto.PTYAttachCreate,
@@ -1145,7 +1145,7 @@ func TestCrossAccountGrantTicketAndInstantRevocation(t *testing.T) {
 
 	// Dual-ACL check: PEER_PTY must be rejected because ticket.AllowHostPTY == false even though SelfPolicy allows it!
 	if _, _, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind: proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 	}); err == nil {
 		t.Fatal("expected Dual-ACL to reject PEER_PTY when GrantTicket has AllowHostPTY=false")
 	}
@@ -1740,7 +1740,7 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	// 3. Open StreamPeerPTY: must synchronously upgrade activeConns from LinkRelay -> LinkDirect
 	// BEFORE opening the PTY stream so the PTY stream itself runs natively over LinkDirect!
 	ptyStream, ptyResp, err := peerA.OpenPeerStream(ctx, peerB.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		SessionID:        "peer-pty-test-session",
 		ClientInstanceID: "peer-pty-test-client",
 		AttachMode:       proto.PTYAttachCreate,
@@ -1836,7 +1836,7 @@ func TestInteractiveStreamUpgradesSynchronouslyFromRelayToDirect(t *testing.T) {
 	peerA2.MagicSock().InvalidatePeerDirect(peerB2.SelfNodeID())
 
 	ptyStream2, ptyResp2, err := peerA2.OpenPeerStream(ctx, peerB2.SelfNodeID(), proto.StreamOpenRequest{
-		Kind:             proto.StreamPeerPTY,
+		Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion,
 		SessionID:        "peer-pty-test-session",
 		ClientInstanceID: "peer-pty-test-client",
 		AttachMode:       proto.PTYAttachCreate,

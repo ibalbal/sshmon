@@ -54,6 +54,7 @@ func TestSSHPTYUsesResizeReceivedDuringHandshake(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+ticket.Ticket, nil)
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "sshmon-bridge")
 	go s.Handler().ServeHTTP(pipeStreamRecorder{httptest.NewRecorder(), server}, req)

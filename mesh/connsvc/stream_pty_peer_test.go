@@ -35,9 +35,9 @@ func testPeerPTYResume(t *testing.T, hotMigration bool) {
 		OpenPeerStream: func(_ context.Context, _ string, req proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			opens <- req
 			if req.AttachMode == proto.PTYAttachCreate {
-				return first, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
+				return first, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay}, nil
 			}
-			return second, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, Resumed: true, CurrentOffset: req.ResumeOffset}, nil
+			return second, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshDirect, Resumed: true, CurrentOffset: req.ResumeOffset}, nil
 		},
 		WatchPeerStreamUpgrade: func(_ string, peer io.ReadWriteCloser) (<-chan struct{}, func()) {
 			if peer == first {
@@ -136,7 +136,7 @@ func TestPeerPTYRecoveryWindowPublishesFailed(t *testing.T) {
 		OpenPeerStream: func(ctx context.Context, _ string, _ proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			if initial {
 				initial = false
-				return first, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
+				return first, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay}, nil
 			}
 			<-ctx.Done()
 			return nil, proto.StreamOpenResponse{}, ctx.Err()
@@ -199,7 +199,7 @@ func TestPeerPTYAdministrativeCloseReachesPeer(t *testing.T) {
 	peer, remote := peerPTYPipe(t)
 	s := newPeerPTYService(t, Hooks{
 		OpenPeerStream: func(_ context.Context, _ string, _ proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
-			return peer, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect, Role: proto.PTYRoleController}, nil
+			return peer, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshDirect, Role: proto.PTYRoleController}, nil
 		},
 	})
 	ticket := issuePeerPTYTicket(t, s)
@@ -262,7 +262,7 @@ func TestPeerPTYTransportDenialDoesNotResume(t *testing.T) {
 					if opens.Add(1) != 1 {
 						return nil, proto.StreamOpenResponse{}, denial
 					}
-					return stream, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshRelay}, nil
+					return stream, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshRelay}, nil
 				},
 				WatchPeerStreamUpgrade: func(string, io.ReadWriteCloser) (<-chan struct{}, func()) {
 					return upgrade, nil
@@ -336,7 +336,7 @@ func TestPeerPTYDetachWhenPeerStopsReading(t *testing.T) {
 			if opens.Add(1) != 1 {
 				return nil, proto.StreamOpenResponse{}, errors.New("detached PTY reopened")
 			}
-			return stream, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect}, nil
+			return stream, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshDirect}, nil
 		},
 	})
 	events := subscribeStreamEvents(t, s)
@@ -391,7 +391,7 @@ func TestPeerPTYConvertsInternalDenialControl(t *testing.T) {
 	s := newPeerPTYService(t, Hooks{
 		OpenPeerStream: func(context.Context, string, proto.StreamOpenRequest) (io.ReadWriteCloser, proto.StreamOpenResponse, error) {
 			opens.Add(1)
-			return peer, proto.StreamOpenResponse{OK: true, RouteKind: proto.RouteMeshDirect}, nil
+			return peer, proto.StreamOpenResponse{OK: true, ShellGeneration: 1, RouteKind: proto.RouteMeshDirect}, nil
 		},
 	})
 	ticket := issuePeerPTYTicket(t, s)
@@ -446,6 +446,7 @@ func TestPTYTerminalWriteDoesNotBlockWhenAppStopsReading(t *testing.T) {
 	ticket := issuePeerPTYTicket(t, s)
 	local, client := peerPTYPipe(t)
 	r := httptest.NewRequest(http.MethodGet, "/v1/conn/stream/pty?ticket="+ticket.Ticket, nil)
+	r.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 	r.Header.Set("Connection", "Upgrade")
 	r.Header.Set("Upgrade", "sshmon-bridge")
 	done := make(chan struct{})
@@ -502,6 +503,9 @@ func newPeerPTYService(t *testing.T, hooks Hooks) *Service {
 	t.Helper()
 	hooks.PeerLookup = func(id string) (conn.PeerRouteState, bool) {
 		return conn.PeerRouteState{Online: true, Direct: true, Relay: true, RelayVia: "region", SupportsPeerPTY: true}, id == "peer"
+	}
+	if hooks.BindPeerControl == nil {
+		hooks.BindPeerControl = scriptedPeerControl(t, hooks.OpenPeerStream)
 	}
 	return newHTTPContractService(t, hooks)
 }

@@ -22,12 +22,16 @@ func (s *upgradedStream) Read(p []byte) (int, error) {
 // upgradeStream switches a control connection to the SSH bridge protocol,
 // preserving data the HTTP server read beyond the end of the request.
 func upgradeStream(w http.ResponseWriter) (net.Conn, error) {
+	response := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: sshmon-bridge\r\nConnection: Upgrade\r\n"
+	// Hijack bypasses net/http's serialization of ResponseWriter headers.
+	if epoch := w.Header().Get("AirTTY-Instance"); epoch != "" {
+		response += "AirTTY-Instance: " + epoch + "\r\n"
+	}
 	wire, rw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		return nil, err
 	}
-	const response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: sshmon-bridge\r\nConnection: Upgrade\r\n\r\n"
-	if _, err := io.WriteString(wire, response); err != nil {
+	if _, err := io.WriteString(wire, response+"\r\n"); err != nil {
 		_ = wire.Close()
 		return nil, err
 	}

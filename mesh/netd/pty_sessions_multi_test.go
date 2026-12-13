@@ -68,7 +68,7 @@ func TestPTYCtrlPolicyGateAndWireRoundtrip(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d.serveInboundPTYCtrl(ctx, bs, callerPub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl}, nil, proto.RouteMeshDirect)
+		d.serveInboundPTYCtrl(ctx, bs, callerPub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl, ControlProtocol: proto.ControlProtocolVersion}, nil, proto.RouteMeshDirect)
 	}()
 
 	br := bufio.NewReader(cli)
@@ -190,7 +190,7 @@ func TestPTYCtrlGrantMaxSessionsAndExpiryAndRingCap(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d.serveInboundPTYCtrl(ctx, bs, guest.Pub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl}, expiringTicket, proto.RouteMeshDirect)
+		d.serveInboundPTYCtrl(ctx, bs, guest.Pub, proto.StreamOpenRequest{Kind: proto.StreamPeerPTYCtrl, ControlProtocol: proto.ControlProtocolVersion}, expiringTicket, proto.RouteMeshDirect)
 	}()
 	br := bufio.NewReader(cli)
 	var openResp proto.StreamOpenResponse
@@ -233,7 +233,7 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	go func() {
 		defer close(done1)
 		sess1.AttachWithCaller(context.Background(), NewBufferedStream(srv1), mac, proto.StreamOpenRequest{
-			Kind: proto.StreamPeerPTY, SessionID: "quic-exit", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-exit", Cols: 80, Rows: 24, ClientInstanceID: "m1",
 		}, proto.RouteMeshDirect, false)
 	}()
 
@@ -277,7 +277,7 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	go func() {
 		defer close(macDone)
 		sess2.AttachWithCaller(context.Background(), NewBufferedStream(macSrv), mac, proto.StreamOpenRequest{
-			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
 		}, proto.RouteMeshDirect, false)
 	}()
 	macBR := bufio.NewReader(macCli)
@@ -292,7 +292,7 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	go func() {
 		defer close(obsDone)
 		sess2.AttachWithCaller(context.Background(), NewBufferedStream(obsSrv), ios, proto.StreamOpenRequest{
-			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve, ClientInstanceID: "i1",
+			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-stall", Cols: 56, Rows: 28, AttachMode: proto.PTYAttachObserve, ClientInstanceID: "i1",
 		}, proto.RouteMeshDirect, true)
 	}()
 	obsBR := bufio.NewReader(obsCli)
@@ -365,7 +365,7 @@ func TestMultiAttachQUICBufferedStreamTeardownNoLeak(t *testing.T) {
 	go func() {
 		defer close(macDone2)
 		sess2.AttachWithCaller(context.Background(), NewBufferedStream(macSrv2), mac, proto.StreamOpenRequest{
-			Kind: proto.StreamPeerPTY, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
+			Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion, SessionID: "quic-stall", Cols: 80, Rows: 24, ClientInstanceID: "m1",
 		}, proto.RouteMeshDirect, true)
 	}()
 	var mr2 proto.StreamOpenResponse

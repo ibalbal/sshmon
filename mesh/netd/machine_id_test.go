@@ -278,7 +278,7 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 	}
 
 	// 1. Self-node tunnel guard returns exact Chinese message
-	_, _, selfErr := d.OpenPeerStream(context.Background(), d.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY})
+	_, _, selfErr := d.OpenPeerStream(context.Background(), d.SelfNodeID(), proto.StreamOpenRequest{Kind: proto.StreamPeerPTY, ControlProtocol: proto.ControlProtocolVersion})
 	if selfErr == nil || selfErr.Error() != "无法通过组网隧道连接本机自身，请从其他设备连接本机" {
 		t.Fatalf("expected Chinese self-node error, got: %v", selfErr)
 	}
@@ -287,7 +287,7 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 
 	// Self-node ping via control API also returns clear error
 	pingRec := httptest.NewRecorder()
-	pingReq := httptest.NewRequest(http.MethodPost, "/v1/peers/ping", strings.NewReader(`{"nodeId":"`+d.SelfNodeID()+`"}`))
+	pingReq := controlTestRequest(http.MethodPost, "/v1/peers/ping", strings.NewReader(`{"nodeId":"`+d.SelfNodeID()+`"}`))
 	handler.ServeHTTP(pingRec, pingReq)
 	if pingRec.Code != http.StatusBadRequest || !strings.Contains(pingRec.Body.String(), "无法通过组网隧道连接本机自身") {
 		t.Fatalf("expected 400 self-node ping error, got %d %s", pingRec.Code, pingRec.Body.String())
@@ -302,21 +302,21 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 
 	// 2. Deleting selfNodeId is rejected with 400
 	delSelfRec := httptest.NewRecorder()
-	handler.ServeHTTP(delSelfRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+d.SelfNodeID()+`"}`)))
+	handler.ServeHTTP(delSelfRec, controlTestRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+d.SelfNodeID()+`"}`)))
 	if delSelfRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 deleting self node, got %d %s", delSelfRec.Code, delSelfRec.Body.String())
 	}
 
 	// 3. Deleting another user's node propagates 403
 	delForbRec := httptest.NewRecorder()
-	handler.ServeHTTP(delForbRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+forbiddenID+`"}`)))
+	handler.ServeHTTP(delForbRec, controlTestRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+forbiddenID+`"}`)))
 	if delForbRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 deleting forbidden node, got %d %s", delForbRec.Code, delForbRec.Body.String())
 	}
 
 	// 4. Deleting owned duplicate peer calls DELETE /api/v1/nodes/{id}, clears local peers + known_peers.json + conflict, returns updated DaemonStatus
 	delRec := httptest.NewRecorder()
-	handler.ServeHTTP(delRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+peerToDelete+`"}`)))
+	handler.ServeHTTP(delRec, controlTestRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+peerToDelete+`"}`)))
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 deleting owned peer, got %d %s", delRec.Code, delRec.Body.String())
 	}
@@ -344,14 +344,14 @@ func TestOpenPeerStream_SelfNodeErrorAndControlDeleteNode(t *testing.T) {
 
 	// 5. Deleting a stale local peer already gone on server (404) cleans local cache and returns 200
 	delStaleRec := httptest.NewRecorder()
-	handler.ServeHTTP(delStaleRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+staleLocalPeer+`"}`)))
+	handler.ServeHTTP(delStaleRec, controlTestRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"`+staleLocalPeer+`"}`)))
 	if delStaleRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 cleaning stale local peer already 404 on server, got %d %s", delStaleRec.Code, delStaleRec.Body.String())
 	}
 
 	// 6. Deleting an unknown ID not on server and not locally returns 404
 	delMissRec := httptest.NewRecorder()
-	handler.ServeHTTP(delMissRec, httptest.NewRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"non-existent-id"}`)))
+	handler.ServeHTTP(delMissRec, controlTestRequest(http.MethodPost, "/v1/nodes/delete", strings.NewReader(`{"nodeId":"non-existent-id"}`)))
 	if delMissRec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown node delete, got %d %s", delMissRec.Code, delMissRec.Body.String())
 	}

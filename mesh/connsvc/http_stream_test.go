@@ -48,7 +48,7 @@ func openTestStream(t *testing.T, s *Service, kind conn.StreamKind, ticket strin
 		t.Fatal(err)
 	}
 
-	if _, err := fmt.Fprintf(wire, "GET /v1/conn/stream/%s?ticket=%s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: sshmon-bridge\r\n\r\n", kind, url.QueryEscape(ticket), addr); err != nil {
+	if _, err := fmt.Fprintf(wire, "GET /v1/conn/stream/%s?ticket=%s HTTP/1.1\r\nHost: %s\r\nAirTTY-Protocol: %s\r\nConnection: Upgrade\r\nUpgrade: sshmon-bridge\r\n\r\n", kind, url.QueryEscape(ticket), addr, proto.ControlProtocolVersion); err != nil {
 		t.Fatal(err)
 	}
 	reader := bufio.NewReader(wire)
@@ -61,7 +61,7 @@ func openTestStream(t *testing.T, s *Service, kind conn.StreamKind, ticket strin
 		_ = response.Body.Close()
 		t.Fatalf("stream upgrade returned %s: %s", response.Status, raw)
 	}
-	if response.Header.Get("Upgrade") != "sshmon-bridge" || response.Header.Get("Connection") != "Upgrade" {
+	if response.Header.Get("AirTTY-Instance") != s.events.epoch || response.Header.Get("Upgrade") != "sshmon-bridge" || response.Header.Get("Connection") != "Upgrade" {
 		t.Fatalf("unexpected stream upgrade headers: %v", response.Header)
 	}
 	return &bufferedTestStream{Conn: wire, reader: reader}
@@ -81,6 +81,7 @@ func TestHTTPStreamTickets(t *testing.T) {
 		t.Helper()
 		path := fmt.Sprintf("/v1/conn/stream/%s?ticket=%s", kind, url.QueryEscape(ticket))
 		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
 		if upgrade {
 			req.Header.Set("Connection", "Upgrade")
 			req.Header.Set("Upgrade", "sshmon-bridge")

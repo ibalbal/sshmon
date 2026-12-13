@@ -11,6 +11,7 @@ import (
 
 func (s *Service) managementHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/conn/hello", s.handleHello)
 	mux.HandleFunc("POST /v1/conn/plan", s.handlePlan)
 	mux.HandleFunc("POST /v1/conn/ticket", s.handleTicket)
 	mux.HandleFunc("GET /v1/conn/stream/{kind}", s.handleStream)

@@ -198,6 +198,7 @@ func TestAirTTYContractGoldens(t *testing.T) {
 	}
 	airttyMustf(t, len(files) == len(types), "golden count mismatch: %d files vs %d decoders", len(files), len(types))
 
+	registerControlGoldens(t, types)
 	names := make([]string, 0, len(types))
 	for name := range types {
 		names = append(names, name)

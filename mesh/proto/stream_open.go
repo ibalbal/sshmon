@@ -1,7 +1,10 @@
 package proto
 
+const StreamPeerHello StreamKind = "PEER_HELLO"
+
 // StreamOpenRequest is the length-prefixed / newline JSON header sent first on every QUIC stream.
 type StreamOpenRequest struct {
+	ControlProtocol   string            `json:"controlProtocol,omitempty"`
 	Name              string            `json:"name,omitempty"`
 	Kind              StreamKind        `json:"kind"`
 	Target            string            `json:"target,omitempty"`            // host:port for SUBNET_TCP
@@ -29,12 +32,14 @@ type StreamOpenRequest struct {
 type StreamOpenErrorCode string
 
 const (
+	StreamOpenUpgradeRequired StreamOpenErrorCode = "upgradeRequired"
 	StreamOpenMaxSessions     StreamOpenErrorCode = "maxSessions"
 	StreamOpenInvalidRequest  StreamOpenErrorCode = "invalidRequest"
 	StreamOpenSessionNotFound StreamOpenErrorCode = "sessionNotFound"
 )
 
 type StreamOpenResponse struct {
+	Upgrade         *Upgrade            `json:"upgrade,omitempty"`
 	ShellGeneration uint64              `json:"shellGeneration,omitempty"`
 	OK              bool                `json:"ok"`
 	Error           string              `json:"error,omitempty"`

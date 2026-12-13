@@ -165,6 +165,8 @@ func writeError(w http.ResponseWriter, err error, secrets ...string) {
 
 func errorStatus(code conn.ErrorCode) int {
 	switch code {
+	case conn.ErrCodeUpgradeRequired:
+		return http.StatusPreconditionFailed
 	case conn.ErrCodeSessionNotFound:
 		return http.StatusNotFound
 	case conn.ErrCodeTrustReadOnly, conn.ErrCodeHostKeyChanged, conn.ErrCodeMaxSessions:

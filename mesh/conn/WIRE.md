@@ -9,6 +9,32 @@
 - **JSON 编码**：UTF-8，字段名一律 `lowerCamelCase`，时间戳采用 RFC3339（如 `2026-12-08T00:00:00Z`），严格校验枚举（拒绝非 JSON 字符串与未知值）并拒绝未知请求字段。
 - **网络约束**：TUN 绕过仅允许单 socket 绑定，严禁修改系统路由表、DNS、系统代理或防火墙。
 
+### 1.1 控制面握手（P2-11）
+
+[冻结契约 A](../../docs/refactor/cards/P2-11-interface.md) 适用于 netd 令牌校验后的全部控制路由和 cbridge 的 connsvc。OpenSSH 内部 askpass、dial 只用专属 helper 令牌。进程内 meshControl 不访问 conn 路由，免握手。
+
+- 首次业务请求前先发 `GET /v1/conn/hello`，并发调用共享一次协商。每个请求（包括 hello、JSON、SSE、101）都带 `AirTTY-Protocol: 1.0`。可选 `AirTTY-Client: <kind>/<build>` 仅用于诊断。kind 为 macos、ios、cli 或 netd。
+- 每个响应带 `AirTTY-Instance`，与 SSE 的 `AirTTY-Event-Epoch` 和 hello 的 `instanceId` 一致。任一实例变化立即撤销原能力，重新协商。socket 不可用由已有 SSE 恢复机制处理。
+- hello 的 `protocol` 是 ProtocolHandshake。控制面当前和最低版本均为 1.0，独立于 Agent 事件版本。双方各自满足对方最低版本且主版本相同才能继续，次版本不同为 degraded，仍须满足所有必需能力。缺头要求升级 app，格式不符合 major.minor[.patch] 返回 400 invalidRequest（reason 为 malformedProtocolHeader）。服务端用自身最低版本和请求头组成远端握手，不兼容时来访版本较低要求升级 app，否则升级 localNetd。客户端遇到 hello 404 或握手不兼容要求升级 localNetd。
+- 下表为 1.0 必需能力，缺任一项返回 upgradeRequired。已声明却缺必填字段、未声明却带相关字段均为协议错误，禁止根据字段推断版本或回退偏移。新增能力须先登记，当前无可选能力。
+
+| 能力 | 要求 |
+| --- | --- |
+| `pty.hosted` | netd 托管所有 PTY |
+| `pty.sessions` | PTY 列表、改名、结束 |
+| `pty.shellGeneration` | session 与 shellReplaced 带代次 |
+| `pty.inputDropped` | 宿主写入失败发送 inputDropped |
+| `pty.replayFrom` | session 带回放起点，包括显式的 0 |
+| `events.ptySession` | SSE 提供 ptySession 事件 |
+
+### 1.2 对端握手
+
+在同一条已认证的 QUIC 连接上先发送 `PEER_HELLO`。按 PTY 控制权限校验身份和授权后，先返回 `{"ok":true}`，再发送一行与本机 hello 同结构的 JSON（第二行见 `p2-11/peer.hello.response.json`）。握手本身没有会话副作用。旧对端明确回复 unsupported stream kind 时，客户端要求升级 peerNetd。显式授权拒绝保持 policyDenied。
+
+- `PEER_HELLO`、`PEER_PTY` 和 `PEER_PTY_CTRL` 的 StreamOpenRequest 必带 `controlProtocol` 字符串。缺失或版本不兼容在创建、附着、接管或控制会话之前拒绝，StreamOpenResponse 包含 `errorCode=upgradeRequired` 和 `upgrade`。target 按请求方视角选择 localNetd 或 peerNetd。
+- 按 nodeID 与 instanceId 保存能力，仅在原连接有效。每次打开（含流内重附着）验证连接归属。PTY 要求 hosted、shellGeneration、inputDropped、replayFrom 四项 pty 能力，控制要求 pty.sessions。缺失即停止，错误传给调用方，stage 为 peer。
+- `p2-11/` 共 10 份 golden，涵盖本机、对端、错误以及 Go 和 Swift 共用的版本矩阵。
+
 ---
 
 ## 2. 完整 HTTP 路由表与状态码
@@ -39,8 +65,9 @@ P1 基线共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `
 | 17a | `GET /v1/conn/pty-sessions` | query: `peerNodeId?` | → `{sessions:[PTYSessionInfo]}` | 200 | 403 / 502 | `p2/pty-sessions.list{,.peer}.response.json` |
 | 17b | `PATCH /v1/conn/pty-sessions/{ptySessionId}` | query: `peerNodeId?` | `{name}` → `PTYSessionInfo` | 200 | 400 / 403 / 404 | `p2/pty-sessions.patch.{request,response}.json` |
 | 17c | `DELETE /v1/conn/pty-sessions/{ptySessionId}` | query: `peerNodeId?` | 无 → 空 | 204 | 403 / 404 | `p2/pty-sessions.delete.error.json` |
+| 18 | `GET /v1/conn/hello` | — | 无 → `{protocol,instanceId}` | 200 | 400 / 412 | `p2-11/hello.response{,.degraded}.json` |
 
-P2 另有十一份 golden。指定对端时经 PEER_PTY_CTRL 在对端鉴权，拒绝为 policyDenied，reason 携带 denyReason。名称去首尾空白后最多 64 字符，空串恢复默认名。仅本机事件进入 SSE 游标和快照，`ptySession` 携带完整 PTYSessionInfo，`ptySessionRemoved` 携带 {ptySessionId}（`p2/events.*.json`）。
+P2 的 PTY 目录有十一份 golden。指定对端时经 PEER_PTY_CTRL 在对端鉴权，拒绝为 policyDenied，reason 携带 denyReason。名称去首尾空白后最多 64 字符，空串恢复默认名。仅本机事件进入 SSE 游标和快照，`ptySession` 携带完整 PTYSessionInfo，`ptySessionRemoved` 携带 {ptySessionId}（`p2/events.*.json`）。
 
 访客只能查看、附着、改名和结束同一授权、同一账号创建的会话。同一共享码下的不同访客共用 8 个会话的额度，彼此隔离。主人可查看、改名和结束全部会话，不能附着访客会话。共享会话在票据与目录期限中较早的时间结束，撤销立即生效。两者均未知时，最后一个附着方离开就结束会话。
 
@@ -58,6 +85,7 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 - `403 Forbidden`：以 HTTP JSON 返回的请求遇到对端授权拒绝（`policyDenied`）。已返回 `101` 的流在 SSE `state: failed` 的 `error` 中携带同一结构。
 - `405 Method Not Allowed`：HTTP 方法不匹配。
 - `409 Conflict`：重复回答同一 `prompt`（`ErrPromptAlreadyAnswered`，与 §7 #9 一致）；`POST /v1/conn/trust` 在密钥为 `changed` 且 `replace=false` 时拒绝覆盖（`ErrTrustHostChanged`）；`DELETE /v1/conn/trust` 尝试删除只读 `source="user"`（`~/.ssh/known_hosts`）或 `hashed` 信任记录（`trustReadOnly`，§8 Q14）。
+- `412 Precondition Failed` 仅用于 `upgradeRequired`，retryable 固定为 false，stage 为 channel 或 peer。仅此错误携带 `upgrade`，包含 target（app、localNetd、peerNetd）、requiredVersion 和可选 missingCapabilities。客户端发布升级状态，不自动重试。CLI 返回退出码 5。
 - `502 Bad Gateway`：流升级前建连或启动远端会话 / 子系统失败。
 
 ### 2.2 关键字段与迁移约束（裁定 1–7、13）
@@ -155,7 +183,6 @@ Connection: Upgrade
   - `{"type":"error","error":<APIError>}`（`PTYErrorControlMessage`，Q41）：除远端进程退出使用 `PTYFrameExit` 外，所有结束路径均发送此终态帧，包括首个 `session` 之前的失败。授权拒绝或撤权的原因和时间放在 `error.reason` / `error.detail`。对端 netd 的 QUIC 拒绝控制帧由 connsvc 转换为此错误帧。JSON 样例见 `q41/pty.error.json`。终态写入超过预算时直接关闭。缺少终态帧的 EOF 为连接错误。
   - 解码器先读 `"type"`，`session`、`route` 与 `error` 各有专用 payload，其余托管 PTY 控制消息按 `PTYControlPayload` 解码。
   - `resumeOffset` 由客户端自行累计（从 `replayFrom` 起算，偏移落在缓冲起点之前时取实际起点，每收到 1 字节 PTY 输出加 `1`）；`detach()` 发送 type 9 后返回累计值，服务端不回确认帧（§9 Q21）。
-  - Swift 兼容旧版 P1 的 `session` 帧。仅当缺少 `replayFrom`、`resumed=true` 且会话 ID 匹配时沿用请求偏移。其他缺失场景从 0 起算。P2 显式返回的 0 也按实际值处理。
   - **`overflow_reset` 对累计值的影响**（3c 审查补充）：收到 `{"type":"overflow_reset","baseOffset":B,"recoveryBytes":R}` 时，累计值取 `max(累计值, B)`；随后 data 帧开头的 `R` 字节是合成的终端恢复序列，可能跨多帧，**不计入**累计值。Go 侧唯一实现为 `frame.OutputCursor`，Swift 客户端须按同一规则实现。Golden 见 `p1-03g/pty-overflow-reset.json`。
 - 本机、OpenSSH、SSHCore 的会话均由 ptyhost 托管，断开或 detach 后按 §2 的寿命规则保留会话。新建可传 `pty.name` 与 `pty.labels`（最多 32 对，键 64 字节、值 256 字节，超限 invalidRequest）。续接回放后控制方触发一次重绘。见 `p2/ticket.pty.labels.request.json` 和 `p2/pty.control.session.replay.json`。
 - `session` 和 `PTYSessionInfo` 的 `shellGeneration` 从 1 开始。每次 SSHCore 更换 shell 都加 1，即使当时没有附着方。在线附着方收到 `{"type":"shellReplaced","shellGeneration":2}` 和新的 `route` 帧，保留画面和累计偏移。见 `p2/pty.control.shellReplaced.json`。

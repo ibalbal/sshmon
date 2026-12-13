@@ -27,6 +27,14 @@ import (
 	"sshmon/mesh/proto"
 )
 
+type demoTransport struct{ *http.Transport }
+
+func (tr demoTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	req := r.Clone(r.Context())
+	req.Header.Set("AirTTY-Protocol", proto.ControlProtocolVersion)
+	return tr.Transport.RoundTrip(req)
+}
+
 type demoClient struct {
 	HTTP   *http.Client
 	Target conn.Target
@@ -55,7 +63,7 @@ func newDemoClient(t *testing.T, socket, addr string) demoClient {
 		return c, nil
 	}}
 	t.Cleanup(transport.CloseIdleConnections)
-	return demoClient{&http.Client{Transport: transport}, conn.Target{
+	return demoClient{&http.Client{Transport: demoTransport{transport}}, conn.Target{
 		Host: host, Port: n, Username: "fixture", IdentityAgent: "none", Engine: conn.EnginePreferSSHCore,
 	}}
 }

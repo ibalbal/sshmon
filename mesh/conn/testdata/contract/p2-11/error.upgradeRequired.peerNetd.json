@@ -1,0 +1,13 @@
+{
+  "code": "upgradeRequired",
+  "message": "control protocol upgrade required",
+  "retryable": false,
+  "stage": "peer",
+  "upgrade": {
+    "target": "peerNetd",
+    "requiredVersion": "1.0",
+    "missingCapabilities": [
+      "pty.shellGeneration"
+    ]
+  }
+}
