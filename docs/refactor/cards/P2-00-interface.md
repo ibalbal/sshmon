@@ -166,6 +166,16 @@ func start(_ intent: AirTTYTerminalOpenIntent) async
 - **存档权限来源**：netd 从已鉴权的 `Caller` 确定当前附着方身份，经开流响应传到客户端；`AirTTYTerminalAttachedInfo` 增加 `accessScope: AirTTYAttachAccessScope?`（`.owner`：本机或同账号节点；`.guest`：经共享附着到他人节点）。不得用路由、设备名、labels 或 `opener.kind` 推断；只有 netd 明确给不出时才为 `nil`，Core 按 §6.2 不持久化。测试覆盖 owner、guest、nil 三种，禁止一律返回 nil 规避存档。
 - **接口冻结范围**：2b-1a 合入后冻结 `TerminalPTYTransport`、终端有序事件、偏移与代次语义、附着元数据与上述行为；P2-09 可按自己的契约调整目标、凭据来源与构造入口，不改变已冻结的传输行为。
 
+**2b-1a 返工补定**（Codex 代码审查后，2026-12-13；依据 `dispatch/P2-02b1a-codereview-codex.last.md`）：
+- **流内重新附着的输入代次**：对端 bridge 在 leg 迁移期间以**逻辑附着**为单位保留「客户端已确认的可写代次」；重新附着新 leg 时把该值带给宿主（重新附着请求携带 `ackedShellGeneration`），宿主新附着的 `ackedShellGen` 取这个值，**不取宿主当前代次**。等待可用 leg 的缓存输入带着产生时的已确认代次，与新 leg 当前可写代次不同就丢弃并发 `inputDropped`。Swift 在 `replayBoundary` 发现可写代次变化时，按普通换代处理：交付 `.shellReplaced(generation:)`、完成 Q40 处置、再发 `ackShellGeneration`。
+- **重新附着不改变角色**：迁移、续接时按迁移前的角色重新附着（旁观者使用明确的 observe 意图），任何重新附着都不得让旁观者自动成为 controller；角色只经显式 `claim_control` 或宿主仲裁变化。
+- **关闭由宿主裁定**：`close()` 发出关闭请求后，以宿主结果为准：宿主结束进程 → 唯一 `ended`；宿主拒绝 → 恰好一次 `controlDenied`，附着保持。客户端不得因本地以为有权关闭而提前结束本地流。宿主的拒绝、`inputDropped` 等**必须交付的反馈**与可合并的 presence 更新分开，不得被控制洪峰挤掉。
+- **写权限统一在一处校验**：`AirTTYPTYActivity` 的所有输入路径（普通写入、`writeImmediately`、断线入队、补发、等待写入通道后的再次校验）统一校验 `canWrite`、可写代次与交接状态；`canWrite == false` 时不入队、不返回假成功，只产生 `.denied`；之前无权写入的输入在重新获得写权限后也不补发。
+- **输入交接只有一种实现**：P1 直接调用方与 attachment 共用一次「接管」与一次「放行」；新 handle 放行前不发送任何新输入；旧队列有唯一最终处置（补发或明确丢弃恰好一次），新流立即 exit / error / EOF 时也成立。
+- **背压预算是硬上限**：`AirTTYStreamBuffer` 的容量获取产生可消费、可取消的预留；已缓冲项计入完整成本后才入队；只唤醒能拿到容量的生产者；`peakBufferedBytes ≤ maxBytes` 严格成立，允许的超额只计入单独的「在途」指标。控制事件按编码后的实际字节计费。输入反馈、SSE 状态观察、LinkEdges 触发流全部有界：可合并的状态用有界最新值，不可丢的反馈用背压或有界累计。
+- **终止性协议状态**：附着循环在 opening、attached、waiting 三个阶段都处理 `upgradeRequired`：解除当前读取等待，按原错误只交付一次 `ended`；手动重连收到升级错误同样终结，不作为 `reconnectFailed`。
+- **认证提示去重以「呈现」为准**：同一 `(epoch, promptID)` 自动呈现至多一次（SSE 断线重连后不再次自动弹出），用户可主动重新查看；测试记录真实的 `nil → prompt` 次数，不得先去重再断言。
+
 ---
 
 ## 3. `TerminalSessionCore` 公共 API（SSHMonCore/Terminal）
