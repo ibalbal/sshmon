@@ -133,6 +133,13 @@ swift_package_tests() {
   local source="$1" package="$2" scratch="$3" rc=0 parse_rc=0
   shift 3
   mkdir -p "$ROOT/.build/spm-module-cache"
+  # Xcode 27 ships the Metal toolchain as a separately installed component; xcodebuild finds it,
+  # standalone SwiftPM does not. Point SwiftPM at it so .metal resources compile at build time.
+  if [[ -z "${EXTERNAL_TOOLCHAINS_DIR:-}" ]]; then
+    local metal_tc
+    metal_tc="$(xcodebuild -showComponent MetalToolchain 2>/dev/null | awk -F': ' '/^Toolchain Search Path:/{print $2}')"
+    if [[ -n "$metal_tc" ]]; then export EXTERNAL_TOOLCHAINS_DIR="$metal_tc"; fi
+  fi
   CLANG_MODULE_CACHE_PATH="$ROOT/.build/spm-module-cache" \
   SWIFTPM_MODULECACHE_OVERRIDE="$ROOT/.build/spm-module-cache" \
   swift test --disable-sandbox "$@" --package-path "$package" --scratch-path "$scratch" 2>&1 \

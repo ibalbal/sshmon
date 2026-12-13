@@ -75,3 +75,5 @@
 - 回放副作用按每段 `kind` 隔离，不依赖 `replayEnded` 必然出现（被取代或被 `ended` 终止的回放段不发）。
 - `detach()` 前先排空已接纳事件并完成最终存档。
 - 存档权限只看 `attached.accessScope`；`nil` 不写盘。
+
+- 门禁（P2-04 质询 Q1，2026-12-13）：SSHMonKit 依赖 SwiftTerm 后，`scripts/test-all.sh` 的 `step_swift_sshmonkit` 去掉已弃用的 `--build-system native`（native 后端不编译 `Shaders.metal` 资源）；`EXTERNAL_TOOLCHAINS_DIR` 已由脚本自动解析。
