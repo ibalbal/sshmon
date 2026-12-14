@@ -1,0 +1,19 @@
+=== P2-04 Rework 1: 10-Stage Signpost Instruments Verification ===
+Trace: docs/refactor/phase-2-evidence/p2-04-r1-signpost/render-signposts-10stages.trace
+Subsystem: com.airtty.swiftterm.render | Category: RenderKernel
+OSSignpostIntervals matching rows: 92 | os-signpost matching rows: 184
+
+| Stage | OSSignpostIntervals | os-signpost events | Status |
+|---|---:|---:|---|
+| `ParseSlice` | 9 | 18 | FIRED |
+| `ViewportLockWait` | 11 | 22 | FIRED |
+| `FrameCopy` | 11 | 22 | FIRED |
+| `RowShape` | 10 | 20 | FIRED |
+| `PrepareTextures` | 12 | 24 | FIRED |
+| `MetalEncode` | 12 | 24 | FIRED |
+| `GPUComplete` | 12 | 24 | FIRED |
+| `Presented` | 12 | 24 | FIRED |
+| `SurfaceResume` | 1 | 2 | FIRED |
+| `ResizeReflow` | 2 | 4 | FIRED |
+
+Fired stages: 10/10 (missing: [])

@@ -1,0 +1,107 @@
+{
+  "bundleIdentifier" : "com.airtty.p204.metallatencyprobe",
+  "capturedAtISO8601" : "2026-12-13T12:13:24Z",
+  "configLayerSettings" : [
+    {
+      "allowsNextDrawableTimeout" : true,
+      "backgroundColorOpaque" : true,
+      "colorSpaceName" : "kCGColorSpaceSRGB",
+      "configID" : "direct_opt_backing_d3",
+      "contentsScale" : 2,
+      "displaySyncEnabled" : true,
+      "drawableHeight" : 1200,
+      "drawableWidth" : 1920,
+      "framebufferOnly" : true,
+      "isOpaque" : true,
+      "layerChain" : [
+        "CAMetalLayer",
+        "NSViewBackingLayer",
+        "CALayer",
+        "CALayer"
+      ],
+      "layerMode" : "backing",
+      "maximumDrawableCount" : 3,
+      "pixelFormat" : "bgra8Unorm_srgb",
+      "preferredFrameLatency" : 0,
+      "preferredFrameRateMax" : 0,
+      "preferredFrameRateMin" : 0,
+      "preferredFrameRatePref" : 0,
+      "presentsWithTransaction" : false,
+      "viewLayerIsMetalLayer" : true,
+      "wantsExtendedDynamicRangeContent" : false
+    }
+  ],
+  "display" : {
+    "availableRefreshRatesHz" : [
+      47.95,
+      48,
+      50,
+      59.94,
+      60,
+      120
+    ],
+    "backingScaleFactor" : 2,
+    "cgModePixelHeight" : 2234,
+    "cgModePixelWidth" : 3456,
+    "cgModeRefreshRateHz" : 60,
+    "colorSpaceName" : "Color LCD",
+    "displayID" : 1,
+    "frame" : "{{-1728, 0}, {1728, 1117}}",
+    "localizedName" : "Built-in Retina Display",
+    "maxEDRComponentValue" : 1,
+    "maximumFramesPerSecond" : 60,
+    "nominalPeriodMs" : 16.666666666666668,
+    "supportsAbove60HzModes" : true,
+    "visibleFrame" : "{{-1728, 0}, {1728, 1083}}"
+  },
+  "executablePath" : "\/tmp\/p2-04-r1-probe-build\/MetalLatencyProbe.app\/Contents\/MacOS\/MetalLatencyProbe",
+  "hostName" : "lys-MacBook-Pro.local",
+  "initialWindowVerification" : {
+    "activationPolicyName" : "regular",
+    "activationPolicyRaw" : 0,
+    "appIsActive" : true,
+    "isUnobstructed" : true,
+    "occlusionStateVisible" : true,
+    "overlappingNormalWindows" : [
+
+    ],
+    "screenIsAsleep" : false,
+    "screenIsLocked" : false,
+    "screenVisibleFrame" : "{{-1728, 0}, {1728, 1083}}",
+    "timestampS" : 714351.4015621669,
+    "windowFrame" : "{{-1344, 241}, {960, 632}}",
+    "windowIsKey" : true,
+    "windowIsMain" : true,
+    "windowIsOpaque" : true,
+    "windowIsVisible" : true,
+    "windowLevel" : 0,
+    "windowNumber" : 24158
+  },
+  "metalDeviceName" : "Apple M2 Max",
+  "metalHasUnifiedMemory" : true,
+  "metalRecommendedMaxWorkingSetMiB" : 53084.171875,
+  "osVersion" : "Version 26.6 (Build 25G72)",
+  "perConfigWindowChecks" : {
+    "direct_opt_backing_d3" : {
+      "activationPolicyName" : "regular",
+      "activationPolicyRaw" : 0,
+      "appIsActive" : true,
+      "isUnobstructed" : true,
+      "occlusionStateVisible" : true,
+      "overlappingNormalWindows" : [
+
+      ],
+      "screenIsAsleep" : false,
+      "screenIsLocked" : false,
+      "screenVisibleFrame" : "{{-1728, 0}, {1728, 1083}}",
+      "timestampS" : 714351.6061776668,
+      "windowFrame" : "{{-1344, 241}, {960, 632}}",
+      "windowIsKey" : true,
+      "windowIsMain" : true,
+      "windowIsOpaque" : true,
+      "windowIsVisible" : true,
+      "windowLevel" : 0,
+      "windowNumber" : 24158
+    }
+  }
+}

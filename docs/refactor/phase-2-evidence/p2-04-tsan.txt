@@ -1,0 +1,301 @@
+Building for debugging...
+[Planning deferred tasks]
+[3 / 6]
+[4 / 7] SwiftTerm
+[5 / 8] SwiftTerm
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon/.build/p2-04-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[17 / 21] SwiftTerm
+[17 / 22] SwiftTerm
+[29 / 33] SwiftTerm
+[30 / 34] SwiftTerm
+[32 / 34] SwiftTerm
+[35 / 39] SwiftTermTests-product
+[48 / 52] SwiftTermTests-product
+[54 / 56] SwiftTermTests-product
+[57 / 57] SwiftTerm-product
+Build complete! (8.44秒)
+Test Suite 'Selected tests' started at 2026-12-13 16:38:55.019.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-13 16:38:55.021.
+Test Suite 'TerminalFrameSchedulerTests' started at 2026-12-13 16:38:55.021.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testCursorBlinkMonotonicClockNoBackfillAndSolidOnKeystrokeOrIME]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testCursorBlinkMonotonicClockNoBackfillAndSolidOnKeystrokeOrIME]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testExact499_500_501msActiveWindowExitBoundary]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testExact499_500_501msActiveWindowExitBoundary]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testHiddenMinimizedZeroSizeBackgroundStopsDisplayLinkAndAllTimers]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testHiddenMinimizedZeroSizeBackgroundStopsDisplayLinkAndAllTimers]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testIdle60SecondSimulationBlinkOffBlinkOnAndHiddenPane]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testIdle60SecondSimulationBlinkOffBlinkOnAndHiddenPane]' passed (0.020 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testNonDECEraseCoalescingStandaloneClearAndDECResizeCrossover]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testNonDECEraseCoalescingStandaloneClearAndDECResizeCrossover]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testSporadicDiscreteUpdateDoesNotHold500msActiveWindow]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testSporadicDiscreteUpdateDoesNotHold500msActiveWindow]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testSurfacePolicyActiveGestureRespectsDisplayRefreshCapAndLowPower]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testSurfacePolicyActiveGestureRespectsDisplayRefreshCapAndLowPower]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testTransientFailureExponentialBackoffIsBoundedAndNeverSpins]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testTransientFailureExponentialBackoffIsBoundedAndNeverSpins]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testVisibleUnfocusedCapsPureOutputAt60HzAndDisablesBlink]' started.
+Test Case '-[SwiftTermTests.TerminalFrameSchedulerTests testVisibleUnfocusedCapsPureOutputAt60HzAndDisablesBlink]' passed (0.000 seconds).
+Test Suite 'TerminalFrameSchedulerTests' passed at 2026-12-13 16:38:55.046.
+	 Executed 9 tests, with 0 failures (0 unexpected) in 0.024 (0.026) seconds
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-13 16:38:55.046.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' passed (0.752 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' passed (3.505 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' passed (0.009 seconds).
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-13 16:38:59.351.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 4.303 (4.305) seconds
+Test Suite 'TerminalImageTextureCacheTests' started at 2026-12-13 16:38:59.351.
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testByteBudgetLRUEvictionAndInFlightPinRetention]' started.
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testByteBudgetLRUEvictionAndInFlightPinRetention]' passed (0.083 seconds).
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testImmediateInvalidationOnReplacementDeleteRestoreDeviceRebuildAndTeardown]' started.
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testImmediateInvalidationOnReplacementDeleteRestoreDeviceRebuildAndTeardown]' passed (0.006 seconds).
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testPNGDecodePremultipliedFlagAndAsyncDecodeStaleRejection]' started.
+Test Case '-[SwiftTermTests.TerminalImageTextureCacheTests testPNGDecodePremultipliedFlagAndAsyncDecodeStaleRejection]' passed (0.125 seconds).
+Test Suite 'TerminalImageTextureCacheTests' passed at 2026-12-13 16:38:59.565.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.214 (0.214) seconds
+Test Suite 'TerminalMetalRendererTests' started at 2026-12-13 16:38:59.566.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC3AsyncImageDecodeWakesRegisteredSurfaceAutomatically]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC3AsyncImageDecodeWakesRegisteredSurfaceAutomatically]' passed (0.012 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC4MultiFrameAtlasOverflowReclaimsPagesAndNeverWedges]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC4MultiFrameAtlasOverflowReclaimsPagesAndNeverWedges]' passed (0.406 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC7CrossRowImageZIndexOrderingAndVerticalOrientationForRGBAAndPNG]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testC7CrossRowImageZIndexOrderingAndVerticalOrientationForRGBAAndPNG]' passed (0.012 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testDiagnosticsRingBufferPercentilesAndAllSignposts]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testDiagnosticsRingBufferPercentilesAndAllSignposts]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testGlyphAtlasManagerMultiPageOverflowNoLivelockAndPlacementGeometry]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testGlyphAtlasManagerMultiPageOverflowNoLivelockAndPlacementGeometry]' passed (0.081 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testHeadlessMetalSubmissionCompletionPresentedAndDeviceRebuild]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testHeadlessMetalSubmissionCompletionPresentedAndDeviceRebuild]' passed (0.019 seconds).
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testRealMetalOffscreenRenderingParityCursorBlinkProceduralFontAndImage]' started.
+Test Case '-[SwiftTermTests.TerminalMetalRendererTests testRealMetalOffscreenRenderingParityCursorBlinkProceduralFontAndImage]' passed (0.015 seconds).
+Test Suite 'TerminalMetalRendererTests' passed at 2026-12-13 16:39:00.114.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.547 (0.549) seconds
+Test Suite 'TerminalPresentedSnapshotTests' started at 2026-12-13 16:39:00.114.
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testIMEPreeditLineEndWrapAtLastTwoColumnsAndPendingWrap]' started.
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testIMEPreeditLineEndWrapAtLastTwoColumnsAndPendingWrap]' passed (0.024 seconds).
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testIMEPreeditWorksWithHiddenCursorMapsCorpusAndExcludesFromCopyText]' started.
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testIMEPreeditWorksWithHiddenCursorMapsCorpusAndExcludesFromCopyText]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testPresentedSnapshotSoftWrapCopyWideHitTestAndReverseDragAnchoredSelection]' started.
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testPresentedSnapshotSoftWrapCopyWideHitTestAndReverseDragAnchoredSelection]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testThemeColorAndFocusChangesDoNotAdvanceTextContentRevision]' started.
+Test Case '-[SwiftTermTests.TerminalPresentedSnapshotTests testThemeColorAndFocusChangesDoNotAdvanceTextContentRevision]' passed (0.002 seconds).
+Test Suite 'TerminalPresentedSnapshotTests' passed at 2026-12-13 16:39:00.146.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.030 (0.031) seconds
+Test Suite 'TerminalRenderFrameTests' started at 2026-12-13 16:39:00.146.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testConcurrentRenderFrameAt120HzSeesOnlyWholeSlices]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testConcurrentRenderFrameAt120HzSeesOnlyWholeSlices]' passed (2.415 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testCopyFrameOnLockOnUnlockOrderingAndHints]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testCopyFrameOnLockOnUnlockOrderingAndHints]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationCoversCellMetadataAndRecycledRows]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationCoversCellMetadataAndRecycledRows]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationRangesRemainDisjointAcrossHeavyEditsAndReflow]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testGenerationRangesRemainDisjointAcrossHeavyEditsAndReflow]' passed (0.038 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testMovingViewportReusesOverlapAndIncludesBothMargins]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testMovingViewportReusesOverlapAndIncludesBothMargins]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testOnlyChangedRowsAreCopiedAndFramesAreIndependent]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testOnlyChangedRowsAreCopiedAndFramesAreIndependent]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testSynchronizedOutputGatesUntilEndOrDeadline]' started.
+Test Case '-[SwiftTermTests.TerminalRenderFrameTests testSynchronizedOutputGatesUntilEndOrDeadline]' passed (0.008 seconds).
+Test Suite 'TerminalRenderFrameTests' passed at 2026-12-13 16:39:02.635.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 2.487 (2.489) seconds
+Test Suite 'TerminalRenderImagesM2Tests' started at 2026-12-13 16:39:02.635.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testCellMetricsDefaultInstallCSI16tAndRelayout]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testCellMetricsDefaultInstallCSI16tAndRelayout]' passed (0.013 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testConcurrentKittyMutationsAndCopyFrameTSan]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testConcurrentKittyMutationsAndCopyFrameTSan]' passed (0.029 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittyRegularReplaceEditDeleteAlphaFlagsAndLRUNonInvalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittyRegularReplaceEditDeleteAlphaFlagsAndLRUNonInvalidation]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittyUnicodeVirtualPlacementsExplicitImplicitAndOmitInvalid]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testKittyUnicodeVirtualPlacementsExplicitImplicitAndOmitInvalid]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testLargeInvisibleImageTableCopyFrameIsOVisibleUnderHalfMillisecond]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testLargeInvisibleImageTableCopyFrameIsOVisibleUnderHalfMillisecond]' passed (0.336 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testSixelITermInlineHistoryTrimAndRestoreInvalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderImagesM2Tests testSixelITermInlineHistoryTrimAndRestoreInvalidation]' passed (0.026 seconds).
+Test Suite 'TerminalRenderImagesM2Tests' passed at 2026-12-13 16:39:03.061.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.425 (0.427) seconds
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' started at 2026-12-13 16:39:03.061.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift:56: -[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven] : Test skipped - Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' skipped (0.016 seconds).
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' passed at 2026-12-13 16:39:03.077.
+	 Executed 1 test, with 1 test skipped and 0 failures (0 unexpected) in 0.016 (0.016) seconds
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' started at 2026-12-13 16:39:03.077.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' started.
+P2-04-PARITY platform=macOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' passed (0.025 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigration]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigration]' passed (0.528 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealCAMetalDisplayLinkPresentationAndResume]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealCAMetalDisplayLinkPresentationAndResume]' passed (0.275 seconds).
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' passed at 2026-12-13 16:39:03.906.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.828 (0.828) seconds
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' started at 2026-12-13 16:39:03.906.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' passed (0.243 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' passed (0.210 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' passed (0.297 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' passed (0.106 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' passed (0.077 seconds).
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' passed at 2026-12-13 16:39:04.839.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.932 (0.933) seconds
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' started at 2026-12-13 16:39:04.839.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' skipped (0.001 seconds).
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' passed at 2026-12-13 16:39:04.841.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-13 16:39:04.841.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' skipped (0.001 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' passed at 2026-12-13 16:39:04.843.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' started at 2026-12-13 16:39:04.843.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejection100xCrossSessionIsolationAndDebugHUD]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejection100xCrossSessionIsolationAndDebugHUD]' passed (0.318 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' passed (0.218 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' passed (0.060 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' passed (0.032 seconds).
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' passed at 2026-12-13 16:39:05.472.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.629 (0.630) seconds
+Test Suite 'TerminalRenderStage0Tests' started at 2026-12-13 16:39:05.472.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testAllTenContractSignpostsAreDefined]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testAllTenContractSignpostsAreDefined]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testFakeGPUBackendFaultInjectionAndDeferredCallbacks]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testFakeGPUBackendFaultInjectionAndDeferredCallbacks]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGlyphAtlasPreservesInFlightTextureOnResetAndGrowAllocationFailure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGlyphAtlasPreservesInFlightTextureOnResetAndGrowAllocationFailure]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGlyphAtlasSingleFrameOverflowTerminatesDeterministicallyWithoutResetLivelock]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGlyphAtlasSingleFrameOverflowTerminatesDeterministicallyWithoutResetLivelock]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGPUShaderABIStridesMatchShadersMetal]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testGPUShaderABIStridesMatchShadersMetal]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testInvalidationCoalescesAndWakesOnlyOnEmptyToNonEmptyTransition]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testInvalidationCoalescesAndWakesOnlyOnEmptyToNonEmptyTransition]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testLayoutGridComputationIsDeterministicAndMonotonic]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testLayoutGridComputationIsDeterministicAndMonotonic]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testPresentedSnapshotHitTestWideCharsSoftWrapAndAnchoredSelection]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testPresentedSnapshotHitTestWideCharsSoftWrapAndAnchoredSelection]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testRenderBindingUnbindIsIdempotentAndSourceBindRequestsInitialFrame]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testRenderBindingUnbindIsIdempotentAndSourceBindRequestsInitialFrame]' passed (0.012 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testTransformFastPathUpdatesRowsCursorAndPresentedSnapshotWithoutReshaping]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStage0Tests testTransformFastPathUpdatesRowsCursorAndPresentedSnapshotWithoutReshaping]' passed (0.000 seconds).
+Test Suite 'TerminalRenderStage0Tests' passed at 2026-12-13 16:39:05.498.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.024 (0.026) seconds
+Test Suite 'TerminalRenderStateAndFrameTests' started at 2026-12-13 16:39:05.498.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testAnchoredSelectionTranslationTrimAndBufferGenerationRejections]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testAnchoredSelectionTranslationTrimAndBufferGenerationRejections]' passed (0.015 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testConcurrentWakeupsPaletteSearchAndCopyFrame]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testConcurrentWakeupsPaletteSearchAndCopyFrame]' passed (0.087 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testEraseRevisionDECResizeHintAndInputAnchor]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testEraseRevisionDECResizeHintAndInputAnchor]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testPaletteAllWritePathsCoalescingAndOSCQueryParity]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testPaletteAllWritePathsCoalescingAndOSCQueryParity]' passed (0.021 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testSearchCurrentHighlightNoIndexRebuildAndOverscan]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testSearchCurrentHighlightNoIndexRebuildAndOverscan]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testWakeupPathsMultiConsumerUnbindAndReadOnlyNonNotification]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testWakeupPathsMultiConsumerUnbindAndReadOnlyNonNotification]' passed (0.015 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testWeakSubscriptionRegistryDoesNotRetainInvalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateAndFrameTests testWeakSubscriptionRegistryDoesNotRetainInvalidation]' passed (0.006 seconds).
+Test Suite 'TerminalRenderStateAndFrameTests' passed at 2026-12-13 16:39:05.664.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.164 (0.166) seconds
+Test Suite 'TerminalRenderSurfaceTests' started at 2026-12-13 16:39:05.664.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testBehaviorMatrixNoChangeContentCursorFontTransformBlinkAndIME]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testBehaviorMatrixNoChangeContentCursorFontTransformBlinkAndIME]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testC5DeferredPostEraseNotDroppedAfterResizeOrBlinkDuringHold]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testC5DeferredPostEraseNotDroppedAfterResizeOrBlinkDuringHold]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testCrossSession100xRapidRebindIsolationAndDelayedStaleCallbacks]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testCrossSession100xRapidRebindIsolationAndDelayedStaleCallbacks]' passed (0.040 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDECActiveWithoutCompleteFrameWaitsAndWithCompleteFrameRetainsOldScene]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDECActiveWithoutCompleteFrameWaitsAndWithCompleteFrameRetainsOldScene]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDroppedPresentationBoundedRetryPreservesEffectiveFlagAndCapsWithoutSpin]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testDroppedPresentationBoundedRetryPreservesEffectiveFlagAndCapsWithoutSpin]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testFaultRecoveryInFlightFullAllocFailAsyncErrorDeviceRebuildAndDroppedFrame]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testFaultRecoveryInFlightFullAllocFailAsyncErrorDeviceRebuildAndDroppedFrame]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSameSessionReconnectAndVisibilityResumePreservesLastValidScene]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSameSessionReconnectAndVisibilityResumePreservesLastValidScene]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSurfaceEraseCoalescingStandaloneClearAndRealTerminalRenderSourceBinding]' started.
+Test Case '-[SwiftTermTests.TerminalRenderSurfaceTests testSurfaceEraseCoalescingStandaloneClearAndRealTerminalRenderSourceBinding]' passed (0.010 seconds).
+Test Suite 'TerminalRenderSurfaceTests' passed at 2026-12-13 16:39:05.727.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.061 (0.063) seconds
+Test Suite 'TerminalRowModelTests' started at 2026-12-13 16:39:05.727.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample1CursorLeavesLigatureWithEmptyDirtyLinesRestoresLigature]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample1CursorLeavesLigatureWithEmptyDirtyLinesRestoresLigature]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample3PreparedRowsContainOnlyLogicalKeysNoAtlasUV]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample3PreparedRowsContainOnlyLogicalKeysNoAtlasUV]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample4TransformOnlyFastPathZeroReshapesAndSynchronizesAllCoordinates]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testCounterexample4TransformOnlyFastPathZeroReshapesAndSynchronizesAllCoordinates]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testDirectPlacementPreserveAspectRatioFlagOnlyDeferredWhenUnresolved]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testDirectPlacementPreserveAspectRatioFlagOnlyDeferredWhenUnresolved]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testFontAndScaleChangeRebuildsLogicalKeysFromExistingFrame]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testFontAndScaleChangeRebuildsLogicalKeysFromExistingFrame]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testM2DirectAndVirtualImagePlacementsZOrderUVAndInvalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testM2DirectAndVirtualImagePlacementsZOrderUVAndInvalidation]' passed (0.007 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testRowCacheBoundedLRUHitMissReaccessAndEviction]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testRowCacheBoundedLRUHitMissReaccessAndEviction]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalRowModelTests testVirtualPlaceholderPixelOffsetYShiftsDownwardMatchingDirectSlice]' started.
+Test Case '-[SwiftTermTests.TerminalRowModelTests testVirtualPlaceholderPixelOffsetYShiftsDownwardMatchingDirectSlice]' passed (0.002 seconds).
+Test Suite 'TerminalRowModelTests' passed at 2026-12-13 16:39:05.751.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.022 (0.024) seconds
+Test Suite 'TerminalRowShapingAndOverlayTests' started at 2026-12-13 16:39:05.751.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testCrossPlatformCGColorProceduralRasterizerAndColorSpace]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testCrossPlatformCGColorProceduralRasterizerAndColorSpace]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testCursorStylesFocusStatesAndHyperlinkPolicies]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testCursorStylesFocusStatesAndHyperlinkPolicies]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testDECDoubleHeightAndDoubleWidthBlockCursorGlyphPlacementAtNonZeroOrigin]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testDECDoubleHeightAndDoubleWidthBlockCursorGlyphPlacementAtNonZeroOrigin]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testDECDoubleHeightAndDoubleWidthLineModes]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testDECDoubleHeightAndDoubleWidthLineModes]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testFixedCorpusCJKZWJCombiningAndProceduralSeamlessBoundaries]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testFixedCorpusCJKZWJCombiningAndProceduralSeamlessBoundaries]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testIncreasedContrastNeverRewritesANSIOrOSCAndReduceTransparencyForcesOpaque]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testIncreasedContrastNeverRewritesANSIOrOSCAndReduceTransparencyForcesOpaque]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testLastTwoColumnsAndSoftWrapBoundaryForWideCharsAndProceduralGlyphs]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testLastTwoColumnsAndSoftWrapBoundaryForWideCharsAndProceduralGlyphs]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testLigatureBreakAtCursorFixedGridAndSelectionDoesNotReshapeLigatures]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testLigatureBreakAtCursorFixedGridAndSelectionDoesNotReshapeLigatures]' passed (0.003 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testRealStateGuardPaletteLightThemeIncreasedContrastAndOSC4_10_11_110_111]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testRealStateGuardPaletteLightThemeIncreasedContrastAndOSC4_10_11_110_111]' passed (0.106 seconds).
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testSearchHighlightsNormalCurrentOverscanAndDifferentiateWithoutColor]' started.
+Test Case '-[SwiftTermTests.TerminalRowShapingAndOverlayTests testSearchHighlightsNormalCurrentOverscanAndDifferentiateWithoutColor]' passed (0.002 seconds).
+Test Suite 'TerminalRowShapingAndOverlayTests' passed at 2026-12-13 16:39:05.881.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.128 (0.130) seconds
+Test Suite 'TerminalWindowRenderThreadTests' started at 2026-12-13 16:39:05.881.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testC2SharedBackendMultiPaneBackpressureIsolationAndSameSessionMultiPane]' started.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testC2SharedBackendMultiPaneBackpressureIsolationAndSameSessionMultiPane]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testC6ConcurrentBindVersusDrainControlNeverFalselyUnbindsSurface]' started.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testC6ConcurrentBindVersusDrainControlNeverFalselyUnbindsSurface]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testDedicatedRunLoopLifecycleDisplayLinkThreadConfinementAndMoveAcrossWindows]' started.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testDedicatedRunLoopLifecycleDisplayLinkThreadConfinementAndMoveAcrossWindows]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testPauseWakeupConcurrentInvalidationNeverLosesNotification]' started.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testPauseWakeupConcurrentInvalidationNeverLosesNotification]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testThreePaneSameWindowRoundRobinFairnessUnderPaneABackpressureAndFailure]' started.
+Test Case '-[SwiftTermTests.TerminalWindowRenderThreadTests testThreePaneSameWindowRoundRobinFairnessUnderPaneABackpressureAndFailure]' passed (0.011 seconds).
+Test Suite 'TerminalWindowRenderThreadTests' passed at 2026-12-13 16:39:05.909.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.027 (0.028) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-13 16:39:05.909.
+	 Executed 108 tests, with 5 tests skipped and 0 failures (0 unexpected) in 10.865 (10.889) seconds
+Test Suite 'Selected tests' passed at 2026-12-13 16:39:05.910.
+	 Executed 108 tests, with 5 tests skipped and 0 failures (0 unexpected) in 10.865 (10.891) seconds

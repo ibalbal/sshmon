@@ -1,0 +1,16 @@
+[probe] mode=direct-cold-window display=PHL 241P8Q 60Hz (T=16.667ms) scale=1.0 policy=regular active=true key=true main=true visible=true unobstructed=true overlaps=0 locked=false
+[probe] config=direct_cold_backing_d3 viewLayerIsMetal=true chain=CAMetalLayer->NSViewBackingLayer->CALayer->CALayer maxDraw=3 fbOnly=true sync=true tx=false timeout=true opaque=true edr=false fmt=bgra8Unorm_srgb size=640x384 key=true active=true unobstructed=true overlaps=0
+[probe] direct_cold_new_window progress 200/1000 elapsed=16.1s submit_actkey=200/200 present_fg=200/200 dropped=363 watchdogs=0 timeouts=0
+[probe] direct_cold_new_window progress 400/1000 elapsed=32.7s submit_actkey=400/400 present_fg=400/400 dropped=732 watchdogs=0 timeouts=0
+[probe] direct_cold_new_window progress 600/1000 elapsed=49.6s submit_actkey=600/600 present_fg=600/600 dropped=1112 watchdogs=0 timeouts=0
+[probe] direct_cold_new_window progress 800/1000 elapsed=66.1s submit_actkey=800/800 present_fg=800/800 dropped=1491 watchdogs=0 timeouts=0
+[probe] direct_cold_new_window progress 1000/1000 elapsed=82.6s submit_actkey=1000/1000 present_fg=1000/1000 dropped=1858 watchdogs=0 timeouts=0
+[probe] wrote 2858 frame rows -> /Users/y/data/ios/sshmon/docs/refactor/phase-2-evidence/p2-04-r1-probe/raw-nextdrawable-cold-window-frames.csv
+[probe] wrote 1000 input rows -> /Users/y/data/ios/sshmon/docs/refactor/phase-2-evidence/p2-04-r1-probe/raw-nextdrawable-cold-window-inputs.csv
+[probe] wrote environment -> /Users/y/data/ios/sshmon/docs/refactor/phase-2-evidence/p2-04-r1-probe/raw-nextdrawable-cold-window-environment.json
+[probe] wrote 1000 cold-trial rows -> /Users/y/data/ios/sshmon/docs/refactor/phase-2-evidence/p2-04-r1-probe/raw-nextdrawable-cold-window-trials.csv
+P2-04-PROBE-COLD-META config=direct_cold_backing_d3 display=PHL 241P8Q hz=60 T=16.6667ms elapsed=82.68s issued=1000 ok=1000 timeouts=0 dropped=1858 nil_drawables=0 watchdogs=0 create_fg(act/key/unocc/unlk/n)=1000/1000/0/1000/1000 present_fg(act/key/unocc/unlk/n)=1000/1000/1000/1000/1000 frame_fg=2858/2858/0/2858/2858
+P2-04-PROBE-COLD [probe_cold_first_frame] n=1000 p50=49.482ms (2.969T) p95=87.978ms (5.279T) p99=102.807ms (6.168T) min=33.403ms max=106.195ms gate(+0.5T)=96.311ms (5.779T)
+P2-04-PROBE-COLD [probe_cold_host_nswindow] n=1000 p50=13.791ms (0.827T) p95=19.735ms (1.184T) p99=21.507ms (1.290T) min=8.041ms max=23.940ms gate(+0.5T)=28.068ms (1.684T)
+P2-04-PROBE-COLD [probe_cold_after_window_to_pres] n=1000 p50=34.677ms (2.081T) p95=70.390ms (4.223T) p99=87.427ms (5.246T) min=21.613ms max=88.242ms gate(+0.5T)=78.724ms (4.723T)
+P2-04-PROBE-COLD [probe_cold_commit_to_pres] n=1000 p50=19.392ms (1.164T) p95=46.960ms (2.818T) p99=47.763ms (2.866T) min=11.778ms max=57.020ms gate(+0.5T)=55.294ms (3.318T)

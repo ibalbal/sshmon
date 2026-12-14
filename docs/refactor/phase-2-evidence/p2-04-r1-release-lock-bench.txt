@@ -1,0 +1,168 @@
+Building for production...
+[Planning 26 / 125]
+[Planning deferred tasks]
+[6 / 10] SwiftTerm
+[7 / 11] SwiftTerm
+[17 / 27] SwiftTermTests-product
+[19 / 28] SwiftTermTests-product
+[24 / 28] SwiftTermTests-product
+[26 / 28] SwiftTermTests-product
+Build complete! (59.71秒)
+Test Suite 'Selected tests' started at 2026-12-14 02:31:11.983.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 02:31:11.984.
+Test Suite 'TerminalFeedBenchmarkTests' started at 2026-12-14 02:31:11.984.
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' started.
+P2-03 log=p1-06-test-all.log corpusBytes=118465 bytes=52428800 cols=120 rows=40 history=100000
+P2-03 elapsed_s=1.187908625 throughput_MiB_s=42.09077949913867 slices=821
+P2-03 hold_max_ms=1.778792 hold_p99_ms=1.760375 holds_over_2ms=0
+P2-03 copy_locked_p99_ms=0.124625 copy_locked_max_ms=0.160542
+P2-03 ticks=143 copy_including_wait_p99_ms=1.674792
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' passed (1.219 seconds).
+Test Suite 'TerminalFeedBenchmarkTests' passed at 2026-12-14 02:31:13.203.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.219 (1.219) seconds
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-14 02:31:13.203.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' passed (0.026 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' started.
+P2-03 viewport 1000 operations each, max scroll=1.2583e-05 seconds, max select=9.916e-06 seconds
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' passed (0.147 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' passed (0.000 seconds).
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-14 02:31:13.378.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.175 (0.176) seconds
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' started at 2026-12-14 02:31:13.378.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testAllFiveAccessibilityPreferencesAndAccentColorObservableWithoutReshaping]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testAllFiveAccessibilityPreferencesAndAccentColorObservableWithoutReshaping]' passed (0.029 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testSignpostAllTenStagesWorkload]' started.
+P2-04-SIGNPOST-WORKLOAD submits=12 completed=12 presented=9
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testSignpostAllTenStagesWorkload]' passed (0.502 seconds).
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' passed at 2026-12-14 02:31:13.910.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.532 (0.532) seconds
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' started at 2026-12-14 02:31:13.910.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' started.
+P2-04-BENCH [normal][c1_160x50_cold_copy_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0002ms p95=0.0006ms p99=0.0013ms max=0.0013ms budget=0.50ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_copy_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.0555ms p95=0.1160ms p99=0.1513ms max=0.1513ms budget=0.50ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0005ms max=0.0005ms budget=2.00ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_shape] issued=50 ok=50 timeout=0 dropped=0 p50=1.8589ms p95=3.5271ms p99=5.7485ms max=5.7485ms budget=4.00ms over=2
+P2-04-BENCH [normal][c1_160x50_cold_prepare] issued=50 ok=50 timeout=0 dropped=0 p50=0.7137ms p95=1.3718ms p99=2.1942ms max=2.1942ms budget=4.00ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_cpu_encode] issued=50 ok=50 timeout=0 dropped=0 p50=1.1212ms p95=2.1212ms p99=3.6042ms max=3.6042ms budget=4.00ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0001ms p95=0.0001ms p99=0.0003ms max=0.0003ms budget=0.50ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.1089ms p95=0.1224ms p99=0.1323ms max=0.1323ms budget=0.50ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.1276ms p95=0.1417ms p99=0.1588ms max=0.1588ms budget=2.00ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_shape] issued=50 ok=50 timeout=0 dropped=0 p50=1.3680ms p95=1.4640ms p99=2.1658ms max=2.1658ms budget=8.00ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_wait] issued=40 ok=40 timeout=0 dropped=0 p50=0.0001ms p95=0.0001ms p99=0.0003ms max=0.0003ms budget=0.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_hold] issued=40 ok=40 timeout=0 dropped=0 p50=0.2423ms p95=0.2547ms p99=0.2599ms max=0.2599ms budget=0.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_offlock] issued=40 ok=40 timeout=0 dropped=0 p50=0.1198ms p95=0.1302ms p99=0.1407ms max=0.1407ms budget=4.00ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_total] issued=40 ok=40 timeout=0 dropped=0 p50=0.3618ms p95=0.3810ms p99=0.3842ms max=0.3842ms budget=4.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_shape] issued=40 ok=40 timeout=0 dropped=0 p50=19.5040ms p95=20.1321ms p99=22.8010ms max=22.8010ms budget=12.00ms over=40
+P2-04-S8-MEM max_in_lock_alloc_bytes=262912 max_in_lock_alloc_blocks=45 peak_temp_mem_bytes=309248
+P2-04-BENCH [normal][c3_palette_churn_wait] issued=80 ok=80 timeout=0 dropped=0 p50=0.0001ms p95=0.0002ms p99=0.0007ms max=0.0007ms budget=0.50ms over=0
+P2-04-BENCH [normal][c3_palette_churn_hold] issued=80 ok=80 timeout=0 dropped=0 p50=0.0041ms p95=0.0046ms p99=0.0059ms max=0.0059ms budget=0.50ms over=0
+P2-04-BENCH [normal][c3_palette_churn_offlock] issued=80 ok=80 timeout=0 dropped=0 p50=0.0001ms p95=0.0001ms p99=0.0001ms max=0.0001ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0004ms max=0.0004ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.0058ms p95=0.0067ms p99=0.0330ms max=0.0330ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.0003ms p95=0.0003ms p99=0.0005ms max=0.0005ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_wait] issued=100 ok=100 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0005ms max=0.0006ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_hold] issued=100 ok=100 timeout=0 dropped=0 p50=0.0048ms p95=0.0054ms p99=0.0133ms max=0.0219ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_offlock] issued=100 ok=100 timeout=0 dropped=0 p50=0.0002ms p95=0.0003ms p99=0.0003ms max=0.0003ms budget=1.00ms over=0
+P2-04-BENCH [normal][c5_same_id_gpu_prepare] issued=50 ok=50 timeout=0 dropped=0 p50=0.0075ms p95=0.0236ms p99=0.0523ms max=0.0523ms budget=2.00ms over=0
+P2-04-BENCH [normal][c6_pane0_real_submit_present] submitted=54 presented=52 effective=52 lockWaitP95=0.2145ms lockHoldP95=0.0622ms lockHoldMax=0.0707ms over=0
+P2-04-BENCH [normal][c6_pane1_real_submit_present] submitted=55 presented=53 effective=53 lockWaitP95=0.0010ms lockHoldP95=0.0494ms lockHoldMax=0.0591ms over=0
+P2-04-BENCH [normal][c6_pane2_real_submit_present] submitted=54 presented=52 effective=52 lockWaitP95=0.0012ms lockHoldP95=0.0468ms lockHoldMax=0.0520ms over=0
+P2-04-BENCH [normal][c6_three_pane_scroll_wait] issued=180 ok=180 timeout=0 dropped=0 p50=0.0002ms p95=0.0015ms p99=0.0018ms max=0.0019ms budget=2.00ms over=0
+P2-04-BENCH [normal][c6_three_pane_scroll_hold] issued=180 ok=180 timeout=0 dropped=0 p50=0.0030ms p95=0.0080ms p99=0.0143ms max=0.0200ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_parse_slice_hold] issued=18 ok=18 timeout=0 dropped=0 p50=1.0985ms p95=1.5074ms p99=1.5074ms max=1.5074ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_wait] issued=17 ok=17 timeout=0 dropped=0 p50=1.0871ms p95=1.5266ms p99=1.5266ms max=1.5266ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_hold] issued=17 ok=17 timeout=0 dropped=0 p50=0.0027ms p95=0.0087ms p99=0.0087ms max=0.0087ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_wait] issued=18 ok=18 timeout=0 dropped=0 p50=0.9976ms p95=1.5095ms p99=1.5095ms max=1.5095ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_hold] issued=18 ok=18 timeout=0 dropped=0 p50=0.0205ms p95=0.0975ms p99=0.0975ms max=0.0975ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_offlock] issued=18 ok=18 timeout=0 dropped=0 p50=0.0030ms p95=0.0125ms p99=0.0125ms max=0.0125ms budget=2.00ms over=0
+P2-04-C7-DETAIL slices=17 visible_placements=2 relayout_ms=0.1008 gpu_prepare_ms=1.2345
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' passed (2.545 seconds).
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' passed at 2026-12-14 02:31:16.456.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.545 (2.546) seconds
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' started at 2026-12-14 02:31:16.456.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' started.
+P2-04-PARITY platform=macOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' passed (0.006 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigrationWithOwnedRenderer]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigrationWithOwnedRenderer]' passed (0.123 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealMetalPresentationAndResume]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealMetalPresentationAndResume]' passed (0.222 seconds).
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' passed at 2026-12-14 02:31:16.808.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.351 (0.352) seconds
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' started at 2026-12-14 02:31:16.808.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' passed (0.210 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' passed (2.017 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' passed (0.174 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' passed (0.030 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' passed (0.011 seconds).
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' passed at 2026-12-14 02:31:19.253.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.442 (2.445) seconds
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' started at 2026-12-14 02:31:19.253.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejectionAndED3Invalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejectionAndED3Invalidation]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' passed (0.015 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' passed (0.014 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' passed (0.006 seconds).
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' passed at 2026-12-14 02:31:19.290.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.036 (0.037) seconds
+Test Suite 'TerminalRenderIsolationRealMetalTests' started at 2026-12-14 02:31:19.290.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testAllFourB4CounterexamplesEndToEnd]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testAllFourB4CounterexamplesEndToEnd]' passed (0.024 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels]' passed (1.402 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetalTwoGuardsIdenticalLocalKittyIDAlternatingDrawsZeroLeakage]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetalTwoGuardsIdenticalLocalKittyIDAlternatingDrawsZeroLeakage]' passed (0.177 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRendererPrepareResourcesSurfacesImageBudgetBackpressure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRendererPrepareResourcesSurfacesImageBudgetBackpressure]' passed (0.006 seconds).
+Test Suite 'TerminalRenderIsolationRealMetalTests' passed at 2026-12-14 02:31:20.901.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.609 (1.611) seconds
+Test Suite 'TerminalRenderStateReworkTests' started at 2026-12-14 02:31:20.901.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionPreservesSourceGenerationAndRejectsCrossGenerationDrag]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionPreservesSourceGenerationAndRejectsCrossGenerationDrag]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionReflowMapsDeterministicallyAndRejectsStaleOrTrimmed]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionReflowMapsDeterministicallyAndRejectsStaleOrTrimmed]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionRejectsTrimmedOriginalAnchorNeverClampsToRow0]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionRejectsTrimmedOriginalAnchorNeverClampsToRow0]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testConcurrentOffLockResizeScrollAndCopyFrameIsDataRaceFree]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testConcurrentOffLockResizeScrollAndCopyFrameIsDataRaceFree]' passed (0.051 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testCopyFrameClearsPreviousDirtyLinesBeforeDEC2026EarlyReturn]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testCopyFrameClearsPreviousDirtyLinesBeforeDEC2026EarlyReturn]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testIndexedImageRelayoutUpdatesPlacementsWithoutFullHistoryScan]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testIndexedImageRelayoutUpdatesPlacementsWithoutFullHistoryScan]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testOffLockStagedResizePreservesAnchorAndReportsThreePhaseHooks]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testOffLockStagedResizePreservesAnchorAndReportsThreePhaseHooks]' passed (0.017 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testPaletteExplicitSourceTracksIdenticalRGBAndBumpsRevisionOnReset]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testPaletteExplicitSourceTracksIdenticalRGBAndBumpsRevisionOnReset]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' started.
+C7-STREAM-CHECK 512x512 RGB24 max_slice=0.5123ms
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' passed (0.012 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testViewportMutationResetsStaleChangedRowCountFromPriorFeed]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testViewportMutationResetsStaleChangedRowCountFromPriorFeed]' passed (0.000 seconds).
+Test Suite 'TerminalRenderStateReworkTests' passed at 2026-12-14 02:31:20.991.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.088 (0.091) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 02:31:20.991.
+	 Executed 39 tests, with 0 failures (0 unexpected) in 8.996 (9.008) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 02:31:20.992.
+	 Executed 39 tests, with 0 failures (0 unexpected) in 8.996 (9.009) seconds

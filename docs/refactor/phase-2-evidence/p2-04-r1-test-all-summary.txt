@@ -1,0 +1,305 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon/.build/test-all/20261214-073543-14446
+命令: ./scripts/test-all.sh
+开始: 2026-12-14 07:35:43    结束: 2026-12-14 07:41:03    总耗时: 5m20s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD 50a964a5bf0c58ab72d3963dd63020063f8adf89
+[开始] git status --short（源码范围）106 项，sha256 0d52c6f0c3aadab30c72455c27b931ba8ae8118ed4b1b9a810434ace1670835b
+[开始]    M Packages/SwiftTerm/Package.swift
+[开始]    D Packages/SwiftTerm/Resources/Shaders.metal.txt
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/BlockElementRenderer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/BoxDrawingRenderer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/CoreTextGlyphRasterizer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/GlyphAtlas.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalAtlasAndTextureStore.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalColorSpace.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalError.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalPipelineLibrary.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/ProceduralGlyphRenderer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Buffer.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/BufferLine.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalEventCollector.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderSource.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalViewport.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/KittyGraphics.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/SixelDcsHandler.swift
+[开始]    M Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift
+[开始]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalGuardScrollTests.swift
+[开始]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderFrameTests.swift
+[开始]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderingAndMetalTests.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUBackendContracts.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUShaderABI.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalLayoutContracts.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPreeditAndHitTestContracts.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentationContracts.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentedSnapshot.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderPolicyAndDiagnostics.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderSceneContracts.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphAtlasManager.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphPlacementGeometry.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImagePayloadDecoder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImageTextureCache.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalBufferPool.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalOffscreenCapture.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalRenderer.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalSceneEncoder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalColorResolver.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalCoreTextShaper.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalFontCache.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalIMEGeometryBuilder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalImagePlacementBuilder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalOverlayBuilder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalPresentedSnapshotBuilder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowCache.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowGeometry.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowMaterializer.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModel.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModelTransform.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowShaper.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalBlinkAndEraseController.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalFrameScheduler.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderDiagnostics.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurface.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceMailbox.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSessionIsolation.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSurfaceSubmitter.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalAnchoredSelectionTypes.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalFrameLineBuilder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageAttachment.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageInsertion.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageRelayout.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImages.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardPalette.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardResize.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalKittyPayloadDecoder.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderFrameTypes.swift
+[开始]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderInvalidation.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalFrameSchedulerTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalImageTextureCacheTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalMetalRendererTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalPresentedSnapshotTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderImagesM2Tests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDebugHUD.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationHost.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockConcurrentBenchmarks.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationObservers.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHostTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHosts.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationThreadAndFairnessTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyConditions.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyHelpers.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationVisualAndM2Tests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStage0Tests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateAndFrameTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateReworkTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderSurfaceTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestDoubles.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestFixtures.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelReworkTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowShapingAndOverlayTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionIsolationTests.swift
+[开始]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalWindowRenderThreadTests.swift
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 bddffb2d037c02f1c621159914e38f7ae0bf1b018c20236f01ed513e5f743b81
+[开始] 未跟踪源码 82 个，内容 sha256 161d2c2810315a02ce59a1e4eb37fe407a822348e366b115370b301e455e9f9c
+[开始] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+[结束] HEAD 50a964a5bf0c58ab72d3963dd63020063f8adf89
+[结束] git status --short（源码范围）106 项，sha256 0d52c6f0c3aadab30c72455c27b931ba8ae8118ed4b1b9a810434ace1670835b
+[结束]    M Packages/SwiftTerm/Package.swift
+[结束]    D Packages/SwiftTerm/Resources/Shaders.metal.txt
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/BlockElementRenderer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/BoxDrawingRenderer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/CoreTextGlyphRasterizer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/GlyphAtlas.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalAtlasAndTextureStore.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalColorSpace.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalError.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalPipelineLibrary.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Apple/ProceduralGlyphRenderer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Buffer.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/BufferLine.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalEventCollector.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderSource.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalViewport.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/KittyGraphics.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/SixelDcsHandler.swift
+[结束]    M Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift
+[结束]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalGuardScrollTests.swift
+[结束]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderFrameTests.swift
+[结束]    M Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderingAndMetalTests.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUBackendContracts.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUShaderABI.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalLayoutContracts.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPreeditAndHitTestContracts.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentationContracts.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentedSnapshot.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderPolicyAndDiagnostics.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderSceneContracts.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphAtlasManager.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphPlacementGeometry.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImagePayloadDecoder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImageTextureCache.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalBufferPool.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalOffscreenCapture.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalRenderer.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalSceneEncoder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalColorResolver.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalCoreTextShaper.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalFontCache.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalIMEGeometryBuilder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalImagePlacementBuilder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalOverlayBuilder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalPresentedSnapshotBuilder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowCache.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowGeometry.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowMaterializer.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModel.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModelTransform.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowShaper.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalBlinkAndEraseController.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalFrameScheduler.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderDiagnostics.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurface.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceMailbox.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSessionIsolation.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSurfaceSubmitter.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalAnchoredSelectionTypes.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalFrameLineBuilder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageAttachment.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageInsertion.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageRelayout.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImages.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardPalette.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardResize.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalKittyPayloadDecoder.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderFrameTypes.swift
+[结束]   ?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderInvalidation.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalFrameSchedulerTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalImageTextureCacheTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalMetalRendererTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalPresentedSnapshotTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderImagesM2Tests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDebugHUD.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationHost.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockConcurrentBenchmarks.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationObservers.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHostTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHosts.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationThreadAndFairnessTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyConditions.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyHelpers.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationVisualAndM2Tests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStage0Tests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateAndFrameTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateReworkTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderSurfaceTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestDoubles.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestFixtures.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelReworkTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowShapingAndOverlayTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionIsolationTests.swift
+[结束]   ?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalWindowRenderThreadTests.swift
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 bddffb2d037c02f1c621159914e38f7ae0bf1b018c20236f01ed513e5f743b81
+[结束] 未跟踪源码 82 个，内容 sha256 161d2c2810315a02ce59a1e4eb37fe407a822348e366b115370b301e455e9f9c
+[结束] 被忽略的构建输入 Config/Local.xcconfig:58c3750b8bd49f4cc393d2df0bc27a5d47aea26550ae533dc75008447d731dd4
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon/.build/test-all/20261214-073543-14446/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon/.build/test-all/20261214-073543-14446/netd-fixture
+sshmon-netd: 本次构建 sha256 13098d1b4f9b97b4d86eb171ed7b1bb2a19fe296b3527f384664814d8beafd37
+sshmon-netd: 传给测试 sha256 13098d1b4f9b97b4d86eb171ed7b1bb2a19fe296b3527f384664814d8beafd37  （与本次构建相同）
+connection-ssh: 本次构建 sha256 e0a5758cd91cd2c019ea3d5477a7030971118d232e9502e22843eca6026174c5
+connection-ssh: 传给测试 sha256 e0a5758cd91cd2c019ea3d5477a7030971118d232e9502e22843eca6026174c5  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-14 07:35:43  0m05s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-14 07:35:48  0m01s    未接线钩子检查
+go-file-size      PASS         0      2026-12-14 07:35:49  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-14 07:35:49  0m01s    go vet ./...
+go-test           PASS         0      2026-12-14 07:35:50  1m08s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-14 07:36:58  0m58s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-14 07:37:56  1m13s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-14 07:39:09  0m28s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-14 07:39:37  0m02s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-14 07:39:39  1m20s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-14 07:40:59  0m04s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-14 07:41:03  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 929，失败 0，跳过 0
+go-test: 通过 1831，失败 0，跳过 1，无测试包 4
+macos-app: 通过 371，失败 0，跳过 1
+swift-sshmonkit: 通过 674，失败 0，跳过 1
+swift-swiftterm: 通过 190，失败 0，跳过 7
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（7）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationLockBenchmarks/testLockAndFrameCorporaAllSeven — Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXContinuity100kLinesAnd50MiBConcurrentScroll — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXFontThemeSwitch100kResizeReflowAndVisibleIdle — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXColdAndWarmFirstFrameAndResumeLatency — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXInteractionLatencyFourConditions — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（0）

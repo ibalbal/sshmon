@@ -1,0 +1,12 @@
+=== P2-04 Rework 1 Cross-Platform Geometry & Procedural Pixel Parity (macOS vs iOS Simulator) ===
+macOS source: docs/refactor/phase-2-evidence/p2-04-r1-swiftterm-debug.txt (also p2-04-r1-release-lock-bench.txt)
+iOS source:   docs/refactor/phase-2-evidence/p2-04-r1-ios-sim.txt (iPhone 17 Pro, iOS 26.4 Simulator)
+
+macOS: P2-04-PARITY platform=macOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+iOS:   P2-04-PARITY platform=iOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+
+Normalized comparison (excluding platform=macOS/iOS):
+  size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+  DIFF: 0 differences (BIT-EXACT MATCH)
+
+VERDICT: PASS

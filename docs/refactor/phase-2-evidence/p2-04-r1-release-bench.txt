@@ -1,0 +1,263 @@
+Building for production...
+[1 / 4]
+Build complete! (0.40秒)
+Test Suite 'Selected tests' started at 2026-12-14 06:29:33.412.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 06:29:33.413.
+Test Suite 'TerminalFeedBenchmarkTests' started at 2026-12-14 06:29:33.413.
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' started.
+P2-03 log=p1-06-test-all.log corpusBytes=118465 bytes=52428800 cols=120 rows=40 history=100000
+P2-03 elapsed_s=1.054634208 throughput_MiB_s=47.40980296364519 slices=800
+P2-03 hold_max_ms=1.727459 hold_p99_ms=1.441334 holds_over_2ms=0
+P2-03 copy_locked_p99_ms=0.112625 copy_locked_max_ms=0.539167
+P2-03 ticks=127 copy_including_wait_p99_ms=1.305417
+Test Case '-[SwiftTermTests.TerminalFeedBenchmarkTests testFiftyMiBWith120HzDisplay]' passed (1.086 seconds).
+Test Suite 'TerminalFeedBenchmarkTests' passed at 2026-12-14 06:29:34.500.
+	 Executed 1 test, with 0 failures (0 unexpected) in 1.086 (1.087) seconds
+Test Suite 'TerminalGuardScrollTests' started at 2026-12-14 06:29:34.500.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testConcurrentCheckpointAndViewportUpdates]' passed (0.026 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testEvictionRebasesSelectionAndSearchHits]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' started.
+P2-03 viewport 1000 operations each, max scroll=9.58e-07 seconds, max select=1.166e-06 seconds
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testFullHundredThousandLineHistoryKeepsSurvivingViewportText]' passed (0.134 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testOverlaysNeverFollowEvictedRowsWithoutHistory]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testRelativeScrollingUnseenCountAndAlternateScreenIsolation]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testResizeOrDisablingHistoryCanReturnToBottom]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' started.
+Test Case '-[SwiftTermTests.TerminalGuardScrollTests testViewportOperationsDuringParserContentRead]' passed (0.000 seconds).
+Test Suite 'TerminalGuardScrollTests' passed at 2026-12-14 06:29:34.663.
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.162 (0.163) seconds
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' started at 2026-12-14 06:29:34.663.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testAllFiveAccessibilityPreferencesAndAccentColorObservableWithoutReshaping]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testAllFiveAccessibilityPreferencesAndAccentColorObservableWithoutReshaping]' passed (0.027 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testDiagnosticsModeSeparationPrivacyAndVisibleDebugHUDScreenshot]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testSignpostAllTenStagesWorkload]' started.
+P2-04-SIGNPOST-WORKLOAD submits=13 completed=13 presented=9
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationDiagnosticsAndAccessibilityTests testSignpostAllTenStagesWorkload]' passed (0.566 seconds).
+Test Suite 'TerminalRenderIntegrationDiagnosticsAndAccessibilityTests' passed at 2026-12-14 06:29:35.256.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.593 (0.593) seconds
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' started at 2026-12-14 06:29:35.256.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' started.
+P2-04-BENCH [normal][c1_160x50_cold_copy_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0002ms p95=0.0005ms p99=0.0008ms max=0.0008ms budget=0.50ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_copy_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.0515ms p95=0.0598ms p99=0.0652ms max=0.0652ms budget=0.50ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.0001ms p95=0.0002ms p99=0.0003ms max=0.0003ms budget=2.00ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_shape] issued=50 ok=50 timeout=0 dropped=0 p50=1.5877ms p95=2.0830ms p99=2.1855ms max=2.1855ms budget=4.00ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_prepare] issued=50 ok=50 timeout=0 dropped=0 p50=0.6246ms p95=0.7883ms p99=1.3901ms max=1.3901ms budget=4.00ms over=0
+P2-04-BENCH [normal][c1_160x50_cold_cpu_encode] issued=50 ok=50 timeout=0 dropped=0 p50=0.9570ms p95=1.2282ms p99=2.2612ms max=2.2612ms budget=4.00ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0000ms p95=0.0002ms p99=0.0003ms max=0.0003ms budget=0.50ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.1083ms p95=0.1351ms p99=0.1530ms max=0.1530ms budget=0.50ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.1268ms p95=0.1490ms p99=0.1950ms max=0.1950ms budget=2.00ms over=0
+P2-04-BENCH [normal][c2_combining_osc8_shape] issued=50 ok=50 timeout=0 dropped=0 p50=1.3528ms p95=1.5227ms p99=2.4440ms max=2.4440ms budget=8.00ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_wait] issued=40 ok=40 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0003ms max=0.0003ms budget=0.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_hold] issued=40 ok=40 timeout=0 dropped=0 p50=0.2281ms p95=0.2495ms p99=0.2702ms max=0.2702ms budget=0.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_offlock] issued=40 ok=40 timeout=0 dropped=0 p50=0.1127ms p95=0.1322ms p99=0.1461ms max=0.1461ms budget=4.00ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_total] issued=40 ok=40 timeout=0 dropped=0 p50=0.3419ms p95=0.3858ms p99=0.3905ms max=0.3905ms budget=4.50ms over=0
+P2-04-BENCH [normal][s8_high_card_reverse_shape] issued=40 ok=40 timeout=0 dropped=0 p50=18.7986ms p95=19.2712ms p99=23.6572ms max=23.6572ms budget=12.00ms over=40
+P2-04-S8-MEM max_in_lock_alloc_bytes=262912 max_in_lock_alloc_blocks=45 peak_temp_mem_bytes=309248
+P2-04-BENCH [normal][c3_palette_churn_wait] issued=80 ok=80 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0004ms max=0.0004ms budget=0.50ms over=0
+P2-04-BENCH [normal][c3_palette_churn_hold] issued=80 ok=80 timeout=0 dropped=0 p50=0.0041ms p95=0.0047ms p99=0.0057ms max=0.0057ms budget=0.50ms over=0
+P2-04-BENCH [normal][c3_palette_churn_offlock] issued=80 ok=80 timeout=0 dropped=0 p50=0.0001ms p95=0.0001ms p99=0.0001ms max=0.0001ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_wait] issued=50 ok=50 timeout=0 dropped=0 p50=0.0001ms p95=0.0001ms p99=0.0002ms max=0.0002ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_hold] issued=50 ok=50 timeout=0 dropped=0 p50=0.0060ms p95=0.0067ms p99=0.0305ms max=0.0305ms budget=0.50ms over=0
+P2-04-BENCH [normal][c4_600invis_200virt_1vis_offlock] issued=50 ok=50 timeout=0 dropped=0 p50=0.0003ms p95=0.0004ms p99=0.0005ms max=0.0005ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_wait] issued=100 ok=100 timeout=0 dropped=0 p50=0.0001ms p95=0.0003ms p99=0.0005ms max=0.0005ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_hold] issued=100 ok=100 timeout=0 dropped=0 p50=0.0049ms p95=0.0063ms p99=0.0132ms max=0.0208ms budget=0.50ms over=0
+P2-04-BENCH [normal][c5_same_id_replace_delete_offlock] issued=100 ok=100 timeout=0 dropped=0 p50=0.0002ms p95=0.0003ms p99=0.0005ms max=0.0007ms budget=1.00ms over=0
+P2-04-BENCH [normal][c5_same_id_gpu_prepare] issued=50 ok=50 timeout=0 dropped=0 p50=0.0073ms p95=0.0228ms p99=0.0512ms max=0.0512ms budget=2.00ms over=0
+P2-04-BENCH [normal][c6_pane0_real_submit_present] submitted=55 presented=53 effective=53 lockWaitP95=0.1884ms lockHoldP95=0.0550ms lockHoldMax=0.0837ms over=0
+P2-04-BENCH [normal][c6_pane1_real_submit_present] submitted=55 presented=53 effective=53 lockWaitP95=0.0008ms lockHoldP95=0.0602ms lockHoldMax=0.0679ms over=0
+P2-04-BENCH [normal][c6_pane2_real_submit_present] submitted=56 presented=54 effective=54 lockWaitP95=0.0102ms lockHoldP95=0.0512ms lockHoldMax=0.0927ms over=0
+P2-04-BENCH [normal][c6_three_pane_scroll_wait] issued=180 ok=180 timeout=0 dropped=0 p50=0.0002ms p95=0.0016ms p99=0.0020ms max=0.0100ms budget=2.00ms over=0
+P2-04-BENCH [normal][c6_three_pane_scroll_hold] issued=180 ok=180 timeout=0 dropped=0 p50=0.0032ms p95=0.0088ms p99=0.0163ms max=0.0206ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_parse_slice_hold] issued=18 ok=18 timeout=0 dropped=0 p50=0.7304ms p95=0.8620ms p99=0.8620ms max=0.8620ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_wait] issued=17 ok=17 timeout=0 dropped=0 p50=0.7239ms p95=0.8631ms p99=0.8631ms max=0.8631ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_concurrent_scroll_hold] issued=17 ok=17 timeout=0 dropped=0 p50=0.0014ms p95=0.0024ms p99=0.0024ms max=0.0024ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_wait] issued=18 ok=18 timeout=0 dropped=0 p50=0.7109ms p95=0.8122ms p99=0.8122ms max=0.8122ms budget=2.00ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_hold] issued=18 ok=18 timeout=0 dropped=0 p50=0.0135ms p95=0.0705ms p99=0.0705ms max=0.0705ms budget=0.50ms over=0
+P2-04-BENCH [normal][c7_large_img_copy_offlock] issued=18 ok=18 timeout=0 dropped=0 p50=0.0022ms p95=0.0035ms p99=0.0035ms max=0.0035ms budget=2.00ms over=0
+P2-04-C7-DETAIL slices=17 visible_placements=2 relayout_ms=0.0848 gpu_prepare_ms=0.8365
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationLockBenchmarks testLockAndFrameCorporaAllSeven]' passed (2.502 seconds).
+Test Suite 'TerminalRenderIntegrationLockBenchmarks' passed at 2026-12-14 06:29:37.759.
+	 Executed 1 test, with 0 failures (0 unexpected) in 2.502 (2.503) seconds
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' started at 2026-12-14 06:29:37.759.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' started.
+P2-04-PARITY platform=macOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testCrossPlatformDeterministicGeometryAndProceduralPixelDigest]' passed (0.004 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigrationWithOwnedRenderer]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSMultiWindowThreePaneRealHostAndCrossWindowMigrationWithOwnedRenderer]' passed (0.112 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealMetalPresentationAndResume]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationPlatformHostTests testMacOSVisibleWindowRealMetalPresentationAndResume]' passed (0.235 seconds).
+Test Suite 'TerminalRenderIntegrationPlatformHostTests' passed at 2026-12-14 06:29:38.110.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.351 (0.351) seconds
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' started at 2026-12-14 06:29:38.110.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testMainThreadBlocked200msDoesNotStallRenderAndRenderBlockDoesNotStallMainOrParser]' passed (0.209 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineDEC2026TimeoutNonDECEraseAndDECResizeCrossover]' passed (2.015 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle]' passed (0.126 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testSameWindowThreePaneFairnessUnderPaneAAtlasGrowthAndGPUBackpressure]' passed (0.020 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests testThreeThreadIsolationAndTwoWindowsWithThreePanes]' passed (0.007 seconds).
+Test Suite 'TerminalRenderIntegrationThreadAndFairnessTests' passed at 2026-12-14 06:29:40.489.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.377 (2.378) seconds
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' started at 2026-12-14 06:29:40.489.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' started.
+P2-04-UX4-HOST active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-UX4-CONTINUITY [normal_hardware_scanout] hz=60 T=16.667ms effectiveFrames=393 dupFiltered=0 bytesDuringScroll=52428800 span=6.533s avgFPS=60.15 worst1s=61 windows=332 minReqFPS=55 stallsOver50ms=0
+P2-04-UX4-DIAG submits=396 presents=393 dropped=1 dlWakeups=0 idlePauses=0 prePrep=0 dlWaitP95=16.96ms shapeP95=0.61ms encodeP95=0.37ms gpuP95=0.74ms lockHoldMax=0.094ms cacheHit=12.1%
+P2-04-BENCH [normal_hardware_scanout][ux4_frame_interval] issued=392 ok=392 timeout=0 dropped=0 p50=16.6667ms p95=16.6667ms p99=16.6668ms max=16.6668ms budget=33.33ms over=0
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXContinuity100kLinesAnd50MiBConcurrentScroll]' passed (7.334 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' started.
+P2-04-UX8-HOST active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-BENCH [normal_hardware_scanout][ux8_font_t0_to_commit] issued=1000 ok=1000 timeout=0 dropped=0 p50=2.0086ms p95=2.7484ms p99=3.1242ms max=16.8311ms budget=8.00ms over=6
+P2-04-BENCH [normal_hardware_scanout][ux8_font_commit_to_pres] issued=1000 ok=1000 timeout=0 dropped=0 p50=25.4981ms p95=32.2601ms p99=32.9041ms max=41.5185ms budget=36.00ms over=2
+P2-04-UX8-FONT-DIAG submits=1000 presents=1000 dlWakeups=0 dlWaitCount=8 dlWaitP95=15.83ms shapeP95=1.55ms encodeP95=0.78ms
+P2-04-BENCH [normal_hardware_scanout][ux8_font_switch] issued=1000 ok=1000 timeout=0 dropped=0 p50=27.0694ms p95=34.8504ms p99=36.7241ms max=49.1490ms budget=50.00ms over=0
+P2-04-UX-DELTA [normal_hardware_scanout][ux8_font_switch] probeP95=35.350ms kernelP95=34.850ms delta=-0.500ms (-0.030T) gate=43.683ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX8-THEME-FG active=1000/1000 key=1000/1000 active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-BENCH [normal_hardware_scanout][ux8_theme_t0_to_commit] issued=1000 ok=1000 timeout=0 dropped=0 p50=1.5078ms p95=2.0468ms p99=2.1960ms max=3.1016ms budget=8.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux8_theme_commit_to_pres] issued=1000 ok=1000 timeout=0 dropped=0 p50=24.8926ms p95=32.1947ms p99=32.8595ms max=34.0623ms budget=36.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux8_theme_commit_to_gpuEnd] issued=1000 ok=1000 timeout=0 dropped=0 p50=0.6815ms p95=1.7381ms p99=2.2422ms max=2.3437ms budget=8.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux8_theme_gpu_dur] issued=1000 ok=1000 timeout=0 dropped=0 p50=0.0519ms p95=0.0555ms p99=0.0580ms max=0.0691ms budget=4.00ms over=0
+P2-04-UX8-THEME-DIAG submits=1000 presents=1000 dlWakeups=0 dlWaitCount=0 dlWaitP95=15.83ms shapeP95=0.72ms encodeP95=0.86ms
+P2-04-BENCH [normal_hardware_scanout][ux8_theme_switch_atomic] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.1695ms p95=33.7615ms p99=34.8213ms max=36.0098ms budget=33.33ms over=75
+P2-04-UX-DELTA [normal_hardware_scanout][ux8_theme_switch_atomic] probeP95=35.350ms kernelP95=33.761ms delta=-1.589ms (-0.095T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-BENCH [normal][ux6_100k_resize_reflow_wait] issued=10 ok=10 timeout=0 dropped=0 p50=0.0004ms p95=0.0149ms p99=0.0149ms max=0.0149ms budget=2.00ms over=0
+P2-04-BENCH [normal][ux6_100k_resize_reflow_hold] issued=10 ok=10 timeout=0 dropped=0 p50=0.0060ms p95=0.0094ms p99=0.0094ms max=0.0094ms budget=0.50ms over=0
+P2-04-BENCH [normal][ux6_100k_resize_reflow_offlock] issued=10 ok=10 timeout=0 dropped=0 p50=44.3497ms p95=86.5487ms p99=86.5487ms max=86.5487ms budget=80.00ms over=1
+P2-04-BENCH [normal][ux6_100k_resize_scroll_wait] issued=160 ok=160 timeout=0 dropped=0 p50=0.0003ms p95=0.0006ms p99=0.0008ms max=0.0008ms budget=2.00ms over=0
+P2-04-BENCH [normal][ux6_100k_resize_scroll_hold] issued=160 ok=160 timeout=0 dropped=0 p50=0.0015ms p95=0.0043ms p99=0.0048ms max=0.0058ms budget=0.50ms over=0
+P2-04-UX10-REAL-IDLE visible_5s_submits=0 visible_5s_wakeups=0 hidden_5s_submits=0 hidden_5s_wakeups=0 hidden_suppressed=0
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks testUXFontThemeSwitch100kResizeReflowAndVisibleIdle]' passed (104.813 seconds).
+Test Suite 'TerminalRenderIntegrationUXContinuityBenchmarks' passed at 2026-12-14 06:31:32.637.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 112.148 (112.148) seconds
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 06:31:32.637.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+P2-04-UX-HOST display_hz=60 period_T_ms=16.667 screen_locked=false
+P2-04-UX2-COLD-SCOPE objects=[StandaloneMacMetalHost(NSWindow+CAMetalLayer), TerminalMetalRenderer(Pipelines+GlyphAtlas+ImageCache), TerminalRowModel, TerminalWindowRenderThread, TerminalRenderSurface, bind(to:), attachPane]
+P2-04-UX2-COLD-DECISION elapsed_100=7.98s target_samples=1000
+P2-04-UX2-COLD-TIMEOUT trial=158 submits=3 completes=3 presents=0 dropped=2 failed=0 size=640x384 active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-UX2-COLD-TIMEOUT trial=956 submits=3 completes=3 presents=0 dropped=2 failed=0 size=640x384 active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-UX2-COLD-TIMEOUT trial=971 submits=3 completes=3 presents=0 dropped=2 failed=0 size=640x384 active=true key=true visible=true occluded=false backingDirect=true frontmost=none
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_host_nswindow] issued=997 ok=997 timeout=0 dropped=0 p50=14.8707ms p95=18.5425ms p99=22.3286ms max=30.5317ms budget=30.00ms over=1
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_renderer_init] issued=997 ok=997 timeout=0 dropped=0 p50=0.8532ms p95=1.0730ms p99=1.2229ms max=1.7757ms budget=20.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_commit_to_pres] issued=997 ok=997 timeout=0 dropped=0 p50=16.1189ms p95=32.6918ms p99=32.8698ms max=32.9618ms budget=36.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] issued=1000 ok=997 timeout=3 dropped=0 p50=34.0589ms p95=52.4093ms p99=62.3528ms max=67.4477ms budget=50.00ms over=57
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] probeP95=35.350ms kernelP95=52.409ms delta=17.059ms (1.024T) gate=43.683ms absTarget=50.00ms issued=1000 ok=997 timeout=3 dropped=0
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:135: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertEqual failed: ("3") is not equal to ("0") - ux2_cold_kernel_only_to_pres: timeouts must be 0 (never silently dropped)
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:135: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertEqual failed: ("997") is not equal to ("1000") - ux2_cold_kernel_only_to_pres: every issued sample must succeed
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:135: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertLessThanOrEqual failed: ("52.40925") is greater than ("43.68333333333334") - ux2_cold_kernel_only_to_pres: kernel P95 (52.409ms) exceeded probeOptimal + 0.5T (43.683ms)
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:136: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertLessThanOrEqual failed: ("52.40925") is greater than ("50.0") - Cold kernel first frame (TerminalMetalRenderer + RowModel + WindowRenderThread + Surface + bind + attachPane) P95 must be <= 50.0 ms
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_first_frame] issued=1000 ok=997 timeout=3 dropped=1339 p50=48.6818ms p95=67.5965ms p99=77.8737ms max=79.5980ms budget=50.00ms over=432
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_first_frame] probeP95=35.350ms kernelP95=67.596ms delta=32.246ms (1.935T) gate=43.683ms absTarget=50.00ms issued=1000 ok=997 timeout=3 dropped=1339
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:140: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertEqual failed: ("3") is not equal to ("0") - ux2_cold_first_frame: timeouts must be 0 (never silently dropped)
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:140: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertEqual failed: ("997") is not equal to ("1000") - ux2_cold_first_frame: every issued sample must succeed
+P2-04-BENCH [normal_hardware_scanout][ux2_warm_new_pane] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.1740ms p95=33.3523ms p99=34.1600ms max=37.2812ms budget=33.33ms over=51
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_warm_new_pane] probeP95=35.350ms kernelP95=33.352ms delta=-1.998ms (-0.120T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX2-RESUME-DIAG active=1000/1000 key=1000/1000 dlWakeups=1
+P2-04-BENCH [normal_hardware_scanout][ux2_resume_visible_no_output] issued=1000 ok=1000 timeout=0 dropped=1 p50=25.2513ms p95=32.6964ms p99=33.3577ms max=57.1546ms budget=33.33ms over=15
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_resume_visible_no_output] probeP95=35.350ms kernelP95=32.696ms delta=-2.654ms (-0.159T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=1
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' failed (186.267 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' started.
+P2-04-IDLE-STAGGERED12-DIAG echo_dlWakeups=3 active=1000/1000 key=1000/1000
+P2-04-BENCH [normal_hardware_scanout][ux3_echo_after_idle_staggered12] issued=1000 ok=1000 timeout=0 dropped=3 p50=25.5999ms p95=33.2757ms p99=43.5259ms max=50.2094ms budget=16.67ms over=999
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_echo_after_idle_staggered12] probeP95=35.350ms kernelP95=33.276ms delta=-2.074ms (-0.124T) gate=43.683ms absTarget=16.67ms issued=1000 ok=1000 timeout=0 dropped=3
+P2-04-BENCH [normal_hardware_scanout][ux3_scroll_after_idle_staggered12] issued=1000 ok=1000 timeout=0 dropped=1 p50=25.7955ms p95=32.8735ms p99=33.6128ms max=65.3319ms budget=33.33ms over=24
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_scroll_after_idle_staggered12] probeP95=35.350ms kernelP95=32.874ms delta=-2.476ms (-0.149T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=1
+P2-04-BENCH [normal_hardware_scanout][ux3_dragselect_after_idle_staggered12] issued=1000 ok=1000 timeout=0 dropped=2 p50=25.5658ms p95=32.9617ms p99=33.6418ms max=64.8796ms budget=33.33ms over=27
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_dragselect_after_idle_staggered12] probeP95=35.350ms kernelP95=32.962ms delta=-2.388ms (-0.143T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=2
+P2-04-BENCH [normal_hardware_scanout][ux3_echo_after_idle_single_control] issued=60 ok=60 timeout=0 dropped=0 p50=25.8075ms p95=33.1056ms p99=34.2179ms max=34.2179ms budget=16.67ms over=60
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_echo_after_idle_single_control] probeP95=35.350ms kernelP95=33.106ms delta=-2.244ms (-0.135T) gate=43.683ms absTarget=16.67ms issued=60 ok=60 timeout=0 dropped=0
+P2-04-BENCH [normal_hardware_scanout][ux3_scroll_after_idle_single_control] issued=60 ok=60 timeout=0 dropped=0 p50=25.3809ms p95=33.2156ms p99=34.4150ms max=34.4150ms budget=33.33ms over=3
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_scroll_after_idle_single_control] probeP95=35.350ms kernelP95=33.216ms delta=-2.134ms (-0.128T) gate=43.683ms absTarget=33.33ms issued=60 ok=60 timeout=0 dropped=0
+P2-04-BENCH [normal_hardware_scanout][ux3_dragselect_after_idle_single_control] issued=60 ok=60 timeout=0 dropped=0 p50=26.4139ms p95=33.9191ms p99=34.2066ms max=34.2066ms budget=33.33ms over=6
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_dragselect_after_idle_single_control] probeP95=35.350ms kernelP95=33.919ms delta=-1.431ms (-0.086T) gate=43.683ms absTarget=33.33ms issued=60 ok=60 timeout=0 dropped=0
+P2-04-IDLE-BIAS-CHECK echo_bias=-0.010T scroll_bias=0.021T dragselect_bias=0.057T (threshold=0.200T)
+P2-04-UX3-DIAG [echo_continuous] submits=1000 presents=1000 dropped=0 dlWakeups=0 shapeP95=0.62ms encodeP95=0.84ms t0ToCommitP50=1.46ms t0ToCommitP95=2.08ms commitToPresP50=25.41ms commitToPresP95=32.27ms
+P2-04-BENCH [normal_hardware_scanout][ux3_echo_continuous] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.7099ms p95=33.9568ms p99=35.1306ms max=50.3665ms budget=16.67ms over=1000
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_echo_continuous] probeP95=35.350ms kernelP95=33.957ms delta=-1.393ms (-0.084T) gate=43.683ms absTarget=16.67ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX3-DIAG [scroll_continuous] t0ToCommitP50=9.29ms t0ToCommitP95=17.24ms commitToPresP50=32.08ms commitToPresP95=32.60ms
+P2-04-BENCH [normal_hardware_scanout][ux3_scroll_continuous] issued=1000 ok=1000 timeout=0 dropped=0 p50=40.7347ms p95=49.3264ms p99=49.8820ms max=49.9851ms budget=33.33ms over=917
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_scroll_continuous] probeP95=52.910ms kernelP95=49.326ms delta=-3.584ms (-0.215T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-BENCH [normal_hardware_scanout][ux3_dragselect_continuous] issued=1000 ok=1000 timeout=0 dropped=0 p50=40.9615ms p95=48.9900ms p99=49.8422ms max=50.0523ms budget=33.33ms over=916
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_dragselect_continuous] probeP95=52.910ms kernelP95=48.990ms delta=-3.920ms (-0.235T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX3-DIAG [echo_same_flood] submits=3711 presents=3712 dropped=0 dlWakeups=0 shapeP95=0.97ms encodeP95=1.02ms t0ToCommitP50=10.27ms t0ToCommitP95=17.98ms commitToPresP50=31.10ms commitToPresP95=32.72ms
+P2-04-BENCH [normal_hardware_scanout][ux3_echo_same_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=41.5612ms p95=49.1747ms p99=49.8507ms max=50.1352ms budget=16.67ms over=1000
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_echo_same_flood] probeP95=52.910ms kernelP95=49.175ms delta=-3.735ms (-0.224T) gate=61.243ms absTarget=16.67ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX3-DIAG [scroll_same_flood] t0ToCommitP50=9.78ms t0ToCommitP95=17.39ms commitToPresP50=31.61ms commitToPresP95=32.85ms
+P2-04-BENCH [normal_hardware_scanout][ux3_scroll_same_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=41.5294ms p95=49.1600ms p99=49.8182ms max=58.6476ms budget=33.33ms over=1000
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_scroll_same_flood] probeP95=52.910ms kernelP95=49.160ms delta=-3.750ms (-0.225T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-BENCH [normal_hardware_scanout][ux3_dragselect_same_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=41.9784ms p95=49.1669ms p99=49.8149ms max=60.4100ms budget=33.33ms over=1000
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_dragselect_same_flood] probeP95=52.910ms kernelP95=49.167ms delta=-3.743ms (-0.225T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX3-DIAG [echo_sibling_flood] submits=1000 presents=1000 dropped=0 dlWakeups=0 shapeP95=0.62ms encodeP95=0.80ms t0ToCommitP50=1.57ms t0ToCommitP95=2.82ms commitToPresP50=24.99ms commitToPresP95=32.19ms
+P2-04-BENCH [normal_hardware_scanout][ux3_echo_sibling_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.3795ms p95=34.1814ms p99=35.0542ms max=48.6780ms budget=16.67ms over=1000
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_echo_sibling_flood] probeP95=35.350ms kernelP95=34.181ms delta=-1.169ms (-0.070T) gate=43.683ms absTarget=16.67ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX3-DIAG [scroll_sibling_flood] t0ToCommitP50=9.15ms t0ToCommitP95=17.38ms commitToPresP50=30.77ms commitToPresP95=32.31ms
+P2-04-BENCH [normal_hardware_scanout][ux3_scroll_sibling_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=40.2082ms p95=48.3618ms p99=49.8392ms max=50.0315ms budget=33.33ms over=938
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_scroll_sibling_flood] probeP95=52.910ms kernelP95=48.362ms delta=-4.548ms (-0.273T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-BENCH [normal_hardware_scanout][ux3_dragselect_sibling_flood] issued=1000 ok=1000 timeout=0 dropped=0 p50=40.2820ms p95=48.2950ms p99=49.8011ms max=50.0048ms budget=33.33ms over=913
+P2-04-UX-DELTA [normal_hardware_scanout][ux3_dragselect_sibling_flood] probeP95=52.910ms kernelP95=48.295ms delta=-4.615ms (-0.277T) gate=61.243ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' passed (787.246 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' failed at 2026-12-14 06:47:46.150.
+	 Executed 2 tests, with 6 failures (0 unexpected) in 973.513 (973.513) seconds
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' started at 2026-12-14 06:47:46.150.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejectionAndED3Invalidation]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testAnchoredSelectionTrimRejectionAndED3Invalidation]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndCorpusVisualConsistencyLigaturesProceduralAccessibilityAndIME]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndM2ImagesKittyDirectVirtualSixelAndITermLifecycle]' passed (0.011 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationVisualAndM2Tests testEndToEndPaletteOSCRoundtripAndAtomicLightDarkSwitch]' passed (0.005 seconds).
+Test Suite 'TerminalRenderIntegrationVisualAndM2Tests' passed at 2026-12-14 06:47:46.179.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.029 (0.029) seconds
+Test Suite 'TerminalRenderIsolationRealMetalTests' started at 2026-12-14 06:47:46.179.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testAllFourB4CounterexamplesEndToEnd]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testAllFourB4CounterexamplesEndToEnd]' passed (0.022 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetal100CrossSessionMigrationsAndWindowMovesZeroWrongSessionPixels]' passed (1.359 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetalTwoGuardsIdenticalLocalKittyIDAlternatingDrawsZeroLeakage]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRealMetalTwoGuardsIdenticalLocalKittyIDAlternatingDrawsZeroLeakage]' passed (0.172 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRendererPrepareResourcesSurfacesImageBudgetBackpressure]' started.
+Test Case '-[SwiftTermTests.TerminalRenderIsolationRealMetalTests testRendererPrepareResourcesSurfacesImageBudgetBackpressure]' passed (0.003 seconds).
+Test Suite 'TerminalRenderIsolationRealMetalTests' passed at 2026-12-14 06:47:47.737.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.556 (1.557) seconds
+Test Suite 'TerminalRenderStateReworkTests' started at 2026-12-14 06:47:47.737.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionPreservesSourceGenerationAndRejectsCrossGenerationDrag]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionPreservesSourceGenerationAndRejectsCrossGenerationDrag]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionReflowMapsDeterministicallyAndRejectsStaleOrTrimmed]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionReflowMapsDeterministicallyAndRejectsStaleOrTrimmed]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionRejectsTrimmedOriginalAnchorNeverClampsToRow0]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testAnchoredSelectionRejectsTrimmedOriginalAnchorNeverClampsToRow0]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testConcurrentOffLockResizeScrollAndCopyFrameIsDataRaceFree]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testConcurrentOffLockResizeScrollAndCopyFrameIsDataRaceFree]' passed (0.032 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testCopyFrameClearsPreviousDirtyLinesBeforeDEC2026EarlyReturn]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testCopyFrameClearsPreviousDirtyLinesBeforeDEC2026EarlyReturn]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testIndexedImageRelayoutUpdatesPlacementsWithoutFullHistoryScan]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testIndexedImageRelayoutUpdatesPlacementsWithoutFullHistoryScan]' passed (0.002 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testKittyCropUsesUVMetadataReusingBackingResourceAndRejectsInvalidCrop]' passed (0.000 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testOffLockStagedResizePreservesAnchorAndReportsThreePhaseHooks]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testOffLockStagedResizePreservesAnchorAndReportsThreePhaseHooks]' passed (0.015 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testPaletteExplicitSourceTracksIdenticalRGBAndBumpsRevisionOnReset]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testPaletteExplicitSourceTracksIdenticalRGBAndBumpsRevisionOnReset]' passed (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' started.
+C7-STREAM-CHECK 512x512 RGB24 max_slice=0.5810ms
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testStreamingKittyChunkedRGB24UnalignedSplitsDecodeExactRGBAWithLowSliceHold]' passed (0.014 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testViewportMutationResetsStaleChangedRowCountFromPriorFeed]' started.
+Test Case '-[SwiftTermTests.TerminalRenderStateReworkTests testViewportMutationResetsStaleChangedRowCountFromPriorFeed]' passed (0.000 seconds).
+Test Suite 'TerminalRenderStateReworkTests' passed at 2026-12-14 06:47:47.806.
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.068 (0.070) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-14 06:47:47.806.
+	 Executed 43 tests, with 6 failures (0 unexpected) in 1094.385 (1094.393) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 06:47:47.806.
+	 Executed 43 tests, with 6 failures (0 unexpected) in 1094.385 (1094.394) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)

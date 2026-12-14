@@ -1,0 +1,5 @@
+=== Cross-Platform Parity Digest (macOS vs iOS Simulator) ===
+P2-04-PARITY platform=macOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+P2-04-PARITY platform=iOS size=384x192 rows=6 bgs=1 glyphs=31 procGlyphs=28 images=1 procGeomHash=8f7655d0b72192a9 redRGB=200,40,60 imgRGB=32,204,64
+=== Parity Diff (stripping platform=...) ===
+PARITY_EXACT_MATCH

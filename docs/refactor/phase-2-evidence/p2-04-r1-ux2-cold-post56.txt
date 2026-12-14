@@ -1,0 +1,21 @@
+Building for production...
+[2 / 6] SwiftTermTests-product
+[4 / 7] SwiftTermTests-product
+[8 / 12] SwiftTermTests-product
+[10 / 12] SwiftTermTests-product
+Build complete! (22.69秒)
+Test Suite 'Selected tests' started at 2026-12-14 07:05:43.356.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 07:05:43.357.
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 07:05:43.357.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+P2-04-UX-HOST display_hz=60 period_T_ms=16.667 screen_locked=false
+P2-04-UX2-COLD-SCOPE objects=[StandaloneMacMetalHost(NSWindow+CAMetalLayer), TerminalMetalRenderer(Pipelines+GlyphAtlas+ImageCache), TerminalRowModel, TerminalWindowRenderThread, TerminalRenderSurface, bind(to:), attachPane]
+P2-04-UX2-COLD-DECISION elapsed_100=8.91s target_samples=1000
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_host_nswindow] issued=1000 ok=1000 timeout=0 dropped=0 p50=13.8784ms p95=18.8639ms p99=20.2372ms max=68.1585ms budget=30.00ms over=3
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_renderer_init] issued=1000 ok=1000 timeout=0 dropped=0 p50=0.8860ms p95=1.0777ms p99=1.2147ms max=3.1941ms budget=20.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_commit_to_pres] issued=1000 ok=1000 timeout=0 dropped=0 p50=16.1470ms p95=29.0739ms p99=32.9295ms max=49.6691ms budget=36.00ms over=8
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] issued=1000 ok=1000 timeout=0 dropped=1413 p50=38.0109ms p95=46.2091ms p99=60.5650ms max=103.2622ms budget=50.00ms over=27
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] probeP95=35.350ms kernelP95=46.209ms delta=10.859ms (0.652T) gate=43.683ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1413
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:137: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertLessThanOrEqual failed: ("46.209124") is greater than ("43.68333333333334") - ux2_cold_kernel_only_to_pres: kernel P95 (46.209ms) exceeded probeOptimal + 0.5T (43.683ms)
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_first_frame] issued=1000 ok=1000 timeout=0 dropped=1413 p50=52.4019ms p95=59.8748ms p99=75.4193ms max=118.0126ms budget=50.00ms over=629
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_first_frame] probeP95=35.350ms kernelP95=59.875ms delta=24.525ms (1.471T) gate=43.683ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1413

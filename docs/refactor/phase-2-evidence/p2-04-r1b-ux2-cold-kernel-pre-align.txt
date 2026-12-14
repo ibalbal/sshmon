@@ -1,0 +1,57 @@
+Building for production...
+[Planning deferred tasks]
+[36 / 60] SwiftTerm_SwiftTerm
+[39 / 60]
+[40 / 61] SwiftTerm
+[52 / 132]
+[58 / 132]
+[63 / 132]
+[65 / 132]
+[72 / 132]
+[75 / 132]
+[83 / 132]
+[86 / 132]
+[88 / 132]
+[89 / 132]
+[100 / 132]
+[103 / 132]
+[107 / 132]
+[109 / 132]
+[112 / 132] SwiftTerm
+[123 / 133] SwiftTermTests-product
+[128 / 139]
+[129 / 139]
+[130 / 139] SwiftTermTests-product
+[135 / 139] SwiftTermTests-product
+[137 / 139] SwiftTermTests-product
+Build complete! (69.24秒)
+Test Suite 'Selected tests' started at 2026-12-14 08:02:52.401.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 08:02:52.401.
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 08:02:52.401.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+P2-04-UX-HOST display_hz=60 period_T_ms=16.667 screen_locked=false
+P2-04-UX2-COLD-SCOPE objects=[StandaloneMacMetalHost(NSWindow+CAMetalLayer), TerminalMetalRenderer(Pipelines+GlyphAtlas+ImageCache), TerminalRowModel, TerminalWindowRenderThread, TerminalRenderSurface, bind(to:), attachPane]
+P2-04-UX2-COLD-DECISION elapsed_100=7.50s target_samples=1000
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_host_nswindow] issued=1000 ok=1000 timeout=0 dropped=0 p50=13.4013ms p95=18.7332ms p99=21.0272ms max=52.4851ms budget=30.00ms over=1
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_renderer_init] issued=1000 ok=1000 timeout=0 dropped=0 p50=0.8455ms p95=1.0557ms p99=1.1740ms max=4.1634ms budget=20.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_commit_to_pres] issued=1000 ok=1000 timeout=0 dropped=0 p50=16.1325ms p95=32.8154ms p99=49.3636ms max=49.5510ms budget=36.00ms over=16
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] issued=1000 ok=1000 timeout=0 dropped=1224 p50=29.5334ms p95=69.0463ms p99=86.9782ms max=102.9163ms budget=50.00ms over=140
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] probeP95=35.350ms kernelP95=69.046ms delta=33.696ms (2.022T) gate=43.683ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1224
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:137: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertLessThanOrEqual failed: ("69.046291") is greater than ("43.68333333333334") - ux2_cold_kernel_only_to_pres: kernel P95 (69.046ms) exceeded probeOptimal + 0.5T (43.683ms)
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:138: error: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : XCTAssertLessThanOrEqual failed: ("69.046291") is greater than ("50.0") - Cold kernel first frame (TerminalMetalRenderer + RowModel + WindowRenderThread + Surface + bind + attachPane) P95 must be <= 50.0 ms
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_first_frame] issued=1000 ok=1000 timeout=0 dropped=1224 p50=42.5577ms p95=81.7069ms p99=100.1201ms max=116.2488ms budget=50.00ms over=226
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_first_frame] probeP95=35.350ms kernelP95=81.707ms delta=46.357ms (2.781T) gate=43.683ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1224
+P2-04-BENCH [normal_hardware_scanout][ux2_warm_new_pane] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.1228ms p95=33.4068ms p99=34.1745ms max=46.3613ms budget=33.33ms over=60
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_warm_new_pane] probeP95=35.350ms kernelP95=33.407ms delta=-1.943ms (-0.117T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX2-RESUME-DIAG active=1000/1000 key=1000/1000 dlWakeups=1
+P2-04-BENCH [normal_hardware_scanout][ux2_resume_visible_no_output] issued=1000 ok=1000 timeout=0 dropped=1 p50=25.1478ms p95=32.6748ms p99=33.3097ms max=40.8145ms budget=33.33ms over=9
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_resume_visible_no_output] probeP95=35.350ms kernelP95=32.675ms delta=-2.675ms (-0.161T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=1
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' failed (168.140 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' failed at 2026-12-14 08:05:40.542.
+	 Executed 1 test, with 2 failures (0 unexpected) in 168.140 (168.140) seconds
+Test Suite 'SwiftTermTests.xctest' failed at 2026-12-14 08:05:40.542.
+	 Executed 1 test, with 2 failures (0 unexpected) in 168.140 (168.140) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 08:05:40.542.
+	 Executed 1 test, with 2 failures (0 unexpected) in 168.140 (168.141) seconds
+Note: Some test targets reported failures:
+  - SwiftTermTests (XCTest)

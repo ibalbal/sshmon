@@ -1,0 +1,22 @@
+=== Instruments Metal System Trace Verification Summary ===
+Trace file: docs/refactor/phase-2-evidence/p2-04-r1-probe/metal-system-trace-nextdrawable.trace
+Target config: backing layer, maximumDrawableCount=3, allowsNextDrawableTimeout=true, displaySyncEnabled=true, presentsWithTransaction=false, framebufferOnly=true, SDR bgra8Unorm_srgb, opaque, EDR off
+
+1. Potential Hangs (>100ms): count=0
+2. CA Client Buffer Waits (nextDrawable blocking stalls): count=2
+   - 00:07.014.495 | duration=291 ns | thread=probe.bg.render.runloop (MetalLatencyProbe, pid: 74014)
+   - 00:07.014.495 | duration=881.88 us | thread=probe.bg.render.runloop (MetalLatencyProbe, pid: 74014)
+3. Metal Application Command Buffer Submissions (MetalLatencyProbe): total_rows=205 event_types={'CommandBufferSubmission': 205}
+   sample: start=00:01.483.508 dur=1.22 ms type=CommandBufferSubmission label=Committed "Command Buffer 0" with 1 encoders thread=probe.bg.render.runloop (0x22efb06) (MetalLatencyProbe, pid: 74014)
+   sample: start=00:01.498.657 dur=252.83 µs type=CommandBufferSubmission label=Committed "Command Buffer 0" with 1 encoders thread=probe.bg.render.runloop (0x22efb06) (MetalLatencyProbe, pid: 74014)
+   sample: start=00:01.515.371 dur=205.58 µs type=CommandBufferSubmission label=Committed "Command Buffer 0" with 1 encoders thread=probe.bg.render.runloop (0x22efb06) (MetalLatencyProbe, pid: 74014)
+   sample: start=00:01.531.232 dur=230.88 µs type=CommandBufferSubmission label=Committed "Command Buffer 0" with 1 encoders thread=probe.bg.render.runloop (0x22efb06) (MetalLatencyProbe, pid: 74014)
+   sample: start=00:01.547.889 dur=191.75 µs type=CommandBufferSubmission label=Committed "Command Buffer 0" with 1 encoders thread=probe.bg.render.runloop (0x22efb06) (MetalLatencyProbe, pid: 74014)
+4. Metal GPU Intervals: total=65246 | MetalLatencyProbe=409 (channels={'Vertex': 204, 'Fragment': 205}) | WindowServer=64618
+   MetalLatencyProbe GPU interval duration: n=409 P50=40.75us P95=78.17us max=164.46us
+5. Displayed Surfaces: total_rows=787 displays={'Display 1': 552, 'Built-In Display 1': 235} direct-to-display={'No': 787} detachment_reasons={'iTerm2 (4002):  layer must be opaque': 9, 'MetalLatencyProbe (74014):  display rejected': 199}
+   Surface display interval duration: P50=16.67ms P95=33.33ms
+6. Display Surface Swaps: total=789 | Built-In Display=789 | render-buffer-depth_dist={'0': 267, '1': 251, '1002': 271}
+   Built-In Display swap queue->scanout delay: n=789 P50=11.59ms P95=26.72ms min=1.88ms max=32.10ms
+7. Display Compositor Intervals (target-pid): rows=0
+8. Display Surface Queue Events: total_rows=803

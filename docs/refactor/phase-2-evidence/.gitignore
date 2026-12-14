@@ -1,0 +1,2 @@
+# Instruments traces are large binary bundles; keep local, summaries are committed.
+*.trace/

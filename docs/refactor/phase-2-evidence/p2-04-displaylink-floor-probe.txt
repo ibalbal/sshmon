@@ -1,0 +1,29 @@
+P2-04 · CAMetalDisplayLink platform latency floor probe (no AirTTY code involved)
+Host: Apple M2 Max, built-in Liquid Retina XDR, NSScreen.maximumFramesPerSecond = 60 (T = 16.667 ms), unlocked session, macOS SDK 27.2
+Method: swift -e script; NSWindow(.floating) + layer-hosting NSView + CAMetalLayer sublayer; CAMetalDisplayLink on main RunLoop;
+        each tick clears update.drawable, addPresentedHandler, present, commit; pause after 4 ticks; unpause twice per latency setting.
+        Times are relative to the CACurrentMediaTime() taken immediately before `link.isPaused = false`.
+
+lat=2.0 trial=0 tick 0 cb@7.1ms targetPres@54.7ms presented@(dropped, presentedTime=0)
+lat=2.0 trial=0 tick 1 cb@23.6ms targetPres@71.4ms presented@(dropped, presentedTime=0)
+lat=2.0 trial=0 tick 2 cb@40.4ms targetPres@88.1ms presented@71.4ms
+lat=2.0 trial=0 tick 3 cb@57.1ms targetPres@104.7ms presented@121.4ms
+lat=2.0 trial=1 tick 0 cb@3.8ms targetPres@53.7ms presented@(dropped)
+lat=2.0 trial=1 tick 1 cb@20.7ms targetPres@70.3ms presented@(dropped)
+lat=2.0 trial=1 tick 2 cb@37.4ms targetPres@87.0ms presented@70.3ms
+lat=2.0 trial=1 tick 3 cb@53.8ms targetPres@103.7ms presented@120.3ms
+lat=1.0 trial=0 tick 0 cb@2.5ms targetPres@52.3ms presented@(dropped)
+lat=1.0 trial=0 tick 1 cb@19.4ms targetPres@69.0ms presented@(dropped)
+lat=1.0 trial=0 tick 2 cb@36.2ms targetPres@85.7ms presented@69.0ms
+lat=1.0 trial=0 tick 3 cb@52.5ms targetPres@102.3ms presented@119.0ms
+lat=1.0 trial=1 tick 0 cb@2.1ms targetPres@52.0ms presented@(dropped)
+lat=1.0 trial=1 tick 1 cb@19.1ms targetPres@68.6ms presented@(dropped)
+lat=1.0 trial=1 tick 2 cb@35.7ms targetPres@85.3ms presented@(dropped)
+lat=1.0 trial=1 tick 3 cb@52.1ms targetPres@102.0ms presented@118.6ms
+
+Conclusion:
+- On this host, CAMetalDisplayLink reports targetPresentationTimestamp ≈ 3T after the callback regardless of preferredFrameLatency (1.0 or 2.0).
+- After every unpause, the first 2 (sometimes 3) drawables are dropped by WindowServer (presentedTime == 0); first real scanout ≈ 69 ms ≈ 4T after unpause.
+- The P2-04 kernel's measured discrete interaction latency (ux2/ux3/ux8 ≈ 66 ms) sits AT this platform floor; the kernel adds no measurable frames on top.
+- Therefore UX #2/#3/#8 targets (≤1T / ≤2T) are NOT achievable on this host via CAMetalDisplayLink; recorded honestly as host-limited, real-device / 120 Hz ProMotion verification 「待 P2-08」.
+- First-two-drop behavior is why TerminalRenderSurfaceMailbox now performs a bounded (≤3) dropped-presentation retry (gpu-scheduler, board #35).

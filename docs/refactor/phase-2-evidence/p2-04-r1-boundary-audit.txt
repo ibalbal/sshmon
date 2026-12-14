@@ -1,0 +1,153 @@
+=== 1. Forbidden Directory & File Boundary Check ===
+PASS: ZERO modifications in forbidden directories.
+
+=== 2. P2-04 New/Reworked Swift File Line Counts (limit <= 500) ===
+    27  [P2-04     ] Packages/SwiftTerm/Package.swift
+   172  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/BlockElementRenderer.swift
+   656  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/BoxDrawingRenderer.swift
+    87  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/CoreTextGlyphRasterizer.swift
+   311  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/GlyphAtlas.swift
+   284  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalAtlasAndTextureStore.swift
+   228  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalColorSpace.swift
+    49  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalError.swift
+   178  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalPipelineLibrary.swift
+   697  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Metal/MetalTerminalRenderer.swift
+   378  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Apple/ProceduralGlyphRenderer.swift
+   465  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUBackendContracts.swift
+   113  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalGPUShaderABI.swift
+   466  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalLayoutContracts.swift
+   127  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPreeditAndHitTestContracts.swift
+   315  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentationContracts.swift
+   445  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalPresentedSnapshot.swift
+   422  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderPolicyAndDiagnostics.swift
+   418  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Contracts/TerminalRenderSceneContracts.swift
+   262  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift
+   471  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphAtlasManager.swift
+    80  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalGlyphPlacementGeometry.swift
+   376  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImagePayloadDecoder.swift
+   479  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalImageTextureCache.swift
+   109  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalBufferPool.swift
+   401  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalOffscreenCapture.swift
+   492  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalRenderer.swift
+   404  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalSceneEncoder.swift
+   320  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalColorResolver.swift
+   145  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalCoreTextShaper.swift
+   179  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalFontCache.swift
+   406  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalIMEGeometryBuilder.swift
+   412  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalImagePlacementBuilder.swift
+   280  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalOverlayBuilder.swift
+   194  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalPresentedSnapshotBuilder.swift
+   186  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowCache.swift
+   239  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowGeometry.swift
+   335  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowMaterializer.swift
+   465  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModel.swift
+   158  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowModelTransform.swift
+   497  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Model/TerminalRowShaper.swift
+   355  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalBlinkAndEraseController.swift
+   487  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalFrameScheduler.swift
+   473  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderDiagnostics.swift
+   493  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurface.swift
+   491  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceMailbox.swift
+   487  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalRenderSurfaceTypes.swift
+   474  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSessionIsolation.swift
+   463  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSurfaceSubmitter.swift
+   322  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift
+   415  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift
+  1767  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Buffer.swift
+   588  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/BufferLine.swift
+   170  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalAnchoredSelectionTypes.swift
+    86  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalEventCollector.swift
+   190  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalFrameLineBuilder.swift
+   179  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageAttachment.swift
+   456  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageInsertion.swift
+   454  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImageRelayout.swift
+   497  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardImages.swift
+    60  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardPalette.swift
+   329  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalGuardResize.swift
+   251  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalKittyPayloadDecoder.swift
+   439  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderFrameTypes.swift
+   246  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderInvalidation.swift
+   405  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalRenderSource.swift
+   489  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard.swift
+   479  [P2-04     ] Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalViewport.swift
+  2139  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/KittyGraphics.swift
+   415  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/SixelDcsHandler.swift
+  7531  [HISTORICAL] Packages/SwiftTerm/Sources/SwiftTerm/Terminal.swift
+   400  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalFrameSchedulerTests.swift
+   227  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalGuardScrollTests.swift
+   347  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalImageTextureCacheTests.swift
+   427  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalMetalRendererTests.swift
+   193  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalPresentedSnapshotTests.swift
+   214  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderFrameTests.swift
+   497  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderImagesM2Tests.swift
+   212  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDebugHUD.swift
+   354  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationDiagnosticsAndAccessibilityTests.swift
+   493  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationHost.swift
+   409  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockBenchmarks.swift
+   265  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationLockConcurrentBenchmarks.swift
+   355  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationObservers.swift
+   372  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHostTests.swift
+   413  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationPlatformHosts.swift
+   436  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationThreadAndFairnessTests.swift
+   475  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXContinuityBenchmarks.swift
+   279  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift
+   414  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyConditions.swift
+   320  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyHelpers.swift
+   289  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationVisualAndM2Tests.swift
+   490  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift
+   352  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStage0Tests.swift
+   443  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateAndFrameTests.swift
+   498  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateReworkTests.swift
+   453  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderSurfaceTests.swift
+   491  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestDoubles.swift
+   427  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderTestFixtures.swift
+   603  [HISTORICAL] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderingAndMetalTests.swift
+   399  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelReworkTests.swift
+   397  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowModelTests.swift
+   486  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRowShapingAndOverlayTests.swift
+   268  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionIsolationTests.swift
+   352  [P2-04     ] Packages/SwiftTerm/Tests/SwiftTermTests/TerminalWindowRenderThreadTests.swift
+PASS: All new/reworked P2-04 files <= 500 lines.
+
+=== 3. Rendering/ Isolation & Deleted CAMetalDisplayLink Check ===
+PASS: TerminalMetalDisplayLink.swift is deleted.
+INFO: 5 contracted @MainActor macOS CADisplayLink factory line(s) (§5.2.1 取缓冲方式改定; NSView never stored):
+  [CONTRACTED] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift:8: import AppKit
+  [CONTRACTED] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift:123: public init(view: NSView) {
+  [CONTRACTED] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift:8: import AppKit
+  [CONTRACTED] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift:90: view: NSView,
+  [CONTRACTED] Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRenderThread.swift:108: for view: NSView,
+PASS: ZERO forbidden UI/legacy/CAMetalDisplayLink references across 40 Rendering/ files.
+
+=== 4. Hygiene Check on New/Reworked P2-04 Files ===
+  [#available] 0 hit(s)
+  [try?] 0 hit(s)
+  [sleep] 0 hit(s)
+  [busy_poll_while_not] 7 hit(s)
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalGuardScrollTests.swift:7: while !input.isEmpty {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderImagesM2Tests.swift:14: while !input.isEmpty {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationHost.swift:132: while !predicate() {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift:110: var input = Array(text.utf8)[...]; while !input.isEmpty { let n = state.feed(input); XCTAssertGreaterThan(n, 0); input = input.dropFirst(n) }
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateAndFrameTests.swift:8: while !input.isEmpty {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateReworkTests.swift:7: while !input.isEmpty {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderStateReworkTests.swift:482: while !slice.isEmpty {
+  [synthetic_presentedTime] 0 hit(s)
+  [nextDrawable_call_audit] 5 hit(s)
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalDisplayCadenceClock.swift:88: guard let drawable = layer.nextDrawable() else {
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalSessionIsolation.swift:444: guard let drawable = layer.nextDrawable() else { releaseDrawableSlot(forLayerID: layerID); return .unavailable }
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift:249: let staleDrawableB = try XCTUnwrap(detachedLayerB.nextDrawable())
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift:354: if let oldDrawable = oldLayer.nextDrawable(), let delayCB = delayQueue.makeCommandBuffer() {
+    Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIsolationRealMetalTests.swift:440: let drawable = try XCTUnwrap(layer.nextDrawable())
+  [waitUntilCompleted_call] 1 hit(s)
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Metal/TerminalMetalOffscreenCapture.swift:254: commandBuffer.waitUntilCompleted()
+  [DispatchSemaphore_in_prod] 4 hit(s)
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift:253: var stopWaiters: [DispatchSemaphore] = []
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift:323: let done = DispatchSemaphore(value: 0)
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift:342: let waiter = DispatchSemaphore(value: 0)
+    Packages/SwiftTerm/Sources/SwiftTerm/Apple/Rendering/Scheduling/TerminalWindowRunLoopRuntime.swift:386: let (waiters, completions) = lock.withLockUnchecked { () -> ([DispatchSemaphore], [@Sendable () -> Void]) in
+  [CAMetalDisplayLink_in_p204] 0 hit(s)
+
+=== 5. Package.swift Dependencies & Renderer Switch Check ===
+  Package.swift external dependencies: NONE (PASS)
+
+=== OVERALL STATIC & BOUNDARY AUDIT: PASS (exit=0) ===

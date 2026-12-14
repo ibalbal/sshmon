@@ -1,0 +1,47 @@
+Building for debugging...
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon/.build/p2-04-r1b-debug/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[40 / 69] SwiftTerm_SwiftTerm
+[44 / 69]
+[45 / 70] SwiftTerm
+[56 / 153]
+[62 / 153]
+[67 / 153]
+[69 / 153]
+[76 / 153]
+[79 / 153]
+[87 / 153]
+[90 / 153]
+[92 / 153]
+[93 / 153]
+[106 / 153]
+[108 / 153]
+[112 / 153]
+[113 / 153]
+[127 / 153] SwiftTerm
+[128 / 153] SwiftTerm
+[136 / 153] SwiftTerm
+[138 / 153] SwiftTerm
+[143 / 154] SwiftTermTests-product
+[147 / 172]
+[148 / 172]
+[161 / 172] SwiftTermTests-product
+[162 / 172] SwiftTermTests-product
+[166 / 172] SwiftTermTests-product
+[168 / 172] SwiftTermTests-product
+Build complete! (12.00秒)
+Test Suite 'Selected tests' started at 2026-12-14 08:13:43.061.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 08:13:43.062.
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 08:13:43.062.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' skipped (0.001 seconds).
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' started.
+/Users/y/data/ios/sshmon/Packages/SwiftTerm/Tests/SwiftTermTests/TerminalRenderIntegrationUXLatencyBenchmarks.swift:16: -[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions] : Test skipped - Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXInteractionLatencyFourConditions]' skipped (0.000 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' passed at 2026-12-14 08:13:43.064.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 08:13:43.064.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.002 (0.002) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 08:13:43.064.
+	 Executed 2 tests, with 2 tests skipped and 0 failures (0 unexpected) in 0.002 (0.003) seconds

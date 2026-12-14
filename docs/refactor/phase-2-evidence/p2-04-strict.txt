@@ -1,0 +1,5 @@
+=== Swift 6 strict concurrency (-swift-version 6 -strict-concurrency=complete -warnings-as-errors) ===
+=== P2-04 Sources as primary files (58 files), rest of module as secondary ===
+SWIFT6_STRICT_SOURCES_EXIT=0
+=== P2-04 Tests (21 files) ===
+SWIFT6_STRICT_TESTS_EXIT=0
