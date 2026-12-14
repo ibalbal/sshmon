@@ -1,0 +1,159 @@
+# P2-05A Targeted Split Tests Output
+Date: 2026-12-14
+Worktree: /Users/y/data/ios/sshmon-wt/p2-05a (branch refactor/p2-05a)
+
+## 1. Shared Tree Verification (Packages/SSHMonKit)
+Command:
+  CLANG_MODULE_CACHE_PATH=$PWD/.build/p2-05a-spm/module-cache SWIFTPM_MODULECACHE_OVERRIDE=$PWD/.build/p2-05a-spm/module-cache TMPDIR=/tmp swift test --disable-sandbox --build-system native --package-path Packages/SSHMonKit --scratch-path .build/p2-05a-spm --filter TerminalSplitTreeTests
+
+Result:
+  Test Suite 'TerminalSplitTreeTests' passed: Executed 6 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+
+## 2. Targeted macOS App Split Tests (SSHMonAppTests)
+Command:
+  xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/p2-05a-dd -clonedSourcePackagesDirPath .build/p2-05a-sp -packageCachePath .build/p2-05a-pkg-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 -only-testing:SSHMonAppTests/TerminalSplitTreeMigrationTests -only-testing:SSHMonAppTests/TerminalSplitAndPasteSanitizationTests -only-testing:SSHMonAppTests/TerminalSplitPolishTests -only-testing:SSHMonAppTests/TerminalArchitectureUpgradeTests/testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting -only-testing:SSHMonAppTests/TerminalArchitectureUpgradeTests/testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes test
+
+Test Suite 'Selected tests' started at 2026-12-14 11:42:16.154.
+Test Suite 'SSHMonAppTests.xctest' started at 2026-12-14 11:42:16.154.
+Test Suite 'TerminalArchitectureUpgradeTests' started at 2026-12-14 11:42:16.154.
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' started.
+2026-12-14 11:42:16.159423+0800 SSHMonApp[77634:40804447] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' passed (0.154 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' started.
+2026-12-14 11:42:16.310466+0800 SSHMonApp[77634:40804447] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-14 11:42:16.863017+0800 SSHMonApp[77634:40804447] [General] ERROR: Setting <SSHMonApp.SSHShellView: 0xb552fa400> as the first responder for window <SSHMonApp.WorkspaceWindow: 0xb54b80780> windowNumber=90e6, but it is in a different window ((null))! This would eventually crash when the view is freed. The first responder will be set to nil.
+
+(
+	0   AppKit                              0x000000018cbdc4b0 -[NSWindow _validateFirstResponder:] + 348
+	1   AppKit                              0x000000018cbdc308 -[NSWindow _setFirstResponder:] + 28
+	2   AppKit                              0x000000018ccb6970 -[NSWindow _realMakeFirstResponder:] + 520
+	3   SSHMonApp                           0x00000001033ff738 $s9SSHMonApp25WorkspaceWindowControllerC12bringToFrontyyF + 1228
+	4   SSHMonApp                           0x000000010421fd9c $s9SSHMonApp0B5ModelC19focusTerminalTarget6hostID03tabH004paneH0y10Foundation4UUIDVSg_A2KtF + 3376
+	5   SSHMonApp                           0x0000000104221144 $s9SSHMonApp0B5ModelC42installGlobalTerminalFocusHandlersIfNeededyyFyAA0F16ApprovalRegistryC5EntryVcfU0_ + 576
+	6   SSHMonApp                           0x00000001042a369c $s9SSHMonApp24TerminalApprovalRegistryC8activate3forSb10Foundation4UUIDVSg_tF + 700
+	7   SSHMonAppTests                      0x0000000114108b9c $s14SSHMonAppTests027TerminalArchitectureUpgradeC0C71testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRoutingyyYaKFSbyKXEfu24_ + 196
+	8   SSHMonAppTests                      0x0000000114108be8 $s14SSHMonAppTests027TerminalArchitectureUpgradeC0C71testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRoutingyyYaKFSbyKXEfu24_TA + 24
+	9   libXCTestSwiftSupport.dylib         0x00000001131f79b0 $s6XCTest11skipIfEqual33_8F8A4CDE45F3985BA6DE8D66C9DC6484LL___4file4lineySbyKXK_SbSSSgyXKs12StaticStringVSutKFyyKXEfU_TATm + 32
+	10  libXCTestSwiftSupport.dylib         0x00000001131f0090 $s6XCTest11skipIfEqual33_8F8A4CDE45F3985BA6DE8D66C9DC6484LL___4file4lineySbyKXK_SbSSSgyXKs12StaticStringVSutKFyyKXEfU_TA + 16
+	11  libXCTestSwiftSupport.dylib         0x00000001131ed760 $s6XCTest21_XCTRunThrowableBlockyAA013_XCTThrowableD6ResultOyyKXEFyyXEfU_ + 44
+	12  libXCTestSwiftSupport.dylib         0x00000001131f9500 $sIg_Ieg_TR + 28
+	13  libXCTestSwiftSupport.dylib         0x00000001131f9528 $sIeg_IyB_TR + 28
+	14  XCTestCore                          0x000000010b4c8fd8 _XCTRunThrowableBlockBridge + 40
+	15  libXCTestSwiftSupport.dylib         0x00000001131ed690 $s6XCTest21_XCTRunThrowableBlockyAA013_XCTThrowableD6ResultOyyKXEF + 240
+	16  libXCTestSwiftSupport.dylib         0x00000001131efbb8 $s6XCTest13XCTAssertTrue__4file4lineySbyKXK_SSyXKs12StaticStringVSutF + 72
+	17  SSHMonAppTests                      0x0000000114106e5c $s14SSHMonAppTests027TerminalArchitectureUpgradeC0C71testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRoutingyyYaKFTY2_ + 2016
+	18  SSHMonAppTests                      0x0000000113dcfbc9 $s14SSHMonAppTests024AirTTYConnectionSettingsC0C44testMaintenanceUsesMeshPeerAndOpenSSHTargetsyyYaKFyyYacfU_ToTQ1_ + 1
+	19  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	20  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	21  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	22  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	23  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	24  SSHMonAppTests                      0x0000000113ddc4e5 $sxIeAgHr_xs5Error_pIegHrzo_s8SendableRzs5NeverORs_r0_lTRTQ0_ + 1
+	25  SSHMonAppTests                      0x0000000113dbdf69 $s14SSHMonAppTests38AirTTYConcurrentAuthenticationScenarioO6verify33_E57628086DD1443E3813F197D404C542LL_6target6events8expected6choice8evidenceSS0A4Core16ConnectionClientC_AK0D9TTYTargetVScSyAK0U10EventStateVGSayAK0D13TTYPromptKindOGAC14PasswordChoiceAELLO10Foundation3URLVSgtYaKFZSSScgyAC8VerifiedAELLOs5Error_pGzYaKXEfU_TATQ0_ + 1
+	26  libswift_Concurrency.dylib          0x000000028ddd9ec5 _ZL23completeTaskWithClosurePN5swift12AsyncContextEPNS_10SwiftErrorE + 1
+)
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' passed (0.668 seconds).
+Test Suite 'TerminalArchitectureUpgradeTests' passed at 2026-12-14 11:42:16.976.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.822 (0.823) seconds
+Test Suite 'TerminalSplitAndPasteSanitizationTests' started at 2026-12-14 11:42:16.977.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMacTerminalViewPasteInBracketedPasteModeNeverEmitsNestedEndMarker]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMacTerminalViewPasteInBracketedPasteModeNeverEmitsNestedEndMarker]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync]' passed (0.184 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsAndContextMenuSplitAndMetalItems]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsAndContextMenuSplitAndMetalItems]' passed (0.016 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSanitizePastedTextStripsBracketedPasteAndControlEscapesPreservingUTF8]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSanitizePastedTextStripsBracketedPasteAndControlEscapesPreservingUTF8]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSplitContainerHorizontalVerticalCWDInheritanceFocusCyclingRatioAndCloseLifecycle]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSplitContainerHorizontalVerticalCWDInheritanceFocusCyclingRatioAndCloseLifecycle]' passed (0.025 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHShellViewPasteRoutesBreakoutAttemptToConfirmationWithSanitizedText]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHShellViewPasteRoutesBreakoutAttemptToConfirmationWithSanitizedText]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHTerminalPaneRendersSplitTreeAndUpdatesChildDimensionsOnRatioChange]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHTerminalPaneRendersSplitTreeAndUpdatesChildDimensionsOnRatioChange]' passed (0.283 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap]' passed (0.023 seconds).
+Test Suite 'TerminalSplitAndPasteSanitizationTests' passed at 2026-12-14 11:42:17.517.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.538 (0.541) seconds
+Test Suite 'TerminalSplitPolishTests' started at 2026-12-14 11:42:17.517.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' started.
+2026-12-14 11:42:17.547758+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.547781+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.547787+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.547792+0800 SSHMonApp[77634:40804447] [NSCGS] Entangling fence requested after pre-commit
+2026-12-14 11:42:17.548738+0800 SSHMonApp[77634:40804447] [API] cannot add handler to 2 from 2 - dropping
+2026-12-14 11:42:17.548811+0800 SSHMonApp[77634:40804447] [NSCGS] Warning: Invalid attempt to open a new transaction during CA commit. This is likely to break AppKit transactional behavior. Break on NSCGSTransactionCreatedDuringCommitError to debug.
+2026-12-14 11:42:17.564529+0800 SSHMonApp[77634:40804447] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' passed (0.078 seconds).
+Test Suite 'TerminalSplitPolishTests' passed at 2026-12-14 11:42:17.624.
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.105 (0.106) seconds
+Test Suite 'TerminalSplitTreeMigrationTests' started at 2026-12-14 11:42:17.624.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA10_ClosingNonPrimaryMovesFocusToSiblingEdgeAndOnlyLastPaneClosesTab]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA10_ClosingNonPrimaryMovesFocusToSiblingEdgeAndOnlyLastPaneClosesTab]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA12_SinglePaneDisablesBroadcastAndKeepsControlsConsistent]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA12_SinglePaneDisablesBroadcastAndKeepsControlsConsistent]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA13_CloseAndStopAllDeallocateCompanionsWithoutDoubleStop]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA13_CloseAndStopAllDeallocateCompanionsWithoutDoubleStop]' passed (0.052 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA14_SplitTreeCodableRoundTripAndInvalidLayoutRejection]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA14_SplitTreeCodableRoundTripAndInvalidLayoutRejection]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA15_DividerDragDoubleClickTinyWindowSafetyAndSplitTreeViewRendering]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA15_DividerDragDoubleClickTinyWindowSafetyAndSplitTreeViewRendering]' passed (0.043 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA16_SameHostSplitReusesConnectionServiceAndCredentialsWithoutExtraAuth]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA16_SameHostSplitReusesConnectionServiceAndCredentialsWithoutExtraAuth]' passed (0.020 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA1_InitialSingleLeafMatchesPrimaryAndFocused]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA1_InitialSingleLeafMatchesPrimaryAndFocused]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA2_HorizontalAndVerticalSplitsPreserveReadingOrderAxesAndFocus]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA2_HorizontalAndVerticalSplitsPreserveReadingOrderAxesAndFocus]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA3_AsymmetricNestedGeometricNeighborMatchesSharedTreeWhileNextPrevStayReadingOrder]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA3_AsymmetricNestedGeometricNeighborMatchesSharedTreeWhileNextPrevStayReadingOrder]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA4_EightLeafCapAndInvalidOrDuplicateSplitsCreateZeroOrphanCompanions]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA4_EightLeafCapAndInvalidOrDuplicateSplitsCreateZeroOrphanCompanions]' passed (0.031 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA5_RatioBoundariesSingleDividerResetAndTreeEqualize]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA5_RatioBoundariesSingleDividerResetAndTreeEqualize]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA6_SameHostSplitInheritsCurrentlyFocusedPaneWorkingDirectory]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA6_SameHostSplitInheritsCurrentlyFocusedPaneWorkingDirectory]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA7_CrossHostSplitIsolatesDirectoryJumpHostAndSessionCallbacks]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA7_CrossHostSplitIsolatesDirectoryJumpHostAndSessionCallbacks]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA8_FocusConsistencyAcrossShortcutsRouterMenuActionsAndFirstResponder]' started.
+2026-12-14 11:42:17.862918+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.862943+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.862953+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:17.862998+0800 SSHMonApp[77634:40804447] [NSCGS] Entangling fence requested after pre-commit
+2026-12-14 11:42:17.866094+0800 SSHMonApp[77634:40804447] [API] cannot add handler to 2 from 2 - dropping
+2026-12-14 11:42:17.866109+0800 SSHMonApp[77634:40804447] [NSCGS] Warning: Invalid attempt to open a new transaction during CA commit. This is likely to break AppKit transactional behavior. Break on NSCGSTransactionCreatedDuringCommitError to debug.
+2026-12-14 11:42:17.873296+0800 SSHMonApp[77634:40804447] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-14 11:42:18.095710+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:18.095734+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:18.095740+0800 SSHMonApp[77634:40804447] [NSCGS] Ignoring request to entangle context after pre-commit
+2026-12-14 11:42:18.095747+0800 SSHMonApp[77634:40804447] [NSCGS] Entangling fence requested after pre-commit
+2026-12-14 11:42:18.097413+0800 SSHMonApp[77634:40804447] [API] cannot add handler to 2 from 2 - dropping
+2026-12-14 11:42:18.097430+0800 SSHMonApp[77634:40804447] [NSCGS] Warning: Invalid attempt to open a new transaction during CA commit. This is likely to break AppKit transactional behavior. Break on NSCGSTransactionCreatedDuringCommitError to debug.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA8_FocusConsistencyAcrossShortcutsRouterMenuActionsAndFirstResponder]' passed (0.263 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA9_ClosingPrimaryPreservesSurvivingCompanionsWithoutResurrectingPrimary]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testA9_ClosingPrimaryPreservesSurvivingCompanionsWithoutResurrectingPrimary]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testCaptureP205AAfterScreenshotsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitTreeMigrationTests testCaptureP205AAfterScreenshotsWhenRequested]' passed (0.001 seconds).
+Test Suite 'TerminalSplitTreeMigrationTests' passed at 2026-12-14 11:42:18.133.
+	 Executed 17 tests, with 0 failures (0 unexpected) in 0.505 (0.509) seconds
+Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-14 11:42:18.133.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 1.971 (1.979) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 11:42:18.133.
+	 Executed 32 tests, with 0 failures (0 unexpected) in 1.971 (1.980) seconds
+2026-12-14 11:42:18.446 xcodebuild[77534:40803470] [MT] IDETestOperationsObserverDebug: 2.824 elapsed -- Testing started completed.
+2026-12-14 11:42:18.446 xcodebuild[77534:40803470] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-14 11:42:18.446 xcodebuild[77534:40803470] [MT] IDETestOperationsObserverDebug: 2.824 sec, +2.824 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/y/data/ios/sshmon-wt/p2-05a/.build/p2-05a-dd/Logs/Test/Test-SSHMon-2026.12.14_11-42-11-+0800.xcresult
+
+** TEST SUCCEEDED **
+

@@ -8,37 +8,29 @@ import SSHMonCore
 @MainActor
 @Observable
 final class TerminalSplitContainer {
-    static let minRatio: CGFloat = 0.2
-    static let maxRatio: CGFloat = 0.8
-    static let defaultRatio: CGFloat = 0.5
-    static let maxPanesPerTab: Int = 6
-
     @ObservationIgnored private weak var primarySession: SSHTerminalSession?
     @ObservationIgnored let primarySessionID: UUID
     private var ownedCompanions: [UUID: SSHTerminalSession] = [:]
-    private var layoutRoot: LayoutNode
-    private(set) var focusedSessionID: UUID
+    private var tree: TerminalSplitTree
     private(set) var isBroadcastInputEnabled = false
     @ObservationIgnored private var isDispatchingBroadcast = false
 
     init(primarySession: SSHTerminalSession) {
         self.primarySession = primarySession
         self.primarySessionID = primarySession.id
-        self.layoutRoot = .leaf(primarySession.id)
-        self.focusedSessionID = primarySession.id
+        self.tree = TerminalSplitTree(leaf: primarySession.id)
     }
 
-    static func clampRatio(_ raw: CGFloat) -> CGFloat {
-        guard raw.isFinite else { return defaultRatio }
-        return min(maxRatio, max(minRatio, raw))
-    }
-
-    var paneCount: Int { layoutRoot.leafCount }
-    var hasSplits: Bool { layoutRoot.leafCount > 1 }
-    var canSplit: Bool { layoutRoot.leafCount < Self.maxPanesPerTab }
+    var splitTree: TerminalSplitTree { tree }
+    var rootNode: TerminalSplitTree.Node? { tree.root }
+    var leafIDs: [UUID] { tree.leaves }
+    var focusedSessionID: UUID { tree.focused ?? tree.leaves.first ?? primarySessionID }
+    var paneCount: Int { tree.leaves.count }
+    var hasSplits: Bool { tree.leaves.count > 1 }
+    var canSplit: Bool { tree.leaves.count < TerminalSplitTree.maxLeaves }
 
     var panes: [SSHTerminalSession] {
-        layoutRoot.leafIDs.compactMap { session(for: $0) }
+        tree.leaves.compactMap { session(for: $0) }
     }
 
     var companions: [SSHTerminalSession] {
@@ -63,7 +55,7 @@ final class TerminalSplitContainer {
     }
 
     func contains(_ sessionID: UUID) -> Bool {
-        layoutRoot.contains(sessionID) && session(for: sessionID) != nil
+        tree.leaves.contains(sessionID) && session(for: sessionID) != nil
     }
 
     func session(for id: UUID) -> SSHTerminalSession? {
@@ -74,7 +66,9 @@ final class TerminalSplitContainer {
     }
 
     var focusedSession: SSHTerminalSession? {
-        if let current = session(for: focusedSessionID), layoutRoot.contains(focusedSessionID) {
+        if let focusedID = tree.focused,
+           tree.leaves.contains(focusedID),
+           let current = session(for: focusedID) {
             return current
         }
         return panes.first ?? primarySession
@@ -184,44 +178,20 @@ final class TerminalSplitContainer {
         }
     }
 
-    var rootNode: SplitNode? {
-        buildSplitNode(from: layoutRoot)
-    }
-
-    private func buildSplitNode(from layout: LayoutNode) -> SplitNode? {
-        switch layout {
-        case .leaf(let id):
-            guard let resolved = session(for: id) else { return nil }
-            return .leaf(resolved)
-        case .split(let id, let axis, let first, let second, let ratio):
-            let builtFirst = buildSplitNode(from: first)
-            let builtSecond = buildSplitNode(from: second)
-            switch (builtFirst, builtSecond) {
-            case (.some(let lhs), .some(let rhs)):
-                return .split(id: id, axis: axis, first: lhs, second: rhs, ratio: ratio)
-            case (.some(let lhs), .none):
-                return lhs
-            case (.none, .some(let rhs)):
-                return rhs
-            case (.none, .none):
-                return nil
-            }
-        }
-    }
-
     @discardableResult
     func split(
-        axis: SplitAxis,
+        axis: TerminalSplitTree.Axis,
         from sourceSessionID: UUID? = nil,
         server targetServer: ServerDefinition? = nil
     ) -> SSHTerminalSession? {
         guard canSplit, let primary = primarySession else { return nil }
         let targetID: UUID
-        if let sourceSessionID, contains(sourceSessionID) {
+        if let sourceSessionID {
+            guard contains(sourceSessionID) else { return nil }
             targetID = sourceSessionID
-        } else if contains(focusedSessionID) {
-            targetID = focusedSessionID
-        } else if let firstID = layoutRoot.leafIDs.first, contains(firstID) {
+        } else if let focusedID = tree.focused, contains(focusedID) {
+            targetID = focusedID
+        } else if let firstID = tree.leaves.first, contains(firstID) {
             targetID = firstID
         } else {
             return nil
@@ -230,31 +200,30 @@ final class TerminalSplitContainer {
 
         let resolvedServer = targetServer ?? focused.server
         let isSameServer = (resolvedServer.id == focused.server.id)
-        let nextPaneOrdinal = companions.count + 1
+        let inheritedCWD = isSameServer ? focused.ownWorkingDirectoryForNewTab : nil
+        let nextPaneOrdinal = ownedCompanions.count + 1
         let companion = primary.makeCompanionSplitSession(
             for: resolvedServer,
             paneSlot: nextPaneOrdinal
         )
-        if isSameServer, let cwd = focused.currentWorkingDirectoryForNewTab, !cwd.isEmpty {
-            companion.queueInitialDirectory(cwd)
+        guard companion.id != primarySessionID, ownedCompanions[companion.id] == nil else {
+            return nil
+        }
+
+        let previousCount = tree.leaves.count
+        var updatedTree = tree
+        updatedTree.split(targetID, axis: axis, inserting: companion.id)
+        guard updatedTree.leaves.count == previousCount + 1,
+              updatedTree.leaves.contains(companion.id) else {
+            return nil
+        }
+        tree = updatedTree
+
+        if isSameServer, let inheritedCWD, !inheritedCWD.isEmpty {
+            companion.queueInitialDirectory(inheritedCWD)
         }
         ownedCompanions[companion.id] = companion
         primary.wireCompanionSplitSession(companion)
-
-        let splitNode = LayoutNode.split(
-            id: UUID(),
-            axis: axis,
-            first: .leaf(targetID),
-            second: .leaf(companion.id),
-            ratio: Self.defaultRatio
-        )
-        let replaced = layoutRoot.replacingLeaf(targetID, with: splitNode)
-        guard replaced.replaced else {
-            ownedCompanions.removeValue(forKey: companion.id)
-            return nil
-        }
-        layoutRoot = replaced.node
-        focusedSessionID = companion.id
         syncFocusFlags()
 
         let shouldAutoStart = focused.hasStarted || primary.hasStarted || !isSameServer
@@ -281,8 +250,8 @@ final class TerminalSplitContainer {
 
     func focus(_ sessionID: UUID, makeFirstResponder: Bool = true) {
         guard contains(sessionID) else { return }
-        if focusedSessionID != sessionID {
-            focusedSessionID = sessionID
+        if tree.focused != sessionID {
+            tree.focus(sessionID)
         }
         if let target = session(for: sessionID) {
             target.markRead()
@@ -309,27 +278,33 @@ final class TerminalSplitContainer {
         focus(prev.id, makeFirstResponder: true)
     }
 
-    func updateRatio(splitID: UUID, ratio: CGFloat) {
-        let clamped = Self.clampRatio(ratio)
-        let result = layoutRoot.updatingRatio(splitID: splitID, ratio: clamped)
-        guard result.updated else { return }
-        layoutRoot = result.node
+    func neighbor(
+        of sessionID: UUID? = nil,
+        direction: TerminalSplitTree.Direction
+    ) -> UUID? {
+        guard let sourceID = sessionID ?? tree.focused ?? tree.leaves.first else { return nil }
+        return tree.neighbor(of: sourceID, direction)
+    }
+
+    func updateRatio(splitID: UUID, ratio: Double) {
+        var updatedTree = tree
+        updatedTree.setRatio(ratio, split: splitID)
+        guard updatedTree.root != tree.root else { return }
+        tree = updatedTree
         for pane in panes { pane.refreshDimensions() }
     }
 
     func resetRatio(splitID: UUID) {
-        updateRatio(splitID: splitID, ratio: Self.defaultRatio)
+        updateRatio(splitID: splitID, ratio: 0.5)
     }
 
     @discardableResult
     func closePane(_ sessionID: UUID? = nil) -> Bool {
         let targetID = sessionID ?? focusedSessionID
-        guard hasSplits, layoutRoot.contains(targetID) else { return false }
-        let removal = layoutRoot.removingLeaf(targetID)
-        guard removal.removed, let remaining = removal.remaining else { return false }
+        guard hasSplits, tree.leaves.contains(targetID) else { return false }
 
         let hostWindow = session(for: targetID)?.terminal.window ?? primarySession?.terminal.window
-        layoutRoot = remaining
+        tree.remove(targetID)
         if !hasSplits && isBroadcastInputEnabled {
             isBroadcastInputEnabled = false
         }
@@ -338,18 +313,15 @@ final class TerminalSplitContainer {
             removedCompanion.isPresented = false
             removedCompanion.inputFocused = false
             removedCompanion.stopSinglePane()
+            removedCompanion.owningSplitContainer = nil
         } else if targetID == primarySessionID, let primary = primarySession {
             primary.inputFocused = false
             primary.stopSinglePane()
         }
 
-        let nextID = removal.preferredFocusID
-            ?? remaining.leafIDs.first
-            ?? primarySessionID
-        focusedSessionID = nextID
         syncFocusFlags()
 
-        if let nextSession = session(for: nextID) {
+        if let nextSession = focusedSession {
             nextSession.markRead()
             if let window = nextSession.terminal.window ?? hostWindow {
                 DispatchQueue.main.async { [weak nextSession, weak window] in
@@ -367,13 +339,13 @@ final class TerminalSplitContainer {
     func stopAllCompanionsAndReset() {
         let currentCompanions = Array(ownedCompanions.values)
         ownedCompanions.removeAll()
-        layoutRoot = .leaf(primarySessionID)
-        focusedSessionID = primarySessionID
+        tree = TerminalSplitTree(leaf: primarySessionID)
         isBroadcastInputEnabled = false
         for companion in currentCompanions {
             companion.isPresented = false
             companion.inputFocused = false
             companion.stopSinglePane()
+            companion.owningSplitContainer = nil
         }
     }
 

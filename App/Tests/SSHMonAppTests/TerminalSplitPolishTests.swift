@@ -23,7 +23,7 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertEqual(container.panes.map(\.id), [primary.id, companion1.id])
         XCTAssertTrue(container.displaySession === companion1)
 
-        // Close original primarySession (P) -> layoutRoot collapses to .leaf(C1)
+        // Close original primarySession (P) -> split tree collapses to .leaf(C1)
         XCTAssertTrue(container.closePane(primary.id))
         XCTAssertFalse(container.hasSplits)
         XCTAssertEqual(container.paneCount, 1)
@@ -31,11 +31,11 @@ final class TerminalSplitPolishTests: XCTestCase {
         XCTAssertTrue(container.panes.first === companion1)
         XCTAssertTrue(container.displaySession === companion1)
 
-        // Disconnecting C1 via stopSinglePane() must keep layoutRoot on C1 and NOT snap back to dead P!
+        // Disconnecting C1 via stopSinglePane() must keep split tree on C1 and NOT snap back to dead P!
         companion1.tabState.status = .connected
         companion1.stopSinglePane()
         XCTAssertEqual(container.panes.count, 1)
-        XCTAssertTrue(container.panes.first === companion1, "stopSinglePane() on surviving companion must not reset layoutRoot to closed primarySession")
+        XCTAssertTrue(container.panes.first === companion1, "stopSinglePane() on surviving companion must not reset split tree to closed primarySession")
         XCTAssertTrue(container.displaySession === companion1)
 
         // Split surviving C1 into C1 + C2 and verify focused-pane SFTP directory sync & callbacks

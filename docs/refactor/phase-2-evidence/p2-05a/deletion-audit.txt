@@ -1,0 +1,35 @@
+# P2-05A Old Split Symbol Deletion Audit
+
+Date: 2026-12-14
+Worktree: /Users/y/data/ios/sshmon-wt/p2-05a (branch refactor/p2-05a, base HEAD d1f7b29)
+
+## 1. Deleted File Check
+Command:
+  test ! -e App/macOS/Terminal/Session/TerminalSplitNode.swift
+
+Result:
+  DELETED: App/macOS/Terminal/Session/TerminalSplitNode.swift (exit 0)
+
+## 2. Exact Card Command (`git grep`, tracked files)
+Command:
+  git grep -n -w -E 'SplitNode|LayoutNode|SplitAxis|buildSplitNode|layoutRoot|replacingLeaf|updatingRatio|removingLeaf' -- App/macOS App/Tests
+
+Exit code: 1 (0 matches)
+Output:
+  (empty)
+
+## 3. Extended Audit (`git grep --untracked`, including new untracked test file)
+Command:
+  git grep --untracked -n -w -E 'SplitNode|LayoutNode|SplitAxis|buildSplitNode|layoutRoot|replacingLeaf|updatingRatio|removingLeaf' -- App/macOS App/Tests
+
+Exit code: 1 (0 matches)
+Output:
+  (empty)
+
+## 4. Supplemental Old Limit / Helper Check
+Command:
+  rg -n -w 'maxPanesPerTab|clampRatio|minRatio|maxRatio|defaultRatio' App/macOS/Terminal/Session/TerminalSplitContainer.swift App/Tests
+
+Exit code: 1 (0 matches)
+Output:
+  (empty)

@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
+import SSHMonCore
 
 struct SplitDividerHandleRepresentable: NSViewRepresentable {
-    let axis: SplitAxis
+    let axis: TerminalSplitTree.Axis
     let onHoverChanged: (Bool) -> Void
     let onDragStart: () -> Void
     let onDragDelta: (CGFloat) -> Void

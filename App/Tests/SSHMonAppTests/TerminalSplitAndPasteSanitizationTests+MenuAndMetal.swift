@@ -26,15 +26,24 @@ extension TerminalSplitAndPasteSanitizationTests {
         let container = session.splitContainer
 
         var createdCompanions: [SSHTerminalSession] = []
-        for idx in 0..<8 {
+        for idx in 0..<(TerminalSplitTree.maxLeaves + 2) {
             if let comp = container.split(axis: idx.isMultiple(of: 2) ? .horizontal : .vertical) {
                 comp.terminal.acceptsShellInput = true
                 createdCompanions.append(comp)
             }
         }
-        XCTAssertEqual(container.paneCount, TerminalSplitContainer.maxPanesPerTab)
+        XCTAssertEqual(container.paneCount, TerminalSplitTree.maxLeaves)
         XCTAssertFalse(container.canSplit)
-        XCTAssertEqual(createdCompanions.count, TerminalSplitContainer.maxPanesPerTab - 1)
+        XCTAssertEqual(createdCompanions.count, TerminalSplitTree.maxLeaves - 1)
+
+        var rejectedFactoryCalls = 0
+        session.crossServerSessionFactory = { _, _ in
+            rejectedFactoryCalls += 1
+            return nil
+        }
+        XCTAssertNil(container.split(axis: .horizontal))
+        XCTAssertEqual(rejectedFactoryCalls, 0, "9th pane split must be rejected before creating a companion session")
+        session.crossServerSessionFactory = nil
 
         session.stop()
         XCTAssertFalse(container.hasSplits)

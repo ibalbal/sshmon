@@ -382,7 +382,7 @@ struct WorkbenchCommandRouter {
 
     // MARK: - Split & Focus Helpers (`⌘D`, `⇧⌘D`, `⌥⌘I`, `⌥⌘←`, `⌥⌘→`)
 
-    func splitActiveRemotePane(axis: SplitAxis, in preferred: WorkbenchWindowController? = nil) {
+    func splitActiveRemotePane(axis: TerminalSplitTree.Axis, in preferred: WorkbenchWindowController? = nil) {
         let controller = resolveTargetWindow(preferred: preferred)
         let state = controller?.state ?? model.workbenchState
         guard let remoteID = model.activeWorkbenchRemoteSessionID(in: state),

@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import SwiftUI
+import SSHMonCore
 
 struct TerminalSplitDividerView: View {
-    let axis: SplitAxis
+    let axis: TerminalSplitTree.Axis
     let mint: Color
     let lineSeparator: Color
     let onDragStart: () -> Void

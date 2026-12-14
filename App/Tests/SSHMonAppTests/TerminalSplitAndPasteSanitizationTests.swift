@@ -183,18 +183,18 @@ final class TerminalSplitAndPasteSanitizationTests: XCTestCase {
         XCTAssertTrue(pane2.hasStarted)
 
         guard case .split(let rootSplitID, let rootAxis, _, _, let initialRatio) = try XCTUnwrap(container.rootNode) else {
-            return XCTFail("Expected horizontal SplitNode at root")
+            return XCTFail("Expected horizontal split node at root")
         }
         XCTAssertEqual(rootAxis, .horizontal)
         XCTAssertEqual(initialRatio, 0.5, accuracy: 0.001)
 
         container.updateRatio(splitID: rootSplitID, ratio: 0.05)
         if case .split(_, _, _, _, let clampedLow) = try XCTUnwrap(container.rootNode) {
-            XCTAssertEqual(clampedLow, 0.2, accuracy: 0.001)
+            XCTAssertEqual(clampedLow, 0.1, accuracy: 0.001)
         } else { XCTFail("Expected split root") }
         container.updateRatio(splitID: rootSplitID, ratio: 0.95)
         if case .split(_, _, _, _, let clampedHigh) = try XCTUnwrap(container.rootNode) {
-            XCTAssertEqual(clampedHigh, 0.8, accuracy: 0.001)
+            XCTAssertEqual(clampedHigh, 0.9, accuracy: 0.001)
         } else { XCTFail("Expected split root") }
         container.resetRatio(splitID: rootSplitID)
         if case .split(_, _, _, _, let resetVal) = try XCTUnwrap(container.rootNode) {
