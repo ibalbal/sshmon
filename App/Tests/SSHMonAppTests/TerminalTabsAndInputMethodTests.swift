@@ -12,7 +12,8 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "chinese-ime", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         let termView = session.terminal
         termView.frame = NSRect(x: 0, y: 0, width: 680, height: 320)
@@ -199,7 +200,8 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         let server = ServerDefinition(name: "mac", host: "demo.invalid", username: "deploy")
         let session = SSHTerminalSession(
             server: server,
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.showPreview()
         let shell = session.terminal
@@ -259,7 +261,8 @@ final class TerminalTabsAndInputMethodTests: SSHTerminalTestCase {
         // must start with "AI" rather than showing a bare path.
         let fallbackSession = SSHTerminalSession(
             server: server,
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         fallbackSession.showPreview()
         fallbackSession.hostCurrentDirectoryUpdate(

@@ -91,7 +91,8 @@ final class TerminalSplitAndPasteSanitizationTests: XCTestCase {
         _ = NSApplication.shared
         let session = SSHTerminalSession(
             server: ServerDefinition(name: "paste-guard", host: "demo.invalid"),
-            isDemo: true
+            isDemo: true,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.terminal.acceptsShellInput = true
         session.terminal.feed(text: "\u{1b}[?2004h")
@@ -149,7 +150,7 @@ final class TerminalSplitAndPasteSanitizationTests: XCTestCase {
         defer { window.close() }
 
         let server = ServerDefinition(name: "split-box", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://split-box/srv/microservices/api")
         XCTAssertEqual(session.currentWorkingDirectoryForNewTab, "/srv/microservices/api")

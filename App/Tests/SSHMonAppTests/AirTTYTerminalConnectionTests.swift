@@ -423,7 +423,8 @@ final class AirTTYTerminalConnectionTests: XCTestCase {
             server: ServerDefinition(host: "box.invalid", username: "alice", usesSSHConfig: false),
             isDemo: false,
             useSavedCredentials: { false },
-            connectionService: service
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
     }
 }

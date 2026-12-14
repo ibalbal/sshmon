@@ -191,7 +191,7 @@ final class ITermResizeAndSmoothScrollTests: XCTestCase {
     func testLiveResizeSIGWINCHCoalescingHUDPillLifecycleAndViewportDimensionsIsolation() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "resize-host", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         let view = session.terminal
         view.frame = NSRect(x: 0, y: 0, width: 700, height: 360)
@@ -343,7 +343,7 @@ final class ITermResizeAndSmoothScrollTests: XCTestCase {
         XCTAssertEqual(SSHTerminalSession.busyTitleLeaseDurationMilliseconds, 15_000)
 
         let server = ServerDefinition(name: "subagent-lease", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         session.recordSubmittedCommandLine("deploy@subagent-lease:~$ claude")
         session.setTerminalTitle(source: session.terminal, title: "⠋ Subagent analyzing codebase")

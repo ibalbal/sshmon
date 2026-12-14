@@ -44,19 +44,7 @@ extension SSHTerminalSession {
         case busy
     }
 
-    enum TerminalOSC52Policy: String, Codable, CaseIterable, Equatable, Sendable {
-        case allow
-        case confirmToast
-        case block
-
-        var title: String {
-            switch self {
-            case .allow: return "允许直接写入 (Allow)"
-            case .confirmToast: return "横幅确认后写入 (Toast Confirm)"
-            case .block: return "禁止写入剪贴板 (Block)"
-            }
-        }
-    }
+    typealias TerminalOSC52Policy = SSHMonCore.TerminalOSC52Policy
 
     struct PendingOSC52ClipboardRequest: Equatable, Sendable {
         let text: String
@@ -208,5 +196,15 @@ extension SSHTerminalSession {
     }
     static func stripLeadingCLISpinnerPrefix(_ raw: String) -> String {
         TerminalTitleResolver.stripLeadingCLISpinnerPrefix(raw)
+    }
+}
+
+extension SSHMonCore.TerminalOSC52Policy {
+    var title: String {
+        switch self {
+        case .allow: return "允许直接写入 (Allow)"
+        case .confirmToast: return "横幅确认后写入 (Toast Confirm)"
+        case .block: return "禁止写入剪贴板 (Block)"
+        }
     }
 }

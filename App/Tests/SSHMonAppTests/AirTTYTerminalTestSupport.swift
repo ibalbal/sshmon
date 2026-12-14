@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import SSHMonTestSupport
 import SwiftTerm
+import XCTest
 @testable import SSHMonApp
 @testable import SSHMonCore
 
@@ -53,4 +54,15 @@ func observeAirTTYTerminalOutput(_ terminal: SSHShellView, containing token: Str
         continuation.finish()
     }
     return output
+}
+
+extension XCTestCase {
+    @MainActor
+    func makeTestAppearanceStore() -> TerminalAppearanceStore {
+        let ephemeral = SSHTerminalAppearance.makeEphemeralDemoStore(tag: "test.\(UUID().uuidString)")
+        addTeardownBlock {
+            SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeral.suiteName)
+        }
+        return ephemeral.store
+    }
 }

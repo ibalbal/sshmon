@@ -163,7 +163,8 @@ extension AppModel {
             connectionService: connectionService,
             ensureMeshDaemonReady: { [weak self] in
                 await self?.meshController.ensureDaemonRunningIfNeeded(silent: true) ?? false
-            }
+            },
+            appearanceStore: terminalAppearanceStore
         )
         session.onOpenTabInCurrentDirectory = { [weak self, weak session] in
             guard let self, let session else { return }

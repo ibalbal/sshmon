@@ -123,7 +123,8 @@ extension MeshHostSSHAppTests {
         // 4. The terminal gives HOST_SSH intent and SSH credentials to the service.
         let terminalSession = SSHTerminalSession(
             server: hostSSHServer, isDemo: false,
-            useSavedCredentials: { false }, connectionService: connectionService
+            useSavedCredentials: { false }, connectionService: connectionService,
+            appearanceStore: makeTestAppearanceStore()
         )
         terminalSession.persistentSessionMode = .off
         defer { terminalSession.stop() }

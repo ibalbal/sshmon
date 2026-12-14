@@ -31,7 +31,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
 
         // Automatic runtime fallback when Metal device is unavailable (`MTLCreateSystemDefaultDevice() == nil`)
         let server = ServerDefinition(name: "gpu-edge", host: "10.0.0.42", username: "deploy")
-        let fallbackSession = SSHTerminalSession(server: server, isDemo: true)
+        let fallbackSession = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         fallbackSession.metalDeviceAvailableOverrideForTesting = false
         fallbackSession.metalRendererEnabled = true
         let window = NSWindow(
@@ -52,13 +52,20 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         window.close()
         fallbackSession.stop()
 
-        // 1B. Programming Font Ligatures & Configurable Scrollback Limit (5,000–100,000)
-        XCTAssertTrue(SSHTerminalAppearance.preferredFontLigaturesEnabled(defaults: isolatedDefaults))
-        XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(500), 5_000)
+        // 1B. Programming Font Ligatures & Configurable Scrollback Limit (1,000–100,000 via TerminalAppearanceStore)
+        let appearanceStore = TerminalAppearanceStore(defaults: isolatedDefaults)
+        XCTAssertTrue(appearanceStore.ligaturesEnabled)
+        XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(500), 1_000)
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(250_000), 100_000)
         XCTAssertEqual(SSHTerminalAppearance.clampScrollbackLimit(50_000), 50_000)
+        appearanceStore.scrollbackLines = 500
+        XCTAssertEqual(appearanceStore.scrollbackLines, 1_000)
+        appearanceStore.scrollbackLines = 250_000
+        XCTAssertEqual(appearanceStore.scrollbackLines, 100_000)
+        appearanceStore.scrollbackLines = 50_000
+        XCTAssertEqual(appearanceStore.scrollbackLines, 50_000)
 
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { session.stop() }
         XCTAssertTrue(session.fontLigaturesEnabled)
         XCTAssertTrue(session.terminal.fontLigaturesEnabled)
@@ -70,11 +77,10 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
         XCTAssertEqual(session.scrollbackLimit, 50_000)
         XCTAssertEqual(session.terminal.getTerminal().options.scrollback, 50_000)
 
-        // 1C. OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block` + legacy bool migration)
-        isolatedDefaults.set(false, forKey: "terminal.allowOSC52Clipboard.v1")
-        XCTAssertEqual(SSHTerminalAppearance.preferredOSC52Policy(defaults: isolatedDefaults), .block)
-        SSHTerminalAppearance.savePreferredOSC52Policy(.confirmToast, defaults: isolatedDefaults)
-        XCTAssertEqual(SSHTerminalAppearance.preferredOSC52Policy(defaults: isolatedDefaults), .confirmToast)
+        // 1C. OSC 52 Clipboard Policy (`Allow` / `Toast Confirm` / `Block` via TerminalAppearanceStore)
+        XCTAssertEqual(appearanceStore.osc52Policy, .allow)
+        appearanceStore.osc52Policy = .confirmToast
+        XCTAssertEqual(TerminalAppearanceStore(defaults: isolatedDefaults).osc52Policy, .confirmToast)
 
         let testBoard = UpgradeTestClipboard()
         session.terminal.clipboard = testBoard
@@ -142,7 +148,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
     func testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "osc133-host", host: "10.0.1.9", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { session.stop() }
 
         let testBoard = UpgradeTestClipboard()
@@ -259,7 +265,7 @@ final class TerminalArchitectureUpgradeTests: XCTestCase {
     func testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-box", host: "10.0.8.15", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         let sftp = SSHSFTPSession(server: server, isDemo: true)
         defer {
             session.stop()

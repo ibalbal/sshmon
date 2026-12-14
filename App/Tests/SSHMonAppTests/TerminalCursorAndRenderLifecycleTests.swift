@@ -16,7 +16,7 @@ final class TerminalCursorAndRenderLifecycleTests: XCTestCase {
     private func makeSession(name: String = "render-host", isDemo: Bool = false) -> SSHTerminalSession {
         _ = NSApplication.shared
         let server = ServerDefinition(name: name, host: "10.0.0.42", username: "deploy")
-        return SSHTerminalSession(server: server, isDemo: isDemo)
+        return SSHTerminalSession(server: server, isDemo: isDemo, appearanceStore: makeTestAppearanceStore())
     }
 
     // MARK: - 1. Stuck AI CLI Mode Reset on Disconnect & Manual Reset

@@ -15,6 +15,7 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     var splitPaneSlot: Int = 0
     let server: ServerDefinition
     let isDemo: Bool
+    let appearanceStore: TerminalAppearanceStore
     let terminal: SSHShellView
     let canvasState: CanvasViewState
     let dimensionsState = ViewportDimensionsState()
@@ -32,6 +33,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var focusOnNextConnection = false
 
     var fontSize: CGFloat
+    var temporaryFontSizeDelta: CGFloat = 0
+    var lineHeightMultiplier: CGFloat
+    var cursorStyle: TerminalCursorStyle
     var hasStarted = false {
         didSet {
             if canvasState.hasStarted != hasStarted {
@@ -97,6 +101,9 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
     @ObservationIgnored var pendingShellStartup: PendingShellStartup?
     @ObservationIgnored var shellPromptObservedInOutput: (() -> Void)?
     @ObservationIgnored private var preferencesObservation: NotificationObserverToken?
+    @ObservationIgnored var lastAppliedStoreLineHeight: Double
+    @ObservationIgnored var lastAppliedStoreCursorStyle: TerminalCursorStyle
+    @ObservationIgnored var lastExplicitIsDarkAppearance: Bool?
     @ObservationIgnored var previewShown = false
     @ObservationIgnored var hasInjectedShellIntegration = false
     @ObservationIgnored var hasReceivedNativeOSC133 = false
@@ -147,7 +154,8 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         jumpHost: SSHJumpChannel? = nil,
         useSavedCredentials: @escaping () -> Bool = { true },
         connectionService: (any ConnectionService)? = nil,
-        ensureMeshDaemonReady: @escaping () async -> Bool = { true }
+        ensureMeshDaemonReady: @escaping () async -> Bool = { true },
+        appearanceStore: TerminalAppearanceStore
     ) {
         self.id = id
         self.instanceNumber = max(1, instanceNumber)
@@ -157,14 +165,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         self.useSavedCredentialsProvider = useSavedCredentials
         self.ensureMeshDaemonReadyProvider = ensureMeshDaemonReady
         self.connectionDriver = TerminalConnectionDriver(service: connectionService)
-        let initialFontSize = isDemo ? SSHTerminalAppearance.defaultFontSize : SSHTerminalAppearance.preferredFontSize()
+        self.appearanceStore = appearanceStore
+
         let initialOptionAsMeta = isDemo ? false : SSHTerminalAppearance.preferredOptionAsMeta()
         let initialConfirmPaste = isDemo ? true : SSHTerminalAppearance.preferredConfirmMultilinePaste()
         let initialCopyOnSelect = isDemo ? true : SSHTerminalAppearance.preferredCopyOnSelect()
-        let initialOSC52Policy = isDemo ? TerminalOSC52Policy.allow : SSHTerminalAppearance.preferredOSC52Policy()
-        let initialLigatures = isDemo ? true : SSHTerminalAppearance.preferredFontLigaturesEnabled()
-        let initialScrollback = isDemo ? SSHTerminalAppearance.defaultScrollbackLimit : SSHTerminalAppearance.preferredScrollbackLimit()
-        let initialVisualBell = isDemo ? true : SSHTerminalAppearance.preferredVisualBellEnabled()
         let initialShellHook = isDemo ? false : SSHTerminalAppearance.preferredShellIntegrationAutoInject()
         let storedPersistentMode = isDemo ? TerminalPersistentSessionMode.off : TerminalShellIntegration.preferredPersistentSessionMode(for: server.id)
         let serverPersistentMode: TerminalPersistentSessionMode = switch server.persistentSessionMode {
@@ -176,11 +181,24 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
         let initialPersistentMode = storedPersistentMode != .off ? storedPersistentMode : (isDemo ? .off : serverPersistentMode)
         let initialAllowMouseReporting = isDemo ? true : SSHTerminalAppearance.preferredAllowMouseReporting()
         let initialRightClickMouseReporting = isDemo ? false : SSHTerminalAppearance.preferredRightClickMouseReporting()
-        let initialTheme = isDemo ? .adaptive : SSHTerminalAppearance.preferredTheme()
         let initialMetal = isDemo ? false : Self.preferredMetalRendererEnabled()
-        let initialFontFamily = isDemo ? SSHTerminalAppearance.autoFontID : SSHTerminalAppearance.preferredFontFamily()
+
+        let initialFontSize = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: 0)
+        let initialFontFamily = appearanceStore.fontFamily
+        let initialLineHeight = appearanceStore.lineHeightMultiplier
+        let initialLigatures = appearanceStore.ligaturesEnabled
+        let initialScrollback = appearanceStore.scrollbackLines
+        let initialVisualBell = appearanceStore.visualBell
+        let initialOSC52Policy = appearanceStore.osc52Policy
+        let initialCursorStyle = appearanceStore.cursorStyle
+        let initialIsDark = AppAppearanceStore.shared.resolvedIsDark()
+        let initialTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: initialIsDark)
 
         fontSize = initialFontSize
+        lineHeightMultiplier = CGFloat(initialLineHeight)
+        cursorStyle = initialCursorStyle
+        lastAppliedStoreLineHeight = initialLineHeight
+        lastAppliedStoreCursorStyle = initialCursorStyle
         optionAsMeta = initialOptionAsMeta
         confirmMultilinePaste = initialConfirmPaste
         copyOnSelect = initialCopyOnSelect
@@ -212,10 +230,12 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             to: terminal,
             fontSize: initialFontSize,
             fontFamily: initialFontFamily,
+            lineHeightMultiplier: CGFloat(initialLineHeight),
             fontLigatures: initialLigatures,
             scrollbackLimit: initialScrollback,
+            cursorStyle: initialCursorStyle,
             theme: initialTheme,
-            isDark: AppAppearanceStore.shared.resolvedIsDark(for: terminal)
+            isDark: initialIsDark
         )
         terminal.appearanceChanged = { [weak self] in self?.refreshAppearance() }
         terminal.windowAttachmentChanged = { [weak self] attached in
@@ -233,11 +253,11 @@ final class SSHTerminalSession: Identifiable, @preconcurrency LocalProcessTermin
             let senderID = (notification.object as? SSHTerminalSession).map(ObjectIdentifier.init)
             Task { @MainActor [weak self] in
                 guard let self, let senderID, ObjectIdentifier(self) != senderID, !self.isDemo else { return }
-                self.syncSharedPreferences()
+                self.syncPlatformPreferences()
             }
         }
+        observeAppearanceStore()
         configureTerminalCallbacks()
-        terminal.getTerminal().setCursorStyle(.blinkBar)
         terminal.setAccessibilityLabel("\(cleanLabel(server.displayName)) 交互终端")
         refreshDimensions()
         _ = self.splitContainer

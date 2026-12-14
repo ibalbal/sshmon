@@ -1,0 +1,592 @@
+warning: /Users/y/Library/org.swift.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /Users/y/Library/org.swift.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+Building for debugging...
+[0/26] /Users/y/data/ios/sshmon-wt/p2-05b/.build/p2-05b-spm/arm64-apple-macosx/debug/SSHMonKitPackageTests.derived/runner.swift
+[1/26] Write sources
+[3/26] Write TerminalSessionBench-entitlement.plist
+[3/26] Write sources
+[9/26] Copying Shaders.metal
+[13/26] Write sources
+[14/26] Copying Info.plist
+[15/26] Write sources
+[17/26] Copying LICENSE
+[17/26] Copying ConnectionPrompts.strings
+[20/26] Write swift-version--58304C5D6DBC2206.txt
+[22/171] Compiling SSHMonTestSupport AirTTYTestWait.swift
+[23/171] Emitting module SSHMonTestSupport
+[24/173] Compiling SSHMonShared MobileTransportSupport.swift
+[25/173] Compiling SSHMonShared WidgetSnapshots.swift
+[26/173] Compiling SSHMonShared L10n.swift
+[27/173] Compiling SSHMonShared HostSnapshotCatalog.swift
+[28/173] Compiling SSHMonShared MetricSample.swift
+[29/173] Compiling SSHMonShared DaemonSocketPathResolver.swift
+[30/173] Emitting module SSHMonShared
+[31/173] Compiling SSHMonShared AlertEvaluator.swift
+[32/173] Compiling SSHMonShared HostSnapshot.swift
+[33/173] Compiling SSHMonShared BrandConstants.swift
+[34/197] Compiling SSHMonPersistence WorkspaceStoreModels.swift
+[35/197] Compiling SSHMonPersistence WorkspaceStoreEventModels.swift
+[36/197] Compiling SSHMonPersistence WorkspaceStore.swift
+[37/198] Compiling SSHMonPersistence WorkspaceStore+TopologyCRUD.swift
+[38/198] Compiling SSHMonPersistence WorkspaceDiffCommentModels.swift
+[39/198] Compiling SSHMonPersistence WorkspaceEcosystemModels.swift
+[40/198] Compiling SSHMonPersistence WorkspaceStore+TrustedConfigs.swift
+[41/198] Compiling SSHMonPersistence WorkspaceStore+ApprovalsAndEvents.swift
+[42/198] Compiling SSHMonPersistence WorkspaceStore+DiffComments.swift
+[43/198] Compiling SSHMonPersistence WorkspaceStore+Ecosystem.swift
+[44/198] Compiling SSHMonPersistence WorkspaceStore+Orchestration.swift
+[45/198] Compiling SSHMonPersistence WorkspaceOrchestrationModels.swift
+[46/198] Compiling SSHMonPersistence WorkspaceStore+AIOpsIncidents.swift
+[47/198] Compiling SSHMonPersistence WorkspaceStore+SessionsAndRuns.swift
+[48/198] Compiling SSHMonPersistence WorkspaceStore+SnippetsAndRetention.swift
+[49/198] Emitting module SSHMonPersistence
+[50/198] Compiling SSHMonPersistence AtomicSnapshotStore.swift
+[51/198] Compiling SSHMonPersistence HistoryStore.swift
+[52/198] Compiling SSHMonPersistence WorkspaceStoreSQLiteHelpers.swift
+[53/204] Emitting module SwiftTerm
+[54/215] Compiling SwiftTerm MobileTerminalRowShaper+Drawing.swift
+[55/215] Compiling SwiftTerm MobileTerminalRowShaper.swift
+[56/215] Compiling SwiftTerm MobileTerminalTypes.swift
+[57/215] Compiling SwiftTerm MobileTerminalView+Delegate.swift
+[58/215] Compiling SwiftTerm MobileTerminalView+HardwareKeyboard.swift
+[59/215] Compiling SwiftTerm MobileTerminalView+ScrollPhysics.swift
+[60/215] Compiling SwiftTerm MobileTerminalView+SearchAndText.swift
+[61/215] Compiling SwiftTerm MobileTerminalView+SelectionAndSearch.swift
+[62/215] Compiling SwiftTerm MobileTerminalView+TextInput.swift
+[63/215] Compiling SwiftTerm MobileTerminalView.swift
+[64/215] Compiling SwiftTerm resource_bundle_accessor.swift
+[65/215] Compiling SwiftTerm CheckpointMetadata.swift
+[66/215] Compiling SwiftTerm CheckpointScreen.swift
+[67/215] Compiling SwiftTerm TerminalCheckpoint.swift
+[68/215] Compiling SwiftTerm TerminalPayloads.swift
+[69/215] Compiling SwiftTerm CircularList.swift
+[70/215] Compiling SwiftTerm Colors.swift
+[71/215] Compiling SwiftTerm TerminalAnchoredSelectionTypes.swift
+[72/215] Compiling SwiftTerm TerminalEventCollector.swift
+[73/215] Compiling SwiftTerm TerminalFrameLineBuilder.swift
+[74/215] Compiling SwiftTerm TerminalGuardImageAttachment.swift
+[75/215] Compiling SwiftTerm TerminalGuardImageInsertion.swift
+[76/215] Compiling SwiftTerm TerminalGuardImageRelayout.swift
+[77/215] Compiling SwiftTerm TerminalGuardImages.swift
+[78/215] Compiling SwiftTerm TerminalGuardPalette.swift
+[79/215] Compiling SwiftTerm TerminalGuardResize.swift
+[80/215] Compiling SwiftTerm TerminalKittyPayloadDecoder.swift
+[81/215] Compiling SwiftTerm TerminalRenderFrameTypes.swift
+[82/215] Compiling SwiftTerm TerminalRenderInvalidation.swift
+[83/215] Compiling SwiftTerm TerminalRenderSource.swift
+[84/215] Compiling SwiftTerm TerminalStateGuard+Session.swift
+[85/215] Compiling SwiftTerm TerminalStateGuard.swift
+[86/215] Compiling SwiftTerm TerminalViewport.swift
+[87/215] Compiling SwiftTerm EscapeSequenceParser.swift
+[88/215] Compiling SwiftTerm EscapeSequences.swift
+[89/215] Compiling SwiftTerm TerminalMetalOffscreenCapture.swift
+[90/215] Compiling SwiftTerm TerminalMetalRenderer.swift
+[91/215] Compiling SwiftTerm TerminalMetalSceneEncoder.swift
+[92/215] Compiling SwiftTerm TerminalColorResolver.swift
+[93/215] Compiling SwiftTerm TerminalCoreTextShaper.swift
+[94/215] Compiling SwiftTerm TerminalFontCache.swift
+[95/215] Compiling SwiftTerm TerminalIMEGeometryBuilder.swift
+[96/215] Compiling SwiftTerm TerminalImagePlacementBuilder.swift
+[97/215] Compiling SwiftTerm TerminalOverlayBuilder.swift
+[98/215] Compiling SwiftTerm TerminalPresentedSnapshotBuilder.swift
+[99/215] Compiling SwiftTerm TerminalRowCache.swift
+[100/215] Compiling SwiftTerm TerminalRowGeometry.swift
+[101/215] Compiling SwiftTerm TerminalRowMaterializer.swift
+[102/215] Compiling SwiftTerm TerminalRowModel.swift
+[103/215] Compiling SwiftTerm TerminalRowModelTransform.swift
+[104/215] Compiling SwiftTerm TerminalRowShaper.swift
+[105/215] Compiling SwiftTerm TerminalBlinkAndEraseController.swift
+[106/215] Compiling SwiftTerm TerminalFrameScheduler.swift
+[107/215] Compiling SwiftTerm TerminalRenderDiagnostics.swift
+[108/215] Compiling SwiftTerm TerminalRenderSurface.swift
+[109/215] Compiling SwiftTerm TerminalRenderSurfaceMailbox.swift
+[110/215] Compiling SwiftTerm TerminalRenderSurfaceTypes.swift
+[111/215] Compiling SwiftTerm TerminalSessionIsolation.swift
+[112/215] Compiling SwiftTerm TerminalSurfaceSubmitter.swift
+[113/215] Compiling SSHMonTestSupportTests ConnectionTestDeadlineTests.swift
+[114/215] Emitting module SSHMonTestSupportTests
+[115/215] Compiling SSHMonSharedTests BrandConstantsTests.swift
+[116/215] Compiling SSHMonSharedTests SharedTests.swift
+[117/215] Compiling SSHMonSharedTests WidgetSnapshotTests.swift
+[118/215] Compiling SSHMonSharedTests DaemonSocketPathResolverTests.swift
+[119/215] Compiling SSHMonSharedTests HostSnapshotCatalogTests.swift
+[120/215] Emitting module SSHMonSharedTests
+[121/215] Compiling SwiftTerm ExtensionsTerminal.swift
+[122/215] Compiling SwiftTerm File.swift
+[123/215] Compiling SwiftTerm HeadlessTerminal.swift
+[124/215] Compiling SwiftTerm KittyGraphics.swift
+[125/215] Compiling SwiftTerm KittyKeyboardEncoder.swift
+[126/215] Compiling SwiftTerm KittyKeyboardProtocol.swift
+[127/215] Compiling SwiftTerm KittyPlaceholder.swift
+[128/215] Compiling SwiftTerm Line.swift
+[129/215] Compiling SwiftTerm LocalProcess.swift
+[130/215] Compiling SwiftTerm MacAccessibilityService.swift
+[131/215] Compiling SwiftTerm MacCaretView.swift
+[132/215] Compiling SwiftTerm MacDebugView.swift
+[133/215] Compiling SwiftTerm TerminalWindowRenderThread.swift
+[134/215] Compiling SwiftTerm TerminalWindowRunLoopRuntime.swift
+[135/215] Compiling SwiftTerm TerminalDisplayScheduler.swift
+[136/215] Compiling SwiftTerm TerminalProgressBarView.swift
+[137/215] Compiling SwiftTerm TerminalViewDeadline.swift
+[138/215] Compiling SwiftTerm TerminalViewDelegate.swift
+[139/215] Compiling SwiftTerm Buffer.swift
+[140/215] Compiling SwiftTerm BufferLine.swift
+[141/215] Compiling SwiftTerm BufferSet.swift
+[142/215] Compiling SwiftTerm CharData.swift
+[143/215] Compiling SwiftTerm CharSets.swift
+[144/215] Compiling SwiftTerm CheckpointLines.swift
+[145/215] Compiling SwiftTerm TerminalLayoutContracts.swift
+[146/215] Compiling SwiftTerm TerminalPreeditAndHitTestContracts.swift
+[147/215] Compiling SwiftTerm TerminalPresentationContracts.swift
+[148/215] Compiling SwiftTerm TerminalPresentedSnapshot.swift
+[149/215] Compiling SwiftTerm TerminalRenderPolicyAndDiagnostics.swift
+[150/215] Compiling SwiftTerm TerminalRenderSceneContracts.swift
+[151/215] Compiling SwiftTerm TerminalDisplayCadenceClock.swift
+[152/215] Compiling SwiftTerm TerminalGlyphAtlasManager.swift
+[153/215] Compiling SwiftTerm TerminalGlyphPlacementGeometry.swift
+[154/215] Compiling SwiftTerm TerminalImagePayloadDecoder.swift
+[155/215] Compiling SwiftTerm TerminalImageTextureCache.swift
+[156/215] Compiling SwiftTerm TerminalMetalBufferPool.swift
+[157/215] Compiling SwiftTerm MetalGeometryAndCaching.swift
+[158/215] Compiling SwiftTerm MetalPipelineLibrary.swift
+[159/215] Compiling SwiftTerm MetalRenderTypes.swift
+[160/215] Compiling SwiftTerm MetalRowBuilder+Graphics.swift
+[161/215] Compiling SwiftTerm MetalRowBuilder.swift
+[162/215] Compiling SwiftTerm MetalTerminalRenderer+Encoding.swift
+[163/215] Compiling SwiftTerm MetalTerminalRenderer.swift
+[164/215] Compiling SwiftTerm ProceduralGeometricAndSextantRenderer.swift
+[165/215] Compiling SwiftTerm ProceduralGlyphCanvas.swift
+[166/215] Compiling SwiftTerm ProceduralGlyphRenderer.swift
+[167/215] Compiling SwiftTerm TerminalGPUBackendContracts.swift
+[168/215] Compiling SwiftTerm TerminalGPUShaderABI.swift
+[169/215] Compiling SwiftTerm MacExtensions.swift
+[170/215] Compiling SwiftTerm MacFindBarView.swift
+[171/215] Compiling SwiftTerm MacLocalTerminalView.swift
+[172/215] Compiling SwiftTerm MacTerminalView.swift
+[173/215] Compiling SwiftTerm Position.swift
+[174/215] Compiling SwiftTerm Pty.swift
+[175/215] Compiling SwiftTerm SearchEngine.swift
+[176/215] Compiling SwiftTerm SearchLineCache.swift
+[177/215] Compiling SwiftTerm SearchOptions.swift
+[178/215] Compiling SwiftTerm SearchService.swift
+[179/215] Compiling SwiftTerm SearchState.swift
+[180/215] Compiling SwiftTerm SelectionService.swift
+[193/215] Compiling SwiftTerm AppleTerminalView.swift
+[194/215] Compiling SwiftTerm BlockElementRenderer.swift
+[195/215] Compiling SwiftTerm BoxDrawingRenderer.swift
+[196/215] Compiling SwiftTerm CaretView.swift
+[197/215] Compiling SwiftTerm Extensions.swift
+[198/215] Compiling SwiftTerm CoreTextGlyphRasterizer.swift
+[199/215] Compiling SwiftTerm GlyphAtlas.swift
+[200/215] Compiling SwiftTerm MetalAtlasAndTextureStore.swift
+[201/215] Compiling SwiftTerm MetalBufferingMode.swift
+[202/215] Compiling SwiftTerm MetalColorSpace.swift
+[203/215] Compiling SwiftTerm MetalCursorAndOverlayBuilder.swift
+[204/215] Compiling SwiftTerm MetalError.swift
+[205/215] Emitting module SSHMonPersistenceTests
+[206/215] Compiling SSHMonPersistenceTests WorkspaceStoreDiffCommentsTests.swift
+[207/215] Compiling SSHMonPersistenceTests PersistenceTests.swift
+[208/215] Compiling SSHMonPersistenceTests WorkspaceStoreTests.swift
+[209/215] Compiling SSHMonPersistenceTests M5WorkspaceStoreV4Tests.swift
+[210/215] Compiling SSHMonPersistenceTests WorkspaceStoreOrchestrationTests.swift
+[211/387] Compiling SSHMonCore TerminalScreenActivityProbe+Patterns.swift
+[212/387] Compiling SSHMonCore TerminalScreenActivityProbe.swift
+[213/387] Compiling SSHMonCore TerminalSessionCore.swift
+[214/387] Compiling SSHMonCore TerminalSessionEventHandler.swift
+[215/387] Compiling SSHMonCore TerminalSessionFeedback.swift
+[216/387] Compiling SSHMonCore TerminalSessionInputGate.swift
+[217/387] Compiling SSHMonCore TerminalSessionInputs.swift
+[218/387] Compiling SSHMonCore TerminalSessionParserDriver.swift
+[219/387] Compiling SSHMonCore TerminalSessionPlugin.swift
+[220/387] Compiling SSHMonCore TerminalSessionProbes.swift
+[221/387] Compiling SSHMonCore TerminalSessionScreenReader.swift
+[222/387] Compiling SSHMonCore TerminalSessionStreamReader.swift
+[223/387] Compiling SSHMonCore TerminalSessionTextAndSearch.swift
+[224/387] Compiling SSHMonCore TerminalSessionTransportWriter.swift
+[225/387] Compiling SSHMonCore TerminalSessionTypes.swift
+[226/402] Compiling SSHMonCore TerminalScrollAccumulator.swift
+[227/402] Compiling SSHMonCore MeshDaemonModels.swift
+[228/402] Compiling SSHMonCore MeshLocalForwardModels.swift
+[229/402] Compiling SSHMonCore MeshNodeModels.swift
+[230/402] Compiling SSHMonCore MeshPrimitives.swift
+[231/402] Compiling SSHMonCore MeshShareModels.swift
+[232/402] Compiling SSHMonCore MeshTelemetryModels.swift
+[233/402] Compiling SSHMonCore AirTTYMonitorStreamRunner.swift
+[234/402] Compiling SSHMonCore DarwinCollectorScript+Slow.swift
+[235/402] Compiling SSHMonCore DarwinCollectorScript.swift
+[236/402] Compiling SSHMonCore LinuxCollectorScript.swift
+[237/402] Compiling SSHMonCore LinuxFrameDecoder.swift
+[238/402] Compiling SSHMonCore LinuxMetrics.swift
+[239/402] Compiling SSHMonCore LinuxMetricsProcessor.swift
+[240/402] Compiling SSHMonCore LinuxUnitParser.swift
+[241/402] Compiling SSHMonCore RemoteCollectorScript.swift
+[242/402] Compiling SSHMonCore PixelSpriteValidationError.swift
+[243/402] Compiling SSHMonCore ActivityDetector+Plugin.swift
+[244/402] Compiling SSHMonCore ActivityDetector+Signals.swift
+[245/402] Compiling SSHMonCore ActivityDetector.swift
+[246/402] Compiling SSHMonCore DirectoryTracker.swift
+[247/402] Compiling SSHMonCore TerminalActivityHysteresis.swift
+[248/402] Compiling SSHMonCore TerminalAppearanceStore.swift
+[249/402] Compiling SSHMonCore TerminalCheckpoint.swift
+[250/402] Compiling SSHMonCore TerminalCheckpointStore.swift
+[251/402] Compiling SSHMonCore TerminalFuzzyMatcher.swift
+[252/402] Compiling SSHMonCore TerminalHints.swift
+[253/402] Compiling SSHMonCore TerminalInputDispatcher.swift
+[254/402] Compiling SSHMonCore TerminalOutputCoalescer.swift
+[255/402] Compiling SSHMonCore TerminalOutputSegmentQueue.swift
+[256/402] Compiling SSHMonCore TerminalPTYTransport.swift
+[257/402] Compiling SSHMonCore AirTTYConnectionText.swift
+[258/402] Compiling SSHMonCore AirTTYControlNegotiator.swift
+[259/402] Compiling SSHMonCore AirTTYControlProtocol.swift
+[260/402] Compiling SSHMonCore AirTTYCredentialStore.swift
+[261/402] Compiling SSHMonCore AirTTYEngineOptions.swift
+[262/402] Compiling SSHMonCore AirTTYEnginePresentation.swift
+[263/402] Compiling SSHMonCore AirTTYHTTPClient.swift
+[264/402] Compiling SSHMonCore AirTTYPTYActivity.swift
+[265/402] Compiling SSHMonCore AirTTYPTYCloseTracker.swift
+[266/402] Compiling SSHMonCore AirTTYPTYFrameSplitter.swift
+[267/402] Compiling SSHMonCore AirTTYPTYHandshake.swift
+[268/402] Compiling SSHMonCore AirTTYPromptPresenter.swift
+[269/402] Compiling SSHMonCore AirTTYRoute.swift
+[270/402] Compiling SSHMonCore AirTTYSSEReader.swift
+[271/402] Compiling SSHMonCore AirTTYStreamBuffer.swift
+[272/402] Compiling SSHMonCore AirTTYStreamFrame.swift
+[273/402] Compiling SSHMonCore UnixSocketTransport.swift
+[274/402] Compiling SSHMonCore AirTTYDesignTokens.swift
+[275/402] Compiling SSHMonCore AgentQuotaSnapshot.swift
+[276/402] Compiling SSHMonCore AgentQuotaTextParser.swift
+[277/402] Compiling SSHMonCore DiffCommentModels.swift
+[278/402] Compiling SSHMonCore DiffSyntaxLanguageProfiles.swift
+[279/402] Compiling SSHMonCore DiffSyntaxTokenizer.swift
+[280/402] Compiling SSHMonCore SideBySideDiffBuilder.swift
+[281/402] Compiling SSHMonCore UnifiedDiffHeaderCodec.swift
+[282/402] Compiling SSHMonCore UnifiedDiffModels.swift
+[283/402] Compiling SSHMonCore UnifiedDiffParser.swift
+[284/402] Compiling SSHMonCore AuditChainLocalVerifier.swift
+[285/402] Compiling SSHMonCore SandboxModels.swift
+[286/402] Compiling SSHMonCore SandboxPlanRequest+Validation.swift
+[287/402] Compiling SSHMonCore StructuredTranscriptModels.swift
+[288/402] Compiling SSHMonCore StructuredTranscriptSanitizer.swift
+[289/402] Emitting module SSHMonCore
+[290/402] Compiling SSHMonCore AIOpsReadOnlyCommandValidator+Rules.swift
+[291/402] Compiling SSHMonCore AIOpsReadOnlyCommandValidator.swift
+[292/402] Compiling SSHMonCore DAGLayoutEngine.swift
+[293/402] Compiling SSHMonCore DAGOrchestrationModels.swift
+[294/402] Compiling SSHMonCore DecisionGateModels.swift
+[295/402] Compiling SSHMonCore HandoffModels.swift
+[296/402] Compiling SSHMonCore NodeDispatchScore.swift
+[297/402] Compiling SSHMonCore AirTTYSFTPDelayController.swift
+[298/402] Compiling SSHMonCore AirTTYSFTPRequestQueue.swift
+[299/402] Compiling SSHMonCore SFTPStreamClient+Download.swift
+[300/402] Compiling SSHMonCore SFTPStreamClient+Operations.swift
+[301/402] Compiling SSHMonCore SFTPStreamClient+Transfer.swift
+[302/402] Compiling SSHMonCore SFTPStreamClient+Upload.swift
+[303/402] Compiling SSHMonCore SFTPStreamClient+WireIO.swift
+[304/402] Compiling SSHMonCore SFTPStreamClient.swift
+[305/402] Compiling SSHMonCore AgentDiscoveryModels.swift
+[306/402] Compiling SSHMonCore AgentProtocolModels.swift
+[307/402] Compiling SSHMonCore SessionAutonomyModels.swift
+[308/402] Compiling SSHMonCore BotCLIInvocationBuilder.swift
+[309/402] Compiling SSHMonCore BotCLIStreamParser+Adapters.swift
+[310/402] Compiling SSHMonCore BotCLIStreamParser+FieldHelpers.swift
+[311/402] Compiling SSHMonCore BotCLIStreamParser.swift
+[312/402] Compiling SSHMonCore WorkbenchBotConversationModels.swift
+[313/402] Compiling SSHMonCore WorkbenchBotModels.swift
+[314/402] Compiling SSHMonCore WorkbenchBotPersistence.swift
+[315/402] Compiling SSHMonCore AirTTYClientPTY.swift
+[316/402] Compiling SSHMonCore AirTTYClientSFTP.swift
+[317/402] Compiling SSHMonCore AirTTYClientStreamHandles.swift
+[318/402] Compiling SSHMonCore AirTTYConnectionErrors.swift
+[319/402] Compiling SSHMonCore AirTTYConnectionHTTP.swift
+[320/402] Compiling SSHMonCore AirTTYConnectionRequestContext.swift
+[321/402] Compiling SSHMonCore SFTPDirectoryEntry.swift
+[322/402] Compiling SSHMonCore SFTPErrorAndPath.swift
+[323/402] Compiling SSHMonCore SFTPWireCodec.swift
+[324/402] Compiling SSHMonCore SnippetSyncEngine.swift
+[325/402] Compiling SSHMonCore SnippetSyncModels.swift
+[326/402] Compiling SSHMonCore PixelSpriteCatalog+CoralAndAmber.swift
+[327/402] Compiling SSHMonCore PixelSpriteCatalog+GoldAndRose.swift
+[328/402] Compiling SSHMonCore PixelSpriteCatalog+MintAndCobalt.swift
+[329/402] Compiling SSHMonCore PixelSpriteCatalog+VioletAndCyan.swift
+[330/402] Compiling SSHMonCore PixelSpriteCatalog.swift
+[331/402] Compiling SSHMonCore PixelSpriteDefinition.swift
+[332/402] Compiling SSHMonCore PixelSpriteModels.swift
+[333/402] Compiling SSHMonCore PixelSpriteRasterizer.swift
+[334/402] Compiling SSHMonCore PixelSpriteRegistry+Validation.swift
+[335/402] Compiling SSHMonCore PixelSpriteRegistry.swift
+[336/402] Compiling SSHMonCore AirTTYExec.swift
+[337/402] Compiling SSHMonCore GeneratedSSHKeyInfo.swift
+[338/402] Compiling SSHMonCore HostTrust.swift
+[339/402] Compiling SSHMonCore PanelPreferences.swift
+[340/402] Compiling SSHMonCore PasswordSubmission.swift
+[341/402] Compiling SSHMonCore SSHAuthenticationModels.swift
+[342/402] Compiling SSHMonCore SSHConfigImporter+PlanSynthesis.swift
+[343/402] Compiling SSHMonCore SSHConfigImporter.swift
+[344/402] Compiling SSHMonCore SSHConnectionConfiguration.swift
+[345/402] Compiling SSHMonCore SSHIdentityProfile.swift
+[346/402] Compiling SSHMonCore SSHJumpChannel.swift
+[347/402] Compiling SSHMonCore SSHPortForwardRule.swift
+[348/402] Compiling SSHMonCore ServerDefinition.swift
+[349/402] Compiling SSHMonCore TopologyHop.swift
+[350/402] Compiling SSHMonCore AIOpsBotModels.swift
+[351/402] Compiling SSHMonCore AirTTYTarget+Configuration.swift
+[352/402] Compiling SSHMonCore AirTTYTerminalAttachment+Termination.swift
+[353/402] Compiling SSHMonCore AirTTYTerminalAttachment.swift
+[354/402] Compiling SSHMonCore AirTTYTerminalAttachmentObservers.swift
+[355/402] Compiling SSHMonCore AirTTYTerminalEvent.swift
+[356/402] Compiling SSHMonCore ConnectionClient.swift
+[357/402] Compiling SSHMonCore ConnectionDomainModels.swift
+[358/402] Compiling SSHMonCore ConnectionEventStore.swift
+[359/402] Compiling SSHMonCore ConnectionEventWireTypes.swift
+[360/402] Compiling SSHMonCore ConnectionOperationsWireTypes.swift
+[361/402] Compiling SSHMonCore ConnectionService.swift
+[362/402] Compiling SSHMonCore ConnectionTargetModels.swift
+[363/402] Compiling SSHMonCore ConnectionTransport.swift
+[364/402] Compiling SSHMonCore ConnectionWireTypes.swift
+[365/402] Compiling SSHMonCore PTYControlWireTypes.swift
+[366/402] Compiling SSHMonCore PTYSessionService.swift
+[367/402] Compiling SSHMonCore TeamCollabAndRelayModels.swift
+[368/402] Compiling SSHMonCore TeamGovernanceModels.swift
+[369/402] Compiling SSHMonCore LocalWorkspaceFileProvider.swift
+[370/402] Compiling SSHMonCore LocalWorkspacePathJail.swift
+[371/402] Compiling SSHMonCore SFTPWorkspaceFileProvider.swift
+[372/402] Compiling SSHMonCore WorkspaceFileProvider.swift
+[373/402] Compiling SSHMonCore FloatingDetailPlacement.swift
+[374/402] Compiling SSHMonCore FloatingDragInteraction.swift
+[375/402] Compiling SSHMonCore Layout.swift
+[376/402] Compiling SSHMonCore MonitorDock.swift
+[377/402] Compiling SSHMonCore MonitorDockEdgeLayout.swift
+[378/402] Compiling SSHMonCore MonitorDockSupplement.swift
+[379/402] Compiling SSHMonCore PanelModuleGrouping.swift
+[380/402] Compiling SSHMonCore PanelPreferencesStore.swift
+[381/402] Compiling SSHMonCore SSHTimeoutPolicy.swift
+[382/402] Compiling SSHMonCore ServerDetailLayout.swift
+[383/402] Compiling SSHMonCore TerminalSessionWriteQueue.swift
+[384/402] Compiling SSHMonCore TerminalShellIntegration.swift
+[385/402] Compiling SSHMonCore TerminalSignal.swift
+[386/402] Compiling SSHMonCore TerminalSnippetStore.swift
+[387/402] Compiling SSHMonCore TerminalSplitTree.swift
+[388/402] Compiling SSHMonCore TitleResolver+Commands.swift
+[389/402] Compiling SSHMonCore TitleResolver+Conversation.swift
+[390/402] Compiling SSHMonCore TitleResolver.swift
+[391/402] Compiling SSHMonCore FakeConnectionHandlesAndServices.swift
+[392/402] Compiling SSHMonCore FakeConnectionRequests.swift
+[393/402] Compiling SSHMonCore FakeConnectionService.swift
+[394/402] Compiling SSHMonCore FakePTYHandle.swift
+[395/402] Compiling SSHMonCore FakePTYSessionService.swift
+[396/402] Compiling SSHMonCore FakeTerminalPTYTransport.swift
+[397/402] Compiling SSHMonCore resource_bundle_accessor.swift
+[398/541] Compiling SSHMonCoreTests AirTTYPTYHandoffBarrierTests.swift
+[399/541] Compiling SSHMonCoreTests AirTTYPTYInputSafetyTests.swift
+[400/541] Compiling SSHMonCoreTests AirTTYPromptNoticeTests.swift
+[401/544] Compiling SSHMonCoreTests ConnectionContractTestHelpers.swift
+[402/544] Compiling SSHMonCoreTests ConnectionControlNegotiationRecoveryTests.swift
+[403/544] Compiling SSHMonCoreTests ConnectionControlNegotiationTests.swift
+[404/544] Emitting module TerminalSessionBench
+[405/544] Compiling TerminalSessionBench main.swift
+[406/544] Compiling SSHMonCoreTests AirTTYTerminalAttachmentAuthDedupTests.swift
+[407/544] Compiling SSHMonCoreTests AirTTYTerminalAttachmentClause5RoleTests.swift
+[408/544] Compiling SSHMonCoreTests AirTTYTerminalAttachmentClause6CloseTests.swift
+[408/544] Write Objects.LinkFileList
+[410/544] Compiling SSHMonCoreTests ConnectionEngineTests.swift
+[411/544] Compiling SSHMonCoreTests ConnectionEventBackoffTests.swift
+[412/544] Compiling SSHMonCoreTests ConnectionEventSocketTests.swift
+[413/544] Emitting module SSHMonSSHMac
+[414/544] Compiling SSHMonCoreTests AIOpsCommandValidatorTests.swift
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[415/544] Compiling SSHMonCoreTests AgentDiscoveryModelsTests.swift
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[416/544] Compiling SSHMonCoreTests AgentProtocolModelsTests.swift
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-05b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[417/544] Compiling SSHMonCoreTests AgentQuotaDualWindowTests.swift
+[418/544] Compiling SSHMonCoreTests AirTTYAttachmentSocketTestHelpers.swift
+[419/544] Compiling SSHMonCoreTests AirTTYEnginePresentationTests.swift
+[420/544] Compiling SSHMonCoreTests ConnectionGoldenRoundTripTests.swift
+[421/544] Compiling SSHMonCoreTests ConnectionInvariantTests.swift
+[422/544] Compiling SSHMonCoreTests ConnectionNetdIntegrationTests.swift
+[423/544] Compiling SSHMonSSHMac SSHLocalResources.swift
+[424/544] Compiling SSHMonSSHMac SSHMonitorBuffer.swift
+[425/544] Compiling SSHMonSSHMac SSHOrphanSweeper.swift
+[426/544] Compiling SSHMonCoreTests BotCLIStreamParserTests.swift
+[427/544] Compiling SSHMonCoreTests ConnectionClientSocketTests.swift
+[428/544] Compiling SSHMonCoreTests ConnectionContractRegistry.swift
+[429/544] Compiling SSHMonCoreTests AirTTYPromptPresenterTests.swift
+[430/544] Compiling SSHMonCoreTests AirTTYTerminalAttachmentRecoveryTests.swift
+[431/544] Compiling SSHMonCoreTests AirTTYTerminalAttachmentTests.swift
+[432/544] Emitting module SSHMonCoreTests
+[432/553] Linking TerminalSessionBench
+[433/553] Applying TerminalSessionBench
+[435/553] Compiling SSHMonCoreTests ConnectionPTYFrameSplittingTests.swift
+[436/553] Compiling SSHMonCoreTests ConnectionPTYInputTests.swift
+[437/553] Compiling SSHMonCoreTests AirTTYRoutePresentationTests.swift
+[438/553] Compiling SSHMonCoreTests ConnectionPTYBackpressureTests.swift
+[439/553] Compiling SSHMonCoreTests ConnectionPTYBudgetTests.swift
+[440/553] Compiling SSHMonCoreTests ConnectionPTYContractGoldenTests.swift
+[441/576] Compiling SSHMonSSHMacTests SSHLocalResourcesTests.swift
+[442/576] Compiling SSHMonSSHMacTests SSHRuntimeServicesTests.swift
+[443/576] Compiling SSHMonSSHMacTests SSHInteractiveTests.swift
+[444/576] Compiling SSHMonSSHMacTests SSHJumpChannelTests.swift
+[445/577] Compiling SSHMonSSHMacTests AgentBrokerIPCClientTests.swift
+[446/577] Compiling SSHMonSSHMacTests AgentDiscoveryTests.swift
+[447/577] Compiling SSHMonCoreTests ServerDetailWorkspaceTests.swift
+[448/577] Compiling SSHMonCoreTests SessionAutonomyModelsTests.swift
+[449/577] Compiling SSHMonCoreTests SnippetSyncEngineTests.swift
+[450/577] Compiling SSHMonCoreTests ActivityDetectorSessionTests.swift
+[451/577] Compiling SSHMonCoreTests ActivityDetectorTests.swift
+[452/577] Compiling SSHMonCoreTests DirectoryTrackerTests.swift
+[453/577] Compiling SSHMonCoreTests FakeTerminalPTYTransportTests.swift
+[454/577] Compiling SSHMonCoreTests FakeTerminalScreenReader.swift
+[455/577] Compiling SSHMonCoreTests TerminalAppearanceStoreTests.swift
+[456/577] Compiling SSHMonCoreTests TerminalCheckpointStoreTests.swift
+[457/577] Compiling SSHMonCoreTests TerminalOutputBackpressureTests.swift
+[458/577] Compiling SSHMonCoreTests TerminalPluginTests.swift
+[459/577] Compiling SSHMonCoreTests TerminalSessionAddendumTests.swift
+[460/577] Compiling SSHMonCoreTests TerminalSessionAdmissionTests.swift
+[461/577] Compiling SSHMonCoreTests TerminalSessionBarrierBudgetTests.swift
+[462/577] Compiling SSHMonCoreTests TerminalSessionBaselineTests.swift
+[463/577] Compiling SSHMonCoreTests TerminalSessionCloseAndDetachTests.swift
+[464/577] Compiling SSHMonCoreTests TerminalSessionConcurrencyTests.swift
+[465/577] Compiling SSHMonSSHMacTests SSHTimeoutTests.swift
+[466/577] Compiling SSHMonSSHMacTests MeshAuthIPCTests.swift
+[467/577] Compiling SSHMonSSHMacTests MeshCoreTests+DaemonIPC.swift
+[468/577] Compiling SSHMonSSHMacTests HybridSSHEngineTests.swift
+[469/577] Compiling SSHMonSSHMacTests IdentityVaultResolutionTests.swift
+[470/577] Compiling SSHMonSSHMacTests AirTTYSSHCoordinatorTests.swift
+[471/577] Compiling SSHMonSSHMacTests BotCLIRunnerTests.swift
+[472/577] Compiling SSHMonSSHMacTests DaemonStatusAndSocketDefaultTests.swift
+[473/577] Compiling SSHMonSSHMacTests GitAndGitHubCLIRunnerTests.swift
+[474/577] Compiling SSHMonSSHMacTests MeshCoreTests.swift
+[475/577] Compiling SSHMonSSHMacTests MeshHostSSHTests.swift
+[476/577] Compiling SSHMonSSHMacTests MeshIPCEcosystemTests.swift
+[477/577] Compiling SSHMonSSHMacTests MeshIPCOrchestrationTests.swift
+[478/577] Compiling SSHMonCoreTests M5EcosystemSecurityTests.swift
+[479/577] Compiling SSHMonCoreTests MonitorDockSupplementTests.swift
+[480/577] Compiling SSHMonCoreTests MonitorDockTests.swift
+[481/577] Compiling SSHMonCoreTests OrchestrationCoreTests.swift
+[482/577] Compiling SSHMonCoreTests PanelModuleGroupingTests.swift
+[483/577] Compiling SSHMonCoreTests PanelPreferencesStoreTests.swift
+[484/577] Compiling SSHMonCoreTests PasswordSubmissionTests.swift
+[485/577] Compiling SSHMonCoreTests PixelSpriteKitTests.swift
+[486/577] Compiling SSHMonCoreTests SFTPDelayControllerTests.swift
+[487/577] Compiling SSHMonCoreTests SFTPSocketNoSigPipeTests.swift
+[488/577] Compiling SSHMonCoreTests SFTPSocketPairHandle.swift
+[489/577] Compiling SSHMonCoreTests SFTPStreamClientEndTests.swift
+[490/577] Compiling SSHMonCoreTests SFTPStreamClientResumeAndLimitsTests.swift
+[491/577] Compiling SSHMonCoreTests SFTPUploadMockServer.swift
+[492/577] Compiling SSHMonCoreTests SFTPUploadResumeTests.swift
+[493/577] Compiling SSHMonCoreTests SSHConfigImporterTests.swift
+[494/577] Compiling SSHMonCoreTests SSHConfigIncludeAndMultiHopTests.swift
+[495/577] Compiling SSHMonCoreTests SSHIdentityAndProbeTests.swift
+[496/577] Compiling SSHMonCoreTests TerminalSessionCoreTests.swift
+[497/577] Compiling SSHMonCoreTests TerminalSessionDeliveryTests.swift
+[498/577] Compiling SSHMonCoreTests TerminalSessionReplayIsolationTests.swift
+[499/577] Compiling SSHMonCoreTests TerminalSessionRework1ExtraTests.swift
+[500/577] Compiling SSHMonCoreTests TerminalSessionRework1Tests.swift
+[501/577] Compiling SSHMonCoreTests TerminalSessionTestGates.swift
+[502/577] Compiling SSHMonCoreTests TerminalSessionTestHelpers.swift
+[503/577] Compiling SSHMonCoreTests TerminalSessionThroughputTests.swift
+[504/577] Compiling SSHMonCoreTests TerminalSessionViewportAndSearchTests.swift
+[505/577] Compiling SSHMonCoreTests TerminalSplitTreeTests.swift
+[506/577] Compiling SSHMonCoreTests TitleResolverTests.swift
+[507/577] Compiling SSHMonCoreTests TerminalIOPerformancePrimitivesTests.swift
+[508/577] Compiling SSHMonCoreTests TerminalScreenActivityProbeTests.swift
+[509/577] Compiling SSHMonCoreTests TerminalScrollAccumulatorTests.swift
+[510/577] Compiling SSHMonCoreTests TerminalSnippetStoreTests.swift
+[511/577] Compiling SSHMonCoreTests UnifiedDiffAndSyntaxTests.swift
+[512/577] Compiling SSHMonCoreTests WorkbenchBotModelsAndPersistenceTests.swift
+[513/577] Compiling SSHMonCoreTests WorkspaceFileProviderTests.swift
+[514/577] Compiling SSHMonCoreTests DarwinCollectorTests+Fixture.swift
+[515/577] Compiling SSHMonCoreTests DarwinCollectorTests.swift
+[516/577] Compiling SSHMonCoreTests FakeConnectionServiceTests+Maintenance.swift
+[517/577] Compiling SSHMonCoreTests FakeConnectionServiceTests.swift
+[518/577] Compiling SSHMonCoreTests FloatingDetailPlacementTests.swift
+[519/577] Compiling SSHMonCoreTests FloatingDragTests.swift
+[520/577] Compiling SSHMonCoreTests LayoutTests.swift
+[521/577] Compiling SSHMonCoreTests LinuxMetricsTests.swift
+[522/577] Compiling SSHMonCoreTests M5EcosystemCoreTests.swift
+[523/577] Compiling SSHMonCoreTests ConnectionPTYProtocolTests.swift
+[524/577] Compiling SSHMonCoreTests ConnectionPTYReplayBoundaryTests.swift
+[525/577] Compiling SSHMonCoreTests ConnectionPTYSessionsTests.swift
+[526/577] Compiling SSHMonCoreTests ConnectionSFTPEndTests.swift
+[527/577] Compiling SSHMonCoreTests ConnectionScriptPrimitives.swift
+[528/577] Compiling SSHMonCoreTests ConnectionSocketScript.swift
+[529/577] Compiling SSHMonCoreTests ConnectionStreamTerminationTests.swift
+[530/577] Compiling SSHMonCoreTests ConnectionUnknownFieldTests.swift
+[531/577] Compiling SSHMonCoreTests DarwinCollectorCombinedSysctlTests.swift
+[532/577] Emitting module SSHMonSSHMacTests
+[547/577] Compiling SSHMonSSHMacTests SFTPAndWorkspaceLayoutTests.swift
+[548/577] Compiling SSHMonSSHMacTests SSHAuthenticationTests.swift
+[549/577] Compiling SSHMonSSHMacTests MeshNodeManagementIPCTests.swift
+[550/577] Compiling SSHMonSSHMacTests MeshPeerStatusWireTests.swift
+[573/577] Compiling SSHMonCoreTests AirTTYTerminalAttachmentFlushTests.swift
+[574/577] Compiling SSHMonCoreTests AirTTYTerminalAttachmentOpeningDrainTests.swift
+[575/577] Compiling SSHMonCoreTests AirTTYTerminalAttachmentRecoveryEdgeTests.swift
+[576/579] Emitting module SSHMonKitPackageTests
+[577/579] Compiling SSHMonKitPackageTests runner.swift
+[577/579] Write Objects.LinkFileList
+[578/579] Linking SSHMonKitPackageTests
+Build complete! (34.11s)
+Test Suite 'Selected tests' started at 2026-12-14 12:15:19.887.
+Test Suite 'SSHMonKitPackageTests.xctest' started at 2026-12-14 12:15:19.888.
+Test Suite 'TerminalAppearanceStoreTests' started at 2026-12-14 12:15:19.888.
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testClampOnReadAndWriteAndOnlyVersionEffectiveChanges]' started.
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testClampOnReadAndWriteAndOnlyVersionEffectiveChanges]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testDefaultsIgnoreLegacyPreferences]' started.
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testDefaultsIgnoreLegacyPreferences]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testEveryFieldIncrementsVersionAndPersists]' started.
+Test Case '-[SSHMonCoreTests.TerminalAppearanceStoreTests testEveryFieldIncrementsVersionAndPersists]' passed (0.002 seconds).
+Test Suite 'TerminalAppearanceStoreTests' passed at 2026-12-14 12:15:19.894.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'SSHMonKitPackageTests.xctest' passed at 2026-12-14 12:15:19.894.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 12:15:19.894.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+warning: '--build-system native' has been deprecated and will be removed in a future release; please report an issue at https://github.com/swiftlang/swift-package-manager/issues if you are unable to adopt the default build system.
