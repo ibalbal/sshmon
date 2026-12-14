@@ -3,7 +3,7 @@ import SwiftUI
 import SSHMonCore
 
 struct TerminalSplitTreeView: View {
-    let node: SplitNode
+    let node: TerminalSplitTree.Node
     let splitContainer: TerminalSplitContainer
     let isDark: Bool
     let primaryText: Color
@@ -14,9 +14,9 @@ struct TerminalSplitTreeView: View {
     let reduceMotion: Bool
     let connectPane: (SSHTerminalSession) -> Void
 
-    @State private var dragStartRatio: CGFloat?
+    @State private var dragStartRatio: Double?
 
-    private func beginInteractiveSplitResize(initialRatio: CGFloat) {
+    private func beginInteractiveSplitResize(initialRatio: Double) {
         dragStartRatio = initialRatio
         for pane in splitContainer.panes {
             pane.terminal.isInteractiveDividerResizing = true
@@ -46,14 +46,17 @@ struct TerminalSplitTreeView: View {
 
     var body: some View {
         switch node {
-        case .leaf(let paneSession):
-            leafView(for: paneSession)
+        case .leaf(let sessionID):
+            if let paneSession = splitContainer.session(for: sessionID) {
+                leafView(for: paneSession)
+            }
 
         case .split(let splitID, let axis, let first, let second, let ratio):
             GeometryReader { geo in
-                let totalSpan = max(1, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
-                let firstSpan = max(0, floor(totalSpan * ratio))
-                let secondSpan = max(0, totalSpan - firstSpan)
+                let availableSpan = max(0, (axis == .horizontal ? geo.size.width : geo.size.height) - 1)
+                let dragSpan = max(1, availableSpan)
+                let firstSpan = max(0, floor(availableSpan * CGFloat(ratio)))
+                let secondSpan = max(0, availableSpan - firstSpan)
 
                 if axis == .horizontal {
                     HStack(spacing: 0) {
@@ -80,7 +83,7 @@ struct TerminalSplitTreeView: View {
                                 let base = dragStartRatio ?? ratio
                                 var tx = Transaction(); tx.disablesAnimations = true
                                 withTransaction(tx) {
-                                    splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
                                 }
                             },
                             onDragEnd: endInteractiveSplitResize,
@@ -127,7 +130,7 @@ struct TerminalSplitTreeView: View {
                                 let base = dragStartRatio ?? ratio
                                 var tx = Transaction(); tx.disablesAnimations = true
                                 withTransaction(tx) {
-                                    splitContainer.updateRatio(splitID: splitID, ratio: base + delta / totalSpan)
+                                    splitContainer.updateRatio(splitID: splitID, ratio: base + Double(delta / dragSpan))
                                 }
                             },
                             onDragEnd: endInteractiveSplitResize,

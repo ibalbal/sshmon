@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
 import QuartzCore
+import SSHMonCore
 
 final class SplitDividerGrabNSView: NSView, FloatingDragExcluding {
-    var axis: SplitAxis = .horizontal
+    var axis: TerminalSplitTree.Axis = .horizontal
     var onHoverChanged: ((Bool) -> Void)?
     var onDragStart: (() -> Void)?
     var onDragDelta: ((CGFloat) -> Void)?

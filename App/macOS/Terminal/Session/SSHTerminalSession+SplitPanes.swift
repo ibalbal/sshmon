@@ -14,6 +14,7 @@ extension SSHTerminalSession {
         if let container = _splitContainer,
            let focused = container.focusedSession,
            focused !== self,
+           focused.server.id == self.server.id,
            let focusedDir = focused.ownWorkingDirectoryForNewTab,
            !focusedDir.isEmpty {
             return focusedDir
