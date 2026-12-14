@@ -176,3 +176,13 @@ compatible/degraded ──响应头 AirTTY-Instance 变化 或 SSE epoch 变化�
 3. **`inlineIdentity` 增加 `publicKey`**（OpenSSH 单行公钥，无敏感）：`kind == privateKey` 时平台必须按已存密钥元数据填写；Go 用它恢复改前的 agent 精确匹配、显式身份优先级与 FIDO2 / OpenSSH 回退判断（目标与每一跳），认证入口校验材料的公钥与声明一致，不一致 → `invalidRequest`。golden `target.inlineIdentity.json` 同步。
 4. **客户端发送门禁**：编码前按请求类型、目标类型及是否确需 SSH 认证统一校验，local、`PEER_*`、无需认证的转发同步一律不编码 `credentials`；`HOST_SSH` 合法路径保留。hello 与请求之间控制实例被替换的竞态不在本卡处理（本机同用户进程、无已发布版本），记入 BACKLOG。
 
+
+### B.10 附着态就地重新认证 `credentialRequired`（Claude 2026-12-14，依据 `dispatch/P2-09-r1review-codex.last.md` 第三节）
+- **目的**：托管 SSHCore PTY 断线重拨时，所需材料只在平台（Keychain 内联私钥 / 证书、外部密钥证书），池与 agent 均未命中：有附着方时就地恢复原会话，用户无感（「每主机只认证一次」）；无附着方仍 `authRequired`，不后台索取。
+- **能力** `conn.credentialPrompt`（必需能力表登记）；旧端不支持 → 保持 `authRequired`，客户端零凭据发送。
+- **提示** `PromptKind = credentialRequired`，SSE 载荷不含任何秘密：`promptId`、`sessionId`、`attemptId`、`endpoint`（`target` 或跳板 `hopId`）、`host`、`port`、`username`、`needed`（`password | privateKey | passphrase | certificate` 之一）、`publicKeyFingerprint`、`keyRef`（若有）、`configVersion`。**每次只请求一个端点实际缺少的一项**。
+- **应答** `POST /v1/conn/prompts/{id}`，body 增加可选 `credentials`（单端点 `DialCredentials` 子集，只允许 `needed` 对应字段，多余字段 → `invalidRequest`）。netd 以 `promptId + attemptId + endpoint` 绑定一次性容器（B.4 全部释放点适用，另加：迟到 / 重复 / 错误种类 / 跨会话应答一律拒绝并立即清零）。
+- **谁能应答**：只有该 PTY 当前获授权的附着方（`accessScope == .owner` 且为发起会话的客户端实例）；平台只在本地凭据来源与 `endpoint`、主机、用户名、peer、跳板顺序、`configVersion` 全部一致时**静默**应答；静默路径禁止弹出 Keychain / Touch ID / 书签授权界面——确需用户授权时改走现有 `password` / `passphrase` 提示或取消。不可导出私钥继续走 `externalSign`；只缺证书时只补证书；缺指定证书时禁止静默换用裸密钥或密码。
+- **取消 / 失败**：取消、超时、拒签、验签失败终止整个认证尝试（不得切换备用认证方式成功），零新增 shell。
+- `resume` 请求仍禁止携带 `credentials`；后台转发仍等待下一次有效同步。
+- 测试见审查第三节「必须测试」表，全部纳入实施卡。
