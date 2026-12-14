@@ -124,7 +124,7 @@ compatible/degraded ──响应头 AirTTY-Instance 变化 或 SSE epoch 变化�
 
 ### B.3 哪些请求带凭据
 - **不带**原始凭据：`plan`、`engine-options`、信任查询 / 接受 / 重置、`pty-sessions` 管理、纯托管续接（`resume` 有 `ptySessionId` 的 ticket）、`forwards/status`、`events`。这些请求体若出现 `credentials` 字段 → `invalidRequest`（现有严格解码已拒绝未知字段）。
-- **可以带** `credentials`（可选）：会建立新 SSH 认证的 `ticket`（新开 PTY、SFTP、exec、monitor）与维护操作 `test`、`deploy-key`、`forwards/sync`、`cwd`。
+- **可以带** `credentials`（可选）：会建立新 SSH 认证的 `ticket`（新开 PTY、SFTP、exec、monitor）与维护操作 `test`、`deploy-key`、`forwards/sync`。（`cwd` 移到「不带」：见 B.9-1。）
 - 客户端只有在 hello 声明了 `conn.credentialSplit` 时才发送 `credentials`；否则 `upgradeRequired(localNetd)`，不发送。对端流（`PEER_*`）从不携带 SSH 凭据（对端自己托管 shell；`HOST_SSH` 经隧道由本机 netd 认证），本规则对对端不产生新字段。
 
 ### B.4 ticket 与一次性容器
@@ -169,3 +169,10 @@ compatible/degraded ──响应头 AirTTY-Instance 变化 或 SSE epoch 变化�
 1. 控制 socket 上**所有**路由都要求版本头（包括 `/v1/status` 等 mesh 路由），Windows 客户端因此会收到「需要升级」——符合 PW-01 暂停，是否接受？
 2. 当前没有可选能力：P1 与 P2-01 已有的能力全部算 1.0 基线，缺一即「需要升级」。是否接受（没有已发行用户，不做降级分支）？
 3. 转发恢复缺材料时停在 `authRequired`、等平台下一次同步，而不是弹提示——转发是后台功能，是否接受？
+
+### B.9 P2-09 返工补定（Claude 2026-12-14，依据 `dispatch/P2-09-review-codex.last.md`）
+1. **`cwd` 不带凭据**：`POST /v1/conn/cwd` 请求保持 `{"sessionId":"…"}`，只探测已有连接池；携带 `credentials` → `invalidRequest / credentialsNotAllowed`；会话不存在或连接不可用返回现有错误，禁止隐式拨号与认证。契约测试：合法请求、拒绝凭据、零新增拨号。
+2. **`externalSign` 不再下发原始待签数据**（待签数据含证书二进制，属 B.1 原始凭据）：prompt 改为结构化签名请求，`promptText` 删除，新增 `signRequest: {"sessionIdentifier": base64, "user", "service", "algorithm", "keyRef", "fingerprint"}`。平台按 RFC 4252 §7 用本地保存的公钥 / 证书（由 `keyRef` + `fingerprint` 定位，不匹配即拒签）重建待签数据并签名，经 `POST /v1/conn/prompts/{id}` 返回 base64 签名；Go 在使用前用期望待签数据与该 key 的公钥验签，失败 → `authFailed`。已发布的事件不可变，删除事后原地清零共享事件缓冲的做法。`WIRE.md`、golden（`prompt.externalSign*.json`）与 Swift 解码同步修改。
+3. **`inlineIdentity` 增加 `publicKey`**（OpenSSH 单行公钥，无敏感）：`kind == privateKey` 时平台必须按已存密钥元数据填写；Go 用它恢复改前的 agent 精确匹配、显式身份优先级与 FIDO2 / OpenSSH 回退判断（目标与每一跳），认证入口校验材料的公钥与声明一致，不一致 → `invalidRequest`。golden `target.inlineIdentity.json` 同步。
+4. **客户端发送门禁**：编码前按请求类型、目标类型及是否确需 SSH 认证统一校验，local、`PEER_*`、无需认证的转发同步一律不编码 `credentials`；`HOST_SSH` 合法路径保留。hello 与请求之间控制实例被替换的竞态不在本卡处理（本机同用户进程、无已发布版本），记入 BACKLOG。
+
