@@ -1,0 +1,38 @@
+TC=/private/var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v27.2.47.0.fs7MLf uptime=10:15  up 9 days, 14:39, 4 users, load averages: 4.19 3.76 4.58
+Building for production...
+[Planning deferred tasks]
+[5 / 9]
+[6 / 10] SwiftTerm
+[7 / 11] SwiftTerm
+[20 / 30] SwiftTermTests-product
+[22 / 31] SwiftTermTests-product
+[27 / 31] SwiftTermTests-product
+[29 / 31] SwiftTermTests-product
+Build complete! (64.59秒)
+Test Suite 'Selected tests' started at 2026-12-14 10:16:41.781.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 10:16:41.782.
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' started at 2026-12-14 10:16:41.782.
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' started.
+P2-04-UX-HOST display=PHL 241P8Q display_hz=60 period_T_ms=16.667 screen_locked=false
+P2-04-UX2-COLD-SCOPE objects=[StandaloneMacMetalHost(NSWindow+CAMetalLayer), TerminalMetalRenderer(Pipelines+GlyphAtlas+ImageCache), TerminalRowModel, TerminalWindowRenderThread, TerminalRenderSurface, bind(to:), attachPane]
+P2-04-UX2-COLD-FG display=PHL 241P8Q active=1000/1000 key=1000/1000 unoccluded_at_present=1000/1000
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_host_nswindow] issued=1000 ok=1000 timeout=0 dropped=0 p50=14.0107ms p95=18.7955ms p99=20.9635ms max=25.7456ms budget=30.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_renderer_init] issued=1000 ok=1000 timeout=0 dropped=0 p50=0.8948ms p95=1.0968ms p99=1.2193ms max=4.3125ms budget=20.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_commit_to_pres] issued=1000 ok=1000 timeout=0 dropped=0 p50=16.1393ms p95=16.2798ms p99=26.1423ms max=32.7912ms budget=36.00ms over=0
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] issued=1000 ok=1000 timeout=0 dropped=1362 p50=34.9532ms p95=40.7594ms p99=44.0752ms max=61.8607ms budget=50.00ms over=1
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_kernel_only_to_pres] probeP95=70.390ms kernelP95=40.759ms delta=-29.631ms (-1.778T) gate=78.723ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1362
+P2-04-BENCH [normal_hardware_scanout][ux2_cold_first_frame] issued=1000 ok=1000 timeout=0 dropped=1362 p50=48.5574ms p95=56.6974ms p99=59.2503ms max=74.0838ms budget=50.00ms over=426
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_cold_first_frame] probeP95=87.978ms kernelP95=56.697ms delta=-31.281ms (-1.877T) gate=96.311ms absTarget=50.00ms issued=1000 ok=1000 timeout=0 dropped=1362
+P2-04-BENCH [normal_hardware_scanout][ux2_warm_new_pane] issued=1000 ok=1000 timeout=0 dropped=0 p50=26.0520ms p95=33.2316ms p99=34.1545ms max=34.7381ms budget=33.33ms over=46
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_warm_new_pane] probeP95=35.350ms kernelP95=33.232ms delta=-2.118ms (-0.127T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=0
+P2-04-UX2-RESUME-DIAG active=1000/1000 key=1000/1000 dlWakeups=1
+P2-04-BENCH [normal_hardware_scanout][ux2_resume_visible_no_output] issued=1000 ok=1000 timeout=0 dropped=1 p50=25.0188ms p95=32.5760ms p99=33.2864ms max=40.7195ms budget=33.33ms over=9
+P2-04-UX-DELTA [normal_hardware_scanout][ux2_resume_visible_no_output] probeP95=35.350ms kernelP95=32.576ms delta=-2.774ms (-0.166T) gate=43.683ms absTarget=33.33ms issued=1000 ok=1000 timeout=0 dropped=1
+Test Case '-[SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks testUXColdAndWarmFirstFrameAndResumeLatency]' passed (168.958 seconds).
+Test Suite 'TerminalRenderIntegrationUXLatencyBenchmarks' passed at 2026-12-14 10:19:30.740.
+	 Executed 1 test, with 0 failures (0 unexpected) in 168.958 (168.958) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 10:19:30.741.
+	 Executed 1 test, with 0 failures (0 unexpected) in 168.958 (168.959) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:19:30.741.
+	 Executed 1 test, with 0 failures (0 unexpected) in 168.958 (168.959) seconds
+exit=0
