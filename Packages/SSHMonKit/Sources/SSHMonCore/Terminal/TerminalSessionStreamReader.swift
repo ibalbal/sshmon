@@ -1,0 +1,54 @@
+import Foundation
+
+extension TerminalSessionTransportWriter {
+    // MARK: - Single Serial Transport Event Consumer (Off-MainActor)
+
+    static func runEventReader(
+        transport: any TerminalPTYTransport,
+        openingIntent: AirTTYTerminalOpenIntent,
+        coalescer: TerminalOutputCoalescer,
+        driver: TerminalSessionParserDriver
+    ) async {
+        await transport.start(openingIntent)
+        var iterator = transport.events.makeAsyncIterator()
+        do {
+            while !Task.isCancelled {
+                try await coalescer.waitForCapacity()
+                guard let event = await iterator.next() else {
+                    coalescer.enqueueBarrier { [weak driver] in
+                        driver?.handleStreamEOF()
+                    }
+                    break
+                }
+                // Update delivered epochs synchronously BEFORE coalescer admission (B1, Structural #4).
+                if driver.observeDeliveredEvent(event) {
+                    driver.writer.purgeStalePending()
+                }
+                switch event {
+                case .output(let segment):
+                    try await coalescer.enqueueSegmentWithBackpressure(segment)
+                case .attached, .streamGap, .replayEnded, .shellReplaced,
+                     .routeChanged, .controlChanged, .controlDenied,
+                     .reconnecting, .reconnected, .input,
+                     .daemonRestarting, .reconnectFailed, .ended:
+                    let cost = try event.validatedBufferedByteCost()
+                    try await coalescer.enqueueBarrierWithBackpressure(costBytes: cost) { [weak driver] in
+                        driver?.handleBarrierEvent(event)
+                    }
+                }
+                if case .ended = event {
+                    break
+                }
+            }
+        } catch is CancellationError {
+            // Expected on protocol error or deinit teardown.
+        } catch {
+            // An invalid control payload must not look like an ordinary EOF. Preserve the order
+            // of all prior output without retaining the rejected event in the barrier.
+            let message = (error as? AirTTYConnError)?.message ?? error.localizedDescription
+            coalescer.enqueueBarrier { [weak driver] in
+                driver?.triggerProtocolError(message)
+            }
+        }
+    }
+}

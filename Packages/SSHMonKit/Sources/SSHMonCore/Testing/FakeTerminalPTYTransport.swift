@@ -24,14 +24,31 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
 
     private var script: ArraySlice<AirTTYTerminalEvent>
     private let onDemand: (@Sendable () -> Void)?
+    private let onDetach: (@Sendable (FakeTerminalPTYTransport) async -> Void)?
+    private let onClose: (@Sendable (FakeTerminalPTYTransport) async -> Void)?
+    private var detachEvents: [AirTTYTerminalEvent]?
+    private var hasConfiguredDetachEvents: Bool
+    private var closeVerdicts: [[AirTTYTerminalEvent]]
     private var consumer: CheckedContinuation<AirTTYTerminalEvent?, Never>?
     private var started = false
     private var finished = false
     private var sessionID: String?
 
-    public init(script: [AirTTYTerminalEvent] = [], onDemand: (@Sendable () -> Void)? = nil) {
+    public init(
+        script: [AirTTYTerminalEvent] = [],
+        onDemand: (@Sendable () -> Void)? = nil,
+        onDetach: (@Sendable (FakeTerminalPTYTransport) async -> Void)? = nil,
+        onClose: (@Sendable (FakeTerminalPTYTransport) async -> Void)? = nil,
+        detachEvents: [AirTTYTerminalEvent]? = nil,
+        closeVerdicts: [[AirTTYTerminalEvent]] = []
+    ) {
         self.script = script[...]
         self.onDemand = onDemand
+        self.onDetach = onDetach
+        self.onClose = onClose
+        self.detachEvents = detachEvents
+        self.hasConfiguredDetachEvents = detachEvents != nil
+        self.closeVerdicts = closeVerdicts
     }
 
     public func start(_ intent: AirTTYTerminalOpenIntent) {
@@ -47,6 +64,15 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
         deliverIfReady()
     }
 
+    public func setDetachEvents(_ events: [AirTTYTerminalEvent]) {
+        detachEvents = events
+        hasConfiguredDetachEvents = true
+    }
+
+    public func enqueueCloseVerdict(_ events: [AirTTYTerminalEvent]) {
+        closeVerdicts.append(events)
+    }
+
     public func write(_ data: Data) { calls.append(.write(data)) }
 
     public func writeImmediately(_ data: Data, forSessionID sessionID: String) -> Bool {
@@ -57,14 +83,53 @@ public actor FakeTerminalPTYTransport: TerminalPTYTransport {
     public func resize(_ size: TerminalSize) { calls.append(.resize(size)) }
     public func reconnectNow() { calls.append(.reconnectNow) }
 
-    public func detach() {
+    public func detach() async {
         calls.append(.detach)
+        if !finished {
+            if let events = detachEvents {
+                detachEvents = nil
+                script.append(contentsOf: events)
+                deliverIfReady()
+            } else if !hasConfiguredDetachEvents, onDetach == nil {
+                if !scriptHasEnded {
+                    script.append(.ended(exitCode: nil, error: nil))
+                }
+                deliverIfReady()
+            }
+        }
+        if let onDetach {
+            await onDetach(self)
+        }
+    }
+
+    public func close() async {
+        calls.append(.close)
+        if !finished {
+            if !closeVerdicts.isEmpty {
+                let verdict = closeVerdicts.removeFirst()
+                script.append(contentsOf: verdict)
+                deliverIfReady()
+            } else if onClose == nil {
+                if !scriptHasEnded {
+                    script.append(.ended(exitCode: 0, error: nil))
+                }
+                deliverIfReady()
+            }
+        }
+        if let onClose {
+            await onClose(self)
+        }
+    }
+
+    public func finishStream() {
         finish()
     }
 
-    public func close() {
-        calls.append(.close)
-        finish()
+    private var scriptHasEnded: Bool {
+        script.contains {
+            if case .ended = $0 { return true }
+            return false
+        }
     }
 
     private func next() async -> AirTTYTerminalEvent? {

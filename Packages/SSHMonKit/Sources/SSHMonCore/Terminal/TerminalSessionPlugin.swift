@@ -1,4 +1,5 @@
 import Foundation
+import SwiftTerm
 
 public protocol TerminalSessionPlugin: Sendable {
     associatedtype Output: Sendable & Equatable
@@ -10,13 +11,31 @@ public protocol TerminalSessionPlugin: Sendable {
     var screenProbeInterval: Duration? { get }
 }
 
-/// Plugin-owned fields from §3. The session adds transport, scroll and bell state in P2-02b.
+/// Observable cross-platform session state (§3, revised Addendum 1/3/4/5/7).
 public struct TerminalSessionState: Sendable, Equatable {
-    public var title = ""
-    public var workingDirectory: String?
+    public enum Link: Sendable, Equatable {
+        case connecting
+        case attached(AirTTYTerminalAttachedInfo)
+        case reconnecting(attempt: Int, retryIn: Double?)
+        case daemonRestarting
+        case ended(exitCode: Int32?, error: AirTTYConnError?)
+    }
+
+    public var link: Link = .connecting
+    public var restoreGap: Bool = false
+    public var shellReplacedNotice: Bool = false
+    public var title: String = ""
+    public var workingDirectory: String? = nil
     public var activity: TerminalActivity = .unstarted
-    public var approvalHint: TerminalApprovalHint?
-    public var quotaHint: TerminalQuotaHint?
+    public var approvalHint: TerminalApprovalHint? = nil
+    public var quotaHint: TerminalQuotaHint? = nil
+    public var bellCount: UInt64 = 0
+    public var scroll: TerminalScrollState = TerminalRenderFrame().scroll
+    public var pendingInputBytes: Int = 0
+    /// Fail-closed default: unconfirmed role must never be treated as `.controller`.
+    public var controlRole: TerminalControlRole = .observer
+    public var controlState: AirTTYPTYControlState? = nil
+    public var inputNotice: TerminalInputNotice? = nil
 
     public init() {}
 }

@@ -233,12 +233,21 @@ extension TerminalScreenActivityProbe {
 
     // MARK: - Approval / Permission Prompt Classification
 
+    struct ApprovalCueMatch: Sendable, Equatable {
+        let text: String
+        let summary: String
+    }
+
     static func detectApprovalPrompt(in lines: [String]) -> Bool {
         detectApprovalSummary(in: lines) != nil
     }
 
     static func detectApprovalSummary(in lines: [String]) -> String? {
-        guard !lines.isEmpty else { return nil }
+        detectApprovalMatches(in: lines).first?.summary
+    }
+
+    static func detectApprovalMatches(in lines: [String]) -> [ApprovalCueMatch] {
+        guard !lines.isEmpty else { return [] }
 
         let explicitHeaders = [
             "do you want to proceed", "do you want to make this edit", "do you want to run",
@@ -252,6 +261,7 @@ extension TerminalScreenActivityProbe {
             "press enter to confirm", "confirm or esc to cancel", "esc to reject", "esc to deny"
         ]
 
+        var matches: [ApprovalCueMatch] = []
         var hasChoiceYes = false
         var hasChoiceNo = false
 
@@ -261,28 +271,27 @@ extension TerminalScreenActivityProbe {
             let lower = stripped.lowercased()
 
             if explicitHeaders.contains(where: { lower.contains($0) }) {
-                return String(stripped.prefix(48))
-            }
-            if lower.contains("enter to confirm") && lower.contains("esc to cancel") {
-                return "等待回车确认执行"
-            }
-            if (lower.contains("allow once") && (lower.contains("reject") || lower.contains("deny")))
+                matches.append(ApprovalCueMatch(text: stripped, summary: String(stripped.prefix(48))))
+            } else if lower.contains("enter to confirm") && lower.contains("esc to cancel") {
+                matches.append(ApprovalCueMatch(text: stripped, summary: "等待回车确认执行"))
+            } else if (lower.contains("allow once") && (lower.contains("reject") || lower.contains("deny")))
                 || ((lower.contains("approve / deny") || lower.contains("approve/deny")
                      || lower.contains("approve | deny") || lower.contains("[approve]"))
                     && lower.contains("deny")) {
-                return String(stripped.prefix(48))
-            }
-            if lines.count - 1 - index <= 2 && stripped.count <= 120 {
-                if lower.contains("(y/n)") || lower.contains("[y/n]")
-                    || lower.contains("(y)es/(n)o") || lower.contains("[yes/no]") {
-                    return String(stripped.prefix(48))
-                }
+                matches.append(ApprovalCueMatch(text: stripped, summary: String(stripped.prefix(48))))
+            } else if lines.count - 1 - index <= 2 && stripped.count <= 120,
+                      lower.contains("(y/n)") || lower.contains("[y/n]")
+                      || lower.contains("(y)es/(n)o") || lower.contains("[yes/no]") {
+                matches.append(ApprovalCueMatch(text: stripped, summary: String(stripped.prefix(48))))
             }
             if isApprovalYesOption(stripped) { hasChoiceYes = true }
             if isApprovalNoOption(stripped) { hasChoiceNo = true }
         }
 
-        return (hasChoiceYes && hasChoiceNo) ? "AI 工具执行待拍板" : nil
+        if hasChoiceYes && hasChoiceNo {
+            matches.append(ApprovalCueMatch(text: "AI 工具执行待拍板", summary: "AI 工具执行待拍板"))
+        }
+        return matches
     }
 
     private static func isApprovalYesOption(_ stripped: String) -> Bool {
