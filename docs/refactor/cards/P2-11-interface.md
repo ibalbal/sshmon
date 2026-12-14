@@ -186,3 +186,341 @@ compatible/degraded ──响应头 AirTTY-Instance 变化 或 SSE epoch 变化�
 - **取消 / 失败**：取消、超时、拒签、验签失败终止整个认证尝试（不得切换备用认证方式成功），零新增 shell。
 - `resume` 请求仍禁止携带 `credentials`；后台转发仍等待下一次有效同步。
 - 测试见审查第三节「必须测试」表，全部纳入实施卡。
+
+<!-- B.10 补丁 A–C 由 Codex 起草（dispatch/P2-09-b10-card-codex.last.md 1.2），Claude 2026-12-14 审定冻结 -->
+以下为建议交给 Claude 审定的完整增量。新增请求头、版本来源与授权证明方案均为本次建议，尚未冻结。
+
+### 补丁 A · 在 A.5 能力表追加
+
+| 能力 | 管什么 | 必需 / 可选 | 缺失时 |
+| --- | --- | --- | --- |
+| `conn.credentialPrompt` | 托管 SSHCore PTY 附着态就地重新认证、单端点凭据请求、附着授权与补发安全（B.10） | 必需，随 P2-09 合入登记，依赖 `conn.credentialSplit` | 新客户端 `upgradeRequired(localNetd)`，零凭据发送。宿主没有支持本能力的获授权附着方时保持 `authRequired` |
+
+追加以下规则：
+
+- Go 在 `mesh/proto/control_protocol.go` 增加 `CapabilityCredentialPrompt = "conn.credentialPrompt"`，加入 `ControlCapabilities()`。
+- Swift 在 `AirTTYProtocolHandshake` 增加 `credentialPromptCapability`，加入 `baseline`。
+- 同步更新 `mesh/conn/WIRE.md` §1.1、§2、§4、§12、双方能力断言与 hello golden。
+- 沿用 A.3–A.6 现有版本和协商算法。两个能力任一未协商时，禁止读取、编码或发送 B.10 平台材料。
+- 本能力属于本机控制面。`PEER_HELLO` 继续反映统一能力集合，但不增加 `PEER_PTY`、`PEER_PTY_CTRL` 的能力前置条件，不向对端传递 SSH 凭据或附着授权证明。
+- `AirTTY-Client` 仍只用于诊断，不能作为授权凭证。
+
+### 补丁 B · 在 B.3 追加一项合法请求
+
+- `POST /v1/conn/prompts/{id}` 仅在服务端存在尚未解决的 `credentialRequired`，且 B.10 的全部授权、身份及生命周期检查通过时，可携带单端点、单字段 `credentials`。
+- 普通提示回答、`resume`、`cwd`、`plan`、`events`、后台转发恢复及其他不允许携带凭据的请求继续执行原有禁止规则。
+- `credentials` 属于认证请求输入，不构成 B.2 的新增敏感响应例外。
+
+### 补丁 C · 在 B.10 追加以下小节
+
+#### B.10.1 适用范围和状态机
+
+仅适用于已创建的托管 SSHCore PTY，在底层 SSH 连接丢失后，现有 `SessionLifecycle` 发起的重新拨号。
+
+恢复优先级如下：
+
+1. 按原目标及各跳身份摘要精确查池。
+2. 使用 netd 可直接访问、无需用户交互且身份完全匹配的来源，包括精确匹配的 agent、身份文件及已具备的签名能力。
+3. 仍缺少平台独有材料时，通过现有 PromptBroker 向唯一获授权附着方请求实际缺少的一项。
+4. 无获授权附着方时，保持 `reconnecting`，携带 `error.code = authRequired`，省略 `retryInSeconds`，等待授权附着变化。
+
+```text
+已连接
+  └─ SSH 链路丢失
+       └─ 原 Lifecycle 重拨
+            ├─ 精确池命中 ───────────────→ 恢复
+            ├─ 无交互身份可用 ───────────→ 认证 → 恢复
+            └─ 缺平台材料
+                 ├─ 无授权附着 → authRequired → 等待附着
+                 └─ 有授权附着 → credentialRequired
+                                  ├─ 静默取得 → 继续同一次认证
+                                  ├─ 需输入口令 → 现有口令提示
+                                  ├─ 附着失效 → 撤销尝试 → 等待授权附着
+                                  └─ 取消/超时/拒签/验签失败 → 终止尝试
+```
+
+- 等待附着期间不新增重试循环、不消耗提示超时、不重复提交旧材料。
+- 获授权附着方到达后，先按其 `sessionId` 重放等待状态，再启动一次有效认证尝试。
+- 用户明确取消、提示超时、拒签或强制验签失败，执行现有认证终态语义，不自动切换其他认证方式，不启动新 shell。
+- 附着失效与用户明确取消分开处理。前者保留托管 PTY，等待下一次合法附着。
+- 成功后保留原 `ptySessionId`。底层 SSH shell 确实重建时，按现有 `ReplaceShell`、`shellReplaced` 和 `shellGeneration` 契约处理，旧代次输入不得进入新 shell。
+- 不改变 OpenSSH、local PTY、`PEER_PTY`、后台转发及普通维护操作的认证恢复边界。
+
+#### B.10.2 身份与版本
+
+以下标识分别承担不同职责：
+
+| 标识 | 来源与语义 |
+|---|---|
+| `epoch` | 当前控制实例，复用 `AirTTY-Instance` / `AirTTY-Event-Epoch` |
+| `ptySessionId` | 宿主持久 PTY 身份，重新附着时保持 |
+| `sessionId` | 当前获选附着流所属的 ticket session，重新附着后变化 |
+| `attemptId` | Go 为一次完整的 SSHCore 重新认证尝试生成的不可预测 ID |
+| `promptId` | PromptBroker 为一次单项请求生成的 ID |
+| `configVersion` | 平台为本次原始认证身份快照生成的不透明版本字符串 |
+
+`attemptId`：
+
+- 在开始实际重新认证时由 Go 使用安全随机数生成，至少 128 bit。
+- 同一次认证的目标、各跳、补证书、解密口令及关联签名沿用同一 `attemptId`，每个单项请求具有独立的 `promptId`。
+- 取消、超时、授权附着变化、认证完成或失败后立即作废。
+- 禁止使用 Lifecycle 的整数 `attempt`、时间戳、`sessionId`、`ptySessionId` 或 `promptId` 代替。
+
+`configVersion`：
+
+- 由平台在初次打开 PTY 时，为不可变认证身份快照生成随机 UUID 字符串。
+- `PTYTicketOptions` 增加可选非敏感字段 `configVersion`，仅新建 PTY 时登记。宿主保存它，重新认证时原样返回。
+- 纯 `resume` 不更新原 `configVersion`，不允许借重新附着替换原认证身份。
+- 平台绑定至少覆盖账号及其代次、server ID、实际主机与端口、用户名、peerNodeId、peerService、sshConfigAlias、有序跳板 ID 和地址、credentialRef、认证方式、公钥身份、keyRef、证书身份及对应配置与凭据修订。
+- 复用 `AirTTYCredentialIdentityBinding` 与实时 registry。相同 UUID 的改址、改用户、同 ID 换钥、证书替换、跳板变更及账号切换都必须使旧绑定失效。
+- 读取材料前、读取完成后、发送前复核当前绑定。版本失效后不得重新生成一个版本冒充原版本。
+- 不得以口令、PEM、私钥口令或其可供离线猜测的摘要生成 `configVersion`。
+
+#### B.10.3 获授权附着方
+
+发起客户端实例与当前附着的证明，不能使用事件中可见的标识符。
+
+冻结以下本机控制面请求头：
+
+| 请求头 | 语义 |
+|---|---|
+| `AirTTY-Reauth-Owner` | 发起客户端进程为该 PTY 生成的 32 字节随机证明，base64url 无填充 |
+| `AirTTY-Reauth-Attachment` | 每次新建或重新附着时独立生成的 32 字节随机证明，base64url 无填充 |
+
+- 支持本能力的客户端在新建交互式 PTY 的 `POST /v1/conn/ticket` 上提交两项证明。只有实际托管 SSHCore PTY 建立时启用该绑定。
+- 同一发起实例重新附着原 PTY 时，沿用原 owner 证明，生成新的 attachment 证明。两者均不进入 JSON body。
+- 本次认证的回答和取消提交对应证明。服务端仅保存内部摘要并进行恒定时间比较。
+- 证明仅驻留进程内存，不写 Keychain、配置、存档、日志、事件、诊断或响应，不转发至对端。PTY 结束、账号切换或实例销毁时释放。
+- 新进程不继承原进程的自动交付授权。无法证明发起实例时，保留原 PTY 的安全等待状态。本卡不引入持久化授权令牌。
+- 已认证的控制 socket 或 cbridge 是前置边界。上述证明不替代现有控制令牌与 Caller 授权。
+
+服务端获选附着必须同时满足：
+
+1. 属于当前 epoch 和原 PTY。
+2. `Session.AttachStream` 已成功建立，服务端根据真实 Caller 得到 `accessScope == owner`。
+3. 当前 session 存活、允许交互、未分离、未撤销，不是显式 `observe` 附着。
+4. 发起实例证明匹配，当前 attachment 证明有效。
+5. 目标身份与原始身份一致，持有本次认证尝试的有效授权。
+
+多个合格附着同时存在时，优先保留当前有效应答方；需重新选择时，使用宿主 attachment generation 确定性选择最新合格附着。控制权与凭据应答权分别判定，禁止仅凭 `controller`、`controlLease`、`clientInstanceId`、设备名或 `interactive` 授权。
+
+获选附着失效时，在允许下一位应答方参与之前撤销旧 attempt、旧 pending prompt 和旧一次性材料。原应答方迟到的回答不得影响新尝试。
+
+#### B.10.4 `credentialRequired` 提示
+
+Go `sshcore` 增加：
+
+```go
+PromptCredentialRequired = "credentialRequired"
+```
+
+Swift `AirTTYPromptKind` 增加：
+
+```swift
+case credentialRequired
+```
+
+复用 SSE `event: prompt`，不增加新的 SSE event type。
+
+`credentialRequired` 是独立严格载荷变体。示例：
+
+```json
+{
+  "kind": "credentialRequired",
+  "promptId": "pr-example-1",
+  "sessionId": "attachment-session-1",
+  "attemptId": "a8c85ec9-7293-4d31-bc1b-63aac11030de",
+  "endpoint": {
+    "kind": "hop",
+    "hopId": "bastion-inner"
+  },
+  "host": "192.0.2.20",
+  "port": 22,
+  "username": "ops",
+  "needed": "privateKey",
+  "publicKeyFingerprint": "SHA256:example-public-key-fingerprint",
+  "configVersion": "8995b92a-8495-4400-b8aa-74063f602c17"
+}
+```
+
+字段规则：
+
+- `endpoint` 只有 `{"kind":"target"}` 或 `{"kind":"hop","hopId":"非空 ID"}` 两种结构。目标端点禁止 `hopId`，跳板端点必须能在原有序链中唯一定位。
+- `needed` 只允许 `password`、`privateKey`、`passphrase`、`certificate`。
+- `host`、`port`、`username` 是该端点实际认证身份，必须与原始绑定一致。
+- `publicKeyFingerprint` 使用 SSH 公钥 blob 的 SHA256 指纹。私钥、绑定密钥的解密口令和证书请求必须携带；纯密码请求省略。
+- `keyRef` 仅在需要定位已绑定外部密钥时出现。外部密钥证书必须携带。
+- 指定证书的身份由原始认证绑定中的非敏感证书指纹及配置修订共同核对。不得将证书正文放入 SSE。
+- 不携带 `promptText`、`signRequest`、`secret`、`credentials`、`questions`、原始私钥、证书正文、认证证明及旧提示的装饰字段。
+- 每次只请求一个端点的一项。一个 `attemptId` 内同一端点、同一种材料不得无界重复索取。
+- 其他 PromptKind 不允许携带 `credentialRequired` 专属载荷。B.9 的 `externalSign` 仍保持原结构与验签规则。
+
+Go 和 Swift 必须同步调整当前通用 Prompt 编解码中对 `promptText`、`algorithm`、`fingerprint`、`title`、`instruction`、`echo` 的无条件要求。
+
+#### B.10.5 凭据回答格式
+
+沿用：
+
+```http
+POST /v1/conn/prompts/{id}
+```
+
+成功回答示例：
+
+```json
+{
+  "promptId": "pr-example-1",
+  "accepted": true,
+  "sessionId": "attachment-session-1",
+  "attemptId": "a8c85ec9-7293-4d31-bc1b-63aac11030de",
+  "endpoint": {
+    "kind": "hop",
+    "hopId": "bastion-inner"
+  },
+  "configVersion": "8995b92a-8495-4400-b8aa-74063f602c17",
+  "credentials": {
+    "privateKeyPEM": "EXAMPLE_NON_SECRET_FIXTURE"
+  }
+}
+```
+
+`credentials` 直接使用 `conn.EndpointCredentials` / `AirTTYEndpointCredentials` 对应的单端点结构，禁止再套 `target` 或 `hops`。
+
+| 请求 | 唯一允许字段 |
+|---|---|
+| `password` | `{"password":"…"}` |
+| `privateKey` | `{"privateKeyPEM":"…"}` |
+| `passphrase` | `{"passphrase":"…"}` |
+| `certificate`，普通身份 | `{"certificatePEM":"…"}` |
+| `certificate`，外部密钥 | `{"externalKeyCertificates":{"原 keyRef":"…"}}`，恰好一项 |
+
+取消示例：
+
+```json
+{
+  "accepted": false,
+  "reason": "cancelled",
+  "sessionId": "attachment-session-1",
+  "attemptId": "a8c85ec9-7293-4d31-bc1b-63aac11030de",
+  "endpoint": {
+    "kind": "hop",
+    "hopId": "bastion-inner"
+  },
+  "configVersion": "8995b92a-8495-4400-b8aa-74063f602c17"
+}
+```
+
+- 路径 `{id}` 为权威 prompt ID。body 的 `promptId` 可省略，出现时必须相等。
+- 本类型回答必须携带 `sessionId`、`attemptId`、`endpoint`、`configVersion`。
+- `accepted:true` 必须携带恰好一项符合 pending prompt 的非空材料，不得携带 `reason`、`secret`、`answers`、`remember`。
+- `accepted:false` 必须携带 `reason:"cancelled"`，禁止任何材料字段。
+- 拒绝未知字段、重复键、大小写变体、错误类型、`null`、空材料、多项材料、错误 keyRef、错误端点及混合回答。
+- 普通 PromptKind 的既有回答格式保持；禁止给普通提示附加 B.10 凭据字段。
+- 授权以服务端 pending 记录为准，客户端提供的字段只用于比对，不能用于重新指定凭据接收端点。
+
+响应规则：
+
+| 场景 | HTTP | APIError |
+|---|---:|---|
+| 合法回答或取消 | 204 | 空响应 |
+| 结构错误、材料种类错误、路径 ID 不一致 | 400 | `invalidRequest` |
+| 不具备应答权、跨会话或绑定不一致 | 403 | `policyDenied` |
+| 未知 prompt | 404 | `invalidRequest`，沿用现有 `ErrPromptNotFound` |
+| 已回答、已取消、已超时或已撤销的历史 prompt | 409 | `invalidRequest`，沿用现有 `ErrPromptAlreadyAnswered` |
+
+历史 ID 超出既有有界关闭记录后允许返回 404。错误响应不回显提交材料。非法回答不得消耗仍有效的合法 pending prompt。
+
+#### B.10.6 一次性容器和认证生命周期
+
+- 使用现有 PromptBroker 的注册、超时、取消、关闭及 `promptClosed` 通道。
+- 新增材料交付必须采用受保护的一次性容器。绑定至少包含 epoch、PTY、获选附着及其代次、prompt ID、attempt ID、endpoint、needed、configVersion。
+- 只有完成授权校验后才能原子提交一次回答。校验与提交之间不得留出分离、撤销或双重消费窗口。
+- 不得将材料复制进可记录的通用回答、事件、历史 prompt、重连计划、长期闭包或连接池对象。
+- Go 使用既有 `EndpointCredentials` 的禁止序列化能力，含材料的外层回答同样不能通过 `json.Marshal` 导出。
+- 必须覆盖回答已提交但等待者尚未取走、取消与回答同时发生、取走后分离、认证完成但入池前取消等窗口。
+- B.4 全部释放点继续适用，另加错误回答、重复、迟到、撤权、分离及 EOF。可变缓冲清零并解除引用，不宣称运行时字符串能够物理清零。
+- 认证结果被接受前、入池前、启动 shell 前，复核当前认证尝试仍有效。
+- 取消、超时、拒签或强制验签失败终止整个认证尝试，不得借备用密码、其他 agent key、裸密钥、无问题 keyboard-interactive 等分支成功。合法、独立的 OTP 仍可在有效认证尝试中继续。
+
+#### B.10.7 平台静默读取与交互
+
+在现有 `AirTTYCredentialSource` 旁增加单端点、单项读取能力，冻结其语义如下：
+
+```swift
+public protocol AirTTYReauthenticationCredentialSource: Sendable {
+    func readSilently(
+        _ request: AirTTYCredentialChallenge
+    ) async throws -> AirTTYCredentialReadResult
+}
+```
+
+`AirTTYCredentialChallenge` 只含 B.10 的非敏感请求信息与本地绑定引用。
+
+`AirTTYCredentialReadResult` 至少区分以下结果：
+
+```swift
+case available(AirTTYEndpointCredentials)
+case interactionRequired
+case unavailable
+case invalidated
+```
+
+- `available` 必须只含请求项。
+- `interactionRequired` 只允许在请求 `password` 或 `passphrase` 且绑定仍有效时，复用已有口令输入界面。用户输入仍回答原 `credentialRequired`，不得创建第二个并发 prompt。
+- `unavailable` 不允许替换原身份。缺少指定证书、无法读取私钥、存储来源不支持时，取消本项认证或保持安全等待，按 B.10.1 的原因分类处理。
+- `invalidated` 立即撤销本地授权与待发送材料，不读取新配置的秘密，不自动转为普通密码认证。
+- 已耗尽的快速连接一次性输入不能重新取得，不得因材料缺失修改原身份声明或改成 automatic。
+- 不可导出私钥继续走 B.9 `externalSign`。仅缺证书时只请求证书。允许静默签名时必须遵守既有密钥授权策略；需要明确用户授权时沿用已有签名提示，拒签终止尝试。
+
+**macOS Keychain**
+
+- 所有自动读取通过明确禁止交互的查询执行，优先复用 `CredentialsStore(allowInteraction: false)`。
+- 每次查询使用新的 `LAContext`，设置 `interactionNotAllowed = true`，通过 `kSecUseAuthenticationContext` 传给 `SecItemCopyMatching`。
+- 仅在适用且能保证禁止交互的兼容路径中使用 `kSecUseAuthenticationUIFail`。不同时设置冲突的认证参数。
+- 禁止修改进程级 Keychain UI 开关，禁止复用已完成交互认证的上下文，禁止主动调用 `evaluatePolicy`。
+- 沿用条目原有 Keychain 后端与访问组。不得通过切换 Keychain 后端、扩大查询条件或改变 ACL 绕过限制。无法保证无交互的读取一律失败关闭。
+- `errSecInteractionNotAllowed`、锁定、权限不足、条目缺失均不得触发一次允许 UI 的重试。
+
+**macOS 书签**
+
+- 解析使用适用的 `.withSecurityScope`、`.withoutUI`、`.withoutMounting`。
+- 拒绝 stale、解析失败及安全范围授权失败。
+- 获取成功后成对调用 `startAccessingSecurityScopedResource()` 与 `stopAccessingSecurityScopedResource()`。
+- 自动路径禁止退回普通 `options: []` 解析、弹出文件选择器、重新申请授权或遍历其他身份的候选文件。
+
+**iOS Keychain**
+
+- `MobileKeychainStore` 提供逐项禁止交互的读取入口，使用新的 `LAContext` 和 `kSecUseAuthenticationContext`。
+- 不调用现有整套秘密读取后再裁剪字段。
+- 设备锁定、受保护数据不可用、条目要求用户在场或读取失败时，禁止触发 Face ID、Touch ID、系统口令界面或后台反复查询。
+- 不改变 Keychain accessibility、access group 或同步属性，不新增存储位置。
+
+**平台依据**：Apple 已将 `kSecUseAuthenticationUIFail` 标记为 deprecated，建议使用 `kSecUseAuthenticationContext` 与 `LAContext.interactionNotAllowed`。macOS 文件型与数据保护型 Keychain 需分别验证实际行为。[Apple Keychain 认证参数](https://developer.apple.com/documentation/security/ksecuseauthenticationuifail?changes=__4&language=objc) · [TN3137](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains?changes=_3_8) · [BookmarkResolutionOptions](https://developer.apple.com/documentation/foundation/nsurl/bookmarkresolutionoptions/withsecurityscope)
+
+#### B.10.8 SSE 补发与去重
+
+- 复用 `prompt`、`promptClosed`、现有 256 条 replay ring、snapshot / snapshotEnd 和默认 120 秒提示超时。
+- 已发布事件保持不可变。`promptClosed` 只从待答快照删除对应提示，历史环按现有规则保留。
+- 支持本能力的客户端订阅 `GET /v1/conn/events` 时发送 `AirTTY-Credential-Prompt: 1`。
+- 服务端在订阅与初始事件截取的同一临界区内记录最新序号，响应头增加：
+
+```http
+AirTTY-Event-Through: <epoch>:<seq>
+```
+
+- 新客户端必须等补发应用至该序号，或完整收到对应 `snapshotEnd`，才能根据最终仍 pending 的提示启动自动读取。空补发在已提交游标等于该序号时立即完成。
+- 不支持本能力的订阅者不接收 `credentialRequired` 载荷。沿用原事件序号，过滤条目不重编号，不改变其他事件顺序。
+- SSE 的 `.up`、原始消息到达、半份 snapshot、旧缓存中的提示都不能单独触发读取。
+- 客户端以 `(epoch, sessionId, attemptId, promptId)` 对处理任务去重。同一有效提示只允许一个读取或交互任务、一次有效提交。
+- 恢复 SSE 连接不生成新的认证尝试。重放期间已关闭的提示不触发读取、用户界面或回答。
+- 提示早于 PTY `session` 帧或本地 handle 安装到达时，可暂存非敏感请求。只有当前 handle 已安装、确认授权并完成身份核对后才能处理。
+- 收到 `promptClosed`、分离、实例变化、身份失效或服务停止时取消相关任务并释放材料。旧任务迟到返回的结果不得提交。
+- 若 POST 已发送而响应丢失，不重发原材料。根据权威 pending 状态和既有超时/撤销机制收敛，不建立新的凭据轮询。
+
+---
+
+
+#### B.10.9 Claude 裁定（2026-12-14）
+1. **发起实例证明**：采用进程内随机证明（App 每次启动新生成，不持久化）。App 冷启动后不继承静默交付权；原 PTY 安全等待，需要时走现有口令提示或「需要认证」。
+2. **SSE 补发完成边界**：增加补发完成边界；补发未完成前客户端不得读取任何凭据来源、不得提交回答（T4 零读取 / 零重复提交断言）。
+3. **iOS 能力边界**：iOS 保持现有能力（单级跳板、现有证书来源），只验证现有能力与安全拒绝；两跳与完整外部证书链的正向验证由 Go、共享 Core 与 macOS 覆盖。扩大 iOS 认证能力另行立卡。
