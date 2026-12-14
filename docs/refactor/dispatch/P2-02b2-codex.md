@@ -42,3 +42,6 @@
 2. 测试命令与输出摘要。
 3. 交给 P2-04/P2-05/P2-06：旧视图按键编码位置（P2-05 / P2-06 改为调用 `Terminal.encode` 后删除）、`controlRole` 与 `inputNotice` 的界面呈现。
 4. 质询与未完成项。
+
+## 契约 §13/§14 新增职责（2026-12-14 冻结，执行方 agy）
+按 `cards/P2-00-interface.md` §14.2 / §14.3 合并：本卡另负责 §13.1 ① Core `requestControl()` 与 `writeMode/canWrite/controllerDeviceName`、§13.3 ③ 搜索导航、§13.4 ④ 引擎配置、§13.6 ⑥ 共享语义与 `deliver`、§13.7 ⑦ 输入跟随（粘贴等同键盘，见 §14.4-3）。SwiftTerm 白名单按 §14.2 扩大，仅限这些能力。依赖：2b-1b-ii 与 Q1/Q2 卡合入。

@@ -18,3 +18,6 @@
 ## 并入本卡的 2b-1b-i 遗留（Claude 2026-12-14，依据 `dispatch/P2-02b1b-i-r2review-codex.last.md` 第 2 节；同为 Core 文件，随本卡一并修）
 - **Q3 提示基线判定**：基线的加入与移除只看屏幕上原始提示匹配是否存在，与活动分类（`.aiBusy` 等优先级）无关——分类变化不得清空基线；指纹 = 种类 + 实际匹配到的规范化文本（审批菜单用实际选项文本，不用固定标签），且同屏多个匹配全部入基线。测试：回放审批 + 实时临时 busy 行出现再擦除 → 不触发；回放菜单选项 A 实时改为 B → 触发一次；同行双审批只擦左栏 → 不触发。
 - **Q4 未启动即结束的反馈**：`start()` 前 `send`/`paste` 后在首帧前 `detach()` / `close()`，已记录的 `.queueFull` / `.discarded` 反馈必须经正常排空与最终发布送达，不得被未启动结束路径绕过。测试：65,536 B + 1 B 后立即 `detach()`、`close()` 两种，各断言两条反馈送达。
+
+## 契约 §13/§14 新增职责（2026-12-14 冻结）
+按 `cards/P2-00-interface.md` §14.3，本卡另负责：**§13.1 ① 的 Connection 部分**（`TerminalPTYTransport.claimControl(forSessionID:expectedGeneration:size:)`，经 `PTYFrameControl` 发 `claim_control`，写出前复核 handle / 连接身份 / 代次，不进 Q40 队列、不补发）与 **§13.2 ② 的 Core 锚定选区公开入口**。语义与测试要求以 §13.1、§13.2 为准。
