@@ -261,7 +261,7 @@ public protocol TerminalDelegate: AnyObject {
 
 /// Enumeration passed to the TerminalDelegate.createImage to configure
 /// the desired values for width and height.
-public enum ImageSizeRequest {
+public enum ImageSizeRequest: Sendable, Equatable {
     /// Make the best decision based on the image data
     case auto
     /// Occupy exactly the number of cells
@@ -340,6 +340,24 @@ open class Terminal {
     private(set) var synchronizedWindow: TerminalSyncWindow?
     public var synchronizedOutputDeadline: ContinuousClock.Instant? { synchronizedWindow?.deadline }
     private(set) var synchronizedOutputRevision: UInt64 = 0
+    private(set) var resizeInterruptedSyncRevision: UInt64 = 0
+    private(set) var bufferGeneration: UInt64 = 1
+    private(set) var reflowGeneration: UInt64 = 0
+    var paletteDirty: Bool = true
+    var foregroundColorSource: TerminalColorSource = .default {
+        didSet { if foregroundColorSource != oldValue { paletteDirty = true } }
+    }
+    var backgroundColorSource: TerminalColorSource = .default {
+        didSet { if backgroundColorSource != oldValue { paletteDirty = true } }
+    }
+    var cursorColorSource: TerminalColorSource = .default {
+        didSet { if cursorColorSource != oldValue { paletteDirty = true } }
+    }
+    var explicitAnsiColorMask: TerminalAnsiOverrideMask = .empty {
+        didSet { if explicitAnsiColorMask != oldValue { paletteDirty = true } }
+    }
+    func bumpBufferGeneration() { bufferGeneration &+= 1 }
+    func bumpReflowGeneration() { reflowGeneration &+= 1 }
     weak var stateOwner: TerminalStateGuard? {
         didSet {
             normalBuffer.stateOwner = stateOwner
@@ -519,7 +537,11 @@ open class Terminal {
     // The blueprint for the colors, computed based on the installed colors
     var defaultAnsiColors: [Color]
     // The active set of colors (based on the blueprint)
-    var ansiColors: [Color]
+    var ansiColors: [Color] {
+        didSet {
+            paletteDirty = true
+        }
+    }
     
     // Control codes provides an API to send either 8bit sequences or 7bit sequences for C0 and C1 depending on the terminal state
     var cc: CC
@@ -585,6 +607,7 @@ open class Terminal {
     /// This tracks the current foreground color for the application.
     public var foregroundColor: Color = Color.defaultForeground {
         didSet {
+            paletteDirty = true
             if settingFgColor {
                 return
             }
@@ -600,6 +623,7 @@ open class Terminal {
     /// This tracks the current background color for the application.
     public var backgroundColor: Color = Color.defaultBackground {
         didSet {
+            paletteDirty = true
             if settingBgColor {
                 return
             }
@@ -632,6 +656,8 @@ open class Terminal {
     // This tracks the requested cursor color or nil to use a view-default
     public var cursorColor: Color? = nil {
         didSet {
+            cursorColorSource = (cursorColor == nil) ? .default : .explicit
+            paletteDirty = true
             if settingCursorColor {
                 return
             }
@@ -777,6 +803,7 @@ open class Terminal {
             return
         }
         installedColors = colors
+        explicitAnsiColorMask = .empty
         rebuildAnsiPalette(notifyDelegate: false)
     }
 
@@ -859,8 +886,20 @@ open class Terminal {
     }
     
     public func resetNormalBuffer() {
+        let wasNormal = buffer === normalBuffer
+        let hadImages = normalBuffer.hasAnyImages
+        if hadImages {
+            stateOwner?.retireForOffLockRelease(normalBuffer)
+        }
         normalBuffer = Buffer(cols: cols, rows: rows, tabStopWidth: tabStopWidth, scrollback: options.scrollback)
+        if wasNormal {
+            buffer = normalBuffer
+        }
         viewport = TerminalViewport()
+        bumpBufferGeneration()
+        if hadImages {
+            stateOwner?.imagesDidMutatePlacements()
+        }
         normalBuffer.scroll = { [weak self] wrapped in self?.scroll(isWrapped: wrapped) }
 
         normalBuffer.fillViewportRows()
@@ -871,6 +910,7 @@ open class Terminal {
         if buffer === normalBuffer {
             return
         }
+        bumpBufferGeneration()
         normalBuffer.x = altBuffer.x
         normalBuffer.y = altBuffer.y
         
@@ -895,6 +935,7 @@ open class Terminal {
         if buffer === altBuffer {
             return
         }
+        bumpBufferGeneration()
         altBuffer.x = normalBuffer.x
         altBuffer.y = normalBuffer.y
         
@@ -1154,6 +1195,14 @@ open class Terminal {
         parser.errorHandler = { [unowned self] state in
             self.log ("SwiftTerm: Parsing error, state: \(state)")
             return state
+        }
+        parser.oscHandlers[110] = { [unowned self] _ in
+            self.foregroundColorSource = .default
+            self.foregroundColor = Color.defaultForeground
+        }
+        parser.oscHandlers[111] = { [unowned self] _ in
+            self.backgroundColorSource = .default
+            self.backgroundColor = Color.defaultBackground
         }
     }
     
@@ -1774,6 +1823,7 @@ open class Terminal {
     
     func resetAllColors ()
     {
+        explicitAnsiColorMask = .empty
         ansiColors = defaultAnsiColors
         tdel?.colorChanged (source: self, idx: nil)
     }
@@ -1783,6 +1833,7 @@ open class Terminal {
         if number > 255 {
             return
         }
+        explicitAnsiColorMask.remove(UInt8(number))
         ansiColors [number] = defaultAnsiColors [number]
         tdel?.colorChanged(source: self, idx: number)
     }
@@ -2154,6 +2205,7 @@ open class Terminal {
             let end = data [parsePos...].firstIndex(of: UInt8(ascii: ";")) ?? data.endIndex
             
             if let newColor = Color.parseColor (data [parsePos..<end]) {
+                explicitAnsiColorMask.insert(UInt8(color))
                 ansiColors [color] = newColor
                 tdel?.colorChanged (source: self, idx: color)
             }
@@ -2206,12 +2258,15 @@ open class Terminal {
             }
             switch target {
             case 0:
+                foregroundColorSource = .explicit
                 foregroundColor = color
                 tdel?.setForegroundColor(source: self, color: color)
             case 1:
+                backgroundColorSource = .explicit
                 backgroundColor = color
                 tdel?.setBackgroundColor(source: self, color: color)
             case 2:
+                cursorColorSource = .explicit
                 cursorColor = color
                 tdel?.setCursorColor(source: self, color: color)
                 break
@@ -2231,6 +2286,7 @@ open class Terminal {
         }
 
         if let background = Color.parseColor(data) {
+            backgroundColorSource = .explicit
             backgroundColor = background
             tdel?.setBackgroundColor(source: self, color: background)
         }
@@ -2239,6 +2295,7 @@ open class Terminal {
     func oscSetCursorColor (_ data: ArraySlice<UInt8>)
     {
         if let cursorColor = Color.parseColor(data) {
+            self.cursorColorSource = .explicit
             self.cursorColor = cursorColor
             tdel?.setCursorColor(source: self, color: cursorColor)
         }
@@ -2596,9 +2653,13 @@ open class Terminal {
             updateRange (0)
         case 3:
             pendingDestructiveErase = true
+            bumpBufferGeneration()
             // Clear scrollback (everything not in viewport)
             let scrollBackSize = buffer.lines.count - rows
             if scrollBackSize > 0 {
+                if buffer.hasAnyImages {
+                    buffer.retireImagesInRange(0..<scrollBackSize)
+                }
                 buffer.lines.trimStart (count: scrollBackSize)
                 buffer.linesTop = 0
                 if !isCurrentBufferAlternate { viewport = TerminalViewport() }
@@ -2687,6 +2748,7 @@ open class Terminal {
                                      change: { _ in })
                 let newLine = buffer.getBlankLine (attribute: ea)
                 buffer.lines.splice (start: row, deleteCount: 0, items: [newLine], change: { _ in })
+                buffer.invalidateImageRowIndex()
             }
         }
         // this.maxRange();
@@ -4975,6 +5037,7 @@ open class Terminal {
                                          let screenRow = line - base
                                          if screenRow >= 0 && screenRow < rows { updateRange (screenRow) }
                                      })
+                buffer.invalidateImageRowIndex()
             }
         }
         // this.maxRange();
@@ -5050,6 +5113,7 @@ open class Terminal {
                     buffer.lines.splice (start: j, deleteCount: 0,
                                          items: [buffer.getBlankLine (attribute: ea)],
                                          change: { _ in })
+                    buffer.invalidateImageRowIndex()
                 }
             }
         }
@@ -5364,6 +5428,14 @@ open class Terminal {
         setup (isReset: true)
         if wasAlternate && guardedParser { tdel?.bufferActivated(source: self) }
         clearAllKittyImages()
+        resetAllColors()
+        foregroundColorSource = .default
+        backgroundColorSource = .default
+        cursorColorSource = .default
+        foregroundColor = Color.defaultForeground
+        backgroundColor = Color.defaultBackground
+        cursorColor = nil
+        stateOwner?.didResetToInitialState()
         cursorHidden = false
         userScrolling = false
         if wasCursorHidden {
@@ -5505,19 +5577,49 @@ open class Terminal {
             // Insert the line using the fastest method
             if bottomRow == lines.count - 1 {
                 if willBufferBeTrimmed {
+                    if buffer.hasAnyImages, let imgs = lines.existingLine(at: 0)?.images {
+                        stateOwner?.retireForOffLockRelease(imgs)
+                    }
+                    let prevLogicalID = (isWrapped && bottomRow > 0) ? lines[bottomRow].logicalLineID : 0
+                    let prevLogicalNextOffset = (isWrapped && bottomRow > 0)
+                        ? (lines[bottomRow].logicalCellOffset + lines[bottomRow].getTrimmedLength())
+                        : 0
                     lines.recycle (clearAttribute: eraseAttr())
                     lines [bottomRow].isWrapped = isWrapped
+                    if isWrapped && prevLogicalID != 0 {
+                        lines [bottomRow].logicalLineID = prevLogicalID
+                        lines [bottomRow].logicalCellOffset = prevLogicalNextOffset
+                    }
                 } else {
-                    lines.push (BufferLine (from: newLine))
+                    let appended = BufferLine (from: newLine)
+                    if isWrapped && bottomRow >= 0 && bottomRow < lines.count {
+                        let prev = lines[bottomRow]
+                        appended.logicalLineID = prev.logicalLineID
+                        appended.logicalCellOffset = prev.logicalCellOffset + prev.getTrimmedLength()
+                    } else {
+                        appended.logicalLineID = appended.cacheIdentity
+                        appended.logicalCellOffset = 0
+                    }
+                    lines.push (appended)
                 }
             } else {
                 let base = buffer.yBase
+                let inserted = BufferLine (from: newLine)
+                if isWrapped && bottomRow >= 0 && bottomRow < lines.count {
+                    let prev = lines[bottomRow]
+                    inserted.logicalLineID = prev.logicalLineID
+                    inserted.logicalCellOffset = prev.logicalCellOffset + prev.getTrimmedLength()
+                } else {
+                    inserted.logicalLineID = inserted.cacheIdentity
+                    inserted.logicalCellOffset = 0
+                }
                 lines.splice (start: bottomRow + 1, deleteCount: 0,
-                                     items: [BufferLine (from: newLine)],
+                                     items: [inserted],
                                      change: { line in
                                          let screenRow = line - base
                                          if screenRow >= 0 && screenRow < rows { updateRange (screenRow) }
                                      })
+                buffer.invalidateImageRowIndex()
             }
 
             // Only adjust ybase and ydisp when the buffer is not trimmed
@@ -5555,8 +5657,12 @@ open class Terminal {
                 if !lines.shiftElements (start: topRow + 1, count: scrollRegionHeight - 1, offset: -1) {
                     print ("Assertion on scroll, state was: bottomRow=\(bottomRow) topRow=\(topRow) yDisp=\(buffer.yDisp) linesTop=\(buffer.linesTop) isAlternate=\(isCurrentBufferAlternate)")
                 }
+                buffer.invalidateImageRowIndex()
             }
-            lines [bottomRow] = BufferLine (from: newLine)
+            let scrolledBlank = BufferLine (from: newLine)
+            scrolledBlank.logicalLineID = scrolledBlank.cacheIdentity
+            scrolledBlank.logicalCellOffset = 0
+            lines [bottomRow] = scrolledBlank
         }
 
         // Move the viewport to the bottom of the buffer unless the user is
@@ -5690,9 +5796,15 @@ open class Terminal {
         let hadSyncOutput = synchronizedOutputActive
         if hadSyncOutput {
             endSynchronizedOutput(notifyDelegate: false)
+            resizeInterruptedSyncRevision &+= 1
         }
         let oldCols = self.cols
+        let signpost = TerminalRenderSignposter.shared.beginInterval(.resizeReflow)
+        defer { TerminalRenderSignposter.shared.endInterval(.resizeReflow, signpost) }
         resizeBuffers(newColumns: newCols, newRows: newRows)
+        if newCols != oldCols {
+            reflowGeneration &+= 1
+        }
         self.cols = newCols
         self.rows = newRows
         options.cols = newCols
@@ -5704,6 +5816,62 @@ open class Terminal {
         if hadSyncOutput {
             tdel?.synchronizedOutputChanged(source: self, active: false)
         }
+    }
+
+    /// Commits buffers resized off-lock on the parser thread under a short guard lock.
+    /// Returns the retired previous buffers for off-lock deallocation.
+    func commitOffLockResize(
+        stagedNormal: Buffer,
+        stagedAlt: Buffer,
+        newCols: Int,
+        newRows: Int,
+        remappedYDisp: Int
+    ) -> [Any] {
+        stateOwner?.requireLock()
+        let oldNormal = normalBuffer
+        let oldAlt = altBuffer
+        let wasAlternate = isCurrentBufferAlternate
+        let oldCols = self.cols
+        let hadSyncOutput = synchronizedOutputActive
+        if hadSyncOutput {
+            endSynchronizedOutput(notifyDelegate: false)
+            resizeInterruptedSyncRevision &+= 1
+        }
+        stagedNormal.scroll = oldNormal.scroll
+        stagedAlt.scroll = oldAlt.scroll
+        stagedNormal.stateOwner = stateOwner
+        stagedAlt.stateOwner = stateOwner
+        stagedNormal.yDisp = min(max(0, remappedYDisp), stagedNormal.yBase)
+        stagedAlt.yDisp = 0
+
+        normalBuffer = stagedNormal
+        altBuffer = stagedAlt
+        buffer = wasAlternate ? stagedAlt : stagedNormal
+        if guardedParser && normalBuffer.yDisp == normalBuffer.yBase {
+            userScrolling = false
+        }
+        if newCols != oldCols {
+            reflowGeneration &+= 1
+        }
+        self.cols = newCols
+        self.rows = newRows
+        options.cols = newCols
+        options.rows = newRows
+        refresh(startRow: 0, endRow: self.rows - 1)
+        if guardedParser { tdel?.sizeChanged(source: self) }
+        if hadSyncOutput {
+            tdel?.synchronizedOutputChanged(source: self, active: false)
+        }
+        var retired: [Any] = [oldNormal, oldAlt]
+        if !stagedNormal.offLockRetiredImages.isEmpty {
+            retired.append(contentsOf: stagedNormal.offLockRetiredImages)
+            stagedNormal.offLockRetiredImages.removeAll(keepingCapacity: false)
+        }
+        if !stagedAlt.offLockRetiredImages.isEmpty {
+            retired.append(contentsOf: stagedAlt.offLockRetiredImages)
+            stagedAlt.offLockRetiredImages.removeAll(keepingCapacity: false)
+        }
+        return retired
     }
     
     /**
@@ -6275,6 +6443,7 @@ open class Terminal {
                     if !buffer.lines.shiftElements (start: topRow, count: scrollRegionHeight, offset: 1) {
                         print ("Assertion on reverseIndex, state was: y=\(buffer.y) scrollTop=\(buffer.scrollTop)  yDisp=\(buffer.yDisp) linesTop=\(buffer.linesTop) isAlternate=\(isCurrentBufferAlternate)")
                     }
+                    buffer.invalidateImageRowIndex()
                     buffer.lines [topRow] = buffer.getBlankLine (attribute: eraseAttr ())
                 }
                 updateRange (startLine: buffer.scrollTop, endLine: buffer.scrollBottom)

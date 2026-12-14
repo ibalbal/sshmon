@@ -111,6 +111,12 @@ class SixelDcsHandler : DcsHandler {
                 break
             }
         }
+        maxX = max(maxX, x)
+        guard maxX > 0, maxY > 0 else {
+            data = []
+            pixels = []
+            return
+        }
         
         // Allocate the buffer, and parse again, this time
         // plotting the data into the pixels buffer
@@ -149,6 +155,11 @@ class SixelDcsHandler : DcsHandler {
         }
 
         terminal.tdel?.createImageFromBitmap(source: terminal, bytes: &pixels, width: maxX, height: maxY)
+        if let owner = terminal.stateOwner, !pixels.isEmpty {
+            owner.retireForOffLockRelease(pixels)
+        }
+        pixels = []
+        data = []
     }
     
     var palette = [Int: UInt32]()

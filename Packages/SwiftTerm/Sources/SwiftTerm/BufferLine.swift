@@ -12,7 +12,7 @@ import os
 /// BufferLines represents a single line of text displayed on the terminal
 
 public final class BufferLine: CustomDebugStringConvertible {
-    public enum RenderLineMode {
+    public enum RenderLineMode: Sendable, Hashable {
         /// Render each character using a single cell
         case single
         /// Render character using two cells
@@ -41,6 +41,11 @@ public final class BufferLine: CustomDebugStringConvertible {
         }
     }
     public private(set) var cacheIdentity: UInt64
+    /// Stable monotonic paragraph identifier inherited across soft-wrapped continuation rows
+    /// and preserved across width reflows for deterministic reading/selection anchors.
+    var logicalLineID: UInt64
+    /// Starting cell offset of this row within its logical paragraph (`0` for non-wrapped lines).
+    var logicalCellOffset: Int = 0
     /// Parser-owned. Unlike the legacy renderVersion this never resets on recycle.
     public private(set) var contentGeneration: UInt64 = 0
     public internal(set) var renderVersion: UInt64 = 0 {
@@ -75,6 +80,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         dataSize = cols
         self.isWrapped = isWrapped
         self.cacheIdentity = Self.allocateCacheIdentity()
+        self.logicalLineID = self.cacheIdentity
+        self.logicalCellOffset = 0
         self.contentGeneration = cacheIdentity
     }
 
@@ -98,6 +105,41 @@ public final class BufferLine: CustomDebugStringConvertible {
         data = buf
         dataSize = otherSize
         self.cacheIdentity = Self.allocateCacheIdentity()
+        self.logicalLineID = other.logicalLineID
+        self.logicalCellOffset = other.logicalCellOffset
+        self.contentGeneration = cacheIdentity
+        self.renderVersion = 0
+    }
+
+    /// Clones a line directly into a buffer of `targetCols` cells (zero double allocation on widen-reflow).
+    init (from other: BufferLine, targetCols: Int, fillData: CharData)
+    {
+        fillCharacter = other.fillCharacter
+        isWrapped = other.isWrapped
+        renderMode = other.renderMode
+        images = other.images
+        semanticMarkers = other.semanticMarkers
+        let copyCount = min(other.dataSize, targetCols)
+        let buf = UnsafeMutableBufferPointer<CharData>.allocate(capacity: targetCols)
+        #if os(Linux) || os(Windows)
+        for i in 0..<copyCount {
+            buf.initializeElement(at: i, to: other.data[i])
+        }
+        #else
+        if copyCount > 0 {
+            _ = buf.initialize(fromContentsOf: other.data[0..<copyCount])
+        }
+        #endif
+        if copyCount < targetCols {
+            for i in copyCount..<targetCols {
+                buf.initializeElement(at: i, to: fillData)
+            }
+        }
+        data = buf
+        dataSize = targetCols
+        self.cacheIdentity = Self.allocateCacheIdentity()
+        self.logicalLineID = other.logicalLineID
+        self.logicalCellOffset = other.logicalCellOffset
         self.contentGeneration = cacheIdentity
         self.renderVersion = 0
     }
@@ -122,6 +164,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         data = buf
         dataSize = otherSize
         self.cacheIdentity = other.cacheIdentity
+        self.logicalLineID = other.logicalLineID
+        self.logicalCellOffset = other.logicalCellOffset
         self.renderVersion = other.renderVersion
         self.contentGeneration = Self.allocateCacheIdentity()
     }
@@ -180,6 +224,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         images = nil
         semanticMarkers = nil
         cacheIdentity = Self.allocateCacheIdentity()
+        logicalLineID = cacheIdentity
+        logicalCellOffset = 0
         contentGeneration = cacheIdentity
         renderVersion = 0
     }
@@ -384,6 +430,8 @@ public final class BufferLine: CustomDebugStringConvertible {
         }
         dataSize = srcSize
         isWrapped = line.isWrapped
+        logicalLineID = line.logicalLineID
+        logicalCellOffset = line.logicalCellOffset
         renderMode = line.renderMode
         images = line.images
         semanticMarkers = line.semanticMarkers

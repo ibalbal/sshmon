@@ -2,9 +2,14 @@ import Foundation
 
 /// Only called synchronously by the guarded parser. No callbacks into the
 /// transport or UI are permitted until the parser has released the lock.
+///
+/// NOTE: Do NOT override `setCursorColor`, `setForegroundColor`, `setBackgroundColor`,
+/// or `getColors` with no-ops — `TerminalDelegate` defaults keep OSC 112 reset and
+/// OSC 10/11/12 queries aligned with `TerminalFramePalette`.
 final class TerminalEventCollector: TerminalDelegate {
     private var pending: [TerminalParseEvent] = []
     var alternate = false
+    weak var stateOwner: TerminalStateGuard?
 
     func drain() -> [TerminalParseEvent] {
         defer { pending = [] }
@@ -53,5 +58,29 @@ final class TerminalEventCollector: TerminalDelegate {
 
     func sizeChanged(source: Terminal) {
         pending.append(.sizeChanged(cols: source.cols, rows: source.rows))
+    }
+
+    func cellSizeInPixels(source: Terminal) -> (width: Int, height: Int)? {
+        stateOwner?.cellSizeInPixelsLocked()
+    }
+
+    func createImageFromBitmap(source: Terminal, bytes: inout [UInt8], width: Int, height: Int) {
+        stateOwner?.handleCreateImageFromBitmapLocked(source: source, bytes: &bytes, width: width, height: height)
+    }
+
+    func createImage(
+        source: Terminal,
+        data: Data,
+        width: ImageSizeRequest,
+        height: ImageSizeRequest,
+        preserveAspectRatio: Bool
+    ) {
+        stateOwner?.handleCreateImageLocked(
+            source: source,
+            data: data,
+            width: width,
+            height: height,
+            preserveAspectRatio: preserveAspectRatio
+        )
     }
 }

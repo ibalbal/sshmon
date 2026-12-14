@@ -23,11 +23,25 @@ public final class Buffer {
     private var _yDisp: Int
     private var _x, _y, _yBase: Int
     private var _linesWithImagesCount: Int = 0
+    private var _imageHistoryRows: Set<Int> = []
+    private var _imageRowIndexValid: Bool = true
+    var offLockRetiredImages: [Any] = []
     var semanticTracker = BufferSemanticTracker()
     
     // this keeps incrementing even as we run out of space in _lines and trim out
     // old lines.
-    public internal(set) var linesTop: Int 
+    public internal(set) var linesTop: Int {
+        didSet {
+            if linesTop > oldValue {
+                if _imageRowIndexValid && !_imageHistoryRows.isEmpty {
+                    let threshold = linesTop
+                    _imageHistoryRows = _imageHistoryRows.filter { $0 >= threshold }
+                }
+            } else if linesTop < oldValue && _linesWithImagesCount > 0 {
+                _imageRowIndexValid = false
+            }
+        }
+    }
     var hasPendingWrap: Bool = false
     
     /// This is the index into the `lines` array that corresponds to the top row of displayed
@@ -205,37 +219,116 @@ public final class Buffer {
         if !hadImages {
             _linesWithImagesCount += 1
         }
+        if _imageRowIndexValid {
+            _imageHistoryRows.insert(linesTop + index)
+        }
+        stateOwner?.imagesDidMutatePlacements()
     }
 
     /// Clears images from the line at the given index, tracking the count of lines with images
     func clearImagesFromLine(at index: Int) {
         let line = lines[index]
-        if line.images != nil {
-            _linesWithImagesCount -= 1
+        if let old = line.images {
+            stateOwner?.retireForOffLockRelease(old)
+            _linesWithImagesCount = max(0, _linesWithImagesCount - 1)
             line.images = nil
+            if _imageRowIndexValid {
+                _imageHistoryRows.remove(linesTop + index)
+            }
+            stateOwner?.imagesDidMutatePlacements()
         }
     }
 
-    /// Recalculates the count of lines with images (used after reflow operations)
+    func invalidateImageRowIndex() {
+        if _linesWithImagesCount > 0 {
+            _imageRowIndexValid = false
+        }
+    }
+
+    /// Returns ascending buffer row indices within `range` that currently have attached images.
+    /// O(1) when `!hasAnyImages`; O(rows with images) when index is valid.
+    func rowsContainingImages(in range: Range<Int>) -> [Int] {
+        guard _linesWithImagesCount > 0 else { return [] }
+        let lower = max(0, range.lowerBound)
+        let upper = min(lines.count, range.upperBound)
+        guard lower < upper else { return [] }
+        if !_imageRowIndexValid {
+            recalculateLinesWithImagesCount()
+        }
+        guard !_imageHistoryRows.isEmpty else { return [] }
+        var result: [Int] = []
+        result.reserveCapacity(_imageHistoryRows.count)
+        var stale: [Int] = []
+        for histRow in _imageHistoryRows {
+            let idx = histRow - linesTop
+            if idx < 0 || idx >= lines.count {
+                stale.append(histRow)
+                continue
+            }
+            if lines.existingLine(at: idx)?.images == nil {
+                stale.append(histRow)
+                continue
+            }
+            if idx >= lower && idx < upper {
+                result.append(idx)
+            }
+        }
+        for s in stale {
+            _imageHistoryRows.remove(s)
+        }
+        if result.count > 1 {
+            result.sort()
+        }
+        return result
+    }
+
+    /// Retires any attached images in `range` so large inline payloads deallocate outside the guard lock.
+    func retireImagesInRange(_ range: Range<Int>) {
+        guard hasAnyImages else { return }
+        let indices = rowsContainingImages(in: range)
+        guard !indices.isEmpty else { return }
+        for idx in indices {
+            if let imgs = lines.existingLine(at: idx)?.images {
+                if let owner = stateOwner {
+                    owner.retireForOffLockRelease(imgs)
+                } else {
+                    offLockRetiredImages.append(imgs)
+                }
+            }
+        }
+    }
+
+    /// Recalculates the count of lines with images and rebuilds the row index (used after reflow/splice).
     func recalculateLinesWithImagesCount() {
         var count = 0
+        var indexed: Set<Int> = []
         for i in 0..<lines.count {
-            if lines[i].images != nil {
+            if lines.existingLine(at: i)?.images != nil {
                 count += 1
+                indexed.insert(linesTop + i)
             }
         }
         _linesWithImagesCount = count
+        _imageHistoryRows = indexed
+        _imageRowIndexValid = true
     }
 
     private func setupLinesCallbacks() {
         _lines.onLineRecycled = { [weak self] hadImages in
             if hadImages {
-                self?._linesWithImagesCount -= 1
+                guard let self else { return }
+                self._linesWithImagesCount = max(0, self._linesWithImagesCount - 1)
+                self._imageHistoryRows.remove(self.linesTop)
+                self.stateOwner?.imagesDidMutatePlacements()
             }
         }
         _lines.onLinePushed = { [weak self] hasImages in
             if hasImages {
-                self?._linesWithImagesCount += 1
+                guard let self else { return }
+                self._linesWithImagesCount += 1
+                if self._imageRowIndexValid {
+                    self._imageHistoryRows.insert(self.linesTop + max(0, self._lines.count - 1))
+                }
             }
         }
     }
@@ -315,6 +408,8 @@ public final class Buffer {
         self._rows = source._rows
         self.scrollback = source.scrollback
         self._linesWithImagesCount = source._linesWithImagesCount
+        self._imageHistoryRows = source._imageHistoryRows
+        self._imageRowIndexValid = source._imageRowIndexValid
         self.semanticTracker = source.semanticTracker
         self.curAttr = source.curAttr
         self.insertMode = source.insertMode
@@ -332,6 +427,64 @@ public final class Buffer {
                 _lines[idx] = BufferLine(snapshotOf: source._lines[idx])
             }
         }
+    }
+
+    /// Deep-clones `source` for off-lock resize staging on the parser thread without mutating
+    /// `source` or touching `source.yDisp` / `source.stateOwner`.
+    init(cloningForOffLockResize source: Buffer, targetCols: Int, initialYDisp: Int) {
+        self.hasScrollback = source.hasScrollback
+        self._yDisp = initialYDisp
+        self.xDisp = source.xDisp
+        self._yBase = source._yBase
+        self.tabStops = source.tabStops
+        self.savedX = source.savedX
+        self.savedY = source.savedY
+        self.savedOriginMode = source.savedOriginMode
+        self.savedMarginMode = source.savedMarginMode
+        self.savedWraparound = source.savedWraparound
+        self.savedReverseWraparound = source.savedReverseWraparound
+        self._marginLeft = source._marginLeft
+        self._marginRight = source._marginRight
+        self.savedAttr = source.savedAttr
+        self.savedCharset = source.savedCharset
+        self.xBase = source.xBase
+        self._scrollTop = source._scrollTop
+        self._scrollBottom = source._scrollBottom
+        self.linesTop = source.linesTop
+        self._x = source._x
+        self._y = source._y
+        self.hasPendingWrap = source.hasPendingWrap
+        self._cols = source._cols
+        self._rows = source._rows
+        self.scrollback = source.scrollback
+        self._linesWithImagesCount = 0
+        self._imageHistoryRows = []
+        self._imageRowIndexValid = true
+        self.semanticTracker = source.semanticTracker
+        self.curAttr = source.curAttr
+        self.insertMode = source.insertMode
+        self.marginMode = source.marginMode
+        self.wraparound = source.wraparound
+        self.stateOwner = nil
+
+        let total = source._lines.count
+        let cloneCols = max(source._cols, targetCols)
+        let list = CircularBufferLineList(maxLength: max(source._lines.maxLength, total))
+        for idx in 0..<total {
+            if let existing = source._lines.existingLine(at: idx) {
+                let copy = BufferLine(from: existing, targetCols: cloneCols, fillData: CharData.Null)
+                list.push(copy)
+                if copy.images != nil {
+                    self._linesWithImagesCount += 1
+                    self._imageHistoryRows.insert(source.linesTop + idx)
+                }
+            } else {
+                list.push(BufferLine(cols: cloneCols, fillData: CharData.Null))
+            }
+        }
+        self._lines = list
+        self._lines.makeEmpty = { [unowned self] _ in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
+        setupLinesCallbacks()
     }
         
     public func getCorrectBufferLength (_ rows: Int) -> Int
@@ -395,10 +548,19 @@ public final class Buffer {
         x = 0
         y = 0
 
+        let hadImages = hasAnyImages
+        if hadImages {
+            stateOwner?.retireForOffLockRelease(_lines)
+        }
         _lines = CircularBufferLineList (maxLength: getCorrectBufferLength(rows))
         _lines.makeEmpty = { [unowned self] line in getBlankLine(attribute: CharData.defaultAttr, isWrapped: false) }
         setupLinesCallbacks()
         _linesWithImagesCount = 0
+        _imageHistoryRows.removeAll(keepingCapacity: false)
+        _imageRowIndexValid = true
+        if hadImages {
+            stateOwner?.imagesDidMutatePlacements()
+        }
         semanticTracker.reset()
         lastBufferStorage = (0, 0, 0, 0)
         scrollTop = 0
@@ -520,6 +682,9 @@ public final class Buffer {
                 // Trim from the top of the buffer and adjust ybase and ydisp.
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
+                    if hasAnyImages {
+                        retireImagesInRange(0..<amountToTrim)
+                    }
                     lines.trimStart(count: amountToTrim)
                     if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
@@ -567,6 +732,7 @@ public final class Buffer {
             x = min(max(0, rawCursorX), newCols - 1)
         }
         
+        #if DEBUG
         // DEBUG: Post-condition
         if lines.count > 0 {
             for i in 0..<lines.count {
@@ -577,6 +743,7 @@ public final class Buffer {
                 }
             }
         }
+        #endif
         lastBufferStorage = (0, 0, 0, 0)
         rows = newRows
         cols = newCols
@@ -598,6 +765,9 @@ public final class Buffer {
                 // Decrease buffer size - need to trim and adjust
                 let amountToTrim = lines.count - newMaxLength
                 if amountToTrim > 0 {
+                    if hasAnyImages {
+                        retireImagesInRange(0..<amountToTrim)
+                    }
                     lines.trimStart(count: amountToTrim)
                     if hasScrollback || stateOwner != nil {
                         linesTop += amountToTrim
@@ -872,8 +1042,17 @@ public final class Buffer {
 
             let keptCount = wrappedLines.count - countToRemove
             if keptCount > 0 {
-                for r in 1..<keptCount {
-                    wrappedLines [r].isWrapped = true
+                let paraID = wrappedLines[0].logicalLineID
+                var accOffset = 0
+                for r in 0..<keptCount {
+                    if r > 0 {
+                        wrappedLines[r].isWrapped = true
+                    }
+                    wrappedLines[r].logicalLineID = paraID
+                    wrappedLines[r].logicalCellOffset = accOffset
+                    if r < keptCount - 1 {
+                        accOffset += getWrappedLineTrimmedLength(wrappedLines, r, newCols)
+                    }
                 }
             }
             if hasSemanticMarkers {
@@ -1221,11 +1400,16 @@ public final class Buffer {
 
             // Clear remaining cells beyond destLineLengths[i] on all rows of this paragraph
             let clearEnd = max(oldCols, newCols)
+            let paraID = wrappedLines[0].logicalLineID
+            var accOffset = 0
             for i in 0..<wrappedLines.count {
                 if i > 0 {
                     wrappedLines [i].isWrapped = true
                 }
+                wrappedLines [i].logicalLineID = paraID
+                wrappedLines [i].logicalCellOffset = accOffset
                 let targetLen = i < destLineLengths.count ? destLineLengths [i] : 0
+                accOffset += targetLen
                 if targetLen < clearEnd {
                     wrappedLines [i].replaceCells (start: targetLen, end: clearEnd, fillData: CharData.Null)
                 }
@@ -1389,7 +1573,9 @@ public final class Buffer {
         } else {
             reflowNarrower (cols, rows, newCols, newRows, rawCursorX: rawCursorX, wasAtBottom: wasAtBottom)
         }
-        recalculateLinesWithImagesCount()
+        if hasAnyImages {
+            recalculateLinesWithImagesCount()
+        }
         semanticTracker.invalidateCache()
     }
     
@@ -1442,8 +1628,12 @@ public final class Buffer {
                 if _y >= _scrollBottom {
                     scroll(true)
                 } else {
+                    let prevLine = _lines[_y + _yBase]
                     _y += 1
-                    _lines[_y + _yBase].isWrapped = true
+                    let curLine = _lines[_y + _yBase]
+                    curLine.isWrapped = true
+                    curLine.logicalLineID = prevLine.logicalLineID
+                    curLine.logicalCellOffset = prevLine.logicalCellOffset + prevLine.getTrimmedLength()
                 }
             }
             let available = right - _x + 1
@@ -1493,8 +1683,12 @@ public final class Buffer {
                 } else {
                     // The line already exists (eg. the initial viewport), mark it as a
                     // wrapped line
+                    let prevLine = _lines[_y + _yBase]
                     _y += 1
-                    _lines [_y + _yBase].isWrapped = true
+                    let curLine = _lines [_y + _yBase]
+                    curLine.isWrapped = true
+                    curLine.logicalLineID = prevLine.logicalLineID
+                    curLine.logicalCellOffset = prevLine.logicalCellOffset + prevLine.getTrimmedLength()
                 }
                 // row changed, get it again
             } else {

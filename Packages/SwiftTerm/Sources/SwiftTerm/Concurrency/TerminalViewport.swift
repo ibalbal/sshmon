@@ -32,7 +32,8 @@ public typealias TerminalHighlightRange = TerminalSelectionRange
 struct TerminalViewport {
     struct Overlay {
         var selection: TerminalSelectionRange?
-        var highlights = TerminalHighlightIndex([])
+        var highlights = TerminalHighlightIndex([], version: 0)
+        var currentHighlight: TerminalHighlightRange?
         var origin = 0
     }
 
@@ -71,6 +72,18 @@ extension Terminal {
         let overlay = activeOverlay
         return overlay.highlights.matches(rows, trimmed: buffer.linesTop - overlay.origin)
     }
+
+    func viewportCurrentHighlight(intersecting rows: Range<Int>) -> TerminalHighlightRange? {
+        stateOwner?.requireLock()
+        guard !rows.isEmpty,
+              let translated = activeOverlay.currentHighlight?.offset(by: -buffer.linesTop) else {
+            return nil
+        }
+        guard translated.startRow < rows.upperBound && translated.endRow >= rows.lowerBound else {
+            return nil
+        }
+        return translated
+    }
 }
 
 private extension TerminalSelectionRange {
@@ -88,11 +101,15 @@ private extension TerminalSelectionRange {
 /// Balanced interval index built by the search producer outside the lock.
 /// Each midpoint stores the maximum end row of its subtree, allowing a
 /// viewport query to skip entire groups of offscreen, even overlapping, hits.
-struct TerminalHighlightIndex {
+struct TerminalHighlightIndex: Sendable {
+    let version: UInt64
     private let sorted: [TerminalHighlightRange]
     private let maxEnd: [Int]
 
-    init(_ ranges: [TerminalHighlightRange]) {
+    var isEmpty: Bool { sorted.isEmpty }
+
+    init(_ ranges: [TerminalHighlightRange], version: UInt64 = 0) {
+        self.version = version
         let sorted = ranges.filter { $0.startRow >= 0 && $0.endRow >= $0.startRow }
             .sorted { ($0.startRow, $0.startCol) < ($1.startRow, $1.startCol) }
         var maxima = Array(repeating: -1, count: sorted.count)
@@ -139,11 +156,24 @@ extension TerminalStateGuard {
     /// is one full screen. The alternate screen has no scrollback.
     @MainActor @discardableResult
     public func scroll(_ request: TerminalScrollRequest) -> TerminalScrollState {
-        withViewportLock { terminal in
-            guard !terminal.isCurrentBufferAlternate else { return terminal.scrollState }
+        scroll(request, onLock: {}, onUnlock: {})
+    }
+
+    /// Benchmark/diagnostic overload separating lock wait (`onLock`), lock hold (`onUnlock`), and post-lock work.
+    @MainActor @discardableResult
+    func scroll(
+        _ request: TerminalScrollRequest,
+        onLock: () -> Void,
+        onUnlock: () -> Void
+    ) -> TerminalScrollState {
+        withViewportMutation(onLock: onLock, onUnlock: onUnlock) { terminal in
+            guard !terminal.isCurrentBufferAlternate else {
+                return (terminal.scrollState, false)
+            }
             let buffer = terminal.buffer
             let top = buffer.yDisp
             let bottom = buffer.yBase
+            let wasUserScrolling = terminal.userScrolling
             func move(_ count: Int, unit: Int) -> Int {
                 let product = count.multipliedReportingOverflow(by: unit)
                 if product.overflow { return count < 0 ? 0 : bottom }
@@ -156,9 +186,13 @@ extension TerminalStateGuard {
             case .toLine(let line): target = min(bottom, max(0, line))
             case .toBottom: target = bottom
             }
-            buffer.yDisp = target
-            terminal.userScrolling = target < bottom
-            return terminal.scrollState
+            let nextUserScrolling = target < bottom
+            let changed = (target != top) || (nextUserScrolling != wasUserScrolling)
+            if changed {
+                buffer.yDisp = target
+                terminal.userScrolling = nextUserScrolling
+            }
+            return (terminal.scrollState, changed)
         }
     }
 
@@ -166,27 +200,280 @@ extension TerminalStateGuard {
     /// Selection endpoints are ordered here so reverse drags work as well.
     @MainActor
     public func setSelection(_ range: TerminalSelectionRange?) {
-        withViewportLock { terminal in
-            terminal.activeOverlay.selection = range.flatMap {
+        withViewportMutation { terminal in
+            let nextSelection = range.flatMap { r -> TerminalSelectionRange? in
                 let last = terminal.buffer.lines.count - 1
                 guard last >= 0 else { return nil }
-                let a = (max(0, min(last, $0.startRow)), max(0, min(terminal.cols, $0.startCol)))
-                let b = (max(0, min(last, $0.endRow)), max(0, min(terminal.cols, $0.endCol)))
+                let a = (max(0, min(last, r.startRow)), max(0, min(terminal.cols, r.startCol)))
+                let b = (max(0, min(last, r.endRow)), max(0, min(terminal.cols, r.endCol)))
                 let (start, end) = a <= b ? (a, b) : (b, a)
-                return TerminalSelectionRange(startRow: start.0, startCol: start.1,
-                                              endRow: end.0, endCol: end.1)
-                    .offset(by: terminal.buffer.linesTop)
+                return TerminalSelectionRange(
+                    startRow: start.0, startCol: start.1,
+                    endRow: end.0, endCol: end.1
+                ).offset(by: terminal.buffer.linesTop)
             }
+            let changed = terminal.activeOverlay.selection != nextSelection
+            if changed {
+                terminal.activeOverlay.selection = nextSelection
+            }
+            return ((), changed)
+        }
+    }
+
+    /// Applies a history-anchored selection from a `TerminalPresentedSnapshot`, validating BOTH
+    /// endpoints' `bufferGeneration`, trim status, and reflow mapping independently.
+    ///
+    /// Guarantees (S2):
+    /// - NEVER overwrites or ignores the original mouse-down anchor's `bufferGeneration`.
+    /// - NEVER clamps a trimmed anchor or endpoint to row 0 and returns `.applied` — if either
+    ///   endpoint (including the original mouse-down anchor) was trimmed, explicitly returns `.rejectedTrimmed`.
+    /// - Across width reflow, deterministically maps logical-line + cell-offset anchors or rejects
+    ///   explicitly when stale/unmappable.
+    @discardableResult
+    public func applyAnchoredSelection(
+        _ request: TerminalAnchoredSelectionRequest
+    ) -> TerminalAnchoredSelectionOutcome {
+        withViewportMutation { terminal in
+            guard request.bufferGeneration == terminal.bufferGeneration,
+                  request.endBufferGeneration == terminal.bufferGeneration else {
+                return (.rejectedBufferChanged, false)
+            }
+            let lastRow = terminal.buffer.lines.count - 1
+            guard lastRow >= 0 else {
+                return (.rejectedTrimmed, false)
+            }
+            let linesTop = terminal.buffer.linesTop
+            let currentReflowGen = terminal.reflowGeneration
+
+            func resolveHistoryRow(_ historyRow: Int, trimBaseline: Int) -> TerminalAnchoredSelectionReflowMapper.EndpointLookup {
+                guard linesTop >= trimBaseline else {
+                    return .rejectedBufferChanged
+                }
+                let diff = historyRow.subtractingReportingOverflow(linesTop)
+                guard !diff.overflow else {
+                    return .rejectedTrimmed
+                }
+                let row = diff.partialValue
+                guard row >= 0 && row <= lastRow else {
+                    return .rejectedTrimmed
+                }
+                return .mapped(row: row, col: 0)
+            }
+
+            let applied: TerminalSelectionRange
+            if request.startReflowGeneration == currentReflowGen
+                && request.endReflowGeneration == currentReflowGen {
+                // Validate start, end, AND original mouse-down anchor independently without clamping.
+                switch resolveHistoryRow(request.anchorHistoryRow, trimBaseline: request.historyTrimBaseline) {
+                case .mapped:
+                    break
+                case .rejectedTrimmed:
+                    return (.rejectedTrimmed, false)
+                case .rejectedBufferChanged:
+                    return (.rejectedBufferChanged, false)
+                }
+
+                let startMappedRow: Int
+                switch resolveHistoryRow(request.startHistoryRow, trimBaseline: request.historyTrimBaseline) {
+                case .mapped(let r, _): startMappedRow = r
+                case .rejectedTrimmed: return (.rejectedTrimmed, false)
+                case .rejectedBufferChanged: return (.rejectedBufferChanged, false)
+                }
+
+                let endMappedRow: Int
+                switch resolveHistoryRow(request.endHistoryRow, trimBaseline: request.endHistoryTrimBaseline) {
+                case .mapped(let r, _): endMappedRow = r
+                case .rejectedTrimmed: return (.rejectedTrimmed, false)
+                case .rejectedBufferChanged: return (.rejectedBufferChanged, false)
+                }
+
+                let a = (startMappedRow, max(0, min(terminal.cols, request.startCol)))
+                let b = (endMappedRow, max(0, min(terminal.cols, request.endCol)))
+                let (first, second) = a <= b ? (a, b) : (b, a)
+                applied = TerminalSelectionRange(
+                    startRow: first.0,
+                    startCol: first.1,
+                    endRow: second.0,
+                    endCol: second.1
+                )
+            } else if request.startReflowGeneration == request.endReflowGeneration {
+                // Both endpoints came from the same pre-reflow generation; start is inclusive, end is exclusive.
+                let startRes = TerminalAnchoredSelectionReflowMapper.mapLogicalAnchorLocked(
+                    logicalLineID: request.startLogicalLineID,
+                    logicalCellOffset: request.startLogicalCellOffset,
+                    isExclusiveEnd: false,
+                    terminal: terminal
+                )
+                let endRes = TerminalAnchoredSelectionReflowMapper.mapLogicalAnchorLocked(
+                    logicalLineID: request.endLogicalLineID,
+                    logicalCellOffset: request.endLogicalCellOffset,
+                    isExclusiveEnd: true,
+                    terminal: terminal
+                )
+                switch (startRes, endRes) {
+                case (.mapped(let sr, let sc), .mapped(let er, let ec)):
+                    let a = (sr, sc)
+                    let b = (er, ec)
+                    let (first, second) = a <= b ? (a, b) : (b, a)
+                    applied = TerminalSelectionRange(
+                        startRow: first.0, startCol: first.1,
+                        endRow: second.0, endCol: second.1
+                    )
+                case (.rejectedTrimmed, _), (_, .rejectedTrimmed):
+                    return (.rejectedTrimmed, false)
+                default:
+                    return (.rejectedBufferChanged, false)
+                }
+            } else {
+                // Cross-reflow drag: anchor and extent were captured on different reflow generations.
+                enum CrossReflowEndpoint {
+                    case mapped(start: (Int, Int), end: (Int, Int))
+                    case rejected(TerminalAnchoredSelectionOutcome)
+                }
+                func mapEndpoint(
+                    reflowGen: UInt64,
+                    historyRow: Int,
+                    col: Int,
+                    span: Int,
+                    trimBaseline: Int,
+                    logicalID: UInt64?,
+                    logicalOffset: Int?
+                ) -> CrossReflowEndpoint {
+                    if reflowGen == currentReflowGen {
+                        switch resolveHistoryRow(historyRow, trimBaseline: trimBaseline) {
+                        case .mapped(let r, _):
+                            let sCol = max(0, min(terminal.cols, col))
+                            let eCol = max(sCol, min(terminal.cols, col + max(1, span)))
+                            return .mapped(start: (r, sCol), end: (r, eCol))
+                        case .rejectedTrimmed:
+                            return .rejected(.rejectedTrimmed)
+                        case .rejectedBufferChanged:
+                            return .rejected(.rejectedBufferChanged)
+                        }
+                    }
+                    let startLookup = TerminalAnchoredSelectionReflowMapper.mapLogicalAnchorLocked(
+                        logicalLineID: logicalID,
+                        logicalCellOffset: logicalOffset,
+                        isExclusiveEnd: false,
+                        terminal: terminal
+                    )
+                    let endLookup = TerminalAnchoredSelectionReflowMapper.mapLogicalAnchorLocked(
+                        logicalLineID: logicalID,
+                        logicalCellOffset: logicalOffset.map { $0 + max(1, span) },
+                        isExclusiveEnd: true,
+                        terminal: terminal
+                    )
+                    switch (startLookup, endLookup) {
+                    case (.mapped(let sr, let sc), .mapped(let er, let ec)):
+                        return .mapped(start: (sr, sc), end: (er, ec))
+                    case (.rejectedTrimmed, _), (_, .rejectedTrimmed):
+                        return .rejected(.rejectedTrimmed)
+                    default:
+                        return .rejected(.rejectedBufferChanged)
+                    }
+                }
+
+                let anchorResult = mapEndpoint(
+                    reflowGen: request.startReflowGeneration,
+                    historyRow: request.startHistoryRow,
+                    col: request.startCol,
+                    span: request.startColumnSpan,
+                    trimBaseline: request.historyTrimBaseline,
+                    logicalID: request.startLogicalLineID,
+                    logicalOffset: request.startLogicalCellOffset
+                )
+                let extentResult = mapEndpoint(
+                    reflowGen: request.endReflowGeneration,
+                    historyRow: request.endHistoryRow,
+                    col: request.endCol,
+                    span: request.endColumnSpan,
+                    trimBaseline: request.endHistoryTrimBaseline,
+                    logicalID: request.endLogicalLineID,
+                    logicalOffset: request.endLogicalCellOffset
+                )
+                switch (anchorResult, extentResult) {
+                case (.mapped(let aStart, let aEnd), .mapped(let bStart, let bEnd)):
+                    if aStart <= bStart {
+                        applied = TerminalSelectionRange(
+                            startRow: aStart.0, startCol: aStart.1,
+                            endRow: bEnd.0, endCol: bEnd.1
+                        )
+                    } else {
+                        applied = TerminalSelectionRange(
+                            startRow: bStart.0, startCol: bStart.1,
+                            endRow: aEnd.0, endCol: aEnd.1
+                        )
+                    }
+                case (.rejected(.rejectedTrimmed), _), (_, .rejected(.rejectedTrimmed)):
+                    return (.rejectedTrimmed, false)
+                case (.rejected(let err), _):
+                    return (err, false)
+                case (_, .rejected(let err)):
+                    return (err, false)
+                }
+            }
+
+            let stored = applied.offset(by: linesTop)
+            let changed = terminal.activeOverlay.selection != stored
+            if changed {
+                terminal.activeOverlay.selection = stored
+            }
+            return (.applied(applied), changed)
         }
     }
 
     /// Called by the parser's search producer between slices. Sort and index
-    /// the hits off-lock; publication only swaps two arrays and the row origin.
-    public func setSearchHighlights(_ ranges: [TerminalHighlightRange]) {
-        var prepared = TerminalHighlightIndex(ranges)
-        withViewportLock { terminal in
-            swap(&terminal.activeOverlay.highlights, &prepared)
-            terminal.activeOverlay.origin = terminal.buffer.linesTop
+    /// the hits off-lock; publication swaps the index and optional current hit.
+    /// Switching `current` with unchanged `ranges` reuses the existing `TerminalHighlightIndex`.
+    public func setSearchHighlights(
+        _ ranges: [TerminalHighlightRange],
+        current: TerminalHighlightRange? = nil
+    ) {
+        let resolved = resolveSearchHighlightIndex(ranges)
+        var prepared = resolved.index
+        withViewportMutation { terminal in
+            let currentOrigin = terminal.buffer.linesTop
+            let existing = terminal.activeOverlay.highlights
+            let highlightsUnchanged: Bool
+            if resolved.reused && existing.version == prepared.version {
+                highlightsUnchanged = existing.isEmpty || terminal.activeOverlay.origin == currentOrigin
+            } else if existing.isEmpty && prepared.isEmpty {
+                highlightsUnchanged = true
+            } else {
+                highlightsUnchanged = false
+            }
+
+            let nextCurrent = current.flatMap { r -> TerminalHighlightRange? in
+                guard r.startRow >= 0, r.endRow >= r.startRow else { return nil }
+                return r.offset(by: currentOrigin)
+            }
+            let currentChanged = terminal.activeOverlay.currentHighlight != nextCurrent
+
+            if !highlightsUnchanged {
+                swap(&terminal.activeOverlay.highlights, &prepared)
+                terminal.activeOverlay.origin = currentOrigin
+            }
+            if currentChanged {
+                terminal.activeOverlay.currentHighlight = nextCurrent
+            }
+            return ((), !highlightsUnchanged || currentChanged)
+        }
+        // Any replaced index swapped into `prepared` deallocates here, outside the lock.
+        withExtendedLifetime(prepared) {}
+    }
+
+    /// Updates ONLY the active/current search match without rebuilding `TerminalHighlightIndex`.
+    public func setCurrentSearchHighlight(_ current: TerminalHighlightRange?) {
+        withViewportMutation { terminal in
+            let nextCurrent = current.flatMap { r -> TerminalHighlightRange? in
+                guard r.startRow >= 0, r.endRow >= r.startRow else { return nil }
+                return r.offset(by: terminal.buffer.linesTop)
+            }
+            let changed = terminal.activeOverlay.currentHighlight != nextCurrent
+            if changed {
+                terminal.activeOverlay.currentHighlight = nextCurrent
+            }
+            return ((), changed)
         }
     }
 }
