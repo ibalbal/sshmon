@@ -1,0 +1,2 @@
+你是 Codex，**只读审查，不改任何文件**，中文回答。限定范围复审 **P2-02b-1b-ii 收尾 1**（worktree `/Users/y/data/ios/sshmon-wt/p2-02b1b-ii`，未提交改动）。依据：你的复审 `docs/refactor/dispatch/P2-02b1b-ii-r1review-codex.last.md` 第三节 P0-1..3、P1-1..4 与第七节非阻断 2、4；收尾卡 `dispatch/P2-02b1b-ii-c1-agy.md`；worktree 内 `docs/refactor/cards/P2-02.result.md`「2b-1b-ii 收尾 1」（含 Q3 质询）与证据 `phase-2-evidence/p2-02b1b-ii-c1-*`。
+只看本轮差异：逐条「闭合 / 未闭合（文件:行 + 场景）」；修复前失败日志是否真实；是否引入新阻断；评估 Q3 质询并给出建议裁定。裁定 **PASS（可合入）** 或 **REJECT**（仅列阻断）；非阻断单列（会进 BACKLOG）。
