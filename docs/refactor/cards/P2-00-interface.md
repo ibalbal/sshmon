@@ -903,3 +903,9 @@ Go 与 Swift 的契约测试读同一批文件（做法同 P1-00 §5）。WIRE.m
 ### 2b-1b-i 质询裁定（Claude 2026-12-14）
 - **Q1 写入代次校验（解冻 Connection 的唯一一处）**：`TerminalPTYTransport.write(_:)` 与 `writeImmediately(_:forSessionID:)` 改为携带调用方准入时的可写代次：`write(_ data: Data, expectedGeneration: UInt64?)`、`writeImmediately(_ data: Data, forSessionID: String, expectedGeneration: UInt64?) throws -> Bool`（旧签名删除，不并存）。`AirTTYTerminalAttachment` 原样传给 `AirTTYPTYActivity.write(…, forGeneration:)`；代次不符（含换 handle 后）→ 不写、交付一次 `.input(.discarded(bytes:))`，`writeImmediately` 返回 `false`。`nil` 仅用于尚未附着过的首写。Core 在准入时取 `inputGate` 的已交付可写代次填入。**实施时机**：P2-09 合入后（两者都改 `AirTTYTerminalAttachment.swift`），作为 2b-1b-i 收尾小卡，在 2b-2 接入平台之前完成。
 - **Q2 选区锚点与软折行**：批准在 `Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard+Session.swift` 增加**只读**访问，供 `readContent` 闭包内使用：每行 `isWrapped`、`logicalLineID`、`logicalCellOffset`，以及 `bufferGeneration`、`reflowGeneration`；另提供按逻辑行拼接、保留硬换行与折行边界有效空格的只读文本读取。不得把内部可变结构整体公开，不改 P2-04 名下文件。与 Q1 同一张收尾小卡实施。
+
+### 用户体验裁定（用户 2026-12-14，P2-05/06 依据；方案见 `dispatch/P2-0506-plan-codex.last.md` 4.2）
+- **A 存档失败**：持续、低干扰显示「最新画面暂未保存 · 上次保存 HH:mm」直到下次成功；不弹窗、不占终端行、不每次重复提示；容量受限同样表达；敏感 / 访客会话的「不存档」是策略，不得显示成失败。需要 Core 暴露节流去重的保存状态（最近成功时间 + 失败类别），由平台接入接口卡补定。
+- **B iOS 恢复入口**：复用现有终端 Tab，分「正在进行」「上次画面」两组；点「上次画面」先进入可阅读、复制、搜索的历史画面，新开 shell 必须明确点「重新连接」；不新增顶级 Tab。
+- **D 关闭标签**：⌘W / 触控关闭**即结束进程（沿用现状）**，关闭前确认；即 `forget(terminating: true)`，宿主拒绝关闭时标签保留并提示原因（§2 关闭被拒规则不变）。已结束会话关闭标签 = `forget(terminating: false)`，无需确认。
+- **E iPad 分屏**：本阶段直接开放 8 个窗格（与 Mac 一致）；iPhone 不超过 2 个。窄窗口、外接键盘、Stage Manager 下的多窗格交互仍须先出原型审批，再接线。
