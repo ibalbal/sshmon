@@ -85,3 +85,5 @@
 - （P2-09 审查 S8-2，2026-12-14）客户端缓存 hello 后，若本机 netd 控制实例在 hello 与带凭据请求之间被旧版本替换，请求体可能写给不支持 `conn.credentialSplit` 的实例。本机同用户进程、无已发布版本，暂不处理；发布前评估「凭据请求绑定实例标识」。
 - （2b-1b-i 交付记录，2026-12-14）P2-04 测试宿主 `TerminalRenderIntegrationHost.swift:93` 定时器未 `resume()`，偶发 `SIGTRAP`；8 个连接层测试缺 `#if DEBUG`，全包 Release 测试编不过。
 - （2b-1b-ii 定稿，2026-12-14，归 P2-05/06 派发前裁定）存档失败 / 容量受限是否需要持续向用户展示：当前 `saveCheckpoint()` 为 `async Void`、`TerminalSessionState` 无存档失败字段。P2-05/06 设计平台呈现时由 Claude 决定是否补共享反馈接口。
+
+- **P2-09 / B.18-3 账号代次**（2026-12-15）：AuthGrant 的账号代次目前以 connsvc 观察到的 `Caller.UserID` 变化 + netd epoch 推进；同一账号重新登录不推进代次（旧授权不随重新登录撤销）。账号层落地后接入真实账号代次。
