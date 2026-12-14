@@ -94,3 +94,12 @@
 **拆分（待用户确认）**：按「每段可单独合入」切两段，各自一次交付、一次审查：
 - **2b-1b-i 会话核心**：第 1 节（字节路径、屏障、副作用隔离、插件与探测、状态发布、视口与搜索）+ 第 2 节（SwiftTerm 两个接口）+ 上面补定 1–7；验收：第 4 节中与存档无关的项、回放副作用、主线程不阻塞与吞吐、TSan。
 - **2b-1b-ii 存档与冷恢复**：第 3 节 + 补定 8；验收：存档、归属与保留、真实 netd 集成链路。
+
+## 补定修订（Claude 2026-12-14，采纳 Codex 复核 `dispatch/P2-02b1b-readiness2-codex.last.md` 第一节）
+补定 **1、2、3、5、6、7 以该文第一节各条「改正规则」为准**（替代上文对应条），补定 4 不变。要点：
+- 1：`routeChanged` 更新最近有效附着信息的路由；`controlChanged` 存实际角色；`controlDenied(.write/.close)` 各映射一次 `.denied(reason:)`，只有 `.close` 结算未决关闭；补定 1、4、5 覆盖原卡「字段保持默认值」；回放只抑制输出副作用，不抑制控制、拒绝、路由、输入反馈。
+- 2：`streamGap(resumeAt: R)` 在前序解析完后重置 parser 并**立即** `parsedOffset = R`；首次新建附着以 `replayFrom` 为基线；同一 PTY 续接保留偏移；`replacedSession` 建新基线。协议错误终止消费时释放 transport（`detach`），不得 `close()`。
+- 3：每个 `.attached` 按解析顺序生效；可写代次（`attached.shellGeneration`、`.shellReplaced`）与最后已解析真实段的输出代次分开维护；同一 PTY 重附着且可写代次升高也提示一次换 shell；新 PTY 尚无真实输出时输出代次为 `nil`；历史回放代次低于可写代次合法。
+- 5：第 i 段实现 `close()` 的未决状态与裁定；只有 `.ended(exitCode: .some, error: nil)` 确认宿主退出；其他 `.ended` 只结束附着、保留错误；`.controlDenied(.write)` 不清未决关闭；重复关闭合并。`forget` 属第 ii 段。
+- 6：顺序见契约 §2「关闭语义」（已修订）：停新输入与副作用 → `transport.detach()` → 消费至唯一 `.ended` → 解析完 →（第 ii 段：最终存档）→ 返回。`FakeTerminalPTYTransport` 增加可脚本化的分离尾事件与关闭裁定，不得在 `detach()`/`close()` 中直接清空脚本。
+- 7：`reconnectFailed` 产生一次可观察错误反馈，`link`、画面、附着信息、输入计数不变，不结束；不扩展冻结的 `Link` 枚举。
