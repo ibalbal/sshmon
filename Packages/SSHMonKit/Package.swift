@@ -15,6 +15,9 @@ let package = Package(
         .library(name: "SSHMonSSHMac", targets: ["SSHMonSSHMac"]),
         .library(name: "SSHMonTestSupport", targets: ["SSHMonTestSupport"]),
     ],
+    dependencies: [
+        .package(path: "../SwiftTerm"),
+    ],
     targets: [
         .target(name: "SSHMonTestSupport"),
         .target(
@@ -27,12 +30,23 @@ let package = Package(
         ),
         .target(
             name: "SSHMonCore",
-            dependencies: ["SSHMonShared"],
+            dependencies: [
+                "SSHMonShared",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
             resources: [.process("Resources")]
         ),
         .target(
             name: "SSHMonSSHMac",
             dependencies: ["SSHMonCore", "SSHMonShared"]
+        ),
+        .executableTarget(
+            name: "TerminalSessionBench",
+            dependencies: [
+                "SSHMonCore",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ],
+            path: "Benchmarks/TerminalSessionBench"
         ),
         .testTarget(
             name: "SSHMonSharedTests",
@@ -44,7 +58,11 @@ let package = Package(
         ),
         .testTarget(
             name: "SSHMonCoreTests",
-            dependencies: ["SSHMonCore", "SSHMonTestSupport"]
+            dependencies: [
+                "SSHMonCore",
+                "SSHMonTestSupport",
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
+            ]
         ),
         .testTarget(
             name: "SSHMonTestSupportTests",

@@ -149,7 +149,7 @@ swift_package_tests() {
 }
 
 step_swift_sshmonkit() {
-  swift_package_tests swift-sshmonkit "$ROOT/Packages/SSHMonKit" "$ROOT/.build/spm-sshmonkit" --build-system native
+  swift_package_tests swift-sshmonkit "$ROOT/Packages/SSHMonKit" "$ROOT/.build/spm-sshmonkit"
 }
 
 step_swift_swiftterm() {
