@@ -444,7 +444,8 @@ final class AirTTYNetdKillTests: XCTestCase {
     private func terminal(_ server: ServerDefinition, service: ConnectionClient) -> SSHTerminalSession {
         let session = SSHTerminalSession(
             server: server, isDemo: false,
-            useSavedCredentials: { false }, connectionService: service
+            useSavedCredentials: { false }, connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.shellIntegrationAutoInject = false
         session.persistentSessionMode = .off

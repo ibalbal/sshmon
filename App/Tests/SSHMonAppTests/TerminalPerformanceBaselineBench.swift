@@ -232,7 +232,7 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 preset: .custom,
                 customCommand: "env PS1='' /bin/sh"
             )
-            let session = LocalPTYSession(request: req, isDemo: false, isDark: true)
+            let session = LocalPTYSession(request: req, isDemo: false, isDark: true, appearanceStore: makeTestAppearanceStore())
             session.terminal.frame = frame
             session.terminal.changeScrollback(scrollback)
             let started = session.start()
@@ -244,7 +244,8 @@ final class TerminalPerformanceBaselineBench: XCTestCase {
                 server: server,
                 isDemo: false,
                 useSavedCredentials: { false },
-                connectionService: connectionService
+                connectionService: connectionService,
+                appearanceStore: makeTestAppearanceStore()
             )
             session.shellIntegrationAutoInject = false
             session.scrollbackLimit = scrollback

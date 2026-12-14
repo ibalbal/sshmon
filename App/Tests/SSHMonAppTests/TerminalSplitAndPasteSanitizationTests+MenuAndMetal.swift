@@ -22,7 +22,7 @@ extension TerminalSplitAndPasteSanitizationTests {
     func testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "cleanup-host", host: "10.0.0.50", username: "root")
-        let session = SSHTerminalSession(server: server, isDemo: false)
+        let session = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
         let container = session.splitContainer
 
         var createdCompanions: [SSHTerminalSession] = []
@@ -60,18 +60,10 @@ extension TerminalSplitAndPasteSanitizationTests {
     func testResponderChainSelectorsAndContextMenuSplitAndMetalItems() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "menu-selectors", host: "10.0.0.88", username: "ops")
-        let fontSizeKey = "terminal.fontSize.v1"
-        let savedFontSize = UserDefaults.standard.object(forKey: fontSizeKey)
-        defer {
-            if let savedFontSize {
-                UserDefaults.standard.set(savedFontSize, forKey: fontSizeKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: fontSizeKey)
-            }
-        }
         let session = SSHTerminalSession(
             server: server, isDemo: false,
-            connectionService: FakeConnectionService()
+            connectionService: FakeConnectionService(),
+            appearanceStore: makeTestAppearanceStore()
         )
         let terminal = session.terminal
         let clipboard = session.useInMemoryClipboardForTesting()
@@ -139,8 +131,8 @@ extension TerminalSplitAndPasteSanitizationTests {
         XCTAssertEqual(SSHTerminalSession.preferredMetalRendererEnabled(defaults: defaults), defaultExpected)
 
         let server = ServerDefinition(name: "metal-host", host: "10.0.0.99", username: "deploy")
-        let sessionA = SSHTerminalSession(server: server, isDemo: false)
-        let sessionB = SSHTerminalSession(server: server, isDemo: false)
+        let sessionA = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
+        let sessionB = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
         defer {
             sessionA.stop()
             sessionB.stop()
@@ -196,7 +188,7 @@ extension TerminalSplitAndPasteSanitizationTests {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "pane-ui", host: "demo.invalid", username: "deploy")
         let hostState = HostState(server: server, isDemo: true)
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
 
         let paneView = SSHTerminalPane(

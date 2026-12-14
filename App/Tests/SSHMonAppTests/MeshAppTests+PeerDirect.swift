@@ -24,7 +24,8 @@ extension MeshAppTests {
         )
         let session = SSHTerminalSession(
             server: peerServer, isDemo: false,
-            connectionService: service
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         session.shellIntegrationAutoInject = false
         defer { session.stop() }

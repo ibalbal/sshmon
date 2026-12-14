@@ -268,7 +268,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
         )
         let session = SSHTerminalSession(
             server: selfServer, isDemo: false,
-            connectionService: service
+            connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         defer { session.stop() }
 
@@ -289,7 +290,8 @@ final class MeshNodeManagementAppTests: XCTestCase {
         let service = FakeConnectionService(defaultRoute: route)
         let server = ServerDefinition(id: WorkbenchNodeItem.localMacNodeID, name: "This Mac", host: "localhost")
         let session = SSHTerminalSession(
-            server: server, isDemo: false, connectionService: service
+            server: server, isDemo: false, connectionService: service,
+            appearanceStore: makeTestAppearanceStore()
         )
         defer { session.stop() }
 

@@ -199,7 +199,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
     func testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "split-route", host: "demo.invalid", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         primary.useInMemoryClipboardForTesting()
         primary.showPreview()
 
@@ -226,7 +226,7 @@ final class AppleStandardsRemediationTests: XCTestCase {
 
         // 3. Non-demo verification: closed primary never spawns a ghost SSH connection when companion is active.
         let liveServer = ServerDefinition(name: "live-split", host: "10.0.0.77", username: "root")
-        let livePrimary = SSHTerminalSession(server: liveServer, isDemo: false)
+        let livePrimary = SSHTerminalSession(server: liveServer, isDemo: false, appearanceStore: makeTestAppearanceStore())
         livePrimary.useInMemoryClipboardForTesting()
         let liveCompanion = try XCTUnwrap(livePrimary.splitRight())
         defer {

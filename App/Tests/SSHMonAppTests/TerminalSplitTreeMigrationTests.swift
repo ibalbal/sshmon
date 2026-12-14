@@ -32,7 +32,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA1_InitialSingleLeafMatchesPrimaryAndFocused() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a1-host", host: "203.0.113.10", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let container = primary.splitContainer
@@ -55,7 +55,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA2_HorizontalAndVerticalSplitsPreserveReadingOrderAxesAndFocus() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a2-host", host: "203.0.113.11", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         primary.showPreview()
         defer { primary.stop() }
 
@@ -101,7 +101,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA3_AsymmetricNestedGeometricNeighborMatchesSharedTreeWhileNextPrevStayReadingOrder() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a3-host", host: "203.0.113.12", username: "deploy")
-        let paneA = SSHTerminalSession(server: server, isDemo: true)
+        let paneA = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         paneA.showPreview()
         defer { paneA.stop() }
 
@@ -163,7 +163,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA4_EightLeafCapAndInvalidOrDuplicateSplitsCreateZeroOrphanCompanions() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a4-host", host: "203.0.113.13", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         primary.showPreview()
         defer { primary.stop() }
 
@@ -173,7 +173,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         var factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _ in
             factoryCalls += 1
-            return SSHTerminalSession(server: resolvedServer, isDemo: true)
+            return SSHTerminalSession(server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         // Invalid explicit target must be rejected BEFORE calling companion factory.
@@ -186,7 +186,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         var duplicatePrimary: SSHTerminalSession?
         primary.crossServerSessionFactory = { resolvedServer, _ in
             factoryCalls += 1
-            let dup = SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true)
+            let dup = SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicatePrimary = dup
             return dup
         }
@@ -201,7 +201,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         factoryCalls = 0
         primary.crossServerSessionFactory = { resolvedServer, _ in
             factoryCalls += 1
-            return SSHTerminalSession(server: resolvedServer, isDemo: true)
+            return SSHTerminalSession(server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
 
         var created: [SSHTerminalSession] = []
@@ -228,7 +228,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
 
         var duplicateCompanion: SSHTerminalSession?
         primary.crossServerSessionFactory = { resolvedServer, _ in
-            let dup = SSHTerminalSession(id: survivor.id, server: resolvedServer, isDemo: true)
+            let dup = SSHTerminalSession(id: survivor.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
             duplicateCompanion = dup
             return dup
         }
@@ -242,7 +242,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         XCTAssertTrue(container.closePane(primary.id))
         XCTAssertEqual(container.paneCount, 6)
         primary.crossServerSessionFactory = { resolvedServer, _ in
-            SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true)
+            SSHTerminalSession(id: primary.id, server: resolvedServer, isDemo: true, appearanceStore: primary.appearanceStore)
         }
         XCTAssertNil(container.split(axis: .horizontal))
         XCTAssertEqual(container.paneCount, 6)
@@ -254,7 +254,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA5_RatioBoundariesAndSingleDividerReset() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a5-host", host: "203.0.113.14", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let container = primary.splitContainer
@@ -314,7 +314,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA6_SameHostSplitInheritsCurrentlyFocusedPaneWorkingDirectory() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a6-host", host: "203.0.113.15", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         primary.showPreview()
         defer { primary.stop() }
 
@@ -343,7 +343,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         let jump = SSHJumpChannel(name: "bastion-a", host: "203.0.113.2", username: "jump")
         let serverA = ServerDefinition(name: "host-a", host: "203.0.113.16", username: "deploy", jumpChannelID: jump.id)
         let serverB = ServerDefinition(name: "host-b", host: "203.0.113.17", username: "postgres")
-        let primary = SSHTerminalSession(server: serverA, isDemo: true, jumpHost: jump)
+        let primary = SSHTerminalSession(server: serverA, isDemo: true, jumpHost: jump, appearanceStore: makeTestAppearanceStore())
         primary.showPreview()
         defer { primary.stop() }
 
@@ -497,7 +497,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA9_ClosingPrimaryPreservesSurvivingCompanionsWithoutResurrectingPrimary() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a9-host", host: "203.0.113.18", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: false)
+        let primary = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let comp1 = try XCTUnwrap(primary.splitRight())
@@ -534,7 +534,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA10_ClosingNonPrimaryMovesFocusToSiblingEdgeAndOnlyLastPaneClosesTab() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a10-host", host: "203.0.113.19", username: "deploy")
-        let paneA = SSHTerminalSession(server: server, isDemo: true)
+        let paneA = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         paneA.showPreview()
         defer { paneA.stop() }
 
@@ -579,7 +579,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA11_BroadcastInputAndCommandDeliverOncePerTargetWithoutEchoingSource() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a11-host", host: "203.0.113.20", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: false)
+        let primary = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let comp1 = try XCTUnwrap(primary.splitRight())
@@ -625,7 +625,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA12_SinglePaneDisablesBroadcastAndKeepsControlsConsistent() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a12-host", host: "203.0.113.21", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let container = primary.splitContainer
@@ -656,7 +656,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA13_CloseAndStopAllDeallocateCompanionsWithoutDoubleStop() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a13-host", host: "203.0.113.22", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: false)
+        let primary = SSHTerminalSession(server: server, isDemo: false, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         var comp1StopCalls = 0
@@ -703,7 +703,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
     func testA14_SplitTreeCodableRoundTripAndInvalidLayoutRejection() throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "a14-host", host: "203.0.113.23", username: "deploy")
-        let primary = SSHTerminalSession(server: server, isDemo: true)
+        let primary = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         defer { primary.stop() }
 
         let container = primary.splitContainer
@@ -800,7 +800,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         // 2. Real SSHTerminalPane + TerminalSplitTreeView under tiny window sizes (0x0 and 10x10)
         let server = ServerDefinition(name: "a15-host", host: "203.0.113.24", username: "deploy")
         let hostState = HostState(server: server, isDemo: true)
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.metalDeviceAvailableOverrideForTesting = false
         session.setMetalRendererEnabled(false)
         session.showPreview()
@@ -869,7 +869,8 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
             isDemo: false,
             jumpHost: jump,
             useSavedCredentials: credProvider,
-            connectionService: fakeService
+            connectionService: fakeService,
+            appearanceStore: makeTestAppearanceStore()
         )
         defer { primary.stop() }
 
@@ -935,7 +936,7 @@ final class TerminalSplitTreeMigrationTests: XCTestCase {
         let size = CGSize(width: 1200, height: 760)
 
         func makeSession() -> SSHTerminalSession {
-            let s = SSHTerminalSession(server: serverA, isDemo: true)
+            let s = SSHTerminalSession(server: serverA, isDemo: true, appearanceStore: makeTestAppearanceStore())
             s.metalDeviceAvailableOverrideForTesting = false
             s.setMetalRendererEnabled(false)
             s.showPreview()

@@ -63,7 +63,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
 
         // 3. End-to-end session conversation title lifecycle without official OSC title (custom API relay scenario)
         let server = ServerDefinition(name: "dev-mac", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
 
@@ -104,7 +104,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     func testOfficialOSCTitleLocksConversationAndClearResetsForNewTopic() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "ai-node", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://ai-node/Users/deploy/projects/sshmon")
 
@@ -145,14 +145,14 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
         _ = NSApplication.shared
 
         let directSSHServer = ServerDefinition(name: "prod-ssh", host: "10.0.1.8", username: "ubuntu")
-        let sshSession = SSHTerminalSession(server: directSSHServer, isDemo: true)
+        let sshSession = SSHTerminalSession(server: directSSHServer, isDemo: true, appearanceStore: makeTestAppearanceStore())
         sshSession.showPreview()
         XCTAssertNil(sshSession.connectionRoute)
         XCTAssertNil(sshSession.latencyMilliseconds)
         let meshServer = ServerDefinition(
             name: "office-mac", host: "peer.local", peerNodeID: "node-office-01", isPeerSelfHost: true
         )
-        let meshSession = SSHTerminalSession(server: meshServer, isDemo: false)
+        let meshSession = SSHTerminalSession(server: meshServer, isDemo: false, appearanceStore: makeTestAppearanceStore())
         meshSession.status = .connecting
         XCTAssertEqual(meshSession.routeSource.summary(languageCode: "zh"), "等待路由")
         meshSession.applyConnectionSnapshot(.init(
@@ -185,7 +185,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
     func testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles() {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "dev-mac", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.showPreview()
         session.hostCurrentDirectoryUpdate(source: session.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
 
@@ -244,7 +244,7 @@ final class SSHTerminalConversationAndStatusBarTests: XCTestCase {
         )
 
         // 5. Alternate-screen AI CLI (OpenCode / Codex / tmux): `OC | ` stripped, explicit title protected from generic overwrites
-        let altSession = SSHTerminalSession(server: server, isDemo: true)
+        let altSession = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         altSession.showPreview()
         altSession.hostCurrentDirectoryUpdate(source: altSession.terminal, directory: "file://dev-mac/Users/deploy/data/ios/sshmon")
         altSession.recordSubmittedCommandLine("deploy@dev-mac:~/data/ios/sshmon % opencode")

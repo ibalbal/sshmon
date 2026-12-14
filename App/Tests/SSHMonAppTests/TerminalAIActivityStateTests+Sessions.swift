@@ -16,7 +16,7 @@ extension TerminalAIActivityStateTests {
     func testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "ai-e2e", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         session.refreshDimensions()
         session.isPresented = false
@@ -154,7 +154,7 @@ extension TerminalAIActivityStateTests {
     func testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "claude-gemini-e2e", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         session.refreshDimensions()
         session.isPresented = false
@@ -265,7 +265,7 @@ extension TerminalAIActivityStateTests {
     func testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState() async throws {
         _ = NSApplication.shared
         let server = ServerDefinition(name: "echo-edge", host: "demo.invalid", username: "deploy")
-        let session = SSHTerminalSession(server: server, isDemo: true)
+        let session = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         session.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         session.refreshDimensions()
         session.showPreview()
@@ -339,7 +339,7 @@ extension TerminalAIActivityStateTests {
         let server = ServerDefinition(name: "alt-ctrl-c", host: "demo.invalid", username: "deploy")
 
         // 1. Alt-screen AI CLI (`opencode`): Ctrl+C must cancel busy/progress leases and drop to `.interactiveIdle`.
-        let aiAlt = SSHTerminalSession(server: server, isDemo: true)
+        let aiAlt = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         aiAlt.terminal.frame = NSRect(x: 0, y: 0, width: 760, height: 420)
         aiAlt.refreshDimensions()
         aiAlt.showPreview()
@@ -360,7 +360,7 @@ extension TerminalAIActivityStateTests {
         XCTAssertEqual(aiAlt.tabActivityState, .interactiveIdle)
 
         // 2. Plain alt-screen TUI (`vim`): Ctrl+C must leave `.interactiveTUI` untouched.
-        let vimAlt = SSHTerminalSession(server: server, isDemo: true)
+        let vimAlt = SSHTerminalSession(server: server, isDemo: true, appearanceStore: makeTestAppearanceStore())
         vimAlt.showPreview()
         vimAlt.recordSubmittedCommandLine("deploy@alt-ctrl-c:~/repo$ vim main.swift")
         vimAlt.terminal.receiveInProcessOutput(Array("\u{1b}[?1049h\u{1b}[2J\u{1b}[H~".utf8))
