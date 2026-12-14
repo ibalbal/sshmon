@@ -857,3 +857,9 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
 5. **用户可见口径**：同一账号、同一客户端授权实例、同一主机认证身份，在有效 SSH 传输存活期间，终端 / 文件 / 监控 / 转发共享认证（第五节表格为验收依据）。
 6. **携带 `authHandle` 的请求禁止同时携带 `credentials`**。
 7. B.10 的实例证明与本节证明由同一进程内随机根密钥按用途派生，证明之间不得互相替代。
+
+#### B.18 P2-09-R1 质询裁定（Claude 2026-12-15，依据 worktree `p2-09-r1-redo-questions.md`）
+1. **跳板前缀复用（Q1）**：新认证允许借用**同一客户端实例**、身份**完全相等**的已认证跳板前缀（逐跳 AuthIdentity 全等），仅作转运，不授予该跳 shell / 业务权限；目标端点仍须新认证。目的：带 OTP 的跳板不重复询问（用户「每主机只认证一次」）。
+2. **monitor 被卸载到对端 netd（Q2）**：客户端无法预知；携带 Offer 的请求若规划为 peer 路由，netd 不报 400，而是将该 Offer 立即作废（Void，不激活任何授权）并继续按 peer 语义执行。
+3. **账号代次（Q3）**：本阶段以 connsvc 观察到的 `Caller.UserID` 变化 + netd 进程 epoch 推进；同账号重新登录不推进记入 BACKLOG（账号层落地后接入真实代次）。
+4. **configVersion 变化（Q4）**：客户端在配置快照变化后必须对旧 Handle 显式 `POST /v1/conn/auth/revoke`；netd 对 configVersion 不匹配的借用一律 `authRequired`（不借用、不拨号）。
