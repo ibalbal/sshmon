@@ -87,3 +87,4 @@
 - （2b-1b-ii 定稿，2026-12-14，归 P2-05/06 派发前裁定）存档失败 / 容量受限是否需要持续向用户展示：当前 `saveCheckpoint()` 为 `async Void`、`TerminalSessionState` 无存档失败字段。P2-05/06 设计平台呈现时由 Claude 决定是否补共享反馈接口。
 
 - **P2-09 / B.18-3 账号代次**（2026-12-15）：AuthGrant 的账号代次目前以 connsvc 观察到的 `Caller.UserID` 变化 + netd epoch 推进；同一账号重新登录不推进代次（旧授权不随重新登录撤销）。账号层落地后接入真实账号代次。
+- **P2-09 / B.19-3 iOS accountScope**（2026-12-15）：iOS `accountScope` 恒为 "local"，账号层落地后接入（与 B.18-3 同批）。

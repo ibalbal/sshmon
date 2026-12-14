@@ -863,3 +863,10 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
 2. **monitor 被卸载到对端 netd（Q2）**：客户端无法预知；携带 Offer 的请求若规划为 peer 路由，netd 不报 400，而是将该 Offer 立即作废（Void，不激活任何授权）并继续按 peer 语义执行。
 3. **账号代次（Q3）**：本阶段以 connsvc 观察到的 `Caller.UserID` 变化 + netd 进程 epoch 推进；同账号重新登录不推进记入 BACKLOG（账号层落地后接入真实代次）。
 4. **configVersion 变化（Q4）**：客户端在配置快照变化后必须对旧 Handle 显式 `POST /v1/conn/auth/revoke`；netd 对 configVersion 不匹配的借用一律 `authRequired`（不借用、不拨号）。
+
+#### B.19 P2-09-R2 质询裁定（Claude 2026-12-15，依据 worktree `p2-09-r2-redo-questions.md`）
+1. **授权激活由服务端显式告知（R2-Q1、Q2）**：不再由客户端按首帧 `engine` 推断。流首帧 / 相关响应增加 `authGrant` 字段：`"active"`（Offer 已激活为可借用授权）、`"void"`（已作废：peer 路由、OpenSSH 不可证明身份等）、缺省 = 未携带 Offer。客户端只在 `"active"` 时保存 Handle。字段、golden 与两端实现归 **R3**（与 OpenSSH 受管 master 一并）；R3 合入前客户端维持当前保守行为（判错只会多认证一次，不越权）。
+2. **macOS 凭据修订（R2-Q3）**：macOS 配置与钥匙串同样采用不可变修订记录与提交流程（同 B.16），归 **R4**（跨平台总验收前完成）。
+3. **accountScope（R2-Q4）**：与 B.18-3 同列 BACKLOG，账号层落地后接入。
+4. **非认证字段（R2-Q5）**：仅修改显示名等不进入 AuthIdentity 的字段，不触发 revoke——确认。
+5. **卡外文件（R2-Q6）**：为迁移全部调用方所改的 JumpChannelsView、NetdKill/Bench/Scenario 夹具、P209Closure1AppTests、ConnectionController 注入点——接受。
