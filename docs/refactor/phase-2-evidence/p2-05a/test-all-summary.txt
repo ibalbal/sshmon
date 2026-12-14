@@ -1,0 +1,117 @@
+# AirTTY test-all summary
+运行目录: /Users/y/data/ios/sshmon-wt/p2-05a/.build/test-all/20261214-115318-13556
+命令: ./scripts/test-all.sh
+开始: 2026-12-14 11:53:18    结束: 2026-12-14 11:58:17    总耗时: 4m59s
+选择: 全量（默认）
+轨道: direct — Official Website Direct Developer ID (Default, SSHMON_MAS_BUILD=NO)
+构建配置: macOS: Debug, SSHMON_MAS_BUILD=NO, CODE_SIGNING_ALLOWED=NO, ONLY_ACTIVE_ARCH=YES, destination platform=macOS; iOS: Debug, generic/platform=iOS Simulator; Go: GOFLAGS=-mod=readonly, race packages ./ptyhost/... ./connsvc/... ./netd/... ./conn/... ./sshcore/...
+工具链: go version go1.24.3 darwin/arm64; Xcode 27.2 Build version 27B52 ; swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+结论: PASS
+标记: 无
+退出码: 0
+
+## 源码状态（范围: 仓库全部路径，排除 docs/ 与 *.md；另记被忽略的构建输入）
+[开始] HEAD d1f7b29ec9ef153c428290ecdaf0afbc5e2f7186
+[开始] git status --short（源码范围）12 项，sha256 39fa92138b687dfa40a1f39c3a89bcd6f2325a9df632af3a4e787ee39932428d
+[开始]    M App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests+MenuAndMetal.swift
+[开始]    M App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests.swift
+[开始]    M App/Tests/SSHMonAppTests/TerminalSplitPolishTests.swift
+[开始]    M App/macOS/Terminal/Session/SSHTerminalSession+SplitPanes.swift
+[开始]    M App/macOS/Terminal/Session/TerminalSplitContainer.swift
+[开始]    D App/macOS/Terminal/Session/TerminalSplitNode.swift
+[开始]    M App/macOS/Terminal/Views/SplitDividerGrabNSView.swift
+[开始]    M App/macOS/Terminal/Views/SplitDividerHandleRepresentable.swift
+[开始]    M App/macOS/Terminal/Views/TerminalSplitDividerView.swift
+[开始]    M App/macOS/Terminal/Views/TerminalSplitTreeView.swift
+[开始]    M App/macOS/Workbench/WorkbenchCommandRouter.swift
+[开始]   ?? App/Tests/SSHMonAppTests/TerminalSplitTreeMigrationTests.swift
+[开始] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[开始] 未暂存差异 sha256 e912688e56071c2290a5b7106bb1c284b82f6077a6ce8083f436dd36b9f7a510
+[开始] 未跟踪源码 1 个，内容 sha256 2e1c874e56017acdbcabcbd6933a1b5c218e74d4c579347618c94490f56c0670
+[开始] 被忽略的构建输入 Config/Local.xcconfig:absent
+[结束] HEAD d1f7b29ec9ef153c428290ecdaf0afbc5e2f7186
+[结束] git status --short（源码范围）12 项，sha256 39fa92138b687dfa40a1f39c3a89bcd6f2325a9df632af3a4e787ee39932428d
+[结束]    M App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests+MenuAndMetal.swift
+[结束]    M App/Tests/SSHMonAppTests/TerminalSplitAndPasteSanitizationTests.swift
+[结束]    M App/Tests/SSHMonAppTests/TerminalSplitPolishTests.swift
+[结束]    M App/macOS/Terminal/Session/SSHTerminalSession+SplitPanes.swift
+[结束]    M App/macOS/Terminal/Session/TerminalSplitContainer.swift
+[结束]    D App/macOS/Terminal/Session/TerminalSplitNode.swift
+[结束]    M App/macOS/Terminal/Views/SplitDividerGrabNSView.swift
+[结束]    M App/macOS/Terminal/Views/SplitDividerHandleRepresentable.swift
+[结束]    M App/macOS/Terminal/Views/TerminalSplitDividerView.swift
+[结束]    M App/macOS/Terminal/Views/TerminalSplitTreeView.swift
+[结束]    M App/macOS/Workbench/WorkbenchCommandRouter.swift
+[结束]   ?? App/Tests/SSHMonAppTests/TerminalSplitTreeMigrationTests.swift
+[结束] 暂存差异 sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[结束] 未暂存差异 sha256 e912688e56071c2290a5b7106bb1c284b82f6077a6ce8083f436dd36b9f7a510
+[结束] 未跟踪源码 1 个，内容 sha256 2e1c874e56017acdbcabcbd6933a1b5c218e74d4c579347618c94490f56c0670
+[结束] 被忽略的构建输入 Config/Local.xcconfig:absent
+源码一致性: 一致
+
+## netd 夹具
+来源: 本次运行从当前源码构建
+构建目录: /Users/y/data/ios/sshmon-wt/p2-05a/.build/test-all/20261214-115318-13556/netd-fixture
+传给测试的目录 (TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR): /Users/y/data/ios/sshmon-wt/p2-05a/.build/test-all/20261214-115318-13556/netd-fixture
+sshmon-netd: 本次构建 sha256 b3c1d5d8cc37dbb1aaa777ecbaf42fa740425b04149ac15bc52d2f0abebfd92a
+sshmon-netd: 传给测试 sha256 b3c1d5d8cc37dbb1aaa777ecbaf42fa740425b04149ac15bc52d2f0abebfd92a  （与本次构建相同）
+connection-ssh: 本次构建 sha256 add1967dabc2a32955c674b54089853cea647dfbcb1b15bb271efd292f662beb
+connection-ssh: 传给测试 sha256 add1967dabc2a32955c674b54089853cea647dfbcb1b15bb271efd292f662beb  （与本次构建相同）
+SSHMonKit ConnectionNetdIntegrationTests 在测试内从当前源码自行构建 netd，不读夹具目录。
+
+## 步骤
+步骤                结果           退出码    开始                   耗时       说明
+apple-standards   PASS         0      2026-12-14 11:53:18  0m06s    Apple 标准检查
+unwired-hooks     PASS         0      2026-12-14 11:53:24  0m01s    未接线钩子检查
+go-file-size      PASS         0      2026-12-14 11:53:25  0m00s    Go 文件行数检查
+go-vet            PASS         0      2026-12-14 11:53:25  0m01s    go vet ./...
+go-test           PASS         0      2026-12-14 11:53:26  1m07s    go test -count=1 -json ./...
+go-race           PASS         0      2026-12-14 11:54:33  0m55s    go test -race（ptyhost connsvc netd conn sshcore）
+swift-sshmonkit   PASS         0      2026-12-14 11:55:28  1m13s    swift test SSHMonKit
+swift-swiftterm   PASS         0      2026-12-14 11:56:41  0m14s    swift test SwiftTerm
+netd-fixture      PASS         0      2026-12-14 11:56:55  0m02s    从当前源码构建 netd 夹具
+macos-app         PASS         0      2026-12-14 11:56:57  1m15s    macOS App 测试（xcodebuild test）
+ios-build         PASS         0      2026-12-14 11:58:12  0m04s    iOS 与 Widget 构建
+required-tests    PASS         0      2026-12-14 11:58:16  0m00s    必跑真实进程用例
+日志: <运行目录>/logs/<步骤>.log；原始结果: go-test.json、go-race.json、macos-app.xcresult
+
+## 测试计数（解析自测试输出）
+go-race: 通过 929，失败 0，跳过 0
+go-test: 通过 1831，失败 0，跳过 1，无测试包 4
+macos-app: 通过 388，失败 0，跳过 1
+swift-sshmonkit: 通过 674，失败 0，跳过 1
+swift-swiftterm: 通过 190，失败 0，跳过 7
+
+## 必跑真实进程用例（direct 轨道）
+PASS          swift-sshmonkit SSHMonCoreTests.ConnectionNetdIntegrationTests/testPlanPTYRoundTripAndExecAgainstRealNetd
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce
+PASS          macos-app       SSHMonAppTests.AirTTYNetdKillTests/testRealNetdControlPlaneWhenRequested
+PASS          macos-app       SSHMonAppTests.AirTTYDaemonStatusTests/testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealInProcessRuntimeSharesMeshAndLocalPTY — mas 轨道用例，本轨道编译排除，不计为通过
+N/A           macos-app       SSHMonAppTests.MacAppStoreSandboxComplianceTests/testRealCBridgeRefreshesSettingsFromDaemonStatusEvent — mas 轨道用例，本轨道编译排除，不计为通过
+
+## 跳过项
+### 无测试包（4）
+- [go-test] sshmon/mesh/internal/testkit
+- [go-test] sshmon/mesh/internal/winshell
+- [go-test] sshmon/mesh/mobile/cbridge
+- [go-test] sshmon/mesh/server/cmd/sshmon-server
+### 环境跳过（2）
+- [go-test] sshmon/mesh/internal/testkit/e2e/TestConnScripts — conn_selftest_test.go:35: run via scripts/e2e/selftest.sh
+- [swift-sshmonkit] SSHMonSSHMacTests.SSHAuthenticationTests/testRealBuiltHelperHasReadableSignatureAndCannotImpersonateParent — Build SSHMonAskpass first
+### 默认关闭的基准（7）
+- [swift-swiftterm] SwiftTermTests.TerminalCheckpointTests/testBenchmark — (no reason given)
+- [swift-swiftterm] SwiftTermTests.TerminalFeedBenchmarkTests/testFiftyMiBWith120HzDisplay — Opt-in release benchmark
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationLockBenchmarks/testLockAndFrameCorporaAllSeven — Opt-in release benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXContinuity100kLinesAnd50MiBConcurrentScroll — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXContinuityBenchmarks/testUXFontThemeSwitch100kResizeReflowAndVisibleIdle — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXColdAndWarmFirstFrameAndResumeLatency — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+- [swift-swiftterm] SwiftTermTests.TerminalRenderIntegrationUXLatencyBenchmarks/testUXInteractionLatencyFourConditions — Opt-in release UX benchmark (set AIRTTY_P203_BENCH=1 or AIRTTY_P204_BENCH=1)
+### 其他跳过（测试内无条件跳过，需人工确认）（1）
+- [macos-app] SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests/testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie — P2: local PTY moves to netd
+### 未选择的步骤（0）
+
+## 失败用例（0）
