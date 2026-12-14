@@ -1,0 +1,19 @@
+=== P2-02b-1b 50 MiB Throughput & Main-Thread Heartbeat Evidence ===
+build_configuration: release
+filter: fiftyMiBThroughputAndMainThreadHeartbeat
+corpus_bytes: 52428800 (50.00 MiB)
+corpus_sha256: 34bf8b21e0d3a4baddabaecbdd470579cb697c4250e4fd0b6fa9ae28c5916442
+chunk_bytes: 32768
+delivered_chunks: 1600
+elapsed_seconds: 1.8566
+throughput_mib_per_sec: 26.93 (threshold >= 3.42 MiB/s)
+heartbeat_period_ms: 10.0
+heartbeat_samples: 185
+heartbeat_max_gap_ms: 15.04 (threshold <= 100.0 ms)
+heartbeat_total_elapsed_ms: 1856.78
+parsed_offset: 52428800
+total_parsed_bytes: 52428800
+final_link: ended(exitCode: Optional(0), error: nil)
+sentinel_verified: true
+status: PASS
+====================================================================

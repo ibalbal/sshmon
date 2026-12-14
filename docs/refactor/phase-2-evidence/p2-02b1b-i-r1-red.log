@@ -1,0 +1,108 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+[5 / 7] SSHMonCoreTests-product
+[7 / 9] SSHMonCoreTests-product
+[12 / 13] SSHMonCoreTests-product
+[17 / 18] SSHMonSSHMacTests-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-r1-red/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (2.43秒)
+Test Suite 'Selected tests' started at 2026-12-14 10:09:42.018.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 10:09:42.019.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 10:09:42.019.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:09:42.019.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:09:42.076.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 10:09:42.077.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 10:09:42.077.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:09:42.077.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:09:42.137.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 10:09:42.138.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 10:09:42.138.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:09:42.138.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:09:42.198.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 10:09:42.199.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 10:09:42.199.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:09:42.199.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:09:42.246.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 10:09:42.247.
+Test Suite 'TerminalSessionRework1Tests' started at 2026-12-14 10:09:42.247.
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenQ44ReplacedSessionPreventsStaleInput]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:168: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenQ44ReplacedSessionPreventsStaleInput] : XCTAssertFalse failed - staleQ44 queued before replacedSession must not be sent
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenQ44ReplacedSessionPreventsStaleInput]' failed (0.424 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenRevokeRestorePreventsStaleInput]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:183: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenRevokeRestorePreventsStaleInput] : XCTAssertFalse failed - staleRevoked queued before revoke must not be sent
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenRevokeRestorePreventsStaleInput]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:153: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply] : XCTAssertEqual failed: ("[2 bytes, 6 bytes, 10 bytes]") is not equal to ("[2 bytes]") - stale2/stalePaste queued before shellReplaced must not be sent
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:154: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply] : XCTAssertTrue failed - G1 DA reply queued before shellReplaced must not be sent
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1BlockedFirstWriteThenShellReplacedPreventsStaleSecondWriteAndReply]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1ProtocolErrorDetachNotBlockedByPendingWrite]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:196: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB1ProtocolErrorDetachNotBlockedByPendingWrite] : Asynchronous wait failed: Exceeded timeout of 1 seconds, with unfulfilled expectations: "protocol error detach fires while write #1 is still blocked".
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB1ProtocolErrorDetachNotBlockedByPendingWrite]' failed (1.055 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:220: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Would you like to run the following command?")" - live SGR-only must not fire replay approvalHint
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:221: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit · resets 4pm")" - live SGR-only must not fire replay quotaHint
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:223: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Would you like to run the following command?")" - unrelated row update must not fire replay approvalHint
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:224: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit · resets 4pm")" - unrelated row update must not fire replay quotaHint
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2ReplayHintsDoNotFireOnLiveSGROrUnrelatedRowUpdateThenFireOnRealRedraw]' failed (0.031 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:245: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Would you like to run the following command?")" - synthetic approvalHint must not fire after 0.35 seconds
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:246: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit · resets 4pm")" - synthetic quotaHint must not fire after 0.35 seconds
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:245: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Would you like to run the following command?")" - synthetic approvalHint must not fire after 1.5 seconds
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:246: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit · resets 4pm")" - synthetic quotaHint must not fire after 1.5 seconds
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:245: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Would you like to run the following command?")" - synthetic approvalHint must not fire after 4.0 seconds
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:246: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit · resets 4pm")" - synthetic quotaHint must not fire after 4.0 seconds
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB2SyntheticHintsDoNotFireOnLiveSGROrHysteresisExpiry]' failed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:269: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalCloseOutcome.attachmentEndedWithoutConfirmedExit(error: nil))") is not equal to ("Optional(SSHMonCore.TerminalCloseOutcome.confirmedHostExit(exitCode: 130))")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:269: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError] : XCTAssertEqual failed: ("Optional(SSHMonCore.TerminalCloseOutcome.attachmentEndedWithoutConfirmedExit(error: nil))") is not equal to ("Optional(SSHMonCore.TerminalCloseOutcome.attachmentEndedWithoutConfirmedExit(error: Optional(SSHMonCore.AirTTYConnError(code: SSHMonCore.AirTTYConnectionErrorCode.timedOut, message: "close timed out", retryable: true, stage: nil, upgrade: nil, wireReason: nil, detailPayload: nil))))")
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB3ConcurrentCloseAndDetachPreservesConfirmedExitAndError]' failed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:296: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice] : XCTAssertEqual failed: ("2") is not equal to ("1") - second notification in same slice must be suppressed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:297: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice] : XCTAssertTrue failed - OSC 52 in same slice must be suppressed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:298: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice] : XCTAssertEqual failed: ("1") is not equal to ("0") - BEL in same slice must be suppressed
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB4DetachDuringBlockedCallbackSuppressesRemainingSideEffectsInSameSlice]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB5ControlEventStormRespectsCoalescerBackpressure]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:320: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB5ControlEventStormRespectsCoalescerBackpressure] : Fulfilled inverted expectation "coalescer must stop pulling control events before 100".
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB5ControlEventStormRespectsCoalescerBackpressure]' failed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:362: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame] : XCTAssertTrue failed - normal exit must commit unclosed DEC 2026 frame
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:363: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame] : XCTAssertTrue failed - normal exit missing FINAL_OK
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:362: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame] : XCTAssertTrue failed - error exit must commit unclosed DEC 2026 frame
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:363: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame] : XCTAssertTrue failed - error exit missing FINAL_ERR
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB6UnclosedDec2026FollowedByNormalExitAndErrorCommitsFinalFrame]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:376: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize] : XCTAssertTrue failed - local resize must not echo sizeChanged callback
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:378: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSize(cols: 100, rows: 30), SSHMonCore.TerminalSize(cols: 100, rows: 30)]") is not equal to ("[SSHMonCore.TerminalSize(cols: 100, rows: 30)]") - local resize must send exactly one transport resize
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7LocalResizeAfterLiveOutputDoesNotEchoCallbackOrDuplicateTransportResize]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:400: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed] : XCTAssertEqual failed: ("132") is not equal to ("80") - local resize back to 80 must not be swallowed after replay DECCOLM 132
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:401: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalSize(cols: 80, rows: 24)]")
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB7ReplayDECCOLM132ThenLocalResizeBackTo80IsNotSwallowed]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:423: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush] : XCTAssertEqual failed: ("4") is not equal to ("1") - updates must coalesce until the 16ms frame tick
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:426: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush] : XCTAssertEqual failed: ("4") is not equal to ("2")
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB8AlternatingControlInputTitleUpdatesCoalescePerFrameWithoutForceFlush]' failed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:444: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously] : XCTAssertLessThanOrEqual failed: ("48") is greater than ("5") - static AI busy polled 48 times across 15s
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:444: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously] : XCTAssertLessThanOrEqual failed: ("48") is greater than ("5") - OSC 133 C polled 48 times across 15s
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testB9StaticAIBusyAndLongRunningOSC133CDoNotPollContinuously]' failed (0.042 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testInterSliceParserQueueSchedulingPreemptsMultiSliceBatch]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift:473: error: -[SSHMonCoreTests.TerminalSessionRework1Tests testInterSliceParserQueueSchedulingPreemptsMultiSliceBatch] : XCTAssertEqual failed: ("Optional(SwiftTerm.TerminalSelectionRange(startRow: 0, startCol: 0, endRow: 0, endCol: 19))") is not equal to ("Optional(SwiftTerm.TerminalSelectionRange(startRow: 0, startCol: 0, endRow: 0, endCol: 5))") - queued parserQueue work must preempt between slices before slice 3 overwrites row 0
+Test Case '-[SSHMonCoreTests.TerminalSessionRework1Tests testInterSliceParserQueueSchedulingPreemptsMultiSliceBatch]' failed (0.035 seconds).
+Test Suite 'TerminalSessionRework1Tests' failed at 2026-12-14 10:09:43.905.
+	 Executed 15 tests, with 34 failures (0 unexpected) in 1.655 (1.658) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 10:09:43.905.
+	 Executed 15 tests, with 34 failures (0 unexpected) in 1.655 (1.658) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 10:09:43.905.
+	 Executed 15 tests, with 34 failures (0 unexpected) in 1.655 (1.659) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

@@ -1,0 +1,29 @@
+Building for debugging...
+[1 / 4]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-r1-swiftterm-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.39秒)
+Test Suite 'Selected tests' started at 2026-12-14 10:34:43.470.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 10:34:43.472.
+Test Suite 'TerminalSessionGuardExtensionTests' started at 2026-12-14 10:34:43.472.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testCheckpointRestoreMidIncompleteSequenceThenResetParserState]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testCheckpointRestoreMidIncompleteSequenceThenResetParserState]' passed (0.100 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialAPC]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialAPC]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialCSIAndCollectWhilePreservingScreenViewportAndModes]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialCSIAndCollectWhilePreservingScreenViewportAndModes]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialDECRQSSWithoutUnhookReply]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialDECRQSSWithoutUnhookReply]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialOSCWithoutFiringTruncatedPayload]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialOSCWithoutFiringTruncatedPayload]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialUTF8PutbackBuffer]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialUTF8PutbackBuffer]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotAndResetParserStateEmitZeroRenderInvalidations]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotAndResetParserStateEmitZeroRenderInvalidations]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotHandlesScrollbackEvictionAndAlternateScreenSwitch]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotHandlesScrollbackEvictionAndAlternateScreenSwitch]' passed (0.010 seconds).
+Test Suite 'TerminalSessionGuardExtensionTests' passed at 2026-12-14 10:34:43.635.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.161 (0.163) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 10:34:43.635.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.161 (0.163) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:34:43.635.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.161 (0.165) seconds

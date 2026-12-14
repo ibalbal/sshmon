@@ -1,0 +1,68 @@
+Building for production...
+[Pre-planning 1 / 183]
+[Planning deferred tasks]
+[51 / 81] SSHMonKit_SSHMonCore
+[52 / 81] SwiftTerm_SwiftTerm
+[55 / 81]
+[57 / 83] SSHMonShared
+[68 / 118]
+[81 / 189]
+[89 / 189]
+[94 / 189]
+[100 / 189]
+[102 / 189]
+[106 / 189]
+[115 / 189]
+[117 / 189]
+[121 / 189]
+[126 / 189]
+[132 / 189]
+[133 / 189]
+[136 / 189]
+[139 / 189]
+[140 / 189]
+[141 / 189]
+[153 / 189]
+[155 / 189]
+[156 / 189]
+[157 / 189]
+[160 / 189]
+[162 / 189]
+[164 / 189]
+[165 / 189] SSHMonShared
+[171 / 189] SSHMonShared
+[171 / 189] SwiftTerm
+[178 / 190] SSHMonCore
+[199 / 228]
+[204 / 228]
+[206 / 228]
+[211 / 228]
+[214 / 228]
+[217 / 228] SSHMonCore
+[224 / 229] TerminalSessionBench-product
+[226 / 230] TerminalSessionBench-product
+[228 / 230] TerminalSessionBench-product
+[229 / 230] TerminalSessionBench-product
+Build complete! (101.19秒)
+=== P2-02b-1b 50 MiB Throughput & Main-Thread Heartbeat Evidence ===
+build_configuration: release
+filter: fiftyMiBThroughputAndMainThreadHeartbeat
+source_log_file: docs/refactor/phase-1-evidence/p1-06-test-all.log
+source_log_bytes: 118465
+source_log_sha256: 265f6cb315e5dfcdb0ca542c249755bbb7497d79df8a8bedf49649ff565cf156
+corpus_bytes: 52428800 (50.00 MiB)
+corpus_sha256: be016c2e2f7eb96a6063168256bde0a7280c39cea09b01df163c453f4f2ba38f
+chunk_bytes: 32768
+delivered_chunks: 1600
+elapsed_seconds: 1.0654
+throughput_mib_per_sec: 46.93 (threshold >= 3.42 MiB/s)
+heartbeat_period_ms: 10.0
+heartbeat_samples: 106
+heartbeat_max_gap_ms: 14.81 (threshold <= 100.0 ms)
+heartbeat_total_elapsed_ms: 1068.08
+parsed_offset: 52428800
+total_parsed_bytes: 52428800
+final_link: ended(exitCode: Optional(0), error: nil)
+sentinel_verified: true
+status: PASS
+====================================================================

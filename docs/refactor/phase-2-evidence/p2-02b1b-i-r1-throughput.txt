@@ -1,0 +1,29 @@
+Building for production...
+[1 / 1]
+[2 / 6] SSHMonCore
+[4 / 7] SSHMonCore
+[8 / 9] TerminalSessionBench-product
+[9 / 9] TerminalSessionBench-product
+Build complete! (42.20秒)
+=== P2-02b-1b 50 MiB Throughput & Main-Thread Heartbeat Evidence ===
+build_configuration: release
+filter: fiftyMiBThroughputAndMainThreadHeartbeat
+source_log_file: docs/refactor/phase-1-evidence/p1-06-test-all.log
+source_log_bytes: 118465
+source_log_sha256: 265f6cb315e5dfcdb0ca542c249755bbb7497d79df8a8bedf49649ff565cf156
+corpus_bytes: 52428800 (50.00 MiB)
+corpus_sha256: be016c2e2f7eb96a6063168256bde0a7280c39cea09b01df163c453f4f2ba38f
+chunk_bytes: 32768
+delivered_chunks: 1600
+elapsed_seconds: 0.9445
+throughput_mib_per_sec: 52.94 (threshold >= 3.42 MiB/s)
+heartbeat_period_ms: 10.0
+heartbeat_samples: 94
+heartbeat_max_gap_ms: 13.97 (threshold <= 100.0 ms)
+heartbeat_total_elapsed_ms: 944.66
+parsed_offset: 52428800
+total_parsed_bytes: 52428800
+final_link: ended(exitCode: Optional(0), error: nil)
+sentinel_verified: true
+status: PASS
+====================================================================
