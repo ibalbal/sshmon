@@ -1,0 +1,84 @@
+=== 1. Line Counts (all must be <= 500) ===
+      37 Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard+Session.swift
+     458 Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionGuardExtensionTests.swift
+      76 Packages/SSHMonKit/Package.swift
+     457 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputCoalescer.swift
+     226 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputSegmentQueue.swift
+      88 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+     469 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+     406 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+     276 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionInputGate.swift
+     492 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+     442 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+     243 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScreenReader.swift
+     409 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+     393 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTransportWriter.swift
+     212 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTypes.swift
+     167 Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+     462 Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift
+     481 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalOutputBackpressureTests.swift
+     424 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+     263 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+     150 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+     436 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+     233 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+     364 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1ExtraTests.swift
+     480 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift
+      45 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestGates.swift
+     494 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+     211 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+     165 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+    9059 total
+=== 2. try? operator check in production files (try\?) ===
+MATCHES: 0
+=== 3. sleep check in all new/modified Swift source, test, and benchmark files ===
+MATCHES: 0
+=== 4. Part-ii public checkpoint shell check in TerminalSessionCore.swift ===
+MATCHES: 0
+=== 5. git status --short ===
+ M Packages/SSHMonKit/Package.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputCoalescer.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalOutputBackpressureTests.swift
+ M docs/refactor/cards/P2-02.progress.md
+ M docs/refactor/cards/P2-02.result.md
+ M scripts/test-all.sh
+?? Packages/SSHMonKit/Benchmarks/
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputSegmentQueue.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionInputGate.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScreenReader.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTransportWriter.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTypes.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1ExtraTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionRework1Tests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestGates.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard+Session.swift
+?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionGuardExtensionTests.swift
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-audit.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-audit.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-red.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-spm-focused.log
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-throughput.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-tsan.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-r1-unwired.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-spm.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-swiftterm-tsan.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-swiftterm.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-test-all-direct.summary.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-throughput.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-tsan.txt
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-unwired.txt

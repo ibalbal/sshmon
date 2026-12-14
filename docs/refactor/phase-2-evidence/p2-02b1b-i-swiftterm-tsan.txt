@@ -1,0 +1,56 @@
+Building for debugging...
+[Planning deferred tasks]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-swiftterm-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[41 / 72] SwiftTerm_SwiftTerm
+[45 / 72]
+[46 / 73] SwiftTerm
+[57 / 156]
+[63 / 156]
+[68 / 156]
+[70 / 156]
+[77 / 156]
+[80 / 156]
+[88 / 156]
+[91 / 156]
+[93 / 156]
+[94 / 156]
+[107 / 156]
+[108 / 156]
+[112 / 156]
+[114 / 156]
+[129 / 156] SwiftTerm
+[137 / 156] SwiftTerm
+[139 / 156] SwiftTerm
+[146 / 157] SwiftTermTests-product
+[150 / 175]
+[151 / 175]
+[164 / 175] SwiftTermTests-product
+[165 / 175] SwiftTermTests-product
+[169 / 175] SwiftTermTests-product
+[171 / 175] SwiftTermTests-product
+Build complete! (12.82秒)
+Test Suite 'Selected tests' started at 2026-12-14 09:12:32.059.
+Test Suite 'SwiftTermTests.xctest' started at 2026-12-14 09:12:32.060.
+Test Suite 'TerminalSessionGuardExtensionTests' started at 2026-12-14 09:12:32.060.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testCheckpointRestoreMidIncompleteSequenceThenResetParserState]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testCheckpointRestoreMidIncompleteSequenceThenResetParserState]' passed (0.090 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialAPC]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialAPC]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialCSIAndCollectWhilePreservingScreenViewportAndModes]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialCSIAndCollectWhilePreservingScreenViewportAndModes]' passed (0.010 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialDECRQSSWithoutUnhookReply]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialDECRQSSWithoutUnhookReply]' passed (0.009 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialOSCWithoutFiringTruncatedPayload]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialOSCWithoutFiringTruncatedPayload]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialUTF8PutbackBuffer]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testResetParserStateClearsPartialUTF8PutbackBuffer]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotAndResetParserStateEmitZeroRenderInvalidations]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotAndResetParserStateEmitZeroRenderInvalidations]' passed (0.008 seconds).
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotHandlesScrollbackEvictionAndAlternateScreenSwitch]' started.
+Test Case '-[SwiftTermTests.TerminalSessionGuardExtensionTests testSelectionSnapshotHandlesScrollbackEvictionAndAlternateScreenSwitch]' passed (0.010 seconds).
+Test Suite 'TerminalSessionGuardExtensionTests' passed at 2026-12-14 09:12:32.214.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.152 (0.154) seconds
+Test Suite 'SwiftTermTests.xctest' passed at 2026-12-14 09:12:32.214.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.152 (0.154) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:12:32.214.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.152 (0.155) seconds

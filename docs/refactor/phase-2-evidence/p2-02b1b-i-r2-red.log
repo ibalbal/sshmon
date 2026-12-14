@@ -1,0 +1,198 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 561]
+[Planning deferred tasks]
+[1 / 40]
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-r1-red/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+[9 / 34]
+[15 / 41]
+[18 / 41] SSHMonShared
+[27 / 74]
+[32 / 74]
+[35 / 74]
+[37 / 144]
+[48 / 146]
+[57 / 146]
+[64 / 146]
+[68 / 146]
+[73 / 146]
+[80 / 146]
+[85 / 146]
+[93 / 146]
+[94 / 146]
+[97 / 146]
+[100 / 146]
+[105 / 154]
+[118 / 154]
+[120 / 154]
+[123 / 154]
+[125 / 154]
+[128 / 154] SwiftTerm
+[133 / 156] SSHMonCore
+[153 / 204]
+[159 / 204]
+[164 / 204]
+[168 / 204]
+[181 / 204] SSHMonCore
+[182 / 205] SSHMonCore
+[187 / 210] SSHMonCore
+[196 / 209] SSHMonCore
+[198 / 207] SSHMonCoreTests-product
+[202 / 225]
+[203 / 225]
+[215 / 225] SSHMonCoreTests-product
+[221 / 225] SSHMonCoreTests-product
+[223 / 225] SSHMonCoreTests-product
+[225 / 225] SSHMonCoreTests-product
+[226 / 230] SSHMonPersistence
+[228 / 232] SSHMonPersistence
+[235 / 237] SSHMonPersistenceTests-product
+[238 / 239] SSHMonPersistenceTests-product
+[241 / 245] SSHMonSSHMac
+[242 / 246] SSHMonSSHMac
+[257 / 263] SSHMonSSHMac
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:30:48: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 28 |             kSecReturnAttributes as String: true,
+ 29 |             kSecMatchLimit as String: kSecMatchLimitOne,
+ 30 |             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail,
+    |                                                `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 31 |         ]
+ 32 |         var item: CFTypeRef?
+
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Sources/SSHMonSSHMac/Credentials/CredentialsStore.swift:64:60: warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 62 |                 // of UI; actual desktop authorization remains an integration test.
+ 63 |                 // https://developer.apple.com/documentation/security/ksecuseauthenticationuifail
+ 64 |                 query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+    |                                                            `- warning: 'kSecUseAuthenticationUIFail' was deprecated in macOS 11.0: Instead of kSecUseAuthenticationUI, use kSecUseAuthenticationContext and set LAContext.interactionNotAllowed property [#DeprecatedDeclaration]
+ 65 |             }
+ 66 |         }
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+[261 / 263] SSHMonSSHMacTests-product
+[274 / 276] SSHMonSSHMacTests-product
+[279 / 280] SSHMonSSHMacTests-product
+[283 / 285] SSHMonSharedTests-product
+[286 / 287] SSHMonSharedTests-product
+[290 / 292] SSHMonTestSupportTests-product
+[293 / 294] SSHMonTestSupportTests-product
+[301 / 304] SSHMonSSHMac-product
+[301 / 305] TerminalSessionBench-product
+[303 / 307] TerminalSessionBench-product
+[304 / 307] TerminalSessionBench-product
+[306 / 307] TerminalSessionBench-product
+Build complete! (30.90秒)
+Test Suite 'Selected tests' started at 2026-12-14 10:56:06.732.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 10:56:06.733.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 10:56:06.733.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:56:06.733.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:56:06.791.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 10:56:06.792.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 10:56:06.792.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:56:06.792.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:56:06.854.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 10:56:06.855.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 10:56:06.855.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:56:06.855.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:56:06.915.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 10:56:06.915.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 10:56:06.915.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 10:56:06.915.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 10:56:06.963.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 10:56:06.964.
+Test Suite 'TerminalSessionAdmissionTests' started at 2026-12-14 10:56:06.964.
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:132: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.queueFull(bytes: 3), SSHMonCore.TerminalInputNotice.discarded(bytes: 65536)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:133: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation] : XCTAssertEqual failed: ("1") is not equal to ("3") - one rejection + one combined discard + replacement
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testBlockedParserSharesBudgetWithAlreadyQueuedWritesBeforeInvalidation]' failed (0.476 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:73: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs] : XCTAssertEqual failed: ("301") is not equal to ("129")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:74: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.queueFull(bytes: 172)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:75: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs] : XCTAssertEqual failed: ("0") is not equal to ("172")
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testFullRingReportsEveryRejectedByteAndOnlySignalsAcceptedInputs]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:106: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.discarded(bytes: 5)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:107: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 5))")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:106: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.discarded(bytes: 5)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:107: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 5))")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:106: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.discarded(bytes: 5)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:107: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 5))")
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testInvalidationCombinesStaleWritesIntoOneDiscardNotice]' failed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:86: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice] : XCTAssertEqual failed: ("2") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:87: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice] : XCTAssertEqual failed: ("[]") is not equal to ("[SSHMonCore.TerminalInputNotice.queueFull(bytes: 65537)]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAdmissionTests.swift:88: error: -[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.queueFull(bytes: 65537))")
+Test Case '-[SSHMonCoreTests.TerminalSessionAdmissionTests testOversizedPasteWhileBusyIsRejectedWholeWithNotice]' failed (0.012 seconds).
+Test Suite 'TerminalSessionAdmissionTests' failed at 2026-12-14 10:56:07.465.
+	 Executed 4 tests, with 14 failures (0 unexpected) in 0.500 (0.501) seconds
+Test Suite 'TerminalSessionBarrierBudgetTests' started at 2026-12-14 10:56:07.465.
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift:68: error: -[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree] : XCTAssertEqual failed: ("33") is not equal to ("31")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift:69: error: -[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree] : XCTAssertEqual failed: ("1") is not equal to ("0")
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testBarrierWaitsForWholeCostWhenOnlyOneByteIsFree]' failed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift:95: error: -[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF] : failed - Invalid control frame must terminate with a protocol error
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testOversizedControlEndsWithOrderedProtocolErrorInsteadOfNormalEOF]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift:37: error: -[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether] : XCTAssertEqual failed: ("5") is not equal to ("126899")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBarrierBudgetTests.swift:42: error: -[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether] : failed - Reader could pull more data at the exact L3 limit
+Test Case '-[SSHMonCoreTests.TerminalSessionBarrierBudgetTests testProductionReaderChargesAllControlBarriersAndOutputTogether]' failed (0.004 seconds).
+Test Suite 'TerminalSessionBarrierBudgetTests' failed at 2026-12-14 10:56:07.475.
+	 Executed 3 tests, with 5 failures (0 unexpected) in 0.010 (0.011) seconds
+Test Suite 'TerminalSessionBaselineTests' started at 2026-12-14 10:56:07.475.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testAllVisibleQuotaFingerprintsTrackedEvenWhenNewerLineHidesOlderHint]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:100: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testAllVisibleQuotaFingerprintsTrackedEvenWhenNewerLineHidesOlderHint] : XCTAssertNil failed: "TerminalQuotaHint(text: "usage remaining 3%                                                   X")"
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testAllVisibleQuotaFingerprintsTrackedEvenWhenNewerLineHidesOlderHint]' failed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:68: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("AI 工具执行待拍板")")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:71: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("AI 工具执行待拍板")")
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testReplayYesAndLiveNoCompleteApprovalOnce]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:54: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears] : XCTAssertNil failed: "TerminalQuotaHint(text: "You\'ve hit your limit                                                X")"
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:56: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears] : XCTAssertNil failed: "TerminalQuotaHint(text: "YOU\'VE HIT YOUR LIMIT")"
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSameRowEditsAndRedrawKeepBaselineUntilHintDisappears]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:82: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify] : XCTAssertNil failed: "TerminalQuotaHint(text: "quota exceeded                                                       X")"
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:90: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify] : XCTAssertNil failed: "TerminalQuotaHint(text: "quota exceeded                                                       X")"
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testSyntheticApprovalActivityAndConfirmedSettleTickDoNotNotify]' failed (0.006 seconds).
+Test Suite 'TerminalSessionBaselineTests' failed at 2026-12-14 10:56:07.498.
+	 Executed 4 tests, with 7 failures (0 unexpected) in 0.022 (0.023) seconds
+Test Suite 'TerminalSessionDeliveryTests' started at 2026-12-14 10:56:07.498.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:124: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict] : XCTAssertNil failed: "denied(reason: "close")"
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:125: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict] : XCTAssertNil failed: "denied(reason: "close")"
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:126: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:134: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict] : XCTAssertEqual failed: ("3") is not equal to ("2")
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testCloseDenialWaitsForFeedbackFrameAndKeepsSeparateVerdict]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:32: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:36: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:37: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects] : XCTAssertEqual failed: ("[]") is not equal to ("["before"]")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:38: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects] : XCTAssertEqual failed: ("[]") is not equal to ("[5 bytes]")
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testDeliveredEndClosesWritesButOrderedBarrierPreservesPriorLiveEffects]' failed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:92: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames] : XCTAssertEqual failed: ("83") is not equal to ("0") - no per-event main delivery
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:96: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames] : XCTAssertEqual failed: ("64") is not equal to ("3")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:97: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:98: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:107: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames] : XCTAssertEqual failed: ("[SSHMonCore.TerminalSessionFeedbackEvent.Kind.inputNotice(SSHMonCore.TerminalInputNotice.discarded(bytes: 11))]") is not equal to ("[SSHMonCore.TerminalSessionFeedbackEvent.Kind.inputNotice(SSHMonCore.TerminalInputNotice.discarded(bytes: 18))]")
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFeedbackFloodCoalescesBeforeMainDeliveryAndAcrossUnconsumedFrames]' failed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:60: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes] : failed - published terminal state before transport release
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:69: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes] : XCTAssertFalse failed - public detach returned while protocol release was suspended
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testProtocolFailureHoldsEndAndPublicDetachUntilReleaseFinishes]' failed (0.002 seconds).
+Test Suite 'TerminalSessionDeliveryTests' failed at 2026-12-14 10:56:07.511.
+	 Executed 4 tests, with 15 failures (0 unexpected) in 0.012 (0.012) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 10:56:07.511.
+	 Executed 15 tests, with 41 failures (0 unexpected) in 0.545 (0.547) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 10:56:07.511.
+	 Executed 15 tests, with 41 failures (0 unexpected) in 0.545 (0.548) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

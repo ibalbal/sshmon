@@ -1,0 +1,60 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 10]
+[2 / 5] SSHMonCoreTests-product
+[6 / 9] SSHMonCoreTests-product
+[12 / 14] SSHMonCoreTests-product
+[14 / 15] TerminalSessionBench-product
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-r1-red/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (2.45秒)
+Test Suite 'Selected tests' started at 2026-12-14 11:06:48.153.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 11:06:48.154.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 11:06:48.154.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 11:06:48.154.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 11:06:48.212.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 11:06:48.212.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 11:06:48.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 11:06:48.213.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 11:06:48.273.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 11:06:48.274.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 11:06:48.274.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 11:06:48.274.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 11:06:48.333.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 11:06:48.334.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 11:06:48.334.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 11:06:48.334.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-14 11:06:48.380.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 11:06:48.381.
+Test Suite 'TerminalSessionBaselineTests' started at 2026-12-14 11:06:48.381.
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testApprovalFingerprintIncludesTextBeyondSummaryLimit]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:117: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testApprovalFingerprintIncludesTextBeyondSummaryLimit] : XCTAssertEqual failed: ("nil") is not equal to ("Optional("Approve command xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")")
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testApprovalFingerprintIncludesTextBeyondSummaryLimit]' failed (0.590 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingFirstApprovalDoesNotRetriggerSecond]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:107: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testClearingFirstApprovalDoesNotRetriggerSecond] : XCTAssertNil failed: "TerminalApprovalHint(summary: "Approve command")"
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingFirstApprovalDoesNotRetriggerSecond]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingRightColumnDoesNotRetriggerLeftQuota]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionBaselineTests.swift:100: error: -[SSHMonCoreTests.TerminalSessionBaselineTests testClearingRightColumnDoesNotRetriggerLeftQuota] : XCTAssertNil failed: "TerminalQuotaHint(text: "quota exceeded    ")"
+Test Case '-[SSHMonCoreTests.TerminalSessionBaselineTests testClearingRightColumnDoesNotRetriggerLeftQuota]' failed (0.004 seconds).
+Test Suite 'TerminalSessionBaselineTests' failed at 2026-12-14 11:06:48.981.
+	 Executed 3 tests, with 3 failures (0 unexpected) in 0.599 (0.600) seconds
+Test Suite 'TerminalSessionDeliveryTests' started at 2026-12-14 11:06:48.981.
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:97: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns] : XCTAssertEqual failed: ("nil") is not equal to ("Optional(SSHMonCore.TerminalInputNotice.discarded(bytes: 3))")
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionDeliveryTests.swift:98: error: -[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.TerminalSessionDeliveryTests testFinalFrameIncludesDiscardBeforeWriterWakeupReturns]' failed (0.004 seconds).
+Test Suite 'TerminalSessionDeliveryTests' failed at 2026-12-14 11:06:48.985.
+	 Executed 1 test, with 2 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-14 11:06:48.985.
+	 Executed 4 tests, with 5 failures (0 unexpected) in 0.603 (0.604) seconds
+Test Suite 'Selected tests' failed at 2026-12-14 11:06:48.985.
+	 Executed 4 tests, with 5 failures (0 unexpected) in 0.603 (0.605) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

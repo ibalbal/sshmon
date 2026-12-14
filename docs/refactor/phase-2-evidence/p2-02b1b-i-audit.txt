@@ -1,0 +1,64 @@
+=== P2-02b-1b Part i Static Hygiene Audit ===
+
+--- 1. Line Counts (all 23 new/modified Swift files; limit <= 500) ---
+      37 Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard+Session.swift
+     356 Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionGuardExtensionTests.swift
+     497 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputCoalescer.swift
+      88 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+     182 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTypes.swift
+     484 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+     299 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+     459 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+     362 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+     158 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScreenReader.swift
+     409 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+     173 Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTransportWriter.swift
+     167 Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+     462 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalOutputBackpressureTests.swift
+     494 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+     432 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+     165 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+     424 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+     266 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+     233 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+     211 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+     150 Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+     435 Packages/SSHMonKit/Benchmarks/TerminalSessionBench/main.swift
+    6943 total
+
+--- 2. try? check in production files (expected: 0) ---
+OK: 0 matches
+
+--- 3. sleep check in all new/modified Swift source, test, and benchmark files (expected: 0) ---
+OK: 0 matches
+
+--- 4. Part-ii archive shell check in TerminalSessionCore.swift (expected: 0) ---
+OK: 0 matches
+
+--- 5. git status --short (verified zero forbidden paths modified) ---
+ M Packages/SSHMonKit/Package.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalOutputCoalescer.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionPlugin.swift
+ M Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeTerminalPTYTransport.swift
+ M Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalOutputBackpressureTests.swift
+ M scripts/test-all.sh
+?? Packages/SSHMonKit/Benchmarks/
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionCore.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionEventHandler.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionParserDriver.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionProbes.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionScreenReader.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTextAndSearch.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTransportWriter.swift
+?? Packages/SSHMonKit/Sources/SSHMonCore/Terminal/TerminalSessionTypes.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionAddendumTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCloseAndDetachTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionConcurrencyTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionCoreTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionReplayIsolationTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionTestHelpers.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift
+?? Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionViewportAndSearchTests.swift
+?? Packages/SwiftTerm/Sources/SwiftTerm/Concurrency/TerminalStateGuard+Session.swift
+?? Packages/SwiftTerm/Tests/SwiftTermTests/TerminalSessionGuardExtensionTests.swift
+?? docs/refactor/phase-2-evidence/p2-02b1b-i-*

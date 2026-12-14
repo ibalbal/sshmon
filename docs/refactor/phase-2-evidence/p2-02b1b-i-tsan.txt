@@ -1,0 +1,137 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 5]
+[1 / 9] SSHMonSSHMac
+warning: missing creator for mutated node: ('/Users/y/data/ios/sshmon-wt/p2-02b1b/.build/p2-02b1b-tsan/out/Products/Debug/SwiftTerm_SwiftTerm.bundle/Contents/MacOS')
+Build complete! (0.73秒)
+Test Suite 'Selected tests' started at 2026-12-14 09:22:13.552.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-14 09:22:13.554.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-14 09:22:13.554.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:22:13.554.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-14 09:22:15.807.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-14 09:22:15.810.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-14 09:22:15.810.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:22:15.810.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.003) seconds
+Test Suite 'Selected tests' started at 2026-12-14 09:22:18.021.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-14 09:22:18.023.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-14 09:22:18.023.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:22:18.023.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-14 09:22:20.268.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-14 09:22:20.270.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-14 09:22:20.270.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:22:20.270.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-14 09:22:22.451.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-14 09:22:22.452.
+Test Suite 'TerminalOutputBackpressureTests' started at 2026-12-14 09:22:22.452.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarriersRunStrictlyAfterPriorSegmentsAndPreventCrossBarrierMerging]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testBarriersRunStrictlyAfterPriorSegmentsAndPreventCrossBarrierMerging]' passed (0.006 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCancellationResetAndInvalidateReleaseParkedProducers]' passed (0.015 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCurrentBatchCountsUntilParserReturns]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testCurrentBatchCountsUntilParserReturns]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testExactHighWaterSuspendsBeforeRequestingNextEvent]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testFakeTransportDetachAndClosePreserveScriptAndDeliverScriptedVerdicts]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testFakeTransportDetachAndClosePreserveScriptAndDeliverScriptedVerdicts]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testMalformedAndEmptySegmentsPreserveExactOffsetsForCoreValidation]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testMalformedAndEmptySegmentsPreserveExactOffsetsForCoreValidation]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testOversizedSegmentChunkingPreservesOffsetsUnderTwoMiBBudgetAndHoldsDeliveringBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testOversizedSegmentChunkingPreservesOffsetsUnderTwoMiBBudgetAndHoldsDeliveringBytes]' passed (1.045 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testResetAndInvalidateClearQueuedSegmentsAndBarriers]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testResetAndInvalidateClearQueuedSegmentsAndBarriers]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testSegmentCoalescingMergesMatchingContiguousSegmentsAndSplitsOnBoundaries]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testSegmentCoalescingMergesMatchingContiguousSegmentsAndSplitsOnBoundaries]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' started.
+Test Case '-[SSHMonCoreTests.TerminalOutputBackpressureTests testStoppedParserBoundsOversizedOutputAndStopsPullingScript]' passed (0.009 seconds).
+Test Suite 'TerminalOutputBackpressureTests' passed at 2026-12-14 09:22:23.535.
+	 Executed 10 tests, with 0 failures (0 unexpected) in 1.081 (1.083) seconds
+Test Suite 'TerminalSessionAddendumTests' started at 2026-12-14 09:22:23.535.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum1AllFourteenEventsRouteUpdatesAndFailClosedControl]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2IllegalOffsetJumpWithoutGapTerminatesAndDetachesNeverCloses]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum2StreamGapImmediateAdvanceSyntheticAndSamePTYReattach]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum3GenerationsReplacedSessionSamePTYAdvanceAndCrossGenReplay]' passed (0.012 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum4PendingInputBytesAndInputNoticeExactArithmetic]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionAddendumTests testAddendum7ReconnectFailedPreservesLinkScreenAttachedInfoAndPendingBytes]' passed (0.008 seconds).
+Test Suite 'TerminalSessionAddendumTests' passed at 2026-12-14 09:22:23.604.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.068 (0.069) seconds
+Test Suite 'TerminalSessionCloseAndDetachTests' started at 2026-12-14 09:22:23.604.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseCoalescesDuplicatesIgnoresWriteDenialHandlesCloseDenialAndRetries]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testCloseConfirmsNonZeroHostExitAndNeverConfirmsUncertainEndedOutcomes]' passed (0.035 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachDisablesWritesDrainsAdmittedTailAndFinalInputBeforeReturning]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachPreservesScriptedDetachTailAndPublishesBeforeReturn]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCloseAndDetachTests testDetachPreservesScriptedDetachTailAndPublishesBeforeReturn]' passed (0.008 seconds).
+Test Suite 'TerminalSessionCloseAndDetachTests' passed at 2026-12-14 09:22:23.664.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.059 (0.060) seconds
+Test Suite 'TerminalSessionConcurrencyTests' started at 2026-12-14 09:22:23.664.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputScrollSelectRenderCopySearchResizeAndCleanDetach]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputScrollSelectRenderCopySearchResizeAndCleanDetach]' passed (5.625 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputStormSearchAndHostClose]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionConcurrencyTests testConcurrentOutputStormSearchAndHostClose]' passed (3.055 seconds).
+Test Suite 'TerminalSessionConcurrencyTests' passed at 2026-12-14 09:22:32.344.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 8.680 (8.680) seconds
+Test Suite 'TerminalSessionCoreTests' started at 2026-12-14 09:22:32.344.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testAutomaticRepliesWriteImmediatelyInOrderWithoutUserInput]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testAutomaticRepliesWriteImmediatelyInOrderWithoutUserInput]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testDEC2026SynchronizedOutputManualSchedulerAndRealTimer]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testDEC2026SynchronizedOutputManualSchedulerAndRealTimer]' passed (0.186 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testOutputRendersOnScreenAndAdvancesMetrics]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testOutputRendersOnScreenAndAdvancesMetrics]' passed (0.023 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testResizeCoalescesRapidBurstsAndRemoteResizeInvokesCallback]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testResizeCoalescesRapidBurstsAndRemoteResizeInvokesCallback]' passed (0.022 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testSendFIFOOrderingAndBracketedPasteOffVsOn]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testSendFIFOOrderingAndBracketedPasteOffVsOn]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStandardPluginsOSC133AndAlternateScreen]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStandardPluginsOSC133AndAlternateScreen]' passed (0.025 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStatePublishingCoalescesMultipleUpdatesWithinFrameWindow]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testStatePublishingCoalescesMultipleUpdatesWithinFrameWindow]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testUnifiedProbeThrottleAtMostFourHzWithTrailingTailProbe]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionCoreTests testUnifiedProbeThrottleAtMostFourHzWithTrailingTailProbe]' passed (0.010 seconds).
+Test Suite 'TerminalSessionCoreTests' passed at 2026-12-14 09:22:32.639.
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.293 (0.295) seconds
+Test Suite 'TerminalSessionReplayIsolationTests' started at 2026-12-14 09:22:32.639.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testArmedLiveProbeTimerIsCancelledWhenSyntheticRecoveryArrives]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testArmedLiveProbeTimerIsCancelledWhenSyntheticRecoveryArrives]' passed (0.009 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplaySyntheticDelayedProbesProduceZeroSideEffectsThenLiveFiresAllOnce]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplaySyntheticDelayedProbesProduceZeroSideEffectsThenLiveFiresAllOnce]' passed (0.014 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplayTerminatedDirectlyByEndedWithoutReplayEndedProducesZeroSideEffects]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionReplayIsolationTests testReplayTerminatedDirectlyByEndedWithoutReplayEndedProducesZeroSideEffects]' passed (0.008 seconds).
+Test Suite 'TerminalSessionReplayIsolationTests' passed at 2026-12-14 09:22:32.671.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.031 (0.032) seconds
+Test Suite 'TerminalSessionThroughputTests' started at 2026-12-14 09:22:32.671.
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' started.
+/Users/y/data/ios/sshmon-wt/p2-02b1b/Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalSessionThroughputTests.swift:142: -[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat] : Test skipped - Opt-in benchmark (set AIRTTY_P202B1B_BENCH=1)
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testBenchmarkFiftyMiBThroughputAndMainThreadHeartbeat]' skipped (0.001 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testThroughputSanitySmallCorpus]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionThroughputTests testThroughputSanitySmallCorpus]' passed (0.429 seconds).
+Test Suite 'TerminalSessionThroughputTests' passed at 2026-12-14 09:22:33.101.
+	 Executed 2 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.430 (0.430) seconds
+Test Suite 'TerminalSessionViewportAndSearchTests' started at 2026-12-14 09:22:33.102.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testScrollRequestsUpdateStateAndRenderFrame]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testScrollRequestsUpdateStateAndRenderFrame]' passed (0.013 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSearchModesClearAndTenThousandHitCeiling]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSearchModesClearAndTenThousandHitCeiling]' passed (0.118 seconds).
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSelectionVariantsSelectedTextAndScreenTextIncludingWideChars]' started.
+Test Case '-[SSHMonCoreTests.TerminalSessionViewportAndSearchTests testSelectionVariantsSelectedTextAndScreenTextIncludingWideChars]' passed (0.011 seconds).
+Test Suite 'TerminalSessionViewportAndSearchTests' passed at 2026-12-14 09:22:33.244.
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.142 (0.143) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-14 09:22:33.244.
+	 Executed 38 tests, with 1 test skipped and 0 failures (0 unexpected) in 10.783 (10.792) seconds
+Test Suite 'Selected tests' passed at 2026-12-14 09:22:33.244.
+	 Executed 38 tests, with 1 test skipped and 0 failures (0 unexpected) in 10.783 (10.793) seconds
