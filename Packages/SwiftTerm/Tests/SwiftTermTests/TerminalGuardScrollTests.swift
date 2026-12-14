@@ -66,7 +66,7 @@ final class TerminalGuardScrollTests: XCTestCase {
                 XCTAssertTrue(frame.scroll.isUserScrolling)
                 XCTAssertEqual(frame.scroll.unseenLinesBelow, count)
                 XCTAssertEqual(frame.searchHighlights.map(\.startRow),
-                               Array(frame.scroll.topLine..<(frame.scroll.topLine + rows)))
+                               Array(frame.firstLineAbsoluteIndex..<(frame.firstLineAbsoluteIndex + frame.lines.count)))
                 if count <= anchor {
                     XCTAssertEqual(visible(frame), original)
                 } else {

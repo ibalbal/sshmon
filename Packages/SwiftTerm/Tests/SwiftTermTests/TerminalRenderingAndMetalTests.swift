@@ -233,15 +233,29 @@ final class TerminalRenderingAndMetalTests: XCTestCase {
         XCTAssertEqual(cache.scaledEntryCount, 0)
     }
 
-    func testBundledShadersMatchMetalSourceIdentically() throws {
-        let testFileURL = URL(fileURLWithPath: #filePath)
-        let packageRoot = testFileURL
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let sourceMetal = try Data(contentsOf: packageRoot.appendingPathComponent("Sources/SwiftTerm/Apple/Metal/Shaders.metal"))
-        let resourceTxt = try Data(contentsOf: packageRoot.appendingPathComponent("Resources/Shaders.metal.txt"))
-        XCTAssertEqual(sourceMetal, resourceTxt, "Shaders.metal and Resources/Shaders.metal.txt must stay byte-identical")
+    func testMetalLibraryLoadsAllRequiredShaderFunctionsAndPipelines() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("Metal device unavailable in test environment")
+        }
+        let library = try MetalPipelineSet.makeLibrary(device: device)
+        for functionName in MetalPipelineSet.requiredShaderFunctions {
+            XCTAssertNotNil(
+                library.makeFunction(name: functionName),
+                "Compiled Metal library must expose shader function '\(functionName)'"
+            )
+        }
+        let pipelineSet = try MetalPipelineSet(
+            device: device,
+            colorPixelFormat: MetalPipelineSet.preferredColorPixelFormat
+        )
+        XCTAssertEqual(pipelineSet.colorPixelFormat, .bgra8Unorm_srgb)
+        XCTAssertNotNil(pipelineSet.textPipeline)
+        XCTAssertNotNil(pipelineSet.textGrayPipeline)
+        XCTAssertNotNil(pipelineSet.colorPipeline)
+        XCTAssertNotNil(pipelineSet.cellTextPipeline)
+        XCTAssertNotNil(pipelineSet.cellTextGrayPipeline)
+        XCTAssertNotNil(pipelineSet.cellColorPipeline)
+        XCTAssertNotNil(pipelineSet.sampler)
     }
 
     func testMetalDisplayLinkFramesRotateDrawablesAcrossSmoothScroll() throws {

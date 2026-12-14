@@ -186,4 +186,29 @@ final class TerminalRenderFrameTests: XCTestCase {
         wait(for: [done], timeout: 10)
         XCTAssertGreaterThan(samples.withLockUnchecked { $0.count }, 1)
     }
+
+    func testCopyFrameOnLockOnUnlockOrderingAndHints() {
+        let state = TerminalStateGuard(options: .init(cols: 20, rows: 4))
+        let source = TerminalRenderSource(state: state)
+        var frame = TerminalRenderFrame()
+        var events: [String] = []
+        let updated = source.copyFrame(
+            into: &frame,
+            onLock: { events.append("lock") },
+            onUnlock: { events.append("unlock") }
+        )
+        XCTAssertTrue(updated)
+        XCTAssertEqual(events, ["lock", "unlock"])
+        XCTAssertEqual(frame.updateHint.bufferGeneration, 1)
+        XCTAssertEqual(frame.cellMetrics, .default)
+
+        events.removeAll()
+        let unchanged = source.copyFrame(
+            into: &frame,
+            onLock: { events.append("lock") },
+            onUnlock: { events.append("unlock") }
+        )
+        XCTAssertFalse(unchanged)
+        XCTAssertEqual(events, ["lock", "unlock"])
+    }
 }
