@@ -1,0 +1,39 @@
+=== P2-05B Before vs After Pixel Comparison ===
+remote-dark.png   | 1200x760 | before= 78780B after= 78780B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+remote-light.png  | 1200x760 | before= 77730B after= 77730B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+local-dark.png    | 1200x760 | before= 74836B after= 74836B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+local-light.png   | 1200x760 | before= 74484B after= 74484B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+split-dark.png    | 1200x760 | before=105293B after=105293B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+split-light.png   | 1200x760 | before=103530B after=103530B | diff=      0 / 912000 (0.00000%) | maxDelta=  0 | pixel-identical (0 diff)
+
+=== Adaptive Palette Contrast Verification (TerminalColorTheme.swift) ===
+Dark  (Graphite): fg #DEE6ED on bg #111417 -> 14.65:1 (HIG >= 4.5:1 PASS)
+Light (Quartz):   fg #1C242B on bg #F8F9FB -> 14.91:1 (HIG >= 4.5:1 PASS)
+
+=== Apple HIG 5-Lens Visual & Interaction Audit (P2-05B) ===
+Artifacts reviewed:
+- 6 after/ screenshots (1200x760 CG): remote-dark, remote-light, local-dark, local-light, split-dark, split-light
+- Modified UI/session callers: TerminalAppearanceMenuButton.swift, WorkbenchTopBar+Menus.swift, WorkbenchLocalTerminalPane.swift
+HIG references consulted: accessibility.md, typography.md, color.md, dark-mode.md, layout.md, designing-for-macos.md, menus.md, split-views.md
+
+Verdict: Excellent (Critical: 0, High: 0, Medium: 0)
+
+1. Lens 1 — Accessibility (Critical: 0)
+   - Type scale (`typography.md › Ensuring legibility`, `accessibility.md › Vision`): default 13pt matches macOS default (13pt); lower clamp 10pt matches macOS minimum (10pt); per-session zoom range 10–22pt preserved.
+   - Contrast (`accessibility.md › Vision`, `dark-mode.md › Dark Mode colors`): Adaptive Dark Graphite #DEE6ED on #111417 = 14.65:1; Adaptive Light Quartz #1C242B on #F8F9FB = 14.91:1 (both exceed 4.5:1 AA and 7:1 enhanced recommendation).
+   - Keyboard & labels: icon-only toolbar controls retain explicit accessibility labels and tooltips; `⌘+`/`⌘−`/`⌘0` operate via responder chain and focused-pane menu actions.
+
+2. Lens 2 — Platform Conventions (High: 0)
+   - Appearance (`dark-mode.md › Best practices`): all 6 scenes render cleanly in both light and dark appearances with adaptive terminal chrome and canvas.
+   - Split views (`split-views.md › Desktop (macOS)`): thin 1pt divider separates horizontal panes (`69 × 36` each) cleanly with zero overlap or clipping.
+   - Menus (`menus.md › Toggled items`): active theme, font, scrollback, and OSC 52 selections show standard checkmarks; zoom/reset targets the focused split pane (`activeSession` / `focused`).
+
+3. Lens 3 — Visual Design & Craft (High: 0, Medium: 0)
+   - Pixel parity: 0 / 912,000 differing pixels (0.00000%) across all 6 scenes vs pre-migration baseline; byte-for-byte identical PNGs.
+   - Typography & layout (`layout.md › Visual hierarchy`): CJK + ASCII monospace alignment, ANSI hierarchy, OSC 133 markers, and chrome-free local terminal canvas remain sharp in both modes.
+
+4. Lens 4 — Interaction (High: 0)
+   - Per-session zoom delta (`⌘+`/`⌘−`/`⌘0`) isolates focused panes from peers and preserves relative offset when global Store `fontSize` changes, while global appearance fields synchronize immediately across remote, local, and split panes via `TerminalAppearanceStore` Observation.
+
+5. Lens 5 — Content & Writing (High: 0)
+   - Menu copy stays concise and accurate (`menus.md › Labels`): `TerminalAppearanceMenuButton` reset label (`恢复默认字号 (<Store fontSize>pt)  ⌘0`) stays `13pt` at default and accurately reflects custom Store font sizes without misleading hardcoded values.

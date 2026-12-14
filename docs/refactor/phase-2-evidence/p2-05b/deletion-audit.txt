@@ -1,0 +1,63 @@
+=== P2-05B Deletion & Single-Source Audit ===
+Date: 2026-12-14T04:30:36Z
+
+1. Deleted §5 symbols across App/macOS and App/Tests (tracked + untracked via rg):
+$ rg -n -w 'preferredScrollbackLimit|savePreferredScrollbackLimit|preferredFontLigaturesEnabled|savePreferredFontLigaturesEnabled|preferredVisualBellEnabled|savePreferredVisualBellEnabled|preferredOSC52Policy|savePreferredOSC52Policy|preferredAllowOSC52Clipboard|savePreferredAllowOSC52Clipboard|preferredFontSize|savePreferredFontSize|preferredTheme|savePreferredTheme|preferredFontFamily|savePreferredFontFamily|syncSharedPreferences' App/macOS App/Tests
+EXIT=1 (0 hits — PASS)
+
+2. Deleted legacy terminal.*.v1 keys across App/macOS:
+$ rg -n 'terminal\.(fontSize|colorTheme|fontFamily|fontLigatures|scrollbackLimit|visualBell|osc52Policy|allowOSC52Clipboard)\.v1' App/macOS
+EXIT=1 (0 hits — PASS)
+
+3. Deleted legacy terminal.*.v1 keys across App/Tests (excluding explicit B9 ignore-legacy test):
+$ rg -n 'terminal\.(fontSize|colorTheme|fontFamily|fontLigatures|scrollbackLimit|visualBell|osc52Policy|allowOSC52Clipboard)\.v1' App/Tests --glob '!TerminalAppearanceStoreMigrationTests.swift'
+EXIT=1 (0 hits — PASS)
+
+   (Note: TerminalAppearanceStoreMigrationTests.swift:testB9_LegacyAppearanceKeysAreIgnoredAndNeverWritten intentionally seeds those 8 legacy key literals into an isolated UserDefaults suite to assert TerminalAppearanceStore + sessions ignore them, matching Packages/SSHMonKit/Tests/SSHMonCoreTests/Terminal/TerminalAppearanceStoreTests.swift:11-14.)
+
+4. Direct UserDefaults writes in App/macOS/Terminal and App/macOS/Workbench/LocalPTYSession.swift (must ONLY be platform-5, shellIntegrationAutoInject, metalRenderer, PersistentSessionMode, or non-appearance UI prefs):
+$ rg -n 'defaults\??\.set\(|UserDefaults\.standard\.set\(|airtty\.terminal\.' App/macOS/Terminal App/macOS/Workbench/LocalPTYSession.swift
+App/macOS/Terminal/Session/SSHTerminalSessionTypes.swift:149:        defaults?.set(enabled, forKey: metalRendererDefaultsKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:127:        defaults?.set(enabled, forKey: shellIntegrationAutoInjectKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:135:        defaults?.set(enabled, forKey: optionAsMetaKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:143:        defaults?.set(enabled, forKey: confirmMultilinePasteKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:151:        defaults?.set(enabled, forKey: copyOnSelectKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:159:        defaults?.set(enabled, forKey: allowMouseReportingKey)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:167:        defaults?.set(enabled, forKey: rightClickMouseReportingKey)
+
+5. TerminalAppearanceStore instantiation sites across App/macOS (single AppModel store + fallback/demo only):
+$ rg -n 'TerminalAppearanceStore\(' App/macOS
+App/macOS/Workbench/LocalPTYSession.swift:89:            resolvedStore = TerminalAppearanceStore(defaults: defaults)
+App/macOS/App/AppModel.swift:120:            self.terminalAppearanceStore = TerminalAppearanceStore(defaults: customDefaults)
+App/macOS/Terminal/TerminalView/SSHTerminalAppearance.swift:114:        return (TerminalAppearanceStore(defaults: isolatedDefaults), suiteName)
+App/macOS/Terminal/Session/SSHTerminalSession.swift:178:            resolvedAppearanceStore = TerminalAppearanceStore(defaults: .standard)
+
+6. Targeted GREEN test suite summary (from docs/refactor/phase-2-evidence/p2-05b/tests.txt):
+4286:Test Suite 'TerminalAppearanceStoreMigrationTests' passed at 2026-12-14 12:29:35.847.
+4287:	 Executed 10 tests, with 0 failures (0 unexpected) in 0.579 (0.582) seconds
+4338:Test Suite 'TerminalArchitectureUpgradeTests' passed at 2026-12-14 12:29:36.785.
+4339:	 Executed 5 tests, with 0 failures (0 unexpected) in 0.937 (0.938) seconds
+4379:Test Suite 'TerminalCoreEmulationTests' passed at 2026-12-14 12:29:37.087.
+4380:	 Executed 14 tests, with 0 failures (0 unexpected) in 0.298 (0.302) seconds
+4404:Test Suite 'TerminalSplitAndPasteSanitizationTests' passed at 2026-12-14 12:29:37.640.
+4405:	 Executed 8 tests, with 0 failures (0 unexpected) in 0.551 (0.553) seconds
+4424:Test Suite 'TerminalSplitPolishTests' passed at 2026-12-14 12:29:37.764.
+4425:	 Executed 5 tests, with 0 failures (0 unexpected) in 0.123 (0.124) seconds
+4546:Test Suite 'TerminalWorkspacePresentationTests' passed at 2026-12-14 12:29:40.398.
+4547:	 Executed 12 tests, with 0 failures (0 unexpected) in 2.630 (2.633) seconds
+4574:Test Suite 'WorkbenchBrokerAndLocalPTYTests' passed at 2026-12-14 12:29:40.770.
+4575:	 Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.371 (0.372) seconds
+4576:Test Suite 'SSHMonAppTests.xctest' passed at 2026-12-14 12:29:40.770.
+4577:	 Executed 60 tests, with 1 test skipped and 0 failures (0 unexpected) in 5.489 (5.505) seconds
+4578:Test Suite 'Selected tests' passed at 2026-12-14 12:29:40.770.
+4579:	 Executed 60 tests, with 1 test skipped and 0 failures (0 unexpected) in 5.489 (5.505) seconds
+
+7. Final `git grep` verification (tracked + --untracked, including deleted key constants):
+$ git grep -n -w -E 'preferredScrollbackLimit|savePreferredScrollbackLimit|preferredFontLigaturesEnabled|savePreferredFontLigaturesEnabled|preferredVisualBellEnabled|savePreferredVisualBellEnabled|preferredOSC52Policy|savePreferredOSC52Policy|preferredAllowOSC52Clipboard|savePreferredAllowOSC52Clipboard|preferredFontSize|savePreferredFontSize|preferredTheme|savePreferredTheme|preferredFontFamily|savePreferredFontFamily|syncSharedPreferences|fontSizeKey|allowOSC52ClipboardKey|osc52PolicyKey|themeKey|fontFamilyKey|fontLigaturesKey|scrollbackLimitKey|visualBellKey' -- App/macOS App/Tests
+EXIT=1 (0 hits — PASS)
+
+$ git grep --untracked -n -w -E 'preferredScrollbackLimit|savePreferredScrollbackLimit|preferredFontLigaturesEnabled|savePreferredFontLigaturesEnabled|preferredVisualBellEnabled|savePreferredVisualBellEnabled|preferredOSC52Policy|savePreferredOSC52Policy|preferredAllowOSC52Clipboard|savePreferredAllowOSC52Clipboard|preferredFontSize|savePreferredFontSize|preferredTheme|savePreferredTheme|preferredFontFamily|savePreferredFontFamily|syncSharedPreferences|fontSizeKey|allowOSC52ClipboardKey|osc52PolicyKey|themeKey|fontFamilyKey|fontLigaturesKey|scrollbackLimitKey|visualBellKey' -- App/macOS App/Tests
+EXIT=1 (0 hits — PASS)
+
+$ git grep --untracked -n -E 'terminal\.(fontSize|colorTheme|fontFamily|fontLigatures|scrollbackLimit|visualBell|osc52Policy|allowOSC52Clipboard)\.v1' -- App/macOS
+EXIT=1 (0 hits — PASS)
