@@ -16,6 +16,9 @@ import AppKit
 #endif
 
 enum ProceduralGlyphRenderer {
+    private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    private static let whiteCGColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
     /// Returns `true` if `codePoint` is rendered procedurally (Powerline, Braille, Geometric Shapes, Sextants/Mosaics).
     static func supports(codePoint: UInt32) -> Bool {
         switch codePoint {
@@ -32,6 +35,14 @@ enum ProceduralGlyphRenderer {
         }
     }
 
+    /// Returns `true` if `codePoint` is handled by any procedural renderer (Box Drawing, Block Elements,
+    /// Powerline, Braille, Geometric Shapes, or Legacy Computing Sextants/Mosaics).
+    static func supportsAnyProcedural(codePoint: UInt32) -> Bool {
+        BoxDrawingRenderer.supports(codePoint: codePoint)
+            || BlockElementRenderer.supports(codePoint: codePoint)
+            || supports(codePoint: codePoint)
+    }
+
     /// Draws `codePoint` into `context` inside `(cellOrigin, cellSize)` where `cellOrigin` is bottom-left in points.
     @discardableResult
     static func draw(
@@ -43,10 +54,33 @@ enum ProceduralGlyphRenderer {
         color: TTColor,
         baseThicknessPx: Int
     ) -> Bool {
+        draw(
+            codePoint: codePoint,
+            in: context,
+            cellOrigin: cellOrigin,
+            cellSize: cellSize,
+            scale: scale,
+            cgColor: color.cgColor,
+            baseThicknessPx: baseThicknessPx
+        )
+    }
+
+    /// Cross-platform `CGColor` entry point for Powerline, Braille, Geometric Shapes, and Legacy Computing symbols.
+    @discardableResult
+    static func draw(
+        codePoint: UInt32,
+        in context: CGContext,
+        cellOrigin: CGPoint,
+        cellSize: CGSize,
+        scale: CGFloat,
+        cgColor: CGColor,
+        baseThicknessPx: Int
+    ) -> Bool {
         guard supports(codePoint: codePoint) else { return false }
-        let widthPx = max(1, Int(round(cellSize.width * scale)))
-        let heightPx = max(1, Int(round(cellSize.height * scale)))
-        let minStrokePx = max(1, Int(round(scale)))
+        let safeScale = max(1, scale)
+        let widthPx = max(1, Int(round(cellSize.width * safeScale)))
+        let heightPx = max(1, Int(round(cellSize.height * safeScale)))
+        let minStrokePx = max(1, Int(round(safeScale)))
         let strokePx = max(minStrokePx, baseThicknessPx)
 
         let canvas = ProceduralCellCanvas(
@@ -55,9 +89,9 @@ enum ProceduralGlyphRenderer {
             cellSize: cellSize,
             widthPx: widthPx,
             heightPx: heightPx,
-            scale: max(1, scale),
+            scale: safeScale,
             strokePx: strokePx,
-            color: color.cgColor
+            color: cgColor
         )
 
         switch codePoint {
@@ -73,6 +107,77 @@ enum ProceduralGlyphRenderer {
         default:
             return false
         }
+    }
+
+    /// Unified cross-platform rasterizer for any procedural glyph (`BoxDrawing`, `BlockElement`,
+    /// `Powerline`, `Braille`, `Geometric`, `LegacyComputing`) into premultiplied BGRA32 white mask bytes.
+    static func rasterizeProceduralMask(
+        codePoint: UInt32,
+        cellWidthPx: Int,
+        cellHeightPx: Int,
+        scale: CGFloat,
+        baseThicknessPx: Int,
+        antiAlias: Bool
+    ) -> [UInt8]? {
+        guard cellWidthPx > 0, cellHeightPx > 0, supportsAnyProcedural(codePoint: codePoint) else {
+            return nil
+        }
+        let safeScale = max(1, scale)
+        let bytesPerPixel = 4
+        var pixels = Array(repeating: UInt8(0), count: cellWidthPx * cellHeightPx * bytesPerPixel)
+        let drew = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            guard let context = CGContext(
+                data: base,
+                width: cellWidthPx,
+                height: cellHeightPx,
+                bitsPerComponent: 8,
+                bytesPerRow: cellWidthPx * bytesPerPixel,
+                space: Self.sRGBColorSpace,
+                bitmapInfo: bitmapInfo
+            ) else {
+                return false
+            }
+
+            let cellSize = CGSize(width: CGFloat(cellWidthPx) / safeScale, height: CGFloat(cellHeightPx) / safeScale)
+            context.scaleBy(x: safeScale, y: safeScale)
+            if BoxDrawingRenderer.supports(codePoint: codePoint) {
+                context.setShouldAntialias(false)
+                context.setAllowsAntialiasing(false)
+                BoxDrawingRenderer.draw(
+                    codePoint: codePoint,
+                    in: context,
+                    cellOrigin: .zero,
+                    cellSize: cellSize,
+                    scale: safeScale,
+                    cgColor: Self.whiteCGColor,
+                    baseThicknessPx: baseThicknessPx
+                )
+                return true
+            }
+            if BlockElementRenderer.supports(codePoint: codePoint) {
+                return BlockElementRenderer.draw(
+                    codePoint: codePoint,
+                    in: context,
+                    cellOrigin: .zero,
+                    cellSize: cellSize,
+                    scale: safeScale,
+                    cgColor: Self.whiteCGColor,
+                    antiAlias: antiAlias
+                )
+            }
+            return draw(
+                codePoint: codePoint,
+                in: context,
+                cellOrigin: .zero,
+                cellSize: cellSize,
+                scale: safeScale,
+                cgColor: Self.whiteCGColor,
+                baseThicknessPx: baseThicknessPx
+            )
+        }
+        return drew ? pixels : nil
     }
 
     /// Monotonic integer grid partition `round(index * totalPx / divisions)` guaranteeing zero gaps and zero overlaps.

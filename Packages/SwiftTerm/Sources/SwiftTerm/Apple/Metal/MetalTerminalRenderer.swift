@@ -148,7 +148,7 @@ final class MetalTerminalRenderer: NSObject, MTKViewDelegate {
             throw MetalError.commandQueueUnavailable
         }
         self.commandQueue = commandQueue
-        self.pipelines = try MetalPipelineSet(device: device, view: view)
+        self.pipelines = try MetalPipelineSet(device: device, colorPixelFormat: view.colorPixelFormat)
         self.bufferPool = MetalBufferPool(device: device)
         self.atlasStore = try MetalGlyphAtlasStore(device: device)
         self.textureStore = MetalTextureStore(device: device)

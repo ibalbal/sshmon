@@ -1,11 +1,13 @@
-#if os(macOS)
+#if canImport(CoreText) && canImport(CoreGraphics)
 import CoreGraphics
 import CoreText
 
-final class CoreTextGlyphRasterizer {
+final class CoreTextGlyphRasterizer: Sendable {
     private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-    private static let whiteColor = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
+    private static let whiteColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+
+    init() {}
 
     func rasterize(font: CTFont, glyph: CGGlyph) -> GlyphBitmap? {
         var glyphVar = glyph

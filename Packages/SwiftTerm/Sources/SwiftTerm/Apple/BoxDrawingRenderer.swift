@@ -77,12 +77,32 @@ struct BoxDrawingRenderer {
     static let lowerBoundary: Int32 = 0x2500
     static let upperBoundary: Int32 = 0x257F
 
+    static func supports(codePoint: UInt32) -> Bool {
+        codePoint >= UInt32(lowerBoundary) && codePoint <= UInt32(upperBoundary)
+    }
+
     static func draw(codePoint: UInt32,
                      in context: CGContext,
                      cellOrigin: CGPoint,
                      cellSize: CGSize,
                      scale: CGFloat,
                      color: TTColor,
+                     baseThicknessPx: Int) {
+        draw(codePoint: codePoint,
+             in: context,
+             cellOrigin: cellOrigin,
+             cellSize: cellSize,
+             scale: scale,
+             cgColor: color.cgColor,
+             baseThicknessPx: baseThicknessPx)
+    }
+
+    static func draw(codePoint: UInt32,
+                     in context: CGContext,
+                     cellOrigin: CGPoint,
+                     cellSize: CGSize,
+                     scale: CGFloat,
+                     cgColor: CGColor,
                      baseThicknessPx: Int) {
         let cellWidthPx = max(1, Int(round(cellSize.width * scale)))
         let cellHeightPx = max(1, Int(round(cellSize.height * scale)))
@@ -98,8 +118,8 @@ struct BoxDrawingRenderer {
         let lightPx = max(1, max(baseThicknessPx, minStrokePx))
         let heavyPx = max(1, lightPx * 2)
 
-        context.setFillColor(color.cgColor)
-        context.setStrokeColor(color.cgColor)
+        context.setFillColor(cgColor)
+        context.setStrokeColor(cgColor)
 
         switch codePoint {
         case 0x2500: linesChar(lines: Lines(up: .none, right: .light, down: .none, left: .light), canvas: canvas, baseThicknessPx: baseThicknessPx)

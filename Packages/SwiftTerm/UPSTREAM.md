@@ -9,19 +9,19 @@ The terminal engine, shared Apple renderer and macOS/iOS frontends are vendored.
 Examples, upstream test suites and benchmark tooling are omitted.
 Package.swift is a library-only manifest so builds do not need to download
 upstream demo/benchmark dependencies. No SSH or credential handling lives here.
-The optional shader is copied unchanged as `Resources/Shaders.metal.txt` and
-loaded by the existing runtime compiler fallback. The original `.metal` source
-is excluded from build inputs so Xcode does not require an optional Metal
-toolchain for the default CoreGraphics terminal.
+Metal shaders (`Sources/SwiftTerm/Apple/Metal/Shaders.metal`) are compiled at
+build time via SwiftPM `.process(...)` into `SwiftTerm_SwiftTerm.bundle`'s
+`default.metallib` and loaded directly via `MTLDevice.makeDefaultLibrary(bundle: .module)`
+on both macOS 15+ and iOS 17+. `Resources/Shaders.metal.txt`, runtime MSL
+compilation, and candidate bundle path searches have been removed.
 
 Two access-control-only changes expose existing methods as `open` instead of
 `public`: `TerminalView.draw` (clear the transparent backing before redrawing)
 and `LocalProcessTerminalView.clipboardCopy` (disable unsolicited remote OSC 52
 clipboard writes). Their upstream implementations are unchanged.
 
-The optional Metal resource lookup first checks the signed app's
-`Contents/Resources` before the standard SwiftPM Bundle.module fallback, so
-packaged applications do not depend on the development machine's build path.
+(Legacy packaged-app `Contents/Resources` Metal lookup was removed in P2-04 in
+favor of build-time compiled `Bundle.module` metallib loading.)
 
 SSHMon terminal polish (0.4.1):
 - Expose overlay scroller configuration, row height, history distance, alternate
@@ -242,6 +242,47 @@ AirTTY P2-03 (parser ownership, frame copies and checkpoints)
 - Tests cover byte boundaries, response order, 120 Hz concurrent copies,
   checkpoint continuation, full history and view overlays. Release benchmarks
   are opt-in via `AIRTTY_CHECKPOINT_BENCH=1` and `AIRTTY_P203_BENCH=1`.
+
+AirTTY P2-04 (shared cross-platform Metal render kernel, M1 + M2)
+
+- `Package.swift` raises minimum platforms to macOS 15 and iOS 17, declares
+  `Sources/SwiftTerm/Apple/Metal/Shaders.metal` as `.process(...)`, removes
+  `Resources/Shaders.metal.txt`, and `Apple/Metal/MetalPipelineLibrary.swift`
+  loads shaders exclusively via `device.makeDefaultLibrary(bundle: .module)`
+  without `MTKView` or runtime compilation.
+- `Apple/Metal/GlyphAtlas.swift` is cross-platform (macOS + iOS) and allocates
+  replacement textures atomically before mutating live state so allocation
+  failures never overwrite textures referenced by in-flight GPU command buffers;
+  `beginPass()` bounds resets per pass to prevent single-frame overflow livelock.
+- `Apple/Metal/MetalAtlasAndTextureStore.swift` delegates procedural mask
+  rasterization directly to shared `ProceduralGlyphRenderer.rasterizeProceduralMask`,
+  deleting duplicate custom procedural bitmap code.
+- `Concurrency/TerminalRenderInvalidation.swift`, `TerminalRenderFrameTypes.swift`,
+  `TerminalGuardPalette.swift`, `TerminalGuardImages.swift` (+ Attachment/Insertion/Relayout),
+  `TerminalFrameLineBuilder.swift`, `TerminalRenderSource.swift`, `TerminalStateGuard.swift`,
+  `TerminalViewport.swift`, and `TerminalEventCollector.swift` add coalesced wakeups
+  (`bind(to:)` / `TerminalRenderBinding`), 16-bit `TerminalFramePalette` snapshots (OSC
+  4/10/11/12/104/110/111/112, `installPalette`, reset/restore), independent `TerminalInputAnchor`,
+  `TerminalFrameUpdateHint` (erase/DEC 2026/resize-interrupted sync metadata),
+  `currentSearchHighlight`, `TerminalAnchoredSelectionRequest`, frame-scoped hot-register
+  grapheme/OSC 8 lock-hold optimization, and O(visible) M2 image handoff (Kitty direct +
+  Unicode virtual placements, Sixel, iTerm2 inline images) with off-lock release of retired
+  image payloads.
+- `Apple/Rendering/{Contracts,Model,Scheduling,Metal}/` implements the cross-platform
+  three-thread render kernel completely decoupled from AppKit/UIKit/`MTKView`/`TerminalView`:
+  `TerminalRowModel` (atlas-independent logical glyph LRU cache, unified ligature cursor-break,
+  procedural box/block/Powerline geometry, IME overlay, accessibility contrast/differentiate-
+  without-color, `TerminalPresentedSnapshot`), `TerminalFrameScheduler` (adaptive refresh
+  rate with 500 ms active window, monotonic cursor blink, bounded non-DEC erase coalescing,
+  retry backoff), `TerminalWindowRenderThread` (dedicated per-window `Thread` + `RunLoop` +
+  permanent `CFRunLoopSource` + per-pane `CAMetalDisplayLink` with `preferredFrameLatency = 1.0`),
+  `TerminalRenderSurface` (generation-gated session isolation, bounded dropped-presentation
+  retry for initial/resume swapchain priming, and presentation correlation), and
+  `TerminalMetalRenderer` (per-surface in-flight limits, multi-page glyph atlas, byte-budgeted
+  M2 image texture cache with optional async decode, shared-path offscreen PNG capture).
+- End-to-end integration tests (`TerminalRenderIntegration*.swift`) verify the full
+  real-guard pipeline, standalone macOS `NSWindow` and iOS `UIWindow` hosts, cross-platform
+  parity, M2 images, and opt-in Release lock/UX benchmarks (`AIRTTY_P203_BENCH=1` / `AIRTTY_P204_BENCH=1`).
 
 The tmux/htop excerpt in `TerminalSliceTests.swift` comes from
 [Alacritty's terminal reference recording](https://github.com/alacritty/alacritty/blob/3eb15387addf2861e07fbc02c3aa628725199333/alacritty_terminal/tests/ref/tmux_htop/alacritty.recording)

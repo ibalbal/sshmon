@@ -102,5 +102,71 @@ struct BlockElementRenderItem {
     let rects: [BlockElementRect]
     let foregroundColor: TTColor
 }
+
+enum BlockElementRenderer {
+    static func supports(codePoint: UInt32) -> Bool {
+        codePoint >= UInt32(BlockElementMapping.lowerBoundary)
+            && codePoint <= UInt32(BlockElementMapping.upperBoundary)
+            && BlockElementMapping.rects(for: codePoint) != nil
+    }
+
+    /// Draws a Unicode Block Element (`U+2580...U+259F`) using monotonic pixel-snapped 8-division
+    /// boundaries so adjacent cells connect seamlessly across scales, font sizes, and line heights.
+    @discardableResult
+    static func draw(
+        codePoint: UInt32,
+        in context: CGContext,
+        cellOrigin: CGPoint,
+        cellSize: CGSize,
+        scale: CGFloat,
+        cgColor: CGColor,
+        antiAlias: Bool = false
+    ) -> Bool {
+        guard let rects = BlockElementMapping.rects(for: codePoint) else { return false }
+        let safeScale = max(1, scale)
+        let widthPx = max(1, Int(round(cellSize.width * safeScale)))
+        let heightPx = max(1, Int(round(cellSize.height * safeScale)))
+        context.setShouldAntialias(antiAlias)
+        context.setAllowsAntialiasing(antiAlias)
+        for rect in rects {
+            let rx0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x0), divisions: 8, totalPx: widthPx)
+            let rx1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.x1), divisions: 8, totalPx: widthPx)
+            let ry0 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y0), divisions: 8, totalPx: heightPx)
+            let ry1 = ProceduralGlyphRenderer.gridEdgePx(Int(rect.y1), divisions: 8, totalPx: heightPx)
+            guard rx1 > rx0, ry1 > ry0 else { continue }
+            let drawRect = CGRect(
+                x: cellOrigin.x + CGFloat(rx0) / safeScale,
+                y: cellOrigin.y + cellSize.height - CGFloat(ry1) / safeScale,
+                width: CGFloat(rx1 - rx0) / safeScale,
+                height: CGFloat(ry1 - ry0) / safeScale
+            )
+            let alpha = max(0, min(1, rect.alpha.rawValue))
+            context.setFillColor(cgColor.copy(alpha: cgColor.alpha * alpha) ?? cgColor)
+            context.fill(drawRect)
+        }
+        return true
+    }
+
+    @discardableResult
+    static func draw(
+        codePoint: UInt32,
+        in context: CGContext,
+        cellOrigin: CGPoint,
+        cellSize: CGSize,
+        scale: CGFloat,
+        color: TTColor,
+        antiAlias: Bool = false
+    ) -> Bool {
+        draw(
+            codePoint: codePoint,
+            in: context,
+            cellOrigin: cellOrigin,
+            cellSize: cellSize,
+            scale: scale,
+            cgColor: color.cgColor,
+            antiAlias: antiAlias
+        )
+    }
+}
 #endif
 
