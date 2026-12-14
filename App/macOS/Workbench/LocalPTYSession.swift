@@ -26,13 +26,23 @@ final class LocalPTYSession: Identifiable {
     var columns: Int = 80
     var rows: Int = 24
     var fontSize: CGFloat
+    private(set) var temporaryFontSizeDelta: CGFloat = 0
     var colorTheme: TerminalColorTheme
     var fontFamily: String
     var fontLigaturesEnabled: Bool
+    var scrollbackLimit: Int
+    var visualBellEnabled: Bool
+    var osc52Policy: TerminalOSC52Policy
+    var lineHeightMultiplier: CGFloat
+    var cursorStyle: TerminalCursorStyle
 
     @ObservationIgnored let terminal: SSHShellView
+    @ObservationIgnored let appearanceStore: TerminalAppearanceStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var isDarkAppearance: Bool
+    @ObservationIgnored private var lastAppliedStoreLineHeight: CGFloat
+    @ObservationIgnored private var lastAppliedStoreCursorStyle: TerminalCursorStyle
+    @ObservationIgnored private var isApplyingAppearanceStore = false
     @ObservationIgnored private let childSlot = LocalPTYChildSlot()
     @ObservationIgnored private var hasRenderedDemoBanner = false
     @ObservationIgnored private var isStopped = false
@@ -54,7 +64,8 @@ final class LocalPTYSession: Identifiable {
         request: WorkbenchLaunchRequest,
         isDemo: Bool,
         isDark: Bool,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        appearanceStore: TerminalAppearanceStore
     ) {
         self.id = id
         let trimmedDir = request.normalizedDirectory
@@ -65,15 +76,26 @@ final class LocalPTYSession: Identifiable {
         self.isDemo = isDemo
         self.defaults = defaults
         self.isDarkAppearance = isDark
+        self.appearanceStore = appearanceStore
         let shellName = URL(fileURLWithPath: Self.resolveLoginShell(environment: ProcessInfo.processInfo.environment)).lastPathComponent
         self.title = request.resolvedCommand ?? shellName
         self.statusText = isDemo ? "演示模式（已禁用本机 Shell 执行）" : "正在启动本机终端…"
-        self.fontSize = SSHTerminalAppearance.preferredFontSize(defaults: isDemo ? nil : defaults)
-        self.fontFamily = SSHTerminalAppearance.preferredFontFamily(defaults: isDemo ? nil : defaults)
-        self.colorTheme = SSHTerminalAppearance.preferredTheme(defaults: isDemo ? nil : defaults)
-        self.fontLigaturesEnabled = SSHTerminalAppearance.preferredFontLigaturesEnabled(defaults: isDemo ? nil : defaults)
+        self.fontSize = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize)
+        self.fontFamily = SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily)
+        self.colorTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDark)
+        self.fontLigaturesEnabled = appearanceStore.ligaturesEnabled
+        self.scrollbackLimit = appearanceStore.scrollbackLines
+        self.visualBellEnabled = appearanceStore.visualBell
+        self.osc52Policy = appearanceStore.osc52Policy
+        let initialLineHeight = CGFloat(appearanceStore.lineHeightMultiplier)
+        let initialCursorStyle = appearanceStore.cursorStyle
+        self.lineHeightMultiplier = initialLineHeight
+        self.cursorStyle = initialCursorStyle
+        self.lastAppliedStoreLineHeight = initialLineHeight
+        self.lastAppliedStoreCursorStyle = initialCursorStyle
         self.terminal = SSHShellView(frame: CGRect(x: 0, y: 0, width: 760, height: 460))
         configureTerminalView()
+        observeAppearanceStore()
     }
 
     deinit {
@@ -147,35 +169,49 @@ final class LocalPTYSession: Identifiable {
 
     func refreshAppearance(isDark: Bool) {
         isDarkAppearance = isDark
-        SSHTerminalAppearance.applyColors(to: terminal, theme: colorTheme, isDark: isDark)
+        let resolvedTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDark)
+        if colorTheme != resolvedTheme { colorTheme = resolvedTheme }
+        SSHTerminalAppearance.applyColors(to: terminal, theme: resolvedTheme, isDark: isDark)
     }
 
     func selectTheme(_ next: TerminalColorTheme) {
-        colorTheme = next
-        if !isDemo { SSHTerminalAppearance.savePreferredTheme(next, defaults: defaults) }
-        SSHTerminalAppearance.applyColors(to: terminal, theme: next, isDark: isDarkAppearance)
+        appearanceStore.themeIDLight = next.rawValue
+        appearanceStore.themeIDDark = next.rawValue
+        syncAppearanceFromStore()
     }
 
     func selectFontFamily(_ family: String) {
-        fontFamily = family
-        if !isDemo { SSHTerminalAppearance.savePreferredFontFamily(family, defaults: defaults) }
-        terminal.font = SSHTerminalAppearance.resolvedFont(family: family, size: fontSize)
-        terminal.syncPtyWindowSizeIfNeeded(force: true)
+        appearanceStore.fontFamily = SSHTerminalAppearance.normalizedFontFamily(family)
+        syncAppearanceFromStore()
     }
 
     func changeFont(by delta: CGFloat) {
-        applyFontSize(min(22, max(10, fontSize + delta)))
+        let base = CGFloat(appearanceStore.fontSize)
+        let current = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize, delta: temporaryFontSizeDelta)
+        let next = min(SSHTerminalAppearance.maxFontSize, max(SSHTerminalAppearance.minFontSize, current + delta))
+        let nextDelta = next - base
+        guard abs(next - fontSize) > 0.001 || abs(nextDelta - temporaryFontSizeDelta) > 0.001 else { return }
+        temporaryFontSizeDelta = nextDelta
+        fontSize = next
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: next)
+        terminal.syncPtyWindowSizeIfNeeded(force: true)
     }
 
     func resetFont() {
-        applyFontSize(SSHTerminalAppearance.defaultFontSize)
+        let target = SSHTerminalAppearance.effectiveFontSize(baseSize: appearanceStore.fontSize)
+        guard abs(temporaryFontSizeDelta) > 0.001 || abs(fontSize - target) > 0.001 else { return }
+        temporaryFontSizeDelta = 0
+        fontSize = target
+        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: target)
+        terminal.syncPtyWindowSizeIfNeeded(force: true)
     }
 
-    func setFontLigaturesEnabled(_ enabled: Bool) {
-        fontLigaturesEnabled = enabled
-        if !isDemo { SSHTerminalAppearance.savePreferredFontLigaturesEnabled(enabled, defaults: defaults) }
-        terminal.fontLigaturesEnabled = enabled
-    }
+    func setFontLigaturesEnabled(_ enabled: Bool) { appearanceStore.ligaturesEnabled = enabled; syncAppearanceFromStore() }
+    func toggleFontLigatures() { setFontLigaturesEnabled(!appearanceStore.ligaturesEnabled) }
+    func setVisualBellEnabled(_ enabled: Bool) { appearanceStore.visualBell = enabled; syncAppearanceFromStore() }
+    func toggleVisualBell() { setVisualBellEnabled(!appearanceStore.visualBell) }
+    func setOSC52Policy(_ policy: TerminalOSC52Policy) { appearanceStore.osc52Policy = policy; syncAppearanceFromStore() }
+    func toggleAllowOSC52Clipboard() { setOSC52Policy(appearanceStore.osc52Policy == .block ? .allow : .block) }
 
     func focus(in window: NSWindow?) {
         hasUnreadOutput = false
@@ -231,15 +267,17 @@ final class LocalPTYSession: Identifiable {
         let prefs: UserDefaults? = isDemo ? nil : defaults
         SSHTerminalAppearance.apply(
             to: terminal, fontSize: fontSize, fontFamily: fontFamily,
-            fontLigatures: SSHTerminalAppearance.preferredFontLigaturesEnabled(defaults: prefs),
-            scrollbackLimit: SSHTerminalAppearance.preferredScrollbackLimit(defaults: prefs),
+            lineHeightMultiplier: lineHeightMultiplier, fontLigatures: fontLigaturesEnabled,
+            scrollbackLimit: scrollbackLimit, cursorStyle: cursorStyle,
             theme: colorTheme, isDark: isDarkAppearance
         )
         terminal.optionAsMetaKey = SSHTerminalAppearance.preferredOptionAsMeta(defaults: prefs)
         terminal.copyOnSelectEnabled = SSHTerminalAppearance.preferredCopyOnSelect(defaults: prefs)
         terminal.confirmMultilinePasteEnabled = SSHTerminalAppearance.preferredConfirmMultilinePaste(defaults: prefs)
-        terminal.osc52Policy = SSHTerminalAppearance.preferredOSC52Policy(defaults: prefs)
-        terminal.visualBellEnabled = SSHTerminalAppearance.preferredVisualBellEnabled(defaults: prefs)
+        terminal.allowMouseReporting = SSHTerminalAppearance.preferredAllowMouseReporting(defaults: prefs)
+        terminal.allowRightClickMouseReporting = SSHTerminalAppearance.preferredRightClickMouseReporting(defaults: prefs)
+        terminal.osc52Policy = osc52Policy
+        terminal.visualBellEnabled = visualBellEnabled
         terminal.clearRequested = { [weak self] in self?.clearScreen() }
         terminal.newTabRequested = { [weak self] in self?.onNewTabRequested?() }
         terminal.newTabInCurrentDirectoryRequested = { [weak self] in self?.onNewTabInCurrentDirectoryRequested?() }
@@ -247,19 +285,94 @@ final class LocalPTYSession: Identifiable {
         terminal.switchTabByDeltaRequested = { [weak self] delta in self?.onSwitchTabByDeltaRequested?(delta) }
         terminal.selectTabIndexRequested = { [weak self] digit in self?.onSelectTabIndexRequested?(digit) }
         terminal.openCommandPaletteRequested = { [weak self] in self?.onOpenCommandPaletteRequested?() }
-        terminal.fontAdjustment = { [weak self] d in if let self { self.applyFontSize(min(22, max(10, self.fontSize + d))) } }
-        terminal.resetFontRequested = { [weak self] in self?.applyFontSize(SSHTerminalAppearance.defaultFontSize) }
+        terminal.fontAdjustment = { [weak self] delta in self?.changeFont(by: delta) }
+        terminal.resetFontRequested = { [weak self] in self?.resetFont() }
+        terminal.toggleFontLigaturesRequested = { [weak self] in self?.toggleFontLigatures() }
+        terminal.toggleVisualBellRequested = { [weak self] in self?.toggleVisualBell() }
+        terminal.toggleAllowOSC52Requested = { [weak self] in self?.toggleAllowOSC52Clipboard() }
+        terminal.selectOSC52PolicyRequested = { [weak self] policy in self?.setOSC52Policy(policy) }
+        terminal.bellTriggered = { [weak self] in
+            guard let self, self.visualBellEnabled else { return }
+            self.terminal.triggerVisualBellFlash(duration: SSHShellView.visualBellDurationSeconds)
+        }
+        terminal.appearanceChanged = { [weak self] in
+            guard let self else { return }
+            let resolvedDark = self.terminal.window.map { AppAppearanceStore.shared.resolvedIsDark(for: $0.contentView) }
+                ?? self.isDarkAppearance
+            self.refreshAppearance(isDark: resolvedDark)
+        }
         terminal.windowAttachmentChanged = { [weak self] attached in
             guard let self, attached else { return }
             self.enableMetalIfSupported(); self.terminal.syncPtyWindowSizeIfNeeded(force: true)
         }
     }
 
-    private func applyFontSize(_ next: CGFloat) {
-        fontSize = next
-        terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: next)
-        if !isDemo { SSHTerminalAppearance.savePreferredFontSize(next, defaults: defaults) }
-        terminal.syncPtyWindowSizeIfNeeded(force: true)
+    private func observeAppearanceStore() {
+        withObservationTracking {
+            _ = appearanceStore.version
+        } onChange: { [weak self] in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.handleAppearanceStoreDidChange() }
+            } else {
+                Task { @MainActor [weak self] in self?.handleAppearanceStoreDidChange() }
+            }
+        }
+    }
+
+    private func handleAppearanceStoreDidChange() {
+        observeAppearanceStore()
+        syncAppearanceFromStore()
+    }
+
+    private func syncAppearanceFromStore() {
+        guard !isApplyingAppearanceStore else { return }
+        isApplyingAppearanceStore = true
+        defer { isApplyingAppearanceStore = false }
+
+        let targetFamily = SSHTerminalAppearance.normalizedFontFamily(appearanceStore.fontFamily)
+        let targetFontSize = SSHTerminalAppearance.effectiveFontSize(
+            baseSize: appearanceStore.fontSize,
+            delta: temporaryFontSizeDelta
+        )
+        let targetLineHeight = CGFloat(appearanceStore.lineHeightMultiplier)
+        let targetTheme = SSHTerminalAppearance.resolvedTheme(from: appearanceStore, isDark: isDarkAppearance)
+        let targetLigatures = appearanceStore.ligaturesEnabled
+        let targetCursorStyle = appearanceStore.cursorStyle
+        let targetVisualBell = appearanceStore.visualBell
+        let targetOSC52Policy = appearanceStore.osc52Policy
+        let targetScrollback = appearanceStore.scrollbackLines
+
+        var needsPtySizeSync = false
+        let familyChanged = fontFamily != targetFamily
+        let sizeChanged = abs(fontSize - targetFontSize) > 0.001
+        if familyChanged { fontFamily = targetFamily }
+        if sizeChanged { fontSize = targetFontSize }
+        if familyChanged || sizeChanged {
+            terminal.font = SSHTerminalAppearance.resolvedFont(family: targetFamily, size: targetFontSize)
+            needsPtySizeSync = true
+        }
+        if abs(lastAppliedStoreLineHeight - targetLineHeight) > 0.0001 {
+            lastAppliedStoreLineHeight = targetLineHeight
+            if abs(lineHeightMultiplier - targetLineHeight) > 0.0001 { lineHeightMultiplier = targetLineHeight }
+            if abs(terminal.lineHeightMultiplier - targetLineHeight) > 0.0001 { terminal.lineHeightMultiplier = targetLineHeight }
+            needsPtySizeSync = true
+        }
+        if fontLigaturesEnabled != targetLigatures { fontLigaturesEnabled = targetLigatures }
+        if terminal.fontLigaturesEnabled != targetLigatures { terminal.fontLigaturesEnabled = targetLigatures }
+        if scrollbackLimit != targetScrollback { scrollbackLimit = targetScrollback }
+        if terminal.getTerminal().options.scrollback != targetScrollback { terminal.changeScrollback(targetScrollback) }
+        if lastAppliedStoreCursorStyle != targetCursorStyle {
+            lastAppliedStoreCursorStyle = targetCursorStyle
+            if cursorStyle != targetCursorStyle { cursorStyle = targetCursorStyle }
+            terminal.getTerminal().setCursorStyle(SSHTerminalAppearance.swiftTermCursorStyle(for: targetCursorStyle))
+        }
+        if visualBellEnabled != targetVisualBell { visualBellEnabled = targetVisualBell }
+        if terminal.visualBellEnabled != targetVisualBell { terminal.visualBellEnabled = targetVisualBell }
+        if osc52Policy != targetOSC52Policy { osc52Policy = targetOSC52Policy }
+        if terminal.osc52Policy != targetOSC52Policy { terminal.osc52Policy = targetOSC52Policy }
+        if colorTheme != targetTheme { colorTheme = targetTheme }
+        SSHTerminalAppearance.applyColors(to: terminal, theme: targetTheme, isDark: isDarkAppearance)
+        if needsPtySizeSync { terminal.syncPtyWindowSizeIfNeeded(force: true) }
     }
 
     private func enableMetalIfSupported() {

@@ -7,6 +7,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
     let activeSession: LocalPTYSession
     let isRunning: Bool
     let isScaffoldOnly: Bool
+    let colorTheme: TerminalColorTheme
     let onRestartSession: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -18,6 +19,7 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         self.activeSession = activeSession
         self.isRunning = activeSession.isRunning
         self.isScaffoldOnly = activeSession.isScaffoldOnly
+        self.colorTheme = activeSession.colorTheme
         self.onRestartSession = onRestartSession
     }
 
@@ -25,12 +27,18 @@ struct WorkbenchLocalTerminalPane: View, Equatable {
         lhs.activeSession === rhs.activeSession
             && lhs.isRunning == rhs.isRunning
             && lhs.isScaffoldOnly == rhs.isScaffoldOnly
+            && lhs.colorTheme == rhs.colorTheme
     }
 
     private var canvasColor: Color {
-        Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(
-            theme: activeSession.colorTheme,
-            appIsDark: colorScheme == .dark
+        let isDark = (colorScheme == .dark)
+        let resolvedTheme = SSHTerminalAppearance.resolvedTheme(
+            from: activeSession.appearanceStore,
+            isDark: isDark
+        )
+        return Color(nsColor: SSHTerminalAppearance.swiftUICanvasColor(
+            theme: resolvedTheme,
+            appIsDark: isDark
         ))
     }
 

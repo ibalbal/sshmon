@@ -212,13 +212,13 @@ extension WorkbenchTopBar {
         if let remote = activeRemoteTerminal {
             let focused = remote.splitContainer.activeSession(fallback: remote)
             appearanceSubmenus(
-                currentTheme: remote.canvasState.colorTheme,
-                currentFont: remote.fontFamily,
-                ligatures: Binding(get: { remote.fontLigaturesEnabled }, set: { remote.setFontLigaturesEnabled($0) }),
-                onTheme: { remote.selectTheme($0) },
-                onFont: { remote.selectFontFamily($0) },
-                onZoom: { remote.changeFont(by: $0) },
-                onResetFont: { remote.resetFont() },
+                currentTheme: focused.canvasState.colorTheme,
+                currentFont: focused.fontFamily,
+                ligatures: Binding(get: { focused.fontLigaturesEnabled }, set: { focused.setFontLigaturesEnabled($0) }),
+                onTheme: { focused.selectTheme($0) },
+                onFont: { focused.selectFontFamily($0) },
+                onZoom: { focused.changeFont(by: $0) },
+                onResetFont: { focused.resetFont() },
                 onClear: { focused.clearScreen() }
             )
             if !focused.isDemo {

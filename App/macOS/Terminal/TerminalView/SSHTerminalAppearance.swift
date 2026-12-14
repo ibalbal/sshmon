@@ -1,32 +1,27 @@
 import AppKit
 import CoreText
 import Foundation
+import SSHMonCore
 import SwiftTerm
 
 enum SSHTerminalAppearance {
     static let defaultFontSize: CGFloat = 13
+    static let minFontSize: CGFloat = 10
+    static let maxFontSize: CGFloat = 22
     static let lineHeight: CGFloat = 1.12
     static let autoFontID = "auto"
     static let systemMonoID = "sf_mono"
 
     static let defaultScrollbackLimit = 10_000
-    static let minScrollbackLimit = 5_000
+    static let minScrollbackLimit = 1_000
     static let maxScrollbackLimit = 100_000
     static let scrollbackLimitOptions: [Int] = [5_000, 10_000, 25_000, 50_000, 100_000]
 
-    private static let fontSizeKey = "terminal.fontSize.v1"
     private static let optionAsMetaKey = "terminal.optionAsMeta.v1"
     private static let confirmMultilinePasteKey = "terminal.confirmMultilinePaste.v1"
     private static let copyOnSelectKey = "terminal.copyOnSelect.v1"
-    private static let allowOSC52ClipboardKey = "terminal.allowOSC52Clipboard.v1"
-    private static let osc52PolicyKey = "terminal.osc52Policy.v1"
     private static let allowMouseReportingKey = "terminal.allowMouseReporting.v1"
     private static let rightClickMouseReportingKey = "terminal.rightClickMouseReporting.v1"
-    private static let themeKey = "terminal.colorTheme.v1"
-    private static let fontFamilyKey = "terminal.fontFamily.v1"
-    private static let fontLigaturesKey = "terminal.fontLigatures.v1"
-    private static let scrollbackLimitKey = "terminal.scrollbackLimit.v1"
-    private static let visualBellKey = "terminal.visualBell.v1"
     private static let shellIntegrationAutoInjectKey = "terminal.shellIntegrationAutoInject.v1"
 
     /// Strictly 1-cell monospace Nerd Fonts for Powerlevel10k / Oh My Zsh / modern CLIs.
@@ -84,31 +79,44 @@ enum SSHTerminalAppearance {
         min(maxScrollbackLimit, max(minScrollbackLimit, raw))
     }
 
-    static func preferredScrollbackLimit(defaults: UserDefaults? = .standard) -> Int {
-        guard let raw = defaults?.object(forKey: scrollbackLimitKey) as? Int else {
-            return defaultScrollbackLimit
+    static func normalizedFontFamily(_ family: String) -> String {
+        legacyNonMonoUpgrades[family] ?? family
+    }
+
+    static func effectiveFontSize(baseSize: Double, delta: CGFloat = 0) -> CGFloat {
+        let base = baseSize.isFinite ? CGFloat(baseSize) : defaultFontSize
+        let combined = delta.isFinite ? base + delta : base
+        return min(maxFontSize, max(minFontSize, combined))
+    }
+
+    @MainActor static func resolvedTheme(from store: TerminalAppearanceStore, isDark: Bool) -> TerminalColorTheme {
+        let raw = isDark ? store.themeIDDark : store.themeIDLight
+        return TerminalColorTheme(rawValue: raw) ?? .adaptive
+    }
+
+    static func swiftTermCursorStyle(for style: TerminalCursorStyle) -> CursorStyle {
+        switch style {
+        case .blinkBlock: return .blinkBlock
+        case .steadyBlock: return .steadyBlock
+        case .blinkUnderline: return .blinkUnderline
+        case .steadyUnderline: return .steadyUnderline
+        case .blinkBar: return .blinkBar
+        case .steadyBar: return .steadyBar
         }
-        return clampScrollbackLimit(raw)
     }
 
-    static func savePreferredScrollbackLimit(_ limit: Int, defaults: UserDefaults? = .standard) {
-        defaults?.set(clampScrollbackLimit(limit), forKey: scrollbackLimitKey)
+    @MainActor static func makeEphemeralDemoStore(
+        tag: String = UUID().uuidString
+    ) -> (store: TerminalAppearanceStore, suiteName: String) {
+        let suiteName = "com.airtty.demo.terminalAppearance.\(tag)"
+        let isolatedDefaults = UserDefaults(suiteName: suiteName) ?? UserDefaults()
+        isolatedDefaults.removePersistentDomain(forName: suiteName)
+        return (TerminalAppearanceStore(defaults: isolatedDefaults), suiteName)
     }
 
-    static func preferredFontLigaturesEnabled(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: fontLigaturesKey) as? Bool ?? true
-    }
-
-    static func savePreferredFontLigaturesEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: fontLigaturesKey)
-    }
-
-    static func preferredVisualBellEnabled(defaults: UserDefaults? = .standard) -> Bool {
-        defaults?.object(forKey: visualBellKey) as? Bool ?? true
-    }
-
-    static func savePreferredVisualBellEnabled(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        defaults?.set(enabled, forKey: visualBellKey)
+    nonisolated static func discardEphemeralDemoStore(suiteName: String?) {
+        guard let suiteName, !suiteName.isEmpty else { return }
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
     }
 
     static func preferredShellIntegrationAutoInject(defaults: UserDefaults? = .standard) -> Bool {
@@ -117,37 +125,6 @@ enum SSHTerminalAppearance {
 
     static func savePreferredShellIntegrationAutoInject(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: shellIntegrationAutoInjectKey)
-    }
-
-    static func preferredOSC52Policy(defaults: UserDefaults? = .standard) -> SSHTerminalSession.TerminalOSC52Policy {
-        if let raw = defaults?.string(forKey: osc52PolicyKey),
-           let policy = SSHTerminalSession.TerminalOSC52Policy(rawValue: raw) {
-            return policy
-        }
-        if let legacyBool = defaults?.object(forKey: allowOSC52ClipboardKey) as? Bool {
-            return legacyBool ? .allow : .block
-        }
-        return .allow
-    }
-
-    static func savePreferredOSC52Policy(
-        _ policy: SSHTerminalSession.TerminalOSC52Policy,
-        defaults: UserDefaults? = .standard
-    ) {
-        defaults?.set(policy.rawValue, forKey: osc52PolicyKey)
-        defaults?.set(policy != .block, forKey: allowOSC52ClipboardKey)
-    }
-
-    static func preferredFontSize(defaults: UserDefaults? = .standard) -> CGFloat {
-        guard let defaults, let raw = defaults.object(forKey: fontSizeKey) as? Double, raw.isFinite else {
-            return defaultFontSize
-        }
-        return min(22, max(10, CGFloat(raw)))
-    }
-
-    static func savePreferredFontSize(_ size: CGFloat, defaults: UserDefaults? = .standard) {
-        let clamped = size.isFinite ? min(22, max(10, size)) : defaultFontSize
-        defaults?.set(Double(clamped), forKey: fontSizeKey)
     }
 
     static func preferredOptionAsMeta(defaults: UserDefaults? = .standard) -> Bool {
@@ -174,14 +151,6 @@ enum SSHTerminalAppearance {
         defaults?.set(enabled, forKey: copyOnSelectKey)
     }
 
-    static func preferredAllowOSC52Clipboard(defaults: UserDefaults? = .standard) -> Bool {
-        preferredOSC52Policy(defaults: defaults) != .block
-    }
-
-    static func savePreferredAllowOSC52Clipboard(_ enabled: Bool, defaults: UserDefaults? = .standard) {
-        savePreferredOSC52Policy(enabled ? .allow : .block, defaults: defaults)
-    }
-
     static func preferredAllowMouseReporting(defaults: UserDefaults? = .standard) -> Bool {
         defaults?.object(forKey: allowMouseReportingKey) as? Bool ?? true
     }
@@ -196,28 +165,6 @@ enum SSHTerminalAppearance {
 
     static func savePreferredRightClickMouseReporting(_ enabled: Bool, defaults: UserDefaults? = .standard) {
         defaults?.set(enabled, forKey: rightClickMouseReportingKey)
-    }
-
-    static func preferredTheme(defaults: UserDefaults? = .standard) -> TerminalColorTheme {
-        guard let raw = defaults?.string(forKey: themeKey), let theme = TerminalColorTheme(rawValue: raw) else {
-            return .adaptive
-        }
-        return theme
-    }
-
-    static func savePreferredTheme(_ theme: TerminalColorTheme, defaults: UserDefaults? = .standard) {
-        defaults?.set(theme.rawValue, forKey: themeKey)
-    }
-
-    static func preferredFontFamily(defaults: UserDefaults? = .standard) -> String {
-        guard let saved = defaults?.string(forKey: fontFamilyKey) else {
-            return autoFontID
-        }
-        return legacyNonMonoUpgrades[saved] ?? saved
-    }
-
-    static func savePreferredFontFamily(_ family: String, defaults: UserDefaults? = .standard) {
-        defaults?.set(legacyNonMonoUpgrades[family] ?? family, forKey: fontFamilyKey)
     }
 
     @MainActor private static func instantiateMonospaceFont(family: String, size: CGFloat) -> NSFont? {
@@ -285,12 +232,14 @@ enum SSHTerminalAppearance {
         to terminal: SSHShellView,
         fontSize: CGFloat = defaultFontSize,
         fontFamily: String = autoFontID,
+        lineHeightMultiplier: CGFloat = lineHeight,
         fontLigatures: Bool = true,
         scrollbackLimit: Int? = nil,
+        cursorStyle: TerminalCursorStyle? = nil,
         theme: TerminalColorTheme = .adaptive,
         isDark: Bool = true
     ) {
-        terminal.lineHeightMultiplier = lineHeight
+        terminal.lineHeightMultiplier = lineHeightMultiplier.isFinite ? min(1.5, max(1.0, lineHeightMultiplier)) : lineHeight
         terminal.fontLigaturesEnabled = fontLigatures
         terminal.font = resolvedFont(family: fontFamily, size: fontSize)
         terminal.clearsDefaultBackground = false
@@ -307,6 +256,9 @@ enum SSHTerminalAppearance {
         }
         if currentScrollback != targetScrollback {
             terminal.changeScrollback(targetScrollback)
+        }
+        if let cursorStyle {
+            terminal.getTerminal().setCursorStyle(swiftTermCursorStyle(for: cursorStyle))
         }
         applyColors(to: terminal, theme: theme, isDark: isDark)
         terminal.configureScrollIndicator()

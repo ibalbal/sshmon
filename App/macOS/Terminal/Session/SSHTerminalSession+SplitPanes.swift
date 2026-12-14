@@ -173,25 +173,14 @@ extension SSHTerminalSession {
                 jumpHost: effectiveJump,
                 useSavedCredentials: useSavedCredentialsProvider,
                 connectionService: connectionDriver.service,
-                ensureMeshDaemonReady: ensureMeshDaemonReadyProvider
+                ensureMeshDaemonReady: ensureMeshDaemonReadyProvider,
+                appearanceStore: appearanceStore
             )
         }
         companion.splitPaneSlot = max(1, paneSlot)
         companion.metalDeviceAvailableOverrideForTesting = metalDeviceAvailableOverrideForTesting
-        if companion.fontSize != fontSize || companion.fontFamily != fontFamily || companion.fontLigaturesEnabled != fontLigaturesEnabled {
-            companion.fontSize = fontSize
-            companion.fontFamily = fontFamily
-            companion.fontLigaturesEnabled = fontLigaturesEnabled
-            companion.terminal.fontLigaturesEnabled = fontLigaturesEnabled
-            companion.terminal.font = SSHTerminalAppearance.resolvedFont(family: fontFamily, size: fontSize)
-        }
-        if companion.scrollbackLimit != scrollbackLimit {
-            companion.scrollbackLimit = scrollbackLimit
-            companion.terminal.changeScrollback(scrollbackLimit)
-        }
-        if companion.colorTheme != colorTheme {
-            companion.colorTheme = colorTheme
-            companion.refreshAppearance()
+        if let explicitDark = lastExplicitIsDarkAppearance {
+            companion.refreshAppearance(isDark: explicitDark)
         }
         if companion.optionAsMeta != optionAsMeta {
             companion.optionAsMeta = optionAsMeta
@@ -204,14 +193,6 @@ extension SSHTerminalSession {
         if companion.copyOnSelect != copyOnSelect {
             companion.copyOnSelect = copyOnSelect
             companion.terminal.copyOnSelectEnabled = copyOnSelect
-        }
-        if companion.osc52Policy != osc52Policy {
-            companion.osc52Policy = osc52Policy
-            companion.terminal.osc52Policy = osc52Policy
-        }
-        if companion.visualBellEnabled != visualBellEnabled {
-            companion.visualBellEnabled = visualBellEnabled
-            companion.terminal.visualBellEnabled = visualBellEnabled
         }
         if companion.shellIntegrationAutoInject != shellIntegrationAutoInject {
             companion.shellIntegrationAutoInject = shellIntegrationAutoInject
@@ -299,14 +280,6 @@ extension SSHTerminalSession {
         companion.terminal.openSFTPRequested = { [weak self] in self?.onOpenSFTP?() }
         companion.terminal.clipboard = terminal.clipboard
         companion.terminal.browserOpener = terminal.browserOpener
-        companion.terminal.fontAdjustment = { [weak self, weak companion] amount in
-            guard let self else { companion?.changeFont(by: amount); return }
-            self.changeFont(by: amount)
-        }
-        companion.terminal.resetFontRequested = { [weak self, weak companion] in
-            guard let self else { companion?.resetFont(); return }
-            self.resetFont()
-        }
         companion.terminal.toggleOptionAsMetaRequested = { [weak self, weak companion] in
             guard let self else { companion?.toggleOptionAsMeta(); return }
             self.toggleOptionAsMeta()
@@ -315,10 +288,6 @@ extension SSHTerminalSession {
             guard let self else { companion?.toggleCopyOnSelect(); return }
             self.toggleCopyOnSelect()
         }
-        companion.terminal.toggleAllowOSC52Requested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleAllowOSC52Clipboard(); return }
-            self.toggleAllowOSC52Clipboard()
-        }
         companion.terminal.toggleAllowMouseReportingRequested = { [weak self, weak companion] in
             guard let self else { companion?.toggleAllowMouseReporting(); return }
             self.toggleAllowMouseReporting()
@@ -326,14 +295,6 @@ extension SSHTerminalSession {
         companion.terminal.toggleRightClickMouseReportingRequested = { [weak self, weak companion] in
             guard let self else { companion?.toggleAllowRightClickMouseReporting(); return }
             self.toggleAllowRightClickMouseReporting()
-        }
-        companion.terminal.toggleFontLigaturesRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleFontLigatures(); return }
-            self.toggleFontLigatures()
-        }
-        companion.terminal.toggleVisualBellRequested = { [weak self, weak companion] in
-            guard let self else { companion?.toggleVisualBell(); return }
-            self.toggleVisualBell()
         }
         companion.terminal.toggleMetalRendererRequested = { [weak self, weak companion] in
             guard let self else { companion?.toggleMetalRenderer(); return }

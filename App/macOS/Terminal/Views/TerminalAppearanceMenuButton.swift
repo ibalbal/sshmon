@@ -113,9 +113,9 @@ struct TerminalAppearanceMenuButton: View {
                 }
             }
         }
-        Button("放大字号  ⌘+") { session.changeFont(by: 1) }
-        Button("缩小字号  ⌘−") { session.changeFont(by: -1) }
-        Button("恢复默认字号 (\(Int(SSHTerminalAppearance.defaultFontSize))pt)  ⌘0", action: session.resetFont)
+        Button("放大字号  ⌘+") { activeSession.changeFont(by: 1) }
+        Button("缩小字号  ⌘−") { activeSession.changeFont(by: -1) }
+        Button("恢复默认字号 (\(Int(activeSession.appearanceStore.fontSize.rounded()))pt)  ⌘0", action: activeSession.resetFont)
 
         Toggle("编程字体连字 (Ligatures)", isOn: Binding(
             get: { session.fontLigaturesEnabled },

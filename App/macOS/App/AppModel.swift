@@ -40,6 +40,8 @@ final class AppModel {
     var pendingPasswordsRevision: Int = 0
     var workspaceRevision: Int = 0
     let isDemo: Bool
+    let terminalAppearanceStore: TerminalAppearanceStore
+    @ObservationIgnored private let ephemeralAppearanceSuiteName: String?
     let airTTYBypassPreferences = AirTTYBypassPreferences()
     let connectionService: (any ConnectionService)?
     let services: MonitoringServices
@@ -104,8 +106,20 @@ final class AppModel {
          customMeshController: MeshDaemonController? = nil,
          customIdleSleepController: IdleSleepAssertionController? = nil,
          initialServers: [ServerDefinition]? = nil,
-         connectionService: (any ConnectionService)? = nil) {
+         connectionService: (any ConnectionService)? = nil,
+         terminalAppearanceStore: TerminalAppearanceStore? = nil) {
         self.isDemo = isDemo
+        if let terminalAppearanceStore {
+            self.terminalAppearanceStore = terminalAppearanceStore
+            self.ephemeralAppearanceSuiteName = nil
+        } else if isDemo {
+            let ephemeral = SSHTerminalAppearance.makeEphemeralDemoStore()
+            self.terminalAppearanceStore = ephemeral.store
+            self.ephemeralAppearanceSuiteName = ephemeral.suiteName
+        } else {
+            self.terminalAppearanceStore = TerminalAppearanceStore(defaults: customDefaults)
+            self.ephemeralAppearanceSuiteName = nil
+        }
         self.connectionService = connectionService ?? (isDemo ? FakeConnectionService() : nil)
         self.defaults = customDefaults
         panelPreferences = PanelPreferencesStore(defaults: isDemo ? nil : customDefaults)
@@ -394,5 +408,10 @@ final class AppModel {
         for connection in connections.values { await connection.shutdown() }
         await meshController.shutdown(stopBackgroundDaemon: shouldStopDaemon)
         await services.shutdown()
+        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
+    }
+
+    deinit {
+        SSHTerminalAppearance.discardEphemeralDemoStore(suiteName: ephemeralAppearanceSuiteName)
     }
 }

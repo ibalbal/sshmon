@@ -49,9 +49,7 @@ extension SSHTerminalSession {
     var allowOSC52Clipboard: Bool {
         get { osc52Policy != .block }
         set {
-            let next: TerminalOSC52Policy = newValue ? .allow : .block
-            if osc52Policy != next { osc52Policy = next }
-            if terminal.osc52Policy != next { terminal.osc52Policy = next }
+            setOSC52Policy(newValue ? .allow : .block)
         }
     }
 
