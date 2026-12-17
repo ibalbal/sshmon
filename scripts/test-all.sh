@@ -41,7 +41,7 @@ silently drift CI/verification runs.
   swift      swift-sshmonkit, swift-swiftterm
   app        netd-fixture, macos-app
   ios        ios-build
-  required-tests runs automatically after swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
+  required-tests runs automatically after go-test, swift-sshmonkit or macos-app; macos-app pulls in netd-fixture.
 
 The netd fixture is always built from the current source into the run directory and passed to the
 App tests. Setting TEST_RUNNER_AIRTTY_NETD_KILL_FIXTURE_DIR (or AIRTTY_NETD_KILL_FIXTURE_DIR) passes
@@ -269,7 +269,7 @@ else
     esac
   done
   if ta_is_selected macos-app; then ta_select netd-fixture; fi
-  if ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
+  if ta_is_selected go-test || ta_is_selected macos-app || ta_is_selected swift-sshmonkit; then ta_select required-tests; fi
 fi
 selected_count=0
 for flag in "${TA_SELECTED[@]}"; do selected_count=$((selected_count + flag)); done
