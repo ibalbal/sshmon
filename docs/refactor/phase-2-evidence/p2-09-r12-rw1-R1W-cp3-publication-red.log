@@ -1,0 +1,18 @@
+=== RUN   TestP209RW1CP3PTYSessionIsPublishPoint
+    p2_09_rw1_cp3_publication_test.go:43: grant state = 3, want 1
+--- FAIL: TestP209RW1CP3PTYSessionIsPublishPoint (0.05s)
+=== RUN   TestP209RW1CP3AbandonDuringWrite
+    p2_09_rw1_cp3_publication_test.go:66: grant state = 1, want 3
+--- FAIL: TestP209RW1CP3AbandonDuringWrite (0.03s)
+=== RUN   TestP209RW1CP3UnconsumedOfferVoided
+    p2_09_rw1_cp3_publication_test.go:79: grant state = 0, want 4
+--- FAIL: TestP209RW1CP3UnconsumedOfferVoided (0.01s)
+=== RUN   TestP209RW1CP3MaintenanceWriteFailed
+    p2_09_rw1_cp3_publication_test.go:97: HTTP 400, successes 0
+--- FAIL: TestP209RW1CP3MaintenanceWriteFailed (0.01s)
+=== RUN   TestP209RW1CP3MonitorRejectsAmbiguousControl
+    p2_09_rw1_cp3_publication_test.go:110: passed ambiguous collector payload {"kind":"auth","authOutcome":{"grant":"active"},}
+--- FAIL: TestP209RW1CP3MonitorRejectsAmbiguousControl (0.00s)
+FAIL
+FAIL	sshmon/mesh/connsvc	0.607s
+FAIL

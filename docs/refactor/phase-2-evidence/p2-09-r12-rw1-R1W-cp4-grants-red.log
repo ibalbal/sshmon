@@ -1,0 +1,19 @@
+=== RUN   TestP209R1BorrowMissIsAuthRequiredWithoutDial
+    p2_09_r1_redo_grant_more_test.go:193: lost transport: HTTP 200, tickets=1, extra dials=0
+--- FAIL: TestP209R1BorrowMissIsAuthRequiredWithoutDial (0.04s)
+=== RUN   TestP209R1WaiterRevalidatesGrantAfterWake
+    p2_09_rw1_cp4_test.go:51: ticket finished during blocked recovery: HTTP 200
+--- FAIL: TestP209R1WaiterRevalidatesGrantAfterWake (1.03s)
+=== RUN   TestP209R1RevokeAfterLeaseBeforeChannel
+--- PASS: TestP209R1RevokeAfterLeaseBeforeChannel (0.04s)
+=== RUN   TestP209R1TwoInstanceTransportIsolation
+=== RUN   TestP209R1TwoInstanceTransportIsolation/direct
+    p2_09_rw1_cp4_test.go:151: lost transport: HTTP 200, tickets=1, extra dials=0
+=== RUN   TestP209R1TwoInstanceTransportIsolation/jump
+    p2_09_rw1_cp4_test.go:151: lost transport: HTTP 200, tickets=1, extra dials=0
+--- FAIL: TestP209R1TwoInstanceTransportIsolation (0.08s)
+    --- FAIL: TestP209R1TwoInstanceTransportIsolation/direct (0.03s)
+    --- FAIL: TestP209R1TwoInstanceTransportIsolation/jump (0.05s)
+FAIL
+FAIL	sshmon/mesh/connsvc	1.779s
+FAIL

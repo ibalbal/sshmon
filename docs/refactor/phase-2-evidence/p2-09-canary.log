@@ -1,0 +1,10 @@
+P2-09 Canary Scan & Allowlisted Delivery Evidence (NO RAW SECRETS)
+canaries_exercised_and_authenticated=7/7 (target.password=1, target.key+passphrase+cert=1, externalKeyCertificates=1, hop1.password=1, hop2.privateKeyPEM=1, final.password=1)
+routes_scanned=17 [POST /v1/conn/plan, POST /v1/conn/engine-options, POST /v1/conn/test (target.password), POST /v1/conn/ticket (pty), POST /v1/conn/test (target.key+passphrase+cert), POST /v1/conn/test (externalKeyCertificates), POST /v1/conn/test (2-hop hop1.password+hop2.key), GET /v1/conn/forwards/status, GET /v1/conn/trust, GET /v1/conn/pty-sessions, FORBIDDEN plan, FORBIDDEN engine-options, FORBIDDEN cwd, FORBIDDEN trust-delete, FORBIDDEN ticket-resume, FORBIDDEN ticket-local, FORBIDDEN forwards-sync-disabled]
+sse_events_scanned=25
+long_lived_holders_scanned=12 [Service.tickets, Service.sessions, Service.helpers, Service.forwardRules, Service.events.replay, Service.events.prompts, Service.events.sessions, Service.events.ptys, Service.sshHost, Service.forwards, Service.trust, slog]
+unexpected_canary_hits=0
+positive_control_json_detected=7/7 positive_control_holder_detected=1/1
+allowlist_b2_keygen: response_body=1 sse_and_holders=0
+allowlist_b2_askpass: helper_response=1 sse_and_post_auth_grant=0
+verdict=PASS

@@ -1,0 +1,18 @@
+生产代码（含未跟踪文件，排除测试）
+旧符号 rg=1
+HTTP 信任推进命中 grep=1
+conn/trust_revision.go:46:// SetRevisionObserver installs the single observer of trust revision
+conn/trust_revision.go:48:func (s *FileTrustStore) SetRevisionObserver(fn func(TrustRevisionChange)) {
+sshcore/portforward.go:187:	if sf == nil || (acquired != nil && (sf.pooled == nil || sf.pooled.entry != acquired.entry)) {
+connsvc/auth_borrow.go:32:		return r.pool.Borrow(ctx, a, meta)
+connsvc/service.go:137:	trust.SetRevisionObserver(s.grants.trustChanged)
+connsvc/auth_grant.go:306:func (r *grantRegistry) trustChanged(change conn.TrustRevisionChange) {
+connsvc/auth_recovery.go:125:			return r.pool.Borrow(ctx, rr, meta)
+connsvc/auth_recovery.go:183:	return r.pool.Borrow(ctx, rr, meta)
+sshcore/pool_ops.go:99:	target := newPoolEntry(dialed, identity)
+sshcore/pool_ops.go:122:		a, err := opts.Commit(Commit{Identity: identity, Chain: chainOf(target), Publish: publish})
+sshcore/pool_lease.go:77:func (p *Pool) Borrow(ctx context.Context, auth Authority, meta PooledClientMeta) (*PooledClient, error) {
+sshcore/auth_prompt_helpers.go:67:func (o *authObserver) recordAll(methods []string) {
+sshcore/auth_candidate.go:181:	s.obs.recordAll(ctx.AllowedMethods)
+sshcore/forward_reconnect_test.go:44:	<-time.After(delay)
+定时等待 rg=0

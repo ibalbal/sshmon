@@ -1,0 +1,5 @@
+--- FAIL: TestAgentConnIdleLongerThanPerOpTimeoutStillSigns (0.46s)
+    agent_deadline_unix_test.go:70: sign after idle period longer than the per-op timeout: agent: client error: read unix ->/tmp/smdl-1591262953/agent.sock: i/o timeout
+FAIL
+FAIL	sshmon/mesh/sshcore	0.932s
+FAIL

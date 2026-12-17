@@ -6,6 +6,9 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out="${1:-$ROOT/.build/netd-fixture}"
+# shellcheck source=lib/go-toolchain.sh
+source "$ROOT/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$ROOT"
 export GOPATH="$ROOT/.build/gopath"
 export GOMODCACHE="$GOPATH/pkg/mod" GOCACHE="$ROOT/.build/gocache"
 export GOTMPDIR="$out"

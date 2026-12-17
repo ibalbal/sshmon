@@ -1,0 +1,14 @@
+=== RUN   TestP209R1BorrowMissIsAuthRequiredWithoutDial
+--- PASS: TestP209R1BorrowMissIsAuthRequiredWithoutDial (0.05s)
+=== RUN   TestP209R1WaiterRevalidatesGrantAfterWake
+--- PASS: TestP209R1WaiterRevalidatesGrantAfterWake (1.04s)
+=== RUN   TestP209R1RevokeAfterLeaseBeforeChannel
+--- PASS: TestP209R1RevokeAfterLeaseBeforeChannel (0.04s)
+=== RUN   TestP209R1TwoInstanceTransportIsolation
+=== RUN   TestP209R1TwoInstanceTransportIsolation/direct
+=== RUN   TestP209R1TwoInstanceTransportIsolation/jump
+--- PASS: TestP209R1TwoInstanceTransportIsolation (0.10s)
+    --- PASS: TestP209R1TwoInstanceTransportIsolation/direct (0.05s)
+    --- PASS: TestP209R1TwoInstanceTransportIsolation/jump (0.05s)
+PASS
+ok  	sshmon/mesh/connsvc	2.818s

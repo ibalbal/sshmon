@@ -1,0 +1,25 @@
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testPoint3_QuickConnectCredentialSourcePreservesInlineIdentityAndAuthMethodAfterConsumption]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR2_CredentialBindingRegistryWriteVerifiedPasswordGuardsAgainstEditDeleteABAAndJumpMutation]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelAfterHeadersReceivedClosesSessionAndThrowsCancellationError]' passed (0.061 seconds).
+Test Case '-[SSHMonCoreTests.P209Closure1CoreTests testR5_TicketCancelMidBodyReadClosesSessionAndThrowsCancellationError]' passed (0.062 seconds).
+Test Suite 'P209Closure1CoreTests' passed at 2026-12-15 07:12:53.738.
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2EpochAccountAndColdStartInvalidateProofs]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2IdenticalEndpointsWithDifferentServerIDsNeverShareGrant]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectConsumedSourceCanBorrowSFTP]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2QuickConnectSeparatesConsumedTargetAndSavedHop]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209R2AuthorizationTests testR2RevokeCancelsPendingAndLateOperations]' passed (0.110 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2ConfigurationChangeRevokesOldHandleExplicitly]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209R2GrantLifecycleTests testR2RejectedBorrowRevokesHandleAndReauthenticatesOnce]' passed (0.008 seconds).
+Test Case '-[SSHMonCoreTests.P209R2TicketAndMetadataTests testR2ExternalSignRebuildsAndVerifiesBoundCertificatePayload]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.159 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.142 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.124 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+Test Suite 'P209R2MacCallerTests' passed at 2026-12-15 07:13:47.949.
+AIRTTY-R2 PASS testR2JumpEditAtomicallyUpdatesAllDependentServers
+AIRTTY-R2 PASS testR2SameUUIDIdentityChangesInvalidateOldSources
+AIRTTY-R2 PASS testR2LatePasswordConfirmationCannotOverwriteNewRevision
+AIRTTY-R2 PASS testR2OldTerminalCannotSendNewServerPasswordToOldEndpoint
+AIRTTY-R2 PASS testR2OldTerminalCannotReadReplacementJumpSecrets

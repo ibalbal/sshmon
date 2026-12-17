@@ -1,0 +1,7 @@
+# cp2 iOS: ios-build.sh (scheme SSHMonIOS, generic iOS Simulator, DD .build/rw1-r2w-dd)
+
+
+# runner: AIRTTY_R2_PRODUCTS=.build/rw1-r2w-dd/... App/Tests/Prototypes/run-ios-p209-r2.sh BD29EE5D-BB1C-4CC2-9C8E-F8F57424CFC2 docs/refactor/phase-2-evidence/p2-09-r12-rw1-R2W-cp2-runner (exit 0)
+PASS count: 49; FAIL count: 0
+
+PASS: All non-allowlisted optional hooks are wired (141 scanned, 125 wired, 16 allowlisted across 683 files).

@@ -1,0 +1,5 @@
+# iOS app build after K1 + P1-7 migration — isolated DerivedData .build/rw1-r2w-dd, Go 1.25 toolchain
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMonIOS -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath /Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-dd -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/ios-module-cache SSHMON_SKIP_PREACTION_SYNC=1 "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox" build
+** BUILD SUCCEEDED **
+# warnings in changed iOS files (Fleet*/ServerEditor/JumpChannels/NewSession/MobileKeychain*): 0

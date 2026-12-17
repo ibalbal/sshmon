@@ -1,0 +1,60 @@
+# GREEN (worktree, R1-W checkpoint 1) 2026-12-15T09:04:44Z go version go1.25.14 darwin/arm64
+$ go test -race ./sshcore ./conn ./connsvc -run TestP209RW1 -count=1 -v
+=== RUN   TestP209RW1CertificateRequiredNoDowngrade
+--- PASS: TestP209RW1CertificateRequiredNoDowngrade (0.03s)
+=== RUN   TestP209RW1MFARejectedPasswordNotInIdentity
+--- PASS: TestP209RW1MFARejectedPasswordNotInIdentity (0.01s)
+=== RUN   TestP209RW1RejectedPasswordThenKeySucceeds
+--- PASS: TestP209RW1RejectedPasswordThenKeySucceeds (0.01s)
+=== RUN   TestP209RW1NoFallbackAfterTermination
+--- PASS: TestP209RW1NoFallbackAfterTermination (0.01s)
+=== RUN   TestP209RW1AttemptCancelledParentPublishesStop
+--- PASS: TestP209RW1AttemptCancelledParentPublishesStop (0.00s)
+=== RUN   TestP209RW1SignerMetadataRevokeRace
+--- PASS: TestP209RW1SignerMetadataRevokeRace (0.14s)
+=== RUN   TestP209RW1PasswordAcceptedOutcome
+=== RUN   TestP209RW1PasswordAcceptedOutcome/password_method_accepted
+=== RUN   TestP209RW1PasswordAcceptedOutcome/whole_keyboard-interactive_exchange_with_one_password_answer
+=== RUN   TestP209RW1PasswordAcceptedOutcome/password_then_OTP_in_one_exchange_(two_answers)
+=== RUN   TestP209RW1PasswordAcceptedOutcome/zero-question_exchange
+=== RUN   TestP209RW1PasswordAcceptedOutcome/key_succeeded,_password_never_used
+=== RUN   TestP209RW1PasswordAcceptedOutcome/MFA:_key_partial,_then_password_accepted
+--- PASS: TestP209RW1PasswordAcceptedOutcome (0.05s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/password_method_accepted (0.01s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/whole_keyboard-interactive_exchange_with_one_password_answer (0.01s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/password_then_OTP_in_one_exchange_(two_answers) (0.01s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/zero-question_exchange (0.01s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/key_succeeded,_password_never_used (0.01s)
+    --- PASS: TestP209RW1PasswordAcceptedOutcome/MFA:_key_partial,_then_password_accepted (0.01s)
+=== RUN   TestP209RW1ZeroQuestionChallengeFactor
+--- PASS: TestP209RW1ZeroQuestionChallengeFactor (0.01s)
+=== RUN   TestP209RW1TwoPasswordCandidatesNotConfirmed
+--- PASS: TestP209RW1TwoPasswordCandidatesNotConfirmed (0.01s)
+=== RUN   TestP209RW1PasswordPolicyWithCertificateRefused
+--- PASS: TestP209RW1PasswordPolicyWithCertificateRefused (0.00s)
+=== RUN   TestP209RW1CertificateRequiredNoneSuccessRejected
+--- PASS: TestP209RW1CertificateRequiredNoneSuccessRejected (0.01s)
+=== RUN   TestP209RW1UnprovableChallengeRefusesRecover
+--- PASS: TestP209RW1UnprovableChallengeRefusesRecover (0.01s)
+=== RUN   TestP209RW1HopPasswordAcceptedOnlyWhenAuthenticated
+--- PASS: TestP209RW1HopPasswordAcceptedOnlyWhenAuthenticated (0.06s)
+=== RUN   TestP209RW1TransitUnrestrictedAgentNeedsNewAuth
+--- PASS: TestP209RW1TransitUnrestrictedAgentNeedsNewAuth (0.04s)
+=== RUN   TestP209RW1TransitEncryptedPEMUnverifiable
+--- PASS: TestP209RW1TransitEncryptedPEMUnverifiable (1.22s)
+PASS
+ok  	sshmon/mesh/sshcore	3.183s
+=== RUN   TestP209RW1K1CredentialRevisionWire
+--- PASS: TestP209RW1K1CredentialRevisionWire (0.00s)
+=== RUN   TestP209RW1K1CredentialRevisionValidation
+--- PASS: TestP209RW1K1CredentialRevisionValidation (0.00s)
+PASS
+ok  	sshmon/mesh/conn	2.227s
+=== RUN   TestP209RW1K1RevisionRequiredOnProofRequests
+--- PASS: TestP209RW1K1RevisionRequiredOnProofRequests (0.04s)
+=== RUN   TestP209RW1K1RevisionBindsGrant
+--- PASS: TestP209RW1K1RevisionBindsGrant (0.02s)
+=== RUN   TestP209RW1DeclarationCoversProxyAndProxyJump
+--- PASS: TestP209RW1DeclarationCoversProxyAndProxyJump (0.01s)
+PASS
+ok  	sshmon/mesh/connsvc	1.757s

@@ -1,0 +1,60 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[1 / 36] SSHMonTestSupportTests-product
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+[12 / 14] SSHMonCoreTests-product
+Build complete! (3.25秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:48:56.218.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:48:56.219.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:48:56.219.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:48:56.219.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:48:56.277.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:48:56.278.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:48:56.278.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:48:56.278.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:48:56.339.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:48:56.340.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:48:56.340.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:48:56.340.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:48:56.399.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:48:56.400.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:48:56.400.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:48:56.400.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:48:56.447.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:48:56.448.
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:48:56.448.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertFalse failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:230: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes]' failed (0.661 seconds).
+Test Suite 'P209SFTPReadinessTests' failed at 2026-12-16 08:48:57.109.
+	 Executed 1 test, with 14 failures (0 unexpected) in 0.661 (0.661) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:48:57.109.
+	 Executed 1 test, with 14 failures (0 unexpected) in 0.661 (0.661) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:48:57.109.
+	 Executed 1 test, with 14 failures (0 unexpected) in 0.661 (0.662) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

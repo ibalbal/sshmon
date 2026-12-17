@@ -1,0 +1,10 @@
+P2-09 Rework-1 Canary Scan & Allowlisted Delivery Evidence (NO RAW SECRETS)
+canaries_exercised_and_authenticated=7/7 (target.password=1, target.key+passphrase+cert=1, externalKeyCertificates=1, hop1.password=1, hop2.privateKeyPEM=1, final.password=1)
+sse_exemptions=0 (externalSign structured signRequest, promptText omitted, raw cert binary bytes=0)
+routes_scanned=17 sse_live=25 sse_replay=22 sse_snapshot=2 sse_slow=23
+live_holders_scanned_while_connected=true (PooledClient, sessions, sshCorePTY, tickets, helpers, forwardRules, events, sshHost, forwards, trust, slog)
+unexpected_canary_hits=0
+positive_controls: nested_json=7/7 b64_cert_binary=1/1 malformed_json=1/1 holder_str_and_bytes=2/2
+allowlist_b2_keygen: response_body=1 sse_and_all_holders_and_slog=0
+allowlist_b2_askpass: real_openssh_process_lifecycle_auto_release=true helper_response=1 post_wait_grant_stderr_sse_slog=0
+verdict=PASS

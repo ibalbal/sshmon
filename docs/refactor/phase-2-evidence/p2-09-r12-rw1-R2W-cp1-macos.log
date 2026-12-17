@@ -1,0 +1,17 @@
+# P2-09 返工1 R2-W cp1 — direct-track macOS App: test build + credential/authorization App tests after K1 (mode revisions, snapshot revisions)
+# date: 2026-12-15T09:19:43Z
+# build: xcodebuild -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mac-dd CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO build-for-testing
+** TEST BUILD SUCCEEDED **
+# test-without-building -only-testing: P209Closure1AppTests, P209R2MacCallerTests, P209R2MacRegistryIdentityTests ; exit=0
+** TEST EXECUTE SUCCEEDED **
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.165 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.315 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.164 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.164 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.121 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacRegistryIdentityTests testProfileUsernameIsLiveAtLaunchAndAProfileEditRetiresTheSnapshot]' passed (0.329 seconds).
+	 Executed 9 tests, with 0 failures (0 unexpected) in 1.269 (1.275) seconds
+# scripts/check-unwired-hooks.sh: PASS: All non-allowlisted optional hooks are wired (140 scanned, 124 wired, 16 allowlisted across 683 files).

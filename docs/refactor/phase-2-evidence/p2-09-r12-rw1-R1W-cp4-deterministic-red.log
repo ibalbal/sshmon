@@ -1,0 +1,1 @@
+  FAILED sshmon/mesh/connsvc/TestP209PasswordAReconnectScenario: p2_09_reconnect_test.go:92: detached reconnect state = {SessionID:ff6831ae-2f0c-458b-99b2-13bd50bda48e State:reconnecting Error:unreachable: EOF Attempt:2 RetryInSeconds:2 ExitCode:<nil> AuthOutcome:<nil>}, want reconnecting authRequired without retry

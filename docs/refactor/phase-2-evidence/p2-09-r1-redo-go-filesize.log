@@ -1,0 +1,3 @@
+$ bash ../scripts/check-go-file-size.sh
+PASS: Go file size limits (379 non-test files scanned, 69 legacy exceptions).
+exit=0

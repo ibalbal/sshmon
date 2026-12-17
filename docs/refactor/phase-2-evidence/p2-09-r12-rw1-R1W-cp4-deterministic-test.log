@@ -1,0 +1,5 @@
++ go version
+go version go1.25.14 darwin/arm64
++ go test -timeout 120s -run 'Test(P209PasswordAReconnectScenario|ForwardReconnect)' -count=100 ./connsvc ./sshcore
+ok  	sshmon/mesh/connsvc	1.953s
+ok  	sshmon/mesh/sshcore	2.722s

@@ -1,0 +1,44 @@
+=== RUN   TestP209RW1CP3RecoveryBudget
+--- PASS: TestP209RW1CP3RecoveryBudget (0.00s)
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/revoke
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/account
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/cancel
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded
+--- PASS: TestP209RW1CP3RecoveryBorrowInterrupted (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/revoke (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/account (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/cancel (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded (0.00s)
+=== RUN   TestP209RW1CP3RecoveryReplacement
+    p2_09_rw1_cp3_recovery_test.go:138: other recovery permission not yet attempted: transportUnavailable, want transportRecovering
+    p2_09_rw1_cp3_recovery_test.go:145: stale authority started another recovery after transportUnavailable: 2 calls
+--- FAIL: TestP209RW1CP3RecoveryReplacement (0.00s)
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/passwordRequired
+    p2_09_rw1_cp3_recovery_test.go:153: code="authRequired" reason="" retryable=false, want authRequired/credentialsRequired without retry
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/askpass
+    p2_09_rw1_cp3_recovery_test.go:160: code="authRequired" reason="" retryable=false, want authRequired/credentialsRequired without retry
+--- FAIL: TestP209RW1CP3RecoveryCredentialErrors (0.00s)
+    --- FAIL: TestP209RW1CP3RecoveryCredentialErrors/passwordRequired (0.00s)
+    --- FAIL: TestP209RW1CP3RecoveryCredentialErrors/askpass (0.00s)
+=== RUN   TestP209RW1CP3RecoveryMaintenance
+=== RUN   TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision
+    p2_09_rw1_cp3_recovery_test.go:179: HTTP 403, want 400 authRequired/configVersionChanged
+=== RUN   TestP209RW1CP3RecoveryMaintenance/interactive
+    p2_09_rw1_cp3_recovery_test.go:185: HTTP 200, want 400 authRequired/transportUnavailable
+=== RUN   TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition
+    p2_09_rw1_cp3_recovery_test.go:193: code="authRequired" reason="transportRecovering" retryable=false, want authRequired/transportUnavailable without retry
+--- FAIL: TestP209RW1CP3RecoveryMaintenance (5.04s)
+    --- FAIL: TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision (0.00s)
+    --- FAIL: TestP209RW1CP3RecoveryMaintenance/interactive (0.00s)
+    --- FAIL: TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition (5.00s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredWithForward
+    p2_09_rw1_cp3_recovery_test.go:221: code="cancelled" reason="" retryable=false, want authRequired/transportUnavailable without retry
+--- FAIL: TestP209RW1CP3RecoveryRightRetiredWithForward (0.02s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure
+    p2_09_rw1_cp3_recovery_test.go:225: listen tcp 127.0.0.1:0: bind: operation not permitted
+--- FAIL: TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure (0.00s)
+FAIL
+FAIL	sshmon/mesh/connsvc	8.431s
+FAIL

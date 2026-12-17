@@ -1,0 +1,7 @@
+P2-09 Rework-1 Reconnect, Prompt Dedup & Forward Lock Evidence (NO RAW SECRETS)
+initial_connect: password_attempts=1 auth_successes=1 shells_started=1
+detached_disconnect: state=reconnecting error_code=authRequired retry_in_seconds=0 password_attempts=1 auth_successes=1
+reattach_and_cancel_password_plus_kbdint: prompts_emitted=1 prompt_kind=password post_cancel_shells=1 post_cancel_password_attempts=1
+agent_authmethod_password_fallback: prompts_emitted=1 authenticated=true
+forward_b5_deleted_key_lock: state=authRequired inbound_extra_dials=0 recovery_on_sync=active
+verdict=PASS

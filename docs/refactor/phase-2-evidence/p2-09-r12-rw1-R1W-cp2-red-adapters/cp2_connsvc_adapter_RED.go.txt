@@ -1,0 +1,10 @@
+package connsvc
+
+import "sshmon/mesh/conn"
+
+// P2-09 rework 1 · checkpoint 2 adapter (RED: pre-checkpoint-2 tree). The
+// old registry has no capacity bound to inject.
+
+func cp2SetGrantLimits(*Service, int, int, int) {}
+
+const cp2CapacityCode = conn.ErrorCode("authCapacityExceeded")

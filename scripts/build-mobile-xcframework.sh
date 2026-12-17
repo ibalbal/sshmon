@@ -4,15 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-export PATH="/opt/homebrew/bin:/usr/local/go/bin:/usr/local/bin:$HOME/go/bin:$PATH"
-for sdk_bin in "$HOME"/sdk/go*/bin "$HOME"/go/sdk/go*/bin /opt/homebrew/opt/go/libexec/bin; do
-  if [[ -d "$sdk_bin" ]]; then export PATH="$sdk_bin:$PATH"; fi
-done
-
-if ! command -v go >/dev/null 2>&1; then
-  echo "error: Go toolchain not found in PATH." >&2
-  exit 1
-fi
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/go/bin:$PATH"
+# shellcheck source=lib/go-toolchain.sh
+source "$ROOT/scripts/lib/go-toolchain.sh"
+sshmon_use_go_toolchain "$ROOT"
 
 export GOCACHE="${GOCACHE:-/tmp/sm-gocache-ios}"
 
@@ -24,12 +19,10 @@ if [[ -n "$COMMON_GIT_DIR" ]]; then
 fi
 
 if [[ -d "$ROOT/.build/gopath/pkg/mod" ]]; then
-  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
   export GOSUMDB="${GOSUMDB:-off}"
   export GOPATH="$ROOT/.build/gopath"
   export GOMODCACHE="$ROOT/.build/gopath/pkg/mod"
 elif [[ -n "$MAIN_REPO_ROOT" && -d "$MAIN_REPO_ROOT/.build/gopath/pkg/mod" ]]; then
-  export GOTOOLCHAIN="${GOTOOLCHAIN:-local}"
   export GOSUMDB="${GOSUMDB:-off}"
   export GOPATH="$MAIN_REPO_ROOT/.build/gopath"
   export GOMODCACHE="$MAIN_REPO_ROOT/.build/gopath/pkg/mod"

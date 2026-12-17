@@ -1,0 +1,128 @@
+=== RUN   TestSSHCoreMaintenanceAuthentication
+=== RUN   TestSSHCoreMaintenanceAuthentication/test
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/test/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected closed] (authenticated=true, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=false) and was removed
+=== RUN   TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled
+    maintenance_authentication_test.go:40: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting failed closed] (authenticated=false, cancelled=true) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthentication (0.18s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/test (0.07s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/accepted (0.03s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/test/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key (0.05s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/deploy-key/cancelled (0.02s)
+    --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync (0.06s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/accepted (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/rejected (0.02s)
+        --- PASS: TestSSHCoreMaintenanceAuthentication/forwards/sync/cancelled (0.02s)
+=== RUN   TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure
+    maintenance_authentication_test.go:65: Caller session f437132d-6fbb-4b86-a7ae-008471477f6c emitted [connecting connected failed closed] (authenticated=true, cancelled=false) and was removed
+--- PASS: TestSSHCoreMaintenanceAuthenticationSurvivesProbeFailure (0.02s)
+=== RUN   TestP209RW1CP3PTYSessionCarriesOutcome
+--- PASS: TestP209RW1CP3PTYSessionCarriesOutcome (0.02s)
+=== RUN   TestP209RW1CP3ExecAuthFrameBeforeRoute
+--- PASS: TestP209RW1CP3ExecAuthFrameBeforeRoute (0.02s)
+=== RUN   TestP209RW1CP3MonitorAuthLineAndReservedLines
+--- PASS: TestP209RW1CP3MonitorAuthLineAndReservedLines (0.02s)
+=== RUN   TestP209RW1CP3SFTPStateCarriesOutcome
+--- PASS: TestP209RW1CP3SFTPStateCarriesOutcome (0.03s)
+=== RUN   TestP209RW1CP3OffloadedMonitorReportsVoidAndRejectsPeerReservedLines
+--- PASS: TestP209RW1CP3OffloadedMonitorReportsVoidAndRejectsPeerReservedLines (0.01s)
+=== RUN   TestP209RW1CP3MaintenanceResponseCarriesOutcome
+--- PASS: TestP209RW1CP3MaintenanceResponseCarriesOutcome (0.02s)
+=== RUN   TestP209RW1CP3UndeliveredOutcomeRevokesItsGrant
+--- PASS: TestP209RW1CP3UndeliveredOutcomeRevokesItsGrant (0.03s)
+=== RUN   TestP209RW1CP3PTYSessionIsPublishPoint
+--- PASS: TestP209RW1CP3PTYSessionIsPublishPoint (0.02s)
+=== RUN   TestP209RW1CP3AbandonDuringWrite
+--- PASS: TestP209RW1CP3AbandonDuringWrite (0.02s)
+=== RUN   TestP209RW1CP3UnconsumedOfferVoided
+--- PASS: TestP209RW1CP3UnconsumedOfferVoided (0.01s)
+=== RUN   TestP209RW1CP3MaintenanceWriteFailed
+--- PASS: TestP209RW1CP3MaintenanceWriteFailed (0.02s)
+=== RUN   TestP209RW1CP3MonitorRejectsAmbiguousControl
+--- PASS: TestP209RW1CP3MonitorRejectsAmbiguousControl (0.00s)
+=== RUN   TestP209RW1CP3RecoveryBudget
+--- PASS: TestP209RW1CP3RecoveryBudget (0.00s)
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/revoke
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/account
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/cancel
+=== RUN   TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded
+--- PASS: TestP209RW1CP3RecoveryBorrowInterrupted (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/revoke (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/account (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/cancel (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryBorrowInterrupted/businessEnded (0.00s)
+=== RUN   TestP209RW1CP3RecoveryReplacement
+--- PASS: TestP209RW1CP3RecoveryReplacement (0.00s)
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/passwordRequired
+=== RUN   TestP209RW1CP3RecoveryCredentialErrors/askpass
+--- PASS: TestP209RW1CP3RecoveryCredentialErrors (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryCredentialErrors/passwordRequired (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryCredentialErrors/askpass (0.00s)
+=== RUN   TestP209RW1CP3RecoveryMaintenance
+=== RUN   TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision
+=== RUN   TestP209RW1CP3RecoveryMaintenance/interactive
+=== RUN   TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition
+--- PASS: TestP209RW1CP3RecoveryMaintenance (0.02s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/newSnapshotAndRevision (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/interactive (0.00s)
+    --- PASS: TestP209RW1CP3RecoveryMaintenance/forwardCannotRecoverBeforeAcquisition (0.00s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredWithForward
+--- PASS: TestP209RW1CP3RecoveryRightRetiredWithForward (0.02s)
+=== RUN   TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure
+--- PASS: TestP209RW1CP3RecoveryRightRetiredAfterPTYStartFailure (0.02s)
+=== RUN   TestP209RW1CP3ProbeDefersEngineToAuthorization
+--- PASS: TestP209RW1CP3ProbeDefersEngineToAuthorization (0.01s)
+=== RUN   TestP209RW1CP3FIDO2AfterOfferAdmission
+--- PASS: TestP209RW1CP3FIDO2AfterOfferAdmission (0.01s)
+=== RUN   TestP209RW1CP3HandleKeepsGrantedEngine
+--- PASS: TestP209RW1CP3HandleKeepsGrantedEngine (0.02s)
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor
+=== RUN   TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp
+--- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial (0.02s)
+    --- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/monitor (0.01s)
+    --- PASS: TestP209RW1CP3OffloadNeverForwardsProofOrMaterial/sftp (0.01s)
+=== RUN   TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord
+--- PASS: TestP209RW1CP3OpenSSHRejectsEmptyControlMasterRecord (0.01s)
+=== RUN   TestP209RW1CP3RouteProbe
+--- PASS: TestP209RW1CP3RouteProbe (0.01s)
+=== RUN   TestP209RW1CP3UndeterminedIdentityProbeStaysLocal
+--- PASS: TestP209RW1CP3UndeterminedIdentityProbeStaysLocal (0.01s)
+=== RUN   TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf
+--- PASS: TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf (0.01s)
+=== RUN   TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared
+--- PASS: TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared (0.01s)
+=== RUN   TestP209RW1CP3OffloadedHandleValidatedNotConsumed
+--- PASS: TestP209RW1CP3OffloadedHandleValidatedNotConsumed (0.02s)
+=== RUN   TestP209RW1CP3AuthRequiredReasons
+--- PASS: TestP209RW1CP3AuthRequiredReasons (0.02s)
+PASS
+ok  	sshmon/mesh/connsvc	2.865s
+=== RUN   TestRuntimeConnectSSHExecAndPrompt
+--- PASS: TestRuntimeConnectSSHExecAndPrompt (0.03s)
+=== RUN   TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout
+--- PASS: TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout (0.07s)
+PASS
+ok  	sshmon/mesh/mobile	1.802s

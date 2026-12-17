@@ -1,0 +1,53 @@
+=== RUN   TestP209RW1CP2ConcurrentAndConsecutiveRecovery
+    p2_09_rw1_cp2_test.go:571: borrow during recovery did not wait for it
+--- FAIL: TestP209RW1CP2ConcurrentAndConsecutiveRecovery (6.04s)
+=== RUN   TestP209RW1CP3PTYSessionCarriesOutcome
+    p2_09_rw1_cp3_carrier_test.go:70: Offer PTY session authOutcome = <nil>, want active with the target password accepted
+--- FAIL: TestP209RW1CP3PTYSessionCarriesOutcome (0.02s)
+=== RUN   TestP209RW1CP3ExecAuthFrameBeforeRoute
+    p2_09_rw1_cp3_carrier_test.go:89: Offer exec frames = [4 1 3], want [5 4 …] with one auth frame
+--- FAIL: TestP209RW1CP3ExecAuthFrameBeforeRoute (0.01s)
+=== RUN   TestP209RW1CP3MonitorAuthLineAndReservedLines
+    p2_09_rw1_cp3_carrier_test.go:143: Offer monitor first line = {"kind":"route","route":{"kind":"direct","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-16T00:15:18.006363Z"}}, want the auth line
+--- FAIL: TestP209RW1CP3MonitorAuthLineAndReservedLines (0.01s)
+=== RUN   TestP209RW1CP3SFTPStateCarriesOutcome
+    p2_09_rw1_cp3_carrier_test.go:200: Offer SFTP connected state authOutcome = <nil>, want active with the target password accepted
+--- FAIL: TestP209RW1CP3SFTPStateCarriesOutcome (0.01s)
+=== RUN   TestP209RW1CP3OffloadedMonitorReportsVoidAndRejectsPeerReservedLines
+    p2_09_rw1_cp3_carrier_test.go:258: offloaded monitor lines = [{"kind":"route","route":{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"rttMs":-1,"bypassTUN":false,"peerService":"peer","observedAt":"2026-12-16T00:15:18.030225Z"}} {"kind":"basic"} {"kind":"auth","authOutcome":{"grant":"active"}}], want auth, route, basic, then an error end
+--- FAIL: TestP209RW1CP3OffloadedMonitorReportsVoidAndRejectsPeerReservedLines (10.01s)
+=== RUN   TestP209RW1CP3MaintenanceResponseCarriesOutcome
+    p2_09_rw1_cp3_carrier_test.go:277: Offer test response authOutcome = <nil>, want active with the target password accepted
+--- FAIL: TestP209RW1CP3MaintenanceResponseCarriesOutcome (0.02s)
+=== RUN   TestP209RW1CP3UndeliveredOutcomeRevokesItsGrant
+    p2_09_rw1_cp3_carrier_test.go:319: Handle of an undelivered grant: HTTP 200 {"ticket":"f0667fc9928fc3b474fe0fad57ea92df96fc95e5bf4d5ab9290317e16ea0cc45","sessionId":"9de6d137-874b-4a1b-9a46-bb70c78fe1d3","expiresAt":"2026-12-16T00:16:28.070999Z","plan":{"target":{"serverId":"srv-cp3-undelivered","credentialRevision":"2b9f3c1e-6d4a-4e8b-9a7c-5f1e0d2c3b4a","host":"198.51.100.106","port":22,"username":"ops","authMethod":"password","timeoutSeconds":0,"bypassOverride":"inherit"},"candidates":[{"kind":"direct","engine":"sshcore","bypassTUN":false}],"reason":"direct TCP"}}
+        , want 403
+--- FAIL: TestP209RW1CP3UndeliveredOutcomeRevokesItsGrant (0.01s)
+=== RUN   TestP209RW1CP3RouteProbe
+    p2_09_rw1_cp3_route_test.go:90: monitor probe planned onto local SSH: HTTP 400 {"code":"invalidRequest","message":"SSH requests require AirTTY-Auth-Instance with AirTTY-Auth-Offer or AirTTY-Auth-Handle","retryable":false,"stage":"channel","reason":"authGrantInvalid"}
+        , want 409
+--- FAIL: TestP209RW1CP3RouteProbe (0.01s)
+=== RUN   TestP209RW1CP3UndeterminedIdentityProbeStaysLocal
+    p2_09_rw1_cp3_route_test.go:126: probe with an undetermined identity: HTTP 200 {"ticket":"e9e3cea699a6e3c156fa247c5352c610a083825c5aac222a9e36d3a4f2f610a7","sessionId":"b1af20dd-6b74-405d-b681-ed9303a4cc73","expiresAt":"2026-12-16T00:16:28.093216Z","plan":{"target":{"serverId":"srv-cp3-host","host":"","port":22,"username":"ops","authMethod":"privateKey","privateKeyPath":"/var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209RW1CP3UndeterminedIdentityProbeStaysLocal1125477877/001/id_work","timeoutSeconds":0,"bypassOverride":"inherit","peerNodeId":"peer-cp3","peerService":"hostSSH"},"candidates":[{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"bypassTUN":false,"peerService":"peer"}],"reason":"mesh peer peer-cp3 (peer: meshDirect); monitor offloaded from hostSSH to peer metrics (netd)"}}
+        , want 409
+--- FAIL: TestP209RW1CP3UndeterminedIdentityProbeStaysLocal (0.01s)
+=== RUN   TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf
+    p2_09_rw1_cp3_route_test.go:145: Offer plan = {Kind:direct Engine:sshcore Via:[] BypassTUN:false PeerService:}, want OpenSSH for a FIDO2 key
+--- FAIL: TestP209RW1CP3OfferPlansFIDO2WithoutPublicHalf (0.01s)
+=== RUN   TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared
+    p2_09_rw1_cp3_route_test.go:167: probe: HTTP 400 {"code":"invalidRequest","message":"SSH requests require AirTTY-Auth-Instance with AirTTY-Auth-Offer or AirTTY-Auth-Handle","retryable":false,"stage":"channel","reason":"authGrantInvalid"}
+        , want 409
+    p2_09_rw1_cp3_route_test.go:176: offloaded Offer with material: HTTP 400 {"code":"invalidRequest","message":"credentials are not allowed for this request","retryable":false,"stage":"channel","reason":"credentialsNotAllowed"}
+        , want 200
+--- FAIL: TestP209RW1CP3OffloadedOfferVoidedAndMaterialCleared (0.01s)
+=== RUN   TestP209RW1CP3OffloadedHandleValidatedNotConsumed
+    p2_09_rw1_cp3_route_test.go:210: offloaded Handle: HTTP 400 {"code":"invalidRequest","message":"authentication proofs and configVersion are only allowed on new SSH requests","retryable":false,"stage":"channel","reason":"authGrantInvalid"}
+        , want 200
+--- FAIL: TestP209RW1CP3OffloadedHandleValidatedNotConsumed (0.01s)
+=== RUN   TestP209RW1CP3AuthRequiredReasons
+    p2_09_rw1_cp3_route_test.go:245: configVersion mismatch: HTTP 400 authRequired: authentication grant belongs to another configuration version, want authRequired/configVersionChanged
+    p2_09_rw1_cp3_route_test.go:252: borrow of a lost transport: {SessionID:a1a4bab3-528b-428f-a954-4847f7f33771 State:failed Error:authRequired: SSH authentication required: the authorized SSH transport is gone Attempt:0 RetryInSeconds:0 ExitCode:<nil> AuthOutcome:<nil>}, want authRequired/transportUnavailable
+--- FAIL: TestP209RW1CP3AuthRequiredReasons (0.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	16.859s
+FAIL

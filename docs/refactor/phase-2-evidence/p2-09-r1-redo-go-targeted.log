@@ -1,0 +1,446 @@
+$ go test -count=1 -v -run 'TestP209R1|TestP209C1|TestAirTTYContractGoldens|TestP209CredentialSplitGoldensAndSemantics' ./conn/... ./connsvc/... ./sshcore/... ./proto/...
+=== RUN   TestP209R1B6InlineIdentityPublicKeyValidation
+--- PASS: TestP209R1B6InlineIdentityPublicKeyValidation (0.00s)
+=== RUN   TestP209R1B6InlineFIDO2AgentMatchAndHopLevelFIDO2
+--- PASS: TestP209R1B6InlineFIDO2AgentMatchAndHopLevelFIDO2 (0.00s)
+=== RUN   TestAirTTYContractGoldens
+=== RUN   TestAirTTYContractGoldens/agents.request.json
+=== RUN   TestAirTTYContractGoldens/agents.response.json
+=== RUN   TestAirTTYContractGoldens/cwd.request.json
+=== RUN   TestAirTTYContractGoldens/cwd.response.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.request.json
+=== RUN   TestAirTTYContractGoldens/deploy-key.response.json
+=== RUN   TestAirTTYContractGoldens/environment.request.json
+=== RUN   TestAirTTYContractGoldens/environment.response.json
+=== RUN   TestAirTTYContractGoldens/error.response.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.challenge.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.hostKeyChanged.json
+=== RUN   TestAirTTYContractGoldens/events.prompt.json
+=== RUN   TestAirTTYContractGoldens/events.promptClosed.json
+=== RUN   TestAirTTYContractGoldens/events.request.json
+=== RUN   TestAirTTYContractGoldens/events.route.json
+=== RUN   TestAirTTYContractGoldens/events.state.closed.json
+=== RUN   TestAirTTYContractGoldens/events.state.json
+=== RUN   TestAirTTYContractGoldens/events.state.reconnecting.json
+=== RUN   TestAirTTYContractGoldens/forwards.status.request.json
+=== RUN   TestAirTTYContractGoldens/forwards.status.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.openssh.response.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.request.json
+=== RUN   TestAirTTYContractGoldens/forwards.sync.response.json
+=== RUN   TestAirTTYContractGoldens/keygen.request.json
+=== RUN   TestAirTTYContractGoldens/keygen.response.json
+=== RUN   TestAirTTYContractGoldens/p2-09/auth.revoke.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/deploy-key.authHandle.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/error.invalidRequest.credentialsNotAllowed.json
+=== RUN   TestAirTTYContractGoldens/p2-09/error.policyDenied.authGrant.json
+=== RUN   TestAirTTYContractGoldens/p2-09/error.upgradeRequired.authGrant.json
+=== RUN   TestAirTTYContractGoldens/p2-09/forwards.sync.authHandle.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/prompt.externalSign.cert.json
+=== RUN   TestAirTTYContractGoldens/p2-09/target.certificateFingerprint.json
+=== RUN   TestAirTTYContractGoldens/p2-09/target.inlineIdentity.json
+=== RUN   TestAirTTYContractGoldens/p2-09/test.authHandle.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/ticket.authHandle.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/ticket.authOffer.request.json
+=== RUN   TestAirTTYContractGoldens/p2-09/ticket.request.credentials.json
+=== RUN   TestAirTTYContractGoldens/p2-11/compat-matrix.json
+=== RUN   TestAirTTYContractGoldens/p2-11/error.invalidRequest.malformedProtocolHeader.json
+=== RUN   TestAirTTYContractGoldens/p2-11/error.upgradeRequired.app.json
+=== RUN   TestAirTTYContractGoldens/p2-11/error.upgradeRequired.localNetd.json
+=== RUN   TestAirTTYContractGoldens/p2-11/error.upgradeRequired.peerNetd.json
+=== RUN   TestAirTTYContractGoldens/p2-11/hello.response.degraded.json
+=== RUN   TestAirTTYContractGoldens/p2-11/hello.response.json
+=== RUN   TestAirTTYContractGoldens/p2-11/peer.hello.request.json
+=== RUN   TestAirTTYContractGoldens/p2-11/peer.hello.response.json
+=== RUN   TestAirTTYContractGoldens/p2-11/peer.open.upgradeRequired.json
+=== RUN   TestAirTTYContractGoldens/plan.local.request.json
+=== RUN   TestAirTTYContractGoldens/plan.request.json
+=== RUN   TestAirTTYContractGoldens/plan.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.ios.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.request.json
+=== RUN   TestAirTTYContractGoldens/preferences.get.response.json
+=== RUN   TestAirTTYContractGoldens/preferences.put.request.json
+=== RUN   TestAirTTYContractGoldens/preferences.put.response.json
+=== RUN   TestAirTTYContractGoldens/prompts.cancel.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.challenge.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.request.json
+=== RUN   TestAirTTYContractGoldens/prompts.response.json
+=== RUN   TestAirTTYContractGoldens/pty-session-control.json
+=== RUN   TestAirTTYContractGoldens/reconnect-policy.json
+=== RUN   TestAirTTYContractGoldens/route-info.direct.json
+=== RUN   TestAirTTYContractGoldens/route-info.jump.json
+=== RUN   TestAirTTYContractGoldens/route-info.lan.json
+=== RUN   TestAirTTYContractGoldens/route-info.local.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshDirect.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshDirect.peer.json
+=== RUN   TestAirTTYContractGoldens/route-info.meshRelay.json
+=== RUN   TestAirTTYContractGoldens/servers.evict.request.json
+=== RUN   TestAirTTYContractGoldens/servers.evict.response.json
+=== RUN   TestAirTTYContractGoldens/sessions.close.request.json
+=== RUN   TestAirTTYContractGoldens/sessions.close.response.json
+=== RUN   TestAirTTYContractGoldens/sessions.reconnect.request.json
+=== RUN   TestAirTTYContractGoldens/sessions.reconnect.response.json
+=== RUN   TestAirTTYContractGoldens/stream.exec.route.json
+=== RUN   TestAirTTYContractGoldens/stream.monitor.route.json
+=== RUN   TestAirTTYContractGoldens/stream.pty.route.json
+=== RUN   TestAirTTYContractGoldens/stream.request.json
+=== RUN   TestAirTTYContractGoldens/test.mesh.response.json
+=== RUN   TestAirTTYContractGoldens/test.openssh.response.json
+=== RUN   TestAirTTYContractGoldens/test.request.json
+=== RUN   TestAirTTYContractGoldens/test.response.json
+=== RUN   TestAirTTYContractGoldens/ticket.exec.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.monitor.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.pty.request.json
+=== RUN   TestAirTTYContractGoldens/ticket.response.json
+=== RUN   TestAirTTYContractGoldens/ticket.sftp.request.json
+=== RUN   TestAirTTYContractGoldens/trust.delete.request.json
+=== RUN   TestAirTTYContractGoldens/trust.delete.response.json
+=== RUN   TestAirTTYContractGoldens/trust.get.request.json
+=== RUN   TestAirTTYContractGoldens/trust.get.response.json
+=== RUN   TestAirTTYContractGoldens/trust.post.request.json
+=== RUN   TestAirTTYContractGoldens/trust.post.response.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.not-found.response.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.request.json
+=== RUN   TestAirTTYContractGoldens/trust.remove.response.json
+--- PASS: TestAirTTYContractGoldens (0.02s)
+    --- PASS: TestAirTTYContractGoldens/agents.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/agents.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/cwd.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/cwd.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/deploy-key.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/environment.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/environment.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/error.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.challenge.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.hostKeyChanged.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.prompt.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.promptClosed.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.closed.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/events.state.reconnecting.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.status.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.status.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.openssh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/forwards.sync.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/keygen.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/keygen.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/auth.revoke.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/deploy-key.authHandle.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/error.invalidRequest.credentialsNotAllowed.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/error.policyDenied.authGrant.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/error.upgradeRequired.authGrant.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/forwards.sync.authHandle.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/prompt.externalSign.cert.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/target.certificateFingerprint.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/target.inlineIdentity.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/test.authHandle.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/ticket.authHandle.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/ticket.authOffer.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-09/ticket.request.credentials.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/compat-matrix.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.invalidRequest.malformedProtocolHeader.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.app.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.localNetd.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/error.upgradeRequired.peerNetd.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/hello.response.degraded.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/hello.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.hello.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.hello.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/p2-11/peer.open.upgradeRequired.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.local.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/plan.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.ios.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.get.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.put.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/preferences.put.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.cancel.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.challenge.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/prompts.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/pty-session-control.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/reconnect-policy.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.direct.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.jump.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.lan.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.local.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshDirect.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshDirect.peer.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/route-info.meshRelay.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/servers.evict.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/servers.evict.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.close.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.close.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.reconnect.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/sessions.reconnect.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.exec.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.monitor.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.pty.route.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/stream.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.mesh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.openssh.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/test.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.exec.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.monitor.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.pty.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/ticket.sftp.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.delete.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.delete.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.get.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.get.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.post.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.post.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.not-found.response.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.request.json (0.00s)
+    --- PASS: TestAirTTYContractGoldens/trust.remove.response.json (0.00s)
+=== RUN   TestP209CredentialSplitGoldensAndSemantics
+--- PASS: TestP209CredentialSplitGoldensAndSemantics (0.00s)
+=== RUN   TestP209R1AuthGrantGoldensAndSemantics
+--- PASS: TestP209R1AuthGrantGoldensAndSemantics (0.00s)
+=== RUN   TestP209R1AuthProofHeaderStrictness
+--- PASS: TestP209R1AuthProofHeaderStrictness (0.00s)
+PASS
+ok  	sshmon/mesh/conn	0.243s
+testing: warning: no tests to run
+PASS
+ok  	sshmon/mesh/conn/bypass	0.634s [no tests to run]
+testing: warning: no tests to run
+PASS
+ok  	sshmon/mesh/conn/sockopt	0.379s [no tests to run]
+=== RUN   TestP209C1R1PasswordCancelZeroShellOnZeroQuestionKbdIntPTY
+--- PASS: TestP209C1R1PasswordCancelZeroShellOnZeroQuestionKbdIntPTY (0.02s)
+=== RUN   TestP209C1Point3SingleAuthPerHost
+=== RUN   TestP209C1Point3SingleAuthPerHost/monitor_password_to_forwards_sync_with_handle
+=== RUN   TestP209C1Point3SingleAuthPerHost/monitor_inline_key_cert_to_forwards_sync_with_handle
+=== RUN   TestP209C1Point3SingleAuthPerHost/quick_connect_pty_inline_key_to_sftp_ticket_handle
+=== RUN   TestP209C1Point3SingleAuthPerHost/b1_ambiguous_identities_on_same_serverId_never_borrow
+--- PASS: TestP209C1Point3SingleAuthPerHost (0.02s)
+    --- PASS: TestP209C1Point3SingleAuthPerHost/monitor_password_to_forwards_sync_with_handle (0.00s)
+    --- PASS: TestP209C1Point3SingleAuthPerHost/monitor_inline_key_cert_to_forwards_sync_with_handle (0.00s)
+    --- PASS: TestP209C1Point3SingleAuthPerHost/quick_connect_pty_inline_key_to_sftp_ticket_handle (0.00s)
+    --- PASS: TestP209C1Point3SingleAuthPerHost/b1_ambiguous_identities_on_same_serverId_never_borrow (0.00s)
+=== RUN   TestP209C1R9OpenSSHAskpassRejectsMismatchedLegacyEncryptedPEM
+--- PASS: TestP209C1R9OpenSSHAskpassRejectsMismatchedLegacyEncryptedPEM (0.71s)
+=== RUN   TestP209C1Item4HostedOpenSSHPTYLateAuthStderrSanitized
+--- PASS: TestP209C1Item4HostedOpenSSHPTYLateAuthStderrSanitized (0.52s)
+=== RUN   TestP209C1Item7RealOpenSSHControlMasterLifecycle
+    openssh_integration_test.go:87: GET /v1/conn/internal/dial AirTTY-Protocol absent, helper credential only
+    openssh_integration_test.go:87: POST /v1/conn/internal/askpass AirTTY-Protocol absent, helper credential only
+--- PASS: TestP209C1Item7RealOpenSSHControlMasterLifecycle (2.64s)
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/atomic_pointer_holder_must_be_scanned
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/pool_holder_must_be_scanned
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/sse_structural_whitelist_rejects_unknown_nested_key
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/real_handshake_timeout_clears_all_secrets
+--- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout (3.03s)
+    --- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout/atomic_pointer_holder_must_be_scanned (0.00s)
+    --- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout/pool_holder_must_be_scanned (0.01s)
+    --- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout/sse_structural_whitelist_rejects_unknown_nested_key (0.00s)
+    --- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout/real_handshake_timeout_clears_all_secrets (3.01s)
+=== RUN   TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets
+--- PASS: TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets (0.03s)
+=== RUN   TestP209R1OfferOnPeerRouteIsVoidedNotRejected
+--- PASS: TestP209R1OfferOnPeerRouteIsVoidedNotRejected (0.01s)
+=== RUN   TestP209R1ConfigVersionMismatchBorrowIsAuthRequired
+--- PASS: TestP209R1ConfigVersionMismatchBorrowIsAuthRequired (0.02s)
+=== RUN   TestP209R1GrantMixedAndMalformedProofs
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/offer_and_handle
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/duplicate_offer
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/short_offer
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/missing_instance
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/missing_configVersion
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/malformed_configVersion
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/handle_with_credentials
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/proof_on_forwards/sync_without_enabled_rules
+=== RUN   TestP209R1GrantMixedAndMalformedProofs/proof_on_plan
+--- PASS: TestP209R1GrantMixedAndMalformedProofs (0.01s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/offer_and_handle (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/duplicate_offer (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/short_offer (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/missing_instance (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/missing_configVersion (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/malformed_configVersion (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/handle_with_credentials (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/proof_on_forwards/sync_without_enabled_rules (0.00s)
+    --- PASS: TestP209R1GrantMixedAndMalformedProofs/proof_on_plan (0.00s)
+=== RUN   TestP209R1RevokeIdempotentAndCrossInstance
+--- PASS: TestP209R1RevokeIdempotentAndCrossInstance (0.01s)
+=== RUN   TestP209R1RevokeBetweenIssueAndConsume
+--- PASS: TestP209R1RevokeBetweenIssueAndConsume (0.01s)
+=== RUN   TestP209R1BorrowMissIsAuthRequiredWithoutDial
+--- PASS: TestP209R1BorrowMissIsAuthRequiredWithoutDial (0.01s)
+=== RUN   TestP209R1TrustResetRevokesGrant
+--- PASS: TestP209R1TrustResetRevokesGrant (0.01s)
+=== RUN   TestP209R1AccountSwitchRevokesGrant
+--- PASS: TestP209R1AccountSwitchRevokesGrant (0.03s)
+=== RUN   TestP209R1OfferReplayDenied
+--- PASS: TestP209R1OfferReplayDenied (0.01s)
+=== RUN   TestP209R1GrantRejectsPublicIdentifiersOnly
+--- PASS: TestP209R1GrantRejectsPublicIdentifiersOnly (0.01s)
+=== RUN   TestP209R1PendingOfferHasNoAuthority
+--- PASS: TestP209R1PendingOfferHasNoAuthority (0.01s)
+=== RUN   TestP209R1ExternalSignSSEImmutableAndZeroCertBytes
+--- PASS: TestP209R1ExternalSignSSEImmutableAndZeroCertBytes (0.01s)
+=== RUN   TestP209R1S7TicketResponseWriteFailureRevokesTicket
+--- PASS: TestP209R1S7TicketResponseWriteFailureRevokesTicket (0.03s)
+=== RUN   TestP209R1S7DeployKeyClearsSecretsAtAuthBoundary
+--- PASS: TestP209R1S7DeployKeyClearsSecretsAtAuthBoundary (0.04s)
+=== RUN   TestP209R1B2ExternalKeyCertNeverDowngradesToBareKeyOnReconnect
+--- PASS: TestP209R1B2ExternalKeyCertNeverDowngradesToBareKeyOnReconnect (1.03s)
+=== RUN   TestP209R1B2InlinePrivateKeyReconnectClassifiesAuthRequired
+--- PASS: TestP209R1B2InlinePrivateKeyReconnectClassifiesAuthRequired (1.02s)
+=== RUN   TestP209R1CWDContract
+--- PASS: TestP209R1CWDContract (0.03s)
+PASS
+ok  	sshmon/mesh/connsvc	9.744s
+=== RUN   TestP209C1Item4StderrStreamBoundedMemory
+--- PASS: TestP209C1Item4StderrStreamBoundedMemory (0.00s)
+=== RUN   TestP209C1Item4ProcessExitDeadlineRaceWithInheritedStderr
+--- PASS: TestP209C1Item4ProcessExitDeadlineRaceWithInheritedStderr (0.85s)
+=== RUN   TestP209C1Item4TempIdentityBoundedImmediateRetryAtAuthEnd
+--- PASS: TestP209C1Item4TempIdentityBoundedImmediateRetryAtAuthEnd (0.03s)
+=== RUN   TestP209R1S4StderrBufferSanitizeZeroesTail
+--- PASS: TestP209R1S4StderrBufferSanitizeZeroesTail (0.00s)
+=== RUN   TestP209R1S4ProcessStderrSanitizedBeforeCleanupClearsSecrets
+--- PASS: TestP209R1S4ProcessStderrSanitizedBeforeCleanupClearsSecrets (0.01s)
+=== RUN   TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout
+=== RUN   TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout/auth_success_transitions_to_post_auth
+=== RUN   TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout/cancel_and_timeout_sanitize_before_cleanup
+--- PASS: TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout (0.23s)
+    --- PASS: TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout/auth_success_transitions_to_post_auth (0.05s)
+    --- PASS: TestP209R1S4ProcessAuthPhaseVsPostAuthAndCancelTimeout/cancel_and_timeout_sanitize_before_cleanup (0.17s)
+=== RUN   TestP209R1S5TempIdentityCleanupRetriesAfterRemoveError
+2026/12/15 07:09:00 ERROR OpenSSH temporary identity file cleanup failed after bounded retries remaining=3 error="injected EACCES on temp key remove\ninjected EACCES on temp key remove\ninjected EACCES on temp key remove"
+2026/12/15 07:09:00 ERROR OpenSSH temporary identity file cleanup failed after bounded retries remaining=3 error="injected EACCES on temp key remove\ninjected EACCES on temp key remove\ninjected EACCES on temp key remove"
+--- PASS: TestP209R1S5TempIdentityCleanupRetriesAfterRemoveError (0.07s)
+=== RUN   TestP209R1S5RealSubprocessLifecycleDeletesTempFiles
+=== RUN   TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/failure_exit255
+=== RUN   TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/cancel
+=== RUN   TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/timeout
+--- PASS: TestP209R1S5RealSubprocessLifecycleDeletesTempFiles (0.10s)
+    --- PASS: TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/failure_exit255 (0.01s)
+    --- PASS: TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/cancel (0.04s)
+    --- PASS: TestP209R1S5RealSubprocessLifecycleDeletesTempFiles/timeout (0.06s)
+PASS
+ok  	sshmon/mesh/connsvc/openssh	1.925s
+=== RUN   TestP209C1R1ExternalBadSigAbortsNoPasswordFallback
+--- PASS: TestP209C1R1ExternalBadSigAbortsNoPasswordFallback (0.01s)
+=== RUN   TestP209C1R1PasswordCancelAbortsZeroQuestionKbdInt
+--- PASS: TestP209C1R1PasswordCancelAbortsZeroQuestionKbdInt (0.00s)
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch/passphrase_cancel_not_swallowed
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch/legacy_encrypted_pem_mismatch_not_swallowed
+--- PASS: TestP209C1R1AgentBranchPropagatesCancelAndMismatch (0.20s)
+    --- PASS: TestP209C1R1AgentBranchPropagatesCancelAndMismatch/passphrase_cancel_not_swallowed (0.12s)
+    --- PASS: TestP209C1R1AgentBranchPropagatesCancelAndMismatch/legacy_encrypted_pem_mismatch_not_swallowed (0.08s)
+=== RUN   TestP209C1Item5HungAgentCancelReturnsPromptly
+--- PASS: TestP209C1Item5HungAgentCancelReturnsPromptly (0.00s)
+=== RUN   TestP209C1Point3ForwardManagerBorrowsGrantedIdentity
+--- PASS: TestP209C1Point3ForwardManagerBorrowsGrantedIdentity (0.00s)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/key_path_is_directory
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/empty_key_file
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/cert_path_is_directory
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/empty_cert_file
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/corrupt_cert_file
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/expired_cert_file
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/not_yet_valid_cert_file
+--- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/key_path_is_directory (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/empty_key_file (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/cert_path_is_directory (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/empty_cert_file (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/corrupt_cert_file (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/expired_cert_file (0.00s)
+    --- PASS: TestP209C1R8KeyCertErrorClassificationStopRetry/not_yet_valid_cert_file (0.00s)
+=== RUN   TestP209R1S3AuthCallbacksRevokedAfterCleanupAndWhileLive
+--- PASS: TestP209R1S3AuthCallbacksRevokedAfterCleanupAndWhileLive (0.24s)
+=== RUN   TestP209R1S3HandshakeCancelWaitsForWorkerCompletion
+--- PASS: TestP209R1S3HandshakeCancelWaitsForWorkerCompletion (0.10s)
+=== RUN   TestP209R1D1PooledClientHoldsNoConnectionRequestType
+--- PASS: TestP209R1D1PooledClientHoldsNoConnectionRequestType (0.00s)
+=== RUN   TestP209R1B1CredentialFreeReconnectIdentityIsolation
+--- PASS: TestP209R1B1CredentialFreeReconnectIdentityIsolation (0.06s)
+=== RUN   TestP209R1B1TargetOnlyDisconnectReusesLiveJumpHop
+--- PASS: TestP209R1B1TargetOnlyDisconnectReusesLiveJumpHop (0.01s)
+=== RUN   TestP209R1B3SinglePasswordPromptAcrossPasswordAndKbdInt
+--- PASS: TestP209R1B3SinglePasswordPromptAcrossPasswordAndKbdInt (0.00s)
+=== RUN   TestP209R1B2AgentAuthPromptsPasswordWhenServerRequiresPassword
+--- PASS: TestP209R1B2AgentAuthPromptsPasswordWhenServerRequiresPassword (0.00s)
+=== RUN   TestP209R1B5DeletedKeyFileAndCertFileLockForwardAuthRequired
+--- PASS: TestP209R1B5DeletedKeyFileAndCertFileLockForwardAuthRequired (0.16s)
+=== RUN   TestP209R1B3IndependentOTPPreservedAfterPubkey
+--- PASS: TestP209R1B3IndependentOTPPreservedAfterPubkey (0.00s)
+=== RUN   TestP209R1B5DeletedCertFileAndBackgroundHostKeyCallback
+--- PASS: TestP209R1B5DeletedCertFileAndBackgroundHostKeyCallback (0.19s)
+=== RUN   TestP209R1B1ConcurrentReconnectsAndDistinctHopCredentials
+--- PASS: TestP209R1B1ConcurrentReconnectsAndDistinctHopCredentials (0.00s)
+=== RUN   TestP209R1PromptItemExternalSignJSONContract
+--- PASS: TestP209R1PromptItemExternalSignJSONContract (0.00s)
+=== RUN   TestP209R1ExternalSignCertStructuredRequestAndBadSig
+--- PASS: TestP209R1ExternalSignCertStructuredRequestAndBadSig (0.00s)
+=== RUN   TestP209R1ExternalKeyRejectsEmbeddedCertInPublicKey
+--- PASS: TestP209R1ExternalKeyRejectsEmbeddedCertInPublicKey (0.00s)
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic
+2026/12/15 07:09:00 agent 13: agent refused to sign
+=== RUN   TestP209R1NativeAgentRefusalStopsPasswordFallback/agent
+2026/12/15 07:09:00 agent 13: agent refused to sign
+--- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback (0.00s)
+    --- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback/automatic (0.00s)
+    --- PASS: TestP209R1NativeAgentRefusalStopsPasswordFallback/agent (0.00s)
+=== RUN   TestP209R1HungAgentSignTimeoutAbortsAttempt
+2026/12/15 07:09:02 agent 13: released
+--- PASS: TestP209R1HungAgentSignTimeoutAbortsAttempt (1.50s)
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty
+=== RUN   TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged
+--- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal (0.01s)
+    --- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal/empty (0.00s)
+    --- PASS: TestP209R1BadOrEmptyExternalSignatureIsTerminal/forged (0.00s)
+=== RUN   TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket
+--- PASS: TestP209R1PasswordCancelSendsNoKeyboardInteractivePacket (0.00s)
+=== RUN   TestP209R1HopAbortStopsDownstreamAuthentication
+--- PASS: TestP209R1HopAbortStopsDownstreamAuthentication (0.00s)
+=== RUN   TestP209R1IdentityFieldSensitivity
+--- PASS: TestP209R1IdentityFieldSensitivity (0.00s)
+=== RUN   TestP209R1PasswordTagScopeAndSeparation
+--- PASS: TestP209R1PasswordTagScopeAndSeparation (0.00s)
+=== RUN   TestP209R1AbortAfterHandshakeBeforePublish
+--- PASS: TestP209R1AbortAfterHandshakeBeforePublish (0.00s)
+=== RUN   TestP209R1LiveTransportRetainsNoAuthCallbacksOrKeys
+--- PASS: TestP209R1LiveTransportRetainsNoAuthCallbacksOrKeys (0.00s)
+=== RUN   TestP209R1IdentitySeparatesServerIDs
+--- PASS: TestP209R1IdentitySeparatesServerIDs (0.00s)
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID
+=== RUN   TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID
+--- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing (0.02s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/anonymousForwardWaiter (0.01s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/sameSessionID (0.01s)
+    --- PASS: TestP209R1SessionIdentifiersNeverAuthorizeFlightFollowing/otherSessionSameServerID (0.01s)
+=== RUN   TestP209R1AnonymousForwardWaiterCannotFollowB
+--- PASS: TestP209R1AnonymousForwardWaiterCannotFollowB (0.01s)
+=== RUN   TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB
+--- PASS: TestP209R1WaiterAKeepsIdentityWhenRecoveryReceivesB (0.01s)
+=== RUN   TestP209R1UnresolvedRequestsNeverCoalesce
+--- PASS: TestP209R1UnresolvedRequestsNeverCoalesce (0.00s)
+=== RUN   TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant
+--- PASS: TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant (0.00s)
+PASS
+ok  	sshmon/mesh/sshcore	3.368s
+testing: warning: no tests to run
+PASS
+ok  	sshmon/mesh/proto	0.980s [no tests to run]
+exit=0

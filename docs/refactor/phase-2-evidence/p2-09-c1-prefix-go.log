@@ -1,0 +1,105 @@
+=== RUN   TestP209C1R1ExternalBadSigAbortsNoPasswordFallback
+    p2_09_c1_auth_abort_test.go:175: forged external signature with valid password fallback: err=<nil>, want ErrAuthFailed (pwAttempts=1 authOK=1)
+--- FAIL: TestP209C1R1ExternalBadSigAbortsNoPasswordFallback (0.00s)
+=== RUN   TestP209C1R1PasswordCancelAbortsZeroQuestionKbdInt
+    p2_09_c1_auth_abort_test.go:230: password cancel with 0-question kbdint: err=<nil>, want ErrPromptCancelled (authOK=1 kbd0=1)
+--- FAIL: TestP209C1R1PasswordCancelAbortsZeroQuestionKbdInt (0.00s)
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch/passphrase_cancel_not_swallowed
+    p2_09_c1_auth_abort_test.go:283: agent branch passphrase cancel: err=<nil>, want ErrPromptCancelled (authOK=1)
+=== RUN   TestP209C1R1AgentBranchPropagatesCancelAndMismatch/legacy_encrypted_pem_mismatch_not_swallowed
+    p2_09_c1_auth_abort_test.go:318: agent branch legacy encrypted PEM mismatch: err=<nil>, want ErrInvalidRequest
+--- FAIL: TestP209C1R1AgentBranchPropagatesCancelAndMismatch (0.25s)
+    --- FAIL: TestP209C1R1AgentBranchPropagatesCancelAndMismatch/passphrase_cancel_not_swallowed (0.12s)
+    --- FAIL: TestP209C1R1AgentBranchPropagatesCancelAndMismatch/legacy_encrypted_pem_mismatch_not_swallowed (0.12s)
+=== RUN   TestP209C1Item5HungAgentCancelReturnsPromptly
+    p2_09_c1_auth_abort_test.go:469: Acquire blocked unboundedly on cancel while Unix ssh-agent hung in Sign
+--- FAIL: TestP209C1Item5HungAgentCancelReturnsPromptly (1.50s)
+=== RUN   TestP209C1R6ExplicitWaiterDoesNotAdoptPromptedPasswordB
+    p2_09_c1_pool_waiter_test.go:114: R6 ISOLATION VIOLATION: explicit password-A waiter borrowed password-B connection (sameClient=true fp1=7622ff435d1f1bad5327b33a4023a00ca5450f226b9c350708f4cee86b2f37f5 fp2=7622ff435d1f1bad5327b33a4023a00ca5450f226b9c350708f4cee86b2f37f5)
+--- FAIL: TestP209C1R6ExplicitWaiterDoesNotAdoptPromptedPasswordB (0.06s)
+=== RUN   TestP209C1Point3ForwardManagerAdoptsConnectionFingerprint
+--- PASS: TestP209C1Point3ForwardManagerAdoptsConnectionFingerprint (0.00s)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/key_path_is_directory
+    p2_09_c1_r8_test.go:93: key_path_is_directory: err=read private key /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/key_is_dir: read /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/key_is_dir: is a directory, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: key_path_is_directory: isForwardAuthFailure(read private key /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/key_is_dir: read /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/key_is_dir: is a directory)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/empty_key_file
+    p2_09_c1_r8_test.go:93: empty_key_file: err=parse private key: ssh: no key found, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: empty_key_file: isForwardAuthFailure(parse private key: ssh: no key found)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/cert_path_is_directory
+    p2_09_c1_r8_test.go:93: cert_path_is_directory: err=read SSH certificate /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/cert_is_dir: read /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/cert_is_dir: is a directory, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: cert_path_is_directory: isForwardAuthFailure(read SSH certificate /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/cert_is_dir: read /var/folders/gv/zdvv2pwj5h7gr895sdw143g00000gn/T/TestP209C1R8KeyCertErrorClassificationStopRetry3285173859/002/cert_is_dir: is a directory)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/empty_cert_file
+    p2_09_c1_r8_test.go:93: empty_cert_file: err=SSH certificate is empty, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: empty_cert_file: isForwardAuthFailure(SSH certificate is empty)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/corrupt_cert_file
+    p2_09_c1_r8_test.go:93: corrupt_cert_file: err=parse SSH certificate: ssh: no key found, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: corrupt_cert_file: isForwardAuthFailure(parse SSH certificate: ssh: no key found)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/expired_cert_file
+    p2_09_c1_r8_test.go:93: expired_cert_file: err=SSH user certificate has expired, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: expired_cert_file: isForwardAuthFailure(SSH user certificate has expired)=false, want true (must stop retry)
+=== RUN   TestP209C1R8KeyCertErrorClassificationStopRetry/not_yet_valid_cert_file
+    p2_09_c1_r8_test.go:93: not_yet_valid_cert_file: err=SSH user certificate is not yet valid, want ErrAuthRequired
+    p2_09_c1_r8_test.go:96: not_yet_valid_cert_file: isForwardAuthFailure(SSH user certificate is not yet valid)=false, want true (must stop retry)
+--- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/key_path_is_directory (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/empty_key_file (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/cert_path_is_directory (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/empty_cert_file (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/corrupt_cert_file (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/expired_cert_file (0.00s)
+    --- FAIL: TestP209C1R8KeyCertErrorClassificationStopRetry/not_yet_valid_cert_file (0.00s)
+FAIL
+FAIL	sshmon/mesh/sshcore	2.559s
+=== RUN   TestP209C1R1PasswordCancelZeroShellOnZeroQuestionKbdIntPTY
+    p2_09_c1_adopt_test.go:170: strict decode into conn.PTYErrorControlMessage: json: unknown field "ptySessionId"
+--- FAIL: TestP209C1R1PasswordCancelZeroShellOnZeroQuestionKbdIntPTY (2.03s)
+=== RUN   TestP209C1Point3SingleAuthPerHost
+=== RUN   TestP209C1Point3SingleAuthPerHost/monitor_password_to_forwards_sync_with_sessionId
+    p2_09_c1_adopt_test.go:230: forwards/sync status = {OK:false ServerID:srv-mon-pw Statuses:[] Error:invalidRequest: session ID is already in use or the service is closed}
+=== RUN   TestP209C1Point3SingleAuthPerHost/monitor_inline_key_cert_to_forwards_sync_with_sessionId
+    p2_09_c1_adopt_test.go:269: inline key/cert forwards/sync with live sessionId failed: HTTP 400 {"code":"invalidRequest","message":"invalid dial credentials: target inlineIdentity.kind does not match privateKeyPEM presence","retryable":false}
+=== RUN   TestP209C1Point3SingleAuthPerHost/quick_connect_pty_inline_key_to_sftp_ticket_nil_creds
+    p2_09_c1_adopt_test.go:309: quick-connect SFTP ticket (credentials:nil) failed: HTTP 400 {"code":"invalidRequest","message":"invalid dial credentials: target inlineIdentity.kind does not match privateKeyPEM presence","retryable":false}
+=== RUN   TestP209C1Point3SingleAuthPerHost/b1_ambiguous_identities_on_same_serverId_never_borrow
+--- FAIL: TestP209C1Point3SingleAuthPerHost (0.02s)
+    --- FAIL: TestP209C1Point3SingleAuthPerHost/monitor_password_to_forwards_sync_with_sessionId (0.00s)
+    --- FAIL: TestP209C1Point3SingleAuthPerHost/monitor_inline_key_cert_to_forwards_sync_with_sessionId (0.00s)
+    --- FAIL: TestP209C1Point3SingleAuthPerHost/quick_connect_pty_inline_key_to_sftp_ticket_nil_creds (0.00s)
+    --- PASS: TestP209C1Point3SingleAuthPerHost/b1_ambiguous_identities_on_same_serverId_never_borrow (0.00s)
+=== RUN   TestP209C1R9OpenSSHAskpassRejectsMismatchedLegacyEncryptedPEM
+    p2_09_c1_adopt_test.go:459: R9 VIOLATION: OpenSSH askpass returned HTTP 200 passphrase for mismatched legacy encrypted PEM
+--- FAIL: TestP209C1R9OpenSSHAskpassRejectsMismatchedLegacyEncryptedPEM (0.73s)
+=== RUN   TestP209C1Item4HostedOpenSSHPTYLateAuthStderrSanitized
+    p2_09_c1_openssh_lifecycle_test.go:139: R4 VIOLATION: hosted OpenSSH PTY leaked late auth-phase stderr secret
+--- FAIL: TestP209C1Item4HostedOpenSSHPTYLateAuthStderrSanitized (1.03s)
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/atomic_pointer_holder_must_be_scanned
+    p2_09_c1_openssh_lifecycle_test.go:331: R11 GAP: scanP209Value skipped sync/atomic.Pointer and missed live secret holder
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/pool_holder_must_be_scanned
+    p2_09_c1_openssh_lifecycle_test.go:360: R11 GAP: scanP209Value skipped *sshcore.Pool instead of traversing live pool entries
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/sse_structural_whitelist_rejects_unknown_nested_key
+    p2_09_c1_openssh_lifecycle_test.go:376: R11 GAP: scanP209SSE accepted unknown nested field
+=== RUN   TestP209C1R11ScannerGapsAndHandshakeTimeout/real_handshake_timeout_clears_all_secrets
+--- FAIL: TestP209C1R11ScannerGapsAndHandshakeTimeout (3.03s)
+    --- FAIL: TestP209C1R11ScannerGapsAndHandshakeTimeout/atomic_pointer_holder_must_be_scanned (0.00s)
+    --- FAIL: TestP209C1R11ScannerGapsAndHandshakeTimeout/pool_holder_must_be_scanned (0.02s)
+    --- FAIL: TestP209C1R11ScannerGapsAndHandshakeTimeout/sse_structural_whitelist_rejects_unknown_nested_key (0.00s)
+    --- PASS: TestP209C1R11ScannerGapsAndHandshakeTimeout/real_handshake_timeout_clears_all_secrets (3.01s)
+FAIL
+FAIL	sshmon/mesh/connsvc	7.677s
+=== RUN   TestP209C1Item4StderrStreamBoundedMemory
+    p2_09_c1_hardening_test.go:38: stderrStream grew unboundedly to 262175 bytes, want <= 65536
+--- FAIL: TestP209C1Item4StderrStreamBoundedMemory (0.00s)
+=== RUN   TestP209C1Item4ProcessExitDeadlineRaceWithInheritedStderr
+    p2_09_c1_hardening_test.go:75: iter 0: Process Wait/Close hung when FinishAuthPhase raced exit deadline with inherited stderr
+--- FAIL: TestP209C1Item4ProcessExitDeadlineRaceWithInheritedStderr (1.50s)
+=== RUN   TestP209C1Item4TempIdentityBoundedImmediateRetryAtAuthEnd
+2026/12/14 12:38:28 WARN OpenSSH temporary identity file cleanup retry pending remaining=1 error="transient EBUSY on temp key remove"
+    p2_09_c1_hardening_test.go:112: temp identity file survived auth-end after 2 transient errors (remaining=1 calls=1); expected immediate bounded retry
+2026/12/14 12:38:28 WARN OpenSSH temporary identity file cleanup retry pending remaining=1 error="transient EBUSY on temp key remove"
+--- FAIL: TestP209C1Item4TempIdentityBoundedImmediateRetryAtAuthEnd (0.00s)
+FAIL
+FAIL	sshmon/mesh/connsvc/openssh	2.817s
+FAIL

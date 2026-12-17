@@ -1,0 +1,1021 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mac-dd -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-mac-module-cache SSHMON_MAS_BUILD=NO "-only-testing:SSHMonAppTests" test
+2026-12-16 09:01:08.237979+0800 SSHMonApp[64574:50592205] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.238827+0800 SSHMonApp[64574:50592266] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.238848+0800 SSHMonApp[64574:50592266] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.239626+0800 SSHMonApp[64574:50592204] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.239643+0800 SSHMonApp[64574:50592204] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.240478+0800 SSHMonApp[64574:50592235] [Connection] Unable to get synchronousRemoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+2026-12-16 09:01:08.240494+0800 SSHMonApp[64574:50592235] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 "connection to service named com.apple.linkd.autoShortcut" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testBypassWritesMergeWithFreshServicePreferencesAndRespectSupport]' started.
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testBypassWritesMergeWithFreshServicePreferencesAndRespectSupport]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEnginePickerDisablesUnavailableChoicesFromService]' started.
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEnginePickerDisablesUnavailableChoicesFromService]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEngineReasonsHaveChineseAndEnglishDescriptions]' started.
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testEngineReasonsHaveChineseAndEnglishDescriptions]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testInspectorSendsDraftEngineAndSurfacesTheServiceError]' started.
+2026-12-16 09:01:08.371552+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testInspectorSendsDraftEngineAndSurfacesTheServiceError]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testMaintenanceUsesMeshPeerAndOpenSSHTargets]' started.
+2026-12-16 09:01:08.378983+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testMaintenanceUsesMeshPeerAndOpenSSHTargets]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testRenderConnectionSettingsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYConnectionSettingsTests testRenderConnectionSettingsWhenRequested]' passed (0.003 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.032 (0.034) seconds
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' started.
+2026-12-16 09:01:08.387198+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:08.441908+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYDaemonStatusTests testRealUnixSocketRefreshesSettingsFromDaemonStatusEvent]' passed (0.072 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.072 (0.072) seconds
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' started.
+2026-12-16 09:01:08.486322+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealDaemonKillRecoversLocalAndDirectSSHTerminalsWhenRequested]' passed (2.815 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+2026-12-16 09:01:11.298828+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+2026-12-16 09:01:11.657111+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+C.1 cancel=true entries=3 leaders=1 borrows=0 passwordReads=1
+C.1 cancel=false entries=3 leaders=1 borrows=2 passwordReads=1
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.260 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' started.
+2026-12-16 09:01:12.563873+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdControlPlaneWhenRequested]' passed (0.997 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' started.
+2026-12-16 09:01:13.555882+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdSFTPRoundTripAndMonitorFrameWhenRequested]' passed (0.980 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' started.
+2026-12-16 09:01:14.537834+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' passed (1.312 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 7.365 (7.368) seconds
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeRenderingTests testRenderAppViewsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeRenderingTests testRenderAppViewsWhenRequested]' passed (0.103 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.103 (0.104) seconds
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testActiveSessionTakesPrecedenceEvenBeforeFirstRoute]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testActiveSessionTakesPrecedenceEvenBeforeFirstRoute]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testIdleMeshConsumesQ52AndOrdinaryHostHasNoBadge]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testIdleMeshConsumesQ52AndOrdinaryHostHasNoBadge]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testLastRouteReceiptWinsRegardlessOfObservedTimeStateOrSessionOrder]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testLastRouteReceiptWinsRegardlessOfObservedTimeStateOrSessionOrder]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testReconnectWaitStartsOnceAndTerminalStateDropsRoute]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testReconnectWaitStartsOnceAndTerminalStateDropsRoute]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testRTTDoesNotFabricateMeasurementOrHideZero]' started.
+Test Case '-[SSHMonAppTests.AirTTYRouteBadgeTests testRTTDoesNotFabricateMeasurementOrHideZero]' passed (0.001 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.109 (0.112) seconds
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testAttachmentRendersRouteOutputAndNormalExitAndForwardsInput]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testAttachmentRendersRouteOutputAndNormalExitAndForwardsInput]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRejectionRendersAsFailureWithChannelError]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRejectionRendersAsFailureWithChannelError]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRestartAndReplacementRenderWithRetainedOutputAndDiscardNotice]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDaemonRestartAndReplacementRenderWithRetainedOutputAndDiscardNotice]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDisconnectedStatesStartNewPTYAndFirstConnectionCannotReconnect]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testDisconnectedStatesStartNewPTYAndFirstConnectionCannotReconnect]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowDuringDaemonOutageAttemptsResumeBeforeReady]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowDuringDaemonOutageAttemptsResumeBeforeReady]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowReportsServiceErrorWithoutEndingSession]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReconnectNowReportsServiceErrorWithoutEndingSession]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReplacementShellDiscardsOldReadinessAndItsPendingWrite]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testReplacementShellDiscardsOldReadinessAndItsPendingWrite]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testSessionSnapshotRendersReconnectAndInputEventsRenderQueueStatus]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testSessionSnapshotRendersReconnectAndInputEventsRenderQueueStatus]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupSendsQueuedCommandAfterOSC133PromptRenders]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupSendsQueuedCommandAfterOSC133PromptRenders]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupUsesFirstUnmarkedOutputAndRunsOnce]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShellStartupUsesFirstUnmarkedOutputAndRunsOnce]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownCancelsWaitingForDaemonReady]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownCancelsWaitingForDaemonReady]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownDetachesManagedPTYBeforeReturning]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testShutdownDetachesManagedPTYBeforeReturning]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testStreamDenialPreservesOutputAndDisablesInputWithReason]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalConnectionTests testStreamDenialPreservesOutputAndDisablesInputWithReason]' passed (0.005 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 0.097 (0.101) seconds
+Test Case '-[SSHMonAppTests.AirTTYTerminalDirectoryTests testLateDirectoryFromOldShellIsIgnoredAfterAutomaticReplacement]' started.
+Test Case '-[SSHMonAppTests.AirTTYTerminalDirectoryTests testLateDirectoryFromOldShellIsIgnoredAfterAutomaticReplacement]' passed (0.005 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.005 (0.005) seconds
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultOpenFailuresWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultOpenFailuresWhenRequested]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultQueueAndPromptFormsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultQueueAndPromptFormsWhenRequested]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultStreamFailuresAndRecoveryWhenRequested]' started.
+Test Case '-[SSHMonAppTests.AirTTYWorkbenchPromptScreenshotTests testLightDefaultStreamFailuresAndRecoveryWhenRequested]' passed (0.003 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance]' started.
+2026-12-16 09:01:16.158616+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:16.518096+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testApplicationDidBecomeActiveGuardsNilModelAndCustomDefaultsPreservesStandardAppearance]' passed (0.372 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresForPanelDefaultsAndPendingPasswords]' started.
+2026-12-16 09:01:16.865212+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresForPanelDefaultsAndPendingPasswords]' passed (0.355 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresWhenWorkspaceTabsAndSFTPOpenOrClose]' started.
+2026-12-16 09:01:16.881523+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testAppModelObservationFiresWhenWorkspaceTabsAndSFTPOpenOrClose]' passed (0.162 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testMeshPolicyRefreshTokenIncrementsOnAuthDenialCancellationAndIPCFailure]' started.
+2026-12-16 09:01:17.043365+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testMeshPolicyRefreshTokenIncrementsOnAuthDenialCancellationAndIPCFailure]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose]' started.
+Test Case '-[SSHMonAppTests.AppleStandardsRemediationTests testSendShellCommandRoutesToActiveCompanionDisplaySessionAfterSplitSwitchOrPrimaryClose]' passed (0.013 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.908 (0.910) seconds
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testAutonomyStoreCLIDiscoveryCachingAndDemoFixtures]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testAutonomyStoreCLIDiscoveryCachingAndDemoFixtures]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeQuotaHookRealUnixSocketEnforcesProtocolHeader]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeQuotaHookRealUnixSocketEnforcesProtocolHeader]' passed (1.120 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeSnippetValidJSONAndSetupCommandShellSafe]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testClaudeSnippetValidJSONAndSetupCommandShellSafe]' passed (0.209 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDaemonSyncPullsCanonicalDefaultsWhenOnline]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDaemonSyncPullsCanonicalDefaultsWhenOnline]' passed (0.210 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDockTableHeaderAndAutonomyViewRespectTenPointFontFloor]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testDockTableHeaderAndAutonomyViewRespectTenPointFontFloor]' passed (0.226 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testFallbackOrderReorderingAndBackoffMinuteClamping]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testFallbackOrderReorderingAndBackoffMinuteClamping]' passed (0.205 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testGlobalSettingsPageAutonomyMetadataAndWindowTitle]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testGlobalSettingsPageAutonomyMetadataAndWindowTitle]' passed (0.205 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLegacyThreeEngineJSONUpgradesToCanonicalFiveEngines]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLegacyThreeEngineJSONUpgradesToCanonicalFiveEngines]' passed (0.209 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLocalPersistenceDefaultsNormalizationAndCorruptFallback]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testLocalPersistenceDefaultsNormalizationAndCorruptFallback]' passed (0.208 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testOfflineEditPersistsLocallyAndReplaysPutOnReconnect]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testOfflineEditPersistsLocallyAndReplaysPutOnReconnect]' passed (0.311 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaCoordinatorFiveEngineDiscoveryTTLAndPriority]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaCoordinatorFiveEngineDiscoveryTTLAndPriority]' passed (0.309 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaOverviewEmptyWithoutRealDataAndPopulatesDualWindowSnapshots]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testQuotaOverviewEmptyWithoutRealDataAndPopulatesDualWindowSnapshots]' passed (0.206 seconds).
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testStaleInFlightFetchDoesNotOverwriteNewerLocalEdit]' started.
+Test Case '-[SSHMonAppTests.AutonomySettingsTests testStaleInFlightFetchDoesNotOverwriteNewerLocalEdit]' passed (0.211 seconds).
+	 Executed 13 tests, with 0 failures (0 unexpected) in 3.631 (3.638) seconds
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testLiveBilingualSwitchingUpdatesMainMenuStatusBarCatalogAndSummaryPillsWithoutRestart]' started.
+2026-12-16 09:01:20.705902+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testLiveBilingualSwitchingUpdatesMainMenuStatusBarCatalogAndSummaryPillsWithoutRestart]' passed (0.024 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring]' started.
+2026-12-16 09:01:20.730737+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSelfNodeFilteringCleanBrandDirsAndSilentMeshServerSyncWithoutAutoMonitoring]' passed (0.608 seconds).
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade]' started.
+2026-12-16 09:01:21.338898+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.BilingualAndMeshIntegrationTests testSplitTerminalRoutesFollowTheirOwnServiceEventsAfterMeshUpgrade]' passed (0.017 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.650 (0.651) seconds
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testAtomicPersistenceRoundTripEnforces0600PermissionsAndRejectsSymlinks]' started.
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testAtomicPersistenceRoundTripEnforces0600PermissionsAndRejectsSymlinks]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDefaultPolicyInheritsBalancedAndSameEngineResumeAndSupportsPerBotOverrides]' started.
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDefaultPolicyInheritsBalancedAndSameEngineResumeAndSupportsPerBotOverrides]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDistinctSpriteAssignmentAcrossEightBotsAndPersistentFollowUpReuse]' started.
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testDistinctSpriteAssignmentAcrossEightBotsAndPersistentFollowUpReuse]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testSpritePoseMappingHeadlinesAndMachineSummary]' started.
+Test Case '-[SSHMonAppTests.BotDomainAndPersistenceTests testSpritePoseMappingHeadlinesAndMachineSummary]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyPopulatesCPUAndMemoryHistoryAcrossSamplesAndSkipsDuplicateTimestamps]' started.
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyPopulatesCPUAndMemoryHistoryAcrossSamplesAndSkipsDuplicateTimestamps]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyTrimsSamplesOlderThanSixtySeconds]' started.
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testApplyTrimsSamplesOlderThanSixtySeconds]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testDemoSparklinePointsProducesChronologicalFinitePointsWithinWindow]' started.
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testDemoSparklinePointsProducesChronologicalFinitePointsWithinWindow]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testRebootResetsHistoryAndInvalidateConnectionRetainsHistory]' started.
+Test Case '-[SSHMonAppTests.HostStateTelemetryHistoryTests testRebootResetsHistoryAndInvalidateConnectionRetainsHistory]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.006 (0.007) seconds
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testDualEngineSSHConnectionConfigurationPropagation]' started.
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testDualEngineSSHConnectionConfigurationPropagation]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testPortForwardRuleValidationCLISummaryAndAppModelRoundTrip]' started.
+2026-12-16 09:01:21.701835+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:22.066069+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testPortForwardRuleValidationCLISummaryAndAppModelRoundTrip]' passed (0.698 seconds).
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testServerEnginePreferenceDefaultsToAutoAndRoundTrips]' started.
+Test Case '-[SSHMonAppTests.HybridSSHEngineAndOperationsTests testServerEnginePreferenceDefaultsToAutoAndRoundTrips]' passed (0.001 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.700 (0.701) seconds
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testLiveResizeSIGWINCHCoalescingHUDPillLifecycleAndViewportDimensionsIsolation]' started.
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testLiveResizeSIGWINCHCoalescingHUDPillLifecycleAndViewportDimensionsIsolation]' passed (0.544 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testOpaqueBackingStoreHardwarePartialRedrawContainerSyncAndTenThousandLineScrollback]' started.
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testOpaqueBackingStoreHardwarePartialRedrawContainerSyncAndTenThousandLineScrollback]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testSubRowSmoothTrackpadScrollingClampingAndITermKeyboardNavigation]' started.
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testSubRowSmoothTrackpadScrollingClampingAndITermKeyboardNavigation]' passed (0.018 seconds).
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testWorkspaceDividerGrabNSViewCursorSafetyAndSubagentBusyTitleLease]' started.
+Test Case '-[SSHMonAppTests.ITermResizeAndSmoothScrollTests testWorkspaceDividerGrabNSViewCursorSafetyAndSubagentBusyTitleLease]' passed (2.407 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 2.981 (2.983) seconds
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testExternalEditDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' started.
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testExternalEditDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testOrphanSweeperCleansDeadAirttyEditStagingDirectories]' started.
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testOrphanSweeperCleansDeadAirttyEditStagingDirectories]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testSFTPSessionsKeyedByWorkspaceWhilePreservingHostSingletonForwarding]' started.
+2026-12-16 09:01:25.074459+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testSFTPSessionsKeyedByWorkspaceWhilePreservingHostSingletonForwarding]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testTerminalForwardUsesConnectionServiceAndClearsOwnedRules]' started.
+2026-12-16 09:01:25.415358+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.M2SFTPFilesAndPortForwardTests testTerminalForwardUsesConnectionServiceAndClearsOwnedRules]' passed (0.339 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.361 (0.363) seconds
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAirttyConfigRiskAnalyzerCatchesWhitespaceDoubleStarBareShellAndAllHookFindings]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAirttyConfigRiskAnalyzerCatchesWhitespaceDoubleStarBareShellAndAllHookFindings]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotPlanDigestCoversTierAndSubtaskRetriesAndPreventsDelimiterCollision]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotPlanDigestCoversTierAndSubtaskRetriesAndPreventsDelimiterCollision]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testAutopilotStorePreventsDoubleStartCleansUpOrphanedRunAndCancelsTasks]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testEditorLineJumpPreventsOptionInjectionAndDeepLinkAuthorityConfusion]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testEditorLineJumpPreventsOptionInjectionAndDeepLinkAuthorityConfusion]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testSecretRedactionScrubsPKCS8TruncatedPEMProviderTokensAndStaysLinear]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testSecretRedactionScrubsPKCS8TruncatedPEMProviderTokensAndStaysLinear]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeDeleteGuardResetsForceConfirmOnSwitchAndDetectsMutatedDirtyState]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeDeleteGuardResetsForceConfirmOnSwitchAndDetectsMutatedDirtyState]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeValidatorRejectsHEADAndUnsafeBaseRefs]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchSecurityTests testWorktreeValidatorRejectsHEADAndUnsafeBaseRefs]' passed (0.103 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.211 (0.212) seconds
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAirttyConfigTrustDraftFlagsRiskyWildcardsAndRejectsYoloPreset]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAirttyConfigTrustDraftFlagsRiskyWildcardsAndRejectsYoloPreset]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotAcceptanceReportActionsAndSecretRedaction]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotAcceptanceReportActionsAndSecretRedaction]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotRaceFanoutValidationRejectsInvalidInputsAndAccepts2To4Slots]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotRaceFanoutValidationRejectsInvalidInputsAndAccepts2To4Slots]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotSimpleVsMultiWavePlanGenerationAndApproveAndStart]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testAutopilotSimpleVsMultiWavePlanGenerationAndApproveAndStart]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testEditorLineJumpDescriptorsAndArgumentsForXcodeAndAntigravity]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testEditorLineJumpDescriptorsAndArgumentsForXcodeAndAntigravity]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testQuickLookDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testQuickLookDefaultStagingRootLivesInsideTemporaryDirectoryWith0700AndRejectsSymlink]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeBranchValidatorRejectsUnsafeInputsAndAcceptsValidRefs]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeBranchValidatorRejectsUnsafeInputsAndAcceptsValidRefs]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeDeleteHardGuardProtectsDirtyUnpushedAndArchiveHookFailures]' started.
+Test Case '-[SSHMonAppTests.M2Wave2WorkbenchTests testWorktreeDeleteHardGuardProtectsDirtyUnpushedAndArchiveHookFailures]' passed (0.103 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.425 (0.429) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSQLiteRoundTripAndSanitizedSendToAgent]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSQLiteRoundTripAndSanitizedSendToAgent]' passed (0.496 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSwitchModesAndExpandCollapsedLargeFile]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testDiffReviewStoreSwitchModesAndExpandCollapsedLargeFile]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSnippetMeshSyncServiceLWWMergeAndTombstonePersistence]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSnippetMeshSyncServiceLWWMergeAndTombstonePersistence]' passed (0.116 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSourceControlCommitPushPRGuardsAndChecksVisibility]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSourceControlCommitPushPRGuardsAndChecksVisibility]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSSHOrphanSweeperCleansDeadAirttyQLAndCarryoversWork]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlAppTests testSSHOrphanSweeperCleansDeadAirttyQLAndCarryoversWork]' passed (0.107 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.727 (0.729) seconds
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testAccountSwitchAndLogoutRejectSuspendedSyncAndIsolateVaults]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testAccountSwitchAndLogoutRejectSuspendedSyncAndIsolateVaults]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testBatchLimitsIncludeTombstonesEscapedJSONAndInvalidItemError]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testBatchLimitsIncludeTombstonesEscapedJSONAndInvalidItemError]' passed (0.521 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testEditsAdditionsAndDeletionsSurviveFetchAndPushAwaits]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testEditsAdditionsAndDeletionsSurviveFetchAndPushAwaits]' passed (0.110 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testMutationQueuesFreshStatusAndRejectsOldResult]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testMutationQueuesFreshStatusAndRejectsOldResult]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testPersistenceFailureIsReportedAndRetryCanBecomeDurable]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testPersistenceFailureIsReportedAndRetryCanBecomeDurable]' passed (0.524 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testReviewPasteRequiresBracketedModeForMultilineAndFramesExactlyOnce]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyncBatches501DirtyRemoteIDsAndAcknowledgesOnlyExactEcho]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyncBatches501DirtyRemoteIDsAndAcknowledgesOnlyExactEcho]' passed (1.068 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyntaxCacheIncludesExactTextAndComposerIncludesFullAnchor]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testSyntaxCacheIncludesExactTextAndComposerIncludesFullAnchor]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testTruncatedExpansionPreservesPartialMetadata]' started.
+Test Case '-[SSHMonAppTests.M3DiffAndSourceControlSecurityTests testTruncatedExpansionPreservesPartialMetadata]' passed (0.001 seconds).
+	 Executed 9 tests, with 0 failures (0 unexpected) in 2.345 (2.348) seconds
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsDualGateBlocksPolicyOffAndUnsafeCommands]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsDualGateBlocksPolicyOffAndUnsafeCommands]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsFixCommandAlwaysRequiresEd25519AndNeverAutoExecutes]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testAIOpsFixCommandAlwaysRequiresEd25519AndNeverAutoExecutes]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testConcentricRadiusAndReduceMotionTokens]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testConcentricRadiusAndReduceMotionTokens]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateRejects409Conflict410GoneAndLocalExpiryAndDoubleSubmit]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateRejects409Conflict410GoneAndLocalExpiryAndDoubleSubmit]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateSigningApprovalAndValidationErrors]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testDecisionGateSigningApprovalAndValidationErrors]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testEntryPlacementDefaultsToSidebarBottomCollapsedAndPersistsToggle]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testEntryPlacementDefaultsToSidebarBottomCollapsedAndPersistsToggle]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testFiveNodeCrossMachineDAGLayoutAndLineageOrdering]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testFiveNodeCrossMachineDAGLayoutAndLineageOrdering]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testHandoffSuggestionBatteryAndLongTaskAndEnvHintFiltering]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testHandoffSuggestionBatteryAndLongTaskAndEnvHintFiltering]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testMASSandboxBackendFailsClosedSafely]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testMASSandboxBackendFailsClosedSafely]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testNodeDispatchScoreRankingWithGpuToggleAndPressureWarning]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testNodeDispatchScoreRankingWithGpuToggleAndPressureWarning]' passed (0.102 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testWCAGContrastFixesForTertiaryTextMintAndCoral]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationAndDesignTests testWCAGContrastFixesForTertiaryTextMintAndCoral]' passed (0.002 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 0.325 (0.330) seconds
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testAIOpsFixSanitizerExplicitDraftAndDoubleSubmitGuard]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testAIOpsFixSanitizerExplicitDraftAndDoubleSubmitGuard]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testGoWireParityRuneCount404_429HandoffBranchBotRelookupAnd64KiBCap]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testGoWireParityRuneCount404_429HandoffBranchBotRelookupAnd64KiBCap]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderAcceptsValidGo64ByteIdentityAndSignsVerifiably]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderAcceptsValidGo64ByteIdentityAndSignsVerifiably]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderRejectsSymlinkOversizedAndMismatchedKeysWith401]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testIdentityLoaderRejectsSymlinkOversizedAndMismatchedKeysWith401]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink]' started.
+Test Case '-[SSHMonAppTests.M4OrchestrationSecurityTests testToggleBotAutoTriggerSafelyRelooksUpAfterConcurrentShrink]' passed (0.002 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.021 (0.024) seconds
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testConcurrentTeamSwitchPreventsCrossTeamLeakAndMapsHTTP402]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testConcurrentTeamSwitchPreventsCrossTeamLeakAndMapsHTTP402]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testDemoAuditHashChainsVerifyAndTamperedEntryFlagsBrokenSeq]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testDemoAuditHashChainsVerifyAndTamperedEntryFlagsBrokenSeq]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testMASSandboxBackendReportsUnavailableAndRejectsLivePlan]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testMASSandboxBackendReportsUnavailableAndRejectsLivePlan]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testSandboxPreflightRejectsDangerousPathsAndFlagInjectionImages]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testSandboxPreflightRejectsDangerousPathsAndFlagInjectionImages]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testShareCollabPolicyEnforcesReadonlyAndPermanentTierCLock]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testShareCollabPolicyEnforcesReadonlyAndPermanentTierCLock]' passed (0.103 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTeamRolePermissionsAndSoleOwnerGuard]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTeamRolePermissionsAndSoleOwnerGuard]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTranscriptFilteringSanitizerRedactionAndTruncatedState]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemAndGovernanceTests testTranscriptFilteringSanitizerRedactionAndTruncatedState]' passed (0.002 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.119 (0.121) seconds
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testCrossShareCollabPolicyNeverMutatesWrongShareID]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testCrossShareCollabPolicyNeverMutatesWrongShareID]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testDualAuditStatusLocalOnlyServerOnlyAndLeadingAtActorFilter]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testDualAuditStatusLocalOnlyServerOnlyAndLeadingAtActorFilter]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testGovernanceURLAndSessionFileSecurityGuards]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testGovernanceURLAndSessionFileSecurityGuards]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsLoadingAuditResetsWhenRefreshGovernanceInterruptsReload]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsLoadingAuditResetsWhenRefreshGovernanceInterruptsReload]' passed (0.104 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsSavingCollabNeverFreezesWhenInterruptedMidSave]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testIsSavingCollabNeverFreezesWhenInterruptedMidSave]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testMultiEntryRedactedCopyExceedsSingleEntry4KiBCap]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testMultiEntryRedactedCopyExceedsSingleEntry4KiBCap]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testRefreshGovernanceClearsSelectedTeamWhenRemoved]' started.
+Test Case '-[SSHMonAppTests.M5EcosystemSecurityRegressionTests testRefreshGovernanceClearsSelectedTeamWhenRemoved]' passed (0.003 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.127 (0.130) seconds
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDefaultServerURLMigration]' started.
+2026-12-16 09:01:29.753465+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDefaultServerURLMigration]' passed (0.109 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge]' started.
+2026-12-16 09:01:30.211224+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:30.213683+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testDirectEditionUsesExternalNetdInsteadOfSandboxedInProcessBridge]' passed (0.358 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessMeshIPCClientDispatchesStatusViaMockBackend]' started.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessMeshIPCClientDispatchesStatusViaMockBackend]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' started.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testInProcessTerminalStreamAndDebouncedResizeOnSSHShellView]' passed (0.305 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity]' started.
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testMacAppStoreBuildFlagsAndPrivacyManifestIntegrity]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' started.
+2026-12-16 09:01:30.890064+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:31.273555+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:31.676574+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacAppStoreSandboxComplianceTests testSSHConfigImportIntoAppModelWithKeychainKeyAndDeduplication]' passed (1.152 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.930 (1.933) seconds
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred]' started.
+2026-12-16 09:01:31.682366+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testBridgeUpgradePendingSurvivesRoutineEnsureAndUpdatesZeroCountWhenNotDeferred]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' started.
+2026-12-16 09:01:31.687523+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testConcurrentRestartNowAndEnsureDaemonAreSerializedWithoutDoubleShutdown]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' started.
+2026-12-16 09:01:31.691338+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonCoalescesFiftyRevisionsDuringBootstrapRead]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' started.
+2026-12-16 09:01:31.696003+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringDownHandlingStartsReplacementWithoutSecondDown]' passed (0.470 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringReadinessConfirmationReportsExitCode]' started.
+2026-12-16 09:01:32.166697+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonExitDuringReadinessConfirmationReportsExitCode]' passed (0.443 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' started.
+2026-12-16 09:01:32.609100+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLifecycleProbeTimesOutWhileEventRefreshIsHeld]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' started.
+2026-12-16 09:01:32.612439+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkObservationStopsBeforeShutdownCanTriggerANewEnsure]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' started.
+2026-12-16 09:01:32.615699+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkPreservesAnOperationErrorAcrossEpochs]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown]' started.
+2026-12-16 09:01:32.619148+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonLinkReportsEnsureFailureThenRetriesOnNextDown]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' started.
+2026-12-16 09:01:32.629093+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonRefreshesOncePerLinkUpAndStatusRevision]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' started.
+2026-12-16 09:01:32.633437+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDaemonThatExitsBeforeReadinessReportsExitCodeWithoutRelaunching]' passed (0.593 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY]' started.
+2026-12-16 09:01:33.229145+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDeferredUpgradeAbortsWhenFreshStatusShowsActivePTY]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' started.
+2026-12-16 09:01:33.260071+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:33.703458+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testDetachedSetsidLaunchOmitsWatchPPIDAndSurvivesDefaultShutdown]' passed (0.451 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow]' started.
+2026-12-16 09:01:33.707936+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testHotUpgradePrecheckDefersUntilIdleAndSupportsRestartNow]' passed (0.233 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testIdleSleepAssertionControllerLifecycleWithMockBackend]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationAndFallbackStates]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentControllerRegistrationAndFallbackStates]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' started.
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testLaunchAgentStartHandlesFreshRegistrationAndAlreadyEnabledService]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' started.
+2026-12-16 09:01:33.948965+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:33.954854+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testMainMenuHasQuitAndStopBackgroundDaemonOptCmdQAndPreservesCmdK]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning]' started.
+2026-12-16 09:01:33.961174+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testNewDaemonSocketStatusFailureReturnsWhileProcessIsRunning]' passed (0.605 seconds).
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' started.
+2026-12-16 09:01:34.566970+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacDaemonLifecycleTests testShutdownEscalatesAfterTerminationGracePeriod]' passed (1.382 seconds).
+	 Executed 20 tests, with 0 failures (0 unexpected) in 4.258 (4.265) seconds
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testInProcessMeshIPCClientThrowsMeshTOTPChallengeErrorOnTotpRequired]' started.
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testInProcessMeshIPCClientThrowsMeshTOTPChallengeErrorOnTotpRequired]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testPasteableSecureFieldSingleLineConfigAndNewlineStripping]' started.
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testPasteableSecureFieldSingleLineConfigAndNewlineStripping]' passed (0.052 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste]' started.
+2026-12-16 09:01:36.358195+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:36.360428+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testSidebarAccountModalSheetPresentsTwoFactorModalAndAutoSubmitsOnPaste]' passed (1.005 seconds).
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testTwoStepTOTPModalStateSeparationErrorAndValidCompletion]' started.
+2026-12-16 09:01:37.008593+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSAuthAndTwoFactorUXTests testTwoStepTOTPModalStateSeparationErrorAndValidCompletion]' passed (0.008 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.067 (1.068) seconds
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' started.
+2026-12-16 09:01:37.016215+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.543 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' started.
+2026-12-16 09:01:37.559714+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' started.
+2026-12-16 09:01:37.572763+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:38.118021+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonStderrWritesOver64KBWithoutPipeDeadlockAndReadsFailureDiagnosticFromOffset]' passed (1.279 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' started.
+2026-12-16 09:01:38.853255+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.075 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' started.
+2026-12-16 09:01:38.927246+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.188 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' started.
+2026-12-16 09:01:39.438371+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:40.079466+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.100 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 3.198 (3.200) seconds
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap]' started.
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testBidirectionalFluidReflowPullsScrollbackDownWithoutBottomGap]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns]' started.
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testCJKWideCharacterBidirectionalReflowAcrossOddAndEvenColumns]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testContinuousLiveResizeTrailingDebounceSuppressesMidDragSIGWINCHStorm]' started.
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testContinuousLiveResizeTrailingDebounceSuppressesMidDragSIGWINCHStorm]' passed (0.348 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testSubColumnResizePaintsExposedStripAndMetalPresentsWithTransaction]' started.
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testSubColumnResizePaintsExposedStripAndMetalPresentsWithTransaction]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt]' started.
+Test Case '-[SSHMonAppTests.MacTerminalFluidReflowTests testZshPromptSpacesAndClearedScreenDoNotCreatePhantomBlankRowsOrJumpPrompt]' passed (0.005 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.391 (0.392) seconds
+Test Case '-[SSHMonAppTests.MeshAppTests testAllowHostPTYRequiresDeviceOwnerAuthenticationBeforeUpdatingPolicy]' started.
+2026-12-16 09:01:40.610645+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testAllowHostPTYRequiresDeviceOwnerAuthenticationBeforeUpdatingPolicy]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange]' started.
+2026-12-16 09:01:40.619483+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testAppModelPrivacyRedactionAndImmediateDebouncedPushOnStateChange]' passed (0.092 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testCrossDeviceSettingsPageRendersCloudSyncCardCleanly]' started.
+2026-12-16 09:01:40.709313+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testCrossDeviceSettingsPageRendersCloudSyncCardCleanly]' passed (0.107 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testDemoMeshControllerPopulatesDirectAndRelayPeers]' started.
+2026-12-16 09:01:40.816546+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testDemoMeshControllerPopulatesDirectAndRelayPeers]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration]' started.
+2026-12-16 09:01:41.152253+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:41.506502+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testIdentitiesRouteUnifiedAccountSheetArchiveAndServerEditorIntegration]' passed (0.862 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testNetdBinaryLookupAndIdleSleepConnectorToggle]' started.
+2026-12-16 09:01:41.682792+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testNetdBinaryLookupAndIdleSleepConnectorToggle]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip]' started.
+2026-12-16 09:01:41.685815+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:41.751864+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testOneClickPeerSelfAndSubnetChannelAndDeepLinkAndArchiveRoundTrip]' passed (0.071 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectSFTPShowsDenialFromConnectionService]' started.
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectSFTPShowsDenialFromConnectionService]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectTerminalUsesManagedPTYInSwiftTerm]' started.
+Test Case '-[SSHMonAppTests.MeshAppTests testPeerSelfDirectTerminalUsesManagedPTYInSwiftTerm]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle]' started.
+2026-12-16 09:01:41.765994+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testPlanAAdaptiveSyncLoopAdjustsInterval15sTo3sAndPersistsToggle]' passed (0.179 seconds).
+Test Case '-[SSHMonAppTests.MeshAppTests testSettingsViewRendersMeshCenterAndPeerRoutesCleanly]' started.
+2026-12-16 09:01:41.948643+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshAppTests testSettingsViewRendersMeshCenterAndPeerRoutesCleanly]' passed (0.383 seconds).
+	 Executed 11 tests, with 0 failures (0 unexpected) in 1.717 (1.720) seconds
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testAllowHostSSHAndPortChangesRequireOwnerAuthWhileDisableIsInstant]' started.
+2026-12-16 09:01:42.329572+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testAllowHostSSHAndPortChangesRequireOwnerAuthWhileDisableIsInstant]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testEditionIndicatorAndRemoteLoginSettingsFallback]' started.
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testEditionIndicatorAndRemoteLoginSettingsFallback]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testHostSSHServerPreservesExplicitEngineAndUsesSSHForAllBusinesses]' started.
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testHostSSHServerPreservesExplicitEngineAndUsesSSHForAllBusinesses]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testInProcessMeshIPCClientDispatchesHostSSHProbe]' started.
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testInProcessMeshIPCClientDispatchesHostSSHProbe]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogContainsCompleteBilingualHostSSHEntries]' started.
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogContainsCompleteBilingualHostSSHEntries]' passed (0.011 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogRetiresAppleWatchCopyAndCoversCrossDeviceIPhoneIPadEntries]' started.
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testLocalizableCatalogRetiresAppleWatchCopyAndCoversCrossDeviceIPhoneIPadEntries]' passed (0.058 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/MeshHostSSHAppTests+MonitoringAndUpgrade.swift:188: error: -[SSHMonAppTests.MeshHostSSHAppTests testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/MeshHostSSHAppTests+MonitoringAndUpgrade.swift:188: error: -[SSHMonAppTests.MeshHostSSHAppTests testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening] : XCTAssertEqual failed: ("Optional(false)") is not equal to ("Optional(true)")
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testMonitorTerminalErrorsRetainOfflineSnapshotWithoutReopening]' failed (0.337 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerSyncRoutesSandboxedHostSSHPeersAndSanitizesAdvisoryUsername]' started.
+2026-12-16 09:01:42.749099+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerSyncRoutesSandboxedHostSSHPeersAndSanitizesAdvisoryUsername]' passed (0.329 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerUpgradeFromHostSSHToDirectPeerSelfMigratesInPlaceWithoutDuplicates]' started.
+2026-12-16 09:01:43.077783+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testPeerUpgradeFromHostSSHToDirectPeerSelfMigratesInPlaceWithoutDuplicates]' passed (0.328 seconds).
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testProbeHostSSHAndHostSSHOnlyShareCreation]' started.
+2026-12-16 09:01:43.406138+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshHostSSHAppTests testProbeHostSSHAndHostSSHOnlyShareCreation]' passed (0.005 seconds).
+	 Executed 10 tests, with 2 failures (0 unexpected) in 1.079 (1.082) seconds
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testAppModelCleansStaleAutoSyncedPeerServersOnDeleteAndDisappearanceWhileSignalConnected]' started.
+2026-12-16 09:01:43.410905+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testAppModelCleansStaleAutoSyncedPeerServersOnDeleteAndDisappearanceWhileSignalConnected]' passed (0.320 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testInProcessMeshIPCClientDispatchesDeletePeerNodeAndApproveNode]' started.
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testInProcessMeshIPCClientDispatchesDeletePeerNodeAndApproveNode]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMacOSAndIOSLocalizableCatalogsContainBilingualNodeManagementEntries]' started.
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMacOSAndIOSLocalizableCatalogsContainBilingualNodeManagementEntries]' passed (0.014 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMeshDaemonControllerApproveDeleteAndSelfNodeProtection]' started.
+2026-12-16 09:01:43.747946+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testMeshDaemonControllerApproveDeleteAndSelfNodeProtection]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForExplicitLocalTargetUsesManagedPTY]' started.
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForExplicitLocalTargetUsesManagedPTY]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForSelfNodeUsesServiceLocalRoute]' started.
+Test Case '-[SSHMonAppTests.MeshNodeManagementAppTests testTerminalForSelfNodeUsesServiceLocalRoute]' passed (0.004 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.348 (0.350) seconds
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testDemoModeNeverMarksHostsStaleRegardlessOfTimestampAge]' started.
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testDemoModeNeverMarksHostsStaleRegardlessOfTimestampAge]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testExplicitAlertMessageCountsTowardAlertCountIndependentlyOfStaleness]' started.
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testExplicitAlertMessageCountsTowardAlertCountIndependentlyOfStaleness]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testFrameZeroAlertCountIsSynchronouslyAccurateWhenMonitoredHostIsAlreadyStale]' started.
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testFrameZeroAlertCountIsSynchronouslyAccurateWhenMonitoredHostIsAlreadyStale]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testStaleHostIDsTransitionsFromEmptyToStaleAndBackToEmptyImmediatelyOnFreshSnapshot]' started.
+Test Case '-[SSHMonAppTests.MonitorDockStalePolishTests testStaleHostIDsTransitionsFromEmptyToStaleAndBackToEmptyImmediatelyOnFreshSnapshot]' passed (0.001 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testActivityStateMachineSnapshotAcrossShellBatchInteractiveTUIAndCompletion]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail]' started.
+2026-12-16 09:01:43.769002+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testEdgeDockHoverRevealsAndRetractsWithoutClosingPinnedDetail]' passed (1.381 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testHostConnectionStateIsIsolatedFromSteady1HzTelemetryUpdates]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testPureTerminalActivityStateMachineValueTransitionsAndEchoFiltering]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testPureTerminalActivityStateMachineValueTransitionsAndEchoFiltering]' passed (0.000 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling]' started.
+2026-12-16 09:01:45.152577+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testServerSidebarUsesOneWindowAndStartsCollapsedWithoutPolling]' passed (0.071 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring]' started.
+2026-12-16 09:01:45.228035+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarRowHoverPreviewsAndAllowsMovingIntoMonitoring]' passed (1.498 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows]' started.
+2026-12-16 09:01:46.721560+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testSidebarShortcutKeepsTheHandleVisibleAndDoesNotRestoreDetachedWindows]' passed (0.096 seconds).
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates]' started.
+Test Case '-[SSHMonAppTests.ObservationAndActivitySnapshotTests testTerminalTabStateIsIsolatedFromViewportScrollAndLatencyUpdates]' passed (0.004 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 3.056 (3.058) seconds
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.035 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.006 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.041 (0.041) seconds
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.020 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.001 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.035 (0.036) seconds
+Test Case '-[SSHMonAppTests.P209R2MacRegistryIdentityTests testProfileUsernameIsLiveAtLaunchAndAProfileEditRetiresTheSnapshot]' started.
+2026-12-16 09:01:47.229842+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209R2MacRegistryIdentityTests testProfileUsernameIsLiveAtLaunchAndAProfileEditRetiresTheSnapshot]' passed (0.334 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.334 (0.335) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' started.
+2026-12-16 09:01:47.579243+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' passed (0.353 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' started.
+2026-12-16 09:01:47.922171+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' passed (0.339 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' started.
+2026-12-16 09:01:48.360550+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' passed (0.439 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' started.
+2026-12-16 09:01:48.800326+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' passed (0.439 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' passed (0.114 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 1.684 (1.685) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK2AutomaticHostSSHBackgroundOffloadsOrWaitsWithoutReading]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK2AutomaticHostSSHBackgroundOffloadsOrWaitsWithoutReading]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76AcceptedManualPasswordSavesOnlyWhenRequested]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76AcceptedManualPasswordSavesOnlyWhenRequested]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' started.
+2026-12-16 09:01:49.244235+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' passed (0.324 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' started.
+2026-12-16 09:01:49.566831+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' passed (0.320 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldEditorRejectsSameAddressRotationBeforeTestOrDeploy]' started.
+2026-12-16 09:01:49.880472+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldEditorRejectsSameAddressRotationBeforeTestOrDeploy]' passed (0.313 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' started.
+2026-12-16 09:01:50.195314+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' passed (0.321 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 1.285 (1.287) seconds
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testExternalEditorInPlaceAndAtomicRenameAutoReuploadDebouncingAndStopCleanup]' passed (1.678 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookSelectionSwitchingMultiWatchStopAndSymlinkSwapDefense]' passed (0.494 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookStagingPermissionsOversizeGuardDemoPreviewAndCleanupOnStop]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testQuickLookStagingPermissionsOversizeGuardDemoPreviewAndCleanupOnStop]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testStreamDenialStopsRunningAndQueuedTransfers]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testStreamDenialStopsRunningAndQueuedTransfers]' passed (0.105 seconds).
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers]' started.
+Test Case '-[SSHMonAppTests.SFTPQuickLookAndExternalEditTests testSystemSleepPreventionDuringQueuedRunningCancelledCompletedAndStoppedTransfers]' passed (0.037 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.322 (2.325) seconds
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testExternalEditSurfacesDisconnectWithoutReopeningOrRetrying]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testExternalEditSurfacesDisconnectWithoutReopeningOrRetrying]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testQuickLookAndExternalEditStampOwnerRecordAndPreserveOwnerAcrossSlotPruning]' passed (0.189 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testStreamingFileInspectorRejectsSymlinksAndOversizeAndHashesMultiMegabyteFileOffMainThread]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testStreamingFileInspectorRejectsSymlinksAndOversizeAndHashesMultiMegabyteFileOffMainThread]' passed (0.377 seconds).
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testSweepStagingDirectoriesRemovesDeadPIDSecretsAndEmptyParentsWhilePreservingLiveSessions]' started.
+Test Case '-[SSHMonAppTests.SFTPStagingAndAutoReconnectTests testSweepStagingDirectoriesRemovesDeadPIDSecretsAndEmptyParentsWhilePreservingLiveSessions]' passed (0.005 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.575 (0.577) seconds
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder]' started.
+2026-12-16 09:01:53.109596+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testDetachingThreeColumnWorkspaceHandsOffBothTerminalAndSFTPAndPreservesCustomColumnOrder]' passed (0.597 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testFollowTerminalLongPathAutoFollowAndDemoFileOperations]' started.
+2026-12-16 09:01:53.707698+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testFollowTerminalLongPathAutoFollowAndDemoFileOperations]' passed (0.059 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge]' started.
+2026-12-16 09:01:53.766662+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testMacClientOptimizationsTabShortcutsMultilinePasteRecursiveFolderDragAndOpsBridge]' passed (0.786 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testSFTPOpensRightOfMonitorAndRightOfTerminalAndClosesIndependently]' started.
+2026-12-16 09:01:54.560238+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testSFTPOpensRightOfMonitorAndRightOfTerminalAndClosesIndependently]' passed (0.448 seconds).
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testUploadConflictResolutionChmodOnlineTextEditorDragOutPromiseAndDividerResize]' started.
+2026-12-16 09:01:55.001569+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SFTPWorkspaceAppTests testUploadConflictResolutionChmodOnlineTextEditorDragOutPromiseAndDividerResize]' passed (0.604 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.495 (2.496) seconds
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles]' started.
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testAICLIHiddenCursorFooterPromptScanNoiseRejectionAndAltScreenTitles]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testInteractiveCLIPromptExtractionSlashCommandsAndGreetingUpgrade]' started.
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testInteractiveCLIPromptExtractionSlashCommandsAndGreetingUpgrade]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testObservedRelayAndBottomTelemetryStripLayout]' started.
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testObservedRelayAndBottomTelemetryStripLayout]' passed (0.041 seconds).
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testOfficialOSCTitleLocksConversationAndClearResetsForNewTopic]' started.
+Test Case '-[SSHMonAppTests.SSHTerminalConversationAndStatusBarTests testOfficialOSCTitleLocksConversationAndClearResetsForNewTopic]' passed (0.005 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.060 (0.061) seconds
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testFleetRowUsesCalmSFSymbolsAndLayoutsWithoutCollapse]' started.
+2026-12-16 09:01:55.668123+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testFleetRowUsesCalmSFSymbolsAndLayoutsWithoutCollapse]' passed (0.367 seconds).
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testLegacyServerJSONContainingSpriteIDDecodesHarmlesslyAndOmitsKeyOnSave]' started.
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testLegacyServerJSONContainingSpriteIDDecodesHarmlesslyAndOmitsKeyOnSave]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testSavingDisplayNamePreservesLiveSSHAndSFTPSessions]' started.
+2026-12-16 09:01:56.035500+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.ServerSpritePersistenceTests testSavingDisplayNamePreservesLiveSSHAndSFTPSessions]' passed (0.355 seconds).
+	 Executed 3 tests, with 0 failures (0 unexpected) in 0.722 (0.723) seconds
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testAddServerOnEmptyFleetOpensEditorWhileDeletingLastServerStaysEmpty]' started.
+2026-12-16 09:01:56.391027+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:01:57.389535+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testAddServerOnEmptyFleetOpensEditorWhileDeletingLastServerStaysEmpty]' passed (1.457 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testConnectionParametersChangedDistinguishesMetadataFromTransport]' started.
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testConnectionParametersChangedDistinguishesMetadataFromTransport]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMintAndTerminalActivityPaletteMeetWCAGAAAcrossAppearances]' started.
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMintAndTerminalActivityPaletteMeetWCAGAAAcrossAppearances]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMonitorControlStyleMeetsHIGDesktopHitTargets]' started.
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testMonitorControlStyleMeetsHIGDesktopHitTargets]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSaveWithOpenTerminalSelectsNewHostInWorkbenchAndCTATitles]' started.
+2026-12-16 09:01:57.856206+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSaveWithOpenTerminalSelectsNewHostInWorkbenchAndCTATitles]' passed (0.767 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSavingDisplayNamePreservesActiveTerminalAndNeverResurrectsDockPanel]' started.
+2026-12-16 09:01:58.622562+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSavingDisplayNamePreservesActiveTerminalAndNeverResurrectsDockPanel]' passed (0.744 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration]' started.
+2026-12-16 09:01:59.366749+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:02:00.182426+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:02:00.703707+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSettingsWindowButtonsDynamicTitleAndLastPaneRestoration]' passed (1.872 seconds).
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSheetContentFittingSizesDoNotCollapse]' started.
+2026-12-16 09:02:01.245376+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.SettingsTokensAndSafeSaveTests testSheetContentFittingSizesDoNotCollapse]' passed (0.435 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 5.281 (5.284) seconds
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAlternateScreenDistinguishesVimFromAltScreenAICLIAndTmux]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAlternateScreenDistinguishesVimFromAltScreenAICLIAndTmux]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAltScreenAICLIInterruptClearsBusyWhilePlainVimStaysInteractiveTUI]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testAltScreenAICLIInterruptClearsBusyWhilePlainVimStaysInteractiveTUI]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndClaudeCodeAndGeminiCLILiveTurnsToolPausesAndAliasedLaunch]' passed (2.712 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testEndToEndCodexAndClaudeSessionsStayOscillationFreeAcrossStatusBarAndTabChip]' passed (4.231 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testPreTypingWhileAIFinishesAndExitOrCtrlDWithRecentTypingNeverStickState]' passed (3.043 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testScreenActivityProbeClassifiesClaudeCodexGeminiOpenCodeAiderAndIgnoresProse]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testScreenActivityProbeClassifiesClaudeCodexGeminiOpenCodeAiderAndIgnoresProse]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testStateMachineZeroOscillationAcrossThinkingPausesApprovalsAndHighRTTEchoes]' started.
+Test Case '-[SSHMonAppTests.TerminalAIActivityStateTests testStateMachineZeroOscillationAcrossThinkingPausesApprovalsAndHighRTTEchoes]' passed (0.001 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 10.000 (10.003) seconds
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLIOrthogonalActivityStateMachineUnreadCompletionAndSilentBatchCommands]' started.
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLIOrthogonalActivityStateMachineUnreadCompletionAndSilentBatchCommands]' passed (1.309 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLISynchronizedOutputScrollbackClearAndTitleSpinnerStayStable]' started.
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testAICLISynchronizedOutputScrollbackClearAndTitleSpinnerStayStable]' passed (0.010 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testSynchronizedOutputScrollbackHistoryIntegrityAndNormalScreenMouseModeTrackpadScroll]' started.
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testSynchronizedOutputScrollbackHistoryIntegrityAndNormalScreenMouseModeTrackpadScroll]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testTerminalProtocolCPRClampingXTVersionAndCaretSubviewStability]' started.
+Test Case '-[SSHMonAppTests.TerminalAICLIProtocolTests testTerminalProtocolCPRClampingXTVersionAndCaretSubviewStability]' passed (0.115 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.448 (1.450) seconds
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' started.
+2026-12-16 09:02:13.130939+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testCommandPaletteSnippetsCrossServerSplitsBroadcastInputAndPersistentSessionModes]' passed (0.030 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' started.
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testMetalDefaultFallbackLigaturesScrollbackOSC52PolicyAndVisualBell]' passed (0.197 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks]' started.
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testOSC133PromptJumpCopyOutputGutterStickyBannerAndZeroInvasionShellHooks]' passed (0.080 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' started.
+2026-12-16 09:02:13.493228+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testTerminalSemanticFileClickToSFTPEditorAtLineAndLocalhostOneClickForward]' passed (0.070 seconds).
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' started.
+2026-12-16 09:02:13.506826+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalArchitectureUpgradeTests testWaitingApprovalFirstClassStateNotificationsAndExactPaneFocusRouting]' passed (0.541 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.919 (0.921) seconds
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCommandCCopyDoesNotWipeSelectionAndRespectsFindFieldFocus]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCommandCCopyDoesNotWipeSelectionAndRespectsFindFieldFocus]' passed (0.017 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCopyOnSelectAutoCopiesOnMouseUpAndCanBeDisabledInMenu]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testCopyOnSelectAutoCopiesOnMouseUpAndCanBeDisabledInMenu]' passed (0.013 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testInteractiveTerminalActivityAssertion]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testInteractiveTerminalActivityAssertion]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testLocalNetworkClassificationAndMeshExecutablePathCheck]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testLocalNetworkClassificationAndMeshExecutablePathCheck]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testNormalScreenSelectionIgnoresStaleMouseModeAndOptionBypassesAlternateScreenMouseMode]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testNormalScreenSelectionIgnoresStaleMouseModeAndOptionBypassesAlternateScreenMouseMode]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testOSC52EndToEndEscapeSequencesWritePasteboardAndRejectReadQuery]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testOSC52EndToEndEscapeSequencesWritePasteboardAndRejectReadQuery]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testRightClickContextMenuAlwaysAvailableInMouseModeWithITermActions]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testRightClickContextMenuAlwaysAvailableInMouseModeWithITermActions]' passed (0.016 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSafeWriteOnlyOSC52ClipboardSupportRespectsToggleAndMaxLimit]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSafeWriteOnlyOSC52ClipboardSupportRespectsToggleAndMaxLimit]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSelectionSurvivesStreamingOutputInMouseModeAndResizeSubviews]' started.
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testSelectionSurvivesStreamingOutputInMouseModeAndResizeSubviews]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testWorkspaceWindowDockLifecycleMergesByDefaultAndSupportsNewWindow]' started.
+2026-12-16 09:02:14.127990+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalCopyAndWorkspaceTests testWorkspaceWindowDockLifecycleMergesByDefaultAndSupportsNewWindow]' passed (0.461 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 0.531 (0.533) seconds
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testClearScreenErasesScrollbackAndPreservesAlternateScreenContent]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testClearScreenErasesScrollbackAndPreservesAlternateScreenContent]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testContextMenuRespectsMouseReportingAndURLWhitelistBlocksUnsafeSchemes]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDefaultBarCursorHasARealBlinkAnimationAfterFontChanges]' passed (0.043 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDemoNeverStartsAShellOrAcceptsInputAndDoesNotDuplicateOutput]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testDemoNeverStartsAShellOrAcceptsInputAndDoesNotDuplicateOutput]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testEmulatorSupportsAlternateScreenAndCursorPositioning]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testEmulatorSupportsAlternateScreenAndCursorPositioning]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFindFieldCountsAsTerminalInputFocus]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFindFieldCountsAsTerminalInputFocus]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testFontAndLineSpacingKeepAlternateScreenAndPTYGridConsistent]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testHistoryStaysAnchoredDuringOutputAndReturningResumesFollowing]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testHistoryStaysAnchoredDuringOutputAndReturningResumesFollowing]' passed (0.075 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testInverseVideoRendersOpaquePillOverTransparentTerminalBacking]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testInverseVideoRendersOpaquePillOverTransparentTerminalBacking]' passed (0.033 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testMonospaceFontCascadeExcludesProportionalNerdFontsAndRendersCLISpinnersCleanly]' passed (0.017 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testRealPTYRoundTripAndTerminalSize]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testRealPTYRoundTripAndTerminalSize]' passed (0.083 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testReturnTriggersReconnectWhenDisconnectedAndOSC7DirectoryIsSanitized]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testSanitizedConfigurationArchiveRoundTripsAndDeduplicatesWithoutSecrets]' started.
+2026-12-16 09:02:14.870375+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+2026-12-16 09:02:14.872729+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testSanitizedConfigurationArchiveRoundTripsAndDeduplicatesWithoutSecrets]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testStreamingOutputKeepsManualSelectionInANormalShell]' started.
+Test Case '-[SSHMonAppTests.TerminalCoreEmulationTests testStreamingOutputKeepsManualSelectionInANormalShell]' passed (0.004 seconds).
+	 Executed 14 tests, with 0 failures (0 unexpected) in 0.295 (0.299) seconds
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testContainerReattachRefreshDeferredFocusAndSafeDismantle]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testContainerReattachRefreshDeferredFocusAndSafeDismantle]' passed (0.069 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testDisconnectAndManualResetClearStuckAICLIModesWhilePreservingScrollback]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testDisconnectAndManualResetClearStuckAICLIModesWhilePreservingScrollback]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testPrepareViewportSkipsAttachedTerminalAndSyncPtyDeduplicates]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testPrepareViewportSkipsAttachedTerminalAndSyncPtyDeduplicates]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testReturnToLatestSyncOutputTrackingAndSendSessionBytesAutoSnap]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testReturnToLatestSyncOutputTrackingAndSendSessionBytesAutoSnap]' passed (0.067 seconds).
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates]' started.
+Test Case '-[SSHMonAppTests.TerminalCursorAndRenderLifecycleTests testViewportOverlayStateIsolatesScrollPillsFromPerLineScrollOffsetUpdates]' passed (0.004 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.151 (0.152) seconds
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testCoreGraphicsPlainRowSkipsDefaultBackgroundFillsWhileStyledRowPreservesThem]' started.
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testCoreGraphicsPlainRowSkipsDefaultBackgroundFillsWhileStyledRowPreservesThem]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute]' started.
+Test Case '-[SSHMonAppTests.TerminalInputLatencyAndCoalescingTests testManagedPTYKeepsInputResponsiveAndReportsItsOwnRoute]' passed (0.015 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.020 (0.021) seconds
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testHiddenCursorInteractiveTypingZeroDelayAndServerFreeDynamicTabLabel]' started.
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testHiddenCursorInteractiveTypingZeroDelayAndServerFreeDynamicTabLabel]' passed (0.034 seconds).
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing]' started.
+Test Case '-[SSHMonAppTests.TerminalKeyboardAndTypingTests testShiftKeyCombinationsAcrossKittyModifyOtherKeysStandardVTAndFocusRing]' passed (0.011 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.045 (0.045) seconds
+Test Case '-[SSHMonAppTests.TerminalPerformanceBaselineBench testRunTerminalPerformanceBaselineWhenRequested]' started.
+Test Case '-[SSHMonAppTests.TerminalPerformanceBaselineBench testRunTerminalPerformanceBaselineWhenRequested]' passed (0.001 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.001 (0.002) seconds
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testCancelledStreamQuietTaskDeferDoesNotClearReplacementTaskReference]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testCancelledStreamQuietTaskDeferDoesNotClearReplacementTaskReference]' passed (0.071 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHighRTTHiddenCursorInlineEraseFlushesImmediatelyAndScrollToCancelsPendingDisplay]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHighRTTHiddenCursorInlineEraseFlushesImmediatelyAndScrollToCancelsPendingDisplay]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHistoryScrollbackPartialUpdateCoversShiftedViewportRow]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testHistoryScrollbackPartialUpdateCoversShiftedViewportRow]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testReflowWiderPreservesWrappedScrollbackLines]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testReflowWiderPreservesWrappedScrollbackLines]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledLinesHaveDistinctCacheKeys]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledLinesHaveDistinctCacheKeys]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndViewportBounds]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testScrolledUpDEC2026PreservesCacheIdentityAndViewportBounds]' passed (0.015 seconds).
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testSnapshotPreservesIdentityWhileCopyAndClearAllocateFreshIdentity]' started.
+Test Case '-[SSHMonAppTests.TerminalRowCacheIdentityTests testSnapshotPreservesIdentityWhileCopyAndClearAllocateFreshIdentity]' passed (0.003 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.109 (0.111) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMacTerminalViewPasteInBracketedPasteModeNeverEmitsNestedEndMarker]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMacTerminalViewPasteInBracketedPasteModeNeverEmitsNestedEndMarker]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testMetalRendererPreferenceTogglePersistenceAndCrossSessionSync]' passed (0.174 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsAndContextMenuSplitAndMetalItems]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testResponderChainSelectorsAndContextMenuSplitAndMetalItems]' passed (0.012 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSanitizePastedTextStripsBracketedPasteAndControlEscapesPreservingUTF8]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSanitizePastedTextStripsBracketedPasteAndControlEscapesPreservingUTF8]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSplitContainerHorizontalVerticalCWDInheritanceFocusCyclingRatioAndCloseLifecycle]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSplitContainerHorizontalVerticalCWDInheritanceFocusCyclingRatioAndCloseLifecycle]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHShellViewPasteRoutesBreakoutAttemptToConfirmationWithSanitizedText]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHShellViewPasteRoutesBreakoutAttemptToConfirmationWithSanitizedText]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHTerminalPaneRendersSplitTreeAndUpdatesChildDimensionsOnRatioChange]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testSSHTerminalPaneRendersSplitTreeAndUpdatesChildDimensionsOnRatioChange]' passed (0.272 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitAndPasteSanitizationTests testStopCleansUpAllCompanionSessionsAndEnforcesMaxPanesCap]' passed (0.018 seconds).
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.513 (0.515) seconds
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testClosePrimaryPanePreservesSurvivingCompanionOnSinglePaneStopAndDirectorySync]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testPreferenceTogglesSyncImmediatelyToCompanionPanesInDemoMode]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testSplitDividerGrabNSViewCleansUpDragAndCursorWithoutLeakingCursorStack]' passed (0.005 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' started.
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testUnreadOutputBellAndCompletedTaskAggregateAndClearAcrossCompanionPanes]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' started.
+2026-12-16 09:02:15.761538+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalSplitPolishTests testWorkspaceWindowControllerActiveConnectionsAndInputFocusAcrossSurvivingCompanion]' passed (0.096 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 0.126 (0.127) seconds
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testCircularBufferWrapUpdatesLinesTopAndNeverDisplaysStaleBottomSubagentRows]' passed (0.017 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testFluidWidthShrinkAndEnlargeReflowPreservesHistoryAndActiveCursorLine]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testResizeWiderFromDefault80To120ExpandsMarginRightAndScrollsLongLines]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testSubagentStatusFooterBelowCursorSurvivesHeightShrinkAndEnlarge]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testTmuxDECLRMMBottomLeftSubagentPaneScrollsFullWidthLinesWithoutDisappearing]' passed (0.023 seconds).
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane]' started.
+Test Case '-[SSHMonAppTests.TerminalSubagentAndReflowTests testWideCJKBoundaryOverwriteCleansOrphanHalfCellsInSplitPane]' passed (0.002 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.051 (0.052) seconds
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testAICLITabTitleSurvivesZshPreexecOSC2AndOSC1AndNeverShowsBarePath]' started.
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testAICLITabTitleSurvivesZshPreexecOSC2AndOSC1AndNeverShowsBarePath]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testChineseInputMethodMarkedTextAndWideCharacterCursorAlignmentInAICLI]' started.
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testChineseInputMethodMarkedTextAndWideCharacterCursorAlignmentInAICLI]' passed (0.034 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testMultiTabSameServerCrossServerMonitorSyncAndMonitorCollapse]' started.
+2026-12-16 09:02:15.948684+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testMultiTabSameServerCrossServerMonitorSyncAndMonitorCollapse]' passed (0.377 seconds).
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testOpenTabInCurrentDirectoryContextMenuPartialDirtyRectAndLiveLatency]' started.
+2026-12-16 09:02:16.327187+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalTabsAndInputMethodTests testOpenTabInCurrentDirectoryContextMenuPartialDirtyRectAndLiveLatency]' passed (0.485 seconds).
+	 Executed 4 tests, with 0 failures (0 unexpected) in 0.904 (0.905) seconds
+Test Case '-[SSHMonAppTests.TerminalTrailingProbeTests testThrottledInteractiveCLIPromptReturnResolvesWithin150msDuringPhase2DwellAndEchoDoesNotBumpActivity]' started.
+Test Case '-[SSHMonAppTests.TerminalTrailingProbeTests testThrottledInteractiveCLIPromptReturnResolvesWithin150msDuringPhase2DwellAndEchoDoesNotBumpActivity]' passed (0.550 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.550 (0.551) seconds
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testAnimatedExpandPreSizesPTYWithoutMidStartupResizeOrOrphanZshPercent]' started.
+2026-12-16 09:02:17.365518+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testAnimatedExpandPreSizesPTYWithoutMidStartupResizeOrOrphanZshPercent]' passed (0.322 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testClosingWorkspaceWindowDetachesLiveSessionsWithoutStoppingThem]' started.
+2026-12-16 09:02:17.686353+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testClosingWorkspaceWindowDetachesLiveSessionsWithoutStoppingThem]' passed (0.083 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDockPanelPreservesFloatingMonitorPanelSuperclassAfterN3Retirement]' started.
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDockPanelPreservesFloatingMonitorPanelSuperclassAfterN3Retirement]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDroppedWorkspaceKeepsPositionAcrossSwitchCollapseAndReset]' started.
+2026-12-16 09:02:17.770054+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testDroppedWorkspaceKeepsPositionAcrossSwitchCollapseAndReset]' passed (0.634 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testGlobalAppearancePropagatesToDockPanelsAndTerminal]' started.
+2026-12-16 09:02:18.405190+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testGlobalAppearancePropagatesToDockPanelsAndTerminal]' passed (0.066 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testHiddenDetachedPanelsStayUnmountedAndSteadyMetricsDoNotInvalidateAppModel]' started.
+2026-12-16 09:02:18.470002+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testHiddenDetachedPanelsStayUnmountedAndSteadyMetricsDoNotInvalidateAppModel]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testPinnedTerminalSurvivesAppSwitchAndDetachHandsOffExpandedSession]' started.
+2026-12-16 09:02:18.473580+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testPinnedTerminalSurvivesAppSwitchAndDetachHandsOffExpandedSession]' passed (0.242 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSharedDetailsSwitchHostsWithoutNewWindowsOrStartingUnopenedConnections]' started.
+2026-12-16 09:02:18.716390+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSharedDetailsSwitchHostsWithoutNewWindowsOrStartingUnopenedConnections]' passed (0.441 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSwitchingToAnotherApplicationKeepsExpandedTerminalVisibleAndDismissesMonitorOnlyPreview]' started.
+2026-12-16 09:02:19.157445+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testSwitchingToAnotherApplicationKeepsExpandedTerminalVisibleAndDismissesMonitorOnlyPreview]' passed (0.261 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testTerminalReopensWithMonitorUntilExplicitlyClosed]' started.
+2026-12-16 09:02:19.450991+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testTerminalReopensWithMonitorUntilExplicitlyClosed]' passed (0.333 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceMonitorTogglePreservesShellAndOutput]' started.
+2026-12-16 09:02:19.752823+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceMonitorTogglePreservesShellAndOutput]' passed (0.060 seconds).
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceWindowLaysOutBeforeFeedingItsFirstPrompt]' started.
+2026-12-16 09:02:19.812724+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.TerminalWorkspacePresentationTests testWorkspaceWindowLaysOutBeforeFeedingItsFirstPrompt]' passed (0.357 seconds).
+	 Executed 12 tests, with 0 failures (0 unexpected) in 2.804 (2.808) seconds
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorDemoModeNeverCallsIPC]' started.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorDemoModeNeverCallsIPC]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorHandlesDeallocatedStateSafely]' started.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorHandlesDeallocatedStateSafely]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorSyncsAuthoritativeCountsResolvesAndDowngradesTierC]' started.
+2026-12-16 09:02:20.542583+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testBrokerCoordinatorSyncsAuthoritativeCountsResolvesAndDowngradesTierC]' passed (0.367 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testCanonicalAgentEventDecodingAndVendorRejection]' started.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testCanonicalAgentEventDecodingAndVendorRejection]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' started.
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testForkPTYAcquiresControllingTTYDeliversCtrlCSigintAndReapsWithoutZombie]' skipped (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testLocalPTYSessionDemoModeGuardAndProxyEnvPreservation]' started.
+2026-12-16 09:02:20.553665+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchBrokerAndLocalPTYTests testLocalPTYSessionDemoModeGuardAndProxyEnvPreservation]' passed (0.007 seconds).
+	 Executed 6 tests, with 1 test skipped and 0 failures (0 unexpected) in 0.386 (0.388) seconds
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testDetachedSessionAppearsInWorkbenchNodesAfterWindowClose]' started.
+2026-12-16 09:02:20.557791+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testDetachedSessionAppearsInWorkbenchNodesAfterWindowClose]' passed (0.097 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testHostRowUsesLatestRouteAcrossTerminalAndMonitorUntilEachCloses]' started.
+2026-12-16 09:02:21.012053+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testHostRowUsesLatestRouteAcrossTerminalAndMonitorUntilEachCloses]' passed (0.370 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode]' started.
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testInlineApprovalDoesNotLeakAcrossSiblingSessionsOnSameNode]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testNodeBadgesUseObservedRoutesAndIgnoreHostSuffixes]' started.
+2026-12-16 09:02:21.368830+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testNodeBadgesUseObservedRoutesAndIgnoreHostSuffixes]' passed (0.353 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testQuickLauncherSupportsLocalMacPresetsAndWave2PlugInHook]' started.
+2026-12-16 09:02:21.379404+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testQuickLauncherSupportsLocalMacPresetsAndWave2PlugInHook]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testResolveApprovalClearsLocalSessionAndProbeRegistryAndLazySFTPStaysPure]' started.
+2026-12-16 09:02:21.382675+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testResolveApprovalClearsLocalSessionAndProbeRegistryAndLazySFTPStaysPure]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testThisMacIsAlwaysPinnedFirstEvenWithoutRemoteServers]' started.
+2026-12-16 09:02:21.732672+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testThisMacIsAlwaysPinnedFirstEvenWithoutRemoteServers]' passed (0.349 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testTierCApprovalDisallowsWorkspaceGrantAndDowngradesSafely]' started.
+2026-12-16 09:02:21.739078+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testTierCApprovalDisallowsWorkspaceGrantAndDowngradesSafely]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses]' started.
+2026-12-16 09:02:21.742727+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchAndWorkspaceSharingSessionStayStableAcrossLayoutPasses]' passed (0.458 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchDetachBreaksHostingCycleAndTracksSessionPresentation]' started.
+2026-12-16 09:02:22.200972+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchShellTests testWorkbenchDetachBreaksHostingCycleAndTracksSessionPresentation]' passed (0.312 seconds).
+	 Executed 10 tests, with 0 failures (0 unexpected) in 1.953 (1.956) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testConversationTurnStreamsAssistantAndSubtaskCardsWithoutPastingIntoShell]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testConversationTurnStreamsAssistantAndSubtaskCardsWithoutPastingIntoShell]' passed (0.027 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming]' started.
+2026-12-16 09:02:22.540797+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testDemoFixturesSeedRichMultiTurnMessagesAndSimulateStreaming]' passed (0.407 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testLegacyTargetNodeIDsDecodePreservesPrimaryNodeAndClearsTransientStreaming]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testLegacyTargetNodeIDsDecodePreservesPrimaryNodeAndClearsTransientStreaming]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testManualAndAutoChildTerminalSyncRedactsSecretsAndDeduplicates]' passed (0.006 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testQuotaLimitStreamEventAndManualCancel]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testQuotaLimitStreamEventAndManualCancel]' passed (0.028 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testSwitchingConversationChildCLITabsAndSplitToggle]' started.
+2026-12-16 09:02:22.988066+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV31BotConversationTests testSwitchingConversationChildCLITabsAndSplitToggle]' passed (0.079 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.550 (0.553) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotAutonomousApprovalUpgradesTierBAndNeverWeakensTierC]' started.
+2026-12-16 09:02:23.067296+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotAutonomousApprovalUpgradesTierBAndNeverWeakensTierC]' passed (0.003 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted]' started.
+2026-12-16 09:02:23.070513+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testBotOwnedSessionsAreHiddenFromStandaloneTerminalsAndCanBePromoted]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot]' started.
+2026-12-16 09:02:23.434836+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testCommandKTogglesSummonBarInTerminalAndFocusesComposerInBot]' passed (0.402 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testRemainingPercentQuotaFormattingAndExhaustionRouting]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testRemainingPercentQuotaFormattingAndExhaustionRouting]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSidebarMetricsMatchV3CompactDefaultsAnd760ptFloor]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSidebarMetricsMatchV3CompactDefaultsAnd760ptFloor]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSingleClickNodeDirectConnectsPureTerminalWithoutLandingModal]' started.
+2026-12-16 09:02:23.484703+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchV3RedesignTests testSingleClickNodeDirectConnectsPureTerminalWithoutLandingModal]' passed (0.082 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.498 (0.499) seconds
+Test Case '-[SSHMonAppTests.WorkbenchV3ScreenshotTests testRenderV3WorkbenchScreenshotsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.WorkbenchV3ScreenshotTests testRenderV3WorkbenchScreenshotsWhenRequested]' passed (0.009 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.009 (0.009) seconds
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testApprovalBarShortcutsDoNotCollideWithCommandReturn]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testApprovalBarShortcutsDoNotCollideWithCommandReturn]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testColumnResolutionEnforcesNarrowMutexAnd420ptTerminalFloor]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testColumnResolutionEnforcesNarrowMutexAnd420ptTerminalFloor]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testContextualInspectorTabsFilterByNodeCapabilityAndFixToggleSwitch]' started.
+2026-12-16 09:02:23.579052+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testContextualInspectorTabsFilterByNodeCapabilityAndFixToggleSwitch]' passed (0.081 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testDualGroupSidebarSortsByStatusAndSwitchesToByNodeWithSpritePoses]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testFooterHasZeroSyncFileSystemCallAndLocalSamplerUpdatesAsync]' passed (0.029 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testInstantShellCloseTabFirstAndSingleWindowRouting]' started.
+2026-12-16 09:02:23.688726+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testInstantShellCloseTabFirstAndSingleWindowRouting]' passed (0.376 seconds).
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testUpdatingBotSpritePersistsWithoutDiscardingLiveTerminal]' started.
+2026-12-16 09:02:24.406158+0800 SSHMonApp[64574:50592030] [all] Unable to find service status (LaunchAgent(com.airtty.netd.plist)) error: 22
+Test Case '-[SSHMonAppTests.WorkbenchWave2RedesignTests testUpdatingBotSpritePersistsWithoutDiscardingLiveTerminal]' passed (0.369 seconds).
+	 Executed 7 tests, with 0 failures (0 unexpected) in 0.856 (0.858) seconds
+Test Case '-[SSHMonAppTests.WorkbenchWave2ScreenshotTests testRenderWave2ScreenshotsWhenRequested]' started.
+Test Case '-[SSHMonAppTests.WorkbenchWave2ScreenshotTests testRenderWave2ScreenshotsWhenRequested]' passed (0.002 seconds).
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.002 (0.002) seconds
+	 Executed 394 tests, with 1 test skipped and 2 failures (0 unexpected) in 75.937 (76.084) seconds
+	 Executed 394 tests, with 1 test skipped and 2 failures (0 unexpected) in 75.937 (76.084) seconds
+** TEST FAILED **

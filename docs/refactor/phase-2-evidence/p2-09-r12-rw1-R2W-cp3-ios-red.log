@@ -1,0 +1,15 @@
+/Users/y/data/ios/sshmon-wt/p2-09/.build/p2-09-r2-ios/run.YAYG2zxF/AirTTYP209R2.app: replacing existing signature
+com.airtty.p209r2-transaction-test: 18903
+AIRTTY-R2 FAIL testFleetOldEditorRefusesNewRecord: 旧记录按 UUID 读到了新修订
+AIRTTY-R2 FAIL testFleetOldEditorCannotTestOrSaveAfterJumpChange: 跳板已变化，仍为旧编辑器构造了目标
+AIRTTY-R2 FAIL testFleetSavedEditorSharesBound: 未覆盖的测试连接没有复用已保存授权
+AIRTTY-R2 FAIL testFleetManualOverridesTrackOriginalRecord: 删除主机后覆盖仍然有效
+AIRTTY-R2 FAIL testFleetDynamicHostHasOneActionSource: 动态主机无临时来源
+AIRTTY-R2 FAIL testFleetDanglingJumpNeverOffloads: 跳板未解析时仍构造了 peer 目标
+AIRTTY-R2 FAIL testFleetJumpChangeDoesNotCopyOldMaterial: 跳板改址仍保存原材料
+AIRTTY-R2 FAIL testFleetStaleEmptyEditorCannotRecreateDeletedRecord: 空材料旧编辑器复活已删除记录
+AIRTTY-R2 FAIL testFleetMigrationAndPasswordConfirmation: 受控迁移后无法保存同一绑定确认的密码
+AIRTTY-R2 PASS testFleetUntrustedReloadKeepsPublishedRecords
+AIRTTY-R2 DONE fleet
+com.airtty.p209r2-transaction-test: 19000
+AIRTTY-R2 DONE cleanup

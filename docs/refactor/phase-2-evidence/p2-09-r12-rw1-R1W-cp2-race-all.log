@@ -1,0 +1,40 @@
+# P2-09 R12 rework1 R1-W checkpoint 2 — race-all
+# worktree: /Users/y/data/ios/sshmon-wt/p2-09 (RED = pre-checkpoint-2 snapshot of mesh/ + the same test bodies + RED adapter)
+
+ok  	sshmon/mesh	14.555s
+ok  	sshmon/mesh/agent	15.146s
+ok  	sshmon/mesh/agent/adapters	5.786s
+ok  	sshmon/mesh/agent/adapters/agy	5.624s
+ok  	sshmon/mesh/agent/adapters/claude	6.392s
+ok  	sshmon/mesh/agent/adapters/codex	7.381s
+ok  	sshmon/mesh/agent/adapters/gemini	2.142s
+ok  	sshmon/mesh/agent/adapters/opencode	7.136s
+ok  	sshmon/mesh/agent/transport	3.007s
+ok  	sshmon/mesh/aiops	4.144s
+ok  	sshmon/mesh/autopilot	3.334s
+ok  	sshmon/mesh/cmd/airtty	2.086s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.016s
+ok  	sshmon/mesh/conn	9.359s
+ok  	sshmon/mesh/conn/bypass	15.032s
+ok  	sshmon/mesh/conn/sockopt	5.681s
+ok  	sshmon/mesh/connectors	5.253s
+ok  	sshmon/mesh/connsvc	40.339s
+ok  	sshmon/mesh/connsvc/openssh	5.160s
+ok  	sshmon/mesh/diff	5.409s
+ok  	sshmon/mesh/dispatch	4.915s
+ok  	sshmon/mesh/frame	5.028s
+?   	sshmon/mesh/internal/testkit	[no test files]
+ok  	sshmon/mesh/internal/testkit/e2e	3.898s
+?   	sshmon/mesh/internal/winshell	[no test files]
+ok  	sshmon/mesh/mobile	11.395s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	53.833s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	1.854s
+ok  	sshmon/mesh/proto	2.058s
+ok  	sshmon/mesh/ptyhost	2.847s
+ok  	sshmon/mesh/sandbox	2.205s
+ok  	sshmon/mesh/server	23.744s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	12.920s
+ok  	sshmon/mesh/worktree	3.508s
+EXIT=0

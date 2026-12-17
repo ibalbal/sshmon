@@ -1,0 +1,116 @@
+Another instance of SwiftPM (PID: 50315) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 20] SSHMonCore
+[4 / 22] SSHMonCore
+[9 / 24] SSHMonCore
+[13 / 15] SSHMonSSHMacTests-product
+[17 / 19] SSHMonCoreTests-product
+Build complete! (3.78秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:50:06.704.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:50:06.705.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:50:06.705.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:06.705.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:06.765.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:50:06.766.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:50:06.766.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:06.766.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:06.829.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:50:06.830.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:50:06.830.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:06.830.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:06.892.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:50:06.893.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:50:06.893.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:06.893.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:06.941.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:50:06.941.
+Test Suite 'ConnectionClientSocketTests' started at 2026-12-16 08:50:06.941.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPPolicyDeniedPreservesWireReasonAndDetail]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testHTTPPolicyDeniedPreservesWireReasonAndDetail]' passed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' started.
+Test Case '-[SSHMonCoreTests.ConnectionClientSocketTests testUpgradePreservesSFTPRemainderAndCloseWakesActualSocketRead]' passed (0.002 seconds).
+Test Suite 'ConnectionClientSocketTests' passed at 2026-12-16 08:50:06.949.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.007 (0.007) seconds
+Test Suite 'ConnectionControlNegotiationTests' started at 2026-12-16 08:50:06.949.
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' started.
+ConnectionClient GET /v1/conn/hello airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/events airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/plan airtty-protocol: 1.0 upgrade: -
+ConnectionClient POST /v1/conn/ticket airtty-protocol: 1.0 upgrade: -
+ConnectionClient GET /v1/conn/stream/sftp airtty-protocol: 1.0 upgrade: sshmon-bridge
+Test Case '-[SSHMonCoreTests.ConnectionControlNegotiationTests testFirstSSEAndConcurrentJSONShareOneHelloAndVersionAllRequests]' passed (0.004 seconds).
+Test Suite 'ConnectionControlNegotiationTests' passed at 2026-12-16 08:50:06.952.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'ConnectionSFTPEndTests' started at 2026-12-16 08:50:06.952.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testClosedEventAndLocalCloseBothReleaseEOF]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testClosedEventAndLocalCloseBothReleaseEOF]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFAwaitsReplayedFailureAndRetainsItsDetailAfterClosed]' passed (0.278 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFMissingFromReconnectSnapshotIsConnectionError]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testEOFMissingFromReconnectSnapshotIsConnectionError]' passed (0.515 seconds).
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous]' started.
+Test Case '-[SSHMonCoreTests.ConnectionSFTPEndTests testInitialSnapshotOverlappingTicketIsRecapturedWhenEOFMakesAbsenceAmbiguous]' passed (0.260 seconds).
+Test Suite 'ConnectionSFTPEndTests' passed at 2026-12-16 08:50:08.008.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 1.055 (1.056) seconds
+Test Suite 'P209Rework1K9AuthorizationTests' started at 2026-12-16 08:50:08.008.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209Rework1K9AuthorizationTests testK9_1_SFTPHandleAwaitingFirstByteRetainsNoMaterial]' passed (0.024 seconds).
+Test Suite 'P209Rework1K9AuthorizationTests' passed at 2026-12-16 08:50:08.033.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.024 (0.025) seconds
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:50:08.033.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testAutomaticHostSSHOffloadAndRouteChangeToVoid]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testAutomaticHostSSHOffloadAndRouteChangeToVoid]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' passed (0.004 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:265: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:265: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:265: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:265: error: -[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes] : XCTAssertFalse failed
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testDuplicateOrNullResultFailsOnTheOriginalSSEBytes]' failed (0.404 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testMalformedResultCannotBeReplacedByLaterValidReplay]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testMalformedResultCannotBeReplacedByLaterValidReplay]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' passed (0.003 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' passed (0.007 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testRetirementWhileWaitingEndsWithoutFurtherSSE]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testRetirementWhileWaitingEndsWithoutFurtherSSE]' passed (0.001 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' passed (0.530 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotCannotPublishTwoDifferentResultsForOneSession]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotCannotPublishTwoDifferentResultsForOneSession]' passed (0.271 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot]' passed (0.805 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testStartupTimeoutWithoutSSE]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testStartupTimeoutWithoutSSE]' passed (0.001 seconds).
+Test Suite 'P209SFTPReadinessTests' failed at 2026-12-16 08:50:10.074.
+	 Executed 12 tests, with 4 failures (0 unexpected) in 2.038 (2.040) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:50:10.074.
+	 Executed 20 tests, with 4 failures (0 unexpected) in 3.127 (3.132) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:50:10.074.
+	 Executed 20 tests, with 4 failures (0 unexpected) in 3.127 (3.133) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

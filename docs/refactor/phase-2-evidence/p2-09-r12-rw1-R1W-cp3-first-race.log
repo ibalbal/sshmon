@@ -1,0 +1,47 @@
+# sshmon/mesh/internal/testkit/e2e [sshmon/mesh/internal/testkit/e2e.test]
+internal/testkit/e2e/conn_selftest_test.go:58:3: undefined: testScopedTrustReset
+ok  	sshmon/mesh	13.059s
+ok  	sshmon/mesh/agent	15.700s
+ok  	sshmon/mesh/agent/adapters	4.698s
+ok  	sshmon/mesh/agent/adapters/agy	5.609s
+ok  	sshmon/mesh/agent/adapters/claude	2.356s
+ok  	sshmon/mesh/agent/adapters/codex	6.916s
+ok  	sshmon/mesh/agent/adapters/gemini	2.976s
+ok  	sshmon/mesh/agent/adapters/opencode	5.481s
+ok  	sshmon/mesh/agent/transport	6.574s
+ok  	sshmon/mesh/aiops	7.253s
+ok  	sshmon/mesh/autopilot	3.606s
+ok  	sshmon/mesh/cmd/airtty	6.337s
+ok  	sshmon/mesh/cmd/airtty-hook-bridge	6.220s
+ok  	sshmon/mesh/conn	8.866s
+ok  	sshmon/mesh/conn/bypass	19.159s
+ok  	sshmon/mesh/conn/sockopt	4.707s
+ok  	sshmon/mesh/connectors	4.621s
+--- FAIL: TestP209RW1CP3OffloadedMonitorReportsVoidAndRejectsPeerReservedLines (10.01s)
+    p2_09_rw1_cp3_carrier_test.go:258: offloaded monitor lines = [{"kind":"auth","authOutcome":{"grant":"void"}} {"kind":"route","route":{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"rttMs":-1,"bypassTUN":false,"peerService":"peer","observedAt":"2026-12-16T00:16:17.3304Z"}} {"kind":"basic"} {"kind":"route","route":{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"rttMs":-1,"bypassTUN":false,"peerService":"peer","observedAt":"2026-12-16T00:16:18.332684Z"}} {"kind":"basic"} {"kind":"route","route":{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"rttMs":-1,"bypassTUN":false,"peerService":"peer","observedAt":"2026-12-16T00:16:20.335695Z"}} {"kind":"basic"} {"kind":"route","route":{"kind":"meshDirect","engine":"netd","via":["peer-cp3"],"rttMs":-1,"bypassTUN":false,"peerService":"peer","observedAt":"2026-12-16T00:16:24.338934Z"}} {"kind":"basic"}], want auth, route, basic, then an error end
+FAIL
+FAIL	sshmon/mesh/connsvc	55.681s
+ok  	sshmon/mesh/connsvc/openssh	6.154s
+ok  	sshmon/mesh/diff	5.599s
+ok  	sshmon/mesh/dispatch	3.948s
+ok  	sshmon/mesh/frame	3.349s
+?   	sshmon/mesh/internal/testkit	[no test files]
+FAIL	sshmon/mesh/internal/testkit/e2e [build failed]
+?   	sshmon/mesh/internal/winshell	[no test files]
+--- FAIL: TestRuntimeConnectSSHExecAndPrompt (0.02s)
+    runtime_http_test.go:87: exec first frame = 5 {"grant":"active","passwordAccepted":true} <nil>
+--- FAIL: TestRuntimeKeepsConnectionServiceAcrossMeshLoginAndLogout (0.07s)
+    runtime_lifecycle_test.go:100: exec first frame = 5 {"grant":"active","passwordAccepted":true} <nil>
+FAIL
+FAIL	sshmon/mesh/mobile	10.297s
+?   	sshmon/mesh/mobile/cbridge	[no test files]
+ok  	sshmon/mesh/netd	57.131s
+ok  	sshmon/mesh/netd/cmd/sshmon-netd	2.853s
+ok  	sshmon/mesh/proto	3.110s
+ok  	sshmon/mesh/ptyhost	2.215s
+ok  	sshmon/mesh/sandbox	3.591s
+ok  	sshmon/mesh/server	26.889s
+?   	sshmon/mesh/server/cmd/sshmon-server	[no test files]
+ok  	sshmon/mesh/sshcore	15.777s
+ok  	sshmon/mesh/worktree	6.572s
+FAIL

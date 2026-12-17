@@ -1,0 +1,87 @@
+Building for debugging...
+[Computing dependencies]
+[Pre-planning 1 / 472]
+[Planning deferred tasks]
+[Constructing 909 / 1022]
+[1 / 1]
+[1 / 32] SSHMonKit_SSHMonCore
+[14 / 27] SSHMonSSHMacTests-product
+[15 / 26] SSHMonCoreTests-product
+[18 / 29] SSHMonCoreTests-product
+[20 / 31] SSHMonCoreTests-product
+[26 / 30] SSHMonCoreTests-product
+[28 / 30] SSHMonCoreTests-product
+Build complete! (6.08秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:15:48.529.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:15:48.530.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:15:48.531.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:48.531.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:48.638.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:15:48.639.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:15:48.639.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:48.639.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:48.741.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:15:48.744.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:15:48.744.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:48.744.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.004) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:48.854.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:15:48.856.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:15:48.856.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:15:48.856.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:15:48.938.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:15:48.940.
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:15:48.940.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:96: error: -[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial] : XCTAssertTrue failed - The SSE state alone must activate the grant
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:124: error: -[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:124: error: -[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testBorrowFailureAfter101NeverReplaysOrReadsMaterial]' failed (1.145 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:138: error: -[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:138: error: -[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:138: error: -[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:138: error: -[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testNoOfferRequiresReadinessAndForbidsOutcome]' failed (0.018 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:96: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial] : XCTAssertTrue failed - The SSE state alone must activate the grant
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferActiveAtConnectedAndBorrowRequiresNoOutcomeOrMaterial]' failed (0.005 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:157: error: -[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testOfferMissingPrematureUndeclaredAndTerminalHistoricalOutcomeNeverActivate]' failed (0.020 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : XCTAssertEqual failed: ("0") is not equal to ("1")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : failed - SFTP handed out a stream before readiness
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:201: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer] : XCTAssertEqual failed: ("0") is not equal to ("1")
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSnapshotAbsenceEpochChangeAndCancellationRevokeOffer]' failed (0.534 seconds).
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:183: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot] : XCTAssertTrue failed
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:183: error: -[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot] : XCTAssertTrue failed
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testSSEReconnectSupportsReplayAndCommitsOnlyCompleteSnapshot]' failed (0.769 seconds).
+Test Suite 'P209SFTPReadinessTests' failed at 2026-12-16 08:15:51.432.
+	 Executed 6 tests, with 26 failures (0 unexpected) in 2.491 (2.493) seconds
+Test Suite 'SSHMonCoreTests.xctest' failed at 2026-12-16 08:15:51.432.
+	 Executed 6 tests, with 26 failures (0 unexpected) in 2.491 (2.493) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:15:51.433.
+	 Executed 6 tests, with 26 failures (0 unexpected) in 2.491 (2.494) seconds
+Note: Some test targets reported failures:
+  - SSHMonCoreTests (XCTest)

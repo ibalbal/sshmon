@@ -1,0 +1,8 @@
+# P2-09 返工1 R2-W cp1 MAS probe — BASELINE DEFECT: --track mas test build fails (probe still on the removed raw-credentials API)
+# date: 2026-12-15T09:13:59Z
+# cmd: xcodebuild -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mas-dd CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=YES build-for-testing  (Go 1.25 toolchain)
+# exit=65
+** TEST BUILD FAILED **
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/AirTTYMASRemoteProbe.swift:32:26: error: extra argument 'credentials' in call
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/AirTTYMASRemoteProbe.swift:46:47: error: type 'Equatable' has no member 'sshcore'
+/Users/y/data/ios/sshmon-wt/p2-09/App/Tests/SSHMonAppTests/AirTTYMASRemoteProbe.swift:56:26: error: extra argument 'credentials' in call

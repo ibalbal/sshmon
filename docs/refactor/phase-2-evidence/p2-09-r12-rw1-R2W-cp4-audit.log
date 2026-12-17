@@ -1,0 +1,105 @@
+0 matches  AirTTYAuthActivation|lease[?]?\.(mode|deliver)\b|capturePromptBindings|promptBindings|prepareAuthorizedConnection|writeVerifiedPassword\(|verifiedBinding\(  App Packages/SSHMonKit/Sources
+0 matches  \bcredentials\s*:  App Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionService.swift
+0 matches  \.policyDenied\b|\.authRequired\s*[,|]  Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift
+0 matches  Task\.sleep|asyncAfter|usleep\(  Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift App/Tests/SSHMonAppTests/P209R2MacCallerTests.swift App/Tests/SSHMonAppTests/AirTTYNetdKillTests.swift App/Tests/SSHMonAppTests/AirTTYConcurrentAuthenticationScenario.swift App/Tests/SSHMonAppTests/P209MacMaterialWriteTests.swift
+    let operationID: UUID
+    let snapshot: AirTTYAuthSnapshot
+    let generation: UInt64
+    let reference: Reference
+    let lifetime: AirTTYAuthLifetime
+    private let coordinator: AirTTYAuthGrantCoordinator
+    private let isCurrent: @Sendable () -> Bool
+    private let revoke: @Sendable (String) async -> Void
+    let confirmation = AirTTYAuthorizationConfirmation()
+    private let replayBlocked = OSAllocatedUnfairLockBox(false)
+    var canReplay: Bool { !replayBlocked.current }
+    private let resolved = OSAllocatedUnfairLockBox(false)
+    private let sent = OSAllocatedUnfairLockBox(false)
+    var isBorrow: Bool {
+    var rejectLateOutcome: (@Sendable () async -> Void)? {
+    var carriesOffer: Bool { !isBorrow }
+    var isLive: Bool { lifetime.isLive && isCurrent() }
+    var writeGate: AirTTYWriteGate {
+    nonisolated let sessionID: String
+    nonisolated let route: AirTTYRoute
+    private let wire: AirTTYHTTPResponse
+    private let events: ConnectionEventStore
+    private let checkpoint: AirTTYSFTPEventCheckpoint
+    private var closed = false
+    private var endingReads: [UUID: Task<Void, any Error>] = [:]
+    func read(maxBytes: Int) async throws -> Data {
+    private func waitForEnd() async throws {
+    func write(_ data: Data) async throws {
+    func close() {
+76:        let waiter = await events.registerSFTP(id, epoch: epoch, offer: lease?.carriesOffer == true)
+82:            await events.unregisterSFTP(waiter.key)
+85:        lease?.preventReplay()
+90:            let outcome = try await waiter.wait(timeout: timeout)
+93:            try await resolveAuthorization(lease, outcome: outcome)
+94:            return AirTTYClientSFTP(wire: wire, sessionID: id, route: route, events: events, checkpoint: waiter.checkpoint)
+97:            await events.unregisterSFTP(waiter.key)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift:131:                    case .denied(retireHandle: true):
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift:140:                    case .reauthenticateOnce where lease.isBorrow && mayAuthenticate:
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthProtocolDecisions.swift:109:        case .policyDenied: return .denied(retireHandle: context.isBorrow)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthProtocolDecisions.swift:116:            case .transportUnavailable: return context.mayReauthenticate ? .reauthenticateOnce : .fail
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthProtocolDecisions.swift:117:            case .credentialsRequired: return context.mayReauthenticate ? .reauthenticateOnce : .awaitCredentials
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2GrantLifecycleTests.swift:24:            let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2GrantLifecycleTests.swift:54:            let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209SFTPReadinessTests.swift:27:    let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift:360:        let source = P209R2CountingSource(credentials: makeCanaryCredentials())
+Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift:485:        let source = CountingOneTimeCredentialSource(credentials: expectedCreds)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift:719:    private var credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Tests/SSHMonCoreTests/ConnectionCredentialSplitTests.swift:722:    init(credentials: AirTTYDialCredentials?) {
+Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionService.swift:255:    func inspectCredentials(_ credentials: AirTTYDialCredentials?) -> AirTTYFakeCredentialSummary? {
+Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionRequests.swift:39:    public init?(summarizing credentials: AirTTYDialCredentials?) {
+Packages/SSHMonKit/Sources/SSHMonCore/Testing/FakeConnectionHandlesAndServices.swift:330:    private func inspectCredentials(_ credentials: AirTTYDialCredentials?) -> AirTTYFakeCredentialSummary? {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthProofs.swift:56:    case authenticate(offer: String, configVersion: String, revisions: AirTTYSourceRevisions, credentials: AirTTYDialCredentials?)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthProofs.swift:71:    var credentials: AirTTYDialCredentials? {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:41:    public var credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:51:        credentials: AirTTYDialCredentials? = nil,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:134:    public var credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:143:        credentials: AirTTYDialCredentials? = nil,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:286:    public var credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionOperationsWireTypes.swift:295:        credentials: AirTTYDialCredentials? = nil,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift:157:    public var credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionWireTypes.swift:169:        credentials: AirTTYDialCredentials? = nil,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:9:    private let credentials: AirTTYDialCredentials?
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:14:    init(target: AirTTYConnectionTarget = connectionTestTarget, credentials: AirTTYDialCredentials?) {
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:30:            return valid ? credentials : nil
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:36:func fixedSource(_ credentials: AirTTYDialCredentials?) -> any AirTTYCredentialSource {
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:37:    P209R2CountingSource(credentials: credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TestSupport.swift:48:    static var credentials: AirTTYDialCredentials {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift:113:                    mode = lease.requestMode(credentials: material, requiresPassword: password)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient+Authorization.swift:115:                    mode = lease.requestMode(credentials: nil, requiresPassword: password)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthGrant.swift:108:    func requestMode(credentials: AirTTYDialCredentials?, requiresPassword: Bool = false) -> AirTTYAuthRequestMode {
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/AirTTYAuthGrant.swift:113:            .authenticate(offer: offer, configVersion: snapshot.configVersion, revisions: revisions, credentials: credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209Rework1CoreTests.swift:516:        let source = P209R2CountingSource(credentials: creds)
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:109:                    target: mode.declare(target), credentials: try Self.validatedCredentials(mode), kind: .pty, pty: options,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:155:                target: mode.declare(target), credentials: try Self.validatedCredentials(mode), kind: .exec,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:175:                target: mode.declare(target), credentials: try Self.validatedCredentials(mode), kind: .sftp,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:201:                target: mode.declare(target), credentials: try Self.validatedCredentials(mode), kind: .monitor, monitor: options,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:274:                    serverID: serverID, target: target.map(mode.declare), credentials: try Self.validatedCredentials(mode), rules: rules,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:392:                    target: mode.declare(target), credentials: try Self.validatedCredentials(mode), sessionID: id,
+Packages/SSHMonKit/Sources/SSHMonCore/Connection/ConnectionClient.swift:420:                    target: mode.declare(target), credentials: try Self.validatedCredentials(mode), publicKey: publicKey,
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:21:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:54:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:163:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:190:        let source = P209R2CountingSource(target: hostSSH, credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:206:        let offer = AirTTYAuthRequestMode.authenticate(offer: "offer-value", configVersion: "v", revisions: .fresh(hopIDs: []), credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:213:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:235:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:291:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:333:        let httpSource = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:357:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2AuthorizationTests.swift:372:        let fakeSource = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:14:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:41:        let source = P209R2CountingSource(credentials: nil)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:68:                let source = P209R2CountingSource(credentials: nil)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:100:        let source = P209R2CountingSource(credentials: nil)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:154:        let snapshot = P209R2CountingSource(credentials: nil).snapshot
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:194:        let source = P209R2CountingSource(target: target, credentials: nil)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/AirTTYCheckpoint3Tests.swift:219:        let source = P209R2CountingSource(target: target, credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift:16:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift:64:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift:106:            let source = P209R2CountingSource(credentials: P209R2Canary.credentials)
+Packages/SSHMonKit/Tests/SSHMonCoreTests/P209R2TicketAndMetadataTests.swift:144:        let source = P209R2CountingSource(credentials: P209R2Canary.credentials)

@@ -1,0 +1,62 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/rw1-r2w-mac-dd -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_MAS_BUILD=NO SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/rw1-r2w-mac-module-cache "-only-testing:SSHMonAppTests/P209Rework1MacCallerTests" "-only-testing:SSHMonAppTests/P209R2MacCallerTests" "-only-testing:SSHMonAppTests/P209Rework1MacAuthTests" "-only-testing:SSHMonAppTests/P209Closure1AppTests" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce" "-only-testing:SSHMonAppTests/AirTTYNetdKillTests/testRealQuickConnectAcrossChannelsAndEpoch" test
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' started.
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: terminal echo ready
+Concurrent authentication fixture: Fleet sample ready
+Concurrent authentication fixture: SFTP listing ready
+C.1 cancel=true entries=3 leaders=1 borrows=0 passwordReads=1
+C.1 cancel=false entries=3 leaders=1 borrows=2 passwordReads=1
+C.1 independent macOS monitor/PTY/SFTP plus forward, one cancelled round then one accepted password
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealNetdAuthenticatesConcurrentTerminalSFTPAndFleetOnce]' passed (1.368 seconds).
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' started.
+C.1 temporary SFTP/monitor/PTY authenticated once, new epoch prompted once then borrowed
+Test Case '-[SSHMonAppTests.AirTTYNetdKillTests testRealQuickConnectAcrossChannelsAndEpoch]' passed (1.302 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 2.669 (2.671) seconds
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_ConnectionControllerOneTimePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Closure1AppTests testR2_InteractivePasswordConfirmationAfterHostMutationDoesNotOverwriteNewPassword]' passed (0.004 seconds).
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.012 (0.013) seconds
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacCertificateMetadataPreservesFullFingerprint]' passed (0.001 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacIdentityRotationInvalidatesPendingSave]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorStartsForwardWithoutCredentialReread]' passed (0.002 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacMonitorThenPTYUsesSameAuthorization]' passed (0.007 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacOneTimeOverrideIsConsumedAndReleased]' passed (0.019 seconds).
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' started.
+Test Case '-[SSHMonAppTests.P209R2MacCallerTests testR2MacSFTPAndExecDoNotInferAuthorityFromSessionID]' passed (0.002 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 0.032 (0.033) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePartialWriteStillRetires]' passed (0.463 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfilePasswordReplaceRetiresBoundSnapshot]' passed (0.448 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSameURIKeyReplaceRetiresBoundSnapshot]' passed (0.455 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK96_ProfileSecretClearRetiresBoundSnapshot]' passed (0.430 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacAuthTests testK98_PromptAfterSameURIReplaceDoesNotOverwriteNewPassword]' passed (0.205 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.001 (2.002) seconds
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76AcceptedManualPasswordSavesOnlyWhenRequested]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76AcceptedManualPasswordSavesOnlyWhenRequested]' passed (0.008 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK76ConnectedWithoutPasswordAcceptanceNeverSaves]' passed (0.004 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97EveryManualJumpPasswordForcesNewAuthorization]' passed (0.347 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK97SavedTestAndDeployShareBoundGrant]' passed (0.341 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldEditorRejectsSameAddressRotationBeforeTestOrDeploy]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldEditorRejectsSameAddressRotationBeforeTestOrDeploy]' passed (0.330 seconds).
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' started.
+Test Case '-[SSHMonAppTests.P209Rework1MacCallerTests testK99OldSFTPAfterSameAddressRotationCannotAcquireNewRevision]' passed (0.329 seconds).
+	 Executed 6 tests, with 0 failures (0 unexpected) in 1.359 (1.362) seconds
+	 Executed 21 tests, with 0 failures (0 unexpected) in 6.074 (6.084) seconds
+	 Executed 21 tests, with 0 failures (0 unexpected) in 6.074 (6.085) seconds
+** TEST SUCCEEDED **

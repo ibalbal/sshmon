@@ -1,0 +1,22 @@
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project SSHMon.xcodeproj -scheme SSHMon -configuration Debug -destination platform=macOS -derivedDataPath .build/XcodeDerivedData -clonedSourcePackagesDirPath /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeSourcePackages -packageCachePath /Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-package-cache -disableAutomaticPackageResolution -IDEPackageSupportDisableManifestSandbox=YES CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES SSHMON_SKIP_PREACTION_SYNC=1 CLANG_MODULE_CACHE_PATH=/Users/y/data/ios/sshmon-wt/p2-09/.build/xcode-module-cache SSHMON_MAS_BUILD=YES "-only-testing:SSHMonAppTests/MacOSOptimizationRegressionTests" test
+    export KASAN_CFLAGS_CLASSIC="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export KASAN_DEFAULT_CFLAGS="-DKASAN=1 -DKASAN_CLASSIC=1 -fsanitize=address -mllvm -asan-globals-live-support -mllvm -asan-force-dynamic-shadow"
+    export OPENCL_COMPILER_VERSION=CL1.1
+    export SSHMON_SKIP_PREACTION_SYNC=1
+PhaseScriptExecution Build\ Go\ SSHMonCoreMac /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh (in target 'SSHMonApp' from project 'SSHMon')
+    /bin/sh -c /Users/y/data/ios/sshmon-wt/p2-09/.build/XcodeDerivedData/Build/Intermediates.noindex/SSHMon.build/Debug/SSHMonApp.build/Script-4B91D0F7A63E2C815D0F9B24.sh
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testClosingAndReopeningSettingsTracksMeshVisibility]' passed (0.537 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testDaemonLogCreationPermissionsRotationAndSymlinkProtection]' passed (0.009 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testMainMenuShortcutsAndSmartWorkspaceRouting]' passed (0.213 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' started.
+	4   SSHMonApp                           0x00000001008f038c $s9SSHMonApp0B5ModelC31handleHostNotificationSelectionyy10Foundation4UUIDVF + 1324
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testNotificationUserInfoParsesUUIDAndAppModelBringsTargetHostFront]' passed (0.434 seconds).
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' started.
+Test Case '-[SSHMonAppTests.MacOSOptimizationRegressionTests testWorkspaceColumnWidthsAndMonitorCollapsePersistAcrossTabSwitchesAndUserDefaultsReload]' passed (1.108 seconds).
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.302 (2.304) seconds
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.302 (2.304) seconds
+	 Executed 5 tests, with 0 failures (0 unexpected) in 2.302 (2.304) seconds
+** TEST SUCCEEDED **

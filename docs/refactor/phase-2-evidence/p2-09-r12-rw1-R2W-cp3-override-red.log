@@ -1,0 +1,51 @@
+Another instance of SwiftPM (PID: 20825) is already running using '/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/.build', waiting until that process has finished execution...Building for debugging...
+[Computing dependencies]
+[1 / 1]
+Build complete! (0.63秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:19:50.966.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:19:50.967.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:19:50.967.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:19:50.967.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:19:51.032.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:19:51.033.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:19:51.033.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:19:51.033.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:19:51.099.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:19:51.100.
+Test Suite 'P209Rework1MacTests' started at 2026-12-16 08:19:51.100.
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback]' started.
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/P209Rework1MacTests.swift:25: error: -[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback] : XCTAssertEqual failed: ("1") is not equal to ("3")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/P209Rework1MacTests.swift:32: error: -[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback] : XCTAssertEqual failed: ("[SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.authenticate, SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.borrow, SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.borrow]") is not equal to ("[SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.authenticate, SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.authenticate, SSHMonCore.AirTTYFakeAuthorizationRecord.Mode.authenticate]")
+/Users/y/data/ios/sshmon-wt/p2-09/Packages/SSHMonKit/Tests/SSHMonSSHMacTests/P209Rework1MacTests.swift:33: error: -[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback] : XCTAssertEqual failed: ("["agent", "agent", "agent"]") is not equal to ("["agent", "password", "password"]")
+Test Case '-[SSHMonSSHMacTests.P209Rework1MacTests testCP3OverridesNeverBorrowSavedOrFallback]' failed (0.266 seconds).
+Test Suite 'P209Rework1MacTests' failed at 2026-12-16 08:19:51.366.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.266 (0.266) seconds
+Test Suite 'SSHMonSSHMacTests.xctest' failed at 2026-12-16 08:19:51.366.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.266 (0.266) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 08:19:51.366.
+	 Executed 1 test, with 3 failures (0 unexpected) in 0.266 (0.267) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:19:51.438.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:19:51.439.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:19:51.439.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:19:51.439.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:19:51.511.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:19:51.512.
+Test Suite 'AirTTYCheckpoint3Tests' started at 2026-12-16 08:19:51.512.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testHostSSHAndFullChain]' passed (0.002 seconds).
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' started.
+Test Case '-[SSHMonCoreTests.AirTTYCheckpoint3Tests testMissingCapabilityBeforeMaterial]' passed (0.002 seconds).
+Test Suite 'AirTTYCheckpoint3Tests' passed at 2026-12-16 08:19:51.516.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-16 08:19:51.516.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.004) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:19:51.516.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 0.004 (0.005) seconds
+Note: Some test targets reported failures:
+  - SSHMonSSHMacTests (XCTest)

@@ -1,0 +1,7 @@
+=== RUN   TestP209RW1CP3ProbeNeverReadsDeclaredSecretsNamedPub
+    p2_09_rw1_cp3_route_test.go:46: public probe opened a declared private key or certificate
+    p2_09_rw1_cp3_route_test.go:46: public probe opened a declared private key or certificate
+--- FAIL: TestP209RW1CP3ProbeNeverReadsDeclaredSecretsNamedPub (0.00s)
+FAIL
+FAIL	sshmon/mesh/conn	0.711s
+FAIL

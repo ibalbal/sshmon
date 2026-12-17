@@ -1,0 +1,42 @@
+Building for debugging...
+[Computing dependencies]
+[1 / 1]
+[2 / 8] SSHMonCoreTests-product
+[4 / 10] SSHMonCoreTests-product
+[10 / 12] SSHMonCoreTests-product
+Build complete! (2.53秒)
+Test Suite 'Selected tests' started at 2026-12-16 08:50:49.211.
+Test Suite 'SSHMonTestSupportTests.xctest' started at 2026-12-16 08:50:49.212.
+Test Suite 'SSHMonTestSupportTests.xctest' passed at 2026-12-16 08:50:49.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:49.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:49.271.
+Test Suite 'SSHMonSharedTests.xctest' started at 2026-12-16 08:50:49.272.
+Test Suite 'SSHMonSharedTests.xctest' passed at 2026-12-16 08:50:49.272.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:49.272.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:49.332.
+Test Suite 'SSHMonSSHMacTests.xctest' started at 2026-12-16 08:50:49.332.
+Test Suite 'SSHMonSSHMacTests.xctest' passed at 2026-12-16 08:50:49.332.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:49.333.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:49.391.
+Test Suite 'SSHMonPersistenceTests.xctest' started at 2026-12-16 08:50:49.392.
+Test Suite 'SSHMonPersistenceTests.xctest' passed at 2026-12-16 08:50:49.392.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:49.392.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+Test Suite 'Selected tests' started at 2026-12-16 08:50:49.438.
+Test Suite 'SSHMonCoreTests.xctest' started at 2026-12-16 08:50:49.439.
+Test Suite 'P209SFTPReadinessTests' started at 2026-12-16 08:50:49.439.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testTerminalBefore101CannotBeOverwrittenByLaterConnectedState]' started.
+Test Case '-[SSHMonCoreTests.P209SFTPReadinessTests testTerminalBefore101CannotBeOverwrittenByLaterConnectedState]' passed (0.006 seconds).
+Test Suite 'P209SFTPReadinessTests' passed at 2026-12-16 08:50:49.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'SSHMonCoreTests.xctest' passed at 2026-12-16 08:50:49.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.006 (0.006) seconds
+Test Suite 'Selected tests' passed at 2026-12-16 08:50:49.445.
+	 Executed 1 test, with 0 failures (0 unexpected) in 0.006 (0.007) seconds

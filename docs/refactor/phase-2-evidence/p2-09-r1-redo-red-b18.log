@@ -1,0 +1,26 @@
+$ go test -count=1 -v -run TestP209R1TransitPrefix ./sshcore/   (RED: adapter without transit authorization, B.18-1)
+=== RUN   TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant
+    p2_09_r1_redo_transit_test.go:93: bastion OTP prompts for two targets of one instance = 2, want 1
+    p2_09_r1_redo_transit_test.go:96: bastion connections = 2, want 1 (transit borrowed)
+    p2_09_r1_redo_transit_test.go:110: OTP prompts after another instance = 3, want 2
+--- FAIL: TestP209R1TransitPrefixBorrowedOnlyForSameInstanceGrant (0.01s)
+FAIL
+FAIL	sshmon/mesh/sshcore	0.364s
+FAIL
+exit=1
+$ go test -count=1 -v -run 'TestP209R1(SameInstanceBorrowsBastion|OfferOnPeerRoute|ConfigVersionMismatch)' ./connsvc/   (RED, B.18)
+=== RUN   TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets
+    p2_09_r1_redo_b18_test.go:67: bastion authentications for two targets of one instance = 2, want 1
+    p2_09_r1_redo_b18_test.go:77: bastion authentications after another instance = 3, want 2
+--- FAIL: TestP209R1SameInstanceBorrowsBastionTransitAcrossTargets (0.05s)
+=== RUN   TestP209R1OfferOnPeerRouteIsVoidedNotRejected
+    p2_09_r1_redo_b18_test.go:96: offloaded monitor with an Offer: HTTP 400 {"code":"invalidRequest","message":"authentication proofs and configVersion are only allowed on new SSH requests","retryable":false,"stage":"channel","reason":"authGrantInvalid"}
+        , want 200
+--- FAIL: TestP209R1OfferOnPeerRouteIsVoidedNotRejected (0.01s)
+=== RUN   TestP209R1ConfigVersionMismatchBorrowIsAuthRequired
+    p2_09_r1_redo_b18_test.go:133: configVersion mismatch: HTTP 403 policyDenied: authentication grant does not authorize this request, want authRequired
+--- FAIL: TestP209R1ConfigVersionMismatchBorrowIsAuthRequired (0.04s)
+FAIL
+FAIL	sshmon/mesh/connsvc	0.786s
+FAIL
+exit=1
