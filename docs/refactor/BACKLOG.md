@@ -102,7 +102,7 @@
 
 ### P2-09 pull 方案 · 威胁模型升级（收尾时与用户讨论，2026-12-16）
 - 现行（用户裁定）：同用户恶意本机进程不在防护范围，与 OpenSSH（ssh-agent / ControlMaster / `~/.ssh`）一致；保证 App 只为自己发起或参与的业务供材、连接复用限同账号域+复用域、入站 peer 永不取材与借用。见 `cards/P2-09-redesign-pull.md` §9。
-- 待讨论升级：netd 控制面校验调用方身份（macOS 代码签名 / audit token、iOS 进程内无需），CLI 共享连接的显式授权方式；P2-09 收尾时由 Claude 主动提出。
+- **2026-12-17 用户裁定：暂不升级，后面再升级**（出现多第三方工具共用 netd 等真实场景时再开卡）。待升级内容：netd 控制面校验调用方身份（macOS 代码签名 / audit token、iOS 进程内无需），CLI 共享连接的显式授权方式；P2-09 收尾时由 Claude 主动提出。
 
 ### SwiftTerm 间歇性 SIGTRAP：testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle（2026-12-17 登记）
 - `SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests/testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle` 在全量门禁中两次 xctest 以 signal 5（SIGTRAP）退出（`p2-09` worktree `.build/test-all/20261217-204044-19188`、`20261217-211307-91272`），其余运行通过。SwiftTerm 包在 P2-09 中未改动，且不依赖 SSHMonKit。需要按 apple-design / SwiftTerm 渲染卡复现（附崩溃栈）并修正 trap 来源；在此之前门禁遇到即重跑。
