@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"testing"
+	"time"
 
 	"sshmon/mesh/conn"
 	"sshmon/mesh/sshcore"
@@ -36,16 +38,7 @@ func p209SSESchemaType(kind conn.SSEEventType) reflect.Type {
 	}
 }
 
-var (
-	p209PromptType = reflect.TypeOf(sshcore.PromptItem{})
-	p209TimeType   = reflect.TypeOf(conn.RouteInfo{}).Field(0).Type // dummy init overridden below
-)
-
-func init() {
-	if f, ok := reflect.TypeOf(conn.TicketResponse{}).FieldByName("ExpiresAt"); ok {
-		p209TimeType = f.Type
-	}
-}
+var p209PromptType = reflect.TypeOf(sshcore.PromptItem{})
 
 // scanP209SSE validates an SSE event payload against the strict recursive structural
 // JSON whitelist for kind (rejecting ANY unknown nested key) and scans all values + raw bytes
@@ -79,26 +72,27 @@ func scanP209JSONSchema(surface string, raw []byte, schemaType reflect.Type, can
 		if val == nil {
 			return
 		}
-		for rt.Kind() == reflect.Pointer {
+		// A schema mismatch must not hide material further down the wire tree.
+		// Keep walking with a nil type after reporting the first mismatch.
+		for rt != nil && rt.Kind() == reflect.Pointer {
 			rt = rt.Elem()
 		}
-		if rt == p209TimeType {
-			if s, ok := val.(string); ok {
-				hits = append(hits, scanP209StringWithBase64(surface, path, s, canaries)...)
+		if rt == reflect.TypeFor[time.Time]() {
+			if _, ok := val.(string); !ok {
+				hits = append(hits, fmt.Sprintf("%s:%s expected timestamp string", surface, path))
+				rt = nil
 			}
-			return
 		}
 		switch node := val.(type) {
 		case map[string]any:
-			switch rt.Kind() {
-			case reflect.Map:
-				valType := rt.Elem()
-				for k, v := range node {
-					hits = append(hits, scanP209StringWithBase64(surface, path+".<key>", k, canaries)...)
-					validateNode(v, valType, path+"."+k)
-				}
-			case reflect.Struct:
-				fields := structJSONFields(rt)
+			var fields map[string]reflect.Type
+			var mapValue reflect.Type
+			switch {
+			case rt == nil:
+			case rt.Kind() == reflect.Map:
+				mapValue = rt.Elem()
+			case rt.Kind() == reflect.Struct:
+				fields = structJSONFields(rt)
 				if rt == p209PromptType {
 					kindStr, _ := node["kind"].(string)
 					if kindStr == sshcore.PromptExternalSign {
@@ -107,27 +101,30 @@ func scanP209JSONSchema(surface string, raw []byte, schemaType reflect.Type, can
 						delete(fields, "signRequest")
 					}
 				}
-				for k, v := range node {
-					lower := strings.ToLower(k)
-					if p209ForbiddenJSONKeys[lower] {
-						hits = append(hits, fmt.Sprintf("%s:%s forbidden key %q", surface, path, k))
-					}
-					ft, allowed := fields[k]
-					if !allowed {
-						hits = append(hits, fmt.Sprintf("%s:%s unexpected key %q (not in %s)", surface, path, k, rt.Name()))
-						continue
-					}
-					validateNode(v, ft, path+"."+k)
-				}
 			default:
 				hits = append(hits, fmt.Sprintf("%s:%s unexpected JSON object for %s", surface, path, rt.String()))
 			}
-		case []any:
-			if rt.Kind() != reflect.Slice && rt.Kind() != reflect.Array {
-				hits = append(hits, fmt.Sprintf("%s:%s unexpected JSON array for %s", surface, path, rt.String()))
-				return
+			for k, v := range node {
+				hits = append(hits, scanP209StringWithBase64(surface, path+".<key>", k, canaries)...)
+				if p209ForbiddenJSONKeys[strings.ToLower(k)] {
+					hits = append(hits, fmt.Sprintf("%s:%s forbidden key %q", surface, path, k))
+				}
+				ft := mapValue
+				if fields != nil {
+					ft = fields[k]
+					if ft == nil {
+						hits = append(hits, fmt.Sprintf("%s:%s unexpected key %q (not in %s)", surface, path, k, rt.Name()))
+					}
+				}
+				validateNode(v, ft, path+"."+k)
 			}
-			elemType := rt.Elem()
+		case []any:
+			var elemType reflect.Type
+			if rt != nil && (rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array) {
+				elemType = rt.Elem()
+			} else if rt != nil {
+				hits = append(hits, fmt.Sprintf("%s:%s unexpected JSON array for %s", surface, path, rt.String()))
+			}
 			for i, elem := range node {
 				validateNode(elem, elemType, fmt.Sprintf("%s[%d]", path, i))
 			}
@@ -172,4 +169,52 @@ func structJSONFields(rt reflect.Type) map[string]reflect.Type {
 	}
 	collect(rt)
 	return out
+}
+
+type p209CustomPayload struct{ material []byte }
+
+func (p p209CustomPayload) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string][][]byte{"extra": {p.material}})
+}
+
+func TestP209SchemaNestedCanary(t *testing.T) {
+	const token = "nested-wire-canary"
+	canaries := []p209Canary{{label: "probe", tokens: []string{token}}}
+	type envelope struct {
+		At     time.Time
+		Rows   []map[string][]byte
+		Custom *p209CustomPayload `json:",omitempty"`
+	}
+	schema := reflect.TypeFor[envelope]()
+	marshal := func(v any) []byte {
+		t.Helper()
+		data, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if hits := scanP209JSONSchema("clean", marshal(envelope{}), schema, canaries); len(hits) != 0 {
+		t.Fatal(hits)
+	}
+	for _, tc := range []struct {
+		name string
+		wire any
+		path string
+	}{
+		{"nested", envelope{Rows: []map[string][]byte{{"data": []byte(token)}}}, "$.Rows[0].data"},
+		{"timestamp", map[string]any{"At": []map[string][]byte{{"secret": []byte(token)}}}, "$.At[0].secret"},
+		{"custom", envelope{Custom: &p209CustomPayload{[]byte(token)}}, "$.Custom.extra[0]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := marshal(tc.wire)
+			if bytes.Contains(raw, []byte(token)) {
+				t.Fatal("fixture must require decoding")
+			}
+			hits := scanP209JSONSchema(tc.name, raw, schema, canaries)
+			if !strings.Contains(strings.Join(hits, "\n"), tc.path+"(b64) leaked probe") {
+				t.Fatalf("missing nested canary at %s, findings %v", tc.path, hits)
+			}
+		})
+	}
 }

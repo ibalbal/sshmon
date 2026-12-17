@@ -121,8 +121,10 @@ func (s *Service) identityContext(account accountBinding, target conn.Connection
 // sshBusiness holds declarations and the identity established by the first
 // dial. A disconnected transport can be replaced only by Pool.Recover.
 type sshBusiness struct {
-	owner           *sshcore.BusinessOwner
-	pool            *sshcore.Pool
+	owner *sshcore.BusinessOwner
+	pool  *sshcore.Pool
+	// Public declaration for initial authentication and Pool.Recover.
+	// Credentials are pulled per attempt and never stored in this request.
 	req             sshcore.ConnectionRequest
 	identity        sshcore.IdentityContext
 	provider        conn.ProviderKey

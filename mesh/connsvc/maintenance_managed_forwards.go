@@ -36,9 +36,9 @@ func (f managedForward) stop(ctx context.Context) error {
 }
 
 type managedForwardSet struct {
-	master   *openssh.Master
-	identity string
-	rules    map[string]managedForward
+	master         *openssh.Master
+	declarationKey string
+	rules          map[string]managedForward
 }
 
 func listManagedForwards(state *forwardServerState) []sshcore.PortForwardStatus {
@@ -69,18 +69,18 @@ func (set *managedForwardSet) end(ctx context.Context, drain bool) error {
 }
 
 func syncManagedForwards(
-	ctx context.Context, state *forwardServerState, identity string, rules []sshcore.PortForwardRule,
+	ctx context.Context, state *forwardServerState, declarationKey string, rules []sshcore.PortForwardRule,
 	start func(context.Context, sshcore.PortForwardRule) (runningForward, error),
 ) ([]sshcore.PortForwardStatus, error) {
 	set := state.managed
-	if set != nil && set.identity != identity {
+	if set != nil && set.declarationKey != declarationKey {
 		if err := set.end(context.WithoutCancel(ctx), true); err != nil {
 			return nil, err
 		}
 		set = nil
 	}
 	if set == nil {
-		set = &managedForwardSet{identity: identity, rules: make(map[string]managedForward)}
+		set = &managedForwardSet{declarationKey: declarationKey, rules: make(map[string]managedForward)}
 		state.managed, state.close = set, set.end
 	}
 
@@ -152,12 +152,12 @@ func (st *forwardServerState) releaseManaged(drain bool) {
 func (s *Service) openSSHForwardRoute(_ string, plan conn.RoutePlan, business *sshBusiness) forwardRoute {
 	return forwardRoute{
 		sync: func(ctx context.Context, sid string, interactive bool, state *forwardServerState, rules []sshcore.PortForwardRule) ([]sshcore.PortForwardStatus, error) {
-			identity, err := s.openSSHForwardIdentity(plan)
+			declarationKey, err := s.openSSHForwardDeclarationKey(plan)
 			if err != nil {
 				return nil, err
 			}
 			if state.business != nil && (state.business.owner.Context().Err() != nil ||
-				state.business.owner.Key() != business.owner.Key() || state.managed.identity != identity) {
+				state.business.owner.Key() != business.owner.Key() || state.managed.declarationKey != declarationKey) {
 				if err := state.managed.end(context.WithoutCancel(ctx), true); err != nil {
 					return nil, err
 				}
@@ -169,7 +169,7 @@ func (s *Service) openSSHForwardRoute(_ string, plan conn.RoutePlan, business *s
 			}
 			var master *openssh.Master
 			var acquireErr error
-			statuses, err := syncManagedForwards(ctx, state, identity, rules,
+			statuses, err := syncManagedForwards(ctx, state, declarationKey, rules,
 				func(ctx context.Context, rule sshcore.PortForwardRule) (runningForward, error) {
 					if master == nil && acquireErr == nil {
 						master, acquireErr = s.openSSHForwardMaster(ctx, sid, plan, business, interactive)

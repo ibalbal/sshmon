@@ -156,7 +156,7 @@ func TestControlPathSeparatesIdentityFiles(t *testing.T) {
 	first := prepare("/tmp/first.key")
 	second := prepare("/tmp/second.key")
 	repeated := prepare("/tmp/first.key")
-	if first.Fingerprint == second.Fingerprint || first.Fingerprint != repeated.Fingerprint || first.ControlSocket == repeated.ControlSocket {
+	if first.DeclarationKey == second.DeclarationKey || first.DeclarationKey != repeated.DeclarationKey || first.ControlSocket == repeated.ControlSocket {
 		t.Fatalf("control sockets: first %q, second %q, repeated %q",
 			first.ControlSocket, second.ControlSocket, repeated.ControlSocket)
 	}

@@ -94,11 +94,11 @@ func (s *Service) deployOpenSSH(ctx context.Context, sid string, plan conn.Route
 	return conn.DeployKeyResponse{DeployKeyResult: result}, err
 }
 
-func (s *Service) openSSHForwardIdentity(plan conn.RoutePlan) (string, error) {
+func (s *Service) openSSHForwardDeclarationKey(plan conn.RoutePlan) (string, error) {
 	if err := s.openSSHAvailable(""); err != nil {
 		return "", err
 	}
-	return openssh.ForwardIdentity(plan.Target, plan.OpenSSHJumpAliases())
+	return openssh.ForwardDeclarationKey(plan.Target, plan.OpenSSHJumpAliases())
 }
 
 func (s *Service) openSSHForwardMaster(ctx context.Context, sid string, plan conn.RoutePlan, business *sshBusiness, interactive bool) (*openssh.Master, error) {
@@ -134,7 +134,7 @@ func (s *Service) runOpenSSHMaintenance(ctx context.Context, sid string, plan co
 	}
 	grant.watchAuth(inv.Master, proc.FinishAuthPhase)
 	defer proc.Close()
-	remote := &recordedOpenSSHProcess{Process: proc, service: s, grant: grant, fingerprint: inv.Fingerprint}
+	remote := &recordedOpenSSHProcess{Process: proc, service: s, grant: grant, declarationKey: inv.DeclarationKey}
 	return s.finishOpenSSHMaintenance(ctx, entry, grant, result, connectStart, remote, collectOpenSSHMaintenance(remote, input))
 }
 

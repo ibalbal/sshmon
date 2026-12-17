@@ -23,11 +23,11 @@ type session struct {
 	requestID     string
 	pendingTicket string
 	business      *sshBusiness
-	// opensshMaster names the OpenSSH ControlMaster of this session (R3 migrates).
-	opensshMaster string
-	close         func(admin bool)
-	ssh           *sshcore.PooledClient
-	hosted        *sshCorePTY
+	// openSSHDeclarationKey selects a reusable master within this session’s scope.
+	openSSHDeclarationKey string
+	close                 func(admin bool)
+	ssh                   *sshcore.PooledClient
+	hosted                *sshCorePTY
 }
 
 func (s *Service) sessionSSH(id string) (*session, *sshcore.PooledClient) {

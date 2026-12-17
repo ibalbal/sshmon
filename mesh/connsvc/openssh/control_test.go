@@ -67,7 +67,7 @@ func TestControlPathSharesStreamModesAndSeparatesRevisions(t *testing.T) {
 		},
 		Mode: PTY,
 	}
-	first, firstFP, err := masterKey(opts)
+	first, firstKey, err := masterKey(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestControlPathSharesStreamModesAndSeparatesRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if firstFP != want {
+	if firstKey != want {
 		t.Fatal("the control path does not use the shared declared-identity master key")
 	}
 	for _, mode := range []Mode{SFTP, Script, Command} {
@@ -86,10 +86,10 @@ func TestControlPathSharesStreamModesAndSeparatesRevisions(t *testing.T) {
 			t.Fatalf("mode %v uses a distinct ControlPath: %v", mode, err)
 		}
 	}
-	// Credential-free reuse by saved Fingerprint resolves the exact same ControlPath.
-	reuseOpts := Options{Target: opts.Target, Fingerprint: firstFP, Mode: Script}
+	// Credential-free reuse by saved DeclarationKey resolves the exact same ControlPath.
+	reuseOpts := Options{Target: opts.Target, DeclarationKey: firstKey, Mode: Script}
 	if got, _, err := masterKey(reuseOpts); err != nil || got != first {
-		t.Fatalf("fingerprint reuse ControlPath = %q, %v; want %q", got, err, first)
+		t.Fatalf("declaration key reuse ControlPath = %q, %v; want %q", got, err, first)
 	}
 	// B.11 / user ruling (ServerID isolation): the stable ServerID is part of the
 	// identity, so a separate host record never shares a ControlMaster.
@@ -149,7 +149,7 @@ func TestExplicitBorrowCannotRestartMissingMaster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts.Fingerprint = initial.Fingerprint
+	opts.DeclarationKey = initial.DeclarationKey
 	initial.Cleanup()
 	next, err := m.Prepare(t.Context(), opts)
 	if err == nil {

@@ -8,27 +8,27 @@ import (
 )
 
 func masterKey(opts Options) (string, string, error) {
-	fp := strings.TrimSpace(opts.Fingerprint)
-	if fp == "" {
+	declarationKey := strings.TrimSpace(opts.DeclarationKey)
+	if declarationKey == "" {
 		var err error
-		fp, err = masterFingerprint(opts.Target, opts.JumpAliases)
+		declarationKey, err = masterDeclarationKey(opts.Target, opts.JumpAliases)
 		if err != nil {
 			return "", "", err
 		}
 	}
-	if !isHex(fp, 64) {
+	if !isHex(declarationKey, 64) {
 		return "", "", conn.ErrInvalidTarget
 	}
-	return opts.ScopeKey + ":" + fp, fp, nil
+	return opts.ScopeKey + ":" + declarationKey, declarationKey, nil
 }
 
-// ForwardIdentity identifies the public declaration, independent of the
+// ForwardDeclarationKey identifies the public declaration, independent of the
 // current master generation and any authentication material.
-func ForwardIdentity(target conn.ConnectionTarget, jumpAliases []string) (string, error) {
-	return masterFingerprint(resolveIdentityAgents(target), jumpAliases)
+func ForwardDeclarationKey(target conn.ConnectionTarget, jumpAliases []string) (string, error) {
+	return masterDeclarationKey(resolveIdentityAgents(target), jumpAliases)
 }
 
-func masterFingerprint(target conn.ConnectionTarget, jumpAliases []string) (string, error) {
+func masterDeclarationKey(target conn.ConnectionTarget, jumpAliases []string) (string, error) {
 	step := conn.RouteStep{PeerService: target.PeerService}
 	plan := conn.RoutePlan{Target: target}
 	req := conn.BuildConnectionRequest(plan, step)

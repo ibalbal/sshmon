@@ -48,13 +48,13 @@ type Options struct {
 	Scope    context.Context
 	ScopeKey string
 	// Identity pulls inline keys only after winning the startup slot.
-	Identity    func(index int) (conn.EndpointCredentials, error)
-	Fingerprint string
-	Helper      HelperEnv
-	Mode        Mode
-	Command     string
-	Trust       *conn.FileTrustStore
-	JumpAliases []string
+	Identity       func(index int) (conn.EndpointCredentials, error)
+	DeclarationKey string
+	Helper         HelperEnv
+	Mode           Mode
+	Command        string
+	Trust          *conn.FileTrustStore
+	JumpAliases    []string
 }
 
 type Invocation struct {
@@ -63,7 +63,7 @@ type Invocation struct {
 	Args               []string
 	Env                map[string]string
 	ControlSocket      string
-	Fingerprint        string
+	DeclarationKey     string
 	Master             *Master
 	Reused             bool
 	passwordRequired   bool
@@ -92,7 +92,7 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 	if opts.Scope == nil || opts.ScopeKey == "" {
 		return Invocation{}, sshcore.ErrScopeInvalidated
 	}
-	key, fp, err := masterKey(opts)
+	key, declarationKey, err := masterKey(opts)
 	if err != nil {
 		return Invocation{}, err
 	}
@@ -116,15 +116,15 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 		}
 		return Invocation{
 			Executable: m.executable, Args: args, Env: opts.Helper.env(),
-			ControlSocket: socket, Fingerprint: fp, Master: master, Reused: true,
+			ControlSocket: socket, DeclarationKey: declarationKey, Master: master, Reused: true,
 			CleanupAuth: func() {}, CleanupAuthErr: func() error { return nil },
 			TempFilesRemaining: func() []string { return nil },
 			Cleanup:            release,
 		}, nil
 	}
-	// A saved fingerprint is a request to borrow a specific
+	// A saved declaration key is a request to borrow a specific
 	// transport. Never start a fresh authentication on a miss.
-	if opts.Fingerprint != "" {
+	if opts.DeclarationKey != "" {
 		return Invocation{}, sshcore.ErrNotConnected
 	}
 	stage, err := os.MkdirTemp(m.dir, "stage-")
@@ -178,7 +178,7 @@ func (m *MasterManager) Prepare(ctx context.Context, opts Options) (_ Invocation
 	releaseOnce := sync.OnceFunc(release)
 	return Invocation{
 		Executable: m.executable, Args: args, Env: opts.Helper.env(),
-		ControlSocket: socket, Fingerprint: fp, Master: master,
+		ControlSocket: socket, DeclarationKey: declarationKey, Master: master,
 		passwordRequired:   strings.EqualFold(strings.TrimSpace(opts.Target.AuthMethod), "password"),
 		jumpStderr:         jumpStderr,
 		TempIdentityFiles:  append([]string(nil), tempFiles...),
