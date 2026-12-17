@@ -38,11 +38,11 @@
   {
     "name": "major",
     "local": {
-      "protocolVersion": "1.0",
-      "minProtocolVersion": "1.0"
+      "protocolVersion": "2.0",
+      "minProtocolVersion": "2.0"
     },
     "remote": {
-      "protocolVersion": "2.0",
+      "protocolVersion": "1.0",
       "minProtocolVersion": "1.0"
     },
     "result": "upgrade_required"

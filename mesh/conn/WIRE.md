@@ -13,10 +13,10 @@
 
 [冻结契约 A](../../docs/refactor/cards/P2-11-interface.md) 适用于 netd 令牌校验后的全部控制路由和 cbridge 的 connsvc。OpenSSH 内部 askpass、dial 只用专属 helper 令牌。进程内 meshControl 不访问 conn 路由，免握手。
 
-- 首次业务请求前先发 `GET /v1/conn/hello`，并发调用共享一次协商。每个请求（包括 hello、JSON、SSE、101）都带 `AirTTY-Protocol: 1.0`。可选 `AirTTY-Client: <kind>/<build>` 仅用于诊断。kind 为 macos、ios、cli 或 netd。
+- 首次业务请求前先发 `GET /v1/conn/hello`，并发调用共享一次协商。每个请求（包括 hello、JSON、SSE、101）都带 `AirTTY-Protocol: 2.0`。hello 通过 `AirTTY-Client: <kind>/<build>` 声明客户端类型，与请求端 `AirTTY-Instance` 在当前 epoch 内绑定。`app`（含 `macos`、`ios`）同账号共享复用域，`cli` 逐实例隔离。hello 必须声明客户端类型，缺失返回 `invalidRequest`。provider 登记不改变复用域。
 - 每个响应带 `AirTTY-Instance`，与 SSE 的 `AirTTY-Event-Epoch` 和 hello 的 `instanceId` 一致。任一实例变化立即撤销原能力，重新协商。socket 不可用由已有 SSE 恢复机制处理。
-- hello 的 `protocol` 是 ProtocolHandshake。控制面当前和最低版本均为 1.0，独立于 Agent 事件版本。双方各自满足对方最低版本且主版本相同才能继续，次版本不同为 degraded，仍须满足所有必需能力。缺头要求升级 app，格式不符合 major.minor[.patch] 返回 400 invalidRequest（reason 为 malformedProtocolHeader）。服务端用自身最低版本和请求头组成远端握手，不兼容时来访版本较低要求升级 app，否则升级 localNetd。客户端遇到 hello 404 或握手不兼容要求升级 localNetd。
-- 下表为 1.0 必需能力，缺任一项返回 upgradeRequired。已声明却缺必填字段、未声明却带相关字段均为协议错误，禁止根据字段推断版本或回退偏移。新增能力须先登记，当前无可选能力。
+- hello 的 `protocol` 是 ProtocolHandshake。控制面当前和最低版本均为 2.0，独立于 Agent 事件版本。双方各自满足对方最低版本且主版本相同才能继续，次版本不同为 degraded，仍须满足所有必需能力。缺头要求升级 app，格式不符合 major.minor[.patch] 返回 400 invalidRequest（reason 为 malformedProtocolHeader）。服务端用自身最低版本和请求头组成远端握手，不兼容时来访版本较低要求升级 app，否则升级 localNetd。客户端遇到 hello 404 或握手不兼容要求升级 localNetd。
+- 下表为 2.0 必需能力，缺任一项返回 upgradeRequired。已声明却缺必填字段、未声明却带相关字段均为协议错误，禁止根据字段推断版本或回退偏移。新增能力须先登记，当前无可选能力。
 
 | 能力 | 要求 |
 | --- | --- |
@@ -30,14 +30,16 @@
 | `pty.outputGeneration` | 输出游标带内发 `outputGeneration`（含显式 0 `atOffset`），客户端换代确认发 `ackShellGeneration` |
 | `pty.resumeIntent` | `pty.resume` 必带 `attachIntent`（`observe`\|`auto`）与可选 `controlLease`，控制方获签发不透明 `controlLease`；`auto` 且租约有效才恢复 controller |
 | `pty.closeRequest` | `PTYFrameClose` 携带 `{"requestID":"<1..64B>"}`，拒绝走专用控制帧 `closeDenied`，宿主同意关闭时先发 `PTYFrameExit` 再关闭附着流 |
+| `conn.credentialSplit` | 业务请求只携带目标和认证声明，禁止提交材料 |
+| `conn.credentialProvider` | 必需。按 §12 经指定实例的事件流拉取材料并确认成功候选 |
 
 ### 1.2 对端握手
 
 在同一条已认证的 QUIC 连接上先发送 `PEER_HELLO`。按 PTY 控制权限校验身份和授权后，先返回 `{"ok":true}`，再发送一行与本机 hello 同结构的 JSON（第二行见 `p2-11/peer.hello.response.json`）。握手本身没有会话副作用。旧对端明确回复 unsupported stream kind 时，客户端要求升级 peerNetd。显式授权拒绝保持 policyDenied。
 
-- `PEER_HELLO`、`PEER_PTY` 和 `PEER_PTY_CTRL` 的 StreamOpenRequest 必带 `controlProtocol` 字符串。缺失或版本不兼容在创建、附着、接管或控制会话之前拒绝，StreamOpenResponse 包含 `errorCode=upgradeRequired` 和 `upgrade`。target 按请求方视角选择 localNetd 或 peerNetd。
+- `PEER_HELLO`、`PEER_PTY` 和 `PEER_PTY_CTRL` 的 StreamOpenRequest 必带 `controlProtocol` 字符串，原生对端版本仍为 1.0，不依赖本机供材能力。缺失或版本不兼容在创建、附着、接管或控制会话之前拒绝，StreamOpenResponse 包含 `errorCode=upgradeRequired` 和 `upgrade`。target 按请求方视角选择 localNetd 或 peerNetd。
 - 按 nodeID 与 instanceId 保存能力，仅在原连接有效。每次打开（含流内重附着）验证连接归属。PTY 要求 `pty.hosted`、`pty.shellGeneration`、`pty.inputDropped`、`pty.replayFrom`、`pty.replayUntil`、`pty.outputGeneration`、`pty.resumeIntent`、`pty.closeRequest` 八项能力，控制要求 `pty.sessions`。缺失即停止，错误传给调用方，stage 为 peer。
-- `p2-11/` 共 10 份 golden，涵盖本机、对端、错误以及 Go 和 Swift 共用的版本矩阵。
+- `p2-11/` 共 10 份 golden，涵盖本机、对端、错误以及 Go 和 Swift 共用的版本矩阵。矩阵的 `major` 行覆盖本机 2.0 拒绝旧客户端 1.0。版本不兼容或 hello 缺少必需能力（见 `p2-09/hello.response.providerMissing.json`）时，先返回 `upgradeRequired`，不取材、不发提示、不执行业务操作。
 
 ---
 
@@ -47,11 +49,11 @@ P1 基线共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `
 
 | # | 方法与路径 | Path / Query 参数 | 请求体 → 响应体 | 成功码 | 典型错误码 | Golden 文件 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `POST /v1/conn/plan` | — | `Target` → `RoutePlan` | `200` | `400` / `405` | `plan.request.json`, `plan.response.json` |
-| 2 | `POST /v1/conn/ticket` | — | `TicketRequest`（`kind`: `pty\|exec\|monitor\|sftp`）→ `TicketResponse` | `200` | `400` / `405` | `ticket.{pty,exec,monitor,sftp}.request.json`, `ticket.response.json` |
+| 1 | `POST /v1/conn/plan` | — | `ConnectionTarget` → `RoutePlan` | `200` | `400` / `405` | `plan.request.json`, `plan.response.json` |
+| 2 | `POST /v1/conn/ticket` | — | `TicketRequest`（`kind`: `pty\|exec\|monitor\|sftp`）→ `TicketResponse` | `200` | `400` / `403` / `405` | `ticket.{pty,exec,monitor,sftp}.request.json`, `ticket.response.json` |
 | 3 | `GET /v1/conn/stream/{kind}` | path: `kind`；query: `ticket` | 无请求体 → 升级双向流 | `101` | `400` / `405` / `502` | `stream.request.json`, `stream.{exec,pty,monitor}.route.json` |
-| 4 | `GET /v1/conn/events` | header: `Last-Event-ID`（可选） | 无请求体 → SSE 事件流 | `200` | `405` | `events.request.json`, `events.{prompt,route,state}.json`、`q38/events.{snapshot,snapshotEnd}.json`、`q51/daemon-status-event.json` |
-| 5 | `POST /v1/conn/prompts/{id}` | path: `id`（权威） | `PromptRespondRequest` → 空响应体 | `204` | `400` / `405` / `409` | `prompts.request.json`, `prompts.response.json` |
+| 4 | `GET /v1/conn/events` | `provider=1` 需 `AirTTY-Instance`；header: `Last-Event-ID`（可选） | 无请求体 → SSE 事件流 | `200` | `400` / `403` / `405` | `events.request.json`, `events.{prompt,route,state}.json`、`q38/events.{snapshot,snapshotEnd}.json`、`q51/daemon-status-event.json` |
+| 5 | `POST /v1/conn/prompts/{id}` | `AirTTY-Instance`；path: `id`（权威） | `PromptRespondRequest` → 空响应体 | `204` | `400` / `403` / `404` / `405` / `409` | `prompts.request.json`, `prompts.response.json` |
 | 6a | `GET /v1/conn/trust` | — | 无请求体 → `[]TrustEntry` | `200` | `405` | `trust.get.request.json`, `trust.get.response.json` |
 | 6b | `POST /v1/conn/trust` | — | `TrustAcceptRequest` → 空响应体 | `204` | `400` / `405` / `409` | `trust.post.request.json`, `trust.post.response.json` |
 | 6c | `DELETE /v1/conn/trust` | — | `TrustResetRequest {target}` → 空响应体 | `204` | `400` / `405` / `409` | `trust.delete.request.json`, `trust.delete.response.json` |
@@ -59,11 +61,11 @@ P1 基线共 **16 组**（19 个方法 + 路径）`/v1/conn/*` 路由，对应 `
 | 8a | `GET /v1/conn/preferences` | — | 无请求体 → `Preferences` | `200` | `405` | `preferences.get.request.json`, `preferences.get.response.json` |
 | 8b | `PUT /v1/conn/preferences` | — | `Preferences` → `Preferences`（归一化后） | `200` | `400` / `405` | `preferences.put.request.json`, `preferences.put.response.json` |
 | 9 | `GET /v1/conn/forwards/status` | query: `serverId`（可选） | 无请求体 → `ForwardsStatusResponse` | `200` | `400` / `405` | `forwards.status.request.json`, `forwards.status.response.json` |
-| 10 | `POST /v1/conn/forwards/sync` | — | `ForwardsSyncRequest` → `ForwardsSyncResponse` | `200` | `400` / `405` / `502` | `forwards.sync.request.json`, `forwards.sync.response.json` |
+| 10 | `POST /v1/conn/forwards/sync` | — | `ForwardsSyncRequest` → `ForwardsSyncResponse` | `200` | `400` / `403` / `405` / `502` | `forwards.sync.request.json`, `forwards.sync.response.json` |
 | 11 | `POST /v1/conn/sessions/{sessionId}/close` | path: `sessionId` | 无请求体 → `SessionCloseResponse` | `200` | `400` / `405` | `sessions.close.request.json`, `sessions.close.response.json` |
-| 12 | `POST /v1/conn/test` | — | `TestRequest` → `TestResponse` | `200` | `400` / `405` | `test.request.json`, `test.response.json` |
+| 12 | `POST /v1/conn/test` | — | `TestRequest` → `TestResponse` | `200` | `400` / `403` / `405` | `test.request.json`, `test.response.json` |
 | 13 | `POST /v1/conn/keygen` | — | `KeygenRequest` → `sshcore.GeneratedKeyPair` | `200` | `400` / `405` | `keygen.request.json`, `keygen.response.json` |
-| 14 | `POST /v1/conn/deploy-key` | — | `DeployKeyRequest` → `sshcore.DeployKeyResult` | `200` | `400` / `405` | `deploy-key.request.json`, `deploy-key.response.json` |
+| 14 | `POST /v1/conn/deploy-key` | — | `DeployKeyRequest` → `DeployKeyResponse` | `200` | `400` / `403` / `405` | `deploy-key.request.json`, `deploy-key.response.json` |
 | 15 | `POST /v1/conn/cwd` | — | `CWDRequest` → `CWDResponse` | `200` | `400` / `405` | `cwd.request.json`, `cwd.response.json` |
 | 16 | `GET /v1/conn/agents` | — | 无请求体 → `AgentsResponse` | `200` | `405` | `agents.request.json`, `agents.response.json` |
 | 17a | `GET /v1/conn/pty-sessions` | query: `peerNodeId?` | → `{sessions:[PTYSessionInfo]}` | 200 | 403 / 502 | `p2/pty-sessions.list{,.peer}.response.json` |
@@ -87,6 +89,7 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 
 - `400 Bad Request`：JSON 语法错误、未知字段、非法 `bypassOverride`（非字符串或非 `""`/`"inherit"`/`"on"`/`"off"`）、非法枚举（如旧 `route kind="hostSSH"`、`ticket.kind="forward"`、非法 `event`、非法 `prompt reason`）、缺失/过期/已消费/kind 不匹配的 `ticket`，以及 `POST /v1/conn/prompts/{id}` 中请求体 `promptId` 非空且与路径 `{id}` 不一致（`ErrPromptIDMismatch`）。
 - `403 Forbidden`：以 HTTP JSON 返回的请求遇到对端授权拒绝（`policyDenied`）。已返回 `101` 的流在 SSE `state: failed` 的 `error` 中携带同一结构。
+- 本机认证缺少材料、当前修订变化、传输不可用分别返回 `authRequired` 和 `credentialsRequired`、`configChanged`、`transportUnavailable` 原因。作用域已作废返回 `policyDenied`，用户取消返回 `cancelled`。维护操作认证失败或取消返回结构化非 2xx。
 - `405 Method Not Allowed`：HTTP 方法不匹配。
 - `409 Conflict`：重复回答同一 `prompt`（`ErrPromptAlreadyAnswered`，与 §7 #9 一致）；`POST /v1/conn/trust` 在密钥为 `changed` 且 `replace=false` 时拒绝覆盖（`ErrTrustHostChanged`）；`DELETE /v1/conn/trust` 尝试删除只读 `source="user"`（`~/.ssh/known_hosts`）或 `hashed` 信任记录（`trustReadOnly`，§8 Q14）。
 - `412 Precondition Failed` 仅用于 `upgradeRequired`，retryable 固定为 false，stage 为 channel 或 peer。仅此错误携带 `upgrade`，包含 target（app、localNetd、peerNetd）、requiredVersion 和可选 missingCapabilities。客户端发布升级状态，不自动重试。CLI 返回退出码 5。
@@ -94,13 +97,14 @@ Q36 对端授权拒绝的可选字段为 `reason`（`notPermitted | revoked | ex
 
 ### 2.2 关键字段与迁移约束（裁定 1–7、13）
 
-- **统一请求字段，禁止旧字段回流**：`test`、`deploy-key`、`forwards/sync` 迁入 `/v1/conn/*` 后统一使用 `target`（`conn.Target`）、`sessionId` 与 `publicKey`（替代旧 `/v1/ssh/*` 的 `connection`、`promptSessionId`、`publicKeyLine`）。已删除的旧传输字段 `bypassTUN`、`peerRoute`、`poolLane`、`meshControlSocket`、`knownHostsPath` 及单跳 `jump` **不得**回流到 `Target`（跳板链统一使用外→内排序的 `jumpChain`，上限 16 跳；`Target` 新增可选 `sshConfigAlias`）。
+- **统一请求字段，禁止旧字段回流**：`test`、`deploy-key`、`forwards/sync` 迁入 `/v1/conn/*` 后统一使用 `target`（`conn.ConnectionTarget`）、`sessionId` 与 `publicKey`（替代旧 `/v1/ssh/*` 的 `connection`、`promptSessionId`、`publicKeyLine`）。已删除的旧传输字段 `bypassTUN`、`peerRoute`、`poolLane`、`meshControlSocket`、`knownHostsPath`、单跳 `jump` 及敏感凭据字段（`password`、`privateKeyPEM`、`passphrase`、`certificatePEM`、`externalKeys[].certificate`）**不得**回流到 `ConnectionTarget` / `ConnectionHop`（跳板链统一使用外→内排序的 `jumpChain`，每跳必带非空唯一 `id`，上限 16 跳；`ConnectionTarget` 含可选 `sshConfigAlias` 与无敏感 `inlineIdentity`）。
 - **6 种 `RouteKind` 与 `PeerService`**：已删除 `RouteKind = "hostSSH"`，`RouteKind` 仅描述传输路径：`local`、`direct`、`lan`、`meshDirect`、`meshRelay`、`jump`。Mesh 服务意图与结果由 `peerService`（`"hostSSH" | "subnet"`）单独承载，仅 Mesh 目标填写：`subnet` 时 `host` 为对端子网地址；`hostSSH` 时 `host` 可空，主机密钥信任别名沿用 `sshcore.HostSSHKnownHostAlias(peerNodeId)`（`mesh-host-ssh-<lower(peerNodeId)>`）。`direct` 不得设置 `peerService`。`RouteStep` 字段一律 `lowerCamelCase`：`kind`、`engine`（`omitempty`）、`via`（`omitempty`，外→内）、`bypassTUN`、`peerService`（`omitempty`）。`RouteInfo.rttMs` 为 `-1` 表示未知，禁止 `< -1`。
 - **`RouteLocal` 的 `engine` 省略**：`RouteLocal` 的 `engine` 为空字符串 `""`，序列化 JSON 时以 `omitempty` 省略（Go 解码同时兼容省略与 `""`，Swift 侧对应 `AirTTYEngine?` 为 `nil`）；且 `local` 不得设置 `bypassTUN=true`、`interface`、`via` 或 `peerService`。合法 `(kind, engine)` 组合：`local` 仅配 `""`；`sshcore` 与 `openssh` 均可配 `direct | lan | meshDirect | meshRelay | jump`（`Dialer.Dial` 仅处理 `engine="sshcore"`，遇到 `local` 或 `openssh` 返回 `ErrNotDialable`）。
-- **`BypassOverride` 优先级与归一化**：`Target.BypassOverride` → `preferences.perHost[serverId]` → `preferences.bypassTUN`（全局）。JSON 中空串 `""` 归一化为 `"inherit"`；非 JSON 字符串（`null` / 布尔 / 数字等）或非法枚举值一律返回 `400`。`Planner` 负责计算最终 `RouteStep.bypassTUN`，转换函数 `Target.ToConnectionRequest(step)` 只复制该结果。
+- **`BypassOverride` 优先级与归一化**：`ConnectionTarget.BypassOverride` → `preferences.perHost[serverId]` → `preferences.bypassTUN`（全局）。JSON 中空串 `""` 归一化为 `"inherit"`；非 JSON 字符串（`null` / 布尔 / 数字等）或非法枚举值一律返回 `400`。`Planner` 负责计算最终 `RouteStep.bypassTUN`，仅在拨号入口通过 `BuildConnectionRequest` / `BuildReconnectRequest` 组装临时 `sshcore.ConnectionRequest`。
 - **`preferences` 响应**：`GET /v1/conn/preferences` 与 `PUT /v1/conn/preferences` 均返回 `200 OK` 及归一化后的 `Preferences` JSON（`{"bypassTUN":bool,"perHost":{serverId:override}}`）。
 - **`sessions/{sessionId}/close`**：取代旧 `/v1/ssh/disconnect`，**无请求体**，`sessionId` 位于 URL 路径中，响应 `200 OK` 返回 `{"ok":bool,"closed":bool}`。
-- **`ticket` 执行参数**：请求为 `{target, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, name?, labels?, resume?{ptySessionId, resumeOffset, attachIntent, controlLease?}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
+- **自动 HOST_SSH**。按实际业务类型一次规划，使用公开身份声明和有效配置判定引擎。纯对端卸载、入站 peer 和 guest 附着均不向本机取材或借用本机连接。本机通过 Mesh 完成 SSH 握手时仍按 §12 取材。
+- **`ticket` 执行参数**：请求为 `{target, requestId?, quickConnectActionId?, interactive?, kind, pty?, exec?, monitor?}`：`pty` 含 `{cols, rows, term, name?, labels?, resume?{ptySessionId, resumeOffset, attachIntent, controlLease?}}`；`exec` 含 `{command, timeoutSeconds?}`；`monitor` 含 `{script?, basicScript?, slowScript?, detailInitiallyActive}`；`sftp` 无附加参数。响应为 `{ticket, sessionId, expiresAt, plan}`，其中 `sessionId` 由 `netd` 生成，用于关联 SSE 的 `prompt` / `route` / `state` 事件。端口转发不走 `ticket`，直接调用 `/v1/conn/forwards/{status,sync}`。
 
 ---
 
@@ -145,7 +149,7 @@ Connection: Upgrade
 | `1` | `ExecFrameStdout` | 原始字节 | 远端 stdout |
 | `2` | `ExecFrameStderr` | 原始字节 | 远端 stderr |
 | `3` | `ExecFrameExit` | UTF-8 JSON `{"exitCode"?:int,"error"?:<APIError>}` | 结束帧（超时默认 60 s，上限 600 s，超时 `exitCode=124`，§8 Q6–8） |
-| `4` | `ExecFrameRoute`（**新增**） | UTF-8 JSON `RouteInfo` | 首帧先发一次，链路切换时再发 |
+| `4` | `ExecFrameRoute`（**新增**） | UTF-8 JSON `RouteInfo` | 启动时发送，链路切换时再发 |
 
 `ExecFrameExit` 是唯一终态帧，至少包含一个字段（Q41）。远端进程退出只带 `exitCode`。超时带 `exitCode=124` 和 `error.code=timedOut`。stdout 与 stderr 累计总输出超过 `maxSSHExecOutputBytes = 262144`（256 KiB）时，服务端关闭远端会话并发送 `exitCode=1` 和 `error.code=outputLimitExceeded`。AirTTY 自身失败只带结构化 `error`，可以在首个路由帧前结束。
 
@@ -165,6 +169,7 @@ Connection: Upgrade
 ```
 
 ### 3.4 `pty` 流（双向二进制帧）
+
 
 沿用 `proto.PTYFrame*`（`mesh/proto/models.go`）：
 
@@ -202,7 +207,7 @@ Connection: Upgrade
 08 00 00 00 8f  {"type":"route","route":{"kind":"direct","engine":"sshcore","rttMs":12,"bypassTUN":true,"interface":"en0","observedAt":"2026-12-08T00:00:00Z"}}
 ```
 
-- **续连语义（`pty.resume`）**：在 `POST /v1/conn/ticket` 的 `pty.resume` 中传入 `{"ptySessionId":"<id>","resumeOffset":<uint64>,"attachIntent":"observe"|"auto","controlLease"?:"<opaque>"}`，附着既有托管持久化 PTY 并从指定字节偏移增量补发缓冲输出。`attachIntent` 必填（缺字段或非法值报协议错误），`controlLease` 仅允许在 `attachIntent=="auto"` 时出现且非空。宿主仅在 `attachIntent=="auto"` 且 `controlLease` 与当前有效控制方租约（及已鉴权调用方）匹配时恢复 `controller`，控制权移交、主动释放、撤销或会话结束立即令旧租约失效；无法确认时一律以 `observer` 附着，绝不因 controller 空缺自动升权。`observe` 始终以 `observer` 附着。见 `ticket.pty.request.json` 与 `p2/ticket.pty.resume.observe.request.json`。远端会话包装策略（`persistentSessionMode`: `none|tmux|zellij|auto` 与 `persistentSessionName`）保留在 `Target` 中。
+- **续连语义（`pty.resume`）**：在 `POST /v1/conn/ticket` 的 `pty.resume` 中传入 `{"ptySessionId":"<id>","resumeOffset":<uint64>,"attachIntent":"observe"|"auto","controlLease"?:"<opaque>"}`，附着既有托管持久化 PTY 并从指定字节偏移增量补发缓冲输出。`attachIntent` 必填（缺字段或非法值报协议错误），`controlLease` 仅允许在 `attachIntent=="auto"` 时出现且非空。宿主仅在 `attachIntent=="auto"` 且 `controlLease` 与当前有效控制方租约（及已鉴权调用方）匹配时恢复 `controller`，控制权移交、主动释放、撤销或会话结束立即令旧租约失效；无法确认时一律以 `observer` 附着，绝不因 controller 空缺自动升权。`observe` 始终以 `observer` 附着。见 `ticket.pty.request.json` 与 `p2/ticket.pty.resume.observe.request.json`。远端会话包装策略（`persistentSessionMode`: `none|tmux|zellij|auto` 与 `persistentSessionName`）保留在 `ConnectionTarget` 中。
 
 - **原生对端附着**（netd 之间的 PEER_PTY，不经 HTTP ticket 客户端）：`sessionId`、`clientInstanceId`、`attachMode` 必填；缺字段或无效字段得到 `ok=false, errorCode=invalidRequest`。仅 `create` 创建会话，`attach`、`observe`、`takeover` 只查找既有会话；查无会话得到 `errorCode=sessionNotFound`。即使偏移为 0，也要重挂并沿用 `clientInstanceId`；`controlLease` 仅允许随 `attachMode=="attach"` 携带（`create`/`observe`/`takeover` 携带为 `invalidRequest`）。已知当前角色为旁观者、角色未知或无有效 `controlLease` 时，流内重新附着与新 bridge 续接均必须显式携带 `attachMode="observe"`；宿主仅在 `attachMode=="attach"` 且 `controlLease` 有效匹配时恢复 `controller`，绝不因 controller 空缺自动升权。流内重新附着另携带可选字段 `ackedShellGeneration`（`uint64`，首次开流省略），表示该逻辑附着最近一次已由客户端确认的可写代次；仅允许在续接附着（`resumed`）且 `<= 宿主当前 shellGeneration` 时出现（否则宿主以 `errorCode=invalidRequest` / `ErrInvalidAckedShellGeneration` 拒绝），宿主据此初始化新附着的 `ackedShellGen` 而非默认取当前代次。授权拒绝另走 Q36 的 `denyReason`。协议样例见 `mesh/proto/testdata/peer-pty.attach.request.json` 与 `peer-pty.missing.response.json`。
 
@@ -214,7 +219,8 @@ Connection: Upgrade
 - **客户端 → 服务端控制行**（单行上限 64 KiB，忽略首尾空白与大小写）：
   - `detail\n`：启动慢采集脚本 `slowScript`（仅转发 `SM2\t` 前缀行）。
   - `basic\n`：停止慢采集脚本 `slowScript`。
-- **新增 `route` 消息**：单行紧凑 JSON（禁止内嵌换行），流启动时先发一次，链路切换时再发：
+- 成功流从 route 开始。只有本机可生成 route、error 控制行，远端采集器及 peer 指标不得注入保留类型。
+- **`route` 消息**：单行紧凑 JSON（禁止内嵌换行），流启动时先发一次，链路切换时再发：
 
 ```text
 SM2\t{"kind":"route","route":{"kind":"lan","engine":"sshcore","rttMs":2,"bypassTUN":false,"observedAt":"2026-12-08T00:00:00Z"}}\n
@@ -222,11 +228,13 @@ SM2\t{"kind":"route","route":{"kind":"lan","engine":"sshcore","rttMs":2,"bypassT
 
 - **终态 `error` 消息（Q41）**：异常结束前发送 `SM2\t{"kind":"error","error":<APIError>}\n`，也可以出现在首个 `route` 之前。正常 `close` 不发。JSON 样例见 `q41/monitor.error.json`。客户端未主动关闭且未收到终态时，将 EOF 视为连接错误。
 
-> **解码顺序要求**：解码器去掉 `SM2\t` 前缀后，先按 `kind` 分流 `route` 和 `error`，再校验指标帧的 `uptime`、`sequence`、`bootID` 等字段。
+> **解码顺序要求**：解码器去掉 `SM2\t` 前缀后，先按 `kind` 分流 `auth`、`route` 和 `error`，再校验指标帧的 `uptime`、`sequence`、`bootID` 等字段。
 
 ### 3.6 `sftp` 流（裸字节流）
 
 升级 `101` 后直接双向透传 SSH `sftp` 子系统原始字节流，**不加任何 5 字节帧头、文本前缀或首帧 `route`**。路由信息仅通过 `POST /v1/conn/ticket` 响应中的 `plan` 以及 `GET /v1/conn/events` SSE 的 `route` 事件获取。
+
+消费 ticket 前按 epoch 与 sessionId 登记等待。收到 SSE `connected` 才交付句柄。终态先到、完整快照缺席、epoch 变化、取消或超时均不激活。升级、事件补发与快照恢复均不重放 SFTP 操作。
 
 SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），再关闭 App fd（Q41）。客户端 EOF 后等待该会话的终态，无固定时限。SSE 重连后按游标补发或应用完整快照。快照中缺席该会话时报告连接错误。客户端主动 `close()` 立即唤醒本地读取。
 
@@ -240,18 +248,18 @@ SFTP 结束时先向 SSE 事件中心发布终态（`failed` 或 `closed`），�
 
 ```text
 id: <epoch>:<seq>
-event: snapshot|prompt|promptClosed|route|state|snapshotEnd|daemonStatus|ptySession|ptySessionRemoved
+event: snapshot|route|state|snapshotEnd|daemonStatus|ptySession|ptySessionRemoved
 data: <单行 UTF-8 JSON>
 
 ```
 
-`prompt`、`promptClosed`、`route`、`state` 的 `data` 均必带 `sessionId`：
+定向事件 `prompt`、`promptClosed`、`authResult` 省略 id 行，不改变公共游标。公共事件 `route`、`state` 必带 `sessionId`。
 
-1. **`prompt`**（`PromptEvent` = `conn.Prompt`）：
-   - `kind` ∈ `hostKeyUnknown | hostKeyChanged | password | passphrase | oneTimeCode | challenge | externalSign`（`revoked` 不发 prompt，直接以 `hostKeyRevoked` 失败）。
-   - `externalSign` 的 `promptText` 为 **base64 编码**的待签 challenge；客户端通过 `POST /v1/conn/prompts/{id}` 提交 **base64 编码**的 `secret` 签名。
-   - 默认等待超时 **120 s**（`DefaultPromptTimeout` → `ErrPromptTimedOut`）；会话关闭时其全部待答提示立即取消。
-   - 事件中心广播给所有订阅者，每订阅者缓冲 **256** 条。缓冲满时服务端断开慢订阅者，客户端用最后的游标重订阅。
+1. **`prompt`**（交互提示字段加 `flightId`、`attemptId`、`requestIds`，静默提示见 §12）：
+   - `kind` ∈ `hostKeyUnknown | hostKeyChanged | password | passphrase | oneTimeCode | challenge | externalSign | credential`（`revoked` 不发 prompt，直接以 `hostKeyRevoked` 失败）。
+   - `externalSign` 省略 `promptText`（解码时若出现 `promptText` 必须报错），改为携带结构化 `signRequest`（`{sessionIdentifier, user, service, algorithm, keyRef, fingerprint}`，6 字段均非空，`sessionIdentifier` 为 base64 编码的 SSH 会话标识），不含任何原始证书二进制字节；客户端在本地用自身持有的公钥或用户证书按 RFC 4252 §7 重建待签字节并完成硬件签名，通过 `POST /v1/conn/prompts/{id}` 提交 **base64 编码**的 `secret` 签名；Go 侧使用底层公钥对期望待签载荷做签名验签后再提交给 SSH。所有已发布 SSE 事件不可变。其他交互 `kind` 始终输出 `promptText` 且禁止携带 `signRequest`。
+   - 交互默认等待超时 **120 s**（`DefaultPromptTimeout` → `ErrPromptTimedOut`）；会话关闭时其全部待答提示立即取消。
+   - 私有提示仅投递给所选实例。每订阅者缓冲 **256** 条，缓冲满即断开慢订阅者。
    - `POST /v1/conn/prompts/{id}` 的 `reason` 仅允许 `""` 或 `"cancelled"`；重复回答返回 `409 Conflict`（`ErrPromptAlreadyAnswered`）。
 2. **`promptClosed`**（`PromptClosedEvent`）：`{"promptId":"...","sessionId":"...","reason":"answered|timedOut|cancelled"}`（§8 Q3）。
 3. **`route`**（`RouteEvent`）：`{"sessionId":"...","route":<RouteInfo>}`。链路切换时立即推送，并每 **10 s**（`RouteRTTRefreshInterval`）刷新推送一次 `rttMs`（取代已删除的 `/v1/ssh/rtt`）。
@@ -262,15 +270,15 @@ data: <单行 UTF-8 JSON>
 6. **`ptySession`** 发送完整的 `PTYSessionInfo`，以持久的 `ptySessionId` 标识本机托管会话。创建、改名、附着变化和退出时更新。已退出记录带 `exitCode`，保留 5 分钟。
 7. **`ptySessionRemoved`** 发送 `{"ptySessionId":"…"}`。显式结束、共享过期或撤销、退出记录回收后从列表和快照删除。
 
-SSHCore 在无人附着时继续重连。需要交互时内部保留 `reconnecting`，`error.code` 为 `authRequired`、`hostKeyUnknown` 或 `hostKeyChanged`，省略 `retryInSeconds`。下一条附着流按自己的 `sessionId` 重放当前状态，再通过 PromptBroker 请求确认。
+恢复须核验原身份。缺少供材实例时释放半成品，返回 `authRequired(credentialsRequired)`，不得循环拨号。
 
 PTY、exec 和 monitor 只用流内终态解释结束原因。SSE `state` 继续供会话观察者使用。SFTP 按 §3.6 从 SSE 获取终态。
 
 **补发与快照**
-- 每次 netd 启动生成随机且不透明的 `epoch`。cbridge 以进程级连接服务的生命周期为准。实时事件的 `seq` 从 1 开始单调递增。
+- 每次 netd 启动生成随机且不透明的 `epoch`。cbridge 以进程级连接服务的生命周期为准。公共实时事件的 `seq` 从 1 开始单调递增。
 - 请求的 `Last-Event-ID` 同时命中本次 `epoch` 和最近 **256** 条事件的环形缓冲时，从游标之后逐条补发，再转入实时流。首次连接、过期、无效或其他 epoch 的游标都触发快照。
-- 快照依次发送 `snapshot`、快照条目、`snapshotEnd`。条目包括全部待答 `prompt`，以及当前会话最近的 `route`、`state` 和仍在列表中的本机 `ptySession`。所有条目按事件原顺序发送。边界的 payload 均为 `{"epoch":"…"}`。`snapshot` 与快照内的条目使用 `<epoch>:0`，中途断开后用该游标重连会重取整份快照。`snapshotEnd` 的 `seq` 为快照捕获时的最新序号，无事件时为 0。完成快照后的实时事件从更高序号开始。
-- 客户端在 `snapshot` 后暂存条目，收到 `snapshotEnd` 时整体替换提示和会话状态，清除快照中缺席的条目，并采用新游标。epoch 变化时丢弃旧游标。快照未结束就断开时，丢弃这次暂存的数据；客户端可以用 `<epoch>:0` 请求完整快照。
+- 快照依次发送 `snapshot`、快照条目、`snapshotEnd`。条目包括当前会话最近的 `route`、`state` 和仍在列表中的本机 `ptySession`。所有条目按事件原顺序发送。边界的 payload 均为 `{"epoch":"…"}`。`snapshot` 与快照内的条目使用 `<epoch>:0`，中途断开后用该游标重连会重取整份快照。`snapshotEnd` 的 `seq` 为快照捕获时的最新序号，无事件时为 0。完成快照后的实时事件从更高序号开始。
+- 客户端在 `snapshot` 后暂存条目，收到 `snapshotEnd` 时整体替换公共会话状态，清除快照中缺席的条目，并采用新游标。epoch 变化时丢弃旧游标。快照未结束就断开时，丢弃这次暂存的数据；客户端可以用 `<epoch>:0` 请求完整快照。
 
 **完整 SSE 文本帧示例**（边界见 `q38/events.{snapshot,snapshotEnd}.json`，Q36 的 `failed` 见 `q36/events.state.failed.json`）
 
@@ -278,10 +286,6 @@ PTY、exec 和 monitor 只用流内终态解释结束原因。SSE `state` 继续
 id: airtty-example-epoch:0
 event: snapshot
 data: {"epoch":"airtty-example-epoch"}
-
-id: airtty-example-epoch:0
-event: prompt
-data: {"promptId":"prompt-example","sessionId":"session-example","kind":"externalSign","host":"192.0.2.10","port":22,"username":"example","keyRef":"example-hardware-key","algorithm":"ssh-ed25519","fingerprint":"SHA256:ZkAslGjFiUHdGf/WUL8rQvkib4PTvQatUV0OUQSncCA","title":"Approve hardware signing","instruction":"example-hardware-key","promptText":"ZXhhbXBsZS1jaGFsbGVuZ2U=","echo":false}
 
 id: airtty-example-epoch:0
 event: route
@@ -357,25 +361,28 @@ Q49 更新了 `trust.delete.request.json` 的 JSON 请求体。维护响应增�
 | --- | --- | --- | --- |
 | POST | `/v1/conn/sessions/{sessionId}/reconnect` | 无（`null`） | 204（`null`） |
 | POST | `/v1/conn/servers/{serverId}/evict` | 无（`null`） | `EvictResponse` |
-| POST | `/v1/conn/cwd` | `{sessionId}` | `{ok, sessionId, cwd, error}` |
+| POST | `/v1/conn/servers/{serverId}/retire` | `RetireRequest`（当前 `ConnectionTarget` 的所有字段和同层必填正整数 `publishSeq`，无材料，记录 ID 与路径一致，含目标和跳板的 `credentialRevision`） | 204（`null`） |
+| POST | `/v1/conn/cwd` | `{sessionId}`（非凭据路由；出现 `credentials` 返 `400 credentialsNotAllowed`；仅复用已活会话传输，零隐式拨号/认证） | `{ok, sessionId, cwd, error}` |
 
 - SSE 新事件 `promptClosed`：`{promptId, sessionId, reason: answered|timedOut|cancelled}`。
 - `state` 事件可带 `attempt`、`retryInSeconds`（reconnecting）与 `exitCode`（closed）。
 - `error.code` 取值见 `ErrorCode` 常量；可带 `stage`。
 - ticket、test、deploy-key、forwards/sync 可带 `interactive:false`。
 - `Engine=netd` + `PeerService=peer`：对端 netd 原生服务，Dialer 返回 `ErrNotDialable`。
-- golden 共 68 份（§7 53 份 + §8 14 份 + §9 `pty-session-control.json` 1 份）。
+- App 按记录持久化单调递增的发布序号 `publishSeq`（uint64），快照和对应的 retire 请求使用同一个序号。序号不参与认证身份或连接复用键计算。netd 按账号作用域、账号代次和记录 ID 在退役锁内比较并更新最大序号。小于或等于已见最大值的有效请求返回 204，不改变连接状态。缺少序号或值为 0 返回 `invalidRequest`。
+- 配置发布后调用 retire。netd 按当前规划和声明，在本账号代次的所有复用域中退役该记录作为目标或跳板时的旧键。已有业务继续，旧传输不再接受新借用，最后一个引用释放时立即回收。请求不触发认证。
+- golden 共 78 份，含 `servers.retire.request.json` 与 `servers.retire.response.json`。
 
 ## §9 增补（2026-12-08）
 
 - **Q21**：PTY 控制帧（type 8）在首个 `route` 帧前发送一次 `PTYSessionControlMessage`（`{"type":"session","ptySessionId"?:string,"resumed":bool,"replayFrom":uint64,"replayUntil":uint64,"shellGeneration":uint64,"control":<PTYControlState>,"accessScope"?:"owner|guest"}`，golden：`pty-session-control.json`）；`resumeOffset` 由客户端按收到的真实 PTY 字节累计。
-- **Q22**：`sessionNotFound` 为不可重试错误（`retryable: false`）。
+- **Q22**：托管 PTY 续接时，同一 netd 代次内已终止的会话返回 `sessionTerminated`，重启后丢失的会话返回 `sessionNotFound`。两者均为不可重试错误（`retryable: false`）。仅后者允许客户端自动新建 shell。目标或引擎不匹配返回 `invalidRequest`，不得自动新建。
 - **Q23**：`GET /v1/conn/agents` 无请求体、无 `target` 参数。
 - **Q26**：增删 `mesh/conn/testdata/contract/*.json` 须在同一提交中同步更新 Swift `ConnectionContractTestHelpers.swift` 注册表与计数。
 
 ## §10 连接复用
 
-依据 [P1-00 §10 Q47](../../docs/refactor/cards/P1-00-interface.md#10-增补裁定p1-03-架构设计用户于-2026-12-08-确认)，同一主机身份共用一条已认证的 SSH 传输。主机身份由目标端点、有序跳板链、凭据摘要、对端节点和服务以及 `DialCommand` 决定。PTY、exec、监控、SFTP 和端口转发各自打开 SSH channel。重连时，新传输重新认证。
+同账号、账号代次及复用域内按服务器记录或快速连接动作、引擎、有效路由策略和有序端点声明合并拨号。PTY、exec、监控、SFTP 和转发各自打开 SSH channel。ticket 绑定业务所有者。作用域作废时禁止再消费旧票、提交传输或发布新业务资源。恢复须证明原身份。
 
 SSH TCP socket 启用 `TCP_NODELAY`。Darwin 和 Linux 设置 `TCP_NOTSENT_LOWAT` 为 16 KiB，Darwin 同时设置 `SO_NET_SERVICE_TYPE` 为 `NET_SERVICE_TYPE_RD`。DSCP 保持系统默认。选项只作用于当前 socket。
 
@@ -383,7 +390,7 @@ SSH TCP socket 启用 `TCP_NODELAY`。Darwin 和 Linux 设置 `TCP_NOTSENT_LOWAT
 
 ## §11 SSH 引擎选择（P1-00 §10 Q48）
 
-`Target.engine` 接受 `auto`、`sshcore`、`openssh`。字段缺省或为 `""` 时按 `auto` 处理。未知值和非字符串得到 HTTP 400 `invalidRequest`。显式选择的引擎失败后直接返回错误。
+`ConnectionTarget.engine` 接受 `auto`、`sshcore`、`openssh`。字段缺省或为 `""` 时按 `auto` 处理。未知值和非字符串得到 HTTP 400 `invalidRequest`。显式选择的引擎失败后直接返回错误。
 
 - `auto` 根据本地配置选择。未托管的 ProxyJump、agent 中没有对应密钥的 FIDO2、GSSAPI、PKCS#11 依次记为 `proxyJump`、`fido2`、`gssapi`、`pkcs11`。每种原因最多出现一次。需要 OpenSSH 且平台不支持时返回 `opensshUnsupported`，原因追加 `platformUnsupported`。
 - 强制 `sshcore` 遇到这些 OpenSSH 功能要求时返回 `opensshRequired`，附功能原因。强制 `openssh` 在平台支持时选择 OpenSSH，在平台不支持时返回 `opensshUnsupported`，原因是 `platformUnsupported`。
@@ -399,3 +406,11 @@ SSH TCP socket 启用 `TCP_NODELAY`。Darwin 和 Linux 设置 `TCP_NOTSENT_LOWAT
 查询仅使用本地配置、平台能力和用于 FIDO2 的本地 Unix agent 公钥清单。它不调用路由发现、DNS 或 SSH 拨号。对显式别名，`ssh -G` 读取静态配置快照，关闭主机名规范化和 CNAME 解析。含 `Match exec` 或动态 `Include` 的配置无法离线求值，查询返回 `invalidRequest`。
 
 `POST /v1/conn/test` 返回原探测字段加实际使用的 `engine` 和必填的 `engineReasons` 数组。规划阶段即发现路由不可用时仍返回诊断报告，且省略 `engine`。引擎选择错误使用上述 HTTP 错误契约。样例见 `test.response.json` 与 `q48/error.*.json`。
+
+## §12 按需取材
+
+- 本机 `ticket`、`test`、`deploy-key` 和 `forwards/sync` 只提交目标、业务参数及关联标识。请求头 `AirTTY-Instance` 标识调用实例，`requestId` 关联该实例仍在进行的请求，`quickConnectActionId` 限定快速连接动作。业务 JSON 禁止 `credentials`。SSH 目标与每跳提交 `credentialRevision`（规范 v4 UUID）；证书指纹为完整 SSH 证书 blob 的 SHA256、标准 base64 无填充，前缀 `SHA256:`。
+- 使用 `GET /v1/conn/events?provider=1` 和实例头登记。断流即注销。优先选择发起者，供材前可重选同一拨号中仍在场的合格参与者。使用实例专属材料后不得换源。没有实例可接收新提示时立即失败；已投递且无替代者的提示只允许原实例在原期限内重连补收。所有提示均不进公共历史和快照。
+- 静默提示示例见 `p2-09/events.prompt.credential.json`。实例核对活动请求、账号、记录、完整父链、端点、修订和材料种类。静默最多 5 秒，交互最多 120 秒，均受本轮余时限制，多跳不重置。
+- 向 `POST /v1/conn/prompts/{id}` 提交 `result`，取值为 `available`、`missing`、`stale`、`cancelled`、`unavailable`。仅 `available` 附与 `need` 同名的材料字段 `password`、`privateKey`、`passphrase`、`certificatePEM` 或 `externalKeyCertificates`。外部签名仍用 `externalSign`。实例不匹配返回 403。密码示例见 `p2-09/prompts.credential.available.request.json`，其余四种见 `p2-09/prompts.credential.available.<need>.request.json`。`externalKeyCertificates` 为按密钥引用索引的证书字符串映射。
+- 仅成功的新认证定向发送 `authResult`，按端点与实际使用的候选提示确认密码，见 `p2-09/events.authResult.json`。回答提示仅代表已提交。复用、恢复和不可证明的 OpenSSH 认证不产生确认。
