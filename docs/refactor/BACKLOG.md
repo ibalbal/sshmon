@@ -88,3 +88,29 @@
 
 - **P2-09 / B.18-3 账号代次**（2026-12-15）：AuthGrant 的账号代次目前以 connsvc 观察到的 `Caller.UserID` 变化 + netd epoch 推进；同一账号重新登录不推进代次（旧授权不随重新登录撤销）。账号层落地后接入真实账号代次。
 - **P2-09 / B.19-3 iOS accountScope**（2026-12-15）：iOS `accountScope` 恒为 "local"，账号层落地后接入（与 B.18-3 同批）。
+- **P2-09 / 审查非阻断 N1 注册表注入**（2026-12-15）：`SSHTerminalSession+ConnectionTarget.swift:31–35`、`ConnectionController.swift:117–124` 经 `AirTTYConnectionPresentation.shared.bindingRegistry` 隐式取注册表；改为与 ConnectionService 一同注入终端 / SFTP / Fleet，Presentation 只负责交互展示。
+- **P2-09 / 审查非阻断 N2 观察者生命周期**（2026-12-15；解绑与旧 Task 防护已移回返工 1，见 B.21 K9-9，此处只剩展示层清理）：`bindAuthorizationRegistry` 注册的退役观察者无取消令牌；`stopObserving` 应解除订阅并以观察代次防旧 Task 写新客户端状态。
+- **P2-09 / 审查非阻断 N3 授权注册表有界**（2026-12-15；本轮按 B.21 K5-5 设上限与封闭，此处为长期运行下的授权域轮换）：`mesh/connsvc/auth_grant.go:55,140–156`、`AirTTYAuthGrant.swift:115–117` 撤销记录与 retired 集合无上限；设计有界存储并保留 epoch 内防重放。
+- **P2-09 / 审查非阻断 N5 原始字段比较**（2026-12-15；决定凭据读取/保存/删除/分组的调用方已移回返工 1，见 B.21 K9-9，此处只剩展示比较）：`ServerDefinition.swift:193–200`、`SSHJumpChannel.swift:146–149` 的「是否同一认证目标」仍按原始字段比较，逐步改为 `wireEndpoint` 投影。
+- **P2-09 / 返工 1 R2-W cp1a：iOS 自检套件接触真实配置**（2026-12-15）：`MobileIOSFeatureVerificationSuite` 多处 `FleetStore()` 使用默认配置目录与 `.shared` Keychain，会对真实数据建 Vault 并触发加载与 GC（新状态机下多实例过期 GC 已被拒绝，无删数据风险）。改为注入临时目录与独立 Keychain service。
+- **P2-09 / 返工 1 R2-W cp1a：跳板悬空引用不入可信判定**（2026-12-15）：清单可信判定不含「`jumpChannelID` / `parentJumpChannelID` 指向不存在的跳板」，否则旧数据会永久阻断保存。当前处理：悬空引用由目标构造按「解析失败」拒绝连接（B.21 K1 / P0-6 解析失败场景）。若日后需要编辑器内提示修复，另开卡。
+- **P2-09 / 返工 1 R1-W cp1：多问题挑战主机不可静默恢复**（2026-12-15）：多问题 keyboard-interactive 成功的身份按 B.21 K1-5 为「不可完整证明」，长期业务断线后只能新认证。属规格行为，P2-08 验收时评估 UX 文案。
+- **P2-09 / 返工 1 R1-W cp1：agent 来源保守口径**（2026-12-15）：被接受公钥只要也由 agent 提供即按 agent 来源处理，跳板借用需新认证；若日后能区分文件来源与 agent 来源再放宽。
+- **P2-09 / 返工 1 R1-W cp1：`ProbeReport.AvailableAuthMethods` 语义**（2026-12-15）：改为服务端 `AllowedMethods`（`none` 直接成功时为空）；Swift 展示若依赖旧语义，P2-08 复查。
+- **P2-09 / 返工 1 R1-W cp1：既有未 gofmt 文件**（2026-12-15）：`connsvc/p2_09_askpass_scan_test.go`、`connsvc/p2_09_scanner_test.go`、`connsvc/openssh/p2_09_c1_hardening_test.go`、`connsvc/openssh/stderr_stream.go`。
+- **P2-09 / 返工 1 R2-W cp1：编辑页基线过期只提示重开**（2026-12-15）：iOS 服务器 / 跳板编辑页在打开后记录被别处修改时拒绝保存并提示「请关闭后重新打开」，无原地重载。P2-08 UX 复查时决定是否加原地重载（须保留用户已输入内容）。
+
+### P2-09 pull 方案 · 威胁模型升级（收尾时与用户讨论，2026-12-16）
+- 现行（用户裁定）：同用户恶意本机进程不在防护范围，与 OpenSSH（ssh-agent / ControlMaster / `~/.ssh`）一致；保证 App 只为自己发起或参与的业务供材、连接复用限同账号域+复用域、入站 peer 永不取材与借用。见 `cards/P2-09-redesign-pull.md` §9。
+- 待讨论升级：netd 控制面校验调用方身份（macOS 代码签名 / audit token、iOS 进程内无需），CLI 共享连接的显式授权方式；P2-09 收尾时由 Claude 主动提出。
+
+### SwiftTerm 间歇性 SIGTRAP：testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle（2026-12-17 登记）
+- `SwiftTermTests.TerminalRenderIntegrationThreadAndFairnessTests/testRealPipelineWakeupSourcesGPURecoveryAnd60sAdaptiveIdle` 在全量门禁中两次 xctest 以 signal 5（SIGTRAP）退出（`p2-09` worktree `.build/test-all/20261217-204044-19188`、`20261217-211307-91272`），其余运行通过。SwiftTerm 包在 P2-09 中未改动，且不依赖 SSHMonKit。需要按 apple-design / SwiftTerm 渲染卡复现（附崩溃栈）并修正 trap 来源；在此之前门禁遇到即重跑。
+### 测试夹具：openssh 包共用测试 SSH 服务器 5 s 硬截止（已修，2026-12-17）
+- `mesh/connsvc/openssh/known_hosts_test.go` 的连接截止在满负载 `-race` 下短于真实 ssh+askpass 启动，导致 `TestExplicitPasswordRejectsZeroQuestionKeyboardInteractive` 偶发失败；已放宽为 30 s 安全网（主代理修改，测试判定不依赖该时间）。
+
+### P2-09 契约 v2 · fix1 复审遗留 P2（2026-12-17）——已由用户要求并入 fix2 一并修复，见 `dispatch/P2-09-pull-fix2-codex.md` 第 5–8 项
+- 退役请求乱序（`ConnectionClient+Retire.swift` 独立 Task、`http_retire.go` 无发布序号）：最坏多一次认证。方向：每记录单调发布序号，快照与退役携带，旧序号拒绝。
+- 迟到的 C1 target 重新签发快照（`AirTTYCredentialBinding.swift:101–115`、`+Snapshots.swift`）：最坏旧配置多用一次连接。同上序号机制。
+- peer 路径同代终止返回 `sessionNotFound`（`netd/pty_inbound.go:213–218`、`connsvc_hooks.go:218–219`）触发自动新建：墓碑扩展到 peer 入站。
+- OpenSSH `authMethod=password` 不可证明：已按契约裁定处理；若将来要求强制，需引擎改走 sshcore 或禁用该组合。

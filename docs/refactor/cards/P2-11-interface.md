@@ -1,5 +1,8 @@
 # P2-11-interface · 连接层契约增量：协议版本握手与凭据拆分（Claude）
 
+> **2026-12-16：P2-09 授权协议部分（B.12、B.13 授权借用、B.18–B.21 的 Offer/Handle/AuthGrant/authOutcome/409/授权退役）已被 [`P2-09-pull-contract.md`](P2-09-pull-contract.md) 取代。冲突时以其为准。**
+
+
 > 状态：**已冻结（用户 2026-12-12 确认）**。来源：Codex 卡片审阅（`dispatch/cards-review-p2-next-codex.last.md` 第三、四、六节）与用户 2026-12-12 裁定（版本不兼容用独立的「需要升级」错误，不与权限不足混用；Keychain 凭据由平台提供，后台重连走现有认证提示，netd 不缓存原始材料）。
 > 本文是 P2-11、P2-09 两张执行卡的唯一接口依据；执行方不得自行新增 wire 格式、兼容分支或第二套比较器。冻结后对 `mesh/conn/WIRE.md`、P1-00 的修改由执行卡按本文落实。
 > 前提：**没有已发行用户**（PLAN 已锁定）。因此旧版本一律明确报「需要升级」，不保留按字段猜版本的兼容分支。
@@ -870,3 +873,182 @@ B.10.8 的 SSE 补发完成边界、B.10.9 的冷启动与 iOS 能力
 3. **accountScope（R2-Q4）**：与 B.18-3 同列 BACKLOG，账号层落地后接入。
 4. **非认证字段（R2-Q5）**：仅修改显示名等不进入 AuthIdentity 的字段，不触发 revoke——确认。
 5. **卡外文件（R2-Q6）**：为迁移全部调用方所改的 JumpChannelsView、NetdKill/Bench/Scenario 夹具、P209Closure1AppTests、ConnectionController 注入点——接受。
+
+#### B.20 P2-09-R1+R2 首次审查裁定（Claude 2026-12-15，依据 `dispatch/P2-09-R12-review-codex.last.md`）
+> B.20-1、B.20-2、B.20-3 已由 B.21（K1–K10）取代；B.20-4 由 B.21 K9-6 细化。
+1. **公钥因子来源（R1 设计偏差 §7.1，审查 P1-1）**：维持——公钥因子只记 keyFP / certFP / keyRef，不记 inline / agent / 文件来源（主体是密钥本身）。但 netd 的「请求约束」必须由唯一的规范化身份声明构造器生成（含代理命令、跳板别名等全部声明字段），禁止再对 Target JSON 做摘要；跳板转运借用无法证明本次材料与已记录因子一致时一律新认证（不再把「无 inline 材料」视为一致）。
+2. **授权证明落到 peer 路由（补充 B.18-2，审查 P1-6）**：是否需要 SSH 授权只由 Go 的统一规划结果决定。规划为 peer 时：携带 Handle → 校验证明（实例、caller、账号、目标）后按 peer 语义继续，Handle 不消耗、不 400；携带 Offer（无论是否附材料）→ 作废 Offer、立即清除材料（不记录、不转发）后继续。客户端不为此先做规划往返；自动引擎 HOST_SSH 卸载到 peer 时可能多读一次本机材料，记 BACKLOG 评估。
+3. **传输代次与撤权贯穿（重申 B.12，审查 P0-1、P0-2、P0-5）**：AuthGrant 绑定认证提交时产生的不可伪造传输代次引用（目标及各跳）；借用只能取得该授权自己的传输，原传输消失返回 `authRequired`，禁止换用另一条等身份传输。撤权 / 信任变化 / 配置退役 / 账号切换须取消在途尝试与提示，在签票、消费、认证提交、等待唤醒、业务 channel 创建、客户端业务交付前逐点校验；迟到成功关闭资源并返回失效错误。内部恢复须持有独立恢复授权，不得仅凭旧身份进入。
+4. **身份档案材料变化（审查 P1-8，细化 B.19-2）**：内存层面——同路径换钥、证书轮换、仅改密码 / 口令等可观察的认证材料变化，在 R2 推进内存认证修订并退役依赖快照、显式 revoke；持久化不可变修订事务仍归 R4。
+
+#### B.21 P2-09 返工 1 接口增量 K1–K10（Claude 2026-12-15 冻结；Codex 检查点 0b 接口审查 `dispatch/P2-09-R12-rework1-interface-codex.last.md` 的定向修订已并入）
+依据：B.20 讨论两轮（`dispatch/P2-09-R12-rework1-design-codex.last.md`、`…-codex-r2.last.md`）；用户裁定 K7 采用 Go 1.25 + `golang.org/x/crypto` v0.55.0（`ClientAuthCallback`）。本节取代 B.20-1、B.20-2、B.20-3 的原文；B.20-4 由 K9 第 6 条细化。与 B.11–B.19 冲突处以本节为准。
+
+**总则（冻结句）**
+
+| 编号 | 冻结文字 |
+|---|---|
+| K1 身份声明 | Go 由唯一规范化声明构造器生成请求约束和 AuthIdentity，目标及每跳包含稳定记录 ID、有效授权来源的 `credentialRevision`、完整认证与信任策略及实际解析后的代理配置，`configVersion` 单独表示平台完整不可变快照。 |
+| K2 路由判定 | 可自动卸载的 HOST_SSH 请求首先无证明无材料申请 ticket，Go 按业务类型规划，peer 直接签票，需要本机 SSH 时返回无副作用的 HTTP 409 `needsSSHAuthorization`，由客户端统一授权协调器完成后续请求。 |
+| K3 请求模式 | 新认证使用 Instance、Offer、configVersion 及按需材料，借用使用 Instance、Handle、configVersion 且禁止材料，自动 HOST_SSH 最终卸载 peer 时合法 Handle 保留、Offer 作废并在签票前释放材料，其他禁止证明的路径维持原限制。 |
+| K4 授权结果 | 本次 Offer 的处置结果仅为 `active` 或 `void`，通过 PTY `session` 控制帧、exec 认证帧、monitor 认证行、SFTP 会话的 SSE 状态及快照、维护操作 JSON 响应明确交付，无 Offer 时缺省，缺少确认时禁止激活。 |
+| K5 撤权 | Pending、Active、Suspended 及其派生操作均受可取消授权生命周期约束，撤权与登记、借用、恢复、业务提交具有确定原子顺序，提前撤权登记受主体约束的防重放摘要，容量不足时拒绝新授权且不得丢失撤权保证。 |
+| K6 错误与重试 | `needsSSHAuthorization` 仅用于内部路由转换，`policyDenied` 禁止自动重认证，`authRequired` 以 `reason` 区分恢复中、传输失效、配置变化及材料缺失，只有原因允许、交互策略允许且确认无业务副作用时才可进行一次明确重认证。 |
+| K7 材料确认 | netd 只确认本次操作中可证明参与成功认证的具体密码候选，通过 `passwordAccepted` 和 `hopPasswordAccepted` 表达目标及跳板结果，借用、卸载、未经采用或无法证明的材料均不得记住，保存前必须复核原始不可变绑定。 |
+| K8 传输与恢复 | AuthGrant 原子绑定实际目标及有序跳板传输代次，普通 Borrow 只能取得对应代次，独立 RecoveryAuthority 仅能恢复原身份，并在原授权、原代次及恢复版本仍有效时原子更新该授权，等待者须按自身权限重新验证。 |
+| K9 Swift 授权协调 | `ConnectionClient` 通过统一无材料 AuthorizationLease 管理不可变快照、Pending Offer、Handle、取消和业务完成，串行协调同源并发授权，贯穿读取、编码、实际写入和最终交付，退役后取消在途操作、拒绝迟到成功并释放对应资源。 |
+| K10 跨端契约验收 | 所有新增字段、能力、错误码、状态转换及授权结果使用统一版本化契约和共享 golden，由 Go 单一写入、Swift 同步验证，覆盖真实业务、故障注入、撤权竞态、材料释放、一次认证及旧实现删除。 |
+
+##### K1 身份声明与 `credentialRevision`
+1. `ConnectionTarget` 与每个 `ConnectionHop` 新增 `credentialRevision`：非敏感、不透明的规范 UUID v4（小写比较），表示该端点**有效授权来源及其材料**的修订。新认证与借用请求中目标及每跳必填，缺失或非法 → `400 invalidRequest`（`reason: "authGrantInvalid"`）。不得由原始材料或其普通摘要生成，不得用空串或固定默认值建立可复用身份。其他请求（plan、纯 resume、local、peer）可出现但不参与任何判断，也不得为填充它读取材料。必填规则适用于客户端声明的目标与跳板；由 Go 从 ssh_config 等本机配置解析生成的跳板（现 `proxyjump.go` 的 `proxyjump-N`），其稳定来源标识与有效来源修订由 Go 在唯一声明构造器内确定，覆盖实际别名、有效配置及可验证的身份来源变化，不得以跳板序号或每次规划生成的随机数代替；无法验证完整来源身份时不发布可复用授权，按相应引擎能力边界执行。QuickConnect 的临时记录 ID 在同一次授权动作内稳定，Go 不得在借用重建声明时生成新的临时 ID。
+2. 由平台注册表维护：已保存记录（服务器、跳板）各自一个，跨 `connectionTarget()` 调用稳定；独立临时授权动作（QuickConnect 一次用户动作、OneTimeOverride）各自生成。变化规则：
+
+| 操作 | 更换 |
+|---|---|
+| 修改显示名、备注、终端尺寸、locale | 否 |
+| 同路径换钥、证书轮换、密码或口令更新或清除 | 是 |
+| 身份档案 A → B、认证来源或策略变化 | 是 |
+| 新的 OneTimeOverride / 新的 QuickConnect 动作 | 是 |
+| 同一 QuickConnect 动作跨业务使用 | 否 |
+| 共享跳板被不同目标引用 | 同一跳板记录同一修订 |
+
+3. Go 侧唯一声明构造器（`AuthDeclaration`，外跳 → 内跳 → 目标）同时产出请求约束与 AuthIdentity 的声明部分，覆盖：稳定记录 ID、`credentialRevision`、host、port、username、`sshConfigAlias`、实际解析后的代理命令与跳板别名、认证策略、期望公钥、完整证书指纹与证书要求、外部 keyRef、agent 选择策略、TrustName/TrustPort/TrustScope 与信任修订、peerNodeId、peerService、账号授权域及代次、引擎。删除对 Target JSON 的摘要（`connsvc/auth_grant.go` `targetConstraint`）。
+4. 公钥因子记录实际被接受的公钥指纹、完整证书指纹及适用 keyRef，不区分 inline、agent、文件等获取渠道；授权来源、来源修订、选择策略、证书要求属于声明。要求证书时，候选过滤、认证调度、握手接受三处均须满足证书策略，禁止裸钥或其他因子绕过（独立 MFA 除外）。
+5. AuthIdentity 的实际因子只包含可确认参与成功认证的因子（K7）；已发送但被拒绝的因子不进入身份。存在无法可靠归属且影响身份等价判断的成功认证步骤时，必须保留「身份不可完整证明」状态，禁止将其简化为已知因子的子集用于恢复、合并拨号或跳板借用；已认证原传输的使用权限仍由对应 Grant 与实际传输代次约束。
+6. 跳板转运借用（B.18-1）的条件：同一账号、实例、Caller；完整前缀声明逐跳相等（含 `credentialRevision`）；对应转运授权及其实际传输代次有效（K8）；本次未提出冲突材料或新的显式身份要求；本次若提供材料，其内容须与已接受因子一致（口令标记相等、私钥/证书指纹相等）。缺少 inline 材料本身不构成一致性证明；只剩未限定 agent 且无法证明原来源仍有效时新认证。
+
+##### K2 路由判定（新错误码 `needsSSHAuthorization`）
+1. 适用请求：`POST /v1/conn/ticket`，`kind ∈ {monitor, sftp}`，`target.peerService == "hostSSH"`，`target.engine` 为空或 `auto`，且**不带** Instance、Offer、Handle、`configVersion`、`credentials`。其他需要 SSH 却缺证明的请求仍为 `400 authGrantInvalid`。
+2. Go 按实际 `kind` 规划（`PlanFor`，不得使用默认 PTY 规划）：peer → 正常签票（`TicketResponse` 不变）；需要本机 SSH → `409`：
+
+```json
+{"code":"needsSSHAuthorization","stage":"auth","retryable":false,"message":"SSH authorization is required for this route"}
+```
+
+3. 返回 409 时不得创建 ticket、session、Pending Grant、凭据容器、提示，不得拨号或读取任何材料。
+   - **Planner 零原始材料**：路由判定、自动 HOST_SSH 卸载判定、规划及有效授权借用使用统一 Planner 的无原始材料规划入口，不得读取私钥正文、私钥口令、证书正文或触发认证交互。现 `RoutePlanner.PlanFor → resolveEngines → detectOpenSSHFallback → requiresOpenSSHFIDO2 → inspectSecurityKey → readSmallKeyFile` 的私钥文件读取须改为使用已声明的非敏感元数据、公开密钥（含 `.pub`）及已取得的有效配置判断；无法仅凭非敏感信息确定引擎时进入明确的授权需求状态，不得为规划隐式读取私钥。不得为避免读私钥而随意提前选择 peer，维持已冻结的显式引擎及 FIDO2 优先级。
+   - 有明确跳板链、确定不会自动卸载的 HOST_SSH 请求可直接进入授权协调器，不做探测。
+4. 客户端只在授权协调器内消费该结果，每次业务操作至多转换一次，不进入通用重试、错误提示或生命周期重连。后台无交互权限时：有有效 Handle 先借用；没有则进入明确的「等待授权」状态，不弹窗。
+5. 第二次（带证明）请求仍由 Go 重新规划；若此时已卸载到 peer，按 K3 处理。QuickConnect 一次性材料因此被作废时，客户端按「未实际认证」结束该次材料事务，不视为已使用成功，也不为未来借用缓存材料。这是允许的竞态容错，验收单独覆盖，不要求该情形下此前已发生的材料读取为零。
+
+##### K3 请求模式矩阵
+
+| 最终规划 | 请求 | 服务端行为 | `authOutcome.grant` |
+|---|---|---|---|
+| 本机 SSHCore 或可验证的受管 OpenSSH（R3） | 合法 Offer（± 材料） | 实际认证，原子提交授权（K8） | `active`；认证前终止则请求失败、无结果 |
+| 无法验证完整身份的 OpenSSH | 合法 Offer（± 材料） | 独立认证，不发布复用授权 | `void` |
+| 本机 SSH | 合法 Handle | 仅借用对应引擎及该授权自己的传输代次（K8） | 缺省 |
+| 自动 HOST_SSH 卸载 peer | Offer（± 材料） | Void 该 Offer；材料在构造 ticket 前清除，不进入 session、一次性容器、诊断或对端；按 peer 继续 | `void` |
+| 自动 HOST_SSH 卸载 peer | 合法 Handle | 校验 epoch、实例、Caller、账号及代次、`configVersion`、授权状态、权限及原 HOST_SSH 规范化声明；不要求 SSH 传输存活；不消耗、不改变授权；按 peer 继续 | 缺省 |
+| 自动 HOST_SSH 卸载 peer | 无证明 | 直接 peer | 缺省 |
+| 显式 PEER、local、纯 resume、plan、engine-options、trust、events、cwd、无启用规则的 forwards/sync | 任意证明或原始材料 | 维持原 400 | — |
+| 任意 | Handle 与材料或 Offer 混用 | `400 authGrantInvalid` | — |
+
+例外只适用于 Go 将自动 HOST_SSH 请求卸载到 peer；不得以 `engine == netd` 作为允许证明和凭据的条件。peer 业务本身仍按其访问权限校验。不支持或不会发布复用授权的引擎不得将 Handle 隐式转换为新认证请求。
+
+##### K4 授权结果 `authOutcome`
+1. 共享非敏感结构（Go `conn.AuthOutcome`，Swift `AirTTYAuthenticationOutcome`）：
+
+```json
+{"grant":"active","passwordAccepted":true,"hopPasswordAccepted":["jump-id-1"]}
+```
+
+`grant ∈ {active, void}` 必填；`passwordAccepted`、`hopPasswordAccepted` 仅 `grant == active` 时可出现（K7）。只描述本请求所带 Offer 的处置，不含证明、因子、摘要或指纹。
+2. 承载位置（只在首次成功边界发布一次，后续 route 更新不得重发或重新触发激活）：
+
+| 业务 | 位置 |
+|---|---|
+| PTY 新建 | `session` 控制消息新增 `authOutcome` |
+| exec | 新帧 `type = 5`（`ExecFrameAuth`，UTF-8 JSON `AuthOutcome`），在首个 route 帧之前、至多一次 |
+| monitor | 新行 `SM2\t{"kind":"auth","authOutcome":{…}}\n`，在首个 route 行之前、至多一次。`auth`、`route`、`error` 为本机控制消息保留类型：远端采集器输出与 peer 原始指标不得注入（保留现有重复 JSON key 防护）；客户端只接受首个 route 之前、对应本次本机 Offer 的唯一 auth 消息，重复、迟到、不应出现或结构非法均为协议错误 |
+| SFTP | 处置确定前 `state`（如签票时的 `connecting`）不携带；处置确定后，仅对携带 Offer 的请求，在首次 `connected` 及其后状态、终态与可恢复快照中携带同一个不可变 `authOutcome`；裸字节流不变 |
+| test、deploy-key、forwards/sync | 2xx 响应 JSON 顶层 `authOutcome` |
+| Handle 请求、纯 resume、无 Offer 请求 | 缺省 |
+| OpenSSH 不可验证身份（R3 前） | 携带 Offer 时 `void` |
+
+3. 服务端收敛：本次 Offer 激活后、结果**发布点**之前失败时，netd 原子撤销仅由本次 Offer 新建的授权。发布点为：完整初始授权控制消息（PTY `session`、exec 帧 5、monitor auth 行）成功写出；维护操作完整 2xx 响应成功写出；SFTP 可重放的就绪状态与结果原子发布到事件中心。发布失败必须撤销本次新建授权；维护操作非 2xx 不携带结果。客户端未能取得或接受有效结果时按 K5 主动撤销本次 Offer。正常业务结束不得自动撤销已可靠发布的共享授权；借用业务失败不得撤销其他业务仍有效持有的 Grant。exec、monitor 收到认证帧/行后首个 route 之前失败：客户端暂存结果，只在业务启动边界确认后完成激活，否则撤销。认证成功与业务成功分别表达：`authOutcome` 只表示授权处置，业务结果由原响应表达；客户端不得从 `ok`、`statuses`、`.connected` 推断授权。
+4. 客户端：带 Offer 的请求在收到 `grant == active` 前不得把 Offer 保存为 Handle；收到 `void` 释放本次 Pending 并结束这一轮等待协调；缺少必要结果（含 SFTP 终态先到、快照确认会话消失、epoch 变化、取消、超时）一律不激活，并对该 Offer 发 revoke（K5）；不重放可能已有副作用的操作。
+5. SFTP：Swift 在消费 ticket 前登记该 epoch + sessionId 的等待；`openSFTP` 在 101 后等待业务就绪或失败——Offer 请求必须同时取得合法 `authOutcome`，Handle 或无 Offer 请求只要求业务就绪（`connected`）。任何终态先到、完整快照确认会话已消失或等待失效时，均不得交付可用句柄；终态携带的历史 `active` 不得使此前未完成的客户端激活。R2 现有「收到首个服务端字节即激活」删除。
+
+##### K5 授权生命周期与撤权
+1. 状态：`Pending ──认证成功并原子提交──→ Active`；`Pending ──取消/失效/peer 卸载──→ Void`；`Active ──原传输消失──→ Suspended ──合法 Recover 提交──→ Active`；`Active/Suspended ──撤权──→ Revoked`。Void、Revoked 为终态。Suspended 不具备普通借用权限（K6 `transportRecovering`/`transportUnavailable`）。
+2. 撤权触发：客户端 revoke、配置退役、账号切换、信任修订推进（见 4）、epoch 变化。撤权在授权临界区内标记终态，随后在锁外取消关联工作：在途 AuthAttempt、提示、等待者、Recover、未消费 ticket。已经建立的业务仅可维持原有已授权范围：撤权后不得新开 SSH channel、启动新的转发入站连接、增加 monitor 采集 channel、发起恢复或扩大访问范围；账号退出、宿主权限撤销及信任安全策略要求终止既有业务时遵守更严格的原有规则。迟到成功关闭资源并以失效错误结束。不得为撤销一条授权断开其他合法主体仍在使用的共享跳板。
+3. `POST /v1/conn/auth/revoke`（头 Instance + Handle，body `{}`）：
+   - 证明已在本实例登记：Pending → Void（取消尝试与提示），Active/Suspended → Revoked（取消在途恢复）；204；重复撤销幂等 204。
+   - 证明从未登记：在 `(epoch, Caller, 账号授权域, 实例证明摘要)` 作用域内原子登记**预撤销摘要**，204；此后同值 Offer 登记一律 `403 authGrantDenied` 且不认证。Offer 登记与预撤销检查在同一临界区。
+   - 证明属于其他实例：403，不改变对方授权。
+   - 认证请求进入控制面时固定其真实 Caller、账号授权域及代次；后续规划、登记、消费和提交不得因账号切换重新赋予新的授权归属。
+4. 信任修订：统一在实际信任提交点（`conn/trust.go` 写入入口）推进，覆盖 HTTP accept/replace/remove/reset 与握手提示内接受变更后的主机密钥（`conn/trust_name.go`）；键为规范化 TrustName、端口及作用域。首次接受未知主机不推进；替换、删除、重置推进并撤销依赖旧修订的授权、取消旧修订上的在途尝试。Pending 提交时比较每跳信任修订。删除 HTTP 处理器中的分散推进。用户在握手中明确确认替换主机密钥时：信任提交使依赖旧修订的**其他**授权与尝试失效；发起确认的新认证若尚未在该端点提交任何用户认证因子，可在核验本次实际主机密钥、确认归属及新信任修订后进入新修订下的认证阶段（不得通过跳过自身信任修订校验实现）；已固定旧 AuthIdentity 的 Recover 不得借此改变原身份；无法安全继续时终止并按明确的新授权流程处理。
+5. 容量：授权记录、终止记录与预撤销摘要设分主体配额与全局上限（实现常量，测试可注入）。达到上限时拒绝该主体的新 Offer 登记：HTTP 503，`code: "authCapacityExceeded"`，`stage: "auth"`，`retryable: false`；已有授权的借用与撤销照常。无法再登记预撤销摘要时，原子封闭该主体的新 Offer 入口（等同拒绝）并仍返回 204，不得返回虚假成功、不得通过 LRU、短 TTL 或重新 hello 删除仍可能生效的防重放记录。分主体封闭状态本身纳入容量预算；无法安全建立分主体封闭时使用有界的全局新授权封闭，已有授权仍可撤销。204 仅在已登记预撤销摘要或已确定永久拒绝该作用域后续新 Offer 时返回。容量耗尽不得自动重启 netd、断开既有合法业务或循环执行 hello。恢复容量须 netd 重启（新 epoch）；长期运行下的授权域轮换记 BACKLOG（N3）。
+6. 锁序：授权注册表锁 → 池锁，单向；禁止持池锁回调授权函数（现 `pool_transit.go` 路径须改）。临界区内不做网络 I/O、提示、agent 签名或等待 flight。
+
+##### K6 错误与重试
+
+| 结果 | HTTP | 客户端行为 |
+|---|---|---|
+| `invalidRequest` / `authGrantInvalid` | 400 | 程序错误，不重试、不读材料 |
+| `policyDenied` / `authGrantDenied` | 403 | 不自动重认证、不读材料、不弹窗；若为本实例 Handle 则退役该 Handle |
+| `needsSSHAuthorization` | 409 | 仅 K2 内部转换 |
+| `authCapacityExceeded` | 503 | 显示错误，不重试 |
+| `authRequired` `reason: transportRecovering` | 沿用 authRequired 现状态码 | 不 revoke、不重认证；按「恢复中」呈现，可由用户重试 |
+| `authRequired` `reason: transportUnavailable` | 同上 | 授权 Suspended 且无进行中的恢复或恢复失败；满足下方三条件时一次明确新认证 |
+| `authRequired` `reason: configVersionChanged` | 同上 | 退役原授权及原快照，当前操作返回失效，不自动换取新版本；只有基于当前有效目标重新发起的明确操作才能建立新授权 |
+| `authRequired` `reason: credentialsRequired` | 同上 | 新认证或恢复缺材料；按交互策略提示或等待授权。不得重复提交已被拒绝的密码，不得让 OneTimeOverride 自动回退到已保存来源 |
+
+- 借用遇 Suspended 且已有合法 Recover 在进行时，netd 等待恢复结果：等待时间取请求剩余期限与服务端固定恢复等待预算的较小值（无请求期限时用预算）；等待不持授权锁、池锁或可能阻塞提示处理的控制资源；等待期间响应撤权、取消与 epoch 变化。恢复提交 → 借用继续；恢复失败 → `transportUnavailable`；超时 → `transportRecovering`，不取消其他主体或业务仍在使用的 Recover。客户端 HTTP 超时必须大于该预算。普通 Borrow 不得启动 Recover。
+- 原授权进入 Suspended 后，恢复资格判定、恢复 flight 建立及「允许新认证替代」的决定在同一授权状态机内协调：存在仍可执行的原身份恢复时，不得仅因 flight 尚未登记就返回 `transportUnavailable` 允许并发替代认证；明确转入新认证后，旧恢复不得迟到提交。
+- 自动重认证三条件同时满足才允许，且每次用户操作至多一次：原因允许（仅 `transportUnavailable`、`credentialsRequired`）；交互策略允许（前台，或后台已有平台静默材料）；确认无业务副作用（exec 命令未发送、SFTP 未执行操作、deploy-key 未写入、forwards 未生效）。
+- 删除 `ConnectionClient+Authorization.swift` 中 `.authRequired` 与 `.policyDenied` 一律淘汰并重认证的分支；观察到 `transportRecovering` 时不得撤销 Handle。
+- WIRE.md §12.1 「`configVersion` 不符 → 403」改为 B.18-4 的 `authRequired`（`reason: configVersionChanged`）。
+
+##### K7 材料使用确认
+1. Go 使用 `ssh.ClientConfig.AuthCallback`（x/crypto v0.55.0）实现唯一认证调度器：每次认证尝试只返回**一个**候选（一个 signer 的 publickey、一个密码、一轮 keyboard-interactive），依据下一次回调中 `TriedMethods`（失败）与 `PartialSuccessMethods`（部分成功）的增量及握手最终成功，把结果归属到具体候选。删除以 `sentFactors()` 作为实际身份的做法。
+2. 因子分类：已提供、已发送、部分成功、最终成功、无法证明。只有部分成功或最终成功的因子进入 AuthIdentity（K1-5）。唯一认证调度器控制全部可用候选及终止状态：不得保留在 `AuthCallback` 返回空候选后仍会由 `ClientConfig.Auth` 默认逻辑继续执行的独立备用认证列表；初始 none 成功、零问题挑战、回调错误及认证终止均不得归属到尚未实际提交的候选。
+3. `passwordAccepted` 仅确认本次唯一关联的密码候选获得可验证的认证接受结果，且整个认证最终成功。标准 SSH `password` 方法按该次尝试的实际成功或部分成功判定。keyboard-interactive 按**完整方法交换**判定，不能按单次 challenge 回调判定；仅凭提示文字或关闭回显不得认定密码已被独立接受。无法可靠证明、存在多个回答或多个候选时不确认保存（`false`）。已识别的密码仍执行一次性门控，并在成功的方法内按身份策略保留受保护标记；OTP 不进入身份。此限制只影响自动保存与身份证明，不影响常规 keyboard-interactive 登录。
+4. 下列情况必须为 `false` 或缺省：借用旧传输；借用已认证跳板前缀；peer 卸载；未验证的 OpenSSH；agent 或密钥成功而人工密码未被采用；被拒绝的密码；无法区分哪个候选成功。每端点每次认证至多一个待记住的密码候选；多个候选时 `false`。
+5. 显式密码覆盖（OneTimeOverride）：在有效认证声明中表达「必须使用密码」——由目标 / 跳板的 `authMethod: "password"` 表达，netd 据此禁止 agent、密钥等独立因子替代（附加 MFA 允许）；密码错误即认证失败。不得根据是否附带 password、修订值变化或客户端 UI 状态猜测。原策略要求证书时不得被隐式取消，无法同时满足的组合在认证前明确拒绝。「用户选择记住」与「显式强制密码认证」是两件事：认证过程中收到的密码提示可能是 MFA 第二因子，不得因用户勾选记住而修改已开始的认证策略。
+6. 客户端保存密码前须同时满足：`passwordAccepted`（或对应 `hopPasswordAccepted` 含该 hopId）、原始不可变绑定与 `credentialRevision` 未变、用户明确选择记住。prompt 路径的 `passwordConfirmation` 改以同一依据判断。
+
+##### K8 传输代次、恢复授权
+1. Go 内部（不可序列化、不进 wire）：每次成功建立独立物理 SSH 传输产生新的不可复用代次；`TransportChain{hops, target}` 为实际使用的各级代次引用（借用跳板时保留被借代次）。引用不得强持完整 entry、SSH 客户端或 dialer 闭包，由池维护「代次 → 存活 entry」索引；传输移除后该代次永久失效。
+2. 提交顺序：建立未发布的目标 entry → 汇集实际跳板与目标代次 → 校验 Pending、身份、信任修订、账号、取消状态 → **原子**登记 Active 授权（含 TransportChain）并发布连接 → 返回业务租约。任一步失败不得留下可借用连接或 Active 授权。现 `pool_ops.go` 先 `OnCommit` 后建 entry 的顺序删除。
+3. 借用：`Pool.Borrow(ctx, authority, sessionMeta)`，`authority` 只能由授权注册表的可信入口产生；授权校验与租约引用增加在同一临界区；借用期间如做探活，探活后再次验证授权与同一代次；创建业务 channel 须经授权入口。原代次失效 → 授权转 Suspended，不得取得任何其他等身份传输。删除以裸 `AuthIdentity` 借用的业务入口（`Pool.Borrow(ctx, identity)`、`liveEntryLocked(identity)` 的业务用途）。
+4. 会话参数：传输只持认证与连接属性；持久会话名、locale 等取自每个业务租约本次请求。
+5. `RecoveryAuthority{originGrant, originTransports, recoveryVersion, identity, owner, permissions, lifetime}`：仅由已获授权的长期业务派生；不携带原始材料；不能转为 Handle；不能仅凭 sessionId、PTY ID 或 Identity 创建；配置退役、账号变化、信任失效、相关撤权或业务结束时失效。恢复提交原子检查：同一原授权、仍 Suspended、原代次与 `recoveryVersion` 未被替换、账号/实例/配置/信任修订仍符合、恢复身份全等、本业务恢复权仍有效；成功则把该授权更新到新 TransportChain 并 `recoveryVersion + 1`（Suspended → Active）。并发恢复只允许一次有效提交，其余等待者重新校验自身权限后取得已提交的传输引用；禁止唤醒后按 identity 搜索。不重绑其他等身份授权。**连续恢复**：长期恢复权与单轮恢复尝试分开表达——每轮 Recover 固定原授权当前代次和 `recoveryVersion` 作为本轮不可变输入；成功时在原子提交新代次的同时，为仍有效的长期业务更新可用于下一轮的内部引用；旧轮次不得再次提交。至少验证连续两次断线恢复。
+6. 恢复 flight 按「账号及代次 + Caller + 实例 + 完整 AuthIdentity + 原授权归属 + 兼容恢复权限」分组；flight 生命周期不得直接绑定首个发起业务的请求 context；单个等待者取消不影响其他有效等待者，全部有效参与者退出后才终止共享尝试；依赖已失效交互授权或材料来源的尝试必须终止，禁止借其他等待者存活继续使用已撤销的来源。复用同一传输的多个业务共同观察代次失效，由同一 flight 协调恢复，避免各自启动未协调的恢复。
+7. 业务恢复权：
+
+| 业务 | 内部恢复 |
+|---|---|
+| 托管 SSHCore PTY | 原身份恢复，平台补材按 B.10、R4 |
+| monitor | 原身份非交互恢复 |
+| 转发 | 原身份非交互恢复，缺材料锁定 `authRequired` |
+| SFTP | 原流结束；新开重新验证 |
+| exec、deploy-key | 不自动重放 |
+| 纯 resume | 只获附着权限 |
+| 跳板 | 仅对应前缀转运 |
+
+##### K9 Swift 授权协调
+1. `AirTTYAuthorizationLease`（不含原始材料）：`operationID`、不可变 `snapshot`（绑定、`configVersion`、各端点 `credentialRevision`）、协调器 `generation`、`reference ∈ {pending(offer), borrowed(handle)}`、线程安全的 `lifetime`（取消、失效）。`AuthProof` 只驻内存，禁止日志、序列化、Fake 调用记录。删除现 Lease 持有带材料 `mode`、`AirTTYAuthActivation` 与 SFTP 句柄长期持有材料的结构。
+2. 用于认证交付的 DialCredentials 及编码缓冲只存在于 leader 的「读取 → 编码 → 发送」短作用域，发送后立即释放。**唯一例外**：用户明确选择记住的单个密码候选，可由独立的一次性保存事务短暂持有，仅绑定原操作、端点、候选和不可变快照；收到可信确认（K7-6）后原子保存，取消、失败、退役、超时、未采用或归属不明时立即销毁；保存事务不得进入 Lease、业务句柄、长期任务、注册表或恢复路径。
+3. 协调器在读材料**之前**登记 Pending Offer，以便退役时能撤销它。
+4. 统一流程：**业务发起时**固定原始目标及不可变非敏感绑定（无需读材料）→ 能力校验 → K2 路由判定（仅适用请求）→ 再次验证原绑定 → 在同一原始绑定下 acquire 或排队 → leader 按需读材料 → 再校验 → 编码 → **socket 实际写入前**校验（贯穿 `AirTTYHTTPClient` 异步 `transport.connect()` 之后的写入点）→ 释放材料 → 等待业务结果 → 原子校验并交付。
+5. 迟到成功统一：拒绝交付 → 关闭本次业务资源 → 关闭未消费 ticket → 撤销本次无效授权 → 返回授权失效错误。修正 `P209R2AuthorizationTests.swift:284–312` 的错误预期。
+6. 退役与材料变化：注册表在任何认证材料实际写入成功后（保存/清除密码与口令、生成/导入/替换密钥、证书轮换、手动跳板材料写入，含后续配置保存失败的部分写入）立即更换受影响端点的 `credentialRevision`、递归退役依赖服务器与跳板的快照、取消 Pending、revoke Active；非认证字段变化不撤权（B.19-4）。外部文件原地变化覆盖平台已观察到的变化与下一次实际解析时发现的变化，不要求轮询。持久化不可变修订仍归 R4。
+7. 来源分组：已保存未覆盖 → 共享 Bound 快照（含 macOS 测试连接、部署公钥，不再 `registry: nil`）；显式覆盖 → 独立一次性动作并保留原记录失效关联，即使存在有效 Handle 也须用覆盖材料实际认证（K7-5）；临时连接在同一用户动作内共享临时记录。leader 被用户取消 → 同轮等待者一并结束，不再次询问。
+8. 提示确认关联发起请求时的不可变绑定，不从当前注册表重建。
+9. 不得按 UUID 重新取得更新后的记录替代原请求；旧记录的授权迁移走受控的快照替换流程，仅允许迁移本身产生的已验证修订变化。HOST_SSH 规范化：仅对无跳板、确实连接 peer 自身 SSH 服务且使用动态端口的 HOST_SSH 允许规范化占位地址与端口；存在跳板时最终实际端点必须参与验证；缺失、循环或无法解析的跳板链不得签发有效绑定；编辑器及存量业务必须持有原始快照。所有决定凭据读取、继承、覆盖、保存、删除与授权分组的调用方（含 `hasSameAuthenticationTarget` 的现有使用点）迁移到规范化声明与不可变绑定校验；仅用于展示比较的旧辅助留 BACKLOG（N5）。注册表观察者的解绑与旧 Task 写新客户端状态的防护本轮完成（N2 授权部分）。
+10. Fake / 协议替身与真实实现同一行为矩阵（K2–K6），由共享 golden 驱动。
+
+##### K10 能力、golden 与归属
+1. 新能力 `conn.authOutcome`：本机控制面必需能力，依赖 `conn.credentialSplit` 与 `conn.authGrant`，不进入 PEER 能力要求。netd 在本节相关请求、授权、结果及失效语义完整实现后声明。Swift 在读取、编码和发送材料或证明**之前**验证能力，缺失时进入 `upgradeRequired`（`target: "localNetd"`），零取材，不得根据字段存在与否猜测支持情况。同步更新 A.5 能力表、控制面 baseline、降级 hello golden 及能力数量断言。无已发布用户，不保留旧端分支。
+2. 新增 golden（`mesh/conn/testdata/contract/p2-09/`，R1-W 唯一写入，R2-W 只读并在 Swift 注册表登记，主代理核对磁盘、Go 注册与 Swift 注册数量一致）：`target.credentialRevision.json`、`ticket.monitor.routeProbe.request.json`、`error.needsSSHAuthorization.json`、`error.authRequired.{transportRecovering,transportUnavailable,configVersionChanged,credentialsRequired}.json`、`error.authCapacityExceeded.json`、`pty.control.session.authOutcome.json`、`exec.frame.auth.json`、`monitor.auth.json`、`events.state.sftp.authOutcome.json`、`{test,deploy-key,forwards.sync}.response.authOutcome.json`、`hello.response.authOutcome.json`。反向 golden：Offer → `void`；Handle / 无 Offer 无 `authOutcome`；`void` 非法携带密码确认；未知、重复或不属于本次声明的 `hopPasswordAccepted` ID；能力缺失；非法 `credentialRevision`；自动 HOST_SSH 无材料探测的 monitor 与 SFTP 两种请求。现有 stream golden 只覆盖 JSON payload（WIRE.md §6），另需跨端 wire 序列集成测试证明 exec 帧类型 5、monitor `SM2\t` 前缀与首行顺序、缺失 / 重复 / 乱序结果的处理。
+3. `mesh/conn/WIRE.md` 由 R1-W 同步本节（§2 路由表与错误码、§3.3 帧 5、§3.5 auth 行、§3.6 SFTP 结果、§4 state 字段、§12.1）。
+4. 职责迁移：
+
+| 职责 | 归属 |
+|---|---|
+| K1–K8 Go 实现、golden、WIRE.md、e2e 脚本迁移 | 返工 1 · R1-W |
+| K1–K9 中全部 Swift 侧实现（端点修订 wire、授权声明、来源分组、协调器、结果消费、协议替身与 golden 登记；SSHCore 与 peer 路径的 `authOutcome` 接入、SFTP 结果等待）、iOS P0-4、MAS 测试迁移 | 返工 1 · R2-W |
+| OpenSSH 受管 master 的可验证激活与其 `authOutcome`；R3 卡 §5.1 未被返工 1 覆盖的全业务授权闭合、§5.2 后台转发、§5.4 旧 PEM/helper/临时身份文件、§5.5 认证诊断与业务 stderr、§5.6 exec 输出；允许修改实现上述职责所需的 Swift 授权结果接入与 golden | R3（原「禁止修改 App/Packages」对此放开；已由返工 1 完整实现并验收的通用授权结果协议不再重做） |
+| B.10 附着态恢复、macOS 不可变凭据修订与持久化事务、跨平台总验收 | R4 |
